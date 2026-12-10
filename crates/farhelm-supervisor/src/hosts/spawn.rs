@@ -1,4 +1,11 @@
-//! Starting a terminal host and waiting until it is ready.
+//! Starting a terminal host or an agent host and waiting until it is ready.
+//!
+//! Both kinds of host start the same way (`crates/terminal-host/SPEC.md` and
+//! `crates/agent-host/CONTRACT.md`, R-Q3EPQ), so one two-stage
+//! spawn serves both, told apart only by a [`Flavor`]: the `farhelm internal`
+//! subcommand it runs, the socket directory its socket lives in
+//! (`<state>/hosts` or `<state>/agents`), and the child spec's bytes. Everything
+//! below about the start holds for either.
 //!
 //! A host starts in two stages (`crates/terminal-host/SPEC.md`,
 //! "Start and readiness"): the first stage reads the child spec from stdin,
@@ -56,7 +63,7 @@ use terminal_host::protocol::{
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-use super::dir::{HostsDirError, ensure_hosts_dir};
+use super::dir::{HostsDirError, SocketDir, ensure_socket_dir};
 use super::names::HostName;
 use super::tag::{HostTag, TagError};
 
@@ -102,6 +109,83 @@ pub const DEFAULT_JOURNAL_CAP: u64 = 32 * 1024 * 1024;
 
 const _: () = assert!(DEFAULT_JOURNAL_CAP >= terminal_host::protocol::MIN_JOURNAL_CAP);
 const _: () = assert!(DEFAULT_JOURNAL_CAP <= terminal_host::protocol::MAX_JOURNAL_CAP);
+
+/// The journal cap a direct agent's host gets: 32 MiB of output since the
+/// latest checkpoint, as a terminal host's.
+///
+/// An agent's protocol output is far denser in meaning than a terminal's
+/// redraws, so the same cap covers a much longer absence of the supervisor
+/// (a turn's worth of streamed text and tool output is typically well under
+/// a megabyte); a connected runtime checkpoints long before a quarter of it
+/// (`crate::direct_agent`).
+pub const DEFAULT_AGENT_JOURNAL_CAP: u64 = 32 * 1024 * 1024;
+
+const _: () = assert!(DEFAULT_AGENT_JOURNAL_CAP >= agent_host::protocol::MIN_JOURNAL_CAP);
+const _: () = assert!(DEFAULT_AGENT_JOURNAL_CAP <= agent_host::protocol::MAX_JOURNAL_CAP);
+
+/// Which kind of host a spawn starts: what tells the two apart in an
+/// otherwise shared start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Flavor {
+    /// `crates/terminal-host`: a pty and the program in it.
+    Terminal,
+    /// `crates/agent-host`: a program on three plain pipes.
+    Agent,
+}
+
+impl Flavor {
+    /// The `farhelm internal` subcommand that runs this kind of host.
+    fn subcommand(self) -> &'static str {
+        match self {
+            Flavor::Terminal => "terminal-host",
+            Flavor::Agent => "agent-host",
+        }
+    }
+
+    /// The private directory this kind of host's sockets live in. Kept
+    /// apart so that terminal-host discovery never meets an agent host
+    /// (`hosts::dir`).
+    fn socket_dir(self) -> SocketDir {
+        match self {
+            Flavor::Terminal => SocketDir::Hosts,
+            Flavor::Agent => SocketDir::Agents,
+        }
+    }
+
+    /// The host's name in a message.
+    fn what(self) -> &'static str {
+        match self {
+            Flavor::Terminal => "terminal host",
+            Flavor::Agent => "agent host",
+        }
+    }
+}
+
+/// Everything about the program an agent host runs: the agent host's child
+/// spec (`crates/agent-host/CONTRACT.md`, R-B3W16),
+/// minus the tag, which [`spawn_agent_host`] adds.
+///
+/// `argv[0]` must be an absolute path: an agent host does no `PATH` lookup.
+/// A direct agent's launch runs its login shell or the `farhelm` launch shim
+/// there, either of which resolves the agent's own program itself. The
+/// environment can hold credentials, so the spec has no debug formatter.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AgentChildSpec {
+    /// The program and its arguments; `argv[0]` is the program's absolute path.
+    pub argv: Vec<OsString>,
+    /// The working directory, absolute.
+    pub cwd: PathBuf,
+    /// The child's complete environment. The host adds nothing to it.
+    pub env: Vec<(OsString, OsString)>,
+    /// The host's journal budget, in bytes; [`DEFAULT_AGENT_JOURNAL_CAP`]
+    /// unless there is a reason for another.
+    pub journal_cap: u64,
+    /// The runtime's initial checkpoint (`crate::direct_agent::checkpoint`):
+    /// the launch plan, and for a Restart the carried transcript. Every
+    /// direct agent's host starts with one, so a supervisor that adopts the
+    /// host knows what it runs from the host alone.
+    pub initial_checkpoint: Option<Vec<u8>>,
+}
 
 /// Everything about the program a host runs. It reaches the host on stdin
 /// (the host crate's `Spawn`, minus the tag, which [`spawn_host`] adds).
@@ -262,9 +346,45 @@ async fn spawn_host_within(
     deadlines: Deadlines,
 ) -> Result<SpawnedHost, SpawnError> {
     let name = free_host_name(state_dir)?;
-    start_host_within(program, state_dir, name, child, tag, deadlines)?
+    let spec = encode_child(child, tag.encode()?);
+    start_host_within(program, state_dir, name, Flavor::Terminal, spec, deadlines)?
         .finish()
         .await
+}
+
+/// [`spawn_host`] for an agent host: start `farhelm internal agent-host`
+/// for `child`, tagged `tag`, with its socket in `state_dir`'s agent socket
+/// directory, and return once it reported ready.
+pub async fn spawn_agent_host(
+    program: &Path,
+    state_dir: &Path,
+    child: AgentChildSpec,
+    tag: &HostTag,
+) -> Result<SpawnedHost, SpawnError> {
+    let name = free_agent_host_name(state_dir)?;
+    start_agent_host(program, state_dir, name, child, tag)?
+        .finish()
+        .await
+}
+
+/// [`start_host`] for an agent host: run its first stage at `name` in the
+/// agent socket directory, without giving it its spec yet.
+pub fn start_agent_host(
+    program: &Path,
+    state_dir: &Path,
+    name: HostName,
+    child: AgentChildSpec,
+    tag: &HostTag,
+) -> Result<StartingHost, SpawnError> {
+    let spec = encode_agent_child(child, tag.encode()?);
+    start_host_within(
+        program,
+        state_dir,
+        name,
+        Flavor::Agent,
+        spec,
+        Deadlines::default(),
+    )
 }
 
 /// A socket name free in `state_dir`'s socket directory, creating the
@@ -274,9 +394,19 @@ async fn spawn_host_within(
 /// the host relies on the host's own refusal of an existing path, never on
 /// the name staying free.
 pub fn free_host_name(state_dir: &Path) -> Result<HostName, SpawnError> {
+    free_name_of(Flavor::Terminal, state_dir)
+}
+
+/// [`free_host_name`] in the agent hosts' socket directory.
+pub fn free_agent_host_name(state_dir: &Path) -> Result<HostName, SpawnError> {
+    free_name_of(Flavor::Agent, state_dir)
+}
+
+/// A free socket name in `flavor`'s socket directory of `state_dir`.
+fn free_name_of(flavor: Flavor, state_dir: &Path) -> Result<HostName, SpawnError> {
     let state_dir = std::path::absolute(state_dir).map_err(SpawnError::StateDir)?;
-    let hosts = ensure_hosts_dir(&state_dir)?;
-    free_name(&hosts).map(|(name, _)| name)
+    let dir = ensure_socket_dir(flavor.socket_dir(), &state_dir)?;
+    free_name(&dir).map(|(name, _)| name)
 }
 
 /// A host whose first stage is running but has not been given its spec:
@@ -322,35 +452,43 @@ pub fn start_host(
     child: ChildSpec,
     tag: &HostTag,
 ) -> Result<StartingHost, SpawnError> {
-    start_host_within(program, state_dir, name, child, tag, Deadlines::default())
+    let spec = encode_child(child, tag.encode()?);
+    start_host_within(
+        program,
+        state_dir,
+        name,
+        Flavor::Terminal,
+        spec,
+        Deadlines::default(),
+    )
 }
 
-/// [`start_host`] with its deadlines injected.
+/// The shared first-stage start: [`start_host`] or [`start_agent_host`]
+/// with the kind of host, the encoded child spec and the deadlines given.
 fn start_host_within(
     program: &Path,
     state_dir: &Path,
     name: HostName,
-    child: ChildSpec,
-    tag: &HostTag,
+    flavor: Flavor,
+    spec: Vec<u8>,
     deadlines: Deadlines,
 ) -> Result<StartingHost, SpawnError> {
-    let tag = tag.encode()?;
     let state_dir = std::path::absolute(state_dir).map_err(SpawnError::StateDir)?;
-    let hosts = ensure_hosts_dir(&state_dir)?;
+    let hosts = ensure_socket_dir(flavor.socket_dir(), &state_dir)?;
     let socket = name.socket_in(&hosts);
     match std::fs::symlink_metadata(&socket) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(SpawnError::Name(error)),
         Ok(_) => {
             return Err(SpawnError::Name(io::Error::other(format!(
-                "the terminal host socket {} is taken",
+                "the {} socket {} is taken",
+                flavor.what(),
                 socket.display()
             ))));
         }
     }
-    let spec = encode_child(child, tag);
     let mut first = tokio::process::Command::new(program)
-        .args(["internal", "terminal-host", "--socket"])
+        .args(["internal", flavor.subcommand(), "--socket"])
         .arg(&socket)
         .env_clear()
         .stdin(Stdio::piped())
@@ -529,6 +667,31 @@ fn encode_child(child: ChildSpec, tag: Vec<u8>) -> Vec<u8> {
         journal_cap: child.journal_cap,
         tag,
         initial_snapshot: child.initial_snapshot,
+    })
+}
+
+/// An agent host's child spec frame, tag included.
+fn encode_agent_child(child: AgentChildSpec, tag: Vec<u8>) -> Vec<u8> {
+    agent_host::protocol::encode_spawn(&agent_host::protocol::Spawn {
+        argv: child
+            .argv
+            .iter()
+            .map(|arg| arg.as_bytes().to_vec())
+            .collect(),
+        cwd: child.cwd.as_os_str().as_bytes().to_vec(),
+        env: child
+            .env
+            .iter()
+            .map(|(name, value)| {
+                let mut entry = name.as_bytes().to_vec();
+                entry.push(b'=');
+                entry.extend_from_slice(value.as_bytes());
+                entry
+            })
+            .collect(),
+        journal_cap: child.journal_cap,
+        tag,
+        initial_checkpoint: child.initial_checkpoint,
     })
 }
 

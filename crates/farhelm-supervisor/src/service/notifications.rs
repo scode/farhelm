@@ -526,12 +526,11 @@ impl Supervisor {
             {
                 continue;
             }
+            let continues_none = super::status::continues_no_conversation(entry);
             let conversation = {
                 let capture = entry.run.capture.lock().expect("capture mutex poisoned");
-                if entry.snapshot.restart_offer(
-                    capture.committed_conversation(),
-                    capture.committed_ownership_version().unwrap_or(0),
-                ) != farhelm_proto::RestartOffer::Resume
+                if super::status::entry_restart_offer(entry, continues_none, &capture)
+                    != farhelm_proto::RestartOffer::Resume
                 {
                     continue;
                 }

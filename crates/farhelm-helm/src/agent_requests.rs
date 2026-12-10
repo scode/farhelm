@@ -3085,13 +3085,15 @@ async fn agent_delete(
 }
 
 /// The delete card and dispatch share this guard. Unknown status carries
-/// the same consent requirement as a program known to be running.
+/// the same consent requirement as a program known to be running, and so
+/// does a directly integrated agent's Error, whose process may still run
+/// (`SessionInfo::agent_known_ended`).
 fn agent_delete_guard(
     info: &farhelm_proto::SessionInfo,
     stop_if_running: bool,
 ) -> Result<farhelm_proto::DeleteGuard, String> {
     use farhelm_proto::DeleteGuard;
-    if info.status.has_ended() && info.tabs.is_empty() {
+    if info.agent_known_ended() && info.tabs.is_empty() {
         Ok(DeleteGuard::NothingAlive)
     } else if !stop_if_running {
         let program = match ApprovalLaunchKind::of(&info.launch) {
@@ -3104,7 +3106,7 @@ fn agent_delete_guard(
         Err(format!(
             "the target session's {program} or terminal tabs may still be running; pass --stop-if-running to permit stopping them before deletion"
         ))
-    } else if info.status.has_ended() {
+    } else if info.agent_known_ended() {
         Ok(DeleteGuard::AgentEnded)
     } else {
         Ok(DeleteGuard::Unconditional)
@@ -8572,7 +8574,9 @@ mod tests {
 
     /// A delete's guard follows the displayed state, even with explicit
     /// stop consent. An ended agent with open tabs never authorizes killing
-    /// an agent restarted while the card waits; unknown is conservatively live.
+    /// an agent restarted while the card waits; unknown is conservatively live,
+    /// and so is a directly integrated agent's Error, whose agent may still
+    /// run, while a terminal agent's Error still guards as ended.
     #[farhelm_testtrace::test]
     fn agent_delete_guard_covers_ended_tabs_live_and_unknown_states() {
         use farhelm_proto::DeleteGuard;
@@ -8596,6 +8600,43 @@ mod tests {
                 expected == DeleteGuard::NothingAlive
             );
         }
+
+        // An Antigravity (ACP) session's Error can leave its agent running,
+        // idle: the card must ask for stop consent and the dispatch send no
+        // guard that the supervisor would refuse for that same agent, while
+        // a terminal agent's Error is a program that never ran.
+        let error = SessionStatus::Error {
+            detail: "the agent ended before its session opened".into(),
+        };
+        let mut direct = session_info("target", error.clone());
+        direct.agent_kind = farhelm_proto::AgentKind::AntigravityAcp;
+        assert_eq!(
+            agent_delete_guard(&direct, true).unwrap(),
+            DeleteGuard::Unconditional
+        );
+        assert!(agent_delete_guard(&direct, false).is_err());
+        // With a tab open too, the guard still cannot claim the agent ended:
+        // `AgentEnded` would be refused for that same live agent.
+        direct
+            .tabs
+            .push(farhelm_proto::TabInfo { id: "tab".into() });
+        assert_eq!(
+            agent_delete_guard(&direct, true).unwrap(),
+            DeleteGuard::Unconditional
+        );
+        let mut terminal = session_info("target", error);
+        terminal.agent_kind = farhelm_proto::AgentKind::Claude;
+        assert_eq!(
+            agent_delete_guard(&terminal, true).unwrap(),
+            DeleteGuard::NothingAlive
+        );
+        terminal
+            .tabs
+            .push(farhelm_proto::TabInfo { id: "tab".into() });
+        assert_eq!(
+            agent_delete_guard(&terminal, true).unwrap(),
+            DeleteGuard::AgentEnded
+        );
     }
 
     /// Without stop consent, the refusal names the program that would be

@@ -180,7 +180,8 @@ enforced_by: review
 ### R-G8JK3: The prompt is appended after expansion
 
 The arguments go into the launch shim spec for this create only, so the prompt text is never subject to that expansion
-and is not part of the stored launch.
+and is not part of the stored launch. A directly integrated agent's initial prompt is not an argument: its runtime sends
+it as the first turn over the protocol (R-A6JEC), and it is no part of the stored launch either.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::initial_prompt_is_appended_after_expansion_only_for_its_create

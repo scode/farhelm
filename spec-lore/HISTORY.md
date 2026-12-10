@@ -225,6 +225,9 @@ where a later entry describes one of those decisions at more length, it repeats 
   Restart asks only about a working agent, settling the open question between P0432.6 (an agent restarts or is replaced
   only when the user chooses and confirms) and I0431.2 (the interrupted card's Restart starts without confirmation);
   source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-GYJQN): the maintainer approved a third recorded backend kind, the agent host of a directly integrated
+  agent, beside tmux and the terminal host; source: maintainer decision 2026-12-08, on the planning questions page of
+  the `directly-integrated-harnesses-acp` plan
 - 2026-12-09 (R-6D400): the terminal host wire trigger began to cover agent hosts and their checkpoints, since an agent
   host outlives releases the same way and shares the terminal host's connection frames; its title became "Concern
   trigger: terminal and agent host wire" to match. The supervisor's fixed lifecycle codec (`hosts/lifecycle.rs`), which
@@ -241,6 +244,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   sweep of a killed run's leftovers, the supervisor's start-up sweep of unknown or superseded launch marks, and the
   desktop app's `desktop-supervisor.json` ownership marker are recorded in
   `spec-lore/crates/farhelm-supervisor/src/installation/HISTORY.md`; source: I0736.11, I0747.6, I0745.5.
+- 2026-12-08 (R-7NVTN, R-45HRB): the maintainer approved a start-up reclaim of orphaned agent hosts, mirroring the
+  terminal-host one (R-AVBFC, R-ZS4XF): safe when the database went backwards, and leaving alone any host it cannot read
+  (R-3PDFZ); before it, R-7NVTN's approved start-up sweeps covered terminal hosts only; source: maintainer decision
+  2026-12-08, on the planning questions page of the `directly-integrated-harnesses-acp` plan
 - 2026-12-09 (R-7NVTN): the maintainer limited the rule to the user-facing product, so maintainer tooling no longer
   needs a case-by-case approval for its locks or sweeps; the rule came from a desktop-app cleanup problem and had been
   read as covering tooling only because it sits in the repository-wide principles; source: the maintainer's instruction
@@ -552,6 +559,10 @@ retired: R-ZP6WB
   then the can wiggles) and I0424.15 (the flight not built yet); the code plays only the wiggle until an overlay above
   the sidebar exists, and no code change is asked for now; source: resolved on the maintainer's behalf 2026-12-08, at
   their request, as a question needing no product judgment
+- 2026-12-08 (R-20EX4, R-P0G71): the maintainer approved that a directly integrated agent's checkout preparation (clone,
+  spare take, post-clone command) runs non-interactively, with Git's terminal prompts off and its output shown as
+  notices before the agent's protocol takes over the pipes, since such a session has no terminal; source: maintainer
+  decision 2026-12-08, on the planning questions page of the `directly-integrated-harnesses-acp` plan
 
 ## Sessions list and session view
 
@@ -579,6 +590,10 @@ retired: R-ZP6WB
 - 2026-12-08 (R-TSY1J): the maintainer approved leaving experimental directly integrated agents out of the empty-fleet
   Welcome pane's agent marks; source: maintainer decision 2026-12-08, on the planning questions page of the
   `directly-integrated-harnesses-acp` plan
+- 2026-12-08 (R-2FVZK, R-X3YRS): the maintainer approved that a directly integrated agent's status after a supervisor
+  restart comes back from its agent host's checkpoint and journal rather than from sampled screens, and that its switch
+  to an unrestricted mode mid-session latches the same observed-YOLO shield a status-line reading does; source:
+  maintainer decision 2026-12-08, on the planning questions page of the `directly-integrated-harnesses-acp` plan
 - 2026-12-10 (R-KAMR0): said in R-KAMR0's detail that for a directly integrated agent a prompt, a permission answer or a
   cancel counts as typing into its terminal and a change of mode or setting does not, and pointed to it from the
   summary, so that the product rule carries the clearing the maintainer approved on 2026-12-08 together with R-8XZ82;
@@ -586,6 +601,12 @@ retired: R-ZP6WB
   what the user types or clicks in such a session, only a shell tab's input clears the mark; source: answered on the
   maintainer's behalf 2026-12-10 by the plans landing monitor, on a block of the `directly-integrated-harnesses-acp`
   plan
+- 2026-12-10 (R-NDD3T, R-158VX): widened Error to a directly integrated agent whose program started but whose protocol
+  session could not be opened or kept (a failed protocol start, a conversation a start or Restart could not continue, a
+  Guarded launch the agent cannot guard, or the agent closing its output without exiting), shown with a message naming
+  the cause and kept after the process ends; before it, both rules defined Error only as a process that could not start,
+  so such a session would have read as Idle and then Exited; source: answered on the maintainer's behalf 2026-12-10 by
+  the plans landing monitor, on a block raised while landing the `directly-integrated-harnesses-acp` plan
 
 ## Deleting sessions
 
@@ -646,6 +667,17 @@ retired: R-M5WZD
   "Resume is never silently turned into fresh" covers a conversation that still exists, and the maintainer's 2026-11-26
   missing-Claude-transcript fresh start, which tells the user nothing, is the one case in which Restart starts fresh;
   source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-4JAN2, R-H4XZZ, R-A01NM, R-TK73X): the maintainer approved conversation identity for directly integrated
+  harnesses: the session identifier the agent's protocol reports is admitted as the accepted report beside hook, plugin
+  and extension reports (R-H4XZZ was confirmed 2026-10-01 for those channels only), the vendor discriminator is scoped
+  to the external channels, and a Restart keeps the old transcript above a separator when the protocol resumes, or
+  replaces it with the agent's own replay when it loads; source: maintainer decision 2026-12-08, on the planning
+  questions page of the `directly-integrated-harnesses-acp` plan
+- 2026-12-10 (R-C34JG): decided that a directly integrated agent's refusal of Restart states no timing and names the
+  conversation the session kept instead, since its "not captured" offer can stand for a run whose agent can continue no
+  conversation, where the timing never comes true; the agent instructions keep the timing; source: answered on the
+  maintainer's behalf 2026-12-10 by the plans landing monitor, on a block of the `directly-integrated-harnesses-acp`
+  plan
 
 ## Launch templates
 
@@ -719,6 +751,10 @@ retired: R-M5WZD
 - 2026-12-08 (R-W9PAV): the maintainer decided that a user's tab Close that fails while the shell still runs is reported
   and left to the user to retry, with no automatic retry, writing down the behavior the code already had; source:
   maintainer decision 2026-12-08
+- 2026-12-08 (R-XSEK7, R-6GBV1, R-EQ4P1, R-X38E6): the maintainer approved that a directly integrated agent runs in an
+  agent host rather than a terminal host, under the same stance that the host and its socket are an implementation
+  detail, not an interface, which until then named terminal hosts only; source: maintainer decision 2026-12-08, on the
+  planning questions page of the `directly-integrated-harnesses-acp` plan
 
 ## Attachments, file links and downloads
 

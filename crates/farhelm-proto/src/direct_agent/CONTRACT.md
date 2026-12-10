@@ -25,15 +25,17 @@ than a grid is R-HJEGZ.
 - R-W3HK1: Each message is one `t`-tagged JSON object in one data frame, in both directions; the format follows the
   protocol version, like the grid's (R-D8EV6).
 - R-6A50T: An attach's catch-up is one snapshot of the session's state and most recent transcript, then live events with
-  nothing replayed between; a snapshot never nests another.
+  nothing replayed between; a snapshot never nests another; held prompts appear in it until sent, and a prompt's
+  `UserPrompt` comes only when it goes to the agent.
 
 **Decoding and bounds**
 
 - R-77XBE: Decoding is hardened as the grid's is (R-29ZYE): length before parsing, objects only, unknown `t` refused,
   every identifier, label and list bounded; identifiers refuse control characters.
 - R-7KWMV: An output message is at most 1 MiB and an input message at most 64 KiB; an encoded prompt is held to 60 KiB,
-  strictly below the input ceiling (R-4DZA6).
-- R-MQ6EB: A prompt's attachments are at most 32 absolute host paths (from the upload pipeline), never file contents.
+  strictly below the input ceiling (R-4DZA6), and the composer and the supervisor both enforce that bound.
+- R-MQ6EB: A prompt's attachments are at most 32 absolute host paths of at most 4096 bytes without control characters
+  (the app sends upload paths; nothing checks that), never file contents.
 
 ## Rules
 
@@ -60,8 +62,9 @@ test:crates/farhelm-proto/src/direct_agent/tests.rs::unknown_fields_are_tolerate
 
 The snapshot holds the advertised modes and choices, the plan, the turn in progress, every pending permission request,
 the prompts the supervisor accepted and holds until the agent is free, and the most recent transcript that fits, with a
-flag when earlier events were dropped. Every other event can appear in its transcript, so a viewer renders replayed and
-live events alike.
+flag when earlier events were dropped. It holds these within the output bound (R-7KWMV); what gives way first is the
+supervisor's (R-ZE9PQ). Every other event can appear in its transcript, so a viewer renders replayed and live events
+alike.
 
 A prompt's `UserPrompt` comes when the prompt goes to the agent, followed by its turn's `TurnStarted`; until then a held
 prompt is visible only in a snapshot's held prompts. A viewer whose prompt's fate a reconnect cut off therefore finds it
@@ -90,7 +93,8 @@ test:crates/farhelm-proto/src/direct_agent/tests.rs::decode_holds_prompts_to_the
 
 ### R-MQ6EB: Attachments
 
-Each path is absolute, at most 4096 bytes, and holds no NUL or control character. Decoding checks only that shape; that
-a path came from the upload pipeline is the supervisor's to check, not the protocol's.
+Each path is absolute, at most 4096 bytes, and holds no NUL or control character. Decoding checks only that shape.
+Nothing checks that a path came from the upload pipeline: the supervisor passes every path to the agent, because it
+trusts its owning helm (R-BN9KY).
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::attachments_are_host_paths

@@ -102,7 +102,7 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-1DHJ0: For conversation-reporting agents, the reason names the agent and when Restart normally becomes available, or
   says the conversation was never captured, and invites feedback.
 - R-C34JG: The supervisor's refusal of such a Restart and the agent instructions state the same timing, without the
-  feedback invitation.
+  feedback invitation; a directly integrated agent's refusal names the conversation the session kept instead (R-A6JEC).
 - R-CTR2H: An unavailable plain Restart does not hide an independently available Restart with; the menu stays available
   to inspect reasons.
 - R-GG433: Replace has its own anchored danger confirmation with neutral cancellation.
@@ -434,9 +434,19 @@ review
 
 ### R-C34JG: The same timing everywhere
 
-The timing is the same per-agent timing as the UI explanation of R-1DHJ0.
+For a conversation-reporting agent other than a directly integrated one, the timing is the same per-agent timing as the
+UI explanation of R-1DHJ0.
 
-enforced_by: review
+A directly integrated agent's refusal states no timing. When the session kept a conversation its current run cannot
+continue, the refusal names that conversation (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). The agent
+instructions keep the agent's timing: they say what normally happens, before any session exists.
+
+Why: the same offer can stand for a run that has not reported yet and for one whose agent can continue no conversation,
+where the timing never comes true.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::a_direct_agents_restart_refusal_names_no_timing,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_continues_none_refusal_names_the_kept_conversation,
+review
 
 ### R-CTR2H: Restart with stays reachable
 

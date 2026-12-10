@@ -1559,6 +1559,7 @@ fn with_terminal(entry: &SessionEntry, terminal: Option<HostTerminal>) -> Sessio
     SessionEntry {
         info: entry.info.clone(),
         terminal,
+        direct: None,
         run: entry.run.clone(),
         session: entry.session.clone(),
         snapshot: entry.snapshot.clone(),
@@ -4729,6 +4730,7 @@ async fn host_session_with(
             id.clone(),
             Arc::new(SessionEntry {
                 terminal: Some(old.clone()),
+                direct: None,
                 info: entry.info.clone(),
                 run: entry.run.clone(),
                 session: entry.session.clone(),
@@ -4992,6 +4994,7 @@ async fn host_agent_with_an_earlier_start(
         let entry = sessions.get(&id).cloned().expect("the created session");
         let installed = Arc::new(SessionEntry {
             terminal: Some(current.clone()),
+            direct: None,
             info: entry.info.clone(),
             run: entry.run.clone(),
             session: entry.session.clone(),

@@ -413,12 +413,14 @@ impl Supervisor {
     /// Called by `Supervisor::open_tab` on its supervisor-owned task, under
     /// the session's lifecycle claim, once the gate passed and the working
     /// directory was checked: `agent` is the session's agent terminal, which
-    /// gives the tab's size and `cwd` the directory the tab enters.
+    /// gives the tab's size (a directly integrated agent has none, and its
+    /// tab starts at [`DEFAULT_TAB_SIZE`]), and `cwd` the directory the tab
+    /// enters.
     pub(super) async fn open_host_tab(
         &self,
         entry: &SessionEntry,
         session_token: &str,
-        agent: &HostTerminal,
+        agent: Option<&HostTerminal>,
         cwd: &str,
     ) -> Result<TabInfo, RequestError> {
         let session_id = entry.info.id.as_str();
@@ -427,7 +429,9 @@ impl Supervisor {
         let scoped = !scope_prefix.is_empty();
         let env = self.tab_environment(session_id, session_token, &tab_id);
         let (argv, shell) = self.tab_command(cwd, scope_prefix).await;
-        let size = Self::agent_terminal_size(agent).unwrap_or(DEFAULT_TAB_SIZE);
+        let size = agent
+            .and_then(Self::agent_terminal_size)
+            .unwrap_or(DEFAULT_TAB_SIZE);
         let record = crate::launch::tab_host_record_path(&self.state_dir, session_id, &tab_id);
         let tag = HostTag {
             session_id: session_id.to_string(),

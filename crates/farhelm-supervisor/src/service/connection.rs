@@ -13,7 +13,7 @@ use super::capture::{handoff_seen_before_input, note_first_input, submits_a_line
 use super::channels::ConnectionChannels;
 use super::core::{Supervisor, error_kind};
 use super::handlers::{handle_control, handle_restricted_control};
-use super::terminals::{ActiveAttach, AttachmentKey, TerminalId, join_forwarder};
+use super::terminals::{ActiveAttach, AttachInput, AttachmentKey, TerminalId, join_forwarder};
 use super::uploads::{UPLOAD_PRIORITY_QUEUE, UploadCommand, UploadRoute, UploadSignal};
 use anyhow::Context;
 use farhelm_proto::grid::GridInput;
@@ -473,7 +473,20 @@ where
                     // here, and a channel that turns out to have lost its
                     // attachment is dropped from the map after the borrow
                     // ends (`stale_route` below) rather than mid-arm.
-                    let stale_route = if let Some(route) = channels.input(frame.channel) {
+                    //
+                    // A directly integrated agent's attachment takes
+                    // `DirectAgentInput` messages, not grid input, and has
+                    // none of the typed-prompt bookkeeping below (no
+                    // screen to read, no line to submit); its own module
+                    // routes it under the same ownership check.
+                    let stale_route = if let Some(route) = channels.input(frame.channel)
+                        && route.key.terminal == TerminalId::Agent
+                        && route.entry.snapshot.kind.stream_kind()
+                            == farhelm_proto::StreamKind::DirectAgent
+                    {
+                        super::direct_stream::route_input(&sup, &tx, route, frame.channel, &frame.body)
+                            .await
+                    } else if let Some(route) = channels.input(frame.channel) {
                         let entry = &route.entry;
                         let input = GridInput::decode(&frame.body);
                         // Skip the metadata probe for frames that cannot
@@ -528,8 +541,13 @@ where
                         // `attachments` (`.remove`) under the SAME lock
                         // hold — no gap where a takeover could interleave.
                         let send_result = match attachments.get_mut(&route.key) {
-                            Some(a) if a.channel == frame.channel && a.notify.same_channel(&tx) => {
-                                Some(a.input.send_input(input))
+                            Some(ActiveAttach {
+                                channel,
+                                notify,
+                                input: AttachInput::Grid(grid),
+                                ..
+                            }) if *channel == frame.channel && notify.same_channel(&tx) => {
+                                Some(grid.send_input(input))
                             }
                             _ => None,
                         };

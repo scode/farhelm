@@ -1,0 +1,442 @@
+//! The direct agent's checkpoint: the blob the runtime hands its agent host,
+//! and reads back from it when it adopts the host again.
+//!
+//! **Every format this module ever writes is read by every later
+//! supervisor** (`CONTRACT.md`, R-AE47K). An agent host outlives
+//! supervisor upgrades and holds only the latest checkpoint (its initial
+//! one included), so the blob a supervisor of one release wrote is the only
+//! state a supervisor of any later release can adopt the session from. A
+//! format is therefore frozen once it ships: a change is a new format
+//! version beside it, never an edit of it, and each emitted format keeps a
+//! golden blob under test (`tests/fixtures/direct-agent-checkpoint/`).
+//!
+//! ## Layout
+//!
+//! `FHDA`, then the format version as a big-endian u16, then the format's
+//! body. Format 1's body is one JSON object ([`CheckpointV1`]): the launch
+//! plan, the protocol driver's state, and the runtime's. The parts the
+//! format owns are decoded strictly (`deny_unknown_fields`), so a blob that
+//! does not match the format exactly is refused rather than half-read. The
+//! parts that hold the stream's own types (transcript events, the driver's
+//! session meta and plan) are kept as JSON values and decoded tolerantly:
+//! the stream's types change with the helm protocol, and an event a later
+//! build cannot read costs that event (an omitted marker in its place), not
+//! the session.
+//!
+//! ## Restored blobs are untrusted
+//!
+//! The blob comes back from a process on the same machine that the
+//! supervisor did not write as itself, so a restore treats it like any
+//! other input crossing a boundary (R-N3SAM, R-VTYRT, R-4QTDA): the size
+//! is checked before parsing, every list the runtime keeps is bounded
+//! again, every restored event is validated and fitted to the stream's
+//! bounds, and anything that fails is either dropped (an event) or makes
+//! the whole blob unreadable (the format's own structure). An unreadable
+//! blob leaves the host unavailable and intact: never killed, never
+//! overwritten (`super::runtime`).
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use farhelm_proto::direct_agent::{DirectAgentOutput, NoticeKind};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::driver::{LaunchPlan, OutboundKind};
+use super::transcript::{MAX_EVENT_BYTES, TRANSCRIPT_EVENTS, encoded_len, fit_event};
+
+/// The blob's first four bytes.
+pub(crate) const MAGIC: [u8; 4] = *b"FHDA";
+
+/// The format version this build writes.
+pub(crate) const FORMAT_V1: u16 = 1;
+
+/// The most a checkpoint this build writes may hold. Well under the agent
+/// host's `MAX_CHECKPOINT` (16 MiB): the budgets below keep a checkpoint
+/// far smaller in practice, and an encoder that still meets this bound
+/// sheds the oldest transcript rather than stop checkpointing.
+pub(crate) const CHECKPOINT_BUDGET: usize = 12 * 1024 * 1024;
+
+/// The most output-line bytes a checkpoint carries per pipe, and so the
+/// longest stdout line the runtime reassembles: a longer one is dropped
+/// with a notice (`super::runtime`). An ACP message this long is a tool
+/// call carrying a very large diff; 4 MiB keeps those whole while leaving
+/// the checkpoint inside its budget.
+pub(crate) const MAX_PARTIAL: usize = 4 * 1024 * 1024;
+
+/// The most outbound messages a checkpoint records as not yet written. The
+/// runtime refuses new input past [`MAX_INTENT_BYTES`] long before this.
+pub(crate) const MAX_INTENTS: usize = 4096;
+
+/// The most bytes of outbound messages the runtime holds unwritten: past
+/// it, the agent is not reading its input, and new input is refused rather
+/// than queued without bound.
+pub(crate) const MAX_INTENT_BYTES: usize = 2 * 1024 * 1024;
+
+/// The most stderr lines kept for an error excerpt.
+pub(crate) const MAX_STDERR_TAIL: usize = 5;
+
+// ---- Format 1 ------------------------------------------------------------------
+//
+// Frozen: R-AE47K. Fields are never renamed, retyped or removed, and none
+// is added; a change is format 2.
+
+/// Format 1's body, as this build writes it.
+#[derive(Debug, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CheckpointV1Out {
+    pub(crate) plan: LaunchPlan,
+    pub(crate) protocol: String,
+    pub(crate) driver: Value,
+    pub(crate) runtime: RuntimeV1Out,
+}
+
+/// Format 1's body, as any build reads it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckpointV1In {
+    plan: LaunchPlan,
+    protocol: String,
+    driver: Value,
+    runtime: RuntimeV1In,
+}
+
+/// The runtime's part of format 1, written. The transcript is written in
+/// the stream's own encoding, the one [`RuntimeV1In`] reads back as values.
+#[derive(Debug, Serialize)]
+pub(crate) struct RuntimeV1Out {
+    pub(crate) transcript: Vec<DirectAgentOutput>,
+    pub(crate) earlier_omitted: bool,
+    pub(crate) set_aside: Option<Vec<DirectAgentOutput>>,
+    pub(crate) stdout_partial: String,
+    pub(crate) stderr_partial: String,
+    pub(crate) stdout_skipping: bool,
+    /// Whether the runtime is discarding an overlong stderr line up to its
+    /// newline. Written only when set, and read as unset when absent, so
+    /// checkpoints written before it was added stay byte-identical and
+    /// decode as before.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) stderr_skipping: bool,
+    pub(crate) stderr_tail: Vec<String>,
+    pub(crate) stderr_notices: u32,
+    pub(crate) intents: Vec<IntentV1>,
+    pub(crate) exit: Option<ExitV1>,
+    pub(crate) stdout_closed: bool,
+    pub(crate) stderr_closed: bool,
+    pub(crate) last_activity_ms: u64,
+    pub(crate) error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RuntimeV1In {
+    transcript: Vec<Value>,
+    earlier_omitted: bool,
+    set_aside: Option<Vec<Value>>,
+    stdout_partial: String,
+    stderr_partial: String,
+    stdout_skipping: bool,
+    #[serde(default)]
+    stderr_skipping: bool,
+    stderr_tail: Vec<String>,
+    stderr_notices: u32,
+    intents: Vec<IntentV1>,
+    exit: Option<ExitV1>,
+    stdout_closed: bool,
+    stderr_closed: bool,
+    last_activity_ms: u64,
+    error: Option<String>,
+}
+
+/// An outbound message recorded before it is sent (the write-ahead
+/// record): its bytes, what it is, and the input position its `Input`
+/// starts at, once one is assigned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct IntentV1 {
+    /// The input position its bytes start at, or none when none was
+    /// assigned yet (it was never sent).
+    pub(crate) start: Option<u64>,
+    /// The whole message, newline included, base64.
+    pub(crate) bytes: String,
+    pub(crate) kind: OutboundKind,
+}
+
+/// How the agent's process ended, as the host reported it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ExitV1 {
+    pub(crate) code: Option<i32>,
+    pub(crate) signal: Option<i32>,
+}
+
+// ---- Decoded -------------------------------------------------------------------
+
+/// A checkpoint as the runtime restores from it, whatever format it came
+/// in: checked, bounded and fitted.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Restored {
+    pub(crate) plan: LaunchPlan,
+    pub(crate) protocol: String,
+    pub(crate) driver: Value,
+    pub(crate) transcript: Vec<DirectAgentOutput>,
+    pub(crate) earlier_omitted: bool,
+    pub(crate) set_aside: Option<Vec<DirectAgentOutput>>,
+    pub(crate) stdout_partial: Vec<u8>,
+    pub(crate) stderr_partial: Vec<u8>,
+    pub(crate) stdout_skipping: bool,
+    pub(crate) stderr_skipping: bool,
+    pub(crate) stderr_tail: Vec<String>,
+    pub(crate) stderr_notices: u32,
+    pub(crate) intents: Vec<RestoredIntent>,
+    pub(crate) exit: Option<ExitV1>,
+    pub(crate) stdout_closed: bool,
+    pub(crate) stderr_closed: bool,
+    pub(crate) last_activity_ms: u64,
+    pub(crate) error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RestoredIntent {
+    pub(crate) start: Option<u64>,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) kind: OutboundKind,
+}
+
+/// Why a blob could not be restored. The runtime shows the reason in the
+/// session's status and leaves the host alone.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum Unreadable {
+    #[error("the checkpoint is {0} bytes, too short for its header")]
+    Short(usize),
+    #[error("the checkpoint is {len} bytes, over the {max}-byte bound")]
+    TooLarge { len: usize, max: usize },
+    #[error("the checkpoint is not a direct agent's")]
+    Magic,
+    #[error("the checkpoint is in format {0}, which this build cannot read")]
+    Format(u16),
+    #[error("the checkpoint's body does not decode: {0}")]
+    Body(String),
+    #[error("the checkpoint breaks a bound: {0}")]
+    Bound(String),
+}
+
+impl Unreadable {
+    /// Whether a newer Farhelm wrote the checkpoint: its format is past
+    /// every one this build knows. Updating Farhelm can then read it. The
+    /// other causes are a corrupt or hostile blob, not a newer writer: a
+    /// newer build that writes a format this one knows keeps its frozen
+    /// fields as they were (R-AE47K), so this build still reads it.
+    pub(crate) fn is_newer_format(&self) -> bool {
+        matches!(self, Self::Format(format) if *format > FORMAT_V1)
+    }
+}
+
+/// Encode a format-1 body. A body over [`CHECKPOINT_BUDGET`] is shed from
+/// the oldest transcript until it fits, with the drop marked; the set-aside
+/// transcript of an interrupted history load goes first.
+///
+/// Runs on the blocking pool (`super::runtime`): the body can be megabytes.
+pub(crate) fn encode_v1(mut body: CheckpointV1Out) -> Vec<u8> {
+    loop {
+        let mut blob = Vec::with_capacity(64 * 1024);
+        blob.extend_from_slice(&MAGIC);
+        blob.extend_from_slice(&FORMAT_V1.to_be_bytes());
+        serde_json::to_writer(&mut blob, &body).expect("a checkpoint body always encodes");
+        if blob.len() <= CHECKPOINT_BUDGET {
+            return blob;
+        }
+        // A bug in a budget above: the checkpoint still goes out, smaller.
+        tracing::error!(
+            len = blob.len(),
+            "a direct agent checkpoint met its budget; shedding the oldest transcript"
+        );
+        if body.runtime.set_aside.take().is_some() {
+            continue;
+        }
+        let transcript = &mut body.runtime.transcript;
+        if transcript.is_empty() {
+            // Nothing left to shed but state the session cannot lose; the
+            // budget is far under the host's bound, so this still fits it.
+            return blob;
+        }
+        let keep = transcript.len() / 2;
+        transcript.drain(..transcript.len() - keep);
+        body.runtime.earlier_omitted = true;
+    }
+}
+
+/// Decode a blob of any format this build reads.
+///
+/// Runs on the blocking pool (`super::runtime`).
+pub(crate) fn decode(blob: &[u8]) -> Result<Restored, Unreadable> {
+    let max = agent_host::protocol::MAX_CHECKPOINT;
+    if blob.len() > max {
+        return Err(Unreadable::TooLarge {
+            len: blob.len(),
+            max,
+        });
+    }
+    if blob.len() < MAGIC.len() + 2 {
+        return Err(Unreadable::Short(blob.len()));
+    }
+    if blob[..MAGIC.len()] != MAGIC {
+        return Err(Unreadable::Magic);
+    }
+    let version = u16::from_be_bytes([blob[4], blob[5]]);
+    match version {
+        FORMAT_V1 => decode_v1(&blob[6..]),
+        other => Err(Unreadable::Format(other)),
+    }
+}
+
+fn decode_v1(body: &[u8]) -> Result<Restored, Unreadable> {
+    // The body must be an object: serde reads a struct from an array too,
+    // which no writer of this format produced.
+    if body.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(Unreadable::Body("the body is not a JSON object".into()));
+    }
+    let body: CheckpointV1In =
+        serde_json::from_slice(body).map_err(|error| Unreadable::Body(error.to_string()))?;
+    let runtime = body.runtime;
+    if runtime.transcript.len() > TRANSCRIPT_EVENTS {
+        return Err(bound(format!(
+            "{} transcript events, over {TRANSCRIPT_EVENTS}",
+            runtime.transcript.len()
+        )));
+    }
+    if runtime
+        .set_aside
+        .as_ref()
+        .is_some_and(|events| events.len() > TRANSCRIPT_EVENTS)
+    {
+        return Err(bound("a set-aside transcript over its bound".into()));
+    }
+    if runtime.intents.len() > MAX_INTENTS {
+        return Err(bound(format!(
+            "{} unwritten messages, over {MAX_INTENTS}",
+            runtime.intents.len()
+        )));
+    }
+    if runtime.stderr_tail.len() > MAX_STDERR_TAIL {
+        return Err(bound("a stderr excerpt over its bound".into()));
+    }
+    let stdout_partial = unbase64("stdout line", &runtime.stdout_partial)?;
+    let stderr_partial = unbase64("stderr line", &runtime.stderr_partial)?;
+    if stdout_partial.len() > MAX_PARTIAL || stderr_partial.len() > MAX_PARTIAL {
+        return Err(bound("a partial output line over its bound".into()));
+    }
+    let mut intents = Vec::with_capacity(runtime.intents.len());
+    let mut intent_bytes = 0usize;
+    for intent in runtime.intents {
+        let bytes = unbase64("unwritten message", &intent.bytes)?;
+        if bytes.is_empty() || bytes.len() > agent_host::protocol::MAX_INPUT {
+            return Err(bound(
+                "an unwritten message outside 1 to MAX_INPUT bytes".into(),
+            ));
+        }
+        intent_bytes += bytes.len();
+        intents.push(RestoredIntent {
+            start: intent.start,
+            bytes,
+            kind: intent.kind,
+        });
+    }
+    if intent_bytes > MAX_INTENT_BYTES + agent_host::protocol::MAX_INPUT {
+        return Err(bound("unwritten messages over their bound".into()));
+    }
+    // Positions of the messages that have one must run in order without
+    // overlapping: they were assigned one after another from one space.
+    let mut next: Option<u64> = None;
+    for intent in &intents {
+        if let Some(start) = intent.start {
+            if next.is_some_and(|next| start < next) {
+                return Err(bound("unwritten messages overlap".into()));
+            }
+            next = Some(
+                start
+                    .checked_add(intent.bytes.len() as u64)
+                    .ok_or_else(|| bound("an input position overflows".into()))?,
+            );
+        }
+    }
+    let error = runtime
+        .error
+        .map(|text| super::transcript::clamp_label(&text));
+    let stderr_tail = runtime
+        .stderr_tail
+        .iter()
+        .map(|line| super::transcript::clamp_text(line, 512))
+        .collect();
+    Ok(Restored {
+        plan: body.plan,
+        protocol: body.protocol,
+        driver: body.driver,
+        transcript: restore_events(runtime.transcript),
+        earlier_omitted: runtime.earlier_omitted,
+        set_aside: runtime.set_aside.map(restore_events),
+        stdout_partial,
+        stderr_partial,
+        stdout_skipping: runtime.stdout_skipping,
+        stderr_skipping: runtime.stderr_skipping,
+        stderr_tail,
+        stderr_notices: runtime.stderr_notices,
+        intents,
+        exit: runtime.exit,
+        stdout_closed: runtime.stdout_closed,
+        stderr_closed: runtime.stderr_closed,
+        last_activity_ms: runtime.last_activity_ms,
+        error,
+    })
+}
+
+fn bound(detail: String) -> Unreadable {
+    Unreadable::Bound(detail)
+}
+
+fn unbase64(what: &str, text: &str) -> Result<Vec<u8>, Unreadable> {
+    BASE64
+        .decode(text)
+        .map_err(|error| Unreadable::Body(format!("the {what} is not base64: {error}")))
+}
+
+/// Base64 for a format-1 byte field.
+pub(crate) fn base64(bytes: &[u8]) -> String {
+    BASE64.encode(bytes)
+}
+
+/// Restored events, each decoded, validated and fitted on its own: a run of
+/// events that cannot be read becomes one notice saying so, and the rest
+/// are kept.
+fn restore_events(values: Vec<Value>) -> Vec<DirectAgentOutput> {
+    let mut events = Vec::with_capacity(values.len());
+    let mut unreadable = false;
+    for value in values {
+        let event = serde_json::from_value::<DirectAgentOutput>(value)
+            .ok()
+            .filter(|event| !matches!(event, DirectAgentOutput::Snapshot(_)))
+            .filter(|event| event.validate().is_ok());
+        match event {
+            Some(event) => {
+                unreadable = false;
+                for part in fit_event(event) {
+                    if encoded_len(&part) <= MAX_EVENT_BYTES {
+                        events.push(part);
+                    }
+                }
+            }
+            None if !unreadable => {
+                unreadable = true;
+                events.push(DirectAgentOutput::Notice {
+                    kind: NoticeKind::Warning,
+                    text: "part of the earlier transcript could not be read and is not shown"
+                        .to_string(),
+                });
+            }
+            None => {}
+        }
+    }
+    events
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

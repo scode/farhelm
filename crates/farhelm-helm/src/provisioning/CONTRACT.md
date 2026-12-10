@@ -344,8 +344,8 @@ rule here that starts "Beyond R-..." adds to that product rule.
   directory, then `/usr/local/bin:/usr/bin:/bin`.
 - R-VBZGK: A supervisor unit written by an earlier release keeps setting `FARHELM_TMUX` until its next setup or Update;
   the supervisor ignores it (known gap).
-- R-VN3V4: The unit uses `KillMode=process`, so restarting or stopping the supervisor never kills terminal hosts and
-  their sessions.
+- R-VN3V4: The unit uses `KillMode=process`, so restarting or stopping the supervisor never kills terminal hosts, agent
+  hosts and their sessions.
 - R-JDFW5: The unit sets `TimeoutStopSec=90` explicitly, so the orderly stop keeps its grace on a user manager with a
   lowered default and the helm knows the number.
 - R-AHQVJ: The unit sets `UnsetEnvironment=FARHELM_SESSION_ID FARHELM_AGENT_ID FARHELM_TAB_ID`, so the kill sweep can
@@ -363,8 +363,8 @@ rule here that starts "Beyond R-..." adds to that product rule.
   (restart after a failure, not after a clean exit).
 - R-PRQAD: The plist runs `farhelm supervisor run --state-dir` through `/usr/bin/env -u`, stripping the session markers;
   arguments are XML strings, and `PATH` is the binary's directory, then Homebrew and system directories.
-- R-NX6ZY: The plist sets `AbandonProcessGroup=true`, so terminal hosts, agents and tab shells survive launchd replacing
-  or restarting the supervisor.
+- R-NX6ZY: The plist sets `AbandonProcessGroup=true`, so terminal hosts, agent hosts, agents and tab shells survive
+  launchd replacing or restarting the supervisor.
 - R-5Z512: Setup bootstraps an absent job; an already loaded job must name the planned plist and is kickstarted without
   killing a running process.
 - R-WV8T7: The plist sets `ExitTimeOut` to 60 seconds, launchd's observed maximum, so the orderly stop is not cut short.
@@ -393,7 +393,8 @@ rule here that starts "Beyond R-..." adds to that product rule.
 - R-3ZEX9: Uninstall's checks run at planning and again under the run's lock at confirmation, by planning again and
   requiring the same plan.
 - R-K8PV2: A connected host needs a fresh, untruncated session list (a live round trip, never the cache) with no unended
-  session and no live tab (accepted gap in detail).
+  session (a directly integrated agent's Error counts, also after a Stop, and the refusal names such sessions for
+  Delete) and no live tab (accepted gaps in detail).
 - R-Y1A56: A connected host needs its supervisor service running (the Linux unit or the Mac's loaded job); a supervisor
   started some other way is refused.
 - R-G0382: For a connected host, Uninstall requires the fresh probe to report exactly the recorded identity, a missing
@@ -830,12 +831,12 @@ enforced_by: review
 
 ### R-VN3V4: `KillMode=process`
 
-Sessions started through Farhelm belong to their terminals, which live in the unit's control group: each terminal's
-terminal host. systemd's default `control-group` policy would kill them, and every session, whenever an explicit Update
-restarts the supervisor. Limiting the unit stop to its main process keeps the same ownership model as running
-`farhelm supervisor run` by hand: stopping the supervisor detaches management, while the terminals keep owning the
-session processes until the user deletes them, the host reboots, or Farhelm is uninstalled from the host, which ends the
-terminal hosts on purpose.
+Sessions started through Farhelm belong to their terminal hosts and agent hosts, which live in the unit's control group:
+each terminal's terminal host, and each directly integrated agent's agent host. systemd's default `control-group` policy
+would kill them, and every session, whenever an explicit Update restarts the supervisor. Limiting the unit stop to its
+main process keeps the same ownership model as running `farhelm supervisor run` by hand: stopping the supervisor
+detaches management, while those hosts keep owning the session processes until the user deletes them, the host reboots,
+or Farhelm is uninstalled from the host, which ends them on purpose.
 
 enforced_by: test:/crates/farhelm-helm/src/units.rs::the_supervisor_unit_renders_to_its_exact_reviewed_text,
 test:/crates/farhelm-helm/src/provisioning.rs::provisioning_and_update_over_ssh_preserve_an_operable_session
@@ -1008,6 +1009,11 @@ Beyond R-SJSYW: the list must be fresh (a live round trip, never the cache) and 
 
 Accepted gap (R-SJSYW): a session started between the confirmation check and the stop is not locked out and may be ended
 with the unit.
+
+A directly integrated agent's Error counts as unended, since its agent may still run (the supervisor's R-N0Z5E), and the
+listing shows no exit for it, so it keeps counting after the user's Stop; the refusal names such sessions and tells the
+user to delete them. Accepted gap: a Stop alone never clears such a session, even once its agent has ended; it blocks
+uninstall until it is deleted, or until a Restart or Replace runs and is stopped without failing again.
 
 enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_running_sessions_and_live_tabs_by_name,
 test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_a_truncated_session_list

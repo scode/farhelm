@@ -17,6 +17,7 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
+mod fake_acp;
 mod fake_agent;
 mod spawn_host;
 
@@ -110,6 +111,17 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         extra: Vec<String>,
     },
+    /// A scripted Agent Client Protocol agent standing in for a directly
+    /// integrated agent (`agy acp`): JSON-RPC on stdin and stdout, each
+    /// turn scripted by its prompt's lines (see `fake_acp`'s module docs).
+    FakeAcp {
+        #[command(flatten)]
+        options: fake_acp::Options,
+        /// Whatever the launch appends (a YOLO flag, say): tolerated and
+        /// ignored, as the real agent's own flags would be.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        extra: Vec<String>,
+    },
     /// Start one real terminal host in a state directory's socket
     /// directory, the way the supervisor starts one, and print
     /// `<pid> <socket>` once it is ready. For harnesses that must show
@@ -169,6 +181,7 @@ fn main() -> anyhow::Result<()> {
                 },
             )
         }
+        Cmd::FakeAcp { options, extra: _ } => fake_acp::run(options),
         Cmd::SpawnTerminalHost { farhelm, state_dir } => spawn_host::run(&farhelm, &state_dir),
     }
 }

@@ -102,8 +102,9 @@ accepted report (R-H4XZZ); this module is where reports are accepted. The user-f
 - R-ZFRHN: Valid `codex:` v1 tokens admitted before the provenance column existed stay resumable at version 0; nothing
   ever upgrades a version after the fact.
 - R-X4A5H: Codex, Grok and OMP require ownership version 1 for exact Resume through one per-kind predicate every surface
-  consults (Codex exception: R-ZFRHN); Claude, Muse, Antigravity and custom agents need positional pin checks at version
-  0; Goose and Pi keep their existing behavior (accepted gap in detail).
+  consults (Codex exception: R-ZFRHN); Claude, Muse, Antigravity (TUI) and custom agents need positional pin checks at
+  version 0; Goose and Pi keep their existing behavior (accepted gap in detail); a directly integrated agent's
+  conversation comes from its protocol report.
 - R-JCX4P: Claude takes no versioned ownership proof: no transcript verification, ownership version 0 and a false
   per-kind offer predicate, so existing captures stay resumable.
 
@@ -275,9 +276,11 @@ test:crates/farhelm-supervisor/src/store.rs::codex_pin_migration_preserves_old_c
 
 Codex and Grok admission require foreground and record proofs, and their exact resume additionally requires versioned
 proof that the binding was admitted under those proofs (version 1), subject to R-ZFRHN; OMP requires version 1 too.
-Claude, Muse, Antigravity and custom-agent admission require the positional attribution and pin checks (R-24QZG), and
-these captures use version 0; Antigravity also verifies the reported transcript at admission (R-NEACN). Goose and Pi
-keep their existing admission, resume and offer behavior.
+Claude, Muse, Antigravity (TUI) and custom-agent admission require the positional attribution and pin checks (R-24QZG),
+and these captures use version 0; Antigravity (TUI) also verifies the reported transcript at admission (R-NEACN). Goose
+and Pi keep their existing admission, resume and offer behavior. A directly integrated agent (Antigravity (ACP)) has no
+hook and no pin: its conversation id is admitted from what its protocol reported to the supervisor's own runtime
+(R-H4XZZ), which needs neither proof.
 
 Accepted gap: for Goose and Pi the discriminator alone adds no foreground protection.
 

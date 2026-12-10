@@ -1,6 +1,6 @@
 +++
-summary = "What a session reads as: the ticker's sampled screens (sample-counted, provisional unknown after reload), screen_yolo latch, last_activity_at and last_work_started_at dating, the never-started excerpt, session notifications."
-depends = ["crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/store"]
+summary = "What a session reads as: the ticker's sampled screens (sample-counted, provisional unknown after reload), a directly integrated agent's runtime status in their place, screen_yolo latch, last_activity_at and last_work_started_at dating, the never-started excerpt, session notifications."
+depends = ["crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/store"]
 implements = ["session-status-row","session-creation","notifications-notices","host-operation-waits","sessions-restart","agent-integration","session-list","durability-and-upgrades","launch-agent-options","harness-omp","terminal-tabs"]
 
 [[owns]]
@@ -47,10 +47,11 @@ maps them onto replies.
 **Status readings**
 
 - R-E37RX: A live agent terminal's status comes from periodic samples of its screen text, read by one screen reader per
-  agent kind.
+  agent kind; a directly integrated agent's comes from its runtime instead.
 - R-Q4M6Z: Status sampling never sits on the attach or input path.
 - R-BDDCN: The ticker stores one reading per successful capture and replies only map it; a reading chooses only among
-  the live statuses of a terminal its host reports alive, below the recorded-error and dead-terminal rules.
+  the live statuses of a terminal its host reports alive, below the recorded-error and dead-terminal rules (direct-agent
+  exception in detail).
 - R-XBHY2: The generic reader counts a session's own samples, never elapsed time: three consecutive unchanged samples
   read idle, anything else live reads running, and it never reads waiting.
 - R-GPJJR: A new launch reads running before its first comparison; a reloaded live terminal reports provisional
@@ -58,10 +59,12 @@ maps them onto replies.
 
 **Screen evidence: YOLO and workspace trust**
 
-- R-FFRWB: A run's first definite YOLO footer reading latches `screen_yolo`; later non-YOLO, unrecognized or covered
-  footers cannot clear it, and helms are hinted only when it changes.
+- R-FFRWB: A run's first definite YOLO footer reading, or a directly integrated agent's switch to an unrestricted mode,
+  latches `screen_yolo`; later non-YOLO, unrecognized or covered footers cannot clear it, and helms are hinted only when
+  it changes.
 - R-30RW7: The YOLO latch belongs to the run: Rename keeps it, a restart starts it false, and after a supervisor restart
-  it is false until the next definite sample.
+  it is false until the next definite sample (a directly integrated agent's keeps its saved value only when its
+  checkpoint records an unrestricted current mode, R-3CZP5).
 - R-CB51Q: `screen_yolo` is an additive wire bool omitted when false; helm cache merges take the incoming value as
   given, including a restart's false.
 - R-VJZ1J: The Claude trust-prompt flag starts false on reload or replacement, follows the sampled screen, is shared by
@@ -71,8 +74,8 @@ maps them onto replies.
 
 **Last activity**
 
-- R-8XQ6X: The ticker dates the work it sees into a persisted `last_activity_at` (session row and wire), which drives
-  the displayed age and the helm's seen/unseen comparison.
+- R-8XQ6X: The ticker dates the work it sees (or a directly integrated agent's runtime reports) into a persisted
+  `last_activity_at` (session row and wire), which drives the displayed age and the helm's seen/unseen comparison.
 - R-K16QN: `last_activity_at` starts at the session's creation time and is restored verbatim on supervisor restart.
 - R-R1Z4Y: A sample dates activity when it reads working (from change counting only on an actual change) or when waiting
   begins; a question that stays on screen and an idle reading never do.
@@ -90,8 +93,8 @@ maps them onto replies.
 
 **Work-start ordering**
 
-- R-YV3H2: `last_work_started_at` advances when a reading moves a session from idle or waiting to working, or from idle
-  or working to waiting.
+- R-YV3H2: `last_work_started_at` advances when a reading (or a directly integrated agent's runtime status) moves a
+  session from idle or waiting to working, or from idle or working to waiting.
 - R-89R2Z: Both sides of a work-start transition are readings of the same run; the first informative sample is only a
   baseline, and a "can't tell" sample keeps it.
 - R-5TQY9: A new session's work-start key starts at its creation time in milliseconds.
@@ -108,8 +111,8 @@ maps them onto replies.
 
 - R-J2H06: The excerpt follows Farhelm's diagnosis in the durable error detail with lines joined by `|`, and the
   separators count toward its 500-byte bound.
-- R-NB4RF: The excerpt quotes only this launch's host's visible screen, and only after the host's exit record has been
-  processed.
+- R-NB4RF: The excerpt quotes only this launch's host's visible screen (a directly integrated agent's stderr), and only
+  after the host's exit record has been processed.
 - R-HD3P3: Only the background observer and an already-dead Stop request the excerpt, after proving the never-started
   shape; session lists and a live Stop never quote.
 - R-32XBD: After a Restart, lines from earlier runs can appear in the excerpt if the terminal grew before the failure
@@ -128,7 +131,9 @@ maps them onto replies.
 Beyond R-HSP22 (status is a best-effort reading of the agent's screen, one reader per agent type): the samples are taken
 periodically from each live agent terminal's visible screen, as its emulator's screen text in Farhelm's screen-text
 format (the format the captured agent screens under `crates/farhelm-supervisor/tests/fixtures/screens/` share), and read
-by the agent kind's screen reader in `crates/farhelm-supervisor/src/agent_kind/screen_reader.rs`.
+by the agent kind's screen reader in `crates/farhelm-supervisor/src/agent_kind/screen_reader.rs`. A directly integrated
+agent has no screen: its status is what its protocol said, as its runtime derives it (R-N0Z5E), and the ticker samples
+nothing for it.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/ticker.rs::a_prompt_on_a_real_terminal_classifies_waiting_through_the_sampler,
@@ -147,11 +152,17 @@ enforced_by: test:crates/farhelm-supervisor/src/service/ticker.rs::a_saturated_s
 
 Beyond R-GK71Z (a reader never creates lifecycle state): the supervisor's own ticker takes the samples and stores one
 reading per successful capture; replies only map the stored reading. Classification sits below the recorded-error and
-dead-terminal rules, so a reading only chooses among the live statuses of a terminal its terminal host reports alive.
+dead-terminal rules, so a reading only chooses among the live statuses of a terminal its terminal host reports alive. A
+directly integrated agent's runtime status goes through the same precedence, with one exception: the runtime's own
+failure report (the agent's protocol closed, or its session never opened) ranks just below a recorded launch error and
+above a witnessed exit, which it explains. A session never opened is also how a user's Stop during startup ends the
+agent, which the runtime cannot see, so that one report yields to a recorded Stop and the session is Exited with the
+stop's annotation (R-158VX); a report the run gave before the Stop ranks as usual.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/status.rs::classification_precedence_between_live_probing_and_the_recorded_outcome,
-test:crates/farhelm-supervisor/src/service/status.rs::a_dead_terminal_is_never_reported_waiting_on_its_last_screen
+test:crates/farhelm-supervisor/src/service/status.rs::a_dead_terminal_is_never_reported_waiting_on_its_last_screen,
+test:crates/farhelm-supervisor/src/service/status.rs::a_direct_agents_failure_report_ranks_below_a_launch_error_and_above_an_exit
 
 ### R-XBHY2: The generic reader counts samples
 
@@ -176,6 +187,9 @@ recognized idle prompt ends the gap on its first sample.
 Exceptions: a recognized waiting prompt is reported at once, and dead-terminal and recorded-error outcomes bypass the
 provisional state. What the helm shows for a provisional `unknown` is R-PR742.
 
+A directly integrated agent has no comparisons: after a reload its status is `unknown` until its runtime has adopted the
+host, then the restored state's (R-2FVZK).
+
 enforced_by:
 test:crates/farhelm-supervisor/src/service/status.rs::a_session_that_has_not_been_watched_twice_is_running_rather_than_idle,
 test:crates/farhelm-supervisor/src/service/status.rs::a_reloaded_live_pane_waits_for_status_evidence,
@@ -189,6 +203,9 @@ that value changes. Later non-YOLO readings, unrecognized modes and covered foot
 
 Why: restoring a safer shield would risk leaving it there if a later switch back to YOLO went unnoticed.
 
+A directly integrated agent's evidence is its protocol's: the runtime latches a switch to an unrestricted mode
+(R-3CZP5), and that latch is the session's `screen_yolo`.
+
 enforced_by:
 test:crates/farhelm-supervisor/src/service/ticker.rs::permission_evidence_reaches_replies_and_resets_with_the_run
 
@@ -196,11 +213,15 @@ test:crates/farhelm-supervisor/src/service/ticker.rs::permission_evidence_reache
 
 Beyond R-P951M (a new run starts with no evidence): the latch is held in the run's activity sample cell. Rename shares
 that cell, so it keeps the latch; a restart replaces it. After a supervisor restart the value is false until the next
-definite sample.
+definite sample. A directly integrated agent's latch is held in its runtime's protocol state, which its checkpoint
+carries; the starting supervisor keeps it as saved only when the mode that checkpoint records as current is one of the
+agent's modes and unrestricted, a definite sample, and clears it otherwise, a checkpoint that records no such mode
+included (R-3CZP5). A Restart starts a new agent host and with it a false latch.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/ticker.rs::permission_evidence_reaches_replies_and_resets_with_the_run,
-test:crates/farhelm-supervisor/src/service/core.rs::a_renamed_entry_shares_the_runs_cells_with_the_entry_it_replaces
+test:crates/farhelm-supervisor/src/service/core.rs::a_renamed_entry_shares_the_runs_cells_with_the_entry_it_replaces,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_supervisor_restart_can_only_clear_the_yolo_latch
 
 ### R-CB51Q: `screen_yolo` on the wire
 
@@ -261,6 +282,9 @@ Beyond R-4WQD3 (last active is the last time the agent was seen working or the m
 reading from recognized content dates activity on every such sample; a working reading from change counting dates it
 only when the screen actually changed, since change counting's working also covers the quiet samples before it decays.
 The sample where waiting begins dates it. A question that stays on screen does not refresh it, and idle never does.
+
+A directly integrated agent's activity is the runtime's own time of the last thing the agent did, which the ticker holds
+and publishes by the same quantum rule as a sampled screen's.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/ticker.rs::work_starts_and_activity_dates_follow_the_reading_transitions,
@@ -337,11 +361,13 @@ review
 
 Beyond R-8TS0Q (the list promotes a session that starts working or starts waiting): the ticker advances
 `last_work_started_at`, separately from last activity, when a sample's reading moves a session from idle or waiting to
-working, or from idle or working to waiting.
+working, or from idle or working to waiting. A directly integrated agent's runtime status moving the same way advances
+it the same way.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/ticker.rs::work_starts_and_activity_dates_follow_the_reading_transitions,
-test:crates/farhelm-supervisor/src/service/ticker.rs::waiting_to_running_sample_persists_the_authoritative_work_start
+test:crates/farhelm-supervisor/src/service/ticker.rs::waiting_to_running_sample_persists_the_authoritative_work_start,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_direct_agent_s_status_begins_work_bursts_like_a_reading
 
 ### R-89R2Z: Transitions within one run
 
@@ -410,7 +436,8 @@ test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::launch_excerpt_r
 ### R-NB4RF: The excerpt quotes this launch's host only
 
 Each terminal host runs one child, so the excerpt quotes the visible screen of this launch's host, and only after the
-host's exit record has been processed, which follows the child's drained output.
+host's exit record has been processed, which follows the child's drained output. A directly integrated agent's agent
+host has no screen; its excerpt is the last lines of the agent's stderr (R-8SQ2T).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_never_started_host_launch_quotes_the_emulators_screen,

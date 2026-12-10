@@ -935,6 +935,12 @@ impl Supervisor {
     /// Its record and the obligation are retired only once both the sweep and the host's
     /// end are confirmed. A host with any other tag, or one that cannot be read, is left
     /// alone with the record and the obligation, as is anything the settle cannot tell.
+    ///
+    /// A direct agent's failed Restart leaves the same obligation, with an agent host's
+    /// launch record, when its session was deleted meanwhile (a session that still exists
+    /// leaves the launch to its own next Restart or Delete instead, R-SQ6T4). The terminal
+    /// settle refuses that record; [`Self::settle_failed_direct_restart_host`] settles it
+    /// instead, ending an answering replacement itself, and only the sweep is left here.
     pub(super) async fn retry_pending_scope_cleanups(&self, deadline: tokio::time::Instant) {
         // Leave enough of the remaining startup budget for the ordinary signals and confirmation after the
         // optional Podman stop. An answering replacement host is shut down in that same remainder, after
@@ -984,46 +990,64 @@ impl Supervisor {
                         }
                     }
                     let artifacts = LaunchArtifacts::for_launch(&self.state_dir, &id, generation);
-                    let answering = match self
-                        .settle_failed_restart_host(&artifacts, &held.sockets)
-                        .await
-                    {
-                        Ok(FailedRestartHost::Gone) => None,
-                        // Only a host tagged for exactly this session's launch generation
-                        // is the replacement the obligation was left for. Anything else at
-                        // the recorded socket says nothing about whether that replacement's
-                        // scope can still fill, so the host, the record and the obligation
-                        // are all left for a later start, untouched.
-                        Ok(FailedRestartHost::Answered {
-                            socket,
-                            connection,
-                            info,
-                        }) => match crate::hosts::HostTag::decode(&info.tag) {
-                            Ok(tag)
-                                if tag.session_id == id
-                                    && tag.role
-                                        == (crate::hosts::HostRole::Agent { generation }) =>
-                            {
-                                Some((socket, connection))
-                            }
-                            Ok(tag) => {
-                                warn!(session = %id, generation, socket = %socket.display(), ?tag,
-                                    "the failed restart's recorded socket serves a host for another \
-                                     terminal; leaving it and the restart scope cleanup in place");
+                    // A direct agent's Restart records an agent host, which
+                    // only its own settle can read and end (`direct_agents`);
+                    // once it has, what is left is the sweep, as for a
+                    // terminal host that is gone.
+                    let answering = if super::is_agent_launch_record(artifacts.host()).await {
+                        match self
+                            .settle_failed_direct_restart_host(&id, generation, &artifacts)
+                            .await
+                        {
+                            Ok(()) => None,
+                            Err(error) => {
+                                warn!(session = %id, generation, error = %format!("{error:#}"),
+                                    "restart scope cleanup is waiting for its recorded agent host");
                                 continue;
                             }
-                            Err(unreadable) => {
-                                warn!(session = %id, generation, socket = %socket.display(),
+                        }
+                    } else {
+                        match self
+                            .settle_failed_restart_host(&artifacts, &held.sockets)
+                            .await
+                        {
+                            Ok(FailedRestartHost::Gone) => None,
+                            // Only a host tagged for exactly this session's launch generation
+                            // is the replacement the obligation was left for. Anything else at
+                            // the recorded socket says nothing about whether that replacement's
+                            // scope can still fill, so the host, the record and the obligation
+                            // are all left for a later start, untouched.
+                            Ok(FailedRestartHost::Answered {
+                                socket,
+                                connection,
+                                info,
+                            }) => match crate::hosts::HostTag::decode(&info.tag) {
+                                Ok(tag)
+                                    if tag.session_id == id
+                                        && tag.role
+                                            == (crate::hosts::HostRole::Agent { generation }) =>
+                                {
+                                    Some((socket, connection))
+                                }
+                                Ok(tag) => {
+                                    warn!(session = %id, generation, socket = %socket.display(), ?tag,
+                                    "the failed restart's recorded socket serves a host for another \
+                                     terminal; leaving it and the restart scope cleanup in place");
+                                    continue;
+                                }
+                                Err(unreadable) => {
+                                    warn!(session = %id, generation, socket = %socket.display(),
                                     %unreadable,
                                     "the failed restart's recorded host carries a tag this build \
                                      cannot read; leaving it and the restart scope cleanup in place");
+                                    continue;
+                                }
+                            },
+                            Err(error) => {
+                                warn!(session = %id, generation, error = %format!("{error:#}"),
+                                "restart scope cleanup is waiting for its recorded host start");
                                 continue;
                             }
-                        },
-                        Err(error) => {
-                            warn!(session = %id, generation, error = %format!("{error:#}"),
-                                "restart scope cleanup is waiting for its recorded host start");
-                            continue;
                         }
                     };
                     let sweep = if restored {
@@ -1211,7 +1235,7 @@ enum FailedRestartHost {
 mod tests {
     use std::sync::Arc;
 
-    use super::super::tests::{StateDir, dummy_exe};
+    use super::super::tests::{StateDir, dummy_exe, entry_with};
     use super::super::{RelaunchDisposition, SupervisorSeams, SupervisorTimeouts};
     use super::*;
 
@@ -1405,6 +1429,258 @@ mod tests {
             serving.abort();
             assert!(serving.await.unwrap_err().is_cancelled());
         }
+    }
+
+    /// Why: a direct agent's failed Restart whose sweep of the new scope
+    /// failed, and whose session was deleted meanwhile, leaves that scope
+    /// to this retry (R-SQ6T4; a session that still exists leaves it to its
+    /// own next Restart or Delete instead). Its launch record is an agent
+    /// host's, which the terminal settle refuses by design. Without the
+    /// agent-record settle the obligation would wait on that refusal at
+    /// every start, and the scope would never be swept.
+    ///
+    /// Specified: with no session row, and an agent launch record whose
+    /// start has ended and whose agent host still answers with the failed
+    /// generation's tag, a start whose sweep fails ends that host but keeps
+    /// both the record and the obligation; a start whose sweep succeeds
+    /// signals exactly the recorded generation's scope, then retires the
+    /// obligation and removes the record.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn a_deleted_sessions_failed_direct_restart_scope_is_retried_at_startup() {
+        use super::super::direct_agents::AgentLaunchRecord;
+        use crate::direct_agent::runtime::tests::{agent_host_ended, tagged_agent_host};
+        use crate::scope::{ScopeManager, ScopeOp};
+
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let generation = 2;
+        let unit = crate::scope::unit_name(&id, generation).unwrap();
+        let artifacts = LaunchArtifacts::for_launch(state.path(), &id, generation);
+        std::fs::create_dir_all(artifacts.host().parent().unwrap()).unwrap();
+        // An answering replacement (gate b r2 nit 5): the retry must end it
+        // before it sweeps, not only cope with a socket nothing serves.
+        let replacement = tagged_agent_host(state.path(), &id, generation).await;
+        let name = replacement
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap();
+        let record = AgentLaunchRecord {
+            socket: crate::hosts::HostName::parse(name).unwrap(),
+            starter: ended_starter(),
+        };
+        std::fs::write(artifacts.host(), record.encode()).unwrap();
+        let obligation = [(id.clone(), generation)];
+
+        let sup = supervisor_with_scopes(
+            &state,
+            ScopeManager::fake_reprobing(false, false, Arc::new(|_| {})),
+        )
+        .await;
+        sup.store
+            .record_pending_scope_cleanup(&id, generation)
+            .await
+            .unwrap();
+        sup.retry_pending_scope_cleanups(tokio::time::Instant::now() + Duration::from_secs(30))
+            .await;
+        assert_eq!(
+            sup.store.pending_scope_cleanups().await.unwrap(),
+            obligation
+        );
+        assert!(artifacts.host().exists(), "a failed sweep keeps the record");
+        assert!(
+            agent_host_ended(&replacement).await,
+            "the answering replacement was ended before the sweep"
+        );
+        drop(sup);
+
+        let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&observed);
+        let sup = supervisor_with_scopes(
+            &state,
+            ScopeManager::fake_vanishing_after_signal(
+                "SIGTERM",
+                Arc::new(move |op| sink.lock().unwrap().push(op.clone())),
+            ),
+        )
+        .await;
+        sup.retry_pending_scope_cleanups(tokio::time::Instant::now() + Duration::from_secs(30))
+            .await;
+        assert!(sup.store.pending_scope_cleanups().await.unwrap().is_empty());
+        assert!(
+            !artifacts.host().exists(),
+            "a confirmed sweep retires the record"
+        );
+        let operations = observed.lock().unwrap();
+        assert!(
+            operations.contains(&ScopeOp::Kill {
+                unit: unit.clone(),
+                signal: "SIGTERM".into(),
+            }),
+            "the recorded generation's scope was signalled: {operations:?}"
+        );
+        assert!(
+            operations.iter().all(|op| match op {
+                ScopeOp::Kill {
+                    unit: signalled, ..
+                } => signalled == &unit,
+                _ => true,
+            }),
+            "no other scope was signalled: {operations:?}"
+        );
+    }
+
+    /// Why: a failed direct Restart of a session that still exists must not
+    /// add a start-up retry case (R-SQ6T4, R-7NVTN): as a terminal Restart
+    /// does, it leaves its launch record for the session's own next Restart
+    /// or Delete. Only a session deleted meanwhile has nothing left to
+    /// settle that launch, and only it records the pending cleanup.
+    ///
+    /// Specified: with the session's row present, leaving a failed
+    /// generation's unconfirmed scope records no pending scope cleanup;
+    /// with no row, it records exactly that session and generation.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test]
+    async fn a_kept_sessions_failed_direct_restart_records_no_pending_cleanup() {
+        use crate::scope::ScopeManager;
+
+        let state = StateDir::new();
+        let sup = supervisor_with_scopes(&state, ScopeManager::disabled()).await;
+        let kept = uuid::Uuid::new_v4().to_string();
+        store_launching_row(&sup, &kept, 1, true, None).await;
+        sup.leave_failed_direct_restart_scope(&kept, 2).await;
+        assert!(
+            sup.store.pending_scope_cleanups().await.unwrap().is_empty(),
+            "a kept session's failed restart leaves its scope to its next Restart or Delete"
+        );
+
+        let deleted = uuid::Uuid::new_v4().to_string();
+        sup.leave_failed_direct_restart_scope(&deleted, 2).await;
+        assert_eq!(
+            sup.store.pending_scope_cleanups().await.unwrap(),
+            [(deleted, 2)]
+        );
+    }
+
+    /// Why: a failed direct Restart of a kept session leaves its launch
+    /// record, and possibly an agent host that still answers and a scope
+    /// its sweep could not confirm empty (R-SQ6T4). The session's next
+    /// Restart is one of the two things that settle it; without that, the
+    /// failed launch's agent could resume the conversation beside the new
+    /// one, and its record would wait for a Delete that may never come.
+    /// The row stays on the failed launch's generation (generations never go
+    /// back), so the running launch must be told apart by the socket its
+    /// runtime reads: keyed by the row's generation, the settle would end
+    /// the running agent's host and keep the failed one's.
+    ///
+    /// Specified: with a running launch (generation 1, whose socket the
+    /// runtime reads) and a failed one (generation 2, the row's), each with
+    /// a record and an answering agent host, the settle ends only
+    /// generation 2's host, returns it as settled and generation 1 as the
+    /// running launch; the sweep before the restart then signals both
+    /// generations' scopes and removes generation 2's record, keeping
+    /// generation 1's, whose host the Restart itself ends once the new one
+    /// is published.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn a_kept_sessions_next_restart_settles_its_failed_generation() {
+        use super::super::direct_agents::AgentLaunchRecord;
+        use crate::direct_agent::runtime::tests::{
+            agent_host_answers, agent_host_ended, tagged_agent_host,
+        };
+        use crate::scope::{ScopeManager, ScopeOp};
+
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&observed);
+        let sup = supervisor_with_scopes(
+            &state,
+            ScopeManager::fake_vanishing_after_signal(
+                "SIGTERM",
+                Arc::new(move |op| sink.lock().unwrap().push(op.clone())),
+            ),
+        )
+        .await;
+        let mut sockets = Vec::new();
+        for generation in [1, 2] {
+            let socket = tagged_agent_host(state.path(), &id, generation).await;
+            let record = LaunchArtifacts::for_launch(state.path(), &id, generation)
+                .host()
+                .to_path_buf();
+            std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+            let name = socket.file_name().and_then(|name| name.to_str()).unwrap();
+            std::fs::write(
+                &record,
+                AgentLaunchRecord {
+                    socket: crate::hosts::HostName::parse(name).unwrap(),
+                    starter: ended_starter(),
+                }
+                .encode(),
+            )
+            .unwrap();
+            sockets.push((socket, record));
+        }
+        let [(running, running_record), (failed, failed_record)] = &sockets[..] else {
+            unreachable!("two launches were planted");
+        };
+        assert!(
+            agent_host_answers(failed).await,
+            "premise: the failed launch's host answers"
+        );
+
+        let earlier = sup
+            .settle_earlier_agent_hosts(&id, 2, Some(running))
+            .await
+            .expect("the failed launch's host is this session's and ends");
+        assert_eq!(
+            earlier
+                .settled
+                .iter()
+                .map(|(generation, _)| *generation)
+                .collect::<Vec<_>>(),
+            [2]
+        );
+        assert_eq!(earlier.running, Some(1), "found by the runtime's socket");
+        assert!(
+            agent_host_ended(failed).await,
+            "the failed launch's host was ended"
+        );
+        assert!(
+            agent_host_answers(running).await,
+            "the running launch's host is left for the Restart to end"
+        );
+
+        // The entry as a supervisor that reloaded the row has it: on the
+        // failed launch's generation and scope.
+        let mut entry = entry_with(None, LastOutcome::Running);
+        entry.info.id = id.clone();
+        entry.generation = 2;
+        entry.scope = crate::scope::unit_name(&id, 2);
+        sup.sweep_before_direct_restart(&entry, &earlier)
+            .await
+            .expect("both scopes are confirmed empty");
+        {
+            let operations = observed.lock().unwrap();
+            for generation in [1, 2] {
+                let unit = crate::scope::unit_name(&id, generation).unwrap();
+                assert!(
+                    operations.contains(&ScopeOp::Kill {
+                        unit,
+                        signal: "SIGTERM".into(),
+                    }),
+                    "generation {generation}'s scope was signalled: {operations:?}"
+                );
+            }
+        }
+        assert!(
+            !failed_record.exists(),
+            "the settled launch's record is removed"
+        );
+        assert!(running_record.exists(), "the running launch's record stays");
+        sup.end_agent_host(running, &id)
+            .await
+            .expect("end the running launch's host");
     }
 
     /// A failed first stage can leave a scope even after the session's row is gone.

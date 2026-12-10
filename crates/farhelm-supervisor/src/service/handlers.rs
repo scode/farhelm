@@ -36,9 +36,9 @@ use super::sweep::{
 };
 use super::teardown::TeardownError;
 use super::terminals::{
-    ActiveAttach, AttachmentKey, DETACH_REASON_REPLACED, DETACH_REASON_TAKEOVER, InputRoute,
-    MAX_LEASE_BYTES, SUPERVISOR_STOPPING, TerminalId, displaced_by_attach, join_forwarder,
-    resolve_terminal,
+    ActiveAttach, AttachInput, AttachmentKey, DETACH_REASON_REPLACED, DETACH_REASON_TAKEOVER,
+    InputRoute, MAX_LEASE_BYTES, SUPERVISOR_STOPPING, TerminalId, displaced_by_attach,
+    join_forwarder, missing_agent_host, resolve_terminal,
 };
 use super::uploads::{
     MAX_UPLOADS_PER_CONNECTION, UPLOAD_CHUNK_QUEUE, UPLOAD_SIGNAL_QUEUE, UploadCommand,
@@ -907,10 +907,33 @@ async fn handle_stop_session(
         // The one "alive" check that decides which lifecycle this
         // stop runs (kill a live tree, or classify a dead terminal).
         let alive_pid = probe.live_pid();
+        // A directly integrated agent has no terminal to probe: its
+        // runtime says whether the agent runs, and one that cannot tell
+        // (still connecting, or a host it cannot read) refuses as an
+        // unreadable terminal does. A running one is stopped like a live
+        // terminal agent, by the process sweep and its scope; its agent
+        // host stays, so the final transcript remains viewable (R-0HQSX).
+        // A runtime that stopped retrying its host will not recover by
+        // waiting, so its refusal names the cause's way out instead of
+        // "try again".
+        let direct_running = match entry.direct.as_ref() {
+            Some(direct) => {
+                let status = direct.status();
+                match super::core::direct_agent_running(&status) {
+                    Some(running) => running,
+                    None => {
+                        let message = super::core::unreadable_direct_stop_refusal(&status);
+                        reply_error(&tx, req_id, ErrorKind::Conflict, message).await;
+                        return;
+                    }
+                }
+            }
+            None => false,
+        };
         // The authoritative probe above already refuses unreadable
         // terminals. Reuse that same liveness boundary for
         // ended-agent consent before intent, classification, or signals.
-        if refuse_if_agent_running && alive_pid.is_some() {
+        if refuse_if_agent_running && (alive_pid.is_some() || direct_running) {
             let message = "this session's agent is running again; Stop was requested from \
                     a display with an ended agent, so nothing was stopped. Check the session \
                     and try again";
@@ -989,7 +1012,7 @@ async fn handle_stop_session(
         // (`stop_live_agent`). The dead-or-absent path is this
         // handler's alone: it records a CLASSIFICATION rather than a new
         // intent. The store adds an annotation only for an existing intent.
-        let stop_error = if alive_pid.is_some() {
+        let stop_error = if alive_pid.is_some() || direct_running {
             // The original terminal stays viewable as long as its host
             // keeps it. A program killed in full-screen mode can leave
             // that frame showing there (R-7BF1B).
@@ -1622,6 +1645,20 @@ fn host_attach_refusal(host: &crate::hosts::HostTerminal) -> Option<String> {
     }
 }
 
+/// What an attach streams, resolved before it takes anything over: a
+/// terminal's grid, or a directly integrated agent's events with the
+/// runtime's catch-up already taken (`super::direct_stream`, "Attach").
+enum AttachTarget {
+    Grid(crate::hosts::HostTerminal),
+    Direct {
+        handle: crate::direct_agent::DirectAgentHandle,
+        // Boxed: a snapshot is a large value, and the grid variant is a
+        // handle; the target lives for one attach.
+        snapshot: Box<farhelm_proto::direct_agent::DirectAgentOutput>,
+        events: tokio::sync::broadcast::Receiver<farhelm_proto::direct_agent::DirectAgentOutput>,
+    },
+}
+
 /// Every request-shape check the attach can make lives here,
 /// ahead of the first lookup and far ahead of the takeover: a
 /// malformed attach must cost the session's current client
@@ -1722,24 +1759,6 @@ async fn handle_attach(
         reply_error(tx, req_id, error.kind, error.message).await;
         return;
     }
-    // This build has no protocol driver, so it has no direct-agent stream
-    // to serve: an attach asking for one is refused with the same words as
-    // a create or Restart of such an agent, so `Attached.stream` always
-    // names the stream the client is actually sent. Refused before the
-    // takeover, like the mismatch below.
-    match stream {
-        farhelm_proto::StreamKind::Grid => {}
-        farhelm_proto::StreamKind::DirectAgent => {
-            reply_error(
-                tx,
-                req_id,
-                ErrorKind::InvalidRequest,
-                crate::agent_kind::DIRECT_AGENTS_UNSUPPORTED,
-            )
-            .await;
-            return;
-        }
-    }
     // The stream an attachment carries is the session kind's, never the
     // viewer's choice: a viewer that asked for the other one would read
     // every frame in the wrong format. Refused here, before the takeover,
@@ -1770,25 +1789,59 @@ async fn handle_attach(
     // cannot be honored must take nothing over, so naming a terminal that
     // does not exist can never cost this session's current client its
     // attachments.
-    let terminal = match resolve_terminal(sup, &entry, &terminal_id).await {
-        Ok(terminal) => terminal,
-        Err(e) => {
-            reply_error(tx, req_id, e.kind, e.message).await;
+    //
+    // A directly integrated agent's session has no terminal for its agent:
+    // its attach is served by the session's runtime
+    // (`super::direct_stream`), whose catch-up is taken here for the same
+    // reason, so an attach the runtime cannot serve yet is refused before
+    // it takes anything over.
+    let target = if expected == farhelm_proto::StreamKind::DirectAgent {
+        // No runtime, or a host that has ended, is gone for good: refused
+        // as a missing terminal is, with the way out. A host still being
+        // adopted or that cannot be read right now stays a retryable
+        // refusal, below.
+        let Some(handle) = entry
+            .direct
+            .clone()
+            .filter(|handle| !handle.status().host_missing())
+        else {
+            let error = missing_agent_host(&entry);
+            reply_error(tx, req_id, error.kind, error.message).await;
+            return;
+        };
+        match handle.attach() {
+            Ok((snapshot, events)) => AttachTarget::Direct {
+                handle,
+                snapshot: Box::new(snapshot),
+                events,
+            },
+            Err(refusal) => {
+                reply_error(tx, req_id, ErrorKind::Unavailable, refusal.0).await;
+                return;
+            }
+        }
+    } else {
+        let terminal = match resolve_terminal(sup, &entry, &terminal_id).await {
+            Ok(terminal) => terminal,
+            Err(e) => {
+                reply_error(tx, req_id, e.kind, e.message).await;
+                return;
+            }
+        };
+        // A terminal's screen lives in the supervisor's emulator, and reaches a
+        // viewer only as a grid (`farhelm_proto::grid`), from a grid sender of
+        // its own (`super::grid_stream::GridSender`) and an input side
+        // (`super::grid_stream::HostAttach`). An attach to a host that cannot be
+        // read is refused (`host_attach_refusal`), for now, before the attach
+        // takes anything over or opens anything, so the session's current client
+        // keeps its attachments.
+        if let Some(refusal) = host_attach_refusal(&terminal) {
+            reply_error(tx, req_id, ErrorKind::Unavailable, refusal).await;
             return;
         }
+        AttachTarget::Grid(terminal)
     };
     let key = AttachmentKey::new(&session_id, terminal_id);
-    // A terminal's screen lives in the supervisor's emulator, and reaches a
-    // viewer only as a grid (`farhelm_proto::grid`), from a grid sender of
-    // its own (`super::grid_stream::GridSender`) and an input side
-    // (`super::grid_stream::HostAttach`). An attach to a host that cannot be
-    // read is refused (`host_attach_refusal`), for now, before the attach
-    // takes anything over or opens anything, so the session's current client
-    // keeps its attachments.
-    if let Some(refusal) = host_attach_refusal(&terminal) {
-        reply_error(tx, req_id, ErrorKind::Unavailable, refusal).await;
-        return;
-    }
 
     // Reserve one writer slot BEFORE taking any lock, so this
     // handler's eventual reply — success or failure — can be enqueued
@@ -1851,7 +1904,8 @@ async fn handle_attach(
         Some(current)
             if Arc::ptr_eq(&current, &entry)
                 || (current.generation == entry.generation
-                    && current.terminal == entry.terminal) =>
+                    && current.terminal == entry.terminal
+                    && current.direct == entry.direct) =>
         {
             current
         }
@@ -1980,8 +2034,10 @@ async fn handle_attach(
     // Size the window now, not during prep: resizing is a
     // mutation the incumbent would have seen, and a later prep
     // failure would have left its terminal reflowed to a size
-    // nobody is using.
-    if let Err(e) = terminal.resize(terminal_host::protocol::Size { cols, rows }) {
+    // nobody is using. A direct agent has no window to size.
+    if let AttachTarget::Grid(terminal) = &target
+        && let Err(e) = terminal.resize(terminal_host::protocol::Size { cols, rows })
+    {
         warn!(session = %session_id, error = %e, "resize during attach failed");
     }
 
@@ -2006,27 +2062,56 @@ async fn handle_attach(
     }));
     let (pause_tx, pause_rx) = watch::channel(None);
     let (forwarder_shutdown, shutdown_rx) = watch::channel(false);
-    let (input, input_failure) = super::grid_stream::HostAttach::new(terminal.clone());
-    let stream = super::grid_stream::GridStream::new(super::grid_stream::GridStreamParts {
-        channel,
-        tx: tx.clone(),
-        notices: Some(terminal.subscribe_notices()),
-        host: terminal,
-        pause_rx,
-        stall_timeout: sup.timeouts.stall_detach,
-        attach_size: Some(terminal_host::protocol::Size { cols, rows }),
-        input_failure: Some(input_failure),
-        seams: super::grid_stream::StreamSeams::default(),
-    });
-    let sender = super::grid_stream::GridSender {
-        sup: Arc::clone(sup),
-        key: key.clone(),
-        channel,
-        tx: tx.clone(),
-        stream,
-        stall_timeout: sup.timeouts.stall_detach,
+    let (input, task) = match target {
+        AttachTarget::Grid(terminal) => {
+            let (input, input_failure) = super::grid_stream::HostAttach::new(terminal.clone());
+            let stream = super::grid_stream::GridStream::new(super::grid_stream::GridStreamParts {
+                channel,
+                tx: tx.clone(),
+                notices: Some(terminal.subscribe_notices()),
+                host: terminal,
+                pause_rx,
+                stall_timeout: sup.timeouts.stall_detach,
+                attach_size: Some(terminal_host::protocol::Size { cols, rows }),
+                input_failure: Some(input_failure),
+                seams: super::grid_stream::StreamSeams::default(),
+            });
+            let sender = super::grid_stream::GridSender {
+                sup: Arc::clone(sup),
+                key: key.clone(),
+                channel,
+                tx: tx.clone(),
+                stream,
+                stall_timeout: sup.timeouts.stall_detach,
+            };
+            (
+                AttachInput::Grid(input),
+                tokio::spawn(sender.run(shutdown_rx)),
+            )
+        }
+        AttachTarget::Direct {
+            handle,
+            snapshot,
+            events,
+        } => {
+            let (input, refusals) = super::direct_stream::DirectInput::new(handle);
+            let sender = super::direct_stream::DirectSender {
+                sup: Arc::clone(sup),
+                key: key.clone(),
+                channel,
+                tx: tx.clone(),
+                snapshot: *snapshot,
+                events,
+                refusals,
+                pause_rx,
+                stall_timeout: sup.timeouts.stall_detach,
+            };
+            (
+                AttachInput::Direct(input),
+                tokio::spawn(sender.run(shutdown_rx)),
+            )
+        }
     };
-    let task = tokio::spawn(sender.run(shutdown_rx));
     attachments.insert(
         key.clone(),
         ActiveAttach {
@@ -9900,111 +9985,6 @@ mod tests {
         );
     }
 
-    /// Why: this supervisor has no protocol driver yet, so a directly
-    /// integrated agent it started would run with nobody reading its
-    /// standard streams. The unit test beside `require_supported_stream`
-    /// proves the check; this one proves the create entry actually runs it
-    /// before anything durable happens. A keyed create matters most: a
-    /// refusal recorded against the key would replay this refusal to a
-    /// later supervisor that can run the agent.
-    ///
-    /// Specified: an Antigravity (ACP) create through the real
-    /// `CreateSession` handler, without a key and with one, in an existing
-    /// directory, is answered `InvalidRequest` with
-    /// `DIRECT_AGENTS_UNSUPPORTED`; afterwards the supervisor holds no
-    /// session, the store holds no row, and the key has no reservation.
-    #[farhelm_testtrace::test]
-    async fn a_direct_agent_create_is_refused_before_a_row_or_reservation() {
-        let state = StateDir::new();
-        let work = tempfile::tempdir().expect("workdir");
-        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
-            .await
-            .expect("supervisor");
-        let launch = farhelm_proto::SessionLaunch::Agent {
-            custom_reporting: None,
-            selection: LaunchSelection {
-                custom_agent: None,
-                harness: LaunchHarness::AntigravityAcp,
-                model: None,
-                effort: None,
-                permissions: None,
-                permission_flags: None,
-                wrapper_prefix: None,
-                workspace_trust: None,
-                container: None,
-            },
-            start: vec!["agy".into(), "acp".into()],
-            resume: None,
-        };
-        launch
-            .validate_new()
-            .expect("premise: the launch itself is well formed");
-        let (tx, mut rx) = mpsc::channel(CONNECTION_WRITER_QUEUE);
-        let mut channels = ConnectionChannels::default();
-        let mut tasks = tokio::task::JoinSet::new();
-        for (req_id, intent_key) in [(1u64, None), (2, Some("direct-agent-create".to_string()))] {
-            handle_control(
-                &sup,
-                ControlMsg::CreateSession {
-                    extra_instructions: None,
-                    setup_persistent_hooks: false,
-                    prompt: None,
-                    named_start: None,
-                    req_id,
-                    parent: None,
-                    inherit_agent: false,
-                    cwd: work.path().to_str().expect("utf-8 workdir").to_string(),
-                    launch: Some(launch.clone()),
-                    title: None,
-                    cols: 80,
-                    rows: 24,
-                    intent_key: intent_key.clone(),
-                    confirm_yolo: false,
-                    github_checkout: None,
-                    key_lives_with_session: false,
-                    request_fingerprint: None,
-                },
-                ConnectionCtx {
-                    panics: &mpsc::channel(1).0,
-                    tx: &tx,
-                    priority: &tx,
-                    channels: &mut channels,
-                    tasks: &mut tasks,
-                },
-            )
-            .await;
-            let decoded: ControlMsg =
-                serde_json::from_slice(&recv_create_reply(&mut rx).await.body).expect("decode");
-            let ControlMsg::Error {
-                req_id: replied,
-                kind,
-                message,
-                ..
-            } = decoded
-            else {
-                panic!("a direct agent create must be refused: {decoded:?}");
-            };
-            assert_eq!((replied, kind), (req_id, ErrorKind::InvalidRequest));
-            assert_eq!(message, crate::agent_kind::DIRECT_AGENTS_UNSUPPORTED);
-            if let Some(key) = &intent_key {
-                assert!(
-                    sup.store
-                        .reservation(key)
-                        .await
-                        .expect("read the key")
-                        .is_none(),
-                    "the refusal must not be recorded against the key, not even as a settled \
-                     failure"
-                );
-            }
-            assert!(sup.sessions.lock().await.is_empty());
-            assert!(
-                sup.store.load_all().await.expect("load").is_empty(),
-                "a refused create must store no session row"
-            );
-        }
-    }
-
     /// A command launch's resume command is bounded on BOTH axes, before it
     /// can reach the reservation row that stores a copy of it.
     ///
@@ -10154,6 +10134,7 @@ mod tests {
                     notifications: Vec::new(),
                 },
                 terminal: Some(super::super::core::tests::a_terminal()),
+                direct: None,
                 run: RunCells {
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -10347,6 +10328,7 @@ mod tests {
                 notifications: Vec::new(),
             },
             terminal: None,
+            direct: None,
             run: RunCells {
                 launch_boot_ended: false,
                 launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),

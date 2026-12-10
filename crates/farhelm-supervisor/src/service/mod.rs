@@ -104,6 +104,7 @@ mod channels;
 mod connection;
 mod core;
 mod credential_files;
+mod direct_stream;
 mod downloads;
 mod grid_stream;
 mod handlers;

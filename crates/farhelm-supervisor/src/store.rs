@@ -1239,16 +1239,23 @@ pub enum TerminalKind {
     Tmux,
     /// A terminal host process that owns the pty and the agent in it.
     Host,
+    /// An agent host (`crates/agent-host`) that owns a directly integrated
+    /// agent's standard streams (`crate::direct_agent`): the session has no
+    /// terminal for its agent, and `terminal_address` names the host's
+    /// socket in the agent socket directory (`<state>/agents/`), not the
+    /// terminal hosts' (schema 41).
+    AgentHost,
 }
 
 impl TerminalKind {
     /// Stable SQLite spelling, independent of Rust variant names. The
-    /// table's `CHECK` constraint names exactly these two values, so a new
-    /// kind needs a schema change, not just a new arm here.
+    /// table's `CHECK` constraint names exactly these values, so a new kind
+    /// needs a schema change, not just a new arm here.
     fn column(self) -> &'static str {
         match self {
             TerminalKind::Tmux => "tmux",
             TerminalKind::Host => "host",
+            TerminalKind::AgentHost => "agent_host",
         }
     }
 
@@ -1260,6 +1267,7 @@ impl TerminalKind {
         Ok(match text {
             "tmux" => TerminalKind::Tmux,
             "host" => TerminalKind::Host,
+            "agent_host" => TerminalKind::AgentHost,
             other => anyhow::bail!("unrecognized terminal kind {other:?}"),
         })
     }
@@ -1754,6 +1762,13 @@ pub(crate) enum NotificationAdmission {
 ///   ([`SessionStore::seal_unless_other_sessions`]). A column rather than a
 ///   file beside the database so that a build from before the seal, which
 ///   would accept creates on a sealed supervisor, refuses the database.
+/// - 41: `'agent_host'` joins `sessions.terminal_kind`'s values
+///   ([`TerminalKind::AgentHost`], R-GYJQN): a directly integrated agent's
+///   session runs in an agent host. SQLite cannot change a column's `CHECK`
+///   in place, so the table is rebuilt with every row kept
+///   ([`migrate_to_agent_host_kind`]). A build at 40 refuses the database,
+///   which is the fence: it would read an agent host's socket name as a
+///   terminal host's and record the session exited (R-BPV4V).
 ///
 /// `may_migrate` is the caller's assertion that it holds this state
 /// directory's exclusivity (see `service::StateDirOwnership`). Upgrading a
@@ -1812,7 +1827,7 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                  launch_boot_ended  INTEGER NOT NULL DEFAULT 0,
                  codex_report_pin TEXT,
                  terminal_kind TEXT NOT NULL
-                     CHECK (terminal_kind IN ('tmux', 'host')),
+                     CHECK (terminal_kind IN ('tmux', 'host', 'agent_host')),
                  persistent_hook_setup TEXT,
                  setup_persistent_hooks_on_create INTEGER NOT NULL DEFAULT 0,
                  handoff_marker_expected INTEGER NOT NULL DEFAULT 0
@@ -1887,7 +1902,7 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                  generation INTEGER NOT NULL,
                  PRIMARY KEY (session_id, generation)
              ) STRICT;
-             PRAGMA user_version = 40;
+             PRAGMA user_version = 41;
              COMMIT;",
         )
         .context("creating schema")?;
@@ -2717,6 +2732,10 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
             .context("migrating schema from version 39 to 40")?;
         version = 40;
     }
+    if version == 40 {
+        migrate_to_agent_host_kind(conn).context("migrating schema from version 40 to 41")?;
+        version = 41;
+    }
     if version == SCHEMA_VERSION {
         return Ok(());
     }
@@ -2724,6 +2743,60 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
         "supervisor.db has schema version {version}, but this build only understands \
          version {SCHEMA_VERSION}; refusing to open it rather than risk misreading it"
     )
+}
+
+/// The `CHECK` on `sessions.terminal_kind` before schema 41, and after it.
+/// Every database at 40 has the first exactly once: it was created by the
+/// fresh schema with it, or rebuilt with it by the step to 34.
+const TERMINAL_KIND_CHECK_40: &str = "CHECK (terminal_kind IN ('tmux', 'host'))";
+const TERMINAL_KIND_CHECK_41: &str = "CHECK (terminal_kind IN ('tmux', 'host', 'agent_host'))";
+
+/// Schema 41: let `sessions.terminal_kind` hold `'agent_host'`.
+///
+/// SQLite cannot alter a column's `CHECK`, so the table is rebuilt the way
+/// the step to 34 rebuilt it: renamed aside, created again, every row
+/// copied, the old one dropped and its trigger recreated, in one
+/// transaction. The new table's DDL is the old one's own text with only
+/// the `CHECK` replaced, so the columns that later steps appended with
+/// `ALTER TABLE` keep their order and `SELECT *` copies each row whole.
+///
+/// A table that already allows the kind (a test fixture that rewound only
+/// the version stamp of a current database) is left as it is and only the
+/// stamp moves; a table with neither `CHECK` is refused rather than guessed
+/// at.
+fn migrate_to_agent_host_kind(conn: &Connection) -> anyhow::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    let ddl: String = tx
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'sessions'",
+            [],
+            |row| row.get(0),
+        )
+        .context("reading the sessions table's definition")?;
+    if ddl.contains(TERMINAL_KIND_CHECK_41) {
+        tx.pragma_update(None, "user_version", 41)?;
+        return tx.commit().context("committing the schema stamp");
+    }
+    if ddl.matches(TERMINAL_KIND_CHECK_40).count() != 1 {
+        anyhow::bail!(
+            "the sessions table does not have the terminal kind check this step replaces; \
+             refusing to rebuild a table this build did not write"
+        );
+    }
+    let rebuilt = ddl.replacen(TERMINAL_KIND_CHECK_40, TERMINAL_KIND_CHECK_41, 1);
+    tx.execute_batch(&format!(
+        "DROP TRIGGER IF EXISTS session_notifications_follow_sessions;
+         ALTER TABLE sessions RENAME TO sessions_before_41;
+         {rebuilt};
+         INSERT INTO sessions SELECT * FROM sessions_before_41;
+         DROP TABLE sessions_before_41;
+         CREATE TRIGGER session_notifications_follow_sessions
+             AFTER DELETE ON sessions
+             BEGIN DELETE FROM session_notifications WHERE session_id = OLD.id; END;"
+    ))
+    .context("rebuilding the sessions table to allow agent hosts")?;
+    tx.pragma_update(None, "user_version", 41)?;
+    tx.commit().context("committing the migration")
 }
 
 /// Schema 39 gives saved agent launches an explicit permission classification.
@@ -9168,6 +9241,159 @@ mod tests {
                 .unwrap();
             assert_eq!(version, SCHEMA_VERSION);
         }
+    }
+
+    // -----------------------------------------------------------------
+    // Schema 41: agent hosts as a terminal kind
+    // -----------------------------------------------------------------
+
+    /// Rewrite the current `sessions` table at `path` to schema 40's shape
+    /// (its terminal kind `CHECK` without `'agent_host'`) and stamp the
+    /// database 40, the way the step to 41 rebuilds it in reverse.
+    fn rewind_to_schema_40(path: &Path) {
+        let conn = Connection::open(path).unwrap();
+        let ddl: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'sessions'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(ddl.matches(TERMINAL_KIND_CHECK_41).count(), 1, "{ddl}");
+        let older = ddl.replacen(TERMINAL_KIND_CHECK_41, TERMINAL_KIND_CHECK_40, 1);
+        conn.execute_batch(&format!(
+            "BEGIN;
+             DROP TRIGGER session_notifications_follow_sessions;
+             ALTER TABLE sessions RENAME TO sessions_current;
+             {older};
+             INSERT INTO sessions SELECT * FROM sessions_current;
+             DROP TABLE sessions_current;
+             CREATE TRIGGER session_notifications_follow_sessions
+                 AFTER DELETE ON sessions
+                 BEGIN DELETE FROM session_notifications WHERE session_id = OLD.id; END;
+             PRAGMA user_version = 40;
+             COMMIT;"
+        ))
+        .unwrap();
+    }
+
+    /// Why: a directly integrated agent's session is stored with the
+    /// terminal kind `agent_host` (R-GYJQN), which schema 40's `CHECK`
+    /// refuses. The step to 41 is a table rebuild, the kind of migration
+    /// that loses a row, a column's position or a trigger when it goes
+    /// wrong, and the version bump is what fences a build at 40 off a
+    /// database that may hold a row it would misread (R-VMF9S).
+    ///
+    /// Specified: a schema-40 database refuses an `agent_host` row; holding
+    /// a tmux and a host session, it is refused by a process without the
+    /// state directory's claim and migrates to [`SCHEMA_VERSION`] for one
+    /// with it, keeping both rows field for field and ending with the same
+    /// definition of every table, index and trigger as a fresh database;
+    /// the migrated table then stores and reads back an `agent_host` row and
+    /// still refuses a kind outside the vocabulary; a second open changes
+    /// nothing.
+    #[farhelm_testtrace::test]
+    async fn the_agent_host_kind_migration_rebuilds_sessions_and_keeps_every_row() {
+        let (dir, store) = fresh_store().await;
+        let path = dir.path().join("supervisor.db");
+        insert_running(&store, "tmux-running").await;
+        let mut host = launching_row("host-running");
+        host.terminal_kind = TerminalKind::Host;
+        host.terminal_address = "abcd2345".to_string();
+        host.outcome = LastOutcome::Running;
+        store.insert_session(host, None).await.unwrap();
+        let mut before = store.load_all().await.unwrap();
+        before.sort_by(|a, b| a.id.cmp(&b.id));
+        drop(store);
+        // Whitespace in the stored DDL is not compared: the rebuild writes
+        // the trigger's text with its own indentation, which SQLite keeps
+        // verbatim and which means nothing.
+        let definitions = |conn: &Connection| -> Vec<(String, String, Option<String>)> {
+            conn.prepare(
+                "SELECT type, name, sql FROM sqlite_schema \
+                 WHERE name NOT GLOB 'sqlite_stat[0-9]*' ORDER BY type, name",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                let sql: Option<String> = r.get(2)?;
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    sql.map(|sql| sql.split_whitespace().collect::<Vec<_>>().join(" ")),
+                ))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+        };
+        let current = definitions(&Connection::open(&path).unwrap());
+        rewind_to_schema_40(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute(
+                "INSERT INTO sessions (id, title, cwd, terminal_address, created_at, terminal_kind) \
+                 VALUES ('a', 't', '/', 'abcd2345', 0, 'agent_host')",
+                [],
+            )
+            .expect_err("the fixture premise: schema 40 refuses an agent host row");
+        }
+
+        let err = SessionStore::open(&path, false)
+            .await
+            .expect_err("a process without the claim must not migrate");
+        assert!(
+            format!("{err:#}").contains("schema version 40"),
+            "the refusal names the version it found: {err:#}"
+        );
+
+        for _ in 0..2 {
+            let reopened = SessionStore::open(&path, true).await.unwrap();
+            let mut after = reopened.load_all().await.unwrap();
+            after.sort_by(|a, b| a.id.cmp(&b.id));
+            assert_eq!(after, before, "the rebuild changes no session's fields");
+            let conn = reopened.conn.lock();
+            let version: i64 = conn
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(version, SCHEMA_VERSION);
+            assert_eq!(
+                definitions(&conn),
+                current,
+                "the rebuilt schema is the fresh one"
+            );
+            conn.execute(
+                "INSERT INTO sessions (id, title, cwd, terminal_address, created_at, terminal_kind) \
+                 VALUES ('bad', 't', '/', '', 0, 'screen')",
+                [],
+            )
+            .expect_err("a terminal kind outside the vocabulary is still refused");
+        }
+
+        let migrated = SessionStore::open(&path, true).await.unwrap();
+        let mut agent = launching_row("agent-running");
+        agent.terminal_kind = TerminalKind::AgentHost;
+        agent.terminal_address = "efgh6789".to_string();
+        agent.outcome = LastOutcome::Running;
+        migrated.insert_session(agent.clone(), None).await.unwrap();
+        let stored = migrated
+            .load_all()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == "agent-running")
+            .expect("the agent host row is stored");
+        assert_eq!(stored.terminal_kind, TerminalKind::AgentHost);
+        assert_eq!(stored.terminal_address, "efgh6789");
+        let raw: String = migrated
+            .conn
+            .lock()
+            .query_row(
+                "SELECT terminal_kind FROM sessions WHERE id = 'agent-running'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(raw, "agent_host");
     }
 
     // -----------------------------------------------------------------

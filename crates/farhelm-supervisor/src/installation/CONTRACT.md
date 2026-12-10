@@ -120,8 +120,8 @@ the mac-bundle-layout shared contract; the user-visible install is the install-l
 
 **The session hold**
 
-- R-AB3RT: In the layout a session's agent terminal starts as `<farhelm> internal hold <spec> -- <shell argv>` to hold
-  the version through the login shell's startup.
+- R-AB3RT: In the layout a session's agent terminal, or a directly integrated agent's host child, starts as
+  `<farhelm> internal hold <spec> -- <shell argv>` to hold the version through the login shell's startup.
 - R-W3WFM: The hold step locks the version, starts a keeper and waits up to ten seconds for it, writes the `.held` mark,
   then execs the shell without the lock.
 - R-R602C: The keeper adopts the lock, detaches (double fork, own session, `/dev/null` streams, ignoring INT, QUIT, TSTP
@@ -132,8 +132,8 @@ the mac-bundle-layout shared contract; the user-visible install is the install-l
   recorded in the launch's status file.
 - R-RNNTW: The `.held` and `.launched` marks follow the launch spec through the startup sweep, a retaken create and
   delete; the sweep's removal of stale marks is an approved start-up cleanup.
-- R-PZH2F: On an orderly stop the supervisor waits up to three seconds for its agent terminals, including ones still
-  being created, to show a `held` mark naming the host child's pid.
+- R-PZH2F: On an orderly stop the supervisor waits up to three seconds for its agent terminals and agent hosts,
+  including ones still being created, to show a `held` mark (naming the host child's pid, for a terminal).
 - R-BBM85: Accepted: a terminal not yet `held` at the stop, or whose keeper dies before the shim locks, is unprotected;
   an install pruning its version then makes the session fail to start visibly.
 - R-JFMA1: Accepted: if shell startup files `exec` another shell, the shim is never reached and the keeper holds the
@@ -418,7 +418,9 @@ test:crates/farhelm/tests/version_lock_forwarder.rs::the_real_helpers_claim_outl
 
 A session's agent terminal (its terminal host's child) runs the supervisor's own versioned `farhelm`, not the forwarder,
 so in this layout the supervisor starts it as `<farhelm> internal hold <spec> -- <shell argv>`
-(`crates/farhelm-supervisor/src/session_hold.rs`) to hold the version through the login shell's startup.
+(`crates/farhelm-supervisor/src/session_hold.rs`) to hold the version through the login shell's startup. A directly
+integrated agent's host child runs the same window command behind its protocol pre-step (R-HRGEV), so the hold step is
+the first thing that pre-step execs.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/session_hold.rs::the_held_window_runs_the_hold_step_then_the_window_argv,
@@ -470,11 +472,15 @@ enforced_by: review
 
 ### R-PZH2F: The orderly stop's hold wait
 
-On an orderly stop the supervisor waits up to three seconds for the agent terminals it started to show a `held` mark
-naming their host child's pid (R-CXYPQ), including ones still being created when the stop begins.
+On an orderly stop the supervisor waits up to three seconds for the agent terminals and directly integrated agents'
+agent hosts it started to show a `held` mark, a terminal's naming its host child's pid (R-CXYPQ), including ones still
+being created when the stop begins. A directly integrated agent's mark is not matched against a pid, because its runtime
+holds the host's only connection; any mark at its launch's path counts, and an agent that ended, or whose runtime was
+closed, needs no wait.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::the_hold_wait_waits_for_a_host_agents_child,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_hold_wait_waits_for_a_direct_agent_s_mark_or_its_end,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::the_hold_wait_uses_the_recovered_agent_terminal
 
 ### R-BBM85: The unprotected window

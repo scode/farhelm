@@ -1,0 +1,2064 @@
+//! Layer 2: the Agent Client Protocol (ACP) version 1 driver, JSON-RPC 2.0
+//! over newline-delimited JSON on the agent's stdin and stdout.
+//!
+//! The types here are this crate's own and minimal (`R-WT484`/`R-M19G2`: no
+//! dependency for a protocol this small): incoming messages are read as
+//! JSON values and only the fields the driver uses are parsed, tolerantly,
+//! so an agent that sends more than ACP 1 names (newer fields, `_meta`) is
+//! never refused for it. Outgoing messages are built with `serde_json`.
+//!
+//! What the driver does, in the order a session lives:
+//!
+//! 1. **Handshake**: `initialize` with protocol version 1 and client
+//!    capabilities that offer no file system and no terminal, so the agent
+//!    runs its tools itself, in its own working directory and process tree
+//!    (R-KT45S/R-BN9KY).
+//! 2. **Open**: `session/new`, or for a launch that continues a
+//!    conversation, `session/resume` when the agent advertises it,
+//!    `session/load` when it advertises that instead or the resume fails
+//!    (its history replay is the transcript, so the runtime sets a carried
+//!    transcript aside for it). When the conversation cannot be continued
+//!    (neither is advertised, or the one tried fails), the run opens
+//!    nothing and fails: neither a named start (R-JE2Q9) nor a Restart
+//!    (R-75ND8) ever starts a new conversation in place of the one it
+//!    names (`AcpDriver::cannot_continue`). The adapter's `_meta` rides on
+//!    whichever call is made.
+//! 3. **Configure**: Guarded's mode, the launch's model and effort, then
+//!    the initial prompt, one step at a time, each waiting for the previous
+//!    answer, so the initial prompt never runs before Guarded applies. When
+//!    Guarded cannot apply (the agent offers no asking mode, or refuses the
+//!    switch) and the agent is not already in one, the run fails before its
+//!    first turn, with an error naming the agent's mode, and the initial
+//!    prompt is never sent (R-QJB3P; `AcpDriver::guard_not_applied`).
+//! 4. **Turns**: `session/prompt` per prompt (prompts that arrive while a
+//!    turn runs wait in a short queue), `session/update` notifications
+//!    mapped onto the stream's protocol-neutral events, and the agent's
+//!    `session/request_permission` requests held until the user answers.
+//!    `session/cancel` answers every pending request as cancelled, as ACP
+//!    requires of a client.
+//!
+//! A run that fails ([`Phase::Failed`], at any step) is over for
+//! good: the driver forgets every request it was still waiting on, so a
+//! late answer cannot reopen the session, refuses every later prompt,
+//! permission answer and setting, and answers a permission request the
+//! agent makes as cancelled, so nothing the user does reaches the agent.
+//! A `session/load` still replaying when the run fails, or when the agent
+//! ends, gives the carried transcript back (`Rehydrate::Failed`). The
+//! agent's process is left to the session's lifecycle verbs (Stop,
+//! Restart, Replace, Delete), as after any failed start.
+//!
+//! Everything the driver remembers is [`AcpState`], which a checkpoint
+//! carries whole: pending request IDs in both directions, the permission
+//! requests waiting for an answer (with the agent's own JSON-RPC IDs, so an
+//! answer given after a supervisor restart still reaches the request it
+//! answers), the turn in progress, the queued prompts and the YOLO latch.
+//! The latch is kept as saved through every restore; only a supervisor
+//! restart may clear it, never set it
+//! ([`DirectAgentDriver::after_supervisor_restart`], R-P951M).
+
+use std::collections::VecDeque;
+
+use farhelm_proto::direct_agent::{
+    ActiveTurn, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DIRECT_AGENT_MAX_ID_BYTES,
+    DirectAgentInput, DirectAgentOutput, ModeInfo, NoticeKind, PermissionOption,
+    PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus, SessionMeta,
+    StopReason, ToolBody, ToolKind, ToolLocation, ToolOutcome,
+};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Value, json};
+
+use super::antigravity::AcpAdapter;
+use super::driver::{
+    DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OutboundKind, Rehydrate,
+    is_false,
+};
+use super::transcript::{MAX_KEPT_LIST, clamp_label, clamp_text, fit_body, fit_locations, wire_id};
+
+/// The ACP protocol version this driver speaks.
+pub(crate) const ACP_PROTOCOL_VERSION: u64 = 1;
+
+/// The most permission requests held at once. An agent asks one question
+/// at a time in practice; the bound keeps a misbehaving one from growing
+/// the state (and every snapshot) without limit. A request past it is
+/// answered as cancelled at once, with a notice.
+pub(crate) const MAX_PENDING_PERMISSIONS: usize = 8;
+
+/// The most bytes the pending permission requests take together, encoded
+/// as a snapshot carries them (`permission_bytes`). The count bound alone
+/// does not bound their size: a request may carry 64 options whose labels,
+/// made of control characters, encode to six times their length. A request
+/// that would take the pending set past this is answered as cancelled at
+/// once, with a notice; an ordinary request takes a few hundred bytes.
+///
+/// Every snapshot lists the pending requests whole (a viewer must be able
+/// to answer each), so this, [`MAX_QUEUED_PROMPT_BYTES`] and what
+/// `transcript::snapshot` trims the rest of the state to must fit the
+/// stream's output bound together. A quarter of that bound for the
+/// requests and an eighth for the queue leave the rest of the state, once
+/// trimmed to the current mode, well within the half of the bound the
+/// snapshot keeps for its state.
+pub(crate) const MAX_PENDING_PERMISSION_BYTES: usize = 256 * 1024;
+
+/// The most prompts that wait for the running turn to end. The desktop app
+/// queues its own; this queue is for prompts delivered by other agents and
+/// for a prompt that arrives while the session is still starting.
+pub(crate) const MAX_QUEUED_PROMPTS: usize = 16;
+
+/// The most bytes the queued prompts take together, JSON-encoded as a
+/// snapshot carries them. Every viewer's catch-up snapshot lists them
+/// whole (R-6A50T), and a snapshot never drops one, since a viewer would
+/// then take a held prompt for an unsent one: an eighth of the stream's
+/// output bound leaves room for the pending permission requests (at most
+/// [`MAX_PENDING_PERMISSION_BYTES`]) and the trimmed session state beside
+/// them. Sixteen prompts at the prompt bound would not fit.
+pub(crate) const MAX_QUEUED_PROMPT_BYTES: usize = 128 * 1024;
+
+/// The most tool calls remembered as running, for cancelling them when
+/// their turn ends.
+const MAX_OPEN_TOOLS: usize = 256;
+
+/// The most kinds of unhandled update remembered, each shown once.
+const MAX_UNHANDLED_KINDS: usize = 64;
+
+/// The most lines of non-protocol stdout shown as notices; the rest are
+/// counted silently.
+const NOISE_NOTICES: u32 = 3;
+
+/// The most requests this driver has unanswered at once: one per startup
+/// step and one per turn, plus user-driven settings changes.
+const MAX_PENDING_REQUESTS: usize = 64;
+
+/// The most configure steps a launch queues (a mode, two settings, the
+/// initial prompt).
+const MAX_STARTUP_STEPS: usize = 8;
+
+/// JSON-RPC's "method not found", the answer to requests this client does
+/// not serve (file system and terminal requests among them, which its
+/// capabilities never offered).
+const METHOD_NOT_FOUND: i64 = -32601;
+
+// ---- State --------------------------------------------------------------------
+
+/// The ACP driver's whole state, as a checkpoint carries it. Part of
+/// checkpoint format 1: frozen, so a field is never changed or removed
+/// (`super::checkpoint`). Fields of the stream's own types (`meta`, `plan`)
+/// are read tolerantly: a later stream format that cannot read an older one
+/// costs the advertised choices until the agent advertises them again,
+/// never the session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AcpState {
+    next_id: u64,
+    phase: Phase,
+    /// `agentCapabilities.loadSession`.
+    load_session: bool,
+    /// `agentCapabilities.sessionCapabilities.resume` was advertised.
+    resume: bool,
+    session_id: Option<String>,
+    /// Requests sent and not yet answered.
+    requests: Vec<PendingRpc>,
+    /// What remains of the configure step, front first.
+    startup: VecDeque<StartupStep>,
+    permissions: Vec<PermissionWait>,
+    next_permission: u64,
+    turn: Option<Turn>,
+    next_turn: u64,
+    queued: VecDeque<QueuedPrompt>,
+    open_tools: VecDeque<String>,
+    #[serde(deserialize_with = "tolerant")]
+    meta: SessionMeta,
+    #[serde(deserialize_with = "tolerant")]
+    plan: Vec<PlanEntry>,
+    yolo: bool,
+    /// Update kinds already shown as unhandled.
+    unhandled: Vec<String>,
+    /// Lines of stdout that were not protocol messages.
+    noise_lines: u32,
+    /// The agent's `initialize` was answered, advertising neither
+    /// `session/resume` nor `session/load`: Farhelm knows this agent can
+    /// continue no conversation, so the session is not offered Restart
+    /// ([`DriverView::continues_no_conversation`], R-3XDE5). Not the same as
+    /// `!resume && !load_session`, which also holds before `initialize`
+    /// is answered and after it failed, when nothing is known.
+    ///
+    /// Added to format 1 after its other fields, so it is written only
+    /// when set: a state without it encodes as it always did, and one
+    /// stored without it reads as not known.
+    #[serde(default, skip_serializing_if = "is_false")]
+    continues_none: bool,
+}
+
+/// Read a value of the stream's own types, falling back to its default when
+/// the stored shape no longer decodes.
+fn tolerant<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned + Default,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case", deny_unknown_fields)]
+enum Phase {
+    NotStarted,
+    Initializing,
+    Opening,
+    Configuring,
+    Ready,
+    Failed { detail: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PendingRpc {
+    id: u64,
+    call: Call,
+}
+
+/// What a request this driver sent was for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case", deny_unknown_fields)]
+enum Call {
+    Initialize,
+    NewSession,
+    LoadSession {
+        /// Why the `session/resume` this load follows failed, if it
+        /// follows one: a load that fails too names both, so a Restart's
+        /// error says why neither way worked. (The warning that said so
+        /// at the time lands in the replay, which a failed load drops.)
+        ///
+        /// Added to format 1 after the variant was a bare tag, so it is
+        /// written only when set: `{"t":"load_session"}` still reads, as
+        /// a load that follows no resume.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after_resume: Option<String>,
+    },
+    ResumeSession,
+    Prompt {
+        turn: u64,
+    },
+    SetMode {
+        mode_id: String,
+        startup: bool,
+    },
+    SetConfig {
+        option_id: String,
+        value: String,
+        startup: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case", deny_unknown_fields)]
+enum StartupStep {
+    SetMode { mode_id: String },
+    SetConfig { option_id: String, value: String },
+    Prompt { text: String },
+}
+
+/// A permission request waiting for the user, with what is needed to
+/// answer the agent's own request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PermissionWait {
+    /// The agent's JSON-RPC ID, echoed in the answer.
+    rpc_id: Value,
+    /// The stream's ID for it.
+    request_id: String,
+    tool_call: Option<String>,
+    title: String,
+    options: Vec<WaitOption>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WaitOption {
+    /// The stream's ID: minted from the option's position when the request
+    /// arrived, so the viewer's answer names exactly the option it showed.
+    id: String,
+    /// The agent's `optionId`.
+    acp_id: String,
+    label: String,
+    /// ACP's option kind (`allow_once` and so on).
+    kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Turn {
+    turn: u64,
+    started_at_ms: u64,
+    /// The `session/prompt` request whose answer ends the turn.
+    rpc_id: u64,
+    /// Output was lost since it started: its answer may never come, so a
+    /// cancel ends it here.
+    uncertain: bool,
+    cancel_sent: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueuedPrompt {
+    text: String,
+    attachments: Vec<String>,
+}
+
+impl QueuedPrompt {
+    /// What it counts against [`MAX_QUEUED_PROMPT_BYTES`]: its encoded
+    /// size, since escaping can multiply a prompt's length.
+    fn bytes(&self) -> usize {
+        serde_json::to_vec(self).map_or(usize::MAX, |bytes| bytes.len())
+    }
+}
+
+impl AcpState {
+    fn new() -> Self {
+        AcpState {
+            next_id: 0,
+            phase: Phase::NotStarted,
+            load_session: false,
+            resume: false,
+            session_id: None,
+            requests: Vec::new(),
+            startup: VecDeque::new(),
+            permissions: Vec::new(),
+            next_permission: 0,
+            turn: None,
+            next_turn: 1,
+            queued: VecDeque::new(),
+            open_tools: VecDeque::new(),
+            meta: SessionMeta::default(),
+            plan: Vec::new(),
+            yolo: false,
+            unhandled: Vec::new(),
+            noise_lines: 0,
+            continues_none: false,
+        }
+    }
+}
+
+// ---- Incoming message shapes ------------------------------------------------------
+//
+// Only what the driver reads; every struct ignores unknown fields.
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct InitializeResult {
+    agent_capabilities: AgentCapabilities,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct AgentCapabilities {
+    load_session: bool,
+    session_capabilities: SessionCapabilities,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct SessionCapabilities {
+    resume: Option<Value>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct SessionResult {
+    session_id: Option<String>,
+    modes: Option<ModeState>,
+    config_options: Option<Vec<Value>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ModeState {
+    current_mode_id: Option<String>,
+    available_modes: Vec<AcpMode>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct AcpMode {
+    id: String,
+    name: String,
+    description: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct PromptResult {
+    stop_reason: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ToolCallFields {
+    tool_call_id: Option<String>,
+    title: Option<String>,
+    kind: Option<String>,
+    status: Option<String>,
+    content: Option<Vec<Value>>,
+    locations: Option<Vec<AcpLocation>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct AcpLocation {
+    path: String,
+    line: Option<u32>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct PermissionParams {
+    session_id: Option<String>,
+    tool_call: ToolCallFields,
+    options: Vec<AcpPermissionOption>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct AcpPermissionOption {
+    option_id: String,
+    name: String,
+    kind: String,
+}
+
+// ---- The driver -----------------------------------------------------------------
+
+/// The ACP driver for one agent run, with its harness's adapter.
+pub(crate) struct AcpDriver {
+    state: AcpState,
+    adapter: &'static dyn AcpAdapter,
+}
+
+impl AcpDriver {
+    /// A driver with nothing sent yet.
+    pub(crate) fn new(adapter: &'static dyn AcpAdapter) -> Self {
+        AcpDriver {
+            state: AcpState::new(),
+            adapter,
+        }
+    }
+
+    /// A driver continuing from a checkpoint's saved state.
+    ///
+    /// The state is untrusted (`super::checkpoint`): its lists are held to
+    /// the bounds this driver keeps them within, and what it would show a
+    /// viewer must validate. The session's advertised meta and plan are
+    /// dropped when they do not (the agent advertises them again); a
+    /// permission request that does not is an error, since dropping it
+    /// would leave the agent waiting for an answer nobody can give.
+    ///
+    /// The saved YOLO latch is kept as it is. A restore also follows a lost
+    /// connection within one supervisor, and a refused Restart that puts
+    /// the previous run back, where the latch must hold for the rest of the
+    /// run (R-P951M). Only the runtime of a supervisor that just started may
+    /// clear it, through [`DirectAgentDriver::after_supervisor_restart`].
+    pub(crate) fn restore(adapter: &'static dyn AcpAdapter, saved: Value) -> Result<Self, String> {
+        let mut state: AcpState =
+            serde_json::from_value(saved).map_err(|error| error.to_string())?;
+        let bounds = [
+            (
+                "pending requests",
+                state.requests.len(),
+                MAX_PENDING_REQUESTS,
+            ),
+            ("startup steps", state.startup.len(), MAX_STARTUP_STEPS),
+            (
+                "permission requests",
+                state.permissions.len(),
+                MAX_PENDING_PERMISSIONS,
+            ),
+            ("queued prompts", state.queued.len(), MAX_QUEUED_PROMPTS),
+            ("open tool calls", state.open_tools.len(), MAX_OPEN_TOOLS),
+            (
+                "unhandled kinds",
+                state.unhandled.len(),
+                MAX_UNHANDLED_KINDS,
+            ),
+        ];
+        for (what, len, max) in bounds {
+            if len > max {
+                return Err(format!("{len} {what}, over {max}"));
+            }
+        }
+        // Queued prompts are listed whole in every snapshot, so they are
+        // held to what `on_input` lets in: the byte budget, and attachments
+        // a viewer's decode accepts.
+        let queued_bytes = state
+            .queued
+            .iter()
+            .map(QueuedPrompt::bytes)
+            .fold(0usize, usize::saturating_add);
+        if queued_bytes > MAX_QUEUED_PROMPT_BYTES {
+            return Err(format!(
+                "{queued_bytes} bytes of queued prompts, over {MAX_QUEUED_PROMPT_BYTES}"
+            ));
+        }
+        for prompt in &state.queued {
+            DirectAgentOutput::UserPrompt {
+                text: prompt.text.clone(),
+                attachments: prompt.attachments.clone(),
+            }
+            .validate()
+            .map_err(|error| format!("a queued prompt: {error}"))?;
+        }
+        if DirectAgentOutput::SessionMetaUpdated(state.meta.clone())
+            .validate()
+            .is_err()
+        {
+            state.meta = SessionMeta::default();
+        }
+        let plan = DirectAgentOutput::PlanUpdated {
+            entries: state.plan.clone(),
+        };
+        if plan.validate().is_err() {
+            state.plan.clear();
+        }
+        // Pending requests are listed whole in every snapshot too, so they
+        // are held to the byte budget `on_request` keeps.
+        let permission_bytes = state
+            .permissions
+            .iter()
+            .map(permission_bytes)
+            .fold(0usize, usize::saturating_add);
+        if permission_bytes > MAX_PENDING_PERMISSION_BYTES {
+            return Err(format!(
+                "{permission_bytes} bytes of pending permission requests, over \
+                 {MAX_PENDING_PERMISSION_BYTES}"
+            ));
+        }
+        for wait in &state.permissions {
+            DirectAgentOutput::PermissionRequested(permission_request(wait))
+                .validate()
+                .map_err(|error| format!("a pending permission request: {error}"))?;
+            // The identifiers an answer echoes are held to the bounds
+            // `on_request` keeps (see there).
+            if !fits_rpc_id(&wait.rpc_id)
+                || !wait
+                    .options
+                    .iter()
+                    .all(|option| fits_agent_id(&option.acp_id) && fits_agent_id(&option.kind))
+            {
+                return Err("a pending permission request with an unbounded id".to_string());
+            }
+        }
+        Ok(AcpDriver { state, adapter })
+    }
+
+    /// Mint the next request ID, recording what the request is for.
+    fn request(&mut self, call: Call) -> u64 {
+        let id = self.state.next_id;
+        self.state.next_id += 1;
+        self.state.requests.push(PendingRpc { id, call });
+        id
+    }
+
+    fn session_id(&self) -> Value {
+        self.state
+            .session_id
+            .as_ref()
+            .map_or(Value::Null, |id| Value::String(id.clone()))
+    }
+
+    /// The run failed to start, for good: `detail` is shown as an error
+    /// notice and is the run's error (R-N0Z5E).
+    ///
+    /// Nothing left over may still reach the agent. The configure steps not
+    /// yet sent are dropped (the initial prompt among them); prompts queued
+    /// while it started can never be sent, so they leave the queue with a
+    /// warning rather than wait in every snapshot for good; and a permission
+    /// request the agent made meanwhile is answered cancelled, so no viewer
+    /// can answer it for an agent whose run is over.
+    ///
+    /// The requests still unanswered are forgotten too. A run fails only
+    /// while it starts, with no turn running, so they are all startup
+    /// requests, and a late answer to one would otherwise carry on where the
+    /// failure stopped: open the session, configure it and send the initial
+    /// prompt, or fail the run a second time. An answer to a forgotten
+    /// request is ignored, like any answer to nothing this driver waits on.
+    /// A `session/load` among them was replaying the conversation over the
+    /// carried transcript, which goes back first ([`Self::abandon_load`]).
+    fn fail(&mut self, detail: String, out: &mut Effects) {
+        self.abandon_load(out);
+        out.notice(NoticeKind::Error, detail.clone());
+        self.state.phase = Phase::Failed { detail };
+        self.state.startup.clear();
+        self.state.requests.clear();
+        self.withdraw_permissions(true, out);
+        self.drop_queued("the agent's session failed to start", out);
+    }
+
+    /// A `session/load` that is still replaying will never finish (the run
+    /// failed, or the agent ended): put back the transcript the runtime set
+    /// aside for the replay, so a Restart keeps the history it carried
+    /// (`CONTRACT.md`, R-A6JEC). The runtime applies this before the
+    /// effects' events, so whatever is said next lands after that history.
+    fn abandon_load(&self, out: &mut Effects) {
+        if self
+            .state
+            .requests
+            .iter()
+            .any(|request| matches!(request.call, Call::LoadSession { .. }))
+        {
+            out.rehydrate = Some(Rehydrate::Failed);
+        }
+    }
+
+    /// Whether the agent advertised a way to continue a conversation
+    /// (`session/resume` or `session/load`). Only then does the run report
+    /// the conversation it opens for capture ([`DriverView::conversation`]):
+    /// Restart is offered only for a conversation Farhelm can resume
+    /// (R-3XDE5).
+    fn can_continue(&self) -> bool {
+        self.state.resume || self.state.load_session
+    }
+
+    /// Drop every queued prompt, each with a warning saying `why` it was
+    /// not delivered: each was accepted (a viewer's, or another agent's
+    /// delivery that was told it succeeded), so none may vanish silently.
+    fn drop_queued(&mut self, why: &str, out: &mut Effects) {
+        for _ in std::mem::take(&mut self.state.queued) {
+            out.notice(
+                NoticeKind::Warning,
+                format!("A queued prompt was not delivered: {why}"),
+            );
+        }
+    }
+
+    // ---- Opening and configuring ----------------------------------------------
+
+    fn open(&mut self, plan: &LaunchPlan, out: &mut Effects) {
+        self.state.phase = Phase::Opening;
+        let call = match &plan.conversation {
+            None => Call::NewSession,
+            Some(_) if self.state.resume => Call::ResumeSession,
+            Some(_) if self.state.load_session => Call::LoadSession { after_resume: None },
+            Some(_) => {
+                self.cannot_continue(
+                    "the agent can neither resume nor load a conversation".to_string(),
+                    plan,
+                    out,
+                );
+                return;
+            }
+        };
+        self.open_with(call, plan, out);
+    }
+
+    /// The conversation `plan` names cannot be continued (`why`): the agent
+    /// advertises no way to, or the last way it advertised failed.
+    ///
+    /// Neither a named start nor a Restart opens a new conversation in its
+    /// place: the user asked for that conversation (R-JE2Q9), and Restart
+    /// always preserves it (R-75ND8, R-3XDE5: the only fresh Restart is
+    /// R-KFY26's, a Claude one). The run fails with an error naming the
+    /// conversation, saying why and that Replace starts the session over.
+    /// A silent swap to a fresh conversation would look like the named one
+    /// had lost its history. Any carried transcript stays (a failed load
+    /// has already put it back).
+    /// When a resume or load failed, which may be passing, the session's
+    /// capture is untouched, so the user can try Restart again; when the
+    /// agent advertised neither, Farhelm knows no retry of this launch can
+    /// work, and the view's [`DriverView::continues_no_conversation`] has
+    /// the session stop offering Restart, keeping the capture for a
+    /// Restart with a launch that can continue it (R-3XDE5).
+    fn cannot_continue(&mut self, why: String, plan: &LaunchPlan, out: &mut Effects) {
+        let conversation = clamp_label(plan.conversation.as_deref().unwrap_or(""));
+        let detail = if plan.restart {
+            format!(
+                "Restart could not continue conversation {conversation}: {why}. Restart never \
+                 starts a new conversation, so none was opened; Replace starts the session over"
+            )
+        } else {
+            // Replace never sends an initial prompt again, so a prompt the
+            // user typed for this start would otherwise vanish unremarked.
+            let prompt = if plan.initial_prompt.is_some() {
+                " and the initial prompt was not sent"
+            } else {
+                ""
+            };
+            format!(
+                "Could not continue conversation {conversation}: {why}. A start that names a \
+                 conversation never starts a new one, so none was opened{prompt}; Replace \
+                 starts the session over"
+            )
+        };
+        self.fail(detail, out);
+    }
+
+    fn open_with(&mut self, call: Call, plan: &LaunchPlan, out: &mut Effects) {
+        let method = match call {
+            Call::ResumeSession => "session/resume",
+            Call::LoadSession { .. } => "session/load",
+            _ => "session/new",
+        };
+        let mut params = json!({ "cwd": plan.cwd, "mcpServers": [] });
+        if matches!(call, Call::ResumeSession | Call::LoadSession { .. }) {
+            params["sessionId"] = json!(plan.conversation);
+        }
+        if let Some(meta) = self.adapter.session_meta(plan) {
+            params["_meta"] = meta;
+        }
+        if matches!(call, Call::LoadSession { .. }) {
+            out.rehydrate = Some(Rehydrate::Begin);
+        }
+        let id = self.request(call);
+        out.send(
+            OutboundKind::Protocol,
+            &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
+        );
+    }
+
+    /// The session is open: record what it advertises, then queue the
+    /// launch's settings and initial prompt. `now_ms` dates the initial
+    /// prompt's turn when nothing needs applying before it.
+    fn opened(&mut self, result: SessionResult, plan: &LaunchPlan, now_ms: u64, out: &mut Effects) {
+        if let Some(id) = result.session_id {
+            self.state.session_id = Some(id);
+        } else if self.state.session_id.is_none() {
+            self.state.session_id = plan.conversation.clone();
+        }
+        if let Some(modes) = result.modes {
+            self.set_modes(modes);
+        }
+        if let Some(options) = result.config_options {
+            self.state.meta.config_options = config_options(&options);
+        }
+        out.event(DirectAgentOutput::SessionMetaUpdated(
+            self.state.meta.clone(),
+        ));
+
+        let mut steps = VecDeque::new();
+        if plan.guarded {
+            match self.adapter.guarded_mode(&self.state.meta.modes) {
+                Some(mode) if self.state.meta.current_mode.as_ref() != Some(&mode) => {
+                    steps.push_back(StartupStep::SetMode { mode_id: mode });
+                }
+                Some(_) => {}
+                // No mode Guarded can switch to (none advertised, or none
+                // that asks): Guarded holds only if the agent already runs
+                // in an asking mode, and otherwise the run fails here,
+                // before any setting or the initial prompt is sent
+                // ([`Self::guard_not_applied`]).
+                None => {
+                    if self
+                        .guard_not_applied("the agent offers no mode that asks before acting", out)
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+        for (wanted, category, what) in [
+            (&plan.model, ConfigCategory::Model, "model"),
+            (&plan.effort, ConfigCategory::Effort, "effort"),
+        ] {
+            let Some(wanted) = wanted else { continue };
+            match find_choice(&self.state.meta, category, wanted) {
+                Some((option, value, current)) => {
+                    if !current {
+                        steps.push_back(StartupStep::SetConfig {
+                            option_id: option,
+                            value,
+                        });
+                    }
+                }
+                None => out.notice(
+                    NoticeKind::Warning,
+                    format!(
+                        "the agent does not offer {what} {}; it keeps its own",
+                        clamp_label(wanted)
+                    ),
+                ),
+            }
+        }
+        if let Some(text) = &plan.initial_prompt {
+            steps.push_back(StartupStep::Prompt { text: text.clone() });
+        }
+        self.state.startup = steps;
+        self.state.phase = Phase::Configuring;
+        self.next_startup_step(now_ms, out);
+    }
+
+    /// Whether the agent's current mode is one Guarded accepts, as far as
+    /// this driver knows: `false` when the agent named no current mode.
+    fn current_mode_is_guarded(&self) -> bool {
+        self.state
+            .meta
+            .current_mode
+            .as_deref()
+            .is_some_and(|mode| self.adapter.is_guarded_mode(mode))
+    }
+
+    /// A Guarded launch whose asking mode could not be applied (`why`): the
+    /// agent offers none, or refused the switch (R-QJB3P, `CONTRACT.md`
+    /// R-3CZP5). Returns whether the run failed for it.
+    ///
+    /// When the agent is already known to run in a mode Guarded accepts, the
+    /// guard holds and the launch goes on. Otherwise nothing shows that a
+    /// safety check stands between the agent and its actions, and no product
+    /// rule lets a Guarded launch run unguarded, so the run fails before its
+    /// first turn ([`Self::fail`]): the initial prompt is never sent, and
+    /// nothing the user sends later reaches the agent. The error names the
+    /// mode the agent runs in, and that a YOLO launch is the one that runs it
+    /// there, so the user can choose that knowingly. No YOLO latch is
+    /// needed: the agent never works in this run.
+    fn guard_not_applied(&mut self, why: &str, out: &mut Effects) -> bool {
+        if self.current_mode_is_guarded() {
+            return false;
+        }
+        let mode = match self.state.meta.current_mode.as_deref() {
+            Some(mode) => format!("mode {}", clamp_label(mode)),
+            None => "a mode it did not name".to_string(),
+        };
+        self.fail(
+            format!(
+                "Guarded could not be applied ({why}), so the session did not start and no \
+                 prompt was sent: the agent runs in {mode}, and a YOLO launch runs it in that mode"
+            ),
+            out,
+        );
+        true
+    }
+
+    /// Run the next configure step, or finish configuring. Nothing, once the
+    /// run has failed ([`Self::fail`]): a failed run never becomes ready.
+    fn next_startup_step(&mut self, now_ms: u64, out: &mut Effects) {
+        if let Phase::Failed { .. } = self.state.phase {
+            return;
+        }
+        let Some(step) = self.state.startup.pop_front() else {
+            self.state.phase = Phase::Ready;
+            self.send_queued(now_ms, out);
+            return;
+        };
+        match step {
+            StartupStep::SetMode { mode_id } => self.send_set_mode(mode_id, true, out),
+            StartupStep::SetConfig { option_id, value } => {
+                self.send_set_config(option_id, value, true, out);
+            }
+            StartupStep::Prompt { text } => {
+                // The initial prompt is the session's first turn: once it is
+                // sent, configuring is done.
+                self.state.phase = Phase::Ready;
+                self.send_prompt(text, Vec::new(), now_ms, out);
+            }
+        }
+    }
+
+    fn send_set_mode(&mut self, mode_id: String, startup: bool, out: &mut Effects) {
+        let id = self.request(Call::SetMode {
+            mode_id: mode_id.clone(),
+            startup,
+        });
+        out.send(
+            OutboundKind::Protocol,
+            &json!({ "jsonrpc": "2.0", "id": id, "method": "session/set_mode",
+                     "params": { "sessionId": self.session_id(), "modeId": mode_id } }),
+        );
+    }
+
+    fn send_set_config(
+        &mut self,
+        option_id: String,
+        value: String,
+        startup: bool,
+        out: &mut Effects,
+    ) {
+        let id = self.request(Call::SetConfig {
+            option_id: option_id.clone(),
+            value: value.clone(),
+            startup,
+        });
+        out.send(
+            OutboundKind::Protocol,
+            &json!({ "jsonrpc": "2.0", "id": id, "method": "session/set_config_option",
+                     "params": { "sessionId": self.session_id(), "configId": option_id, "value": value } }),
+        );
+    }
+
+    fn set_modes(&mut self, modes: ModeState) {
+        self.state.meta.modes = modes
+            .available_modes
+            .into_iter()
+            .filter(|mode| wire_id(&mode.id) == mode.id)
+            .take(MAX_KEPT_LIST)
+            .map(|mode| ModeInfo {
+                id: mode.id,
+                name: clamp_label(&mode.name),
+                description: mode.description.map(|text| clamp_label(&text)),
+            })
+            .collect();
+        if let Some(current) = modes.current_mode_id
+            && wire_id(&current) == current
+        {
+            self.state.meta.current_mode = Some(current);
+        }
+    }
+
+    /// The agent's mode is now `mode_id`: latch YOLO when the mode runs
+    /// without asking.
+    fn mode_changed(&mut self, mode_id: String) {
+        if let Some(mode) = self.state.meta.modes.iter().find(|mode| mode.id == mode_id)
+            && self.adapter.is_unrestricted_mode(mode)
+        {
+            self.state.yolo = true;
+        }
+        self.state.meta.current_mode = Some(mode_id);
+    }
+
+    // ---- Turns ----------------------------------------------------------------
+
+    fn send_prompt(
+        &mut self,
+        text: String,
+        attachments: Vec<String>,
+        now_ms: u64,
+        out: &mut Effects,
+    ) {
+        let turn = self.state.next_turn;
+        self.state.next_turn += 1;
+        let id = self.request(Call::Prompt { turn });
+        let mut blocks = vec![json!({ "type": "text", "text": text })];
+        for path in &attachments {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            blocks.push(json!({ "type": "resource_link", "uri": file_uri(path), "name": name }));
+        }
+        out.send(
+            OutboundKind::Prompt,
+            &json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt",
+                     "params": { "sessionId": self.session_id(), "prompt": blocks } }),
+        );
+        out.event(DirectAgentOutput::UserPrompt { text, attachments });
+        out.event(DirectAgentOutput::TurnStarted {
+            turn,
+            started_at_ms: now_ms,
+        });
+        self.state.turn = Some(Turn {
+            turn,
+            started_at_ms: now_ms,
+            rpc_id: id,
+            uncertain: false,
+            cancel_sent: false,
+        });
+    }
+
+    fn send_queued(&mut self, now_ms: u64, out: &mut Effects) {
+        if self.state.turn.is_none()
+            && self.state.phase == Phase::Ready
+            && let Some(prompt) = self.state.queued.pop_front()
+        {
+            self.send_prompt(prompt.text, prompt.attachments, now_ms, out);
+        }
+    }
+
+    fn end_turn(&mut self, stop_reason: StopReason, now_ms: u64, out: &mut Effects) {
+        let Some(turn) = self.state.turn.take() else {
+            return;
+        };
+        for id in std::mem::take(&mut self.state.open_tools) {
+            out.event(DirectAgentOutput::ToolCallFinished {
+                id,
+                outcome: ToolOutcome::Cancelled,
+                body: None,
+            });
+        }
+        self.state
+            .requests
+            .retain(|request| request.id != turn.rpc_id);
+        out.event(DirectAgentOutput::TurnFinished {
+            turn: turn.turn,
+            stop_reason,
+            finished_at_ms: now_ms,
+        });
+        self.send_queued(now_ms, out);
+    }
+
+    /// Answer every waiting permission request as cancelled: to the agent
+    /// too when `answer` (a cancelled turn, a lost gap), only to viewers
+    /// when the agent can no longer be told (it ended).
+    fn withdraw_permissions(&mut self, answer: bool, out: &mut Effects) {
+        for wait in std::mem::take(&mut self.state.permissions) {
+            if answer {
+                out.send(
+                    OutboundKind::PermissionAnswer,
+                    &json!({ "jsonrpc": "2.0", "id": wait.rpc_id,
+                             "result": { "outcome": { "outcome": "cancelled" } } }),
+                );
+            }
+            out.event(DirectAgentOutput::PermissionResolved {
+                request_id: wait.request_id,
+                outcome: PermissionOutcome::Cancelled,
+            });
+        }
+    }
+
+    // ---- Incoming ---------------------------------------------------------------
+
+    fn on_response(
+        &mut self,
+        id: u64,
+        result: Result<Value, String>,
+        plan: &LaunchPlan,
+        now_ms: u64,
+        out: &mut Effects,
+    ) {
+        let Some(index) = self.state.requests.iter().position(|r| r.id == id) else {
+            // An answer to nothing this driver is waiting for: a request
+            // whose turn already ended here (a cancel that ended an
+            // uncertain turn), or a confused agent. Nothing depends on it.
+            return;
+        };
+        let call = self.state.requests.remove(index).call;
+        match (call, result) {
+            (Call::Initialize, Ok(result)) => {
+                let result: InitializeResult = parse(result);
+                self.state.load_session = result.agent_capabilities.load_session;
+                self.state.resume = result
+                    .agent_capabilities
+                    .session_capabilities
+                    .resume
+                    .is_some_and(|value| !value.is_null());
+                self.state.continues_none = !self.can_continue();
+                self.open(plan, out);
+            }
+            (Call::Initialize, Err(message)) => self.fail(
+                format!("the agent refused to start its protocol: {message}"),
+                out,
+            ),
+            (Call::NewSession, Ok(result)) => self.opened(parse(result), plan, now_ms, out),
+            (Call::NewSession, Err(message)) => {
+                self.fail(
+                    format!("the agent could not open a session: {message}"),
+                    out,
+                );
+            }
+            (Call::LoadSession { .. }, Ok(result)) => {
+                out.rehydrate = Some(Rehydrate::Done);
+                self.opened(parse(result), plan, now_ms, out);
+            }
+            (Call::LoadSession { after_resume }, Err(message)) => {
+                // The carried transcript goes back before anything else is
+                // said, so the notice below lands after it.
+                out.rehydrate = Some(Rehydrate::Failed);
+                let load = clamp_label(&message);
+                let why = match after_resume {
+                    Some(resume) => {
+                        format!("the agent could not resume it ({resume}), nor load it: {load}")
+                    }
+                    None => format!("the agent could not load it: {load}"),
+                };
+                self.cannot_continue(why, plan, out);
+            }
+            (Call::ResumeSession, Ok(result)) => self.opened(parse(result), plan, now_ms, out),
+            (Call::ResumeSession, Err(message)) if self.state.load_session => {
+                let resume = clamp_label(&message);
+                out.notice(
+                    NoticeKind::Warning,
+                    format!(
+                        "the agent could not resume conversation {} ({resume}); loading it instead",
+                        clamp_label(plan.conversation.as_deref().unwrap_or("")),
+                    ),
+                );
+                self.open_with(
+                    Call::LoadSession {
+                        after_resume: Some(resume),
+                    },
+                    plan,
+                    out,
+                );
+            }
+            (Call::ResumeSession, Err(message)) => self.cannot_continue(
+                format!("the agent could not resume it: {}", clamp_label(&message)),
+                plan,
+                out,
+            ),
+            (Call::Prompt { turn }, result) => {
+                if self.state.turn.as_ref().map(|t| t.turn) != Some(turn) {
+                    return;
+                }
+                let reason = match result {
+                    Ok(result) => stop_reason(parse::<PromptResult>(result).stop_reason.as_deref()),
+                    Err(message) => {
+                        out.notice(
+                            NoticeKind::Error,
+                            format!("the turn failed: {}", clamp_text(&message, 4096)),
+                        );
+                        StopReason::Error
+                    }
+                };
+                self.end_turn(reason, now_ms, out);
+            }
+            (Call::SetMode { mode_id, startup }, result) => {
+                match result {
+                    Ok(_) => {
+                        self.mode_changed(mode_id);
+                        out.event(DirectAgentOutput::SessionMetaUpdated(
+                            self.state.meta.clone(),
+                        ));
+                    }
+                    Err(message) => {
+                        out.notice(
+                            NoticeKind::Warning,
+                            format!(
+                                "the agent did not switch to mode {}: {}",
+                                clamp_label(&mode_id),
+                                clamp_label(&message)
+                            ),
+                        );
+                        // A startup switch is only ever Guarded's (`opened`);
+                        // a failed run takes no next step below.
+                        if startup {
+                            self.guard_not_applied(
+                                "the agent refused to switch to its asking mode",
+                                out,
+                            );
+                        }
+                    }
+                }
+                if startup {
+                    self.next_startup_step(now_ms, out);
+                }
+            }
+            (
+                Call::SetConfig {
+                    option_id,
+                    value,
+                    startup,
+                },
+                result,
+            ) => {
+                match result {
+                    Ok(result) => {
+                        let result: SessionResult = parse(result);
+                        match result.config_options {
+                            Some(options) => {
+                                self.state.meta.config_options = config_options(&options);
+                            }
+                            None => {
+                                if let Some(option) = self
+                                    .state
+                                    .meta
+                                    .config_options
+                                    .iter_mut()
+                                    .find(|option| option.id == option_id)
+                                {
+                                    option.current = value;
+                                }
+                            }
+                        }
+                        out.event(DirectAgentOutput::SessionMetaUpdated(
+                            self.state.meta.clone(),
+                        ));
+                    }
+                    Err(message) => out.notice(
+                        NoticeKind::Warning,
+                        format!(
+                            "the agent did not set {} to {}: {}",
+                            clamp_label(&option_id),
+                            clamp_label(&value),
+                            clamp_label(&message)
+                        ),
+                    ),
+                }
+                if startup {
+                    self.next_startup_step(now_ms, out);
+                }
+            }
+        }
+    }
+
+    /// A request from the agent. Only `session/request_permission` is
+    /// served; anything else is refused as "method not found".
+    ///
+    /// Everything of the request this driver keeps or echoes back is held to
+    /// the stream's identifier bound (`fits_agent_id`): its JSON-RPC `id`,
+    /// which every answer repeats, and each option's `optionId` and `kind`,
+    /// which a pending request keeps in the driver's state and so in every
+    /// checkpoint. An agent that chose unbounded ones could otherwise grow
+    /// the state past the checkpoint's budget, or an answer past the host's
+    /// `MAX_INPUT`, and wedge the session (R-PS4ZX). A request whose `id`
+    /// does not fit cannot be answered without echoing it, so it is dropped
+    /// with a notice; one whose `id` fits but whose options do not is
+    /// answered as cancelled, with a notice.
+    fn on_request(&mut self, id: Value, method: &str, params: Value, out: &mut Effects) {
+        if !fits_rpc_id(&id) {
+            out.notice(
+                NoticeKind::Warning,
+                format!(
+                    "ignored a request from the agent ({}) whose id is too long or not a string \
+                     or number",
+                    clamp_label(method)
+                ),
+            );
+            return;
+        }
+        if method != "session/request_permission" {
+            out.send(
+                OutboundKind::Protocol,
+                &json!({ "jsonrpc": "2.0", "id": id,
+                         "error": { "code": METHOD_NOT_FOUND, "message": "method not found" } }),
+            );
+            return;
+        }
+        let params: PermissionParams = parse(params);
+        // A failed run takes no answer from anyone (`fail`), so a request
+        // then could only wait for good.
+        let refusal = if let Phase::Failed { .. } = self.state.phase {
+            Some("after its session failed to start")
+        } else if self.state.permissions.len() >= MAX_PENDING_PERMISSIONS {
+            Some("while too many requests were waiting")
+        } else if params.options.is_empty() {
+            Some("and offered no choice")
+        } else if !params
+            .options
+            .iter()
+            .take(MAX_KEPT_LIST)
+            .all(|option| fits_agent_id(&option.option_id) && fits_agent_id(&option.kind))
+        {
+            Some("with a choice whose id or kind is too long")
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            cancel_permission(id, refusal, out);
+            return;
+        }
+        let tool_call = params.tool_call.tool_call_id.as_deref().map(wire_id);
+        let request_id = format!("p{}", self.state.next_permission);
+        let options: Vec<WaitOption> = params
+            .options
+            .iter()
+            .take(MAX_KEPT_LIST)
+            .enumerate()
+            .map(|(index, option)| WaitOption {
+                id: format!("o{index}"),
+                acp_id: option.option_id.clone(),
+                label: clamp_label(&option.name),
+                kind: option.kind.clone(),
+            })
+            .collect();
+        let title = params
+            .tool_call
+            .title
+            .as_deref()
+            .map_or_else(|| "The agent asks for permission".to_string(), clamp_label);
+        let wait = PermissionWait {
+            rpc_id: id,
+            request_id,
+            tool_call,
+            title,
+            options,
+        };
+        let pending_bytes = self
+            .state
+            .permissions
+            .iter()
+            .map(permission_bytes)
+            .fold(0usize, usize::saturating_add);
+        if pending_bytes.saturating_add(permission_bytes(&wait)) > MAX_PENDING_PERMISSION_BYTES {
+            cancel_permission(
+                wait.rpc_id,
+                "with more text than Farhelm holds for the requests waiting on the user",
+                out,
+            );
+            return;
+        }
+        self.state.next_permission += 1;
+        // A request about a tool call the transcript has not seen yet brings
+        // the call's own content (a diff, a command): show it first, so the
+        // ask bar has something to point at.
+        if let Some(tool) = &wait.tool_call
+            && !self.state.open_tools.contains(tool)
+            && params.tool_call.content.is_some()
+        {
+            self.start_tool(&params.tool_call, out);
+        }
+        out.event(DirectAgentOutput::PermissionRequested(permission_request(
+            &wait,
+        )));
+        self.state.permissions.push(wait);
+    }
+
+    fn on_update(&mut self, update: Value, out: &mut Effects) {
+        let kind = update
+            .get("sessionUpdate")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        match kind.as_str() {
+            "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk" => {
+                let text = update.get("content").and_then(content_text);
+                match (kind.as_str(), text) {
+                    ("agent_message_chunk", Some(text)) => {
+                        out.event(DirectAgentOutput::AssistantTextDelta { text });
+                    }
+                    ("agent_thought_chunk", Some(text)) => {
+                        out.event(DirectAgentOutput::ThoughtDelta { text });
+                    }
+                    ("user_message_chunk", Some(text)) => {
+                        out.event(DirectAgentOutput::UserPrompt {
+                            text,
+                            attachments: Vec::new(),
+                        })
+                    }
+                    (_, None) => self.unhandled(&format!("{kind} content"), out),
+                    _ => {}
+                }
+            }
+            "tool_call" => {
+                let fields: ToolCallFields = parse(update);
+                self.start_tool(&fields, out);
+            }
+            "tool_call_update" => {
+                let fields: ToolCallFields = parse(update);
+                self.update_tool(fields, out);
+            }
+            "plan" => {
+                let entries = update
+                    .get("entries")
+                    .and_then(Value::as_array)
+                    .map(|entries| plan_entries(entries))
+                    .unwrap_or_default();
+                self.state.plan = entries.clone();
+                out.event(DirectAgentOutput::PlanUpdated { entries });
+            }
+            "available_commands_update" => {
+                self.state.meta.commands = update
+                    .get("availableCommands")
+                    .and_then(Value::as_array)
+                    .map(|commands| commands_of(commands))
+                    .unwrap_or_default();
+                out.event(DirectAgentOutput::SessionMetaUpdated(
+                    self.state.meta.clone(),
+                ));
+            }
+            "current_mode_update" => {
+                if let Some(mode) = update.get("currentModeId").and_then(Value::as_str)
+                    && wire_id(mode) == mode
+                {
+                    self.mode_changed(mode.to_string());
+                    out.event(DirectAgentOutput::SessionMetaUpdated(
+                        self.state.meta.clone(),
+                    ));
+                }
+            }
+            "config_option_update" => {
+                if let Some(options) = update.get("configOptions").and_then(Value::as_array) {
+                    self.state.meta.config_options = config_options(options);
+                    out.event(DirectAgentOutput::SessionMetaUpdated(
+                        self.state.meta.clone(),
+                    ));
+                }
+            }
+            other => {
+                let other = if other.is_empty() { "update" } else { other };
+                self.unhandled(other, out);
+            }
+        }
+    }
+
+    /// Show `kind` as an unhandled update, once per kind per run.
+    fn unhandled(&mut self, kind: &str, out: &mut Effects) {
+        let kind = clamp_text(kind, 128);
+        if self.state.unhandled.contains(&kind) || self.state.unhandled.len() >= MAX_UNHANDLED_KINDS
+        {
+            return;
+        }
+        out.notice(NoticeKind::Info, format!("· unhandled {kind}"));
+        self.state.unhandled.push(kind);
+    }
+
+    fn start_tool(&mut self, fields: &ToolCallFields, out: &mut Effects) {
+        let id = wire_id(fields.tool_call_id.as_deref().unwrap_or(""));
+        out.event(DirectAgentOutput::ToolCallStarted {
+            id: id.clone(),
+            kind: tool_kind(fields.kind.as_deref()),
+            title: clamp_label(fields.title.as_deref().unwrap_or("")),
+            locations: fields
+                .locations
+                .as_ref()
+                .map(|locations| tool_locations(locations))
+                .unwrap_or_default(),
+            body: fields
+                .content
+                .as_ref()
+                .map(|content| tool_body(content))
+                .unwrap_or_default(),
+        });
+        match tool_outcome(fields.status.as_deref()) {
+            Some(outcome) => out.event(DirectAgentOutput::ToolCallFinished {
+                id,
+                outcome,
+                body: None,
+            }),
+            None => {
+                if !self.state.open_tools.contains(&id) {
+                    if self.state.open_tools.len() >= MAX_OPEN_TOOLS {
+                        self.state.open_tools.pop_front();
+                    }
+                    self.state.open_tools.push_back(id);
+                }
+            }
+        }
+    }
+
+    fn update_tool(&mut self, fields: ToolCallFields, out: &mut Effects) {
+        let id = wire_id(fields.tool_call_id.as_deref().unwrap_or(""));
+        let body = fields.content.as_ref().map(|content| tool_body(content));
+        match tool_outcome(fields.status.as_deref()) {
+            Some(outcome) => {
+                self.state.open_tools.retain(|open| *open != id);
+                out.event(DirectAgentOutput::ToolCallFinished { id, outcome, body });
+            }
+            None => {
+                let title = fields.title.as_deref().map(clamp_label);
+                let locations = fields
+                    .locations
+                    .as_ref()
+                    .map(|locations| tool_locations(locations));
+                if title.is_some() || locations.is_some() || body.is_some() {
+                    out.event(DirectAgentOutput::ToolCallUpdated {
+                        id,
+                        title,
+                        locations,
+                        body,
+                    });
+                }
+            }
+        }
+    }
+}
+
+impl DirectAgentDriver for AcpDriver {
+    fn begin(&mut self, _plan: &LaunchPlan, out: &mut Effects) {
+        if self.state.phase != Phase::NotStarted {
+            return;
+        }
+        self.state.phase = Phase::Initializing;
+        let id = self.request(Call::Initialize);
+        out.send(
+            OutboundKind::Protocol,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": ACP_PROTOCOL_VERSION,
+                    "clientCapabilities": {
+                        "fs": { "readTextFile": false, "writeTextFile": false },
+                        "terminal": false,
+                    },
+                    "clientInfo": { "name": self.adapter.client_name(), "version": env!("CARGO_PKG_VERSION") },
+                },
+            }),
+        );
+    }
+
+    fn on_line(&mut self, line: &[u8], plan: &LaunchPlan, now_ms: u64, out: &mut Effects) {
+        let message = match serde_json::from_slice::<Value>(line) {
+            Ok(Value::Object(message)) => message,
+            _ => {
+                let blank = line.iter().all(u8::is_ascii_whitespace);
+                if !blank {
+                    self.state.noise_lines = self.state.noise_lines.saturating_add(1);
+                    if self.state.noise_lines <= NOISE_NOTICES {
+                        out.notice(
+                            NoticeKind::Warning,
+                            format!(
+                                "ignored a line of the agent's output that is not a protocol message: {}",
+                                clamp_text(&String::from_utf8_lossy(line), 240)
+                            ),
+                        );
+                    }
+                }
+                return;
+            }
+        };
+        let method = message.get("method").and_then(Value::as_str);
+        let id = message.get("id").cloned();
+        match (method, id) {
+            (Some(method), Some(id)) => {
+                let params = message.get("params").cloned().unwrap_or(Value::Null);
+                self.on_request(id, method, params, out);
+            }
+            (Some("session/update"), None) => {
+                let params = message.get("params").cloned().unwrap_or(Value::Null);
+                let ours = match (
+                    params.get("sessionId").and_then(Value::as_str),
+                    &self.state.session_id,
+                ) {
+                    (Some(theirs), Some(ours)) => theirs == ours,
+                    _ => true,
+                };
+                if ours && let Some(update) = params.get("update") {
+                    self.on_update(update.clone(), out);
+                }
+            }
+            (Some(other), None) => self.unhandled(&format!("notification {other}"), out),
+            (None, Some(id)) => {
+                let Some(id) = id.as_u64() else { return };
+                let result = match (message.get("result"), message.get("error")) {
+                    (_, Some(error)) => Err(error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("an error without a message")
+                        .to_string()),
+                    (Some(result), None) => Ok(result.clone()),
+                    (None, None) => Ok(Value::Null),
+                };
+                self.on_response(id, result, plan, now_ms, out);
+            }
+            (None, None) => self.unhandled("message", out),
+        }
+    }
+
+    fn on_input(
+        &mut self,
+        input: DirectAgentInput,
+        now_ms: u64,
+        out: &mut Effects,
+    ) -> Result<(), String> {
+        match input {
+            DirectAgentInput::SendPrompt { text, attachments } => {
+                if let Phase::Failed { .. } = self.state.phase {
+                    return Err("the agent's session is not open".to_string());
+                }
+                if self.state.turn.is_some() || self.state.phase != Phase::Ready {
+                    let prompt = QueuedPrompt { text, attachments };
+                    let queued_bytes = self
+                        .state
+                        .queued
+                        .iter()
+                        .map(QueuedPrompt::bytes)
+                        .fold(prompt.bytes(), usize::saturating_add);
+                    if self.state.queued.len() >= MAX_QUEUED_PROMPTS {
+                        return Err("too many prompts are waiting for the agent".to_string());
+                    }
+                    // One escape-heavy prompt can meet the byte budget with
+                    // nothing else queued, so this refusal names the size,
+                    // and what still works: sending it once the turn ends.
+                    if queued_bytes > MAX_QUEUED_PROMPT_BYTES {
+                        return Err("the prompts waiting for the agent are too large; send it \
+                                    when the turn ends"
+                            .to_string());
+                    }
+                    self.state.queued.push_back(prompt);
+                    return Ok(());
+                }
+                self.send_prompt(text, attachments, now_ms, out);
+                Ok(())
+            }
+            DirectAgentInput::CancelTurn => {
+                let Some(turn) = self.state.turn.as_mut() else {
+                    return Ok(());
+                };
+                let uncertain = turn.uncertain;
+                if !turn.cancel_sent {
+                    turn.cancel_sent = true;
+                    out.send(
+                        OutboundKind::Cancel,
+                        &json!({ "jsonrpc": "2.0", "method": "session/cancel",
+                                 "params": { "sessionId": self.session_id() } }),
+                    );
+                }
+                self.withdraw_permissions(true, out);
+                if uncertain {
+                    self.end_turn(StopReason::Cancelled, now_ms, out);
+                }
+                Ok(())
+            }
+            DirectAgentInput::RespondPermission {
+                request_id,
+                option_id,
+            } => {
+                // `fail` answered every request cancelled already; this
+                // keeps a failed run's refusal explicit.
+                if let Phase::Failed { .. } = self.state.phase {
+                    return Err("the agent's session is not open".to_string());
+                }
+                let Some(index) = self
+                    .state
+                    .permissions
+                    .iter()
+                    .position(|wait| wait.request_id == request_id)
+                else {
+                    return Err("that permission request is no longer waiting".to_string());
+                };
+                let Some(option) = self.state.permissions[index]
+                    .options
+                    .iter()
+                    .find(|option| option.id == option_id)
+                    .cloned()
+                else {
+                    return Err("that permission request offers no such choice".to_string());
+                };
+                let wait = self.state.permissions.remove(index);
+                out.send(
+                    OutboundKind::PermissionAnswer,
+                    &json!({ "jsonrpc": "2.0", "id": wait.rpc_id,
+                             "result": { "outcome": { "outcome": "selected", "optionId": option.acp_id } } }),
+                );
+                out.event(DirectAgentOutput::PermissionResolved {
+                    request_id: wait.request_id,
+                    outcome: PermissionOutcome::Selected { option_id },
+                });
+                Ok(())
+            }
+            DirectAgentInput::SetConfigOption { option_id, value } => {
+                if self.state.phase != Phase::Ready {
+                    return Err("the agent's session is not ready".to_string());
+                }
+                let offered = self.state.meta.config_options.iter().any(|option| {
+                    option.id == option_id && option.choices.iter().any(|choice| choice.id == value)
+                });
+                if !offered {
+                    return Err("the agent does not offer that choice".to_string());
+                }
+                if self.state.requests.len() >= MAX_PENDING_REQUESTS / 2 {
+                    return Err("the agent has not answered earlier changes yet".to_string());
+                }
+                self.send_set_config(option_id, value, false, out);
+                Ok(())
+            }
+            DirectAgentInput::SetMode { mode_id } => {
+                if self.state.phase != Phase::Ready {
+                    return Err("the agent's session is not ready".to_string());
+                }
+                if !self.state.meta.modes.iter().any(|mode| mode.id == mode_id) {
+                    return Err("the agent does not offer that mode".to_string());
+                }
+                if self.state.requests.len() >= MAX_PENDING_REQUESTS / 2 {
+                    return Err("the agent has not answered earlier changes yet".to_string());
+                }
+                self.send_set_mode(mode_id, false, out);
+                Ok(())
+            }
+        }
+    }
+
+    fn on_gap(&mut self, _now_ms: u64, out: &mut Effects) {
+        match self.state.phase {
+            Phase::Ready => {}
+            Phase::Failed { .. } => return,
+            _ => {
+                self.fail(
+                    "the agent's output was lost while its session was starting".to_string(),
+                    out,
+                );
+                return;
+            }
+        }
+        // A request lost in the gap cannot be answered, and one seen before
+        // it may have been withdrawn in it: both are resolved now rather
+        // than left hanging (R-VVYHG).
+        self.withdraw_permissions(true, out);
+        if let Some(turn) = self.state.turn.as_mut() {
+            turn.uncertain = true;
+            out.notice(
+                NoticeKind::Warning,
+                "some of the agent's output was lost; if the turn seems stuck, cancel it"
+                    .to_string(),
+            );
+        }
+    }
+
+    fn on_end(&mut self, now_ms: u64, out: &mut Effects) {
+        // An agent that dies mid-replay (a damaged conversation that crashes
+        // its load, say) must not take the carried transcript with it.
+        self.abandon_load(out);
+        self.withdraw_permissions(false, out);
+        if self.state.turn.is_some() {
+            out.notice(
+                NoticeKind::Error,
+                "the agent ended before it finished the turn".to_string(),
+            );
+            self.end_turn(StopReason::Error, now_ms, out);
+        }
+        // Each prompt still waiting for a turn is said to be lost, as the
+        // runtime does for a message it could not write.
+        self.drop_queued("the agent ended", out);
+        self.state.requests.clear();
+        if !matches!(self.state.phase, Phase::Ready | Phase::Failed { .. }) {
+            self.state.phase = Phase::Failed {
+                detail: super::runtime::ENDED_BEFORE_OPENING.to_string(),
+            };
+        }
+    }
+
+    fn phase(&self) -> DriverPhase {
+        match &self.state.phase {
+            Phase::NotStarted => DriverPhase::NotStarted,
+            Phase::Initializing | Phase::Opening | Phase::Configuring => DriverPhase::Starting,
+            Phase::Ready => DriverPhase::Ready,
+            Phase::Failed { detail } => DriverPhase::Failed(detail.clone()),
+        }
+    }
+
+    fn queued_prompts(&self) -> Vec<farhelm_proto::direct_agent::QueuedPrompt> {
+        self.state
+            .queued
+            .iter()
+            .map(|prompt| farhelm_proto::direct_agent::QueuedPrompt {
+                text: prompt.text.clone(),
+                attachments: prompt.attachments.clone(),
+            })
+            .collect()
+    }
+
+    fn view(&self) -> DriverView {
+        DriverView {
+            phase: self.phase(),
+            turn: self.state.turn.as_ref().map(|turn| ActiveTurn {
+                turn: turn.turn,
+                started_at_ms: turn.started_at_ms,
+            }),
+            pending_permissions: self
+                .state
+                .permissions
+                .iter()
+                .map(permission_request)
+                .collect(),
+            meta: self.state.meta.clone(),
+            plan: self.state.plan.clone(),
+            yolo_latched: self.state.yolo,
+            conversation: self
+                .state
+                .session_id
+                .clone()
+                .filter(|_| self.can_continue()),
+            continues_no_conversation: self.state.continues_none,
+        }
+    }
+
+    /// A supervisor restart may clear the latch, never set it (R-P951M,
+    /// `CONTRACT.md` R-3CZP5): the mode the checkpoint records as current
+    /// is the sample it reads, and the latch survives only when that mode
+    /// is one of the agent's modes and unrestricted. With no current mode it
+    /// can identify (none recorded, one the agent does not list, or the
+    /// meta dropped as invalid) there is no definite sample, so the latch
+    /// clears, as a TUI agent's does. A later switch latches it again only
+    /// once the agent's modes are known: a dropped meta leaves none listed,
+    /// and only a session/new, load or resume reply lists them, so that run
+    /// cannot latch again. A latch that was not saved stays unset whatever
+    /// the recorded mode: the live run latches only on a switch, never on the
+    /// mode the agent opened in, so a failed Guarded start (whose agent sits
+    /// in an unrestricted mode) or a launch still applying Guarded's switch
+    /// must not come back latched.
+    fn after_supervisor_restart(&mut self) -> bool {
+        let current = self
+            .state
+            .meta
+            .current_mode
+            .as_deref()
+            .and_then(|current| self.state.meta.modes.iter().find(|mode| mode.id == current));
+        let latched =
+            self.state.yolo && current.is_some_and(|mode| self.adapter.is_unrestricted_mode(mode));
+        let changed = latched != self.state.yolo;
+        self.state.yolo = latched;
+        changed
+    }
+
+    fn save(&self) -> Value {
+        serde_json::to_value(&self.state).expect("the driver's state always encodes")
+    }
+}
+
+// ---- Mapping ACP onto the stream ------------------------------------------------------
+
+fn parse<T: DeserializeOwned + Default>(value: Value) -> T {
+    serde_json::from_value(value).unwrap_or_default()
+}
+
+/// Whether an identifier the agent chose may be kept and echoed back as it
+/// is: the stream's identifier bound (`wire_id`'s, `DIRECT_AGENT_MAX_ID_BYTES`
+/// and no control character), except that an empty one is allowed, since
+/// keeping it costs nothing. What fails is refused rather than rewritten:
+/// the agent must get its own identifier back.
+fn fits_agent_id(id: &str) -> bool {
+    id.len() <= DIRECT_AGENT_MAX_ID_BYTES && !id.chars().any(char::is_control)
+}
+
+/// Whether a request's JSON-RPC `id` may be kept and echoed in its answer:
+/// a number (always small), or a string [`fits_agent_id`] accepts. JSON-RPC
+/// allows nothing else that a client could answer by.
+fn fits_rpc_id(id: &Value) -> bool {
+    match id {
+        Value::Number(_) => true,
+        Value::String(text) => fits_agent_id(text),
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => false,
+    }
+}
+
+/// Answer the agent's permission request `id` as cancelled, at once, and
+/// say why in a warning notice: a request this driver will not hold
+/// (`refusal` completes "the agent asked for permission ...").
+fn cancel_permission(id: Value, refusal: &str, out: &mut Effects) {
+    out.send(
+        OutboundKind::PermissionAnswer,
+        &json!({ "jsonrpc": "2.0", "id": id,
+                 "result": { "outcome": { "outcome": "cancelled" } } }),
+    );
+    out.notice(
+        NoticeKind::Warning,
+        format!("the agent asked for permission {refusal}; the request was cancelled"),
+    );
+}
+
+/// What a pending request counts against [`MAX_PENDING_PERMISSION_BYTES`]:
+/// its encoded size as a snapshot lists it.
+fn permission_bytes(wait: &PermissionWait) -> usize {
+    serde_json::to_vec(&permission_request(wait)).map_or(usize::MAX, |bytes| bytes.len())
+}
+
+fn permission_request(wait: &PermissionWait) -> PermissionRequest {
+    PermissionRequest {
+        request_id: wait.request_id.clone(),
+        tool_call: wait.tool_call.clone(),
+        title: wait.title.clone(),
+        options: wait
+            .options
+            .iter()
+            .map(|option| PermissionOption {
+                id: option.id.clone(),
+                label: option.label.clone(),
+                kind: match option.kind.as_str() {
+                    "allow_always" => PermissionOptionKind::AllowAlways,
+                    "reject_once" => PermissionOptionKind::RejectOnce,
+                    "reject_always" => PermissionOptionKind::RejectAlways,
+                    // ACP's `allow_once`, and anything newer, which the
+                    // viewer shows as a plain choice.
+                    _ => PermissionOptionKind::AllowOnce,
+                },
+            })
+            .collect(),
+    }
+}
+
+/// The text of a content block, when it is text.
+fn content_text(content: &Value) -> Option<String> {
+    (content.get("type").and_then(Value::as_str) == Some("text"))
+        .then(|| content.get("text").and_then(Value::as_str))
+        .flatten()
+        .map(str::to_string)
+}
+
+fn tool_kind(kind: Option<&str>) -> ToolKind {
+    match kind {
+        Some("read") => ToolKind::Read,
+        Some("edit") => ToolKind::Edit,
+        Some("delete") => ToolKind::Delete,
+        Some("move") => ToolKind::Move,
+        Some("search") => ToolKind::Search,
+        Some("execute") => ToolKind::Execute,
+        Some("think") => ToolKind::Think,
+        Some("fetch") => ToolKind::Fetch,
+        _ => ToolKind::Other,
+    }
+}
+
+fn tool_outcome(status: Option<&str>) -> Option<ToolOutcome> {
+    match status {
+        Some("completed") => Some(ToolOutcome::Completed),
+        Some("failed") => Some(ToolOutcome::Failed),
+        _ => None,
+    }
+}
+
+fn tool_locations(locations: &[AcpLocation]) -> Vec<ToolLocation> {
+    fit_locations(
+        locations
+            .iter()
+            .map(|location| ToolLocation {
+                path: location.path.clone(),
+                line: location.line,
+            })
+            .collect(),
+    )
+}
+
+fn tool_body(content: &[Value]) -> Vec<ToolBody> {
+    let parts = content
+        .iter()
+        .filter_map(|part| match part.get("type").and_then(Value::as_str) {
+            Some("diff") => Some(ToolBody::Diff {
+                path: part.get("path")?.as_str()?.to_string(),
+                old_text: part
+                    .get("oldText")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                new_text: part
+                    .get("newText")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+            }),
+            Some("content") => part
+                .get("content")
+                .and_then(content_text)
+                .map(|text| ToolBody::Text { text }),
+            _ => None,
+        })
+        .collect();
+    fit_body(parts)
+}
+
+fn plan_entries(entries: &[Value]) -> Vec<PlanEntry> {
+    entries
+        .iter()
+        .take(MAX_KEPT_LIST)
+        .filter_map(|entry| {
+            Some(PlanEntry {
+                content: clamp_label(entry.get("content")?.as_str()?),
+                status: match entry.get("status").and_then(Value::as_str) {
+                    Some("in_progress") => PlanStatus::InProgress,
+                    Some("completed") => PlanStatus::Completed,
+                    _ => PlanStatus::Pending,
+                },
+            })
+        })
+        .collect()
+}
+
+fn commands_of(commands: &[Value]) -> Vec<CommandInfo> {
+    commands
+        .iter()
+        .filter_map(|command| {
+            let name = command.get("name")?.as_str()?;
+            (wire_id(name) == name).then(|| CommandInfo {
+                name: name.to_string(),
+                description: command
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .map(clamp_label),
+            })
+        })
+        .take(MAX_KEPT_LIST)
+        .collect()
+}
+
+/// ACP's session configuration options onto the stream's. An option whose
+/// ID, or a value whose ID, the stream cannot carry is left out (ACP's IDs
+/// are short machine names in practice), so every ID a viewer echoes back
+/// is the agent's own. Grouped choices are flattened.
+fn config_options(options: &[Value]) -> Vec<ConfigOption> {
+    options
+        .iter()
+        .filter_map(|option| {
+            let id = option.get("id")?.as_str()?;
+            if wire_id(id) != id {
+                return None;
+            }
+            let mut choices = Vec::new();
+            collect_choices(option.get("options"), &mut choices);
+            let current = match option.get("currentValue") {
+                Some(Value::String(value)) => value.clone(),
+                Some(other) if !other.is_null() => other.to_string(),
+                _ => choices
+                    .first()
+                    .map(|choice: &ConfigChoice| choice.id.clone())?,
+            };
+            if wire_id(&current) != current {
+                return None;
+            }
+            Some(ConfigOption {
+                id: id.to_string(),
+                name: clamp_label(option.get("name").and_then(Value::as_str).unwrap_or(id)),
+                category: match option.get("category").and_then(Value::as_str) {
+                    Some("model") => ConfigCategory::Model,
+                    Some("thought_level") => ConfigCategory::Effort,
+                    _ => ConfigCategory::Other,
+                },
+                current,
+                choices,
+            })
+        })
+        .take(MAX_KEPT_LIST)
+        .collect()
+}
+
+fn collect_choices(options: Option<&Value>, choices: &mut Vec<ConfigChoice>) {
+    let Some(options) = options.and_then(Value::as_array) else {
+        return;
+    };
+    for option in options {
+        if choices.len() >= MAX_KEPT_LIST {
+            return;
+        }
+        if let Some(group) = option.get("options") {
+            collect_choices(Some(group), choices);
+            continue;
+        }
+        let Some(value) = option.get("value").and_then(Value::as_str) else {
+            continue;
+        };
+        if wire_id(value) != value {
+            continue;
+        }
+        choices.push(ConfigChoice {
+            id: value.to_string(),
+            name: clamp_label(option.get("name").and_then(Value::as_str).unwrap_or(value)),
+        });
+    }
+}
+
+/// The option and value that set `category` to `wanted`, and whether it is
+/// already the current value. A value matches by ID, or by name ignoring
+/// case.
+fn find_choice(
+    meta: &SessionMeta,
+    category: ConfigCategory,
+    wanted: &str,
+) -> Option<(String, String, bool)> {
+    meta.config_options
+        .iter()
+        .filter(|option| option.category == category)
+        .find_map(|option| {
+            let choice = option
+                .choices
+                .iter()
+                .find(|choice| choice.id == wanted)
+                .or_else(|| {
+                    option
+                        .choices
+                        .iter()
+                        .find(|choice| choice.name.eq_ignore_ascii_case(wanted))
+                })?;
+            Some((
+                option.id.clone(),
+                choice.id.clone(),
+                option.current == choice.id,
+            ))
+        })
+}
+
+fn stop_reason(reason: Option<&str>) -> StopReason {
+    match reason {
+        Some("max_tokens") => StopReason::MaxTokens,
+        Some("max_turn_requests") => StopReason::MaxTurnRequests,
+        Some("refusal") => StopReason::Refusal,
+        Some("cancelled") => StopReason::Cancelled,
+        _ => StopReason::EndTurn,
+    }
+}
+
+/// A `file://` URI for an absolute host path, percent-encoding every byte
+/// outside RFC 3986's unreserved set and `/`.
+fn file_uri(path: &str) -> String {
+    let mut uri = String::from("file://");
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            uri.push(byte as char);
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

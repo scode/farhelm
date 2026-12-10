@@ -706,8 +706,8 @@ impl DirectAgentInput {
 }
 
 /// Check a prompt's attachments: a bounded number of absolute host paths, each bounded and free of NUL and control
-/// characters. A relative path or file contents in their place is refused, so a prompt can never smuggle bytes the
-/// upload pipeline did not write.
+/// characters. A relative path or file contents in their place is refused, so a prompt carries only a path, never
+/// contents; which file it names is the trusted helm's choice (R-MQ6EB).
 fn validate_attachments(attachments: &[String]) -> Result<(), DirectAgentError> {
     if attachments.len() > DIRECT_AGENT_MAX_ATTACHMENTS {
         return Err(bound!(

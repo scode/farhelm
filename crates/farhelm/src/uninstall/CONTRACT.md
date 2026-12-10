@@ -83,8 +83,8 @@ part; the rules here add how this command keeps them.
 
 **Sessions**
 
-- R-CR8RW: Uninstall ends no terminal: terminal hosts and their sessions keep running, even past the supervisor
-  uninstall stops on macOS.
+- R-CR8RW: Uninstall ends no terminal: terminal hosts, agent hosts and their sessions keep running, even past the
+  supervisor uninstall stops on macOS.
 - R-TKN0C: The uninstall preview says sessions and their terminals keep running without the desktop app or the
   supervisor, and that uninstall does not end them.
 
@@ -257,10 +257,14 @@ enforced_by: test:crates/farhelm/src/uninstall.rs::a_refusal_after_the_stop_says
 
 ### R-CR8RW: Uninstall ends no terminal
 
-Beyond R-3A4GF: terminal hosts outlive the supervisor by design, the one uninstall stops on macOS included.
+Beyond R-3A4GF: terminal hosts, and the agent hosts of directly integrated agents, outlive the supervisor by design, the
+one uninstall stops on macOS included.
 
 enforced_by: review
 
 ### R-TKN0C: The preview says sessions keep running
+
+A directly integrated agent's session keeps running the same way, in its agent host; the preview's words cover it
+without naming agent hosts, which are not an interface (R-6GBV1).
 
 enforced_by: review

@@ -23,15 +23,15 @@ rows are in `crates/farhelm-supervisor/src/store.rs`. The connection and journal
 
 **How a session row records its terminal**
 
-- R-SCDD0: Each session row records its agent terminal's kind (`terminal_kind`: `tmux` or `host`) and where it is
-  (`terminal_address`: a tmux pane id or a host's socket name).
-- R-VMF9S: A `CHECK` holds `terminal_kind` to `tmux` or `host`, so a restarted supervisor looks for the agent terminal
-  in the right place.
+- R-SCDD0: Each session row records its agent terminal's kind (`terminal_kind`: `tmux`, `host` or `agent_host`) and
+  where it is (`terminal_address`: a tmux pane id, a terminal host's socket name or an agent host's).
+- R-VMF9S: A `CHECK` holds `terminal_kind` to `tmux`, `host` or `agent_host`, so a restarted supervisor looks for the
+  agent terminal or agent host in the right place.
 - R-BB46B: No session row stores a tmux concept for a terminal that is not a tmux one.
-- R-AK4Y0: One `terminal_address` column serves both kinds and no row has a tmux name, so code reading a host row reads
+- R-AK4Y0: One `terminal_address` column serves every kind and no row has a tmux name, so code reading a host row reads
   no tmux field.
-- R-HSF8C: For a host row the address is the host's socket name, and an empty address means "launch not confirmed" for
-  both kinds.
+- R-HSF8C: For a `host` or `agent_host` row the address is that host's socket name, and an empty address means "launch
+  not confirmed" for every kind.
 - R-FBJMY: A session row's insert writes the terminal kind but never the confirmation; a create retry whose kind differs
   from the crashed attempt's replays instead of taking the row over.
 - R-D2PVJ: A relaunch writes its new launch's kind as it opens the generation and saves the previous kind; an abort
@@ -89,19 +89,24 @@ enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_26_refuses_a_ro
 ### R-SCDD0: The terminal kind and address
 
 Beyond R-AY60M (the database fences supervisor downgrades across host terminals): the kind is `tmux` for a row an
-earlier release wrote and `host` once a create or a Restart wrote it. A tmux pane id in the address is never looked up
-again.
+earlier release wrote and `host` once a create or a Restart wrote it, or `agent_host` when that launch was a directly
+integrated agent's. A tmux pane id in the address is never looked up again. An agent host's socket lives in the agent
+socket directory (`<state>/agents/`), not the terminal hosts', and the kind is the only thing that says which directory
+the name is in.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_and_survives_an_aborted_relaunch,
-test:crates/farhelm-supervisor/src/store.rs::terminal_kind_migration_marks_existing_sessions_tmux
+test:crates/farhelm-supervisor/src/store.rs::terminal_kind_migration_marks_existing_sessions_tmux,
+test:crates/farhelm-supervisor/src/store.rs::the_agent_host_kind_migration_rebuilds_sessions_and_keeps_every_row
 
-### R-VMF9S: The kind is held to two values
+### R-VMF9S: The kind is held to three values
 
-`terminal_kind` is text.
+`terminal_kind` is text. SQLite cannot change a column's `CHECK` in place, so schema 41 added `agent_host` by rebuilding
+`sessions` with every row kept; a build at schema 40 refuses that database, which is what stops it reading an agent
+host's socket name as a terminal host's (R-BPV4V).
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::an_unknown_terminal_kind_is_refused_on_write_and_on_read,
-review
+test:crates/farhelm-supervisor/src/store.rs::the_agent_host_kind_migration_rebuilds_sessions_and_keeps_every_row, review
 
 ### R-BB46B: No tmux concepts on rows that are not tmux
 
@@ -115,7 +120,7 @@ test:crates/farhelm-supervisor/src/store.rs::schema_34_drops_tmux_names_and_keep
 
 Beyond R-HSF8C: neither `sessions` nor `create_reservations` has a tmux name column.
 
-Why: every rule about the address is the same for both kinds: written with the confirmation, emptied by a relaunch,
+Why: every rule about the address is the same for every kind: written with the confirmation, emptied by a relaunch,
 restored by an abort together with the kind, and empty meaning "launch not confirmed".
 
 enforced_by:
@@ -137,8 +142,9 @@ test:crates/farhelm-supervisor/src/store.rs::the_relaunch_takeover_refuses_a_ret
 
 ### R-D2PVJ: A relaunch and its abort carry the kind
 
-A Restart that moves an old tmux session into a terminal host writes `host` when it opens the generation. The previous
-kind is saved with the rest of the relaunch's prior state, so a restored address is read the way it was written.
+A Restart that moves an old tmux session into a terminal host writes `host` when it opens the generation, and a directly
+integrated agent's Restart writes `agent_host`. The previous kind is saved with the rest of the relaunch's prior state,
+so a restored address is read the way it was written.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/store.rs::a_relaunch_into_a_host_writes_the_kind_and_an_abort_restores_tmux,

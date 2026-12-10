@@ -290,9 +290,9 @@ enforced_by: review
 
 After the reload systemd has forgotten the unit's `KillMode=process` (R-VN3V4) and uses its default `control-group`
 (verified on a real user manager when uninstall was built). The stop then ends the supervisor and everything else in the
-unit's group: the terminal hosts and, on a host whose supervisor never ended it, the private tmux server of an earlier
-release. The disable command may reload implicitly; the explicit reload after the file's removal gives the same stop
-behavior on every retry, including one whose preceding stop failed.
+unit's group: the terminal hosts, the agent hosts and, on a host whose supervisor never ended it, the private tmux
+server of an earlier release. The disable command may reload implicitly; the explicit reload after the file's removal
+gives the same stop behavior on every retry, including one whose preceding stop failed.
 
 enforced_by: review
 

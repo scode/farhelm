@@ -1,7 +1,8 @@
 +++
 summary = "The Supervisor state and its lifecycle verbs, plus report admission: create (bounds, seal, working-directory permission), plain Restart resumes (with exceptions), Restart with, named starts, custom-agent admission, prompt delivery, terminal_missing; per-harness stateful report admission (Codex, Grok, OMP), the shared positional admission and the process-pin judge."
-depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/checkouts/trash","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store"]
-implements = ["session-creation","sessions-lifecycle","sessions-restart","environments-sandbox-sessions","agent-cli-core","destructive-consent","host-operation-waits","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-custom","sessions-delete","checkouts-trash","harness-goose","terminal-tabs","process-cleanup","durability-and-upgrades","notifications-notices","agent-cli-launch","agent-integration"]
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/checkouts/trash","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store"]
+implements = ["session-creation","sessions-lifecycle","sessions-restart","environments-sandbox-sessions","agent-cli-core","destructive-consent","host-operation-waits","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-custom","sessions-delete","checkouts-trash","harness-goose","terminal-tabs","process-cleanup","durability-and-upgrades","notifications-notices","agent-cli-launch","agent-integration","terminal-core","direct-agents","session-view"]
+exports = ["crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch"]
 mixed = ["crates/farhelm-supervisor/src/service/core"]
 
 [[owns]]
@@ -68,11 +69,13 @@ admission decides is in this module's `INTERNALS.md`.
 
 - R-JB9SF: Plain Restart resumes the session's own conversation (exceptions in detail); the agent relay has no selector
   for a different conversation.
-- R-F9K19: `RestartOffer` is `resume` when the captured conversation can fill the resume command, else `not_captured`,
-  `no_conversation_reporting` or `no_resume_command` (meanings in detail).
+- R-F9K19: `RestartOffer` is `resume` when the captured conversation can fill the resume command (for a directly
+  integrated agent, when its protocol's conversation was captured and its current run is not known to continue none,
+  `direct_agent` R-A6JEC), else `not_captured`, `no_conversation_reporting` or `no_resume_command` (meanings in detail).
 - R-28TJF: The `resume` offer keeps its spelling, because agents in running sessions read it.
 - R-8J5JV: A restart whose current offer is not `resume` is refused with a `Conflict` naming the reason, before anything
-  is stopped (named Restart with bypasses the captured-target offer: R-RG0ME).
+  is stopped (named Restart with bypasses the captured-target offer: R-RG0ME; a directly integrated agent's offer
+  withdrawn for its current run binds only Restarts of that launch, named or not: R-A6JEC).
 - R-AB6EZ: A resume command must contain `{conversation}`; a legacy session that stored one without it keeps it, but it
   is never run.
 - R-CMP9H: Ordinary restarts that resume keep the captured identity, its source and its ownership version; only the OMP
@@ -89,7 +92,8 @@ admission decides is in this module's `INTERNALS.md`.
 - R-QN0AS: `RestartSession` optionally carries `with`, the replacement launch; the exact-version handshake refuses an
   older peer that would ignore it.
 - R-VE4WN: The replacement launch is validated as create does, then, before destructive work, checked against the stored
-  launch and the current `Resume` offer (what named Restart with bypasses is R-RG0ME).
+  launch and the current `Resume` offer (what named Restart with bypasses is R-RG0ME; for a directly integrated agent's
+  other launch, its stored capture's offer, R-A6JEC).
 - R-PHAQ3: Restart with publishes the new session entry, listing and reply (restart offer included) from the replacement
   launch and its snapshot.
 - R-C0AHZ: Only a definitive relaunch failure (nothing outside the database left running) restores the previous launch;
@@ -100,8 +104,9 @@ admission decides is in this module's `INTERNALS.md`.
 
 - R-FKKYZ: Before admission a named start's agent-only eligibility, raw selector and bounded executable argv are
   validated, with one whole Farhelm argument slot, no unfilled conversation slot and no placeholder program.
-- R-RG0ME: Named Restart with requires a stored resume command and bypasses only the captured-target offer, the legacy
-  Codex refusal, locator filling and report-only target verification.
+- R-RG0ME: Named Restart with requires a stored resume command (a directly integrated agent's protocol stands in for
+  one) and bypasses only the captured-target offer, the legacy Codex refusal, locator filling and report-only target
+  verification.
 - R-K2W85: A named create uses the Resume hook phase and runs the transient argv while saving the ordinary launch.
 - R-QK7WW: A new managed checkout refuses a named start before its recovery encodings are involved.
 - R-TM4A8: Both the launch and the transient serialized inputs count toward the existing request bounds.
@@ -113,11 +118,12 @@ admission decides is in this module's `INTERNALS.md`.
 - R-BWH48: (Dormant) `PromptSession` is a supervisor-owned mutation, so losing the requesting connection does not cancel
   a paste midway.
 - R-5AZYG: (Dormant) Prompt delivery holds the target's lifecycle claim through the last send and needs a live agent
-  terminal reading Running or Idle.
-- R-ZD519: (Dormant) Delivery is one bracketed paste then the submit bytes, as two confirmed sends without taking over a
-  viewer, and is refused unless the emulator has caught up with its host and records bracketed paste on.
-- R-E4NJS: (Dormant) Prompts have no queue, receipt store or idempotency key; a lost or failed reply may follow partial
-  or complete input, so a retry is a new send.
+  terminal reading Running or Idle; a directly integrated agent's goes through its runtime instead (R-D4659).
+- R-ZD519: (Dormant) Delivery to a terminal agent is one bracketed paste then the submit bytes, as two confirmed sends
+  without taking over a viewer, and is refused unless the emulator has caught up with its host and records bracketed
+  paste on.
+- R-E4NJS: (Dormant) Prompts have no receipt store or idempotency key, and those typed into a terminal no queue; a lost
+  or failed reply may follow partial or complete input, so a retry is a new send.
 - R-76E2N: Ordinary attached-client typing is never status-gated; the status check belongs only to the agent-requested
   prompt.
 
@@ -231,16 +237,22 @@ enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_restart_runs_
 ### R-F9K19: What a restart offer says
 
 `RestartOffer` is `resume` when the supervisor can fill the session's resume command with a captured conversation it
-accepts. Otherwise it names why it cannot:
+accepts. A directly integrated agent has no resume command (R-CWSC0): its offer is `resume` once the conversation its
+protocol reported has been captured, and `not_captured` until then, and also while its current run is known to continue
+no conversation (its agent advertised neither resume nor load), though the capture is kept
+(`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). Otherwise it names why it cannot:
 
 - `not_captured`: an agent type that reports conversations but has no usable identity (nothing reported yet, an identity
-  from before ownership proofs, a Pi or OMP file that no longer matches);
+  from before ownership proofs, a Pi or OMP file that no longer matches), or a directly integrated agent whose current
+  run can continue no conversation, whose kept capture only a Restart with another launch uses;
 - `no_conversation_reporting`: a session with no integration at all;
 - `no_resume_command`: a launch with no stored resume command: a command launch that declared an agent type without
   opting into Resume, or an older agent launch from before resume commands were stored.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/agent_kind/mod.rs::the_restart_offer_reflects_exactly_what_could_honestly_be_run
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::the_restart_offer_reflects_exactly_what_could_honestly_be_run,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::a_direct_agent_offers_resume_once_its_protocol_reports_a_conversation,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_that_can_continue_nothing_withdraws_restart_and_keeps_the_capture
 
 ### R-28TJF: The `resume` spelling is fixed
 
@@ -252,12 +264,18 @@ enforced_by: review
 
 ### R-8J5JV: A restart without a `resume` offer is refused first
 
+A directly integrated agent's `not_captured` for a current run that can continue no conversation is the runtime's, not
+its capture's: it refuses a plain Restart and a Restart with the same launch, named or not, and a Restart with another
+launch is judged by the stored capture's offer instead (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC).
+
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::only_a_resume_offer_relaunches,
-test:crates/farhelm/tests/e2e/restart_with_resume.rs::restart_with_refuses_a_non_resume_offer_without_changing_settings
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::restart_with_refuses_a_non_resume_offer_without_changing_settings,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_restart_whose_agent_cannot_continue_fails_and_withdraws_restart
 
 ### R-AB6EZ: Resume commands carry `{conversation}`
 
-No new session can carry a placeholder-free resume command.
+No new session can carry a placeholder-free resume command. A directly integrated agent's launch has no resume command
+at all: it resumes through its protocol (R-CWSC0).
 
 enforced_by: review
 
@@ -288,7 +306,8 @@ enforced_by: review
 
 ### R-NMG3V: `terminal_missing`
 
-A Restart reply describes the terminal published for the new run.
+A Restart reply describes the terminal published for the new run. A directly integrated agent's flag follows its agent
+host instead (`crates/farhelm-supervisor/src/direct_agent`, R-KS6WW).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/status.rs::listing_marks_a_gone_terminal_missing_even_if_its_handle_is_retained,
@@ -305,7 +324,11 @@ enforced_by: review
 The supervisor validates the launch exactly as create does before it looks the session up. Then, before destructive
 work, it checks it against the stored launch (same launch kind and agent type, a resume command, no legacy session) and
 the current `Resume` offer, and fills the new resume command with the captured conversation. Named Restart with bypasses
-the captured-target offer and locator filling (R-RG0ME).
+the captured-target offer and locator filling (R-RG0ME). A directly integrated agent's replacement needs no resume
+command, since it resumes through its protocol (R-CWSC0), and a switch between a directly integrated agent and a
+terminal agent is refused: the launch kind and agent type stay. Its other launch is checked against the stored capture's
+offer, not the one withdrawn while its current run can continue no conversation, which binds only the same launch
+(R-8J5JV).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::restart_with_keeps_kind_and_type_and_needs_a_resume_command,
@@ -336,26 +359,40 @@ enforced_by: review
 
 ### R-FKKYZ: Validating a named start
 
-The start-shape check is shared with ordinary starts.
+The start-shape check is shared with ordinary starts. A directly integrated agent's launch has no Farhelm argument slot
+and takes its conversation over its protocol, so its named start must be the launch's own start command, unchanged
+(R-K2W85).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::named_start_refuses_unsupported_destinations_and_commands,
+test:crates/farhelm-supervisor/src/service/core.rs::a_named_restart_needs_a_resume_command_or_a_protocol_that_resumes,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_restart_with_refuses_malformed_argv_without_stopping_the_old_run
 
 ### R-RG0ME: What a named Restart with bypasses
 
-Launch kind and harness, directory identity, stop consent and lifecycle claims still apply.
+Launch kind and harness, directory identity, stop consent and lifecycle claims still apply. A directly integrated
+agent's launch has no resume command (R-CWSC0): its named Restart with needs none, needs no captured conversation, and
+takes the same fresh-host path as its plain Restart, carried transcript included, with the named conversation in place
+of the captured one for the new run's protocol to resume or load (`crates/farhelm-supervisor/src/direct_agent`,
+R-A6JEC). Its named start is the launch's own start command (R-FKKYZ), as for a named create (R-K2W85). While its
+current run is known to continue no conversation, a named Restart with the same launch is refused as a plain Restart is,
+since it too runs as a Restart that would fail (R-8J5JV).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_restart_with_uses_the_requested_target_and_only_reports_capture_it,
+test:crates/farhelm-supervisor/src/service/core.rs::a_named_restart_needs_a_resume_command_or_a_protocol_that_resumes,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_named_restart_with_resumes_the_named_conversation,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_restart_whose_agent_cannot_continue_fails_and_withdraws_restart,
 review
 
 ### R-K2W85: A named create saves the ordinary launch
 
-The transient argv is never saved as the session's launch.
+The transient argv is never saved as the session's launch. A directly integrated agent's named create runs its ordinary
+start and hands the named conversation to its protocol, which resumes or loads it (R-A6JEC).
 
 enforced_by:
-test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_create_runs_once_and_reports_identity_without_changing_saved_launch
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_create_runs_once_and_reports_identity_without_changing_saved_launch,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_named_create_resumes_the_named_conversation
 
 ### R-QK7WW: Managed checkouts refuse named starts
 
@@ -383,7 +420,9 @@ enforced_by: review
 ### R-5AZYG: When a prompt may be delivered
 
 `PromptSession` takes the target's lifecycle claim through the final confirmed send and reads its stored activity
-synchronously.
+synchronously. A directly integrated agent has no terminal to type into: its runtime takes the prompt as the agent's
+next turn under the same claim, refused while the agent waits on the user, has ended or cannot be read
+(`crates/farhelm-supervisor/src/direct_agent`, R-D4659).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::prompt_delivery_preserves_paste_bytes_and_submits_idle_and_working_agents,
@@ -394,7 +433,8 @@ review
 Delivery writes to the session's agent terminal through its runtime: one bracketed paste, then the per-kind submit
 bytes, as two confirmed sends. Its internal bounded chunking keeps one opening and one closing paste marker around the
 whole message. The terminal's emulator must have caught up with its host and record the program's bracketed paste mode
-as on; otherwise delivery is refused.
+as on; otherwise delivery is refused. A directly integrated agent is not typed into: its runtime sends the prompt as a
+turn (R-D4659).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::prompt_delivery_preserves_paste_bytes_and_submits_idle_and_working_agents,
@@ -403,6 +443,9 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_promp
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_prompt_waits_for_a_recovered_host_terminal_to_catch_up
 
 ### R-E4NJS: No prompt queue or idempotency
+
+A directly integrated agent's runtime does queue a prompt behind a running turn, as the agent's own composer would
+(R-D4659), but that queue is the agent's next turns, not a delivery receipt: a retry is still a new prompt.
 
 enforced_by: review
 

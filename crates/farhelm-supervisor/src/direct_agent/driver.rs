@@ -1,0 +1,249 @@
+//! Layer 1's seam to a protocol driver: the launch plan a driver starts
+//! from, what one step of a driver produces, and the thin
+//! [`DirectAgentDriver`] trait the runtime drives.
+//!
+//! The runtime owns everything that is the same for every directly
+//! integrated agent (the agent host, output framing into lines, the
+//! transcript, checkpoints, the write-ahead record of input, viewers and
+//! status); a driver owns one protocol's conversation state and turns lines
+//! of the agent's stdout and the viewer's input into [`Effects`]. A driver
+//! does no I/O and reads no clock: the runtime passes the time in, which is
+//! what lets the driver tests run scripted transcripts deterministically.
+
+use farhelm_proto::direct_agent::{
+    ActiveTurn, DirectAgentInput, DirectAgentOutput, PermissionRequest, PlanEntry, QueuedPrompt,
+    SessionMeta,
+};
+use serde::{Deserialize, Serialize};
+
+/// Everything a direct agent's run starts from, decided by its launch:
+/// what the driver opens, applies and sends before the user types anything.
+///
+/// Stored in every checkpoint, the host's initial one included, so a
+/// supervisor that adopts the host learns what it runs from the host alone.
+/// Part of checkpoint format 1, so frozen like it: a field is never
+/// changed or removed (`CONTRACT.md`, R-AE47K).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LaunchPlan {
+    /// The agent's working directory, absolute: ACP sessions are opened in
+    /// it.
+    pub(crate) cwd: String,
+    /// A conversation to continue (a named start's `--conversation`, or
+    /// Restart's resume), or none for a new one.
+    pub(crate) conversation: Option<String>,
+    /// The launch's model, applied through the agent's own configuration
+    /// once its session is open; `None` keeps the agent's default.
+    pub(crate) model: Option<String>,
+    /// The launch's reasoning effort, likewise.
+    pub(crate) effort: Option<String>,
+    /// Whether the launch is Guarded: the driver switches the agent to its
+    /// asking mode before anything else runs. A YOLO launch carries its
+    /// flag on the command line instead and leaves the mode alone.
+    pub(crate) guarded: bool,
+    /// A prompt sent as the session's first turn, once the settings above
+    /// are applied.
+    pub(crate) initial_prompt: Option<String>,
+    /// Text appended to the agent's system prompt (the instructions pointer
+    /// and the launch's extra instructions), or none when instructions are
+    /// off (`FARHELM_AGENT_INSTRUCTIONS=off`).
+    pub(crate) system_prompt_append: Option<String>,
+    /// This run is a Restart continuing the session's own conversation
+    /// (`conversation`), a named Restart with included, rather than a first
+    /// launch. Neither opens a new conversation in place of the one it
+    /// names (`CONTRACT.md`, R-A6JEC); this only picks the wording of the
+    /// error when the agent cannot continue it, which for a Restart says
+    /// that Restart never starts a new conversation (R-75ND8, R-3XDE5).
+    ///
+    /// Added to format 1 after its other fields, so it is written only when
+    /// set: a first launch's plan encodes as it always did, and a plan
+    /// stored without it reads as a first launch.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) restart: bool,
+}
+
+/// Whether `value` is `false`, for leaving a default flag out of a frozen
+/// encoding ([`LaunchPlan::restart`], and flags of a driver's own state
+/// added to a format after it was first written).
+pub(crate) fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// What a message written to the agent's stdin is, for what the user is
+/// told if it is lost and for whether its loss matters at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum OutboundKind {
+    /// The protocol's own bookkeeping: the handshake, opening the session,
+    /// settings, answers to requests this client does not serve.
+    Protocol,
+    /// A prompt the user (or an initial prompt, or another agent) sent.
+    Prompt,
+    /// The user's answer to a permission request.
+    PermissionAnswer,
+    /// The user's cancel of a turn.
+    Cancel,
+}
+
+impl OutboundKind {
+    /// How a lost message of this kind is named in a notice.
+    pub(crate) fn noun(self) -> &'static str {
+        match self {
+            OutboundKind::Protocol => "a protocol message",
+            OutboundKind::Prompt => "a prompt",
+            OutboundKind::PermissionAnswer => "a permission answer",
+            OutboundKind::Cancel => "a cancel",
+        }
+    }
+}
+
+/// One whole message for the agent's stdin, newline included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Outbound {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) kind: OutboundKind,
+}
+
+/// What one step of a driver produced, in order.
+#[derive(Debug, Default)]
+pub(crate) struct Effects {
+    /// Messages to write to the agent's stdin, in this order, after the
+    /// runtime has recorded them write-ahead.
+    pub(crate) outbound: Vec<Outbound>,
+    /// Events for the transcript and every viewer.
+    pub(crate) events: Vec<DirectAgentOutput>,
+    /// A session/load began replaying history: the runtime sets the
+    /// carried transcript aside so the replay does not duplicate it.
+    pub(crate) rehydrate: Option<Rehydrate>,
+}
+
+/// The two ends of replaying a conversation's history into the transcript
+/// (`session/load`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rehydrate {
+    /// History replay starts; set the carried transcript aside.
+    Begin,
+    /// The replay finished: drop what was set aside.
+    Done,
+    /// The replay failed: put back what was set aside, and drop whatever
+    /// the failed replay added.
+    Failed,
+}
+
+impl Effects {
+    pub(crate) fn event(&mut self, event: DirectAgentOutput) {
+        self.events.push(event);
+    }
+
+    pub(crate) fn send(&mut self, kind: OutboundKind, message: &serde_json::Value) {
+        let mut bytes = serde_json::to_vec(message).expect("a JSON value always encodes");
+        bytes.push(b'\n');
+        self.outbound.push(Outbound { bytes, kind });
+    }
+
+    pub(crate) fn notice(&mut self, kind: farhelm_proto::direct_agent::NoticeKind, text: String) {
+        self.events.push(DirectAgentOutput::Notice { kind, text });
+    }
+}
+
+/// Where the agent's protocol session stands, for status.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DriverPhase {
+    /// Nothing sent yet: the runtime calls [`DirectAgentDriver::begin`].
+    NotStarted,
+    /// Handshake, opening the session and applying the launch's settings.
+    Starting,
+    /// The session is open and takes prompts.
+    Ready,
+    /// The run failed to start, for good: the handshake or the session could
+    /// not be opened, a named start or a Restart could not continue its
+    /// conversation, or a Guarded launch could not be guarded. No prompt,
+    /// permission answer or setting reaches the agent from then on (it is
+    /// only told "no" to what it asks); the detail says why.
+    Failed(String),
+}
+
+/// A driver's state as status and a viewer's catch-up need it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DriverView {
+    pub(crate) phase: DriverPhase,
+    pub(crate) turn: Option<ActiveTurn>,
+    pub(crate) pending_permissions: Vec<PermissionRequest>,
+    pub(crate) meta: SessionMeta,
+    pub(crate) plan: Vec<PlanEntry>,
+    /// The agent was switched to a mode that runs without asking
+    /// (R-X3YRS/R-P951M): latched for the rest of the run, a lost
+    /// connection and a refused Restart's reopened runtime included. Only
+    /// a supervisor restart may clear it, never set it
+    /// ([`DirectAgentDriver::after_supervisor_restart`], R-3CZP5).
+    pub(crate) yolo_latched: bool,
+    /// The conversation the agent's protocol opened, which the session
+    /// captures for Restart (R-K32D7). `None` until one is open, and always
+    /// for an agent that advertises no way to continue a conversation: a
+    /// capture would offer a Restart that Farhelm already knows cannot
+    /// resume (R-3XDE5).
+    pub(crate) conversation: Option<String>,
+    /// The agent answered its handshake advertising no way to continue a
+    /// conversation, so Farhelm knows a Restart of this run's launch can
+    /// never resume one: the session is not offered Restart while this
+    /// run lasts (R-3XDE5), and keeps a capture an earlier run made for a
+    /// Restart with a launch that can continue it. `false` whenever that
+    /// is not known, a resume or load that merely failed included, since
+    /// that may pass and Restart stays offered for it.
+    pub(crate) continues_no_conversation: bool,
+}
+
+/// The thin seam between the general runtime and one protocol's driver.
+///
+/// Every method is synchronous and pure in the sense above (no I/O, no
+/// clock). `now_ms` is Unix milliseconds, for the turn timestamps viewers
+/// show.
+pub(crate) trait DirectAgentDriver: Send {
+    /// Start the protocol: the handshake's first message.
+    fn begin(&mut self, plan: &LaunchPlan, out: &mut Effects);
+    /// One line of the agent's stdout, without its newline.
+    fn on_line(&mut self, line: &[u8], plan: &LaunchPlan, now_ms: u64, out: &mut Effects);
+    /// What the user did in the direct surface (or a prompt delivered for
+    /// another agent). An `Err` is a refusal the viewer is told about, with
+    /// nothing sent.
+    fn on_input(
+        &mut self,
+        input: DirectAgentInput,
+        now_ms: u64,
+        out: &mut Effects,
+    ) -> Result<(), String>;
+    /// Output was lost (`OutputGap`): whatever the driver was waiting for
+    /// may have gone with it.
+    fn on_gap(&mut self, now_ms: u64, out: &mut Effects);
+    /// The agent's process ended, or its protocol stream did: nothing it
+    /// was asked will be answered.
+    fn on_end(&mut self, now_ms: u64, out: &mut Effects);
+    /// Where the protocol session stands: [`DriverView::phase`] without
+    /// building the rest of the view, for the runtime's per-line checks.
+    fn phase(&self) -> DriverPhase;
+    /// The prompts accepted and held until the agent can take them (a turn
+    /// runs, or the session is still opening), oldest first.
+    ///
+    /// Every accepted prompt is either sent, with its `UserPrompt` and
+    /// `TurnStarted`, or listed here until it is; one that can never be sent
+    /// leaves the list with a warning notice. A viewer's snapshot lists
+    /// these (R-6A50T), so a viewer whose prompt's fate a reconnect cut off
+    /// finds it; a re-adoption compares them with the restored driver's to
+    /// tell the user about prompts the stored checkpoint missed.
+    fn queued_prompts(&self) -> Vec<QueuedPrompt>;
+    fn view(&self) -> DriverView;
+    /// This driver was just restored, by the runtime of a supervisor that
+    /// started since the checkpoint was written, from a checkpoint an
+    /// earlier supervisor stored: its first adoption of the host, or a
+    /// reconnect before the host stored a checkpoint this runtime took.
+    /// Run-scoped evidence a supervisor restart clears until a new definite
+    /// sample (R-P951M's observed YOLO) is settled here against the sample
+    /// the checkpoint records; it may only be cleared, never set. Not
+    /// called for any other restore: a reconnect after that checkpoint, or
+    /// a refused Restart's reopened runtime, continues the same run.
+    /// Returns whether anything changed, so the next checkpoint records it.
+    fn after_supervisor_restart(&mut self) -> bool;
+    /// The driver's state for a checkpoint: a JSON value of its own frozen
+    /// format, which [`super::restore_driver`] reads back.
+    fn save(&self) -> serde_json::Value;
+}

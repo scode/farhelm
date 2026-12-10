@@ -443,8 +443,9 @@ live owner's resources from abandoned ones; either needs the maintainer's approv
 Leftovers from crashes and force-quits, which cleanup on quit cannot reach, stay uncovered by default, and a sweep for
 them is such an addition. Approved so far, as start-up sweeps: the terminal-host startup reclaim (R-AVBFC), the startup
 retry of failed Restart cleanup after a session's deletion (R-TTSY5), the installer's clearing of a killed run's staging
-and trash folders at its next run (R-1172X), and the startup sweep's removal of an unknown or superseded launch's hold
-marks (R-RNNTW); as an ownership marker between processes: the desktop app's supervisor record (R-5CNBG).
+and trash folders at its next run (R-1172X), the startup sweep's removal of an unknown or superseded launch's hold marks
+(R-RNNTW), and the agent-host startup reclaim (R-45HRB), which mirrors the terminal-host one; as an ownership marker
+between processes: the desktop app's supervisor record (R-5CNBG).
 
 The rule is meant only for the user-facing product. It does not apply to maintainer tooling.
 
@@ -500,7 +501,9 @@ enforced_by: check:scripts/spec-for --diff, review
 
 ### R-QMPWJ: Concern trigger: running sessions
 
-Read the running-sessions shared contract, the terminal host's CONTRACT and part `durability-and-upgrades`.
+Read the running-sessions shared contract, the terminal host's and the agent host's CONTRACTs, and part
+`durability-and-upgrades`. For a directly integrated agent, a running agent host holds a checkpoint an older build wrote
+(R-AE47K): read the supervisor's `direct_agent` CONTRACT too.
 
 Source: the module map's `[[trigger]]` entries, the concern-trigger layer of the spec-tree design the maintainer
 approved; no old spec unit. The automatic diff signals are in `CONTRACT/index.md`.

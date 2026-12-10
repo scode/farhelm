@@ -12,6 +12,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   new terminal starts empty; source: I0260.9, I0260.8.
 - 2026-11-02 (R-SC37A): superseding an earlier generation's agent host at reload, once a later launch is confirmed, was
   decided during the terminal host's design; source: I0260.23.
+- 2026-12-08 (R-817Q5, R-KTME5): a directly integrated agent's Restart carries a transcript instead of a terminal seed,
+  copied from its runtime before the agent stops, so neither the stop-during-encode refusal nor the seed encode applies
+  to it; as with a seed, only a runtime that adopted its host gives one; source: follows from the maintainer's approval
+  of 2026-12-08 on the planning questions page of the `directly-integrated-harnesses-acp` plan ("Must change" item 9's
+  Restart transcript); the mechanism was derived during execution
 - 2026-12-08 (R-P4JPM, R-KBE93): the maintainer decided that a user's close of a live tab whose sweep before the end
   fails stays unmarked, so the reap never retries it and only the shell's own exit lets the reap close it, writing down
   the behavior the code already had; source: maintainer decision 2026-12-08

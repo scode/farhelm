@@ -132,14 +132,17 @@
 //!   protocol) and the shared `yolo_flag`, in `farhelm-helm/src/launches.rs`.
 //!   In this module, `DirectAgentIntegration` is the [`AgentIntegration`]
 //!   such a kind uses (no `{farhelm_args}`, hooks or record parsing) and
-//!   [`PromptDelivery::Direct`] its prompt route. Until the supervisor has a
-//!   protocol driver, every path that would run one (create, Restart, an
-//!   attach asking for its stream, prompt delivery) refuses with
-//!   [`DIRECT_AGENTS_UNSUPPORTED`]. A new direct harness answers each of
-//!   those methods and matches, and gets its `stream_kind` arm.
+//!   [`PromptDelivery::Direct`] its prompt route. The session lifecycle
+//!   (`crate::service`'s `core::direct_agents`) starts it in an agent host
+//!   and drives it through [`direct_driver`]'s driver; it asks only
+//!   `stream_kind`. A new direct harness answers each of those methods and
+//!   matches, and gets its `stream_kind` arm.
 //! - **Pure per-kind decisions in the supervisor.** This module: one
 //!   [`prompt_delivery`] strategy for supported running-agent prompts (today
 //!   bracketed paste plus a kind-specific submit key),
+//!   [`direct_driver`] for the protocol driver and adapter a directly
+//!   integrated agent runs with (`crate::direct_agent`, whose
+//!   `antigravity.rs` holds Antigravity (ACP)'s adapter),
 //!   [`AgentIntegration`] impl per kind (record parsing, hook argv,
 //!   [`AgentIntegration::farhelm_args`] for what a new launch's
 //!   `{farhelm_args}` expands to on start and on resume, and the legacy
@@ -261,19 +264,61 @@ pub(crate) enum PromptDelivery {
     /// `prompt_delivery`.
     Typed { submit: &'static [u8] },
     /// A prompt turn in the agent's own protocol: a directly integrated agent
-    /// has no terminal composer to type into. This build has no protocol
-    /// driver, so delivery refuses it with [`DIRECT_AGENTS_UNSUPPORTED`]; a
-    /// session of such a kind cannot be created here in the first place.
+    /// has no terminal composer to type into. Delivery hands the prompt to
+    /// the session's direct agent runtime (`crate::direct_agent`), which
+    /// sends it as the agent's next turn, or queues it behind the running
+    /// one.
     Direct,
 }
 
-/// The refusal for anything that would run a directly integrated agent
-/// ([`farhelm_proto::StreamKind::DirectAgent`]) on this supervisor: creating,
-/// restarting or delivering a prompt to one. The protocol, helm and CLI know
-/// these agents before the supervisor's protocol driver exists, so the
-/// supervisor says so plainly instead of starting a program it cannot drive.
-pub(crate) const DIRECT_AGENTS_UNSUPPORTED: &str =
-    "this supervisor cannot run directly integrated agents yet";
+/// Which protocol driver and harness adapter run a directly integrated
+/// agent (`crate::direct_agent`, layers 2 and 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DirectDriver {
+    /// The Agent Client Protocol with Antigravity's adapter.
+    AntigravityAcp,
+}
+
+/// The direct agent driver for `kind`, or `None` for a kind that runs in a
+/// terminal. Agrees with [`AgentKind::stream_kind`]: exactly the kinds that
+/// stream as direct agents have one (a test pins it).
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn direct_driver(kind: AgentKind) -> Option<DirectDriver> {
+    match kind {
+        AgentKind::AntigravityAcp => Some(DirectDriver::AntigravityAcp),
+        AgentKind::Claude
+        | AgentKind::Codex
+        | AgentKind::Goose
+        | AgentKind::Pi
+        | AgentKind::Omp
+        | AgentKind::Grok
+        | AgentKind::Antigravity
+        | AgentKind::Muse
+        | AgentKind::Custom
+        | AgentKind::Generic => None,
+    }
+}
+
+#[cfg(test)]
+mod direct_driver_tests {
+    /// Why: the session's stream kind decides that its viewer speaks the
+    /// direct-agent stream, and the driver is what serves it; a kind with
+    /// one and not the other would either stream nothing or run a protocol
+    /// nobody views.
+    ///
+    /// Specified: a kind has a direct driver exactly when it streams as a
+    /// direct agent.
+    #[test]
+    fn exactly_the_direct_agent_kinds_have_a_driver() {
+        for kind in farhelm_proto::AgentKind::ALL {
+            assert_eq!(
+                super::direct_driver(*kind).is_some(),
+                kind.stream_kind() == farhelm_proto::StreamKind::DirectAgent,
+                "{kind:?}"
+            );
+        }
+    }
+}
 
 /// The submit key per kind, the same at idle and while busy (R-D8ZF7). Codex's
 /// Enter steers the current turn, so Codex gets Tab, which queues behind a
@@ -726,7 +771,16 @@ fn hook_tail_args(
 /// launch's extra instructions after a blank line. One value because OMP keeps only the last such flag. Shared by the
 /// new launches' expansion and the legacy injections, so a session created before launch kinds gets the same text.
 pub(crate) fn appended_instructions(policy: &HookPolicy<'_>) -> String {
-    match policy.extra_instructions {
+    instructions_with(policy.extra_instructions)
+}
+
+/// The instructions pointer followed, after a blank line, by `extra` when
+/// there is any: the text every agent that takes appended instructions gets,
+/// whether through its command line ([`appended_instructions`]) or, for a
+/// directly integrated agent, through its protocol
+/// (`service::core::direct_agents`). One function so the two never drift.
+pub(crate) fn instructions_with(extra: Option<&str>) -> String {
+    match extra {
         Some(extra) => format!("{INSTRUCTIONS_POINTER}\n\n{extra}"),
         None => INSTRUCTIONS_POINTER.to_string(),
     }
@@ -1098,6 +1152,11 @@ struct AntigravityIntegration;
 
 /// A directly integrated agent reports its conversation over its own protocol, which the supervisor speaks, so it
 /// takes no launch arguments, no hooks and no record parsing. Its capture lands with the protocol driver.
+///
+/// [`integration_for`] returns this for such a kind, so every caller that asks only whether a kind is integrated
+/// counts it in. That is deliberate (the kind does capture a conversation), and the callers that need a hook-reported
+/// record tell it apart by more than that question: the report-only capture refresh passes over its sessions because
+/// their conversation is stored with the source `protocol`, never `hook`.
 struct DirectAgentIntegration;
 
 impl AgentIntegration for DirectAgentIntegration {
@@ -2202,6 +2261,18 @@ impl IntegrationSnapshot {
     pub fn restart_offer(&self, captured: Option<&str>, ownership_version: i64) -> RestartOffer {
         if self.integration().is_none() {
             return RestartOffer::NoConversationReporting;
+        }
+        // A directly integrated agent resumes over its protocol, so its
+        // launch carries no resume command (R-CWSC0): the conversation its
+        // protocol reported is the whole offer (R-H4XZZ).
+        match self.kind.stream_kind() {
+            farhelm_proto::StreamKind::DirectAgent => {
+                return match captured {
+                    Some(_) => RestartOffer::Resume,
+                    None => RestartOffer::NotCaptured,
+                };
+            }
+            farhelm_proto::StreamKind::Grid => {}
         }
         if self.resume_template.is_none() {
             return RestartOffer::NoResumeCommand;
@@ -4697,6 +4768,25 @@ mod tests {
         .await
         .expect("the directory case completes, bounded");
         assert!(read.is_err(), "a directory is not a regular session file");
+    }
+
+    /// Spec (R-H4XZZ, R-CWSC0): a directly integrated agent offers Resume
+    /// exactly when its protocol has reported a conversation, whatever its
+    /// ownership version, and "not captured" before that. It never reads
+    /// as "no resume command": its launch has none by design, because the
+    /// supervisor resumes it over the protocol (`session/resume` or
+    /// `session/load`).
+    ///
+    /// Why: the terminal offer's gates (a resume template, the ownership
+    /// proof) describe how a terminal agent's resume command is filled in.
+    /// Applied to a direct agent they would disable Restart for every one
+    /// of them.
+    #[farhelm_testtrace::test]
+    fn a_direct_agent_offers_resume_once_its_protocol_reports_a_conversation() {
+        let acp = test_snapshot(AgentKind::AntigravityAcp, None);
+        assert_eq!(acp.restart_offer(None, 0), RestartOffer::NotCaptured);
+        assert_eq!(acp.restart_offer(Some("acp-1"), 0), RestartOffer::Resume);
+        assert_eq!(acp.restart_offer(Some("acp-1"), 1), RestartOffer::Resume);
     }
 
     /// `restart_offer` decides whether Restart exists at all, so every

@@ -223,7 +223,7 @@ enforced_by: test:crates/farhelm/tests/e2e/host_restarts.rs::a_killed_host_is_ab
 
 ### R-T4JF9: `serve`'s second reload
 
-Socket names are never reused. The superseded agent hosts of restarts are R-SC37A's.
+Socket names are never reused. The superseded agent terminal hosts of restarts are R-SC37A's.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::serve_keeps_held_tab_runtimes_without_contacting_their_hosts,
 review
@@ -317,7 +317,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readopt
 ### R-AVBFC: The approved start-up sweep
 
 The maintainer approved this one start-up cleanup for terminal hosts ("Approve startup reclaim") as an exception to
-R-7NVTN. The program of a host it shuts down gets the terminal's hangup.
+R-7NVTN. The program of a host it shuts down gets the terminal's hangup. Agent hosts have their own approved reclaim,
+which mirrors this one (R-45HRB).
 
 Why: cleanup on quit cannot cover this case: a host outlives the supervisor that started it on purpose, so no quit is
 the moment it should end; and the tag a host carries already says which session and tab it is for, so telling an
@@ -351,9 +352,9 @@ test:crates/farhelm/tests/e2e/host_reclaim.rs::an_existing_sessions_dead_tabs_ar
 ### R-SZKEH: What the reclaim leaves
 
 Everything that is not an orphan is left, and so are the launch record and socket of a generation whose Restart scope
-cleanup is pending, which are the startup retry's (R-3QJK3). A superseded agent host of an existing session is the
-reload's to end (R-SC37A), before the reclaim runs. A terminal on the session map, runtime or startup placeholder, is
-never contacted.
+cleanup is pending, which are the startup retry's (R-3QJK3). A superseded agent terminal host of an existing session is
+the reload's to end (R-SC37A), before the reclaim runs. A terminal on the session map, runtime or startup placeholder,
+is never contacted. Agent hosts are in a socket directory of their own, which this reclaim never scans (R-45HRB).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_reclaim.rs::hosts_of_known_sessions_and_unreadable_hosts_are_left_at_start,
@@ -370,7 +371,9 @@ Nothing at all is reclaimed when:
 - the launch directory cannot be listed whole.
 
 A missing launch directory holds no records and does not block the reclaim, but one that cannot be opened, or whose
-listing stops partway, leaves records unseen whose sessions and tabs would then look unknown.
+listing stops partway, leaves records unseen whose sessions and tabs would then look unknown. The agent-host reclaim
+(R-45HRB) stops for the same store and launch-directory reasons, and when the agent socket directory does not exist or
+cannot be opened.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_reclaim.rs::a_symlinked_socket_directory_is_never_reclaimed_through,
 test:crates/farhelm/tests/e2e/host_reclaim.rs::nothing_is_reclaimed_for_a_missing_or_empty_database,
@@ -395,7 +398,8 @@ test:crates/farhelm/tests/e2e/host_reclaim.rs::an_existing_sessions_dead_tabs_ar
 
 ### R-JWCYN: The socket scan
 
-The scan finds what no record names. Each socket nothing serves is judged gone again before it is removed.
+The scan finds what no record names. Each socket nothing serves is judged gone again before it is removed. It covers the
+terminal hosts' socket directory only; the agent hosts' is the agent-host reclaim's (R-45HRB).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_reclaim.rs::unrecorded_orphans_are_ended_and_a_stale_socket_removed_at_start
@@ -404,7 +408,8 @@ test:crates/farhelm/tests/e2e/host_reclaim.rs::unrecorded_orphans_are_ended_and_
 
 The verified signal goes to the process the adoption pinned, never to whatever serves the socket by then, and the socket
 file is removed. Descendants that ignore the hangup are not looked for, as with `farhelm internal stop-terminal-hosts`
-(accepted gap).
+(accepted gap). An orphaned agent host is asked to shut down over the connection that read its tag, which hangs up its
+child's process group; nothing is signalled, and its socket is removed only once the shutdown was accepted.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_reclaim.rs::unrecorded_orphans_are_ended_and_a_stale_socket_removed_at_start, review
@@ -414,7 +419,9 @@ test:crates/farhelm/tests/e2e/host_reclaim.rs::unrecorded_orphans_are_ended_and_
 A supervisor that only constructs never reclaims. It runs once `serve` holds the right to serve and the second reload
 has adopted every host the sessions account for and settled the reservations, and before it binds its socket, so no
 create, tab operation or Delete runs beside it, and a client that sees the socket sees a state directory already
-reclaimed, within what the budget allowed (R-S9BVK). The spawn fence is held as the reload's scan holds it.
+reclaimed, within what the budget allowed (R-S9BVK). The spawn fence is held as the reload's scan holds it. The
+agent-host reclaim (R-45HRB) runs at the same point, concurrently, after the reload has started a runtime for every
+`agent_host` row.
 
 enforced_by: review
 

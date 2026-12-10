@@ -1,0 +1,232 @@
+//! The fake ACP agent's own contract, checked against the built binary:
+//! the direct agent tests rely on each directive doing what its module
+//! docs say, so a fixture bug shows up here rather than as a runtime bug.
+
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+/// How long one expected line may take.
+const LINE_WAIT: Duration = Duration::from_secs(20);
+
+/// The fake agent with its stdin, and its stdout lines as they arrive.
+struct FakeAcp {
+    child: Child,
+    stdin: ChildStdin,
+    lines: mpsc::Receiver<String>,
+}
+
+impl FakeAcp {
+    fn start(args: &[&str]) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_farhelm-fixtures"))
+            .arg("fake-acp")
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start the fake ACP agent");
+        let stdin = child.stdin.take().expect("stdin");
+        let stdout = child.stdout.take().expect("stdout");
+        let (sender, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { return };
+                if sender.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        FakeAcp {
+            child,
+            stdin,
+            lines,
+        }
+    }
+
+    fn send(&mut self, message: Value) {
+        writeln!(self.stdin, "{message}").expect("write to the agent");
+        self.stdin.flush().expect("flush");
+    }
+
+    fn line(&mut self) -> String {
+        self.lines
+            .recv_timeout(LINE_WAIT)
+            .expect("the agent wrote a line in time")
+    }
+
+    fn message(&mut self) -> Value {
+        let line = self.line();
+        serde_json::from_str(&line).unwrap_or_else(|_| panic!("not JSON: {line}"))
+    }
+
+    /// Messages until the answer to request `id`, which is returned last.
+    fn until_answer(&mut self, id: u64) -> Vec<Value> {
+        let mut seen = Vec::new();
+        loop {
+            let message = self.message();
+            let done = message["id"] == json!(id) && message.get("method").is_none();
+            seen.push(message);
+            if done {
+                return seen;
+            }
+        }
+    }
+
+    fn open(&mut self) {
+        self.send(json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize",
+                          "params": { "protocolVersion": 1 } }));
+        self.until_answer(0);
+        self.send(json!({ "jsonrpc": "2.0", "id": 1, "method": "session/new",
+                          "params": { "cwd": "/tmp", "mcpServers": [] } }));
+        self.until_answer(1);
+    }
+
+    fn prompt(&mut self, id: u64, text: &str) {
+        self.send(
+            json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt",
+            "params": { "sessionId": "fake-session-1",
+                        "prompt": [ { "type": "text", "text": text } ] } }),
+        );
+    }
+}
+
+impl Drop for FakeAcp {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn texts(messages: &[Value]) -> Vec<String> {
+    messages
+        .iter()
+        .filter(|m| m["params"]["update"]["sessionUpdate"] == "agent_message_chunk")
+        .filter_map(|m| {
+            m["params"]["update"]["content"]["text"]
+                .as_str()
+                .map(str::to_string)
+        })
+        .collect()
+}
+
+/// Why: tests of a client's startup (noise before the first message,
+/// which continuation it picks) depend on what the agent advertises.
+///
+/// Specified: `--noise` lines come first and are not JSON; `initialize`
+/// advertises load and resume unless switched off; `session/new` answers
+/// with the configured session id, modes and configuration options.
+#[test]
+fn startup_noise_and_capabilities_follow_the_flags() {
+    let mut agent = FakeAcp::start(&["--noise", "2", "--no-load"]);
+    for _ in 0..2 {
+        assert!(serde_json::from_str::<Value>(&agent.line()).is_err());
+    }
+    agent.send(json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {} }));
+    let init = agent.message();
+    assert_eq!(init["result"]["agentCapabilities"]["loadSession"], false);
+    assert!(init["result"]["agentCapabilities"]["sessionCapabilities"]["resume"].is_object());
+    agent.send(json!({ "jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {} }));
+    let new = agent.message();
+    assert_eq!(new["result"]["sessionId"], "fake-session-1");
+    assert!(new["result"]["modes"]["availableModes"].is_array());
+    assert!(new["result"]["configOptions"].is_array());
+}
+
+/// Why: the permission tests need the agent to wait for the answer and
+/// report exactly the option chosen.
+///
+/// Specified: `ask` sends a permission request, and after the client's
+/// answer says `chose <optionId>` and ends the turn.
+#[test]
+fn ask_waits_for_the_answer_and_reports_it() {
+    let mut agent = FakeAcp::start(&[]);
+    agent.open();
+    agent.prompt(2, "ask Run the tests");
+    let request = agent.message();
+    assert_eq!(request["method"], "session/request_permission");
+    assert_eq!(request["params"]["toolCall"]["title"], "Run the tests");
+    agent.send(json!({ "jsonrpc": "2.0", "id": request["id"],
+        "result": { "outcome": { "outcome": "selected", "optionId": "always" } } }));
+    let seen = agent.until_answer(2);
+    assert_eq!(texts(&seen), ["chose always"]);
+    assert_eq!(
+        seen.last().expect("answer")["result"]["stopReason"],
+        "end_turn"
+    );
+}
+
+/// Why: cancel tests need a turn that runs until cancelled.
+///
+/// Specified: `slow` sends progress dots and a `session/cancel` ends the
+/// turn with stop reason `cancelled`.
+#[test]
+fn slow_turns_end_on_cancel() {
+    let mut agent = FakeAcp::start(&[]);
+    agent.open();
+    agent.prompt(2, "slow 60000");
+    let dot = agent.message();
+    assert_eq!(dot["params"]["update"]["content"]["text"], ".");
+    agent.send(json!({ "jsonrpc": "2.0", "method": "session/cancel",
+                       "params": { "sessionId": "fake-session-1" } }));
+    let seen = agent.until_answer(2);
+    assert_eq!(
+        seen.last().expect("answer")["result"]["stopReason"],
+        "cancelled"
+    );
+}
+
+/// Why: the transcript tests rely on each content directive's shape.
+///
+/// Specified: a prompt's lines run in order (text, an edit with a diff, a
+/// plan, a mode switch); a prompt without directives is echoed; settings
+/// changes are echoed back.
+#[test]
+fn directives_run_in_order_and_settings_echo() {
+    let mut agent = FakeAcp::start(&[]);
+    agent.open();
+    agent.prompt(
+        2,
+        "text hello\nedit /tmp/a.rs\nplan one;two\nmode yolo\nunknown",
+    );
+    let seen = agent.until_answer(2);
+    let kinds: Vec<&str> = seen
+        .iter()
+        .filter_map(|m| m["params"]["update"]["sessionUpdate"].as_str())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "agent_message_chunk",
+            "tool_call",
+            "tool_call_update",
+            "plan",
+            "current_mode_update",
+            "fake_future_update"
+        ]
+    );
+    assert_eq!(seen[1]["params"]["update"]["content"][0]["type"], "diff");
+    agent.prompt(3, "just a question");
+    assert_eq!(texts(&agent.until_answer(3)), ["echo: just a question"]);
+    agent.send(
+        json!({ "jsonrpc": "2.0", "id": 4, "method": "session/set_config_option",
+                       "params": { "configId": "model", "value": "pro" } }),
+    );
+    let reply = agent.message();
+    assert_eq!(reply["result"]["configOptions"][0]["currentValue"], "pro");
+}
+
+/// Why: crash tests need the agent to die on cue with a chosen status.
+///
+/// Specified: `crash <code>` exits with that code.
+#[test]
+fn crash_exits_with_its_code() {
+    let mut agent = FakeAcp::start(&[]);
+    agent.open();
+    agent.prompt(2, "crash 7");
+    let status = agent.child.wait().expect("exits");
+    assert_eq!(status.code(), Some(7));
+}

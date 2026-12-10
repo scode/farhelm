@@ -4055,11 +4055,19 @@ impl ProvisioningService {
 ///
 /// Reads a fresh list through the host's connection, never the helm's
 /// cached snapshot: the question is what is running now. A session whose
-/// status is unknown counts as running (`has_ended`, not `is_live`), since
-/// "could not tell" is not evidence it stopped, and a list the supervisor
-/// cut at its cap refuses too, because the sessions it left out are
-/// unchecked. Nothing is stopped or killed here or later: the user stops
-/// them, as R-3A4GF asks of `farhelm uninstall` too.
+/// status is unknown counts as running (`agent_known_ended`, not
+/// `is_live`), since "could not tell" is not evidence it stopped, and so
+/// does a directly integrated agent's Error, whose agent may still run; a
+/// list the supervisor cut at its cap refuses too, because the sessions it
+/// left out are unchecked. Nothing is stopped or killed here or later: the
+/// user stops them, as R-3A4GF asks of `farhelm uninstall` too.
+///
+/// That Error keeps counting after a Stop, since the listing shows no exit
+/// for it (`agent_known_ended`), so when any counted session is one, the
+/// refusal names those sessions again and says to delete them (R-K8PV2):
+/// telling the user only to stop them would refuse them again after they
+/// did, and a Restart or Replace clears one only once its new run is
+/// stopped without failing.
 async fn require_no_running_sessions(
     client: &crate::client::SupervisorClient,
     target: &ProvisioningTarget,
@@ -4093,26 +4101,48 @@ async fn require_no_running_sessions(
     let running: Vec<&farhelm_proto::SessionInfo> = listing
         .sessions
         .iter()
-        .filter(|session| !session.status.has_ended() || !session.tabs.is_empty())
+        .filter(|session| !session.agent_known_ended() || !session.tabs.is_empty())
         .collect();
     if running.is_empty() {
         return Ok(());
     }
-    let mut named = running
+    let name_list = |sessions: &[&farhelm_proto::SessionInfo]| {
+        let mut named = sessions
+            .iter()
+            .take(UNINSTALL_REFUSAL_NAMED_SESSIONS)
+            .map(|session| format!("\"{}\"", peer_text(&session.title)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if sessions.len() > UNINSTALL_REFUSAL_NAMED_SESSIONS {
+            named.push_str(&format!(
+                " and {} more",
+                sessions.len() - UNINSTALL_REFUSAL_NAMED_SESSIONS
+            ));
+        }
+        named
+    };
+    let named = name_list(&running);
+    // A failed directly integrated agent shows an ended status that
+    // `agent_known_ended` still reads as possibly running, and Stop does not
+    // change that, so the note names those sessions and points to Delete.
+    let failed_but_maybe_running: Vec<&farhelm_proto::SessionInfo> = running
         .iter()
-        .take(UNINSTALL_REFUSAL_NAMED_SESSIONS)
-        .map(|session| format!("\"{}\"", peer_text(&session.title)))
-        .collect::<Vec<_>>()
-        .join(", ");
-    if running.len() > UNINSTALL_REFUSAL_NAMED_SESSIONS {
-        named.push_str(&format!(
-            " and {} more",
-            running.len() - UNINSTALL_REFUSAL_NAMED_SESSIONS
-        ));
-    }
+        .copied()
+        .filter(|session| session.status.has_ended() && !session.agent_known_ended())
+        .collect();
+    let failed_note = if failed_but_maybe_running.is_empty() {
+        String::new()
+    } else {
+        format!(
+            ". Stopping does not clear a session that shows Error after its agent failed, since \
+             Farhelm cannot tell whether that agent ended; delete such sessions instead: {}",
+            name_list(&failed_but_maybe_running)
+        )
+    };
     Err(refused(format!(
         "uninstall is refused while sessions on this host have not ended or still have terminal \
-         tabs open: {named}. Stop those sessions and close their tabs, then choose uninstall again"
+         tabs open: {named}. Stop those sessions and close their tabs, then choose uninstall \
+         again{failed_note}"
     )))
 }
 

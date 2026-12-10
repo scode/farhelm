@@ -426,8 +426,8 @@ consequences.
   R-RY5HT's key kinds and others (about 8 items).
 
 - [`trailing-spec-text-protocol-and-cli.md`](trailing-spec-text-protocol-and-cli.md) — Protocol and CLI rules that
-  misstate the code: R-FTXSA says every spawn waits for the user, R-7GRHV promises a refusal with no mechanism, R-DT3KE
-  omits the release mark's second job, and stale counts and pointers (about 7 items).
+  misstate the code: R-FTXSA says every spawn waits for the user, R-DT3KE omits the release mark's second job, and stale
+  counts and pointers (about 6 items).
 
 - [`trailing-sign-in-refusal-overwrites-retarget.md`](trailing-sign-in-refusal-overwrites-retarget.md) — `set_refusal`
   uses `PublishGuard::Always` without checking for a pending nudge, so a restored or live sign-in refusal can overwrite
