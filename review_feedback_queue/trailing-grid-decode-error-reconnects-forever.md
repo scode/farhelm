@@ -64,3 +64,62 @@ grid record, has not been shown to happen in shipped code; that is what would mo
 find it matches FILTER.md, "Harm whose route is not established in shipped code". I recorded it because version skew
 between a helm and a supervisor that share a protocol version is a possible route nobody has ruled out, and an unclear
 filter match does not match.
+
+## Additions from the trailing review through c077ca07
+
+Reviewed commit for this section: 25e286d63a03e492e3a73b84ca6c84f641a47c22
+
+In the trailing review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee7dc386d6da49e49b9c09bb02aa8` (run
+`ebd2ae9e-5860-45e6-ad25-7c84dc9f251c`), `g19` found that the direct-agent stream added in `25e286d63` shares the exact
+same decode-error reconnect loop in `Stream::<C>::serve` / `Stream::run`, even though `25e286d63` explicitly extended
+`crates/farhelm-helm-client/CONTRACT.md` `R-FCWQN` to cover direct-agent streams.
+
+The reviewer suggested `high`; the recorded bucket stays `other` for the same reason noted in Triage notes above (a
+supervisor emitting a malformed direct-agent frame has not been shown in shipped code; version skew or a real framing
+bug would move it to `high`).
+
+### Direct-agent wire decode errors reconnect forever instead of stopping after six retries (R-13JEK, R-FCWQN)
+
+Reviewer record `g19/f1` (finding); location: crates/farhelm-helm-client/src/terminal.rs:824-834 (commit 25e286d63).
+
+**Reviewed commit**: 25e286d63a03e492e3a73b84ca6c84f641a47c22 **Suggested bucket**: high (degrades UX and causes
+perpetual reconnect/full-snapshot replay loops on an unreadable direct-agent stream; no security or data-loss route
+established) **Confidence**: confirmed (established directly from source) **TLDR**: When a directly integrated agent's
+stream sends messages the desktop app cannot decode, the app never stops on the stream-error band as promised; instead
+it reconnects and replays forever—every 0.5 seconds indefinitely if the fault occurs after any decoded frame, or probing
+every 30 seconds forever if the first frame fails to decode. **Details**:
+
+- In `crates/farhelm-helm-client/src/terminal.rs:824-834`, `Stream::<C>::serve` handles `C::decode(&bytes)` returning
+  `Err(error)` for both `Grid` and the newly added `DirectAgent` codec by breaking with
+  `Ended::Dropped { attached, skip_wait: false }`.
+- In `crates/farhelm-helm-client/src/terminal.rs:650-679`, `Stream::run` handles `Ended::Dropped` identically to a
+  transport drop: it never notifies the caller (`DirectAgentView`) of a protocol fault, so `DirectAgentView`'s fault
+  counter (`self.faults`) is never incremented and the red "Agent stream error" band (`R-48NJ4`) is never reached.
+- Worse, if at least one frame decoded before the bad frame (for instance, the snapshot succeeded and a subsequent
+  replayed or live event fails `DirectAgentOutput::decode`), `attached` is `true`, so line 654
+  (`if attached { self.ladder.reset(); }`) resets the reconnect ladder on every fault, locking the stream into a 500 ms
+  infinite reconnect-and-full-snapshot-replay loop. If the very first frame fails to decode (e.g., a grid frame arriving
+  on a direct-agent attach, `attached == false`), the ladder climbs six rungs and then probes every 30 s forever.
+- Commit `25e286d63` explicitly extended `crates/farhelm-helm-client/CONTRACT.md` `R-FCWQN` (lines 45-46, 129-143) to
+  cover direct-agent streams ("Recovery stops instead of climbing the ladder for a non-5xx attach refusal (R-MSPRF) and
+  for a stream that keeps sending unreadable messages (R-13JEK)") and added
+  `an_undecodable_message_ends_the_attachment_and_waits_its_rung`
+  (`crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs:238-259`), which only asserts the first wait rung and
+  does not catch either the 0.5 s reset loop or endless 30 s probing.
+- Violates `CONTRACT/terminal-core.md` `R-13JEK` and `crates/farhelm-helm-client/CONTRACT.md` `R-FCWQN`.
+- **How to verify**: Read `crates/farhelm-helm-client/src/terminal.rs:650-679` and `824-834`, and trace a repeated
+  `DirectAgentOutput::decode` error after `mark_attached` (`attached == true` resets `self.ladder` every time) and
+  before `mark_attached` (`self.ladder.schedule(false)` probes every 30 s forever).
+- **Fix**: Surface decode errors distinctly (e.g., a `StreamEvent` / `StreamState` protocol-fault signal or a bounded
+  fault counter in `Stream` that stops without resetting on `attached` and lets `DirectAgentView`/`AttachedTerminal`
+  enter the stream-error band after six retries, matching `R-MGAHC` / `R-48NJ4` / `R-13JEK`). **possible_cover**: none
+  (may overlap an existing pre-direct-agent grid-stream queue item for `R-13JEK`; commit `25e286d63` extends the same
+  defect to direct-agent streams and `R-FCWQN`) **proposed_drop**: none
+
+### Provenance (c077ca07 addition)
+
+Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee7dc386d6da49e49b9c09bb02aa8` (run
+`ebd2ae9e-5860-45e6-ad25-7c84dc9f251c`), Antigravity CLI `agy -p` (`gemini-4-neon` at high effort) under
+`persistent-review`.
+
+- `g19/f1` (finding, verified), group `g19-gui-helm-client-and-grid-model`, findings log line 1

@@ -1163,3 +1163,179 @@ m12/f11's reviewer saw a case for highest (credential routing); m07/f3's likewis
 as other because the consequence is a future regression that routing might miss, not a shown route. p05/f3's reviewer
 first suggested high and then other; the independent drop check agreed it is outside highest and that other is
 justified.
+
+## Additions from the trailing review through c077ca07
+
+Reviewed commit for this section: c077ca07355ee7dc386d6da49e49b9c09bb02aa8
+
+In the trailing review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee7dc386d6da49e49b9c09bb02aa8` (run
+`ebd2ae9e-5860-45e6-ad25-7c84dc9f251c`), reviewers found seven more modules introduced or updated for directly
+integrated agents whose manifests under-declare `implements` (omitting `direct-agents`) or `depends`:
+
+- Supervisor: `crates/farhelm-supervisor/src/launch/CONTRACT.md`,
+  `crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, and
+  `crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md` omit `direct-agents` from `implements`
+  (`g15/f8`; the summary-vs-detail part of `g15/f8` is tracked separately in
+  `trailing-direct-agent-spec-summary-mismatches.md`).
+- CLI crate: `crates/farhelm/CONTRACT.md` omits `crates/farhelm-supervisor/src/launch` and
+  `crates/farhelm-proto/src/direct_agent` from `depends` and `direct-agents` from `implements` (`g18/f3`).
+- Desktop GUI: `crates/gui/farhelm-gui/src/focus/CONTRACT.md`, `crates/gui/farhelm-gui/src/desktop/CONTRACT.md`, and
+  `crates/gui/farhelm-gui/src/store/CONTRACT.md` omit `direct-agents` from `implements` (`g22/l2`, `g23/f5`).
+
+Two additional findings from the same run (`g05/f3` on `SHARED/agent-credentials.md` omitting `host_launch`, and
+`g19/f3` on `farhelm-grid-model/CONTRACT.md` omitting `open-url-and-tunnels`) were already fully covered by `m12/f11`
+and `m01/f4` above and were dropped after independent drop check `DR-09` and `DR-10` agreed.
+
+### Spec-edit soundness and manifest honesty: direct-agents omitted from implements in three module manifests, and R-HQJ57/R-E956A summaries disagree with edited details
+
+Reviewer record `g15/f8` (finding); location:
+crates/farhelm-supervisor/src/launch/CONTRACT.md:4,crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md:4,crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md:4,crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md:46-48,77-78,242-243,353-355
+(commit e527fe255).
+
+**Reviewed commit**: e527fe25521065371268a7bc79ed0d141f73fc15 **Suggested bucket**: other **Confidence**: confirmed
+**TLDR**: Three supervisor module manifests do not declare `direct-agents` in `implements` even though this commit gives
+them direct-agent obligations, and two edited rules in `host_launch/INTERNALS.md` add direct-agent reversals in their
+detail sections without updating their summary lines. **Details**: Per `.agents/spec-compliance-review.md`, "Checks
+beyond the verdicts" (Manifest honesty and Spec edits):
+
+1. **Under-declared `implements`**:
+   - `crates/farhelm-supervisor/src/launch/CONTRACT.md:4` adds `R-HRGEV` (the direct-agent protocol pre-step parking
+     stdout/stdin on FDs 40/41) and edits `R-ZBF29`, `R-74159`, `R-SQYV8` for directly integrated agents, directly
+     affecting whether `CONTRACT/direct-agents.md` promises (`R-GB343`, `R-RRTQ6`) hold, yet `implements` does not list
+     `"direct-agents"`.
+   - `crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md:4` adds
+     `crates/farhelm-supervisor/src/direct_agent` to `depends` and edits `R-M8Q1Y`, `R-SCDAF`, `R-C1KZ2`, `R-RDTSP`,
+     `R-HHQBD`, `R-VYRDE`, `R-817Q5`, `R-KTME5`, `R-J75PP` for directly integrated agents, yet `implements` does not
+     list `"direct-agents"`.
+   - `crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md:4` adds
+     `crates/farhelm-supervisor/src/direct_agent` to `depends` and edits `R-ZS4XF`, `R-3PDFZ`, `R-QGMNC`, `R-S9BVK` for
+     agent hosts, yet `implements` does not list `"direct-agents"`. (By contrast, `hosts/CONTRACT.md:4` and
+     `service/core/CONTRACT.md:4` properly added `"direct-agents"`.)
+2. **Summary-vs-detail reversals in `crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md`**:
+   - `R-HQJ57`: Summary (lines 77-78) states "The next start converges from both generations' launch records; only when
+     the row's own generation has nothing does it take the newest earlier recorded host, passing over only hosts found
+     gone (rules in detail)." The edited detail (lines 353-355) completely reverses this for `agent_host` rows: "An
+     `agent_host` row gets no such convergence: a launching row with no address starts no runtime..." (see also `f3` for
+     the substantive bug).
+   - `R-E956A`: Summary (lines 46-48) states "After the stop and before the generation claim, Restart reads the old
+     host's history once its runtime caught up and processed the exit...", whereas the edited detail (lines 242-243)
+     reverses the timing for direct agents: "A directly integrated agent's Restart instead copies its runtime's
+     transcript before the stop and waits for nothing (R-KTME5)."
+
+Fix: Add `"direct-agents"` to `implements` in those three manifests, and update `R-HQJ57` (if kept, though see `f3`) and
+`R-E956A` summary lines to name the direct-agent exception. **possible_cover**: none **proposed_drop**: none
+
+### crates/farhelm/CONTRACT.md omits crates/farhelm-supervisor/src/launch, crates/farhelm-proto/src/direct_agent, and part direct-agents from its manifest
+
+Reviewer record `g18/f3` (finding); location: crates/farhelm/CONTRACT.md:3-4,
+crates/farhelm/src/main.rs:1564-1571,2210-2212 (commit e527fe255).
+
+- **Reviewed commit**: e527fe25521065371268a7bc79ed0d141f73fc15
+- **Suggested bucket**: other (spec-tree manifest honesty / routing gap; does not directly affect runtime behavior)
+- **Confidence**: confirmed (verified by running `python3 -B scripts/spec-for crates/farhelm/src/main.rs`)
+- **TLDR**: Editing `crates/farhelm/src/main.rs` (including the new `farhelm internal agent-stdio` entry point) or
+  `crates/farhelm/tests/e2e/direct_agents.rs` does not route the contracts that govern them
+  (`crates/farhelm-supervisor/src/launch/CONTRACT.md`, `CONTRACT/direct-agents.md`, and
+  `crates/farhelm-proto/src/direct_agent/CONTRACT.md`), weakening spec-compliance checks.
+- **Details**:
+  - Commit `e527fe255` added `InternalCmd::AgentStdio` (`crates/farhelm/src/main.rs:1564-1571, 1819, 2210-2212`), citing
+    `R-HRGEV` (`crates/farhelm-supervisor/src/launch/CONTRACT.md`) and calling
+    `farhelm_supervisor::launch::exec_protocol_stdio`, and added `crates/farhelm/tests/e2e/direct_agents.rs`, which
+    exercises `farhelm_proto::direct_agent` and `CONTRACT/direct-agents.md`.
+  - However, `crates/farhelm/CONTRACT.md:3-4` was not updated: its `depends` omits
+    `crates/farhelm-supervisor/src/launch` (which `main.rs` also calls for `Launch`, `LaunchWrapped`, and `TabShell`)
+    and `crates/farhelm-proto/src/direct_agent` (used by `tests/e2e/direct_agents.rs`), and its `implements` omits
+    `direct-agents` (even though `main.rs` owns the `farhelm internal agent-host` and `farhelm internal agent-stdio`
+    entry points and their version-lock policy).
+  - Verified by running `python3 -B scripts/spec-for crates/farhelm/src/main.rs` and `python3 -B scripts/spec-for` over
+    the g18 paths: none of `crates/farhelm-supervisor/src/launch/CONTRACT.md`, `CONTRACT/direct-agents.md`, or
+    `crates/farhelm-proto/src/direct_agent/CONTRACT.md` were routed.
+  - Per `.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Manifest honesty), under-declared `depends`
+    and `implements` entries quietly lighten a module's routing obligations.
+  - **How to verify**: run `python3 -B scripts/spec-for crates/farhelm/src/main.rs` and confirm
+    `crates/farhelm-supervisor/src/launch/CONTRACT.md` and `CONTRACT/direct-agents.md` do not appear.
+  - **Fix**: Add `crates/farhelm-supervisor/src/launch` and `crates/farhelm-proto/src/direct_agent` to `depends` (and
+    `direct-agents` to `implements`) in `crates/farhelm/CONTRACT.md`, then run `python3 -B scripts/spec-for check`.
+- **possible_cover**: none
+- **proposed_drop**: none
+
+### Manifest honesty: focus/CONTRACT.md (and desktop/CONTRACT.md) omit direct-agents from implements
+
+Reviewer record `g22/l2` (finding); location: crates/gui/farhelm-gui/src/focus/CONTRACT.md:4 (commit 25e286d63).
+
+**Reviewed commit**: 25e286d63a03e492e3a73b84ca6c84f641a47c22 **Suggested bucket**: other **Confidence**: confirmed
+**TLDR**: Future edits to `focus.rs`, `actions.rs`, or `desktop/*` will not route `CONTRACT/direct-agents.md` via
+`scripts/spec-for`, quietly omitting direct-agent product promises from spec-compliance review. **Details**:
+
+- Per `.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Manifest honesty): "Check that every module
+  whose code the change touches declares the product parts it can affect (`implements` means the module can change
+  whether the part's promises hold, not merely that it touches related data)... An under-declared `implements` is
+  invisible to every other check and quietly lightens the module's obligations, so report it even when the change itself
+  complies."
+- `crates/gui/farhelm-gui/src/focus/CONTRACT.md:4` declares
+  `implements = ["keyboard-focus","desktop-chrome-and-ui","terminal-core","terminal-tabs","attachments"]`, omitting
+  `"direct-agents"`. Yet commit `25e286d63` adds `DIRECT_AGENT_CONTEXT` and `direct_agent_bindings` to `actions.rs`
+  (`actions.rs:116, 574, 1092-1102`) and updates `focus/CONTRACT.md` (`R-C6Q1P`, `R-AMSNJ` citing `R-N40W8`, `R-VDCN9`,
+  `R-TWPXK`) for directly integrated agents. `actions.rs` and `focus.rs` can directly break `CONTRACT/direct-agents.md`
+  promises (`R-N40W8` single-key answers vs keymap bindings, `R-ATSYP` Escape / `Dismiss` routing, `R-Q52B9`
+  physical-key text-size shortcuts). Notice `focus/CONTRACT.md` already declares `terminal-core`, `terminal-tabs`, and
+  `attachments` for the same reason, and `farhelm-gui/CONTRACT.md`, `components/CONTRACT.md`, and `terminal/CONTRACT.md`
+  all added `"direct-agents"` in this commit.
+- Similarly, `crates/gui/farhelm-gui/src/desktop/CONTRACT.md:5` (which owns `desktop/menu.rs`, `shortcuts.rs`, and
+  `welcome.rs`) omits `"direct-agents"`, even though `desktop/menu.rs` and `shortcuts.rs` were updated for direct-agent
+  surfaces and `welcome.rs` (reviewed in g23) implements `R-X7A0R` ("The empty-fleet Welcome pane leaves experimental
+  agents out").
+- **Verification**: Ran `python3 -B scripts/spec-for --part direct-agents` and inspected
+  `crates/gui/farhelm-gui/src/focus/CONTRACT.md:1-5` and `crates/gui/farhelm-gui/src/desktop/CONTRACT.md:1-6`. Neither
+  appears in the implementers list for `direct-agents`.
+- **Fix**: Add `"direct-agents"` to `implements` in `crates/gui/farhelm-gui/src/focus/CONTRACT.md` (and
+  `crates/gui/farhelm-gui/src/desktop/CONTRACT.md`), then run `python3 -B scripts/spec-for check`. **possible_cover**:
+  none **proposed_drop**: none
+
+### desktop/CONTRACT.md (and store/CONTRACT.md) omit direct-agents from implements despite owning Welcome and direct-agent session stream code
+
+Reviewer record `g23/f5` (finding); location: crates/gui/farhelm-gui/src/desktop/CONTRACT.md:5 (commit 25e286d63).
+
+- **Reviewed commit**: 25e286d63a03e492e3a73b84ca6c84f641a47c22
+- **Suggested bucket**: other
+- **Confidence**: confirmed
+- **TLDR**: Editing the Welcome pane (`welcome/content.rs`) or the UI session's direct-agent stream opener
+  (`session.rs`) does not route `CONTRACT/direct-agents.md` via `scripts/spec-for`, leaving direct-agent product
+  promises unrouted when those files change.
+- **Details**: Under `.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Manifest honesty), every module
+  whose code can affect a product part's promises must declare that part in `implements`:
+  1. `crates/gui/farhelm-gui/src/welcome/content.rs` (owned by `crates/gui/farhelm-gui/src/desktop/CONTRACT.md`, lines
+     78-80; there is no `welcome/CONTRACT.md`) was updated in commit 25e286d63 (`welcome/content.rs:195`) to exclude
+     experimental agents (`!agent.is_experimental()`), enforcing `CONTRACT/direct-agents.md` `R-X7A0R` detail
+     (`"The empty-fleet Welcome pane leaves experimental agents out (R-TSY1J)."`). Yet
+     `crates/gui/farhelm-gui/src/desktop/CONTRACT.md:5` omits `"direct-agents"` from `implements` (verified via
+     `python3 -B scripts/spec-for crates/gui/farhelm-gui/src/welcome/content.rs`, which omits
+     `CONTRACT/direct-agents.md`). This directly corroborates `g22 l2` for `desktop/CONTRACT.md`.
+  2. `crates/gui/farhelm-gui/src/store/CONTRACT.md:5` (which owns `session.rs` and `drafts.rs`) declares
+     `"terminal-core"` in `implements` and `crates/gui/farhelm-gui/src/direct_agent` in `depends`, and commit 25e286d63
+     added `DirectAgentSource` / `UiSession::direct_agent_opener` (`session.rs:122,637`) and `PromptDrafts`
+     (`drafts.rs:394`), yet omits `"direct-agents"` from `implements` (verified via
+     `python3 -B scripts/spec-for crates/gui/farhelm-gui/src/session.rs`, which omits `CONTRACT/direct-agents.md`,
+     though it routes `direct_agent/CONTRACT.md`).
+  3. All other `g23` manifests were verified clean: `launcher/CONTRACT.md:5`, `session_pane/CONTRACT.md:5`, and
+     `settings/CONTRACT.md:5` already declare `"direct-agents"`; `harness/CONTRACT.md`, `session_list/CONTRACT.md`, and
+     `templates/CONTRACT.md` implement `harness-antigravity` / `session-status-row` / `destructive-consent` /
+     `templates` (all already declared) rather than `CONTRACT/direct-agents.md`.
+  - **How to verify**: Run `python3 -B scripts/spec-for crates/gui/farhelm-gui/src/welcome/content.rs` and
+    `python3 -B scripts/spec-for crates/gui/farhelm-gui/src/session.rs` and observe that `CONTRACT/direct-agents.md` is
+    absent from both.
+  - **Fix**: Add `"direct-agents"` to `implements` in `crates/gui/farhelm-gui/src/desktop/CONTRACT.md` (coordinating
+    with `g22 l2`) and `crates/gui/farhelm-gui/src/store/CONTRACT.md`.
+- **possible_cover**: coordinates with `g22 l2`
+- **proposed_drop**: none
+
+### Provenance (c077ca07 addition)
+
+Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee7dc386d6da49e49b9c09bb02aa8` (run
+`ebd2ae9e-5860-45e6-ad25-7c84dc9f251c`), Antigravity CLI `agy -p` (`gemini-4-neon` at high effort) under
+`persistent-review`.
+
+- `g15/f8` (finding, verified), group `g15-direct-agent-supervisor-core-and-hosts`, findings log line 13
+- `g18/f3` (finding, verified), group `g18-direct-agent-fixtures-and-e2e`, findings log line 3
+- `g22/l2` (finding, verified), group `g22-gui-terminal-chrome-and-files`, findings log line 10
+- `g23/f5` (finding, duplicate), group `g23-gui-launcher-sessions-settings`, findings log line 10
