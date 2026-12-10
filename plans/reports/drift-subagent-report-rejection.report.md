@@ -138,3 +138,94 @@ Two of its record-only notes were taken anyway: the TODO entry now cites the Cla
 from (R-SGKRV), so the fix's review is routed to it, and a code comment that overstated a hook rule (R-WH6NC) was
 corrected. The rest are listed under open questions above. An earlier spec review of the helpers PR alone, required
 before its manifest edit was first pushed, was clean too.
+
+### Landing
+
+#### What landed with it
+
+Nothing that interacts with it. The stack was already based on the main that `drift-status-dialog-detection` landed on
+earlier today, and since then main gained only TODO entries recording two of the landing monitor's block answers. This
+was the only plan in the round. The new category shares no helper with the `screen_status` category that plan added, and
+the shared helpers this stack reworked behave as before for their existing callers.
+
+#### Review
+
+An independent reviewer and I read the stack against main and against the plans still being built. We checked that:
+
+- each case pins the session's own conversation before any child exists, requires the nested child to finish its turn
+  and be refused by the rule that agent's capture relies on, and ends with the session still offering to resume exactly
+  its first conversation;
+- the nested children cannot write Farhelm's hooks into a user's real vendor configuration: Claude, Codex and Muse get
+  them on their command line, OMP loads only the conversation-reporting extension Farhelm already installed for the
+  session, and Grok and Antigravity use the private copy of their configuration the drift tests already set up;
+- retiring the standalone Claude test loses nothing that ran routinely: no runner, gate or spec cited it. It also
+  removes a test that let Claude save a trust choice in the user's real Claude configuration;
+- the TODO entry's description of the Claude bug matches how Farhelm reads Claude's screen on current main.
+
+The spec-compliance review was clean. The stack's only spec-file change is the manifest fix the plan listed.
+
+#### The fix the landing made
+
+One fix, made of two documentation corrections, folded into the stack's last PR (#5257, the one filing the Claude bug):
+
+- The drift-test docs now say Claude's case is expected to fail until the "Immediate" entry for the Claude status bug is
+  fixed. Without that, every drift run that includes this category would report the failure as new drift and file it
+  again. It matches how the landing monitor asked `drift-bracketed-paste-delivery` to mark its known Claude failure.
+- The docs and one code comment said the evidence shows "a subagent, not the foreground agent" ran the delegated script.
+  For most agents it only shows that a subagent ran and that the script ran, which is all the case needs, so both now
+  say that.
+
+#### Possible follow-ups
+
+- The report's own follow-ups stand: fix the Claude status bug, then rerun this category's Claude case.
+- Added up, the waits this category's slowest case allows itself come to more than the 720 seconds the drift runner
+  gives each agent's category; this is a worst case, not a run that went over. The queued review feedback
+  `trailing-drift-runner-budget-too-short`, which makes the same argument for other categories, should cover this one
+  too. It also names Codex's shell-mode helper by its old name and place, which this stack changed.
+- A few small helpers in the new category are near-copies of ones in the conversation-rotation category, and could be
+  shared later.
+
+#### For plans still being built
+
+- `directly-integrated-harnesses-acp` adds a second Antigravity harness. Besides the four per-agent `match` statements
+  the `screen_status` landing named, this category's two per-agent tables will stop compiling when that plan rebases.
+  Each needs the new harness in its "not covered" arm.
+- `crates/farhelm/CONTRACT.md` has one `depends` line that `drift-bracketed-paste-delivery` and
+  `directly-integrated-harnesses-acp` also edit. Their rebases must keep every entry.
+- `drift-bracketed-paste-delivery` (#5255) cites the old names and places of the helpers this stack merged, and keeps
+  its own copy of a screen-text constant the shared helpers now hold. Its docs and TODO edits sit next to this stack's,
+  so its rebase will conflict there and should keep both sides.
+
+#### Checks
+
+These checks ran on the rebased stack just before the landing's one fix, which changed only the drift-test docs and one
+code comment, so the build and test results still apply to the landed tree. `cargo fmt --all -- --check`, `dprint check`
+on the docs page, `spec-for check` and `check-agents-md.py` ran again after the fix, with the same results. Main after
+the merges is the landed tree plus plan bookkeeping. The Rust build and tests ran on the maintainer's SSH test worker,
+an arm64 (aarch64) Ubuntu machine, to keep them off the shared development host; the source checks ran locally.
+
+- `cargo clippy -p farhelm --all-targets`, on the test worker: only the unused `save_ntfy_config` warning in the helm
+  that main already has.
+- The real-agent-capture tests that need no live agent (`cargo nextest run -p farhelm --test e2e`, filtered to the tests
+  under `real_agent_capture::`), on the test worker: recorded run 81b81806-1a4b-4a49-9686-d9e3c4fae2f8, 91 passed, with
+  no runtime skips.
+- `python3 -B scripts/test-run-harness-drift.py`, since the stack edits its fixture: 31 tests passed.
+- `cargo fmt --all -- --check`, the test-sleep check (`python -B scripts/check-test-sleeps.py`), and `dprint check` on
+  the three changed Markdown files: passed.
+- `python3 scripts/check-agents-md.py`, since the docs page is the real agent tests' flow file: no errors in any file
+  this stack touches. Its errors are in two queued review feedback files, plus one warning in the triage archive, all
+  already on main.
+- `python3 -B scripts/spec-for check`: ten errors, none from this plan. All ten cite two rules that unlanded PRs of the
+  plans `ssh-host-credentials` and `directly-integrated-harnesses-acp` add. Six are in those two plans' own files. The
+  other four are in the report of `drift-status-dialog-detection`, landed earlier today, where both its executor's
+  checks and its landing notes named the two rules while explaining the errors. All ten go away as those two plans land
+  with their rules.
+
+Reused: the executor's live drift runs of this category on the final test code
+(`python3 -B scripts/run-harness-drift.py --no-upgrade --category subagent_rejection`). Antigravity, Codex, Grok, Muse
+and OMP passed (runs f17580de-5faa-433e-b485-bc306c9643ee, 0710bf38-7e0d-44da-bb50-4b36aca0cd04,
+9c0e6af9-7508-4679-a905-81fd7f95939c, b5c2769f-1582-4d11-a11a-b0770bfc64d3 and 060a6fd3-e3df-4860-b7fd-5f2f9efd2f46),
+and Claude failed only on the filed status bug (run 67ca6f84-3b56-43db-84d0-d7df2ffad751). They spend real vendor turns
+and run only by opt-in, and nothing they exercise has changed since: the landing rebased the stack onto a main that
+gained only TODO entries, and its fix is docs and a comment. Skipped: every other suite and drift category, since the
+stack changes only opt-in drift tests, their docs, TODO.md and one manifest, with no product code.
