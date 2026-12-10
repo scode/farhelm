@@ -1,6 +1,7 @@
 # Sourced by the worker scripts: the environment a non-login ssh command lacks. Rustup's cargo is on PATH, and the
 # systemd user manager and its bus are found the way a login session finds them (the supervisor's transient scopes need
-# both; bootstrap.sh enables lingering so the manager runs without a login).
+# both; bootstrap.sh enables lingering so the manager runs without a login). The boat harness's exec runner
+# (scripts/boat/sandbox/run-exec.sh) sources it too, so a change here reaches both kinds of remote worker.
 # shellcheck shell=bash
 export PATH="$HOME/.cargo/bin:$HOME/.bun/bin:$PATH"
 
@@ -91,8 +92,9 @@ DISK_FULL_STATUS=75
 
 # Print the facts a run's evidence depends on, so a summary shows whether the substrate was really there.
 substrate() {
-  # The development machine's commit this tree mirrors (snapshot.sh), run from inside the synced tree.
-  echo "source commit: $(cat ../source.txt 2>/dev/null || echo unknown)"
+  # The development machine's commit this tree mirrors, run from inside the synced tree: snapshot.sh writes it beside
+  # the tree on the SSH worker; the boat runner names its own file.
+  echo "source commit: $(cat "${FARHELM_SOURCE_FILE:-../source.txt}" 2>/dev/null || echo unknown)"
   echo "arch: $(uname -m); $(grep -E '^PRETTY_NAME=' /etc/os-release | cut -d= -f2)"
   echo "systemd --user: $(systemctl --user is-system-running 2>&1)"
   echo "podman: $(podman --version 2>&1)"

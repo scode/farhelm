@@ -161,11 +161,12 @@ second clippy run on floating stable is needed.
   stand-in for shard verdicts and retained evidence). Run the harness only on the maintainer's request, per
   `.agents/tensorlake.md`.
 - `deno check scripts/boat/boat-tests.ts`, `deno test -A scripts/boat/boat-tests.ts` and
-  `shellcheck scripts/boat/sandbox/*.sh` (the boat harness's own checks, including the shard configuration preserving
-  the scoped Podman payload setup while removing the local fixture build, grouping docs shot selectors by page,
-  rejecting malformed docs member limits, clearing only the selected docs outputs, linking a target directory outside
-  the checkout to the sandbox tree's `target/`, and reusing only a stage its own checkout made). Run the harness only on
-  the maintainer's request, per `.agents/boat.md`.
+  `shellcheck scripts/boat/sandbox/*.sh` (the boat harness's own checks, including `scripts/boat/pool.ts`'s through the
+  import: lease, release and `down` decisions, member locks, the warm-tree sync, the shard configuration preserving the
+  scoped Podman payload setup while removing the local fixture build, grouping docs shot selectors by page, rejecting
+  malformed docs member limits, clearing only the selected docs outputs, linking a target directory outside the checkout
+  to the sandbox tree's `target/`, and reusing only a stage its own checkout made). Run the harness only on the
+  maintainer's request, per `.agents/boat.md`.
 - `shellcheck -x scripts/test-worker/test-worker.sh scripts/test-worker/remote/*.sh` and
   `python3 -m py_compile scripts/test-worker/lock-output.py scripts/test-worker/remote/prune.py scripts/test-worker/remote/run-workload.py scripts/test-worker/test-test-worker.py`
   (the SSH test worker harness's checks, including the evidence-copy driver). On Linux, run

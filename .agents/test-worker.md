@@ -6,9 +6,9 @@ describes. Boat sandboxes (`.agents/boat.md`) are the other remote option; which
 choice, and both stay supported.
 
 The test worker is a Linux machine the maintainer runs, reached over plain ssh or `tailscale ssh`, that builds and tests
-the working copy itself. Unlike a boat sandbox, it does not run binaries built on the development machine, so it takes
-the builds off that machine too, and its architecture can differ from it (the first one is an arm64 Ubuntu VM).
-`scripts/test-worker/test-worker.sh` drives it; its header is the command reference.
+the working copy itself, so it takes the builds off the development machine, as a leased boat's `exec` does (boats' Rust
+shards and GUI runs use binaries built on the development machine instead), and its architecture can differ from it (the
+first one is an arm64 Ubuntu VM). `scripts/test-worker/test-worker.sh` drives it; its header is the command reference.
 
 ## The worker's name stays out of the repository
 

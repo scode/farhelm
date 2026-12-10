@@ -236,6 +236,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   sweep of a killed run's leftovers, the supervisor's start-up sweep of unknown or superseded launch marks, and the
   desktop app's `desktop-supervisor.json` ownership marker are recorded in
   `spec-lore/crates/farhelm-supervisor/src/installation/HISTORY.md`; source: I0736.11, I0747.6, I0745.5.
+- 2026-12-09 (R-7NVTN): the maintainer limited the rule to the user-facing product, so maintainer tooling no longer
+  needs a case-by-case approval for its locks or sweeps; the rule came from a desktop-app cleanup problem and had been
+  read as covering tooling only because it sits in the repository-wide principles; source: the maintainer's instruction
+  of 2026-12-09.
 
 ## Process cleanup
 
