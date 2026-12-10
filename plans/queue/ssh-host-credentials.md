@@ -711,63 +711,105 @@ How to build it:
 - Run the plan's review gate and spec-compliance review again on the changed PRs. If building it turns up a product
   question, block again rather than accepting a gap.
 
-## Blocked
+### 2026-12-10: answer to a blocked question
 
-Blocked while landing on 2026-12-10 (claim 05defd).
+The question, as the executor put it:
 
-### Take over of the local host removes another Farhelm's credential files, and no product rule says so
+> Blocked while landing on 2026-12-10 (claim 05defd).
+>
+> ### Take over of the local host removes another Farhelm's credential files, and no product rule says so
+>
+> This plan lets ordinary SSH hosts use the credentials saved in Settings → Credentials (a GitHub token, and API
+> endpoint tokens for Claude Code and Codex), chosen per host in a new Credentials section of Host settings. They reach
+> a host as two private files in its supervisor's state directory.
+>
+> The landing monitor stopped this landing before merging anything: neither #5226 nor #5234 is merged, and main holds
+> nothing of this plan. The stack rebased onto current main without conflicts (main had gained only plan bookkeeping
+> since its base). Every other landing check and review came back clean or with notes that need no change. One finding
+> of the landing's spec review needs a product rule decision, and the plan's Decisions say any product rule change
+> beyond what the plan carries blocks.
+>
+> **What happens.** The local host is the machine the helm runs on, and this helm never chooses credentials for it: Host
+> settings has no Credentials section there. But another Farhelm installation may have reached this same machine as one
+> of its ordinary SSH hosts and chosen credentials for it, leaving those two files behind. When this helm takes the
+> local host over from that installation (Take over), the stack now removes both files. Otherwise the tokens the other
+> installation chose would keep reaching the sessions this helm starts on its own machine, with nothing in this helm
+> showing them. The removal is best effort, like every credential removal. The changelog entry mentions it.
+>
+> **Which rules say what.** Only the credentials module's own spec (rule R-VFXDK) states it. No product rule does: Take
+> over (R-T95MM, `CONTRACT/hosts-connection.md`), the Host settings Credentials section (R-WTKZZ) and credential removal
+> (R-42X20, both in `CONTRACT/environments-credentials.md`) are silent about it, and so is the Take over section of the
+> Manage hosts docs page. The executor's report offered leaving it as a module rule, but the spec review does not accept
+> a behavior users can see (sessions on their own machine stop getting a token) stated only in a module rule, so that is
+> not an option here. Adding a product rule needs your approval.
+>
+> **Options.**
+>
+> - (a) Add the rule. In `CONTRACT/environments-credentials.md`, next to R-42X20, as a new rule: "Taking over this
+>   machine's local host, where Farhelm delivers no credentials, removes the GitHub token and API endpoint files another
+>   Farhelm delivered there, so sessions started there afterwards no longer get them; the removal is best effort." Add a
+>   pointer to it from R-T95MM's Take over text, and a sentence on the Manage hosts docs page's Take over section. No
+>   code change.
+> - (b) Drop the behavior: remove the local-host part of the Take over code and its tests, so Take over leaves those
+>   files alone. Credentials another installation chose then keep reaching this helm's local sessions, with nothing in
+>   this helm showing them.
+>
+> **Recommendation: (a).** The behavior is what keeps a token nobody chose here out of this helm's sessions, the code
+> already does it, and option (a) only writes it down where a reader of the Take over and credential promises looks.
+>
+> ### A second, smaller wording to approve in the same answer
+>
+> The same review noted one more product rule edit that the plan does not list. The stack added this sentence to the
+> detail of R-42X20 (credential removal is best effort): "An ordinary SSH host that Farhelm no longer reaches (removed,
+> uninstalled, or the old machine after adopting a new identity) keeps the files Farhelm delivered in its supervisor
+> state directory until a helm connects that supervisor again (R-NJ35R, R-D9RM5)." The reviewers judged it a restatement
+> rather than a new promise: it follows from "best effort" and from the rules that removing a host leaves its supervisor
+> untouched (R-NJ35R) and that uninstalling keeps the data directory (R-D9RM5).
+>
+> **Recommendation: approve it as written,** so that the next review does not stop on it.
+>
+> ### What happens after the answer
+>
+> The next executor applies the approved wording (the spec text, the spec's change log entry that cites your answer, and
+> the docs sentence), runs the spec review again, and delivers. With (b), it also removes the local-host removal and its
+> tests.
 
-This plan lets ordinary SSH hosts use the credentials saved in Settings → Credentials (a GitHub token, and API endpoint
-tokens for Claude Code and Codex), chosen per host in a new Credentials section of Host settings. They reach a host as
-two private files in its supervisor's state directory.
+The maintainer's answer:
 
-The landing monitor stopped this landing before merging anything: neither #5226 nor #5234 is merged, and main holds
-nothing of this plan. The stack rebased onto current main without conflicts (main had gained only plan bookkeeping since
-its base). Every other landing check and review came back clean or with notes that need no change. One finding of the
-landing's spec review needs a product rule decision, and the plan's Decisions say any product rule change beyond what
-the plan carries blocks.
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-**What happens.** The local host is the machine the helm runs on, and this helm never chooses credentials for it: Host
-settings has no Credentials section there. But another Farhelm installation may have reached this same machine as one of
-its ordinary SSH hosts and chosen credentials for it, leaving those two files behind. When this helm takes the local
-host over from that installation (Take over), the stack now removes both files. Otherwise the tokens the other
-installation chose would keep reaching the sessions this helm starts on its own machine, with nothing in this helm
-showing them. The removal is best effort, like every credential removal. The changelog entry mentions it.
+Take option (a), and approve the R-42X20 detail sentence as written.
 
-**Which rules say what.** Only the credentials module's own spec (rule R-VFXDK) states it. No product rule does: Take
-over (R-T95MM, `CONTRACT/hosts-connection.md`), the Host settings Credentials section (R-WTKZZ) and credential removal
-(R-42X20, both in `CONTRACT/environments-credentials.md`) are silent about it, and so is the Take over section of the
-Manage hosts docs page. The executor's report offered leaving it as a module rule, but the spec review does not accept a
-behavior users can see (sessions on their own machine stop getting a token) stated only in a module rule, so that is not
-an option here. Adding a product rule needs your approval.
-
-**Options.**
-
-- (a) Add the rule. In `CONTRACT/environments-credentials.md`, next to R-42X20, as a new rule: "Taking over this
+- Add the new rule to `CONTRACT/environments-credentials.md`, next to R-42X20, with the proposed text: "Taking over this
   machine's local host, where Farhelm delivers no credentials, removes the GitHub token and API endpoint files another
   Farhelm delivered there, so sessions started there afterwards no longer get them; the removal is best effort." Add a
-  pointer to it from R-T95MM's Take over text, and a sentence on the Manage hosts docs page's Take over section. No code
-  change.
-- (b) Drop the behavior: remove the local-host part of the Take over code and its tests, so Take over leaves those files
-  alone. Credentials another installation chose then keep reaching this helm's local sessions, with nothing in this helm
-  showing them.
+  pointer to it from R-T95MM's Take over text, have R-VFXDK cite it, and add a sentence on the Manage hosts docs page's
+  Take over section. Keep the code as built.
+- The sentence the stack added to R-42X20's detail ("An ordinary SSH host that Farhelm no longer reaches (removed,
+  uninstalled, or the old machine after adopting a new identity) keeps the files Farhelm delivered in its supervisor
+  state directory until a helm connects that supervisor again (R-NJ35R, R-D9RM5).") is approved as written.
+- This answer approves that wording and only that wording. Record it in the plan's `## Decisions`, cite this answer in
+  the spec's change log entries, run the spec-compliance review on the stack again before delivery, and deliver. Any
+  other change to a root product rule still blocks.
 
-**Recommendation: (a).** The behavior is what keeps a token nobody chose here out of this helm's sessions, the code
-already does it, and option (a) only writes it down where a reader of the Take over and credential promises looks.
+Why: the removal is what keeps a token nobody chose on this machine out of this helm's sessions, and the code already
+does it; option (b) would let another installation's credentials reach these sessions unseen. Option (a) only writes the
+behavior down where a reader of the Take over and credential promises looks. The R-42X20 sentence restates what the
+best-effort rule and the host removal and uninstall rules already imply.
 
-### A second, smaller wording to approve in the same answer
+For the next executor, what the landing found apart from this (on the stack as delivered, rebased onto main without
+conflicts; no PR merged):
 
-The same review noted one more product rule edit that the plan does not list. The stack added this sentence to the
-detail of R-42X20 (credential removal is best effort): "An ordinary SSH host that Farhelm no longer reaches (removed,
-uninstalled, or the old machine after adopting a new identity) keeps the files Farhelm delivered in its supervisor state
-directory until a helm connects that supervisor again (R-NJ35R, R-D9RM5)." The reviewers judged it a restatement rather
-than a new promise: it follows from "best effort" and from the rules that removing a host leaves its supervisor
-untouched (R-NJ35R) and that uninstalling keeps the data directory (R-D9RM5).
-
-**Recommendation: approve it as written,** so that the next review does not stop on it.
-
-### What happens after the answer
-
-The next executor applies the approved wording (the spec text, the spec's change log entry that cites your answer, and
-the docs sentence), runs the spec review again, and delivers. With (b), it also removes the local-host removal and its
-tests.
+- Checks run at landing, all passing: the whole Rust workspace on the arm64 test worker (recorder run 77e2ddb2, 9290
+  passed, none skipped at run time); clippy over the workspace, the shipped binary and the desktop app (only a dead-code
+  warning already on main); the GPUI goldens (run c3d672dc); dprint, the changelog format, `cargo fmt` and the
+  test-sleep check. `spec-for check` reports errors only in plan and report files citing rules other plans add. A
+  spec-only change does not invalidate these runs.
+- The other spec reviewers and the cross-plan review found nothing else to fix. Two notes that need no change before
+  delivery, for the report's follow-ups if you agree: the Codex help in Host settings says the endpoint is used when
+  Codex launches, but the supervisor puts the whole managed credentials environment (Claude's token and the Codex
+  endpoint token among it) into every new agent session and terminal tab on the host, as on environment hosts; and if a
+  Take over's credential settlement fails (a database error or the 30 second wait for the host's delivery lock), the
+  pending mark is cleared anyway, so an unchanged next pass sends nothing and older connections stay unfenced until the
+  next change. Keeping the mark set on failure, as a cancelled settlement already does, would close that window.
