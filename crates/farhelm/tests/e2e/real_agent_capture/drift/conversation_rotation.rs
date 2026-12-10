@@ -200,8 +200,6 @@ fn rotation_spec(harness: LaunchHarness) -> Option<RotationSpec> {
         busy: &[],
         rotations,
     };
-    // The running-turn hint Claude Code 2.1.332, Codex 0.172.0 and Muse Code 1.4.25 show beside their work indicator.
-    const INTERRUPTIBLE: &[&str] = &["esc to interrupt"];
     Some(match harness {
         // The replaced audit pinned `startup` at process start and `clear` on the command.
         Claude => RotationSpec {
@@ -251,7 +249,8 @@ fn rotation_spec(harness: LaunchHarness) -> Option<RotationSpec> {
         },
         // Both commands show the same description; R-XW9NN defers either one's report to the next prompt. Muse 1.4.25
         // kept "Double checking (… esc to interrupt)" after its reply and its `Stop` on 2026-11-27, refused `/clear`
-        // as "can't run while a turn is active", after the session's status had already read at rest.
+        // as "can't run while a turn is active", after the session's status had already read at rest
+        // (`INTERRUPTIBLE`).
         Muse => RotationSpec {
             startup_source: None,
             overlay: &[],
