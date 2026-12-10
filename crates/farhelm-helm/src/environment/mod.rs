@@ -562,6 +562,8 @@ pub(crate) trait EnvironmentProvider: Send + Sync {
 
 /// Connection-scoped credentials and recipe relays. Dropping a tunnel lease
 /// also retires its claiming client, even when another owner keeps an Arc.
+/// An ordinary SSH host's connection carries a credentials lease too (from
+/// the manager's own hook rather than a provider), and never tunnels.
 #[derive(Default)]
 pub(crate) struct ConnectedResources {
     pub(crate) _tunnels: Option<crate::tensorlake::tunnels::TunnelLease>,

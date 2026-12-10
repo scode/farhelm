@@ -689,6 +689,26 @@ where
                             ControlMsg::StatFile { req_id, session_id, path } => {
                                 tasks.spawn(super::downloads::stat(Arc::clone(&sup), tx.clone(), req_id, session_id, path));
                             }
+                            // Off the reader like a stat: the write fsyncs, and
+                            // the file work outlives this task if the connection
+                            // closes (`credential_files::sync`). Spawned tasks run
+                            // in no particular order, which is safe because the
+                            // request carries the helm's order and the file work
+                            // compares it, not the order of reads or tasks
+                            // (R-4FXJF). The connection's admission number goes
+                            // with it: the file work refuses a request once a
+                            // connection admitted later has sent one, and from a
+                            // connection that never declared itself a helm (no
+                            // link). The fence moves here, in the reader, before
+                            // the spawn, so it follows the order requests were
+                            // read in rather than the order their tasks run in.
+                            ControlMsg::SyncCredentialFile { req_id, slot, order, content } => {
+                                let admission = link.as_ref().map(|link| link.admission);
+                                if let Some(admission) = admission {
+                                    sup.credential_files.note_sender(admission);
+                                }
+                                tasks.spawn(super::credential_files::sync(Arc::clone(&sup), tx.clone(), req_id, admission, slot, order, content));
+                            }
                             ControlMsg::BeginDownload { req_id, session_id, path, channel } => {
                                 if !channels.can_begin_stream(channel) {
                                     send_reply(&tx, &ControlMsg::Error {

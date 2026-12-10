@@ -151,6 +151,8 @@ fn host_list_body() -> serde_json::Value {
         incarnation: 4,
         trash_epoch: 0,
         wake_outcome: None,
+        credentials: None,
+        credential_warning: None,
     };
     let mut hosts = vec![
         host(
@@ -312,6 +314,23 @@ fn host_list_body() -> serde_json::Value {
         usable: false,
         reason: Some("Podman is not installed on this host".to_string()),
     });
+    // An ordinary SSH host's own credential choices, every field set somewhere.
+    // The local host and environment hosts leave `credentials` out.
+    hosts[1].credentials = Some(farhelm_proto::ui_channel::HostCredentialsView {
+        claude: Some(farhelm_proto::recipes::EndpointView {
+            base_url: "https://llm.example/v1".to_string(),
+            token_credential: Some("work-endpoint".to_string()),
+        }),
+        codex: Some(farhelm_proto::recipes::EndpointView {
+            base_url: "http://127.0.0.1:8080".to_string(),
+            token_credential: None,
+        }),
+        github_token_credential: Some("work-github".to_string()),
+    });
+    // Its delivery warning sits at the top level, where any host Farhelm
+    // delivers credentials to carries it. The environment and Tensorlake
+    // views' nested copies stay unset in this fixture.
+    hosts[1].credential_warning = Some("could not install the GitHub token".to_string());
     // The route builds its envelope with `json!` rather than a struct
     // (`hosts::list_hosts`); this is the same envelope.
     serde_json::json!({ "hosts": hosts })

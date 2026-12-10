@@ -1006,8 +1006,12 @@ async fn schema_72_leaves_every_existing_host_ordinary() {
     // Schema 82's session-ownership column carries a CHECK that names
     // tensorlake_sandbox, so SQLite refuses to drop that column while the
     // owner column is still there. Schema 71 had neither; drop the owner first.
-    conn.execute_batch("ALTER TABLE hosts DROP COLUMN session_owned;")
-        .unwrap();
+    // Schema 108's host credential column names it in its CHECK too.
+    conn.execute_batch(
+        "ALTER TABLE hosts DROP COLUMN credentials_json;
+         ALTER TABLE hosts DROP COLUMN session_owned;",
+    )
+    .unwrap();
     for column in [
         "tensorlake_sandbox",
         "tensorlake_sandbox_id",

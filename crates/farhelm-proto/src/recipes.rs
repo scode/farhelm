@@ -801,17 +801,13 @@ pub fn check_recipe(recipe: &RecipeSave) -> Result<(), String> {
             }
         }
     }
-    for (agent, endpoint) in [("Claude Code", &recipe.claude), ("Codex", &recipe.codex)] {
-        let Some(endpoint) = endpoint else { continue };
-        check_base_url(&endpoint.base_url).map_err(|reason| format!("{agent}: {reason}"))?;
-        if let Some(name) = endpoint.token_credential.as_deref() {
-            check_recipe_name(name)
-                .map_err(|_| format!("{agent}: select a valid endpoint credential name"))?;
-        }
-    }
-    if let Some(name) = recipe.github_token_credential.as_deref() {
-        check_recipe_name(name).map_err(|_| "select a valid GitHub credential name".to_string())?;
-    }
+    // Shared with an ordinary SSH host's credential save, so both consumers
+    // refuse the same selections with the same words.
+    crate::credentials::check_credential_selections(
+        recipe.claude.as_ref(),
+        recipe.codex.as_ref(),
+        recipe.github_token_credential.as_deref(),
+    )?;
     if recipe.tunnels.len() > TUNNELS_CAP {
         return Err(format!("a recipe can have at most {TUNNELS_CAP} tunnels"));
     }

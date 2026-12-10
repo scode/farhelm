@@ -2,6 +2,13 @@
 //!
 //! Secret-bearing rows never implement Debug or Serialize. Routes deliberately
 //! discard database and JSON diagnostics, which can include submitted contents.
+//!
+//! Two kinds of consumer select catalog entries by name: environment recipes
+//! (`tensorlake_recipes.spec_json`) and ordinary SSH hosts' own choices
+//! (`hosts.credentials_json`, [`StoredHostCredentials`]). Both store the same
+//! selection shape, are admitted by the same transactional reference check
+//! ([`check_references`]), and both count as uses ([`users`]) that block a
+//! credential's deletion.
 
 use std::sync::Arc;
 
@@ -14,9 +21,16 @@ use axum::{
 use farhelm_proto::credentials::{
     CreateCredential, Credential, CredentialKind, SaveCredential, check_secret,
 };
+use farhelm_proto::recipes::EndpointView;
+use farhelm_proto::ui_channel::{HostCredentialsView, SaveHostCredentials};
 use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
-use crate::{AppState, store::HelmStore};
+use crate::{
+    AppState,
+    environment::recipes::{StoredEndpoint, resolve_endpoint},
+    store::{HelmStore, HostKind},
+};
 
 /// A request-size cap applied before decoding, far above any valid request:
 /// every credential value is a token of at most 4096 bytes, checked after
@@ -45,7 +59,8 @@ impl Refusal {
             Self::Missing => (StatusCode::NOT_FOUND, "the credential no longer exists"),
             Self::InUse => (
                 StatusCode::CONFLICT,
-                "a recipe uses this credential; change that recipe before deleting it",
+                "a recipe or SSH host uses this credential; choose another credential there \
+                 before deleting it",
             ),
             Self::Storage => (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -68,6 +83,7 @@ fn metadata(row: &rusqlite::Row<'_>) -> rusqlite::Result<Credential> {
         revision: u64::try_from(row.get::<_, i64>(4)?)
             .map_err(|_| rusqlite::Error::InvalidQuery)?,
         used_by: Vec::new(),
+        used_by_hosts: Vec::new(),
     })
 }
 
@@ -84,7 +100,9 @@ impl HelmStore {
                     .query_map([], metadata)?
                     .collect::<Result<Vec<_>, _>>()?;
                 for row in &mut rows {
-                    row.used_by = users(conn, &row.name)?;
+                    let users = users(conn, &row.name)?;
+                    row.used_by = users.recipes;
+                    row.used_by_hosts = users.hosts;
                 }
                 Ok(rows)
             })
@@ -172,8 +190,9 @@ impl HelmStore {
             .map_err(|_| Refusal::Storage)?
     }
 
-    /// Refuse deletion while any recipe names the credential. The immediate
-    /// transaction also excludes a recipe writer admitting a new reference.
+    /// Refuse deletion while any recipe or ordinary SSH host names the
+    /// credential. The immediate transaction also excludes a recipe or host
+    /// credential writer admitting a new reference.
     pub(crate) async fn delete_credential(&self, name: String) -> Result<(), Refusal> {
         let deleted = self
             .conn()
@@ -204,21 +223,198 @@ fn read_metadata(conn: &rusqlite::Connection, name: &str) -> rusqlite::Result<Cr
         [name],
         metadata,
     )?;
-    row.used_by = users(conn, name)?;
+    let users = users(conn, name)?;
+    row.used_by = users.recipes;
+    row.used_by_hosts = users.hosts;
     Ok(row)
 }
 
-/// The same reference query feeds metadata and delete admission. Recipe writers
-/// validate references under an immediate transaction too, so independent
-/// connections cannot leave a saved recipe pointing at a deleted credential.
-fn users(conn: &rusqlite::Connection, name: &str) -> rusqlite::Result<Vec<String>> {
+/// Who selects one credential: the two lists a catalog entry reports and
+/// whose emptiness admits its deletion.
+#[derive(Debug, Default)]
+struct Users {
+    /// Recipe names, sorted.
+    recipes: Vec<String>,
+    /// Ordinary SSH hosts' display names (alias, else destination), sorted.
+    hosts: Vec<String>,
+}
+
+impl Users {
+    fn is_empty(&self) -> bool {
+        self.recipes.is_empty() && self.hosts.is_empty()
+    }
+}
+
+/// The same reference query feeds metadata and delete admission. Recipe and
+/// host credential writers validate references under an immediate transaction
+/// too, so independent connections cannot leave a saved recipe or host
+/// pointing at a deleted credential.
+///
+/// Both stores hold the same selection shape (`claude` / `codex` endpoints
+/// with an optional `token_credential`, and `github_token_credential`), so
+/// one set of JSON paths reads both. Only ordinary SSH rows can carry
+/// `hosts.credentials_json` (the schema's CHECK), which is why every host
+/// found here is named as an SSH host is.
+///
+/// A host whose stored choices are not well-formed JSON names nothing here,
+/// as it selects nothing in the host listing (R-KYHFQ). The schema's CHECK
+/// keeps such a value out, but not from a row edited with CHECKs off, and
+/// `json_extract` raises on one: unguarded, a single bad row would fail the
+/// whole catalog listing and every credential deletion.
+///
+/// The guard is validity, not shape. A host value that is valid JSON but does
+/// not decode as the stored choices still names the host here when one of the
+/// paths matches, while the host listing (`HelmStore::host_credentials`) drops
+/// that value, so `used_by_hosts` can name a host whose Host settings show
+/// nothing selected. The CHECK admits only valid JSON on SSH rows and
+/// `save_host_credentials`, the only writer of a non-NULL value (adoption
+/// writes NULL), stores the serialized choices, so in practice only a hand
+/// edit, or a downgrade past a change to a known field's shape, reaches that
+/// state.
+fn users(conn: &rusqlite::Connection, name: &str) -> rusqlite::Result<Users> {
     let mut statement = conn.prepare(
         "SELECT name FROM tensorlake_recipes
          WHERE json_extract(spec_json, '$.claude.token_credential') = ?1
             OR json_extract(spec_json, '$.codex.token_credential') = ?1
             OR json_extract(spec_json, '$.github_token_credential') = ?1 ORDER BY name",
     )?;
-    statement.query_map([name], |row| row.get(0))?.collect()
+    let recipes = statement
+        .query_map([name], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    // CASE rather than `json_valid(...) AND ...`: SQLite does not promise to
+    // evaluate AND's operands in order, so only CASE keeps `json_extract`
+    // away from a malformed value. `json_valid(NULL)` is NULL, so a host that
+    // selects nothing falls through to the CASE's NULL as well.
+    let mut statement = conn.prepare(
+        "SELECT destination, alias FROM hosts
+         WHERE CASE WHEN json_valid(credentials_json) THEN
+             json_extract(credentials_json, '$.claude.token_credential') = ?1
+             OR json_extract(credentials_json, '$.codex.token_credential') = ?1
+             OR json_extract(credentials_json, '$.github_token_credential') = ?1
+         END",
+    )?;
+    let mut hosts = statement
+        .query_map([name], |row| {
+            let destination: Option<String> = row.get(0)?;
+            let alias: Option<String> = row.get(1)?;
+            Ok(crate::aggregate::host_display_name(
+                HostKind::Ssh,
+                destination.as_deref(),
+                alias.as_deref(),
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    hosts.sort();
+    Ok(Users { recipes, hosts })
+}
+
+/// Admit one consumer's selections: every named credential must exist with
+/// the kind its slot needs. Returns the fixed refusal for the first problem
+/// (the GitHub token, then the endpoints' tokens), or `None` when all resolve.
+///
+/// Shared by recipe saves and ordinary SSH host credential saves, and called
+/// inside the caller's own write transaction: a separate catalog preflight
+/// would race a deletion on another connection, since [`HelmStore::delete_credential`]
+/// checks [`users`] only for references already committed.
+pub(crate) fn check_references(
+    conn: &rusqlite::Connection,
+    claude: Option<&StoredEndpoint>,
+    codex: Option<&StoredEndpoint>,
+    github_token_credential: Option<&str>,
+) -> rusqlite::Result<Option<&'static str>> {
+    if let Some(name) = github_token_credential
+        && !has_kind(conn, name, CredentialKind::GithubToken)?
+    {
+        return Ok(Some(
+            "select an existing GitHub token in Settings → Credentials",
+        ));
+    }
+    for endpoint in [claude, codex].into_iter().flatten() {
+        if let Some(name) = &endpoint.token_credential
+            && !has_kind(conn, name, CredentialKind::EndpointToken)?
+        {
+            return Ok(Some(
+                "select an existing API endpoint token in Settings → Credentials",
+            ));
+        }
+    }
+    Ok(None)
+}
+
+/// An ordinary SSH host's own credential choices: the JSON in
+/// `hosts.credentials_json`, names only, never values.
+///
+/// Deliberately the same field names and endpoint type as a recipe's stored
+/// selections (`environment::recipes::Recipe`), so [`users`] reads both with
+/// one set of JSON paths. This is the column's one schema: credential
+/// delivery decodes the column through it too and converts the result into
+/// its bindings, so a change here reaches every reader. A NULL column and an
+/// all-`None` value mean the same thing; writers store the former
+/// ([`Self::is_empty`]).
+///
+/// Rows are written only through [`Self::saved`], so a stored value has passed
+/// the shared selection checks. Decoding ignores unknown fields, so a newer
+/// helm's additions do not make an older one's read fail.
+#[derive(Clone, Default, Deserialize, Serialize)]
+pub(crate) struct StoredHostCredentials {
+    pub(crate) claude: Option<StoredEndpoint>,
+    pub(crate) codex: Option<StoredEndpoint>,
+    pub(crate) github_token_credential: Option<String>,
+}
+
+impl StoredHostCredentials {
+    /// Validate a save's shape without touching the catalog: the shared proto
+    /// check recipes run, then the full URL parse recipes store through. The
+    /// caller checks that the named entries exist ([`Self::check_references`])
+    /// inside its write transaction.
+    pub(crate) fn saved(save: SaveHostCredentials) -> Result<Self, String> {
+        farhelm_proto::credentials::check_credential_selections(
+            save.claude.as_ref(),
+            save.codex.as_ref(),
+            save.github_token_credential.as_deref(),
+        )?;
+        let claude =
+            resolve_endpoint(save.claude).map_err(|reason| format!("Claude Code: {reason}"))?;
+        let codex = resolve_endpoint(save.codex).map_err(|reason| format!("Codex: {reason}"))?;
+        Ok(Self {
+            claude,
+            codex,
+            github_token_credential: save.github_token_credential,
+        })
+    }
+
+    /// Whether nothing is selected: the state a NULL column stands for.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.claude.is_none() && self.codex.is_none() && self.github_token_credential.is_none()
+    }
+
+    /// [`check_references`] for these choices.
+    pub(crate) fn check_references(
+        &self,
+        conn: &rusqlite::Connection,
+    ) -> rusqlite::Result<Option<&'static str>> {
+        check_references(
+            conn,
+            self.claude.as_ref(),
+            self.codex.as_ref(),
+            self.github_token_credential.as_deref(),
+        )
+    }
+
+    /// The secret-free read shape, as a host view carries it.
+    pub(crate) fn view(&self) -> HostCredentialsView {
+        let endpoint = |endpoint: &Option<StoredEndpoint>| {
+            endpoint.as_ref().map(|endpoint| EndpointView {
+                base_url: endpoint.base_url.clone(),
+                token_credential: endpoint.token_credential.clone(),
+            })
+        };
+        HostCredentialsView {
+            claude: endpoint(&self.claude),
+            codex: endpoint(&self.codex),
+            github_token_credential: self.github_token_credential.clone(),
+        }
+    }
 }
 
 /// Saving a recipe checks identity and kind without loading secret values.

@@ -6,7 +6,7 @@ Rules for changing the supervisor crate as a whole: the state directory it keeps
 ## Summary
 
 - R-A9FF3: The state directory's entries are listed in detail, with `<state_dir>/hosts/` at mode 0700 and each
-  `<state_dir>/launch/` spec at 0600; each entry's owner documents its contents.
+  `<state_dir>/launch/` spec, `agent-credentials` and `github-token` at 0600; each entry's owner documents its contents.
 - R-4RH4T: Accepted gap: the state directory has no symlink TOCTOU hardening (create, chmod, lock, socket and sweep
   follow symlinks); revisit only if it moves somewhere group- or world-writable.
 
@@ -24,6 +24,9 @@ Besides `supervisor.sock` (R-55NEN) and the store, the state directory holds:
 - `<state_dir>/hook-reports/<session>/`, each session's waiting report files.
 - `<state_dir>/launch/`, holding one 0600 JSON spec per launch named `<session>.<generation>.json`, plus a `.status`
   failure sentinel and an empty `.waypoint` that proves a scoped command reached its wrapper step.
+- `<state_dir>/agent-credentials` and `<state_dir>/github-token` (each mode 0600), Farhelm's managed launch credentials
+  and GitHub token, present only once a helm has delivered them; they stay until a helm removes them (R-42X20, the
+  agent-credentials shared contract).
 
 The modes are constraints; the contents of each entry are its owning module's.
 

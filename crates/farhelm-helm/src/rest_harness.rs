@@ -30,6 +30,15 @@
 //! owner lookup routes through, which is what makes a spliced test's
 //! session id routable at all.
 //!
+//! Connection setup is answered here for the same reason: browser
+//! forwarding always, and credential file syncs unless the script sets
+//! [`HostScript::peer_sees_credential_files`]. An ordinary SSH host's first
+//! connect removes both of Farhelm's credential files (a NULL delivery
+//! record says nothing about what the supervisor holds), so every spliced
+//! SSH peer would otherwise be handed two `SyncCredentialFile` requests
+//! before the one exchange it was written for. A test about the files
+//! themselves opts in and answers them.
+//!
 //! A spliced peer's EXIT is deliberately not propagated: this module keeps
 //! the manager-side connection open and goes on answering list requests
 //! after the test's peer has finished its one exchange and returned. The
@@ -135,6 +144,11 @@ pub(crate) struct HostScript {
     /// standalone behavior, which is the honest thing to do — the test's
     /// scripted exchange is spent.
     pub(crate) peer: Option<DuplexStream>,
+    /// Whether a spliced `peer` receives the helm's `SyncCredentialFile`
+    /// requests. `false` (the default) has the relay answer each as synced
+    /// itself, as it does browser forwarding; see the module docs. Ignored
+    /// without a `peer`: a standalone host always answers them.
+    pub(crate) peer_sees_credential_files: bool,
     /// The TRANSPORT panics when this host is dialed — the stand-in for any
     /// bug that takes an actor's task down, which is what leaves an entry
     /// `retired`. There is no honest smaller stand-in, since a panic is
@@ -154,6 +168,7 @@ impl Default for HostScript {
             truncated: false,
             sealed: false,
             peer: None,
+            peer_sees_credential_files: false,
             panic_on_dial: false,
         }
     }
@@ -428,7 +443,7 @@ impl HostTransport for ScriptedFleet {
                 .lock()
                 .expect("dial log mutex")
                 .push(host.clone());
-            let (behavior, peer, tailscale_peer) = {
+            let (behavior, peer, tailscale_peer, peer_sees_credential_files) = {
                 let mut scripts = self.scripts.lock().expect("script mutex");
                 let unknown_is_down = self
                     .unknown_hosts_are_down
@@ -462,6 +477,7 @@ impl HostTransport for ScriptedFleet {
                     },
                     script.peer.take(),
                     script.tailscale_peer.clone(),
+                    script.peer_sees_credential_files,
                 )
             };
             let (ours, theirs) = tokio::io::duplex(256 * 1024);
@@ -472,7 +488,18 @@ impl HostTransport for ScriptedFleet {
             tokio::spawn(async move {
                 match peer {
                     None => run_standalone(theirs, behavior, gate, id, kill).await,
-                    Some(peer) => run_spliced(theirs, behavior, peer, gate, id, kill).await,
+                    Some(peer) => {
+                        run_spliced(
+                            theirs,
+                            behavior,
+                            peer,
+                            peer_sees_credential_files,
+                            gate,
+                            id,
+                            kill,
+                        )
+                        .await
+                    }
                 }
             });
             let (r, w) = tokio::io::split(ours);
@@ -592,6 +619,22 @@ async fn run_standalone(
             }
             continue;
         }
+        if let ControlMsg::SyncCredentialFile { req_id, .. } = msg {
+            // An ordinary SSH host's credential files arrive on its first
+            // connect (removals, when nothing is chosen), on later connects
+            // whose choices changed, and on every save. A host that ignored
+            // them would hold its connect and each save's reply, so a
+            // standalone host accepts them as installed; a test about the files
+            // themselves splices its own peer and sees each request.
+            if writer
+                .write_control(&ControlMsg::CredentialFileSynced { req_id })
+                .await
+                .is_err()
+            {
+                return;
+            }
+            continue;
+        }
         let ControlMsg::ListSessions { req_id, .. } = msg else {
             // Everything else is ignored rather than refused: a standalone
             // host exists to be listed, and a test that needs a session
@@ -623,6 +666,7 @@ async fn run_spliced(
     io: DuplexStream,
     behavior: PeerBehavior,
     peer: DuplexStream,
+    peer_sees_credential_files: bool,
     gate: Arc<ListGate>,
     host: HostId,
     mut kill: broadcast::Receiver<()>,
@@ -669,6 +713,22 @@ async fn run_spliced(
                 if to_helm
                     .send(farhelm_proto::Frame::control(
                         &ControlMsg::BrowserForwardingSet { req_id },
+                    ))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                continue;
+            }
+            if !peer_sees_credential_files
+                && let Ok(ControlMsg::SyncCredentialFile { req_id, .. }) = parse_control(&frame)
+            {
+                // Connection setup for an ordinary SSH host (module docs),
+                // which a test peer written for one exchange must not see.
+                if to_helm
+                    .send(farhelm_proto::Frame::control(
+                        &ControlMsg::CredentialFileSynced { req_id },
                     ))
                     .await
                     .is_err()
@@ -1058,6 +1118,7 @@ impl Harness {
             Arc::clone(&fleet) as Arc<dyn HostTransport>,
             test_cadence(),
             crate::environment::Providers::with_tensorlake(Arc::new(tensorlake.clone())),
+            Some(Arc::clone(&sources.delivery)),
         )
         .await
         .expect("start the restarted manager");
@@ -1497,6 +1558,7 @@ impl FleetBuilder {
                 cadence,
                 client,
                 providers,
+                Some(Arc::clone(&sources.delivery)),
             )
             .await
         } else {
@@ -1505,6 +1567,7 @@ impl FleetBuilder {
                 Arc::clone(&self.fleet) as Arc<dyn HostTransport>,
                 cadence,
                 providers,
+                Some(Arc::clone(&sources.delivery)),
             )
             .await
         }

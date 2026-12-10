@@ -80,7 +80,8 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   new host or fix the destination; it never silently merges.
 - R-JWFRY: An entry reaching a machine another entry holds connects nothing, names that entry and asks the user to fix
   one; Farhelm never connects two entries to one machine or resolves this on its own.
-- R-NQMYN: Adopting a new identity for a host resets all five host permissions to asking.
+- R-NQMYN: Adopting a new identity for a host resets all five host permissions to asking and, on an ordinary SSH host,
+  its credential choices to None, clearing its credential delivery state and warnings.
 - R-MXNY1: A host entry is one logical host: approvals, settings changes and confirmed operations follow the entry when
   its destination or identity changes, with no installation check (exceptions in detail).
 - R-N4JZD: An agent's host edit or removal is refused if the destination changed while its approval card waited.
@@ -397,14 +398,20 @@ test:crates/farhelm-helm/src/manager.rs::a_frozen_duplicate_never_dials_again_on
 
 ### R-NQMYN: A new identity is asked about again
 
-The five are the permissions of R-G8CKR. This still holds under R-MXNY1.
+The five are the permissions of R-G8CKR; the credential choices are the GitHub token and per-agent API endpoint choices
+an ordinary SSH host holds under the environments-credentials part. On an ordinary SSH host, Farhelm also forgets what
+it recorded as delivered to the old install, and any credential delivery warning about it. This still holds under
+R-MXNY1.
 
 Why: each permission is a judgment about the install the user knew, and a new identity, whether a reinstall or a
-different machine, is one they have not judged.
+different machine, is one they have not judged. The credential choices said which tokens to hand that install, and the
+new one has not been judged worthy of them.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::adoption_resets_the_host_to_asking_before_yolo_launches,
 test:crates/farhelm-helm/src/store.rs::adoption_resets_the_host_to_asking_before_farhelm_commands,
-test:crates/farhelm-helm/src/store.rs::browser_permissions_are_identity_bound_and_reset_on_adoption, review
+test:crates/farhelm-helm/src/store.rs::browser_permissions_are_identity_bound_and_reset_on_adoption,
+test:crates/farhelm-helm/src/store.rs::adoption_clears_host_credential_choices_and_delivery_records,
+test:crates/farhelm-helm/src/hosts.rs::adopting_a_new_identity_resets_the_hosts_credential_choices, review
 
 ### R-MXNY1: One logical host
 
@@ -415,7 +422,8 @@ clone, an "Always allow" answer, a change to the setting for running `farhelm` c
 uninstall) may be carried out against the entry's new machine, and Farhelm adds no check of the installation identity to
 prevent that.
 
-Exceptions: agent host edits and removals (R-N4JZD), and a Tailscale host's Uninstall (R-HG9BC).
+Exceptions: agent host edits and removals (R-N4JZD), a Tailscale host's Uninstall (R-HG9BC), and an ordinary SSH host's
+credential choices, which adopting a new identity resets (R-NQMYN).
 
 enforced_by: review
 
@@ -469,6 +477,8 @@ test:crates/farhelm-supervisor/src/service/connection.rs::helm_owner_admission_p
 ### R-T95MM: Take over
 
 A new Farhelm can recover a host after the old registry is lost by adding the host again and confirming Take over.
+
+Taking over this machine's local host also removes the credential files another Farhelm delivered there (R-QXX9C).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/connection.rs::helm_owner_admission_probe_and_takeover,
 test:crates/farhelm-helm/src/provisioning.rs::takeover_discovery_waits_for_one_user_confirmation,

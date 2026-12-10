@@ -151,6 +151,13 @@ pub(crate) struct HelmLink {
     /// Touched only by the hint sender task; a plain mutex because it is held
     /// across no await.
     pub(crate) hint_owed: std::sync::Mutex<Option<tokio::time::Instant>>,
+    /// This connection's admission number, from the supervisor-wide count
+    /// [`Supervisor::admit_helm`] takes under `helm_links`; never 0. Its
+    /// connection may write the managed credential files only until a
+    /// connection with a greater number has sent one (R-4FXJF), so a
+    /// request still queued from an older connection cannot land after a
+    /// newer connection's.
+    pub(crate) admission: u64,
 }
 
 /// In-flight upcalls plus the link-is-dead flag under one mutex, for the
@@ -606,27 +613,34 @@ impl Supervisor {
                 link.retire("another helm took over this supervisor").await;
             }
         }
-        let link = Self::new_helm_link(notify, shutdown);
+        let link = self.new_helm_link(notify, shutdown);
         links.push(Arc::clone(&link));
         Ok(Ok(Some(link)))
     }
 
-    /// Synthetic upward link for tests of routing without a wire client.
+    /// Synthetic upward link for tests of routing without a wire client. It
+    /// is numbered like an admitted one, after every link registered before.
     #[cfg(test)]
     pub(crate) async fn register_helm_link(
         &self,
         notify: mpsc::Sender<Frame>,
         shutdown: tokio::sync::watch::Sender<bool>,
     ) -> Arc<HelmLink> {
-        let link = Self::new_helm_link(notify, shutdown);
-        self.helm_links.lock().await.push(Arc::clone(&link));
+        let mut links = self.helm_links.lock().await;
+        let link = self.new_helm_link(notify, shutdown);
+        links.push(Arc::clone(&link));
         link
     }
 
+    /// A new link with the next admission number
+    /// ([`Self::last_helm_admission`]). Callers hold `helm_links`, so the
+    /// numbers follow the order links are registered in.
     fn new_helm_link(
+        &self,
         notify: mpsc::Sender<Frame>,
         shutdown: tokio::sync::watch::Sender<bool>,
     ) -> Arc<HelmLink> {
+        let admission = self.last_helm_admission.fetch_add(1, Ordering::SeqCst) + 1;
         Arc::new(HelmLink {
             notify,
             shutdown,
@@ -636,6 +650,7 @@ impl Supervisor {
             // (see `ControlMsg::Error`) uniform costs nothing.
             next_req: AtomicU64::new(1),
             hint_owed: std::sync::Mutex::new(None),
+            admission,
         })
     }
 
@@ -779,6 +794,9 @@ mod tests {
                 pending: Mutex::new(Pending::default()),
                 next_req: AtomicU64::new(1),
                 hint_owed: std::sync::Mutex::new(None),
+                // No supervisor numbers these links; nothing here writes
+                // credential files, the only reader of the number.
+                admission: 1,
             }),
             rx,
         )

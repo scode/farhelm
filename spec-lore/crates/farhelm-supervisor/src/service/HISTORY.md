@@ -8,6 +8,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   owed behind terminal output on a saturated connection until the helm's 30-second backstop poll, so a host's session
   list can lag by up to about 30 seconds; preferred over queueing the owed hint in line with the output or the helm
   polling faster while hints are held; source: maintainer decision 2026-12-08
+- 2026-12-10 (R-4FXJF): before protocol 96 was released, the supervisor began ordering managed credential file
+  deliveries by the helm's order for each slot, answering one at or below the slot's order `CredentialFileBehind`, and
+  answering `CredentialFileReplaced`, whatever its order, to one from a connection admitted before the newest helm
+  connection that has delivered (a fence raised on use, never on admission, and never lowered). Until then it applied
+  them in the order it read them, so a delivery the helm had abandoned, read late from an old connection or waiting for
+  the lock behind a newer one, could undo the newer one; source: resolved on the maintainer's behalf by the plans
+  landing monitor 2026-12-10 (a decision to revisit), ssh-host-credentials
 
 ## Protocol changes
 

@@ -1,10 +1,16 @@
 //! Delivery contracts over an owned filesystem and the existing provisioning
 //! fake. Counters include reads and home recovery, so an unchanged reconnect
 //! proves absence of remote work rather than merely absence of a final write.
+//!
+//! The ordinary SSH host cases at the end swap the filesystem for a stand-in
+//! supervisor connection, the only route those hosts are delivered over, and
+//! keep the provisioning fake attached so its empty operation log proves no
+//! provisioning work happened.
 
 use super::*;
 use crate::provisioning::tests::FakeBackend;
 use farhelm_common::recipe_credentials::CODEX_ENDPOINT_TOKEN_ENV;
+use farhelm_proto::ControlMsg;
 use farhelm_proto::credentials::{CreateCredential, CredentialKind, SaveCredential};
 use farhelm_proto::tensorlake::recipes::EndpointSave;
 use std::future::Future;
@@ -2121,6 +2127,7 @@ async fn tokenless_codex_waits_for_hello_and_keeps_unstamped_settings() {
     f.delivery
         .apply(
             &f.row,
+            &entry,
             Ok(bindings),
             Some(f.home.clone()),
             DeliveryPhase::Setup,
@@ -2661,4 +2668,2590 @@ async fn actor_hold_cancels_the_real_hook_before_acknowledging_parking() {
         })
         .await;
     assert_eq!(f.operations(), before);
+}
+
+// ---------------------------------------------------------------------------
+// Ordinary SSH hosts: delivery over the supervisor connection
+// ---------------------------------------------------------------------------
+
+/// What [`StandInSupervisor`] answers each `SyncCredentialFile` with.
+#[derive(Clone, Copy, Debug)]
+enum Answer {
+    /// The file is in place (or gone), as the real handler answers.
+    Synced,
+    /// A typed refusal, as the real handler gives for content it rejects.
+    Refused,
+    /// No answer at all, as from a supervisor that is stuck. The request is
+    /// still recorded, and the files are left as they were.
+    Silent,
+    /// The request is applied to the files but never answered, as the real
+    /// handler's work goes on after the helm has given up on its reply
+    /// (R-4FXJF): the file changes, and the helm never hears that it did.
+    AppliedUnanswered,
+    /// `CredentialFileBehind` with this `tried` order for every request,
+    /// whatever its order, as from a supervisor to which some other helm
+    /// keeps delivering above this one. The files are left as they were.
+    Behind(u64),
+    /// `CredentialFileReplaced`, as the real handler answers a request from a
+    /// connection that a later-admitted connection's delivery has fenced out
+    /// (R-4FXJF). The files are left as they were.
+    Replaced,
+}
+
+/// One `SyncCredentialFile` as the stand-in supervisor saw it: the slot and
+/// the content in the clear (`None` asks for the file's removal).
+type FileSync = (CredentialFileSlot, Option<String>);
+
+/// The supervisor end of an ordinary SSH host's connection, standing in for
+/// the real credential file handler (whose own tests live with the
+/// supervisor). It records every `SyncCredentialFile` it receives, with the
+/// content in the clear so a test can compare bytes, before answering; any
+/// other request is recorded separately so a test can prove delivery asked
+/// for nothing else.
+///
+/// It also keeps the files a synced request leaves in its state directory
+/// (`files`), which a test can seed to stand for files an earlier entry or
+/// another helm delivered. A refused request leaves them as they were.
+struct StandInSupervisor {
+    client: Arc<SupervisorClient>,
+    requests: Arc<Mutex<Vec<FileSync>>>,
+    /// The order each file request carried, in the order they were read;
+    /// never reset by [`Self::take`].
+    orders: Arc<Mutex<Vec<(CredentialFileSlot, u64)>>>,
+    others: Arc<Mutex<Vec<String>>>,
+    answer: Arc<Mutex<Answer>>,
+    files: Arc<Mutex<Vec<FileSync>>>,
+    /// How many file requests the peer has read since it started, never
+    /// reset by [`Self::take`]: the readiness oracle for a request whose
+    /// sender does not wait for its answer.
+    read: watch::Receiver<usize>,
+    /// While `true`, the peer holds the answer to each file request it reads
+    /// (the answer chosen when it read it) until this turns `false`, reading
+    /// nothing else meanwhile ([`Self::hold`]).
+    held: watch::Sender<bool>,
+}
+
+impl StandInSupervisor {
+    /// A connected client whose peer answers [`Answer::Synced`] until told
+    /// otherwise. The peer task ends when the client's connection closes.
+    async fn start() -> Self {
+        use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
+        let (client_side, peer_side) = tokio::io::duplex(4 * 1024 * 1024);
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let orders = Arc::new(Mutex::new(Vec::new()));
+        let others = Arc::new(Mutex::new(Vec::new()));
+        let answer = Arc::new(Mutex::new(Answer::Synced));
+        let files = Arc::new(Mutex::new(Vec::<FileSync>::new()));
+        let (read_tx, read) = watch::channel(0);
+        let held = watch::channel(false).0;
+        tokio::spawn({
+            let (requests, orders, others, answer, files) = (
+                Arc::clone(&requests),
+                Arc::clone(&orders),
+                Arc::clone(&others),
+                Arc::clone(&answer),
+                Arc::clone(&files),
+            );
+            let mut release = held.subscribe();
+            async move {
+                let (r, w) = tokio::io::split(peer_side);
+                let (mut reader, mut writer) = (FrameReader::new(r), FrameWriter::new(w));
+                handshake(&mut reader, &mut writer, "supervisor")
+                    .await
+                    .unwrap();
+                while let Ok(Some(frame)) = reader.read_frame().await {
+                    let Ok(message) = parse_control(&frame) else {
+                        continue;
+                    };
+                    let ControlMsg::SyncCredentialFile {
+                        req_id,
+                        slot,
+                        order,
+                        content,
+                    } = message
+                    else {
+                        others.lock().unwrap().push(format!("{message:?}"));
+                        continue;
+                    };
+                    let content = content.map(|content| content.0);
+                    requests.lock().unwrap().push((slot, content.clone()));
+                    orders.lock().unwrap().push((slot, order));
+                    read_tx.send_modify(|count| *count += 1);
+                    let answer = *answer.lock().unwrap();
+                    if matches!(answer, Answer::Synced | Answer::AppliedUnanswered) {
+                        let mut files = files.lock().unwrap();
+                        files.retain(|(held, _)| *held != slot);
+                        files.push((slot, content));
+                    }
+                    let reply = match answer {
+                        Answer::Synced => ControlMsg::CredentialFileSynced { req_id },
+                        Answer::Refused => ControlMsg::Error {
+                            create_unaccepted: false,
+                            req_id,
+                            kind: farhelm_proto::ErrorKind::InvalidRequest,
+                            message: "fixture refusal".into(),
+                        },
+                        Answer::Behind(tried) => ControlMsg::CredentialFileBehind { req_id, tried },
+                        Answer::Replaced => ControlMsg::CredentialFileReplaced { req_id },
+                        Answer::Silent | Answer::AppliedUnanswered => continue,
+                    };
+                    if release.wait_for(|held| !*held).await.is_err() {
+                        return;
+                    }
+                    if writer.write_control(&reply).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        let (r, w) = tokio::io::split(client_side);
+        let client = SupervisorClient::start(r, w).await.unwrap();
+        Self {
+            client,
+            requests,
+            orders,
+            others,
+            answer,
+            files,
+            read,
+            held,
+        }
+    }
+
+    /// Wait, bounded, until the peer has read `total` file requests since it
+    /// started.
+    async fn await_read(&self, total: usize) {
+        let mut read = self.read.clone();
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            read.wait_for(|count| *count >= total),
+        )
+        .await
+        .expect("the stand-in supervisor should read the requests already sent")
+        .expect("the stand-in supervisor is still running");
+    }
+
+    /// The file requests received since the last call, oldest first.
+    fn take(&self) -> Vec<FileSync> {
+        std::mem::take(&mut *self.requests.lock().unwrap())
+    }
+
+    /// Put `content` in `slot` as if something other than this test's
+    /// delivery had written it there.
+    fn seed(&self, slot: CredentialFileSlot, content: &str) {
+        let mut files = self.files.lock().unwrap();
+        files.retain(|(held, _)| *held != slot);
+        files.push((slot, Some(content.into())));
+    }
+
+    /// The content `slot` holds now, or `None` when no file is there.
+    fn file(&self, slot: CredentialFileSlot) -> Option<String> {
+        self.files
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(held, _)| *held == slot)
+            .and_then(|(_, content)| content.clone())
+    }
+
+    fn answer(&self, answer: Answer) {
+        *self.answer.lock().unwrap() = answer;
+    }
+
+    /// Hold (`true`) or release (`false`) the peer's answers, so a test can
+    /// change what the helm sees around a request after the peer has read it
+    /// and before the helm hears back.
+    fn hold(&self, held: bool) {
+        self.held.send_replace(held);
+    }
+}
+
+/// An ordinary SSH host with a real store and catalog, a delivery service
+/// whose provisioning backend is the recording fake (so any provisioning work
+/// at all shows in its operations), and a stand-in supervisor connection.
+struct SshFixture {
+    _root: tempfile::TempDir,
+    store: HelmStore,
+    row: HostRow,
+    backend: Arc<FakeBackend>,
+    delivery: Arc<CredentialDelivery>,
+    events: Arc<FleetEvents>,
+    supervisor: StandInSupervisor,
+}
+
+impl SshFixture {
+    /// The catalog holds endpoint token `work` (value [`FIRST`]) and GitHub
+    /// token `git-work`; the host selects nothing yet.
+    async fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let store = HelmStore::open(&root.path().join("helm.db")).await.unwrap();
+        for (name, kind, secret) in [
+            ("work", CredentialKind::EndpointToken, FIRST),
+            (
+                "git-work",
+                CredentialKind::GithubToken,
+                "fictional-github-first",
+            ),
+        ] {
+            store
+                .create_credential(CreateCredential {
+                    name: name.into(),
+                    kind,
+                    secret: secret.into(),
+                })
+                .await
+                .unwrap();
+        }
+        let id = store
+            .add_ssh_host("user@build.example", None, None)
+            .await
+            .unwrap();
+        let row = store
+            .list_hosts()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == id)
+            .unwrap();
+        assert_eq!(
+            row.kind.credential_source(),
+            Some(CredentialSource::Host),
+            "premise: an ordinary SSH host takes its own choices"
+        );
+        let backend = FakeBackend::absent(root.path().join("home"));
+        let delivery = CredentialDelivery::new(store.clone(), backend.clone());
+        Self {
+            _root: root,
+            store,
+            row,
+            backend,
+            delivery,
+            events: Arc::new(FleetEvents::new()),
+            supervisor: StandInSupervisor::start().await,
+        }
+    }
+
+    /// Commit the host's choices to the store: Claude and Codex as API
+    /// endpoints with token `work`, GitHub as `git-work`, each only when asked
+    /// for. Only the commit, which leaves the connection's selection snapshot
+    /// as it was; [`Self::save`] is the whole of what the host route does
+    /// before it delivers.
+    async fn choose(&self, claude: Option<&str>, codex: bool, github: bool) {
+        self.store
+            .save_host_credentials(self.row.id, Self::choices(claude, codex, github))
+            .await
+            .unwrap();
+    }
+
+    /// Commit the host's choices and make them the connection's selection
+    /// snapshot, as the host credentials route does under the host write lock
+    /// before it starts the save's delivery pass (which this leaves to the
+    /// test). Arguments as for [`Self::choose`].
+    async fn save(&self, claude: Option<&str>, codex: bool, github: bool) {
+        self.choose(claude, codex, github).await;
+        self.delivery
+            .record_saved_choices(self.row.id, Self::choices(claude, codex, github));
+    }
+
+    /// The stored form of the choices [`Self::choose`] describes.
+    fn choices(
+        claude: Option<&str>,
+        codex: bool,
+        github: bool,
+    ) -> crate::credentials::StoredHostCredentials {
+        let endpoint = |base_url: &str| StoredEndpoint {
+            base_url: base_url.into(),
+            token_credential: Some("work".into()),
+        };
+        crate::credentials::StoredHostCredentials {
+            claude: claude.map(endpoint),
+            codex: codex.then(|| endpoint("https://codex.example/v1")),
+            github_token_credential: github.then(|| "git-work".into()),
+        }
+    }
+
+    /// Run the connected hook as the manager does for this host.
+    async fn connect(&self) -> ConnectionLease {
+        self.delivery
+            .connect_supervisor(&self.row, Arc::clone(&self.supervisor.client), &self.events)
+            .await
+            .expect("an ordinary SSH host holds a lease while connected")
+    }
+
+    /// Push the saved choices the way the host route does, with its bound.
+    async fn push_host(&self) -> Option<String> {
+        self.delivery
+            .push_host(
+                self.row.id,
+                Instant::now() + crate::sessions::HOST_REPLY_BOUND,
+                &self.events,
+            )
+            .await
+    }
+
+    /// [`Self::push_host`] on a task of its own, so the test can act (end the
+    /// connection, pause the clock) while the delivery still waits for the
+    /// supervisor's answer.
+    fn spawn_push_host(&self) -> tokio::task::JoinHandle<Option<String>> {
+        let (delivery, events, host) = (
+            Arc::clone(&self.delivery),
+            Arc::clone(&self.events),
+            self.row.id,
+        );
+        tokio::spawn(async move {
+            delivery
+                .push_host(
+                    host,
+                    Instant::now() + crate::sessions::HOST_REPLY_BOUND,
+                    &events,
+                )
+                .await
+        })
+    }
+
+    /// Every provisioning operation, including reads: none may happen here.
+    fn operations(&self) -> Vec<String> {
+        self.backend.operations.lock().unwrap().clone()
+    }
+
+    /// Wait until the host's published warning is `expected`, failing after
+    /// two minutes.
+    ///
+    /// Woken by the host feed's bump, which every change of the published
+    /// warning makes, so nothing polls. The bound is long so it also covers a
+    /// delivery pass running out its whole command timeout under a paused
+    /// clock, where that wait is virtual and costs nothing; in real time it
+    /// is reached only by a test that is already failing.
+    async fn await_warning(&self, expected: Option<&str>) {
+        let mut bumps = self.events.subscribe();
+        tokio::time::timeout(Duration::from_secs(120), async {
+            // Checked before each wait, after subscribing, so a bump between
+            // the check and the wait still wakes it.
+            while self.delivery.warning(self.row.id).as_deref() != expected {
+                bumps.changed().await.expect("the fixture holds the feed");
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "the host's warning should become {expected:?}, but is {:?}",
+                self.delivery.warning(self.row.id)
+            )
+        });
+    }
+
+    /// Whether the host's delivery entry still holds a supervisor client.
+    fn holds_client(&self) -> bool {
+        self.delivery
+            .entries
+            .lock()
+            .unwrap()
+            .get(&self.row.id)
+            .is_some_and(|entry| entry.live.lock().unwrap().supervisor().is_some())
+    }
+}
+
+/// The launch credentials an ordinary SSH host receives for Claude Code at
+/// `claude_url` and Codex at the fixture's Codex endpoint, both with `token`:
+/// the same document an environment host's file holds.
+fn both_agents(claude_url: &str, token: &str) -> serde_json::Value {
+    serde_json::json!({
+        "env": {
+            "ANTHROPIC_BASE_URL": claude_url,
+            "ANTHROPIC_AUTH_TOKEN": token,
+            (CODEX_ENDPOINT_TOKEN_ENV): token,
+        },
+        "codex_endpoint": { "base_url": "https://codex.example/v1", "has_token": true },
+    })
+}
+
+/// Decode a delivered launch credentials file.
+fn agent_document(content: Option<&String>) -> serde_json::Value {
+    serde_json::from_str(content.expect("the file has content")).unwrap()
+}
+
+/// Why it matters: on an ordinary SSH host everything outside Farhelm's own
+/// state belongs to its user, so delivery must stay inside the two private
+/// files and must not reach for the second SSH session the provisioning path
+/// opens (which an interactively signed-in or one-session host cannot give).
+///
+/// Specified: connecting a host that selects Claude Code and Codex endpoints
+/// and a GitHub token sends exactly two `SyncCredentialFile` requests over
+/// the connection, the launch credentials (the same document an environment
+/// host's file holds) and then the token, and nothing else; the provisioning
+/// backend sees no operation at all (no settings read, no first-run seed, no
+/// `gh auth setup-git`). The record stamps both legacy settings as cleared,
+/// leaves Claude's first-run seed unmarked, and an unchanged reconnect sends
+/// nothing.
+#[farhelm_testtrace::test]
+async fn ssh_hosts_receive_only_their_two_state_files_over_the_connection() {
+    let f = SshFixture::new().await;
+    f.choose(Some("https://first.example/v1"), true, true).await;
+
+    let lease = f.connect().await;
+    let requests = f.supervisor.take();
+    assert_eq!(
+        requests.iter().map(|(slot, _)| *slot).collect::<Vec<_>>(),
+        [
+            CredentialFileSlot::AgentCredentials,
+            CredentialFileSlot::GithubToken
+        ]
+    );
+    assert_eq!(
+        agent_document(requests[0].1.as_ref()),
+        both_agents("https://first.example/v1", FIRST)
+    );
+    assert_eq!(requests[1].1.as_deref(), Some("fictional-github-first"));
+    assert_eq!(f.delivery.warning(f.row.id), None);
+    assert_eq!(f.operations(), Vec::<String>::new());
+    assert_eq!(*f.supervisor.others.lock().unwrap(), Vec::<String>::new());
+    let record = f.delivery.read_record(&f.row).await.unwrap();
+    assert!(!record.claude_onboarding_seeded);
+    assert_eq!(record.claude, Some(EndpointStamp::Cleared));
+    assert_eq!(record.codex, Some(EndpointStamp::Cleared));
+    assert!(matches!(record.github, Some(GithubStamp::Token { .. })));
+
+    drop(lease);
+    let _lease = f.connect().await;
+    assert_eq!(
+        f.supervisor.take(),
+        Vec::new(),
+        "unchanged stamps send nothing"
+    );
+    assert_eq!(f.operations(), Vec::<String>::new());
+}
+
+/// Wait until `done` holds, checking every 10 ms, and fail naming
+/// `premise` if it still does not hold after five seconds.
+///
+/// Only for progress that has no notification of its own: the attempt
+/// number a push takes just before it waits for the host's lock. A published
+/// warning has one, the host feed's bump; wait for it with
+/// [`SshFixture::await_warning`] instead.
+///
+/// Call this with the clock running: the interval and the bound are meant as
+/// wall-clock time. Under a paused clock tokio jumps virtual time to the next
+/// timer whenever the runtime has no other work (it holds off only while a
+/// `spawn_blocking` task, such as a store call, is outstanding), so the bound
+/// would measure that virtual time rather than how long the test waited.
+async fn wait_until(premise: &str, mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !done() {
+            // sleep-ok: polling interval for progress with no change signal, bounded by the timeout above.
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting until {premise}"));
+}
+
+/// Why it matters: a NULL delivery record only says this helm never
+/// reconciled the host, so the first connect has to establish the state
+/// directory's contents rather than assume it is empty; after that, an
+/// unconfigured host (the common case) must cost nothing per connect. The
+/// user's first save must still reach it at once, which only works if the
+/// connection registered.
+///
+/// Specified: connecting a host with no choices and no delivery record sends
+/// exactly two requests, removing the launch credentials and then the GitHub
+/// token, and records both legacy settings and all three state-file stamps
+/// as settled. A reconnect sends nothing and does no provisioning work. A
+/// save made while connected is delivered by `push_host` as the token alone
+/// (the launch credentials are already stamped removed), and clearing every
+/// choice removes it again.
+#[farhelm_testtrace::test]
+async fn an_unconfigured_ssh_hosts_first_connect_removes_both_files_once() {
+    let f = SshFixture::new().await;
+    let lease = f.connect().await;
+    assert_eq!(
+        f.supervisor.take(),
+        [
+            (CredentialFileSlot::AgentCredentials, None),
+            (CredentialFileSlot::GithubToken, None),
+        ]
+    );
+    assert!(f.holds_client(), "the connection is registered");
+    assert_eq!(f.delivery.warning(f.row.id), None);
+    let record = f.delivery.read_record(&f.row).await.unwrap();
+    assert_eq!(record.claude_environment, Some(EndpointStamp::Cleared));
+    assert_eq!(record.codex_environment, Some(EndpointStamp::Cleared));
+    assert_eq!(record.github, Some(GithubStamp::Absent));
+    assert_eq!(record.claude, Some(EndpointStamp::Cleared));
+    assert_eq!(record.codex, Some(EndpointStamp::Cleared));
+
+    drop(lease);
+    let lease = f.connect().await;
+    assert_eq!(
+        f.supervisor.take(),
+        Vec::new(),
+        "settled stamps send nothing"
+    );
+
+    f.choose(None, false, true).await;
+    assert_eq!(f.push_host().await, None);
+    assert_eq!(
+        f.supervisor.take(),
+        [(
+            CredentialFileSlot::GithubToken,
+            Some("fictional-github-first".into())
+        )]
+    );
+    f.choose(None, false, false).await;
+    assert_eq!(f.push_host().await, None);
+    assert_eq!(
+        f.supervisor.take(),
+        [(CredentialFileSlot::GithubToken, None)]
+    );
+    drop(lease);
+    assert_eq!(f.operations(), Vec::<String>::new());
+}
+
+/// Why it matters: removing a host forgets it without touching its
+/// supervisor (R-NJ35R), so re-adding the same machine starts a fresh row
+/// whose supervisor may still hold the token the old entry delivered. Left
+/// there, the re-added host's sessions would get credentials its Host
+/// settings show as None.
+///
+/// Specified: after a host that received a GitHub token is removed and the
+/// same destination is added again, the new row's first connect, with
+/// nothing chosen, removes both files, and the supervisor holds neither
+/// afterwards. A launch credentials file seeded beside the token (as another
+/// helm could have left) goes too.
+#[farhelm_testtrace::test]
+async fn a_re_added_ssh_hosts_first_connect_removes_files_left_from_before() {
+    let f = SshFixture::new().await;
+    f.choose(None, false, true).await;
+    drop(f.connect().await);
+    assert_eq!(
+        f.supervisor
+            .file(CredentialFileSlot::GithubToken)
+            .as_deref(),
+        Some("fictional-github-first"),
+        "premise: the first entry delivered its token"
+    );
+    f.supervisor
+        .seed(CredentialFileSlot::AgentCredentials, "{\"env\":{}}");
+    f.store.remove_ssh_host(f.row.id).await.unwrap();
+    let id = f
+        .store
+        .add_ssh_host("user@build.example", None, None)
+        .await
+        .unwrap();
+    let row = f
+        .store
+        .list_hosts()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == id)
+        .unwrap();
+    assert_ne!(row.entry_uuid, f.row.entry_uuid, "premise: a fresh row");
+    f.supervisor.take();
+
+    let _lease = f
+        .delivery
+        .connect_supervisor(&row, Arc::clone(&f.supervisor.client), &f.events)
+        .await
+        .expect("an ordinary SSH host holds a lease while connected");
+    assert_eq!(
+        f.supervisor.take(),
+        [
+            (CredentialFileSlot::AgentCredentials, None),
+            (CredentialFileSlot::GithubToken, None),
+        ]
+    );
+    assert_eq!(
+        f.supervisor.file(CredentialFileSlot::AgentCredentials),
+        None
+    );
+    assert_eq!(f.supervisor.file(CredentialFileSlot::GithubToken), None);
+    assert_eq!(f.delivery.warning(row.id), None);
+}
+
+/// Why it matters: after this helm takes a supervisor over from another
+/// helm, that helm may have replaced or removed the files this one
+/// delivered. Stamps that still match would make every later connect skip
+/// them, leaving the host's sessions on the other helm's credentials (or
+/// none) while Host settings shows this helm's choices.
+///
+/// Specified: with stamps matching unchanged choices (a reconnect sends
+/// nothing, premise), settling a take-over of the ordinary SSH host sends
+/// nothing itself, clears exactly the launch credentials' two stamps and the
+/// GitHub token's, keeps the legacy settings stamps, and leaves a record that
+/// still decodes; the next connect then sends both files with this helm's
+/// content, replacing what was there. `forget_delivered_files` refuses the
+/// local host, which has no managed credentials, with fixed text.
+#[farhelm_testtrace::test]
+async fn settling_a_take_over_makes_the_next_connect_resend_both() {
+    let f = SshFixture::new().await;
+    f.choose(Some("https://first.example/v1"), true, true).await;
+    drop(f.connect().await);
+    assert_eq!(f.supervisor.take().len(), 2, "premise: both were delivered");
+    // What another helm owning the supervisor meanwhile could leave there.
+    f.supervisor
+        .seed(CredentialFileSlot::AgentCredentials, "{\"env\":{}}");
+    f.supervisor.seed(
+        CredentialFileSlot::GithubToken,
+        "fictional-other-helm-token",
+    );
+    drop(f.connect().await);
+    assert_eq!(
+        f.supervisor.take(),
+        Vec::new(),
+        "premise: matching stamps alone would leave the other helm's files"
+    );
+
+    f.delivery
+        .settle_take_over(&f.row, &f.supervisor.client)
+        .await;
+    assert_eq!(
+        f.supervisor.take(),
+        Vec::new(),
+        "a host with managed credentials is settled by its next pass, not by removals"
+    );
+    let record = f.delivery.read_record(&f.row).await.unwrap();
+    assert_eq!(record.claude_environment, None);
+    assert_eq!(record.codex_environment, None);
+    assert_eq!(record.github, None);
+    assert_eq!(record.claude, Some(EndpointStamp::Cleared));
+    assert_eq!(record.codex, Some(EndpointStamp::Cleared));
+
+    let _lease = f.connect().await;
+    let requests = f.supervisor.take();
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_eq!(
+        agent_document(requests[0].1.as_ref()),
+        both_agents("https://first.example/v1", FIRST)
+    );
+    assert_eq!(
+        f.supervisor
+            .file(CredentialFileSlot::GithubToken)
+            .as_deref(),
+        Some("fictional-github-first")
+    );
+    assert_eq!(f.delivery.warning(f.row.id), None);
+
+    let local = f
+        .store
+        .list_hosts()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.kind == crate::store::HostKind::Local)
+        .unwrap();
+    assert_eq!(
+        f.delivery.forget_delivered_files(&local).await,
+        Err("this host has no managed credentials".to_owned())
+    );
+}
+
+/// `requests` with the launch credentials' entries first: the take-over
+/// removals run side by side, so the order they reach the wire in is not part
+/// of what the tests specify.
+fn by_slot(mut requests: Vec<FileSync>) -> Vec<FileSync> {
+    requests.sort_by_key(|(slot, _)| *slot == CredentialFileSlot::GithubToken);
+    requests
+}
+
+/// The local host row of the fixture's store.
+async fn local_row(store: &HelmStore) -> HostRow {
+    store
+        .list_hosts()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.kind == crate::store::HostKind::Local)
+        .expect("every store has its local row")
+}
+
+/// Why it matters: this helm never delivers credential files to its local
+/// host, so after it takes that supervisor over from another helm, a file
+/// there can only be the other helm's delivery. Left in place, this helm's
+/// local sessions would launch with credentials Host settings does not show.
+///
+/// Specified: settling a take-over of the local host, with both files
+/// present, sends one removal per slot over the connection (in either order)
+/// and nothing else, leaves neither file, and records no warning (the local
+/// host has no delivery state to warn in).
+#[farhelm_testtrace::test]
+async fn settling_a_take_over_of_the_local_host_removes_both_files() {
+    let f = SshFixture::new().await;
+    let local = local_row(&f.store).await;
+    assert_eq!(local.kind.credential_source(), None, "premise");
+    f.supervisor
+        .seed(CredentialFileSlot::AgentCredentials, "{\"env\":{}}");
+    f.supervisor.seed(
+        CredentialFileSlot::GithubToken,
+        "fictional-other-helm-token",
+    );
+
+    f.delivery
+        .settle_take_over(&local, &f.supervisor.client)
+        .await;
+
+    assert_eq!(
+        by_slot(f.supervisor.take()),
+        vec![
+            (CredentialFileSlot::AgentCredentials, None),
+            (CredentialFileSlot::GithubToken, None),
+        ]
+    );
+    assert_eq!(f.supervisor.others.lock().unwrap().len(), 0);
+    assert_eq!(
+        f.supervisor.file(CredentialFileSlot::AgentCredentials),
+        None
+    );
+    assert_eq!(f.supervisor.file(CredentialFileSlot::GithubToken), None);
+    assert_eq!(f.delivery.warning(local.id), None);
+}
+
+/// Why it matters: the take-over step runs on the connect path before the
+/// host can show connected (R-VFXDK), so a step that cannot finish (the
+/// host's delivery lock held by a stuck pass, or a supervisor that never
+/// answers a removal) must not hold the connection there. The step is best
+/// effort; giving up costs only the reconciliation it would have done.
+///
+/// Premise: the service's command timeout is shortened to keep the test
+/// fast; the outer bound is far longer, so only the service's own bound can
+/// end the wait in time. Specified: with the ordinary SSH host's delivery
+/// lock held throughout, settling its take-over is seen waiting for that lock,
+/// returns once one command timeout has passed on the paused clock (not
+/// earlier, which would mean it never tried), and leaves its stamps as they
+/// were; with the supervisor answering nothing, settling a
+/// take-over of the local host tries both removals and returns within one
+/// command timeout for the pair (measured on the paused clock, where two
+/// timeouts one after the other would take twice as long), and the files
+/// stay.
+#[farhelm_testtrace::test]
+async fn take_over_steps_that_cannot_finish_give_up_at_the_command_timeout() {
+    const OUTER: Duration = Duration::from_secs(60);
+    let mut f = SshFixture::new().await;
+    f.choose(Some("https://first.example/v1"), true, true).await;
+    drop(f.connect().await);
+    assert_eq!(f.supervisor.take().len(), 2, "premise: both were delivered");
+    let stamped = f.delivery.read_record(&f.row).await.unwrap();
+    assert!(stamped.github.is_some(), "premise: the token is stamped");
+    Arc::get_mut(&mut f.delivery)
+        .expect("premise: the fixture holds the only reference to its service")
+        .budget = Duration::from_millis(200);
+
+    let lock = Arc::clone(&f.delivery.entry(&f.row).serial);
+    let held = Arc::clone(&lock).lock_owned().await;
+    // Every waiter for the lock holds a clone of it while it waits; nothing
+    // else of this host's delivery is running now.
+    let idle = Arc::strong_count(&lock);
+    // Paused for the same reason as around the removals below: while the
+    // reset waits for the lock nothing runs on the blocking pool, so virtual
+    // time advances exactly to the reset's deadline.
+    tokio::time::pause();
+    let started = Instant::now();
+    let mut reset = std::pin::pin!(tokio::time::timeout(
+        OUTER,
+        f.delivery.settle_take_over(&f.row, &f.supervisor.client),
+    ));
+    assert_pending(reset.as_mut());
+    assert!(
+        Arc::strong_count(&lock) > idle,
+        "premise: the stamp reset waits for the host's delivery lock"
+    );
+    reset
+        .await
+        .expect("the stamp reset must give up while the host's delivery lock is held");
+    let elapsed = started.elapsed();
+    tokio::time::resume();
+    assert!(
+        elapsed >= f.delivery.budget,
+        "the reset must wait out its command timeout rather than return early, but took \
+         {elapsed:?}"
+    );
+    let record = f.delivery.read_record(&f.row).await.unwrap();
+    assert_eq!(
+        record.github, stamped.github,
+        "the stamps must be untouched"
+    );
+    assert_eq!(record.claude_environment, stamped.claude_environment);
+    drop(held);
+
+    let local = local_row(&f.store).await;
+    f.supervisor.seed(
+        CredentialFileSlot::GithubToken,
+        "fictional-other-helm-token",
+    );
+    f.supervisor.answer(Answer::Silent);
+    let read_before = *f.supervisor.read.borrow();
+    // Paused only around the step: nothing in it runs on the blocking pool,
+    // so virtual time advances exactly to its deadline once both removals
+    // wait for answers that never come.
+    tokio::time::pause();
+    let started = Instant::now();
+    tokio::time::timeout(
+        OUTER,
+        f.delivery.settle_take_over(&local, &f.supervisor.client),
+    )
+    .await
+    .expect("the removals must give up when the supervisor does not answer");
+    let elapsed = started.elapsed();
+    tokio::time::resume();
+    assert!(
+        elapsed < f.delivery.budget * 2,
+        "both removals share one timeout, but the step took {elapsed:?}"
+    );
+    f.supervisor.await_read(read_before + 2).await;
+    assert_eq!(
+        by_slot(f.supervisor.take()),
+        vec![
+            (CredentialFileSlot::AgentCredentials, None),
+            (CredentialFileSlot::GithubToken, None),
+        ],
+        "neither removal goes untried because the other could not finish"
+    );
+    assert_eq!(
+        f.supervisor
+            .file(CredentialFileSlot::GithubToken)
+            .as_deref(),
+        Some("fictional-other-helm-token")
+    );
+}
+
+/// Why it matters: two saves in quick succession, or a save racing the
+/// host's reconnect, must never leave the older selection installed last.
+/// `push_host` therefore reads the stored choices itself, under the host's
+/// delivery lock, instead of taking them from the save that started it.
+///
+/// Specified: a push started for one save while the host's delivery lock is
+/// held, and a second save committed before the lock is released, deliver the
+/// second save's choices, in one launch credentials request.
+#[farhelm_testtrace::test]
+async fn push_host_delivers_the_newest_saved_choices() {
+    let f = SshFixture::new().await;
+    let _lease = f.connect().await;
+    // The first connect's removals; the GitHub slot stays settled as absent.
+    f.supervisor.take();
+    let entry = f.delivery.entry(&f.row);
+    let held = entry.serial.clone().lock_owned().await;
+    f.choose(Some("https://first.example/v1"), true, false)
+        .await;
+    let started_with = entry.live.lock().unwrap().attempt;
+    let push = tokio::spawn({
+        let (delivery, events, host) = (Arc::clone(&f.delivery), Arc::clone(&f.events), f.row.id);
+        async move {
+            delivery
+                .push_host(
+                    host,
+                    Instant::now() + crate::sessions::HOST_REPLY_BOUND,
+                    &events,
+                )
+                .await
+        }
+    });
+    // The pass takes its attempt number just before it waits for the lock.
+    wait_until(
+        "the push took its attempt and waits for the held lock",
+        || entry.live.lock().unwrap().attempt != started_with,
+    )
+    .await;
+    f.choose(Some("https://second.example/v1"), true, false)
+        .await;
+    drop(held);
+
+    assert_eq!(push.await.unwrap(), None);
+    let requests = f.supervisor.take();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0].0, CredentialFileSlot::AgentCredentials);
+    assert_eq!(
+        agent_document(requests[0].1.as_ref()),
+        both_agents("https://second.example/v1", FIRST)
+    );
+}
+
+/// Why it matters: replacing a token in Settings → Credentials is how a user
+/// rotates it; a connected SSH host using it must get the new value as an
+/// environment host does, and a failure must be visible until delivery
+/// succeeds, since the host keeps launching with the old value until then.
+///
+/// Specified: `push(name)` reaches a connected SSH host whose choices use the
+/// name (and sends nothing for a name they do not use). A supervisor refusal
+/// is reported for the save under the host's destination (it has no alias)
+/// with fixed wording, and stays as the host's warning; the next successful
+/// push clears it and installs the newest value.
+#[farhelm_testtrace::test]
+async fn rotation_reaches_a_connected_ssh_host_and_failures_warn_until_fixed() {
+    let f = SshFixture::new().await;
+    f.choose(Some("https://first.example/v1"), true, false)
+        .await;
+    let _lease = f.connect().await;
+    f.supervisor.take();
+    let reply_by = || Instant::now() + crate::sessions::HOST_REPLY_BOUND;
+
+    assert_eq!(f.delivery.push("git-work", reply_by(), &f.events).await, []);
+    assert_eq!(f.supervisor.take(), Vec::new(), "the host does not use it");
+
+    f.store
+        .save_credential(
+            "work".into(),
+            SaveCredential {
+                secret: Some(SECOND.into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(f.delivery.push("work", reply_by(), &f.events).await, []);
+    let requests = f.supervisor.take();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(
+        agent_document(requests[0].1.as_ref()),
+        both_agents("https://first.example/v1", SECOND)
+    );
+
+    f.supervisor.answer(Answer::Refused);
+    f.store
+        .save_credential(
+            "work".into(),
+            SaveCredential {
+                secret: Some(THIRD.into()),
+            },
+        )
+        .await
+        .unwrap();
+    let failure = "could not install the managed launch credentials";
+    assert_eq!(
+        f.delivery.push("work", reply_by(), &f.events).await,
+        [DeliveryFailure {
+            host: "user@build.example".into(),
+            reason: failure.into(),
+        }]
+    );
+    assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(failure));
+
+    f.supervisor.answer(Answer::Synced);
+    assert_eq!(f.delivery.push("work", reply_by(), &f.events).await, []);
+    assert_eq!(f.delivery.warning(f.row.id), None);
+    let requests = f.supervisor.take();
+    assert_eq!(
+        agent_document(requests.last().unwrap().1.as_ref()),
+        both_agents("https://first.example/v1", THIRD)
+    );
+}
+
+/// Replace credential `name` the way Settings does, on a task of its own, so
+/// the test can act while the replacement waits for the host's lock.
+fn spawn_push(f: &SshFixture, name: &'static str) -> tokio::task::JoinHandle<Vec<DeliveryFailure>> {
+    let (delivery, events) = (Arc::clone(&f.delivery), Arc::clone(&f.events));
+    tokio::spawn(async move {
+        delivery
+            .push(
+                name,
+                Instant::now() + crate::sessions::HOST_REPLY_BOUND,
+                &events,
+            )
+            .await
+    })
+}
+
+/// The newest delivery attempt number the fixture's host has handed out.
+fn attempt(f: &SshFixture) -> u64 {
+    f.delivery.entry(&f.row).live.lock().unwrap().attempt
+}
+
+/// Why it matters: a replacement selects hosts by their selection snapshot,
+/// and an ordinary SSH host's own save pass can give up before it reads the
+/// choices it was started for (here, its deadline passes while another pass
+/// holds the host's lock). If only that pass refreshed the snapshot, a later
+/// rotation of a token the host newly selects would pass the host by, and it
+/// would keep launching without the token until its next connect or save.
+///
+/// Specified (R-VWMFB): a connected host that selects nothing has a save
+/// selecting GitHub token `git-work` committed and recorded as the host route
+/// does it; the snapshot then uses the token at once. The save's own pass,
+/// held at the host's lock, times out with the timeout as the host's warning
+/// and sends nothing. Replacing `git-work` afterwards sends exactly one
+/// request, the new token value, reports no failure and clears the warning.
+#[farhelm_testtrace::test]
+async fn a_replacement_reaches_a_token_a_save_selected_even_when_the_saves_pass_gave_up() {
+    let f = SshFixture::new().await;
+    let _lease = f.connect().await;
+    assert_eq!(
+        f.supervisor.take(),
+        [
+            (CredentialFileSlot::AgentCredentials, None),
+            (CredentialFileSlot::GithubToken, None),
+        ],
+        "premise: the connection settled a host that selects nothing"
+    );
+    let entry = f.delivery.entry(&f.row);
+    let held = entry.serial.clone().lock_owned().await;
+    f.save(None, false, true).await;
+    assert!(
+        f.delivery.snapshot_uses(f.row.id, "git-work"),
+        "the save made its choices the snapshot before any pass read them"
+    );
+    let push = f.spawn_push_host();
+    // Only the lock and the pass's timers are pending, so the paused clock
+    // runs straight on to the reply bound and then the pass deadline.
+    tokio::time::pause();
+    f.await_warning(Some(TIMED_OUT)).await;
+    assert_eq!(push.await.unwrap(), Some(still_delivering()));
+    tokio::time::resume();
+    drop(held);
+    assert_eq!(
+        f.supervisor.take(),
+        Vec::new(),
+        "premise: the save's pass gave up before it sent anything"
+    );
+
+    f.store
+        .save_credential(
+            "git-work".into(),
+            SaveCredential {
+                secret: Some("fictional-github-second".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let reply_by = Instant::now() + crate::sessions::HOST_REPLY_BOUND;
+    assert_eq!(f.delivery.push("git-work", reply_by, &f.events).await, []);
+    assert_eq!(
+        f.supervisor.take(),
+        [(
+            CredentialFileSlot::GithubToken,
+            Some("fictional-github-second".into())
+        )]
+    );
+    assert_eq!(f.delivery.warning(f.row.id), None);
+}
+
+/// Why it matters: a replacement takes a host by the snapshot it holds when
+/// the replacement starts, then may wait for the host's lock. A save that
+/// withdraws the token meanwhile must win: installing the new value would
+/// hand the host a token the user has just taken away from it.
+///
+/// Specified (R-VWMFB): a connected host delivered GitHub token `git-work`.
+/// With the host's lock held, a replacement of `git-work` takes the host and
+/// waits; a save withdrawing the token is then committed and recorded as the
+/// host route does it. Once the lock is free the replacement reports no
+/// failure, sends nothing at all and leaves the file and the host's warning
+/// as they were. The save's pass then removes the file.
+#[farhelm_testtrace::test]
+async fn a_replacement_waiting_while_a_save_withdraws_the_token_sends_nothing() {
+    let f = SshFixture::new().await;
+    f.choose(None, false, true).await;
+    let _lease = f.connect().await;
+    assert_eq!(
+        f.supervisor.take(),
+        [
+            (CredentialFileSlot::AgentCredentials, None),
+            (
+                CredentialFileSlot::GithubToken,
+                Some("fictional-github-first".into())
+            ),
+        ],
+        "premise: the connection delivered the selected token"
+    );
+    f.store
+        .save_credential(
+            "git-work".into(),
+            SaveCredential {
+                secret: Some("fictional-github-second".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let entry = f.delivery.entry(&f.row);
+    let held = entry.serial.clone().lock_owned().await;
+    let started_with = attempt(&f);
+    let replacement = spawn_push(&f, "git-work");
+    wait_until(
+        "the replacement took the host and waits for its lock",
+        || attempt(&f) != started_with,
+    )
+    .await;
+    f.save(None, false, false).await;
+    drop(held);
+
+    assert_eq!(
+        replacement.await.unwrap(),
+        [],
+        "a host that no longer uses the token is not reported"
+    );
+    assert_eq!(
+        f.supervisor.take(),
+        Vec::new(),
+        "the replacement sent nothing"
+    );
+    assert_eq!(
+        f.supervisor
+            .file(CredentialFileSlot::GithubToken)
+            .as_deref(),
+        Some("fictional-github-first")
+    );
+    assert_eq!(f.delivery.warning(f.row.id), None);
+    assert_eq!(f.push_host().await, None);
+    assert_eq!(
+        f.supervisor.take(),
+        [(CredentialFileSlot::GithubToken, None)],
+        "the save's pass removes the withdrawn token"
+    );
+}
+
+/// Why it matters (R-MWEF5): taking a delivery attempt stops every older pass
+/// on the host from publishing its warning. A replacement of a credential an
+/// ordinary SSH host does not use must therefore leave the host alone
+/// entirely; when it took an attempt anyway, a save or connect pass still
+/// running there had its failure thrown away, and the host's details showed
+/// nothing wrong while the host kept a token the user had withdrawn.
+///
+/// Specified: a connected host delivered GitHub token `git-work` and uses no
+/// endpoint token. With the host's lock held and the supervisor refusing, a
+/// save withdrawing the token is recorded and its pass waits for the lock;
+/// endpoint token `work` is then replaced. The replacement reports nothing.
+/// Once the lock is free, the only request sent is the save's removal, the
+/// save reports its refusal, and that refusal is the host's warning.
+#[farhelm_testtrace::test]
+async fn an_unrelated_replacement_does_not_hide_an_ssh_save_passs_failure() {
+    let f = SshFixture::new().await;
+    f.choose(None, false, true).await;
+    let _lease = f.connect().await;
+    f.supervisor.take();
+    assert!(
+        f.delivery.snapshot_uses(f.row.id, "git-work")
+            && !f.delivery.snapshot_uses(f.row.id, "work"),
+        "premise: the host uses the GitHub token and not the endpoint token"
+    );
+    let entry = f.delivery.entry(&f.row);
+    let held = entry.serial.clone().lock_owned().await;
+    f.supervisor.answer(Answer::Refused);
+    f.save(None, false, false).await;
+    let started_with = attempt(&f);
+    let save_pass = f.spawn_push_host();
+    wait_until(
+        "the save's pass took its attempt and waits for the lock",
+        || attempt(&f) != started_with,
+    )
+    .await;
+    let save_attempt = attempt(&f);
+    f.store
+        .save_credential(
+            "work".into(),
+            SaveCredential {
+                secret: Some(SECOND.into()),
+            },
+        )
+        .await
+        .unwrap();
+    let replacement = spawn_push(&f, "work");
+    // Either it is done, or it took an attempt and now waits for the lock
+    // too; both are the state the race needs before the lock is released.
+    wait_until("the replacement has decided which hosts to visit", || {
+        replacement.is_finished() || attempt(&f) != save_attempt
+    })
+    .await;
+    drop(held);
+
+    let refusal = "could not remove the managed GitHub token";
+    assert_eq!(save_pass.await.unwrap().as_deref(), Some(refusal));
+    assert_eq!(replacement.await.unwrap(), []);
+    assert_eq!(
+        f.supervisor.take(),
+        [(CredentialFileSlot::GithubToken, None)],
+        "only the save's removal is sent"
+    );
+    assert_eq!(
+        f.delivery.warning(f.row.id).as_deref(),
+        Some(refusal),
+        "the save's refusal is the host's warning"
+    );
+}
+
+/// Why it matters: a save must answer within the host reply bound even when
+/// the host is slow, without abandoning the delivery; and a host whose
+/// connection ended must not be written through its dead client or keep a
+/// warning that describes an install it no longer is (identity adoption).
+///
+/// Specified: with the host's delivery lock held, `push_host` answers at the
+/// reply bound with the still-delivering text, and the delivery completes once
+/// the lock is free, clearing the warning an earlier refused push left. A
+/// failed push leaves a warning that `forget` removes.
+/// Dropping the last lease cancels a push still waiting and drops the client,
+/// after which `push_host` reports nothing and sends nothing.
+#[farhelm_testtrace::test]
+async fn slow_ended_and_forgotten_ssh_connections_settle_cleanly() {
+    let f = SshFixture::new().await;
+    f.choose(None, false, true).await;
+    let lease = f.connect().await;
+    f.supervisor.take();
+    f.store
+        .save_credential(
+            "git-work".into(),
+            SaveCredential {
+                secret: Some("fictional-github-second".into()),
+            },
+        )
+        .await
+        .unwrap();
+    // A refused first attempt leaves a warning, so the late delivery below
+    // has something to clear: its success is visible only that way.
+    f.supervisor.answer(Answer::Refused);
+    let refused = "could not install the GitHub token";
+    assert_eq!(f.push_host().await.as_deref(), Some(refused));
+    assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(refused));
+    f.supervisor.take();
+    f.supervisor.answer(Answer::Synced);
+
+    let entry = f.delivery.entry(&f.row);
+    let held = entry.serial.clone().lock_owned().await;
+    tokio::time::pause();
+    let started = Instant::now();
+    let reply = f
+        .delivery
+        .push_host(
+            f.row.id,
+            started + crate::sessions::HOST_REPLY_BOUND,
+            &f.events,
+        )
+        .await;
+    crate::rest_harness::assert_answered_at_reply_bound(started.elapsed(), "the host push");
+    assert_eq!(reply, Some(still_delivering()));
+    tokio::time::resume();
+    drop(held);
+    // The mutex is fair: the late delivery, queued first, has sent its file
+    // by the time this lock is granted. Its warning is published only after
+    // it releases the lock, so that is waited for separately.
+    let held = entry.serial.clone().lock_owned().await;
+    assert_eq!(
+        f.supervisor.take(),
+        [(
+            CredentialFileSlot::GithubToken,
+            Some("fictional-github-second".into())
+        )]
+    );
+    f.await_warning(None).await;
+
+    // A push waiting behind the lock when the connection ends is cancelled.
+    f.store
+        .save_credential(
+            "git-work".into(),
+            SaveCredential {
+                secret: Some("fictional-github-third".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let started_with = entry.live.lock().unwrap().attempt;
+    let push = tokio::spawn({
+        let (delivery, events, host) = (Arc::clone(&f.delivery), Arc::clone(&f.events), f.row.id);
+        async move {
+            delivery
+                .push_host(
+                    host,
+                    Instant::now() + crate::sessions::HOST_REPLY_BOUND,
+                    &events,
+                )
+                .await
+        }
+    });
+    wait_until(
+        "the push took its attempt and waits for the held lock",
+        || entry.live.lock().unwrap().attempt != started_with,
+    )
+    .await;
+    drop(lease);
+    assert_eq!(
+        push.await.unwrap(),
+        None,
+        "a cancelled push reports nothing"
+    );
+    drop(held);
+    assert!(!f.holds_client(), "the last lease took its client with it");
+    assert_eq!(
+        f.push_host().await,
+        None,
+        "no connection, nothing to report"
+    );
+    assert_eq!(f.supervisor.take(), Vec::new());
+
+    // A failure's warning outlives the connection, but not `forget`.
+    let _lease = f.connect().await;
+    f.supervisor.take();
+    f.supervisor.answer(Answer::Refused);
+    f.choose(None, false, false).await;
+    assert_eq!(
+        f.push_host().await.as_deref(),
+        Some("could not remove the managed GitHub token")
+    );
+    assert!(f.delivery.warning(f.row.id).is_some());
+    f.delivery.forget(f.row.id);
+    assert_eq!(f.delivery.warning(f.row.id), None);
+    assert!(!f.holds_client());
+    assert_eq!(f.push_host().await, None);
+}
+
+/// Why it matters: the helm gives up on a request at the pass deadline, but
+/// the supervisor may still apply it (R-4FXJF). Had the slot kept the stamp of
+/// what was there before, a save back to that value would compare equal and
+/// send nothing, and the host would keep launching with the abandoned
+/// content while the host's details show the saved choice.
+///
+/// Specified: a host connected with Claude Code at the first URL has its
+/// launch credentials stamped. A save of a second URL is sent, applied and
+/// never answered; with the clock paused once the request is read, the pass
+/// runs out its command timeout, the host warns that delivery timed out, the
+/// launch credentials stamps are unknown and the GitHub stamp is as it was.
+/// Saving the first URL again sends the launch credentials once more, and
+/// the file holds the first URL's document.
+#[farhelm_testtrace::test]
+async fn a_delivery_abandoned_at_the_deadline_is_resent_when_the_save_returns() {
+    let f = SshFixture::new().await;
+    f.choose(Some("https://first.example/v1"), true, false)
+        .await;
+    let _lease = f.connect().await;
+    f.supervisor.take();
+    let stamped = f.delivery.read_record(&f.row).await.unwrap();
+    assert!(
+        stamped.claude_environment.is_some(),
+        "premise: the launch credentials are stamped"
+    );
+
+    f.supervisor.answer(Answer::AppliedUnanswered);
+    f.choose(Some("https://second.example/v1"), true, false)
+        .await;
+    let read_before = *f.supervisor.read.borrow();
+    let push = f.spawn_push_host();
+    f.supervisor.await_read(read_before + 1).await;
+    // The request is applied and the pass now only waits for its answer,
+    // with nothing on the blocking pool, so the paused clock can run
+    // straight on to the reply bound and then the pass deadline.
+    tokio::time::pause();
+    f.await_warning(Some(TIMED_OUT)).await;
+    assert_eq!(push.await.unwrap(), Some(still_delivering()));
+    tokio::time::resume();
+    assert_eq!(
+        agent_document(
+            f.supervisor
+                .file(CredentialFileSlot::AgentCredentials)
+                .as_ref()
+        ),
+        both_agents("https://second.example/v1", FIRST),
+        "premise: the abandoned request took effect"
+    );
+    let record = f.delivery.read_record(&f.row).await.unwrap();
+    assert_eq!(
+        (record.claude_environment, record.codex_environment),
+        (None, None),
+        "the abandoned slot is unknown"
+    );
+    assert_eq!(
+        record.github, stamped.github,
+        "the other slot keeps its stamp"
+    );
+
+    f.supervisor.take();
+    f.supervisor.answer(Answer::Synced);
+    f.choose(Some("https://first.example/v1"), true, false)
+        .await;
+    assert_eq!(f.push_host().await, None);
+    let requests = f.supervisor.take();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0].0, CredentialFileSlot::AgentCredentials);
+    assert_eq!(
+        agent_document(
+            f.supervisor
+                .file(CredentialFileSlot::AgentCredentials)
+                .as_ref()
+        ),
+        both_agents("https://first.example/v1", FIRST)
+    );
+    assert_eq!(f.delivery.warning(f.row.id), None);
+}
+
+/// Why it matters: a connection ending abandons a request the same way the
+/// deadline does (its push is cancelled with the lease) while the supervisor
+/// may still apply it. Here the abandoned request withdrew a GitHub token, so
+/// without the unknown stamp, choosing the token again and reconnecting
+/// would send nothing and the host's sessions would lack it.
+///
+/// Specified: a host connected with GitHub token `git-work` has the token
+/// stamped. Withdrawing it while the supervisor applies requests without
+/// answering sends the removal; ending the connection then cancels the push,
+/// which reports nothing, the file is gone and the GitHub stamp is unknown.
+/// Choosing the token again and reconnecting sends the token alone (the
+/// launch credentials' stamp was never touched), and the file holds it.
+#[farhelm_testtrace::test]
+async fn a_delivery_abandoned_with_its_connection_is_resent_on_reconnect() {
+    let f = SshFixture::new().await;
+    f.choose(None, false, true).await;
+    let lease = f.connect().await;
+    assert_eq!(
+        f.supervisor.take().len(),
+        2,
+        "premise: the first connect settled both files"
+    );
+    assert_eq!(
+        f.supervisor
+            .file(CredentialFileSlot::GithubToken)
+            .as_deref(),
+        Some("fictional-github-first")
+    );
+
+    f.supervisor.answer(Answer::AppliedUnanswered);
+    f.choose(None, false, false).await;
+    let read_before = *f.supervisor.read.borrow();
+    let push = f.spawn_push_host();
+    f.supervisor.await_read(read_before + 1).await;
+    drop(lease);
+    assert_eq!(
+        push.await.unwrap(),
+        None,
+        "a push cancelled with its connection reports nothing"
+    );
+    assert_eq!(
+        f.supervisor.take(),
+        [(CredentialFileSlot::GithubToken, None)]
+    );
+    assert_eq!(
+        f.supervisor.file(CredentialFileSlot::GithubToken),
+        None,
+        "premise: the abandoned removal took effect"
+    );
+    assert_eq!(f.delivery.read_record(&f.row).await.unwrap().github, None);
+
+    f.supervisor.answer(Answer::Synced);
+    f.choose(None, false, true).await;
+    let _lease = f.connect().await;
+    assert_eq!(
+        f.supervisor.take(),
+        [(
+            CredentialFileSlot::GithubToken,
+            Some("fictional-github-first".into())
+        )]
+    );
+    assert_eq!(
+        f.supervisor
+            .file(CredentialFileSlot::GithubToken)
+            .as_deref(),
+        Some("fictional-github-first")
+    );
+}
+
+/// A real supervisor on a temporary state directory, for tests that need its
+/// own credential file fence across several connections (R-4FXJF) rather
+/// than a stand-in's scripted answers.
+struct RealSupervisor {
+    _state: tempfile::TempDir,
+    supervisor: Arc<farhelm_supervisor::service::Supervisor>,
+    token_file: PathBuf,
+}
+
+impl RealSupervisor {
+    async fn start() -> Self {
+        let state = tempfile::tempdir().unwrap();
+        let supervisor = farhelm_supervisor::service::Supervisor::new_with_exe(
+            state.path(),
+            std::env::current_exe().unwrap(),
+        )
+        .await
+        .unwrap();
+        let token_file = farhelm_common::github_token::host_file(state.path());
+        Self {
+            _state: state,
+            supervisor,
+            token_file,
+        }
+    }
+
+    /// A new connection from one helm, served by the supervisor's own
+    /// connection handler and declared as the helm's host connection the way
+    /// the connection manager's hello declares it, so the supervisor admits
+    /// it with the next admission number. The returned [`Sent`] records what
+    /// the helm wrote on it.
+    async fn connect(&self, host: HostId) -> (Arc<SupervisorClient>, Sent) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (ours, relay_helm) = tokio::io::duplex(64 * 1024);
+        let (relay_supervisor, theirs) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(farhelm_supervisor::service::handle_connection(
+            Arc::clone(&self.supervisor),
+            theirs,
+        ));
+        // A relay between the two pipes, so the helm's side can be recorded:
+        // the supervisor's answers pass straight through, and the helm's
+        // bytes are copied into `sent` on their way. A close passes both
+        // ways, as on a real connection: the helm side ending shuts the
+        // supervisor's pipe, and the supervisor side ending shuts the
+        // helm's. Without the shutdown a split half would keep the pipe
+        // open and the reader would never see EOF.
+        let sent = Sent::default();
+        let (mut from_helm, mut to_helm) = tokio::io::split(relay_helm);
+        let (mut from_supervisor, mut to_supervisor) = tokio::io::split(relay_supervisor);
+        tokio::spawn(async move {
+            let _ = tokio::io::copy(&mut from_supervisor, &mut to_helm).await;
+            let _ = to_helm.shutdown().await;
+        });
+        tokio::spawn({
+            let sent = sent.clone();
+            async move {
+                let mut buf = vec![0; 16 * 1024];
+                while let Ok(n @ 1..) = from_helm.read(&mut buf).await {
+                    sent.0.lock().unwrap().extend_from_slice(&buf[..n]);
+                    if to_supervisor.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                }
+                let _ = to_supervisor.shutdown().await;
+            }
+        });
+        let (r, w) = tokio::io::split(ours);
+        let hello = farhelm_proto::HelmHello {
+            identity: farhelm_proto::HelmIdentity {
+                id: "a".repeat(64),
+                tag: "ab12".into(),
+            },
+            answers_agent_requests: true,
+            expected_host_identity: None,
+            take_over: None,
+        };
+        let client = SupervisorClient::start_for_host(r, w, Arc::default(), host, hello)
+            .await
+            .expect("the supervisor admits the helm");
+        (client, sent)
+    }
+
+    /// The token file's content in the supervisor's state directory, or
+    /// `None` when there is none.
+    fn token(&self) -> Option<String> {
+        std::fs::read_to_string(&self.token_file).ok()
+    }
+}
+
+/// Every byte one helm connection to a [`RealSupervisor`] wrote towards it,
+/// so a test can establish whether that connection ever sent a credential
+/// file request rather than infer it from the outcome it is testing.
+#[derive(Clone, Default)]
+struct Sent(Arc<Mutex<Vec<u8>>>);
+
+impl Sent {
+    /// Whether a `SyncCredentialFile` request has crossed the connection.
+    /// Control messages travel as JSON, so the request's snake_case type tag
+    /// is in the bytes whenever one was sent. Nothing else these tests send
+    /// carries it, so its absence means no request crossed.
+    fn credential_request(&self) -> bool {
+        let tag = br#""sync_credential_file""#;
+        self.0
+            .lock()
+            .unwrap()
+            .windows(tag.len())
+            .any(|window| window == tag)
+    }
+}
+
+/// Why it matters: during a reconnect the old connection's lease and the new
+/// one's overlap, and either can end first (R-XVWGW). When the newer one ends
+/// while the older is still live, saves go back to the older connection. The
+/// supervisor takes them there only if the newer connection never delivered:
+/// once it has, the supervisor's fence stays on it after it ends (R-4FXJF),
+/// so the older connection's delivery is refused as Replaced. With no newer
+/// lease to deliver instead, that refusal must be reported as a failed save,
+/// or the host would keep a withdrawn credential while Farhelm showed
+/// nothing wrong (R-0FYHC). Two stand-in supervisors could not show this:
+/// the fence spans connections.
+///
+/// Specified, against one real supervisor: an older connection connects (its
+/// pass settles both files), then a newer one connects and ends without
+/// having sent a credential file request; a save of GitHub token `git-work`
+/// then goes over the older connection, reports no failure and installs the
+/// token. A second newer connection connects; withdrawing the token goes over
+/// it (a credential file request is seen on that connection), reports no
+/// failure and removes the file. Once that connection ends, choosing the
+/// token again goes over the older connection, and the save reports the
+/// GitHub token's install failure, the host's warning shows it, the GitHub
+/// stamp is unknown and the file is still gone. Once the older lease ends
+/// too, the host holds no client.
+#[farhelm_testtrace::test]
+async fn a_newer_connection_ending_hands_delivery_back_to_the_older_one() {
+    let f = SshFixture::new().await;
+    let supervisor = RealSupervisor::start().await;
+    let (fixture, real) = (&f, &supervisor);
+    let connect = move || async move {
+        let (client, sent) = real.connect(fixture.row.id).await;
+        let lease = fixture
+            .delivery
+            .connect_supervisor(&fixture.row, client, &fixture.events)
+            .await
+            .expect("an ordinary SSH host holds a lease while connected");
+        (lease, sent)
+    };
+    let (older, _) = connect().await;
+
+    let (idle, idle_sent) = connect().await;
+    drop(idle);
+    assert!(
+        !idle_sent.credential_request(),
+        "premise: the idle connection's pass found both slots settled and sent nothing"
+    );
+    assert!(f.holds_client(), "the older connection is still live");
+    f.choose(None, false, true).await;
+    assert_eq!(
+        f.push_host().await,
+        None,
+        "a newer connection that never delivered leaves the older one usable"
+    );
+    assert_eq!(
+        supervisor.token().as_deref(),
+        Some("fictional-github-first")
+    );
+
+    let (newer, newer_sent) = connect().await;
+    f.choose(None, false, false).await;
+    assert_eq!(f.push_host().await, None);
+    assert!(
+        newer_sent.credential_request(),
+        "the newer connection delivered, so the recording sees a request when one is sent"
+    );
+    assert_eq!(
+        supervisor.token(),
+        None,
+        "the newest connection is the route"
+    );
+
+    drop(newer);
+    assert!(f.holds_client(), "the older connection is still live");
+    f.choose(None, false, true).await;
+    let failure = "could not install the GitHub token";
+    assert_eq!(f.push_host().await.as_deref(), Some(failure));
+    assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(failure));
+    assert_eq!(f.delivery.read_record(&f.row).await.unwrap().github, None);
+    assert_eq!(supervisor.token(), None);
+
+    drop(older);
+    assert!(!f.holds_client());
+}
+
+/// Why it matters: a pass that finds no route to the host delivers nothing,
+/// so it has nothing to say about the files there. When such a pass
+/// published its empty result as the host's warning, an earlier delivery
+/// failure vanished from the host's details although the host still held
+/// the content the failure was about.
+///
+/// Specified: after a refused delivery leaves a warning, a lease with no
+/// supervisor client (as when the connection carrying the client has ended
+/// but another lease is still current) runs each kind of pass with no route,
+/// a host save's push, a connect pass and a credential replacement's push,
+/// and every one leaves the warning as it was, reports no failure and sends
+/// nothing.
+#[farhelm_testtrace::test]
+async fn a_pass_with_no_route_leaves_an_earlier_warning_in_place() {
+    let f = SshFixture::new().await;
+    f.choose(Some("https://first.example/v1"), false, false)
+        .await;
+    f.supervisor.answer(Answer::Refused);
+    let lease = f.connect().await;
+    let failure = "could not install the managed launch credentials";
+    assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(failure));
+    drop(lease);
+    f.supervisor.take();
+
+    let _routeless = f.delivery.enter(&f.row);
+    assert!(
+        !f.holds_client(),
+        "premise: the current lease carries no route"
+    );
+    assert_eq!(f.push_host().await, None);
+    assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(failure));
+
+    f.delivery.connect(&f.row, &f.events).await;
+    assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(failure));
+
+    assert!(
+        f.delivery
+            .entries
+            .lock()
+            .unwrap()
+            .get(&f.row.id)
+            .is_some_and(|entry| entry
+                .live
+                .lock()
+                .unwrap()
+                .binding
+                .as_ref()
+                .is_some_and(|(_, binding)| binding.uses("work"))),
+        "premise: the connect pass recorded a selection the replacement's push picks up"
+    );
+    let reply_by = Instant::now() + crate::sessions::HOST_REPLY_BOUND;
+    assert_eq!(f.delivery.push("work", reply_by, &f.events).await, []);
+    assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(failure));
+    assert_eq!(f.supervisor.take(), Vec::new());
+}
+
+/// A clock for [`DeliveryOrders`] that reads `micros`, so a test can hold it
+/// still, move it on or set it back.
+fn test_clock(micros: &Arc<std::sync::atomic::AtomicU64>) -> OrderClock {
+    let micros = Arc::clone(micros);
+    Arc::new(move || micros.load(Ordering::SeqCst))
+}
+
+/// Why it matters: on one connection the supervisor applies a delivery only
+/// when its order is above the last one tried on its slot (R-4FXJF), so this
+/// helm's orders for one host and slot must keep growing, even when its clock
+/// stands still or steps back. They must also never wrap or follow a Behind
+/// to `u64::MAX`, since no order is above that one and a hostile supervisor
+/// could otherwise park the slot there (R-0FYHC).
+///
+/// Specified: with the clock at 1000, a host slot's first order is 1000 and
+/// the next 1001; the other slot and another host each start at 1000 on their
+/// own. The clock moving on to 5000 makes the next order 5000; the clock
+/// stepping back to 10 still gives 5001. Raising a slot to 9000 (a
+/// supervisor's Behind) makes its next order 9001, and raising it to 3 does
+/// not lower it (9002 next). With the clock at 0, a fresh slot's first order
+/// is 1, never 0. Raising to `u64::MAX` is refused and changes nothing (9003
+/// next); raising to `u64::MAX - 1` is taken, the next order is `u64::MAX`,
+/// and the one after that is refused without changing the slot. Forgetting a
+/// host starts its slots from the clock again and leaves other hosts alone.
+#[farhelm_testtrace::test]
+fn delivery_orders_grow_per_host_and_slot_from_the_clock() {
+    use CredentialFileSlot::{AgentCredentials as Agent, GithubToken as Github};
+    let micros = Arc::new(std::sync::atomic::AtomicU64::new(1000));
+    let orders = DeliveryOrders::new(test_clock(&micros));
+    assert_eq!(orders.next(1, Agent), Some(1000));
+    assert_eq!(orders.next(1, Agent), Some(1001), "a still clock");
+    assert_eq!(orders.next(1, Github), Some(1000), "per slot");
+    assert_eq!(orders.next(2, Agent), Some(1000), "per host");
+    micros.store(5000, Ordering::SeqCst);
+    assert_eq!(orders.next(1, Agent), Some(5000), "the clock moved on");
+    micros.store(10, Ordering::SeqCst);
+    assert_eq!(orders.next(1, Agent), Some(5001), "the clock stepped back");
+    assert!(orders.raise(1, Agent, 9000));
+    assert_eq!(
+        orders.next(1, Agent),
+        Some(9001),
+        "above the supervisor's order"
+    );
+    assert!(orders.raise(1, Agent, 3));
+    assert_eq!(
+        orders.next(1, Agent),
+        Some(9002),
+        "a lower order never lowers it"
+    );
+    micros.store(0, Ordering::SeqCst);
+    assert_eq!(orders.next(3, Github), Some(1), "never 0");
+
+    assert!(
+        !orders.raise(1, Agent, u64::MAX),
+        "no order is above u64::MAX"
+    );
+    assert_eq!(
+        orders.next(1, Agent),
+        Some(9003),
+        "a refused raise changes nothing"
+    );
+    assert!(orders.raise(1, Agent, u64::MAX - 1));
+    assert_eq!(orders.next(1, Agent), Some(u64::MAX));
+    assert_eq!(orders.next(1, Agent), None, "orders never wrap");
+    assert_eq!(
+        orders.next(1, Agent),
+        None,
+        "a refused order changes nothing"
+    );
+
+    micros.store(70, Ordering::SeqCst);
+    orders.forget(1);
+    assert_eq!(
+        orders.next(1, Agent),
+        Some(70),
+        "a forgotten host starts over"
+    );
+    assert_eq!(orders.next(2, Agent), Some(1001), "other hosts keep theirs");
+}
+
+/// Why it matters: after a Behind answer the helm resends above the
+/// supervisor's order, and that resend is answered Behind again only when
+/// something else keeps delivering above this helm. Resending without limit
+/// would hold the host's delivery lock against such a peer, and treating it
+/// as delivered would record content that is not on the host. So the second
+/// Behind in a row is a failure, reported like any refused push (R-0FYHC).
+///
+/// Specified: with the stand-in answering every request Behind with an order
+/// far above the clock, saving a GitHub token for a connected host sends the
+/// token twice, first below that order and then above it, and nothing more.
+/// The save reports the GitHub token's install failure, the host's warning
+/// shows it and the GitHub stamp is unknown. Once the stand-in answers Synced
+/// again, the next save delivers the token and clears the warning.
+#[farhelm_testtrace::test]
+async fn a_second_behind_answer_is_reported_as_a_failed_delivery() {
+    const AHEAD: u64 = 1 << 62;
+    let f = SshFixture::new().await;
+    let _lease = f.connect().await;
+    f.supervisor.take();
+    let read_before = f.supervisor.orders.lock().unwrap().len();
+    assert_eq!(
+        f.delivery.warning(f.row.id),
+        None,
+        "premise: no warning yet"
+    );
+    assert!(
+        wall_clock_micros() < AHEAD,
+        "premise: the stand-in's order is above anything the clock gives"
+    );
+
+    f.supervisor.answer(Answer::Behind(AHEAD));
+    f.save(None, false, true).await;
+    let failure = "could not install the GitHub token";
+    assert_eq!(f.push_host().await.as_deref(), Some(failure));
+    assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(failure));
+    assert_eq!(
+        f.supervisor.take(),
+        [
+            (
+                CredentialFileSlot::GithubToken,
+                Some("fictional-github-first".into())
+            ),
+            (
+                CredentialFileSlot::GithubToken,
+                Some("fictional-github-first".into())
+            ),
+        ],
+        "one send and one resend, no more"
+    );
+    let orders = f.supervisor.orders.lock().unwrap()[read_before..].to_vec();
+    assert!(
+        orders[0].1 < AHEAD && orders[1].1 > AHEAD,
+        "the resend goes out above the supervisor's order: {orders:?}"
+    );
+    assert_eq!(f.delivery.read_record(&f.row).await.unwrap().github, None);
+
+    f.supervisor.answer(Answer::Synced);
+    f.save(None, false, true).await;
+    assert_eq!(f.push_host().await, None);
+    assert_eq!(f.delivery.warning(f.row.id), None);
+    assert_eq!(
+        f.supervisor
+            .file(CredentialFileSlot::GithubToken)
+            .as_deref(),
+        Some("fictional-github-first")
+    );
+}
+
+/// Why it matters: a Behind answer raises this helm's orders to the
+/// supervisor's, and no order is above `u64::MAX`. Following a Behind there
+/// would leave the slot with no order left to send, and the answer comes from
+/// the supervisor, which the helm does not trust that far (R-KT45S); wrapping
+/// would send an order the supervisor takes as stale. So such an answer fails
+/// the delivery the way any refusal does and raises nothing (R-0FYHC).
+///
+/// Specified: with the stand-in answering Behind with `u64::MAX`, saving a
+/// GitHub token for a connected host sends the token once, with no resend;
+/// the save reports the GitHub token's install failure, the host's warning
+/// shows it and the GitHub stamp is unknown. Once the stand-in answers Synced
+/// again, the next save delivers the token under an order the clock gives
+/// (far below `u64::MAX`) and clears the warning.
+#[farhelm_testtrace::test]
+async fn a_behind_at_the_largest_order_fails_without_raising() {
+    let f = SshFixture::new().await;
+    let _lease = f.connect().await;
+    f.supervisor.take();
+    assert_eq!(
+        f.delivery.warning(f.row.id),
+        None,
+        "premise: no warning yet"
+    );
+
+    f.supervisor.answer(Answer::Behind(u64::MAX));
+    f.save(None, false, true).await;
+    let failure = "could not install the GitHub token";
+    assert_eq!(f.push_host().await.as_deref(), Some(failure));
+    assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(failure));
+    assert_eq!(
+        f.supervisor.take(),
+        [(
+            CredentialFileSlot::GithubToken,
+            Some("fictional-github-first".into())
+        )],
+        "no resend: no order is above the supervisor's"
+    );
+    assert_eq!(f.delivery.read_record(&f.row).await.unwrap().github, None);
+
+    f.supervisor.answer(Answer::Synced);
+    let read_before = f.supervisor.orders.lock().unwrap().len();
+    f.save(None, false, true).await;
+    assert_eq!(f.push_host().await, None);
+    assert_eq!(f.delivery.warning(f.row.id), None);
+    let orders = f.supervisor.orders.lock().unwrap()[read_before..].to_vec();
+    assert_eq!(orders.len(), 1, "{orders:?}");
+    assert!(
+        orders[0].1 < 1 << 62,
+        "the Behind answer must not have raised the order: {orders:?}"
+    );
+    assert_eq!(
+        f.supervisor
+            .file(CredentialFileSlot::GithubToken)
+            .as_deref(),
+        Some("fictional-github-first")
+    );
+}
+
+/// Why it matters: a Replaced answer on the host's newest live lease means a
+/// connection that has ended since (or another helm's, after a take-over)
+/// has fenced this one out (R-4FXJF), and no newer pass is coming to deliver
+/// the slot. Reporting nothing there would leave the host with whatever the
+/// supervisor last applied, a withdrawn credential included, while Farhelm
+/// showed nothing wrong (R-42X20). So it is a failed delivery like any
+/// refusal (R-0FYHC).
+///
+/// Specified: with one live lease and the stand-in answering every request
+/// Replaced, a save of GitHub token `git-work` sends the token once (no
+/// resend), reports the GitHub token's install failure, the host's warning
+/// shows it and the GitHub stamp is unknown. A replacement of the endpoint
+/// token `work`, which the host's saved Claude choice uses, reports the
+/// launch credentials' failure too. Once the stand-in answers Synced again,
+/// the next save delivers both files and clears the warning.
+#[farhelm_testtrace::test]
+async fn a_replaced_answer_on_the_newest_lease_is_a_failed_push() {
+    let f = SshFixture::new().await;
+    let _lease = f.connect().await;
+    f.supervisor.take();
+    assert_eq!(
+        f.delivery.warning(f.row.id),
+        None,
+        "premise: no warning yet"
+    );
+
+    f.supervisor.answer(Answer::Replaced);
+    f.save(None, false, true).await;
+    let failure = "could not install the GitHub token";
+    assert_eq!(f.push_host().await.as_deref(), Some(failure));
+    assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(failure));
+    assert_eq!(
+        f.supervisor.take(),
+        [(
+            CredentialFileSlot::GithubToken,
+            Some("fictional-github-first".into())
+        )],
+        "no resend after Replaced"
+    );
+    assert_eq!(f.delivery.read_record(&f.row).await.unwrap().github, None);
+
+    f.save(Some("https://first.example/v1"), false, true).await;
+    let reply_by = Instant::now() + crate::sessions::HOST_REPLY_BOUND;
+    let failures = f.delivery.push("work", reply_by, &f.events).await;
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(
+        f.delivery.warning(f.row.id).as_deref(),
+        Some("could not install the managed launch credentials")
+    );
+    f.supervisor.take();
+
+    f.supervisor.answer(Answer::Synced);
+    assert_eq!(f.push_host().await, None);
+    assert_eq!(f.delivery.warning(f.row.id), None);
+    assert_eq!(
+        by_slot(f.supervisor.take())
+            .iter()
+            .map(|(slot, _)| *slot)
+            .collect::<Vec<_>>(),
+        [
+            CredentialFileSlot::AgentCredentials,
+            CredentialFileSlot::GithubToken
+        ]
+    );
+}
+
+/// Why it matters: a Replaced answer can reach a pass while a newer lease of
+/// the host is live. A real supervisor produces it after a hand-back: a newer
+/// connection delivered and then ended, so deliveries went back to the older
+/// connection (R-XVWGW), which the supervisor's fence refuses (R-4FXJF); a
+/// third connection's lease then registers before the older pass's answer
+/// arrives. That third lease's own pass, which waits for this one to release
+/// the host, delivers the slot this pass left unknown, so reporting the
+/// refusal as well would show the user a failure that is being repaired as
+/// it shows (R-0FYHC). The stand-in answers Replaced in place of the fenced
+/// supervisor, and the second stand-in is the third connection.
+///
+/// Specified: with the older lease the only one, a save of Claude's endpoint
+/// and GitHub token `git-work` starts its push, and the stand-in reads the
+/// launch credentials and holds its Replaced answer. A newer lease over a
+/// second stand-in registers while the push is held. Once the answer is
+/// released, the push reports no failure, publishes no warning and sends
+/// nothing more over the older connection (the pass stops at the first
+/// slot). The newer lease's connect pass then sends both files over the newer
+/// connection, and the host still shows no warning.
+#[farhelm_testtrace::test]
+async fn a_replaced_answer_on_an_older_lease_leaves_the_slot_to_the_newer_one() {
+    let f = SshFixture::new().await;
+    let _older = f.connect().await;
+    f.supervisor.take();
+
+    f.supervisor.answer(Answer::Replaced);
+    f.supervisor.hold(true);
+    f.save(Some("https://first.example/v1"), false, true).await;
+    let read_before = *f.supervisor.read.borrow();
+    let push = f.spawn_push_host();
+    f.supervisor.await_read(read_before + 1).await;
+
+    let newer_supervisor = StandInSupervisor::start().await;
+    let connecting = tokio::spawn({
+        let (delivery, row, events, client) = (
+            Arc::clone(&f.delivery),
+            f.row.clone(),
+            Arc::clone(&f.events),
+            Arc::clone(&newer_supervisor.client),
+        );
+        async move { delivery.connect_supervisor(&row, client, &events).await }
+    });
+    wait_until("the newer lease has registered", || {
+        f.delivery
+            .entries
+            .lock()
+            .unwrap()
+            .get(&f.row.id)
+            .is_some_and(|entry| entry.live.lock().unwrap().supervisors.len() == 2)
+    })
+    .await;
+    f.supervisor.hold(false);
+
+    assert_eq!(push.await.unwrap(), None, "not a failed save");
+    assert_eq!(
+        f.supervisor
+            .take()
+            .iter()
+            .map(|(slot, _)| *slot)
+            .collect::<Vec<_>>(),
+        [CredentialFileSlot::AgentCredentials],
+        "the pass stops at the Replaced answer"
+    );
+    let _newer = connecting
+        .await
+        .unwrap()
+        .expect("an ordinary SSH host holds a lease while connected");
+    assert_eq!(
+        by_slot(newer_supervisor.take())
+            .iter()
+            .map(|(slot, _)| *slot)
+            .collect::<Vec<_>>(),
+        [
+            CredentialFileSlot::AgentCredentials,
+            CredentialFileSlot::GithubToken
+        ],
+        "the newer lease's pass delivers what the older one left"
+    );
+    assert_eq!(f.delivery.warning(f.row.id), None);
+}
+
+/// Why it matters: removing a host and adopting another identity forget the
+/// host's runtime delivery state through [`CredentialDelivery::forget`]
+/// (R-GNCXH), and its delivery orders are part of it. Keeping them would let
+/// a hostile supervisor's Behind answer, given to the install being replaced,
+/// follow the host to its successor (R-KT45S). Dropping them is safe because
+/// the next delivery goes out on a newer connection, whose first request
+/// fences out anything still sent on an older one (R-0FYHC, R-4FXJF). This
+/// pins what `forget` does to the orders; that adoption calls it is pinned by
+/// the host routes' adoption test, and removal's call is checked by review.
+///
+/// Specified: with the clock at 1000, a connected host's GitHub token goes out
+/// at an order of at least 1000. After the clock is set back to 10 and the
+/// host is forgotten, the next connection's removal of the token goes out at
+/// order 10, the clock's, not above the orders issued before.
+#[farhelm_testtrace::test]
+async fn forgetting_a_host_starts_its_delivery_orders_from_the_clock() {
+    let mut f = SshFixture::new().await;
+    let micros = Arc::new(std::sync::atomic::AtomicU64::new(1000));
+    Arc::get_mut(&mut f.delivery)
+        .expect("premise: the fixture holds the only handle on its delivery")
+        .orders = DeliveryOrders::new(test_clock(&micros));
+    let lease = f.connect().await;
+    f.save(None, false, true).await;
+    assert_eq!(f.push_host().await, None);
+    let &(slot, before) = f
+        .supervisor
+        .orders
+        .lock()
+        .unwrap()
+        .last()
+        .expect("premise: the token was sent");
+    assert_eq!(slot, CredentialFileSlot::GithubToken);
+    assert!(before >= 1000, "premise: ordered from the clock: {before}");
+    drop(lease);
+
+    micros.store(10, Ordering::SeqCst);
+    f.delivery.forget(f.row.id);
+    let _lease = f.connect().await;
+    f.supervisor.take();
+    f.save(None, false, false).await;
+    assert_eq!(f.push_host().await, None);
+    assert_eq!(
+        f.supervisor.orders.lock().unwrap().last(),
+        Some(&(CredentialFileSlot::GithubToken, 10)),
+        "a forgotten host's orders start from the clock again"
+    );
+    assert_eq!(f.supervisor.file(CredentialFileSlot::GithubToken), None);
+}
+
+// ---------------------------------------------------------------------------
+// Cross-helm take-overs against one real supervisor (R-VFXDK)
+// ---------------------------------------------------------------------------
+
+/// Dials one real supervisor for `host` only and counts the dials, so a test
+/// can tell when the host's connection actor has begun its next connection
+/// (the actor dials only from the top of its loop, after the previous pass
+/// and everything it was awaiting have been dropped). Other rows fail to
+/// dial, so no second row of the same helm can reach the supervisor and no
+/// second row can record its identity as a duplicate.
+///
+/// While `panic_dials` is set, a dial panics instead, which retires the
+/// host's actor the way any panic in it does; a Retry then replaces the
+/// actor rather than nudging it.
+struct CountingSocket {
+    supervisor: Arc<farhelm_supervisor::service::Supervisor>,
+    host: HostId,
+    dials: watch::Sender<usize>,
+    panic_dials: AtomicBool,
+}
+
+impl CountingSocket {
+    fn new(supervisor: Arc<farhelm_supervisor::service::Supervisor>, host: HostId) -> Arc<Self> {
+        Arc::new(Self {
+            supervisor,
+            host,
+            dials: watch::channel(0).0,
+            panic_dials: AtomicBool::new(false),
+        })
+    }
+}
+
+impl crate::transport::HostTransport for CountingSocket {
+    fn connect<'a>(
+        &'a self,
+        row: &'a HostRow,
+    ) -> Pin<
+        Box<dyn Future<Output = anyhow::Result<crate::transport::TransportConnection>> + Send + 'a>,
+    > {
+        Box::pin(async move {
+            anyhow::ensure!(row.id == self.host, "not this test's host");
+            self.dials.send_modify(|dials| *dials += 1);
+            assert!(
+                !self.panic_dials.load(Ordering::SeqCst),
+                "scripted dial panic: retires the host's actor"
+            );
+            let (ours, theirs) = tokio::io::duplex(64 * 1024);
+            tokio::spawn(farhelm_supervisor::service::handle_connection(
+                Arc::clone(&self.supervisor),
+                theirs,
+            ));
+            let (r, w) = tokio::io::split(ours);
+            Ok(crate::transport::TransportConnection::plain((
+                Box::new(r),
+                Box::new(w),
+            )))
+        })
+    }
+}
+
+/// Wait, bounded, until `host` reports another helm as its owner, and return
+/// what Take over needs: the host identity and the owner's revision.
+async fn owned_elsewhere(
+    manager: &crate::manager::ConnectionManager,
+    host: HostId,
+) -> (String, String) {
+    use crate::manager::HostState;
+    let state = tokio::time::timeout(
+        Duration::from_secs(5),
+        manager.wait_for_state(host, |state| {
+            matches!(state, HostState::OwnedElsewhere { .. })
+        }),
+    )
+    .await
+    .expect("the host should report the other helm as its owner")
+    .expect("the host's actor is running");
+    let HostState::OwnedElsewhere {
+        host_identity,
+        owner,
+    } = state
+    else {
+        unreachable!("wait_for_state checks the phase");
+    };
+    (host_identity, owner.owner_revision)
+}
+
+/// Wait, bounded, until `host` shows connected, failing with `why`.
+async fn connected(manager: &crate::manager::ConnectionManager, host: HostId, why: &str) {
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        manager.wait_for_state(host, crate::manager::HostState::is_connected),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("{why}"))
+    .expect("the host's actor is running");
+}
+
+/// Two helms and one real supervisor, at the point every cross-helm
+/// take-over test starts from: helm "ours" has an ordinary SSH host that
+/// selects GitHub token `git-work` and delivered it to the supervisor; helm
+/// "other" then took the supervisor over as its local host, which removed
+/// the token file (both asserted as premises). "Ours" now sees the host
+/// owned elsewhere, with its choices and stamps unchanged.
+///
+/// Both helms have a delivery service, as every production helm does; the
+/// local-host removal belongs to it. `ours_delivery` is the very instance
+/// "ours" uses, so a test can hold the host's delivery lock.
+struct TakeOverFixture {
+    _root: tempfile::TempDir,
+    token_file: PathBuf,
+    socket: Arc<CountingSocket>,
+    ours: Arc<crate::manager::ConnectionManager>,
+    ours_store: HelmStore,
+    ours_delivery: Arc<CredentialDelivery>,
+    host: HostId,
+    other: Arc<crate::manager::ConnectionManager>,
+}
+
+impl TakeOverFixture {
+    async fn new() -> Self {
+        Self::with_ours_clock(None).await
+    }
+
+    /// [`Self::new`], with helm "ours" ordering its deliveries from `clock`
+    /// instead of the wall clock when one is given.
+    async fn with_ours_clock(clock: Option<OrderClock>) -> Self {
+        use crate::manager::{Cadence, ConnectionManager};
+        let root = tempfile::tempdir().unwrap();
+        let state_dir = root.path().join("supervisor");
+        let supervisor = farhelm_supervisor::service::Supervisor::new_with_exe(
+            &state_dir,
+            std::env::current_exe().unwrap(),
+        )
+        .await
+        .unwrap();
+        let cadence = Cadence {
+            connect_backoff: Vec::new(),
+            reprobe: Duration::from_secs(60),
+            ..Cadence::default()
+        };
+
+        let ours_store = HelmStore::open(&root.path().join("ours.db")).await.unwrap();
+        ours_store
+            .create_credential(CreateCredential {
+                name: "git-work".into(),
+                kind: CredentialKind::GithubToken,
+                secret: "fictional-github-token".into(),
+            })
+            .await
+            .unwrap();
+        let host = ours_store
+            .add_ssh_host("user@build.example", None, None)
+            .await
+            .unwrap();
+        ours_store
+            .save_host_credentials(
+                host,
+                crate::credentials::StoredHostCredentials {
+                    github_token_credential: Some("git-work".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let mut ours_delivery = CredentialDelivery::detached(ours_store.clone());
+        if let Some(clock) = clock {
+            Arc::get_mut(&mut ours_delivery)
+                .expect("premise: nothing else holds the new service yet")
+                .orders = DeliveryOrders::new(clock);
+        }
+        let socket = CountingSocket::new(Arc::clone(&supervisor), host);
+        let ours = ConnectionManager::start_with_providers(
+            ours_store.clone(),
+            Arc::clone(&socket) as Arc<dyn crate::transport::HostTransport>,
+            cadence.clone(),
+            crate::environment::Providers::default(),
+            Some(Arc::clone(&ours_delivery)),
+        )
+        .await
+        .unwrap();
+        let token_file = farhelm_common::github_token::host_file(&state_dir);
+        connected(&ours, host, "the first helm should claim the supervisor").await;
+
+        let other_store = HelmStore::open(&root.path().join("other.db"))
+            .await
+            .unwrap();
+        let other_host = local_row(&other_store).await.id;
+        let other = ConnectionManager::start_with_providers(
+            other_store.clone(),
+            CountingSocket::new(supervisor, other_host),
+            cadence,
+            crate::environment::Providers::default(),
+            Some(CredentialDelivery::detached(other_store)),
+        )
+        .await
+        .unwrap();
+        let fixture = Self {
+            _root: root,
+            token_file,
+            socket,
+            ours,
+            ours_store,
+            ours_delivery,
+            host,
+            other,
+        };
+        assert_eq!(
+            fixture.token().as_deref(),
+            Some("fictional-github-token"),
+            "premise: the first connect delivered the token"
+        );
+        let (identity, revision) = owned_elsewhere(&fixture.other, other_host).await;
+        fixture
+            .other
+            .take_over(other_host, &identity, &revision)
+            .unwrap();
+        connected(
+            &fixture.other,
+            other_host,
+            "the other helm should take over",
+        )
+        .await;
+        assert_eq!(
+            fixture.token(),
+            None,
+            "premise: taking over its local host removes the file the first helm delivered"
+        );
+        fixture
+    }
+
+    /// The token file's content in the supervisor's state directory, or
+    /// `None` when there is none.
+    fn token(&self) -> Option<String> {
+        std::fs::read_to_string(&self.token_file).ok()
+    }
+
+    /// The host's delivery lock in `ours_delivery`, held, and the lock's
+    /// reference count while nothing else of the host's delivery runs:
+    /// every waiter holds a clone while it waits, so a count above it shows
+    /// a pass waiting.
+    async fn hold_delivery_lock(
+        &self,
+    ) -> (
+        Arc<tokio::sync::Mutex<()>>,
+        tokio::sync::OwnedMutexGuard<()>,
+        usize,
+    ) {
+        let row = self
+            .ours_store
+            .list_hosts()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == self.host)
+            .unwrap();
+        let lock = Arc::clone(&self.ours_delivery.entry(&row).serial);
+        let held = Arc::clone(&lock).lock_owned().await;
+        let idle = Arc::strong_count(&lock);
+        (lock, held, idle)
+    }
+
+    async fn shutdown(self) {
+        self.other.shutdown_and_wait().await;
+        self.ours.shutdown_and_wait().await;
+    }
+}
+
+/// Why it matters: a take-over means another helm owned the supervisor
+/// until now and may have written or removed Farhelm's credential files
+/// in its state directory. This helm's delivery stamps would still match
+/// its unchanged choices, so without forgetting them the host would keep
+/// whatever the other helm left (here, nothing) while Host settings shows
+/// this helm's token. The other helm's side matters too: it manages no
+/// credentials for its local host, so a file it finds there after taking
+/// over can only be another helm's delivery, and must go.
+///
+/// Specified, against one real supervisor: helm "ours" delivers an
+/// ordinary SSH host's GitHub token to it. Helm "other" takes the
+/// supervisor over as its local host, and by the time it shows the host
+/// connected the token file is gone (the fixture's premise). "Ours" then
+/// takes it back with its choices and stamps unchanged, and by the time it
+/// shows the host connected the file holds its token again.
+#[farhelm_testtrace::test]
+async fn a_take_over_settles_credential_files_whatever_the_stamps_say() {
+    let f = TakeOverFixture::new().await;
+    let (identity, revision) = owned_elsewhere(&f.ours, f.host).await;
+    f.ours.take_over(f.host, &identity, &revision).unwrap();
+    connected(
+        &f.ours,
+        f.host,
+        "the first helm should take the supervisor back",
+    )
+    .await;
+    assert_eq!(
+        f.token().as_deref(),
+        Some("fictional-github-token"),
+        "taking back over redelivers although the stamps still matched"
+    );
+    f.shutdown().await;
+}
+
+/// Why it matters: the take-over approval is spent at the hello that uses
+/// it, so the connection after it carries no take-over. If the connection
+/// that took over ends before its settlement (R-VFXDK) finishes (a Retry, an
+/// edit, a lost connection while the step waits for the host's delivery
+/// lock), only the helm remembering the obligation keeps it from trusting
+/// stamps another helm made untrue. Without that, the host keeps whatever
+/// the other helm left (here, no token) while Host settings shows this
+/// helm's choice.
+///
+/// Specified, from the take-over fixture: "ours" takes the host back while
+/// its delivery lock is held, so the settlement is seen waiting for the lock
+/// (premise); a Retry then ends that pass, and the actor's next dial is
+/// observed before the lock is released (premise: the settling pass is
+/// gone). That next connection, made without a take-over, still settles: by
+/// the time the host shows connected, the token file holds this helm's token
+/// again although the stamps had matched throughout.
+#[farhelm_testtrace::test]
+async fn a_take_over_settlement_cut_short_is_finished_by_the_next_connection() {
+    let f = TakeOverFixture::new().await;
+    let (identity, revision) = owned_elsewhere(&f.ours, f.host).await;
+    let (lock, held, idle) = f.hold_delivery_lock().await;
+    f.ours.take_over(f.host, &identity, &revision).unwrap();
+    wait_until(
+        "the take-over's settlement waits for the host's lock",
+        || Arc::strong_count(&lock) > idle,
+    )
+    .await;
+    let mut dialed = f.socket.dials.subscribe();
+    let dials_before = *dialed.borrow_and_update();
+    assert!(
+        f.ours.retry_now(f.host).await.unwrap(),
+        "premise: Retry reached the actor"
+    );
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        dialed.wait_for(|dials| *dials > dials_before),
+    )
+    .await
+    .expect("the Retry should end the settling pass and start the next dial")
+    .expect("the fixture holds the transport");
+    drop(held);
+
+    connected(&f.ours, f.host, "the next connection should come up").await;
+    assert_eq!(
+        f.token().as_deref(),
+        Some("fictional-github-token"),
+        "the next connection settles the take-over and redelivers the token"
+    );
+    f.shutdown().await;
+}
+
+/// Why it matters: the owed settlement must survive the host's connection
+/// actor being replaced, not only its connection ending. A Retry of an
+/// actor that died (any panic retires it) or a registry sync starts a fresh
+/// actor, and the approval was spent at the take-over's hello, so the fresh
+/// actor's connection carries no take-over either. An obligation kept on the
+/// actor alone was dropped there, and the host kept whatever the other helm
+/// left while Host settings showed this helm's token.
+///
+/// Specified, from the take-over fixture: "ours" takes the host back while
+/// its delivery lock is held, so the settlement is seen waiting for the lock
+/// (premise). With dials scripted to panic, a Retry ends that pass and the
+/// actor's next dial retires it (premise: the actor that owed the
+/// settlement is gone). With dials working again and the lock released, a
+/// Retry starts a fresh actor, and by the time the host shows connected the
+/// token file holds this helm's token again although the stamps had matched
+/// throughout.
+#[farhelm_testtrace::test]
+async fn a_take_over_settlement_survives_the_actor_being_replaced() {
+    use crate::manager::HostState;
+    let f = TakeOverFixture::new().await;
+    let (identity, revision) = owned_elsewhere(&f.ours, f.host).await;
+    let (lock, held, idle) = f.hold_delivery_lock().await;
+    f.ours.take_over(f.host, &identity, &revision).unwrap();
+    wait_until(
+        "the take-over's settlement waits for the host's lock",
+        || Arc::strong_count(&lock) > idle,
+    )
+    .await;
+
+    f.socket.panic_dials.store(true, Ordering::SeqCst);
+    assert!(
+        f.ours.retry_now(f.host).await.unwrap(),
+        "premise: Retry reached the actor"
+    );
+    let retired = tokio::time::timeout(
+        Duration::from_secs(5),
+        f.ours
+            .wait_for_state(f.host, |state| matches!(state, HostState::Retired { .. })),
+    )
+    .await
+    .expect("the scripted dial panic should retire the actor")
+    .expect("the retired entry stays registered");
+    assert!(
+        matches!(&retired, HostState::Retired { reason } if reason.contains("panicked")),
+        "premise: the actor retired from the scripted panic: {retired:?}"
+    );
+    f.socket.panic_dials.store(false, Ordering::SeqCst);
+    drop(held);
+
+    assert!(
+        f.ours.retry_now(f.host).await.unwrap(),
+        "premise: Retry revived the retired actor"
+    );
+    connected(
+        &f.ours,
+        f.host,
+        "the replacement actor's connection should come up",
+    )
+    .await;
+    assert_eq!(
+        f.token().as_deref(),
+        Some("fictional-github-token"),
+        "the replacement actor settles the take-over and redelivers the token"
+    );
+    f.shutdown().await;
+}
+
+/// Why it matters: a helm's orders for a host start from its own clock and
+/// its own delivery record, neither of which knows another helm's orders, so
+/// one that takes a supervisor over from another helm can start below the
+/// order the supervisor last applied. The supervisor then answers Behind rather than
+/// writing, and unless the helm resends above that order, its choices never
+/// reach the host after taking it back: the other helm's removal stays while
+/// Host settings shows this helm's token.
+///
+/// Specified, from the take-over fixture with helm "ours" ordering from a
+/// clock stuck at 1, far behind the wall clock that helm "other" orders its
+/// removal from (premise: ours' last GitHub order is below the wall clock
+/// read before the fixture started). "Ours" takes the host back, and by the
+/// time it shows connected the token file holds its token again, the host
+/// has no delivery warning, and ours' last GitHub order is above that wall
+/// clock reading: it resent above the supervisor's order.
+#[farhelm_testtrace::test]
+async fn a_helm_whose_orders_start_below_the_supervisors_resends_above_them() {
+    let started = wall_clock_micros();
+    let f = TakeOverFixture::with_ours_clock(Some(Arc::new(|| 1))).await;
+    let github_order = || {
+        f.ours_delivery
+            .orders
+            .issued
+            .lock()
+            .unwrap()
+            .get(&f.host)
+            .map_or(0, |issued| issued.github_token)
+    };
+    assert!(
+        github_order() < started,
+        "premise: ours ordered its first delivery below the other helm's clock"
+    );
+
+    let (identity, revision) = owned_elsewhere(&f.ours, f.host).await;
+    f.ours.take_over(f.host, &identity, &revision).unwrap();
+    connected(
+        &f.ours,
+        f.host,
+        "the first helm should take the supervisor back",
+    )
+    .await;
+    assert_eq!(
+        f.token().as_deref(),
+        Some("fictional-github-token"),
+        "the token is delivered although ours' first order was behind"
+    );
+    assert_eq!(f.ours_delivery.warning(f.host), None);
+    assert!(
+        github_order() > started,
+        "ours resent above the supervisor's order, but its last order is {}",
+        github_order()
+    );
+    f.shutdown().await;
 }

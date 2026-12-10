@@ -1056,6 +1056,62 @@ pub struct HostView {
     /// reply and may retry it. Left out of the JSON when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake_outcome: Option<WakeOutcome>,
+    /// The named credentials this host's own settings select, for an ordinary
+    /// SSH host only: `Some` for every such host (all-`None` choices included,
+    /// which is what a host nobody has configured reads as), `None` for the
+    /// local host and for environment hosts, whose credentials come from their
+    /// recipe. Names only; no value ever rides this shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credentials: Option<HostCredentialsView>,
+    /// Why the latest credential delivery to this host failed, while it stays
+    /// failed: a nonfatal warning for any host with Farhelm-managed
+    /// credentials (an ordinary SSH host's own choices or an environment's
+    /// recipe). The environment and Tensorlake views keep their own nested
+    /// copies of the same warning for their existing readers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_warning: Option<String>,
+}
+
+/// An ordinary SSH host's credential choices as the helm reports them: the
+/// same `None | API endpoint` per agent and optional GitHub token a recipe
+/// offers, by catalog name.
+///
+/// Reuses the recipe's [`crate::recipes::EndpointView`], so a client renders
+/// and edits a host's choices with the same pieces it uses for a recipe.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HostCredentialsView {
+    pub claude: Option<crate::recipes::EndpointView>,
+    pub codex: Option<crate::recipes::EndpointView>,
+    pub github_token_credential: Option<String>,
+}
+
+/// The body of `PUT /api/hosts/{id}/credentials`: an ordinary SSH host's
+/// complete credential choices, replacing whatever it had.
+///
+/// A complete selection, like a recipe save: an absent or `null` field is
+/// `None` (no endpoint, no GitHub token), never "keep". Unknown fields are
+/// refused, at the top level here and inside each endpoint by
+/// [`crate::recipes::EndpointSave`], so a field a newer client sets is a
+/// clear refusal rather than silently dropped. Validated with
+/// [`crate::credentials::check_credential_selections`], the check recipes use.
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveHostCredentials {
+    pub claude: Option<crate::recipes::EndpointSave>,
+    pub codex: Option<crate::recipes::EndpointSave>,
+    pub github_token_credential: Option<String>,
+}
+
+/// The reply to a committed `PUT /api/hosts/{id}/credentials`.
+///
+/// A failed delivery does not undo the save, so it rides beside the host
+/// rather than as an error status: `delivery_failure` says why the host has
+/// not received its new choices yet (when it does is R-HK5RP's), and is
+/// `None` when delivery succeeded or had nothing to do.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SavedHostCredentials {
+    pub host: HostView,
+    pub delivery_failure: Option<String>,
 }
 
 impl HostView {

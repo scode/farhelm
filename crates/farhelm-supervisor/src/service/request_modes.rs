@@ -44,8 +44,10 @@ pub(crate) enum ExecutionClass {
     /// from waiting out a management operation or spawning a long-lived job.
     InlinePreview,
     /// Spawn a connection-owned task without general management admission.
-    /// StatFile uses this mode: the reader does not wait for filesystem work,
-    /// and connection shutdown can drain or cancel the tracked task.
+    /// StatFile and SyncCredentialFile use this mode: the reader does not wait
+    /// for filesystem work, and connection shutdown can drain or cancel the
+    /// tracked task. (A credential file write already handed to the blocking
+    /// pool still finishes; cancellation only drops its reply.)
     ConnectionTask,
     /// Refuse immediately if general admission is full, otherwise run in a
     /// connection-owned tracked handler. Its permit stays through the reply;
@@ -187,6 +189,17 @@ declare_execution_classes! {
         };
         StatFile => ConnectionTask => |c| ControlMsg::StatFile {
             req_id: c.req_id, session_id: c.session_id.into(), path: c.file_path.into(),
+        };
+        // A real write (with its fsyncs) into the fixture's own state
+        // directory, rather than a removal of an absent file, so the
+        // contention case exercises the slow path. That case holds none of
+        // the credential file lock, the one lock this handler takes, so the
+        // off-reader promise has its own test in `credential_files.rs`.
+        SyncCredentialFile => ConnectionTask => |c| ControlMsg::SyncCredentialFile {
+            req_id: c.req_id,
+            slot: farhelm_proto::CredentialFileSlot::GithubToken,
+            order: 1,
+            content: Some(farhelm_proto::SecretText("conformance-token".into())),
         };
         BeginDownload => InlineChannel => |c| ControlMsg::BeginDownload {
             req_id: c.req_id, session_id: c.session_id.into(),
@@ -330,6 +343,9 @@ declare_execution_classes! {
         ControlMsg::TcpRelayStarted { .. },
         ControlMsg::TcpRelayEnded { .. },
         ControlMsg::BrowserForwardingSet { .. },
+        ControlMsg::CredentialFileSynced { .. },
+        ControlMsg::CredentialFileBehind { .. },
+        ControlMsg::CredentialFileReplaced { .. },
         ControlMsg::FileStat { .. },
         ControlMsg::DownloadStarted { .. },
         ControlMsg::DownloadEnded { .. },

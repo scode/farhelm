@@ -1,8 +1,8 @@
 +++
-summary = "Reaching supervisors: one host-access route shared by transport, provisioning and credential delivery; system ssh with shared masters, the -- guard, bounded stderr relay and pre-hello diagnoses; interactive SSH sign-in via askpass; Tailscale SSH; Podman exec layering; and the helm's client half of the protocol (one multiplexed connection per supervisor, the 64-frame writer FIFO, bulk permits, answer slots, relay and download channels)."
+summary = "Reaching supervisors: one host-access route shared by transport, provisioning and environment-host credential delivery; system ssh with shared masters, the -- guard, bounded stderr relay and pre-hello diagnoses; interactive SSH sign-in via askpass; Tailscale SSH; Podman exec layering; and the helm's client half of the protocol (one multiplexed connection per supervisor, the 64-frame writer FIFO, bulk permits, answer slots, relay and download channels)."
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/store","crates/farhelm-proto"]
 wire_depends = ["crates/farhelm","crates/farhelm-supervisor","crates/farhelm-supervisor/src/service"]
-implements = ["hosts-connection","security","file-links","open-url-and-tunnels","environments-containers","tensorlake-hosts","agent-cli-core","agent-cli-environments","sessions-restart","sessions-delete","environments-sandbox-sessions","agent-cli-approvals"]
+implements = ["hosts-connection","security","file-links","open-url-and-tunnels","environments-containers","tensorlake-hosts","agent-cli-core","agent-cli-environments","sessions-restart","sessions-delete","environments-sandbox-sessions","agent-cli-approvals","environments-credentials"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/access.rs"
@@ -74,8 +74,9 @@ starts "Beyond R-..." adds only what the client does past that product rule.
 
 - R-7NBWR: Supervisor transport and provisioning resolve every host through one host-access representation: SSH, or
   Podman exec over a local or SSH base route.
-- R-231M2: Credential delivery, installation, builder shells and preparation all build remote commands with the one
-  shared remote-command constructor.
+- R-231M2: Credential delivery to environment hosts, installation, builder shells and preparation all build remote
+  commands with the one shared remote-command constructor; ordinary SSH hosts' credential delivery runs no remote
+  command (R-26B5T).
 - R-YFKMM: Host routes are resolved from the store on each attempt, joining the current place row; a discovery or place
   check that prepared its command before an edit may still use the old path (R-XRANJ).
 - R-3GXKQ: Builders and preparers get their route from the provider, since they have no registered host row.
@@ -171,6 +172,10 @@ starts "Beyond R-..." adds only what the client does past that product rule.
   from that host, listings included, is refused as too many in flight (accepted).
 - R-M1NZM: The helm's four-frame allowance bounds bulk payload queued ahead of a keystroke to 128 KiB; this is not a
   latency promise.
+- R-26B5T: `sync_credential_file` delivers an ordinary SSH host's credential file over the open connection with the
+  caller's order; only `CredentialFileSynced` means the content was applied, `CredentialFileBehind` returns the slot's
+  last tried order, `CredentialFileReplaced` returns `Replaced`, a refusal keeps the supervisor's typed error, and no
+  error carries the content.
 
 **Tunnels**
 
@@ -205,7 +210,9 @@ enforced_by: review
 
 ### R-231M2: One remote-command constructor
 
-Credential delivery, installation, builder shells and preparation all use the same remote-command constructor (R-Y082R).
+Credential delivery to environment hosts, installation, builder shells and preparation all use the same remote-command
+constructor (R-Y082R). Ordinary SSH hosts receive their credential files over the supervisor connection instead
+(R-26B5T).
 
 enforced_by: review
 
@@ -576,6 +583,19 @@ The four upload and relay enqueue permits (R-YRG4X) bound the bulk payload queue
 is no latency promise: bytes already accepted by the pipe, ssh or TCP buffers remain in flight.
 
 enforced_by: test:/crates/farhelm-helm/src/client.rs::a_control_frame_does_not_queue_behind_a_whole_upload_burst
+
+### R-26B5T: Credential files over the connection
+
+Delivery relies on `Synced` (a `CredentialFileSynced` reply) meaning the supervisor has this request's content durably
+in place (or the file gone), and on `Behind` (a `CredentialFileBehind` reply) meaning it wrote nothing because the
+request's order was not above `tried`, the slot's last tried order it names (R-4FXJF), which the caller resends above
+(R-0FYHC). `Replaced` (a `CredentialFileReplaced` reply, R-YRX91) means it wrote nothing, whatever the order, because a
+helm connection it admitted after this one has delivered since; the caller leaves the slot to a newer lease of the host
+if one is live and otherwise reports a failure (R-0FYHC). An `Error` reply surfaces as the supervisor's typed error, and
+any other reply is a wrong-reply transport error. Using the open connection rather than a second SSH session is what
+lets delivery work for a host that signed in interactively and for a server that allows one SSH session.
+
+enforced_by: test:/crates/farhelm-helm/src/client.rs::credential_file_sync_succeeds_only_on_its_own_reply
 
 ### R-37Z8X: The helm picks every tunnel destination
 

@@ -69,7 +69,19 @@
         "refreshing": false,
         "usable": false,
         "reason": "Podman is not installed on this host"
-      }
+      },
+      "credentials": {
+        "claude": {
+          "base_url": "https://llm.example/v1",
+          "token_credential": "work-endpoint"
+        },
+        "codex": {
+          "base_url": "http://127.0.0.1:8080",
+          "token_credential": null
+        },
+        "github_token_credential": "work-github"
+      },
+      "credential_warning": "could not install the GitHub token"
     },
     {
       "alias": "alias3",

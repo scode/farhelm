@@ -2,8 +2,8 @@
 //! Only the metadata can take part in composing a saved launch specification.
 //!
 //! The helm uses this module for the file's name and format when it delivers the file; [`RecipeCredentials::read`] and
-//! [`RecipeCredentials::inject`] serve the supervisor's spawn path, and the helm must not use them to read credentials
-//! back (R-27A42).
+//! [`RecipeCredentials::inject`] serve the supervisor's spawn path, [`RecipeCredentials::parse`] also its installer of
+//! a file the helm sends over the protocol, and the helm must not use them to read credentials back (R-27A42).
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -72,11 +72,21 @@ impl RecipeCredentials {
             .read_to_end(&mut bytes)
             .await
             .map_err(|_| anyhow::anyhow!("could not read the recipe credentials file"))?;
+        Self::parse(&bytes)
+    }
+
+    /// The reader's acceptance test for one file's bytes, shared with the supervisor's installer of the file.
+    ///
+    /// The supervisor writes this file itself when the helm delivers it over the protocol, and it must never
+    /// install bytes that [`RecipeCredentials::read`] would refuse at the next spawn: that would turn a delivery
+    /// the helm saw succeed into launches that fail later. Errors carry fixed text, because a parser error can
+    /// quote private data.
+    pub fn parse(bytes: &[u8]) -> anyhow::Result<Self> {
         anyhow::ensure!(
             bytes.len() <= MAX_FILE_BYTES,
             "the recipe credentials file is too large"
         );
-        let credentials: Self = serde_json::from_slice(&bytes)
+        let credentials: Self = serde_json::from_slice(bytes)
             .map_err(|_| anyhow::anyhow!("the recipe credentials file is invalid"))?;
         credentials.validate()?;
         Ok(credentials)

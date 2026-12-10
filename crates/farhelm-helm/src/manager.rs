@@ -948,6 +948,14 @@ type CacheLocks = HashMap<HostId, HostLocks>;
 struct HostLocks {
     write: Arc<tokio::sync::Mutex<()>>,
     ssh_route: Arc<tokio::sync::RwLock<()>>,
+    /// The host's take-over settlement still owed ([`HostActor::settle_pending`]).
+    /// Not a lock, but kept here for the same reason the locks are: it must
+    /// outlive any one actor. A Retry of a dead or retired actor, or a
+    /// registry sync, replaces the actor; an obligation stored on the actor
+    /// would start false again, and the replacement's connection (whose
+    /// hello carries no take-over, the approval being spent) would never
+    /// settle. Dropped with the rest of the entry when the host is removed.
+    settle_pending: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// A held per-host provisioning lock (`ConnectionManager::host_provision_lock`).
@@ -1390,6 +1398,17 @@ pub struct ConnectionManager {
     transport: Arc<dyn HostTransport>,
     /// Provider I/O is installed before actors begin checking resource status.
     providers: Providers,
+    /// The helm's one credential delivery service, for ordinary SSH hosts'
+    /// connections ([`HostActor::connected_resources`]) and for adoption,
+    /// which must drop the superseded install's delivery state.
+    ///
+    /// Installed at construction, before the first actor can connect, so no
+    /// connection goes unregistered. It must be the very instance the
+    /// environment providers and the routes use: leases live in the instance
+    /// they were registered with, so a save pushed through another would
+    /// find no connected host. `AppState` asserts that when it is assembled.
+    /// `None` only for managers built without provisioning (most tests).
+    credential_delivery: Option<Arc<crate::provisioning::credential_delivery::CredentialDelivery>>,
     /// The place checks published by AppState. Adoption withdraws their
     /// evidence at the same boundary as it withdraws the old connection.
     podman_places:
@@ -1472,7 +1491,9 @@ pub struct ConnectionManager {
     wake_outcomes: Mutex<HashMap<HostId, farhelm_proto::ui_channel::WakeOutcome>>,
     /// Per-host cache-write locks shared by every actor incarnation. Keeping
     /// these outside the actor handles preserves write serialization while a
-    /// dead connection worker is replaced. Spawning takes the actor-map mutex
+    /// dead connection worker is replaced. Each entry also carries the host's
+    /// owed take-over settlement flag ([`HostLocks::settle_pending`]), for the
+    /// same reason. Spawning takes the actor-map mutex
     /// before this map's mutex; never acquire them in the opposite order.
     cache_locks: Mutex<CacheLocks>,
     /// Serializes [`Self::sync_registry`] end to end — the registry READ
@@ -1742,21 +1763,32 @@ impl ConnectionManager {
         Ok(manager)
     }
 
-    /// Install provider services before the first actor can read status or
-    /// acquire connected resources. Plain `start` serves ordinary-host managers.
+    /// Install provider services and the credential delivery service before
+    /// the first actor can read status or acquire connected resources. Plain
+    /// `start` serves ordinary-host managers that deliver no credentials.
     pub(crate) async fn start_with_providers(
         store: HelmStore,
         transport: Arc<dyn HostTransport>,
         cadence: Cadence,
         providers: Providers,
+        credential_delivery: Option<
+            Arc<crate::provisioning::credential_delivery::CredentialDelivery>,
+        >,
     ) -> anyhow::Result<Arc<ConnectionManager>> {
         let ntfy = crate::ntfy::Alerts::new(store.clone());
-        let manager = Self::unstarted_with(store, transport, cadence, providers, ntfy);
+        let manager = Self::unstarted_with(
+            store,
+            transport,
+            cadence,
+            providers,
+            credential_delivery,
+            ntfy,
+        );
         manager.start_registry().await?;
         Ok(manager)
     }
 
-    /// Harness assembly selects both immutable seams before actor startup.
+    /// Harness assembly selects every immutable seam before actor startup.
     #[cfg(test)]
     pub(crate) async fn start_with_ntfy_and_providers(
         store: HelmStore,
@@ -1764,9 +1796,19 @@ impl ConnectionManager {
         cadence: Cadence,
         client: reqwest::Client,
         providers: Providers,
+        credential_delivery: Option<
+            Arc<crate::provisioning::credential_delivery::CredentialDelivery>,
+        >,
     ) -> anyhow::Result<Arc<ConnectionManager>> {
         let ntfy = crate::ntfy::Alerts::with_client(store.clone(), Some(client));
-        let manager = Self::unstarted_with(store, transport, cadence, providers, ntfy);
+        let manager = Self::unstarted_with(
+            store,
+            transport,
+            cadence,
+            providers,
+            credential_delivery,
+            ntfy,
+        );
         manager.start_registry().await?;
         Ok(manager)
     }
@@ -1798,7 +1840,7 @@ impl ConnectionManager {
         cadence: Cadence,
     ) -> Arc<ConnectionManager> {
         let ntfy = crate::ntfy::Alerts::new(store.clone());
-        Self::unstarted_with(store, transport, cadence, Providers::default(), ntfy)
+        Self::unstarted_with(store, transport, cadence, Providers::default(), None, ntfy)
     }
 
     /// Immutable service selection precedes Weak actor ownership: get_mut
@@ -1808,6 +1850,9 @@ impl ConnectionManager {
         transport: Arc<dyn HostTransport>,
         cadence: Cadence,
         providers: Providers,
+        credential_delivery: Option<
+            Arc<crate::provisioning::credential_delivery::CredentialDelivery>,
+        >,
         ntfy: crate::ntfy::Alerts,
     ) -> Arc<ConnectionManager> {
         Arc::new_cyclic(|weak| ConnectionManager {
@@ -1818,6 +1863,7 @@ impl ConnectionManager {
             store,
             transport,
             providers,
+            credential_delivery,
             podman_places: Default::default(),
             cadence,
             #[cfg(test)]
@@ -1958,6 +2004,15 @@ impl ConnectionManager {
     /// A second registry would split runtime probes from Settings refreshes.
     pub(crate) fn providers(&self) -> &Providers {
         &self.providers
+    }
+
+    /// The credential delivery service this manager registers ordinary SSH
+    /// hosts' connections with, if it was given one; for `AppState`'s check
+    /// that it is the helm's one instance.
+    pub(crate) fn credential_delivery(
+        &self,
+    ) -> Option<&Arc<crate::provisioning::credential_delivery::CredentialDelivery>> {
+        self.credential_delivery.as_ref()
     }
 
     /// Re-read ownership under the ordinary provisioning lock before I/O.
@@ -2282,6 +2337,7 @@ impl ConnectionManager {
             store: self.store.clone(),
             transport: Arc::clone(&self.transport),
             providers: self.providers.clone(),
+            credential_delivery: self.credential_delivery.clone(),
             cadence: self.cadence.clone(),
             status: Arc::clone(&status),
             #[cfg(test)]
@@ -2301,6 +2357,7 @@ impl ConnectionManager {
             events: Arc::clone(&self.events),
             agent_requests: Arc::clone(&self.agent_requests),
             foreign_seal: std::sync::atomic::AtomicBool::new(false),
+            settle_pending: self.settle_pending_entry(row.id),
         };
         // One span per actor, entered for the task's whole life: R-X0VQ2
         // wants a reconnection trail whose every line names the host, and
@@ -2905,6 +2962,18 @@ impl ConnectionManager {
             .clone()
     }
 
+    /// The host's owed take-over settlement flag, shared by every actor
+    /// incarnation for the host ([`HostLocks::settle_pending`]).
+    fn settle_pending_entry(&self, host: HostId) -> Arc<std::sync::atomic::AtomicBool> {
+        self.cache_locks
+            .lock()
+            .expect("cache lock map mutex poisoned")
+            .entry(host)
+            .or_default()
+            .settle_pending
+            .clone()
+    }
+
     /// Forget a removed host's lock after `stop_actor` has serialized with
     /// every possible replacement. Call only after the registry deletion
     /// succeeded; stopping a still-registered actor must retain its lock.
@@ -3420,6 +3489,14 @@ impl ConnectionManager {
         });
         retire_withdrawn(withdrawn);
         drop(publication);
+        // The commit reset the host's credential choices and delivery record
+        // (R-NQMYN). Its in-memory delivery state goes too, before the bump,
+        // so no client re-reading the hosts list sees a warning about the
+        // superseded install on the adopted one, and a push still running
+        // for the old connection is cancelled rather than finished.
+        if let Some(delivery) = &self.credential_delivery {
+            delivery.forget(host);
+        }
         // Published against the COMMIT, not against whatever the reconnect
         // below manages to do: the purge is already visible in the merged
         // list, and the window is still showing the rows it deleted.
@@ -3867,6 +3944,9 @@ struct HostActor {
     transport: Arc<dyn HostTransport>,
     /// Asked before each environment attempt and on entry to Connected.
     providers: Providers,
+    /// The manager's credential delivery service, for an ordinary SSH host's
+    /// connected hook (see [`ConnectionManager`]'s field of the same name).
+    credential_delivery: Option<Arc<crate::provisioning::credential_delivery::CredentialDelivery>>,
     cadence: Cadence,
     status: Arc<watch::Sender<ActorStatus>>,
     /// This actor's manager's test gate; see [`DuplicateGateSlot`].
@@ -3929,6 +4009,22 @@ struct HostActor {
     /// legitimately (it is not a disposable environment); the serve loop
     /// shows it as a failed refresh. See `ConnectionManager::note_sealed`.
     foreign_seal: std::sync::atomic::AtomicBool,
+    /// A take-over hello succeeded and its credential settlement (R-VFXDK)
+    /// has not finished yet.
+    ///
+    /// Set by the dial the moment the take-over hello succeeds and cleared
+    /// only when [`Self::connected_resources`] has run the settlement. The
+    /// approval is spent at that hello, so the next connection's hello
+    /// carries no take-over; were the obligation tied to the attempt, a
+    /// nudge, a failed setup step or a cancelled connected hook between the
+    /// hello and the settlement's end would lose it, and this helm would
+    /// keep trusting stamps another helm may have made untrue.
+    ///
+    /// Shared with the manager and every later actor for the host
+    /// ([`HostLocks::settle_pending`]), so replacing the actor keeps it. Held
+    /// in memory only: a helm restart drops it, and removing the host drops
+    /// it with the host's other per-host state.
+    settle_pending: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// An actor episode owns one automatic attempt, never a timed retry loop.
@@ -5282,14 +5378,42 @@ impl HostActor {
     }
 
     /// Acquire provider-owned leases inside the actor's cancellable hook.
-    /// Ordinary hosts and managers assembled without a provider own none.
+    /// Managers assembled without a provider own none.
+    ///
+    /// An ordinary host has no provider, but an ordinary SSH host's
+    /// credentials are delivered over this very connection: the delivery
+    /// service registers it (with its client) and converges the host's files
+    /// before Connected is published, as an environment provider's hook does,
+    /// and the returned lease keeps the connection reachable for later saves
+    /// until serving ends. The service decides which ordinary hosts take part
+    /// (the local host does not).
+    ///
+    /// A take-over still to be settled ([`Self::settle_pending`]) is settled
+    /// first (R-VFXDK), before any delivery pass reads the stamps, and only
+    /// its completion clears the obligation: this hook is cancellable, and a
+    /// cancelled settle must fall to the next connected pass. Managers
+    /// assembled without delivery (plain test managers) settle nothing.
     async fn connected_resources(
         &self,
         row: &HostRow,
         client: Arc<SupervisorClient>,
     ) -> ConnectedResources {
+        if self.settle_pending.load(Ordering::SeqCst) {
+            if let Some(delivery) = &self.credential_delivery {
+                // Returns on success and on its own bounded, logged failure
+                // alike; either way the step has had its one try.
+                delivery.settle_take_over(row, &client).await;
+            }
+            self.settle_pending.store(false, Ordering::SeqCst);
+        }
         let Some(kind) = row.kind.environment_provider() else {
-            return ConnectedResources::default();
+            let Some(delivery) = &self.credential_delivery else {
+                return ConnectedResources::default();
+            };
+            return ConnectedResources {
+                _credentials: delivery.connect_supervisor(row, client, &self.events).await,
+                ..ConnectedResources::default()
+            };
         };
         match self.providers.get(kind) {
             Ok(provider) => {
@@ -5518,6 +5642,16 @@ impl HostActor {
                 return failure(row, error.context(stage_failure_context(progress.stage)));
             }
         };
+
+        // The hello carried `take_over` exactly when an approval was in hand,
+        // and it succeeded, so the supervisor now answers to this helm after
+        // answering to another, and the approval is spent. Recorded on the
+        // actor rather than carried in this attempt's outcome: everything
+        // from here to the connected hook can still be interrupted or fail,
+        // and the next connection's hello will not carry a take-over.
+        if takeover.is_some() {
+            self.settle_pending.store(true, Ordering::SeqCst);
+        }
 
         // Identity recording can wait on the database before browser-link setup even
         // starts. Both belong to final setup, rather than a completed hello's stage.
@@ -14530,6 +14664,7 @@ mod tests {
             store,
             transport: ScriptedTransport::new(),
             providers: Providers::default(),
+            credential_delivery: None,
             podman_places: Default::default(),
             cadence: Cadence::default(),
             duplicate_gate: DuplicateGateSlot::default(),
@@ -15562,6 +15697,7 @@ mod tests {
             Arc::clone(&transport) as Arc<dyn HostTransport>,
             Cadence::default(),
             Providers::with_tensorlake(sandboxes),
+            None,
             crate::ntfy::Alerts::new(store.clone()),
         );
         manager.sync_registry().await.expect("start manager");
@@ -15704,6 +15840,7 @@ mod tests {
             transport.clone(),
             Cadence::default(),
             Providers::new(source.clone(), source.clone()),
+            None,
             crate::ntfy::Alerts::new(store.clone()),
         );
         manager.sync_registry().await.unwrap();

@@ -9,22 +9,28 @@ the one-time legacy settings cleanup and the onboarding seed edit a host's agent
 **Secrets in storage and memory**
 
 - R-FNKHG: Credential values are stored apart from shared preferences and the Tensorlake account singleton.
-- R-FBY6W: A credential's revision and value come from one read; the delivery record and a connection's active recipe
-  selection hold metadata only.
+- R-FBY6W: A credential's revision and value come from one read; the delivery record and a connection's active selection
+  (a recipe's, or an ordinary SSH host's stored choices) hold metadata only.
 
 **The delivery record and its slots**
 
 - R-Q6YPE: The delivery record holds the known home and per-slot stamps (legacy cleanup and launch environment per
   agent, GitHub token) identifying name, revision and creation UUID (list in detail).
-- R-0FYHC: Each delivered file's stamp commits before the next file is attempted; unknown slots retry.
+- R-0FYHC: Each delivered file's stamp commits before the next file starts; unknown slots retry. Over the supervisor
+  connection a changed slot is made unknown and committed before its request is sent; each request's in-memory order
+  exceeds all this helm process issued for that host's slot since its last removal or identity adoption; a Behind gets
+  one resend above the supervisor's order (at most the maximum); a Replaced stops the pass and fails the slot unless a
+  newer lease is live (environment-host gap in detail).
 - R-FXK33: Delivery reconciles the combined launch environment, then GitHub, resolving each name at its own slot.
-- R-210AQ: A successful GitHub stamp implies helper setup succeeded, so ordinary token replacements do not rerun it.
-- R-HR7TV: Delivery-record writes require the same host entry identity and environment binding.
+- R-210AQ: On an environment host a successful GitHub stamp implies helper setup succeeded, so ordinary token
+  replacements do not rerun it; on an ordinary SSH host it covers only the token file.
+- R-HR7TV: Delivery-record reads and writes require the same host entry identity and the same kind of row: an
+  environment host's environment binding, or a row that is still an ordinary SSH host.
 
 **Serializing deliveries to a host**
 
-- R-MPQRS: A per-host mutex serializes setup, connect and replacement; its guard moves through each noncancellable
-  `Db::call` write, so a cancelled caller cannot let later work overtake.
+- R-MPQRS: A per-host mutex serializes setup, connect, replacement and an ordinary SSH host's credentials save; its
+  guard moves through each noncancellable `Db::call` write, so a cancelled caller cannot let later work overtake.
 - R-7JGF0: Legacy hosts recover their home with a bounded read-only backend query, without rerunning user-manager
   preparation.
 
@@ -51,8 +57,8 @@ enforced_by: review
 
 ### R-FBY6W: One read for revision and value
 
-The revision and value come from the same credential read, and the record and the connection's active recipe selection
-carry metadata only.
+The revision and value come from the same credential read, and the record and the connection's active selection (a
+recipe's, or an ordinary SSH host's stored choices) carry metadata only.
 
 enforced_by: review
 
@@ -60,7 +66,8 @@ enforced_by: review
 
 The record holds the known absolute home, separate legacy cleanup and launch-environment stamps for Claude and Codex,
 plus a stamp for the GitHub token. Endpoint stamps include the URL and, if a token is selected, its name, revision and
-creation UUID.
+creation UUID. An ordinary SSH host's legacy cleanup stamps settle as Cleared without any read or write of agent
+settings, since Farhelm never edits a vendor file there.
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::container_connections_resolve_shared_recipe_selections_and_delivery_records,
@@ -72,8 +79,74 @@ review
 Beyond R-64NN4 (each host remembers successes per setting, and a later failure does not undo an earlier success): each
 successful file's stamp commits before the next file is attempted. Unknown slots retry.
 
+Over the supervisor connection (an ordinary SSH host), a slot whose stamp differs from what the pass will send has its
+stamp, both launch stamps for the launch credentials file, set unknown and committed before the request goes out; the
+new stamp is written only after the request is answered. The helm gives up on a request at the pass deadline or when the
+connection's lease ends, but the supervisor may still apply it, unless a helm connection admitted after the one it was
+sent on has delivered first or a newer request for the slot was tried first (R-4FXJF in the supervisor service
+contract). Had the slot kept its earlier stamp, a later save back to that value would compare equal and send nothing,
+leaving the abandoned content (a withdrawn token, say) on the host. Unknown is the same state a NULL record or a
+take-over leaves, so the next pass sends the slot whatever its value.
+
+Each request over the supervisor connection carries the helm's order for its host and slot, which the supervisor
+compares with the last order it tried there (R-4FXJF): the greater of the last order issued there plus one and the wall
+clock in microseconds since the Unix epoch, kept in memory only. The order is taken and the request sent under the
+host's delivery mutex (R-MPQRS), so for one host and slot requests go out in the order their orders were issued. The
+local host's take-over removals (R-VFXDK) are not sent under it; every one of them is the same removal, so an overlap
+costs at most a Behind answer and a resend.
+
+The orders only order this helm's requests on one connection. A request left on an older connection is kept from landing
+after a newer one by the supervisor's fence (R-4FXJF): after a reconnect, a restart of this helm, a removed and re-added
+host or a take-over, the next delivery goes out on a connection admitted after the one holding the stale request, and
+once that connection's first request reaches the supervisor, the stale one is answered Replaced whatever its order. A
+stale request that lands before that first request is overwritten by it, since its slot's stamp is unknown and the pass
+sends it. So nothing about the orders needs to outlive this process or a host's entry: removing a host or adopting
+another identity drops its orders with the rest of its runtime state (R-GNCXH), and its next delivery starts from the
+clock. A pass begun before that can only still be sending on a connection that ended or that the next connection
+replaces.
+
+A Replaced answer (R-26B5T) stops the pass: nothing more is sent, and the slot's stamp stays unknown. What it reports
+depends on whether a lease of the host newer than the one the pass delivered on is live:
+
+- With a newer live lease, the pass reports nothing, as a pass whose lease ended does: no warning is published and a
+  save does not name the host as failed. That lease's own pass sends the slot again, since its stamp is unknown, and
+  reports for the host. If that lease's connect hook is cancelled before its pass runs (a Retry, a Suspend, an edit of
+  the host), the slot's stamp stays unknown and nothing reports it until the next connection's pass delivers it, as when
+  a pass's own lease ends.
+- Otherwise the pass's connection is the host's newest, and a newer connection that has since ended (one that ended
+  first while the leases overlapped, R-XVWGW) or another helm's connection after a take-over has fenced it out. Nothing
+  else will deliver the slot, so it fails as a refused push does: the stamp stays unknown, a save reports the slot's
+  failure, and the host warns until a later pass on a newer connection delivers it.
+
+Whoever delivers on a new connection can start below the slot's tried order, since the supervisor keeps its orders
+across connections: a different helm that took the supervisor over, or this helm restarted with a clock that stepped
+back. The supervisor then answers `CredentialFileBehind` with that order, and the helm raises its own to it and sends
+the same content once more. Neither the Behind answer nor a resend that succeeds is a failure the user sees. A second
+Behind in a row, or any other refusal, fails the slot as a failed push does: its stamp stays unknown, a save reports it
+as its delivery failure, and the host warns. Orders never wrap: a Behind naming the largest order, or a next order that
+would pass it, fails the slot the same way and raises nothing. A supervisor can still use up its own host's orders for a
+slot: a Behind naming one below the largest order is accepted, the supervisor tries the resend at the largest order, and
+from then on every delivery to that host's slot fails, reported, until both sides have reset: the supervisor, whose
+tried order for the slot resets only when it restarts, and this helm's own orders, which reset when it restarts or the
+host is removed or adopts another identity. No other host's orders move (R-KT45S).
+
+Environment hosts keep their earlier stamp until success, because two provisioning steps read it after the send: a
+GitHub stamp that is not a token reruns gh's git helper setup (R-GEKT5), and setup skips the launch credentials step for
+a host whose Codex launch stamp is known. Whether an abandoned provisioning command can still complete on the host is
+not handled.
+
 enforced_by:
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_without_gh_keeps_the_file_and_retries_only_the_unfinished_slot
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_without_gh_keeps_the_file_and_retries_only_the_unfinished_slot,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_delivery_abandoned_at_the_deadline_is_resent_when_the_save_returns,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_delivery_abandoned_with_its_connection_is_resent_on_reconnect,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::delivery_orders_grow_per_host_and_slot_from_the_clock,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_second_behind_answer_is_reported_as_a_failed_delivery,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_helm_whose_orders_start_below_the_supervisors_resends_above_them,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_behind_at_the_largest_order_fails_without_raising,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_replaced_answer_on_the_newest_lease_is_a_failed_push,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_replaced_answer_on_an_older_lease_leaves_the_slot_to_the_newer_one,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_newer_connection_ending_hands_delivery_back_to_the_older_one,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::forgetting_a_host_starts_its_delivery_orders_from_the_clock
 
 ### R-FXK33: Slot order
 
@@ -86,19 +159,24 @@ review
 
 ### R-210AQ: The GitHub stamp covers helper setup
 
+Ordinary SSH hosts get no helper setup (R-2DMB9), so their GitHub stamp records the token file alone.
+
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_delivery_replaces_on_push_and_removes_on_reconnect,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::recreated_github_names_do_not_match_a_previous_delivery
 
 ### R-HR7TV: Guarded record writes
 
+Both the record's reads and its writes are guarded by the row's exact kind as well as the entry identity, so delivery
+for one kind of host never reads or writes another kind's row.
+
 enforced_by: review
 
 ### R-MPQRS: The per-host delivery mutex
 
-Beyond R-64NN4 (each host serializes its credential deliveries): a per-host mutex serializes setup, connect and
-replacement. Its owned guard moves through each noncancellable `Db::call` write, so cancelling the caller cannot let
-later work overtake a queued SQLite update.
+Beyond R-64NN4 (each host serializes its credential deliveries): a per-host mutex serializes setup, connect, replacement
+and an ordinary SSH host's credentials save. Its owned guard moves through each noncancellable `Db::call` write, so
+cancelling the caller cannot let later work overtake a queued SQLite update.
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_cancelled_record_write_keeps_serialization_until_sqlite_finishes,
@@ -150,7 +228,7 @@ test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::stamped
 ### R-XSVRY: Retiring the old Claude settings keys
 
 The hello refuses a supervisor that still expects settings-file credentials before it can accept a session command; a
-supervisor that passes it injects Claude recipe credentials from its private state file (R-ZVWEX).
+supervisor that passes it injects Farhelm-managed launch credentials from its private state file (R-ZVWEX).
 
 enforced_by: review
 

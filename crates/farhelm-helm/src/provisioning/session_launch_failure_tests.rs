@@ -101,6 +101,7 @@ impl Fixture {
             harness.fleet.clone(),
             cadence,
             crate::environment::Providers::new(Arc::new(tensorlake.clone()), provider.clone()),
+            Some(Arc::clone(&sources.delivery)),
         )
         .await
         .unwrap();

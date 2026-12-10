@@ -789,12 +789,37 @@ retired: R-THQ98
 
 retired: R-EPPK8
 
+- 2026-12-08 (R-NQMYN, R-MXNY1, R-52Y2H, R-CZ971, R-JGYNP, R-GGTZ5, R-42X20, R-2DMB9, R-3241S, R-865TB, R-V0VJX): the
+  maintainer decided that ordinary SSH hosts can select named credentials from Settings → Credentials, delivered over
+  the supervisor connection into Farhelm's own state only (the token file alone for GitHub, with no `gh` Git setup), and
+  amended the 2026-10-10 identity decision: adopting a new identity also resets an ordinary SSH host's credential
+  choices to None and clears their delivery stamps and warnings, an exception to settings following the entry; R-NQMYN
+  and R-MXNY1 were reconciled per R-4DGJ9; source: maintainer decision 2026-12-08, planning of ssh-host-credentials
 - 2026-12-09 (R-RCF9H, R-VRQS8): the maintainer approved refined wording for both rules. R-RCF9H now says agent vendor
   OAuth credentials, so that read alone it cannot be taken to forbid GitHub OAuth tokens (`gh auth token`), and cites
   the two tests that pin it beside review. R-VRQS8 now says that a failed helm credential lookup defers clearing the old
   Claude subscription token until the next successful connection (R-JGYNP), speaks of a Codex auth.json already on the
   host, and cites the lookup-failure test. The environments-credentials intro's restatement of R-RCF9H was reconciled
   per R-4DGJ9; source: maintainer decision 2026-12-09, planning of oauth-credential-spec-wording
+- 2026-12-10 (R-QXX9C, R-T95MM, R-42X20): the new R-QXX9C states as a product rule that taking over this machine's local
+  host removes the credential files another Farhelm delivered there (best effort), which until then only the credentials
+  module's R-VFXDK said; R-T95MM's Take over text points to it. Rejected: dropping the removal, which would let another
+  installation's credentials reach this helm's local sessions with nothing showing them. The same answer approved, as
+  written, R-42X20's detail sentence that a host Farhelm no longer reaches keeps the delivered files until a helm
+  connects its supervisor again, as a restatement of what R-NJ35R and R-D9RM5 already imply; source: resolved on the
+  maintainer's behalf by the plans landing monitor 2026-12-10 (a decision to revisit), ssh-host-credentials
+- 2026-12-10 (R-TJCEE, R-865TB, R-2DMB9): R-TJCEE said Farhelm manages no credentials for a clone, while R-865TB already
+  said managed checkout clones see a delivered GitHub token and R-2DMB9 configures the `gh` Git helper on recipe hosts.
+  Reworded to agree with them: Farhelm adds no credentials to the URL or Git's configuration, a managed token reaches
+  the clone only as `GH_TOKEN`, and on recipe hosts through that helper; source: reconciliation per R-4DGJ9 in
+  ssh-host-credentials, following the R-865TB and R-2DMB9 change the maintainer approved at planning (2026-12-08); the
+  wording was approved as written on the maintainer's behalf by the plans landing monitor 2026-12-10 (a decision to
+  revisit), ssh-host-credentials
+- 2026-12-10 (R-QXX9C): its detail now says that a removal at Take over of the local host that fails or does not finish
+  is logged on the helm and leaves the file in place, with nothing showing it, since the local host has no credentials
+  of its own for a warning to describe. Rejected for now: showing the failure as a Credentials not delivered warning on
+  the local host, which would change the attention list rule R-JPHQX and the code; source: resolved on the maintainer's
+  behalf by the plans landing monitor 2026-12-10 (a decision to revisit), ssh-host-credentials
 
 ## Agent CLI
 

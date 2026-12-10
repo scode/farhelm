@@ -76,6 +76,8 @@ pub(crate) fn host(id: i64, kind: &str, state: HostStateView) -> HostView {
         incarnation: 1,
         trash_epoch: 0,
         wake_outcome: None,
+        credentials: None,
+        credential_warning: None,
     }
 }
 

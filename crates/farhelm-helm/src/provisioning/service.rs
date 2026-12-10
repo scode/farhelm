@@ -665,6 +665,9 @@ impl ProductionProvisioning {
     /// new cache because the cache's commands are fixed at construction, and
     /// every later reader (Tensorlake, the helm state) takes the cache from
     /// delivery, so they all share the stand-in one as production shares its.
+    /// That includes the connection manager, which registers ordinary SSH
+    /// hosts' connections in delivery: this runs before the manager is built,
+    /// and `AppState` refuses a manager holding the replaced instance.
     #[cfg(test)]
     pub(crate) fn with_place_commands(
         mut self,

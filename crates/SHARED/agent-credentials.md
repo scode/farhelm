@@ -1,20 +1,22 @@
 +++
-participants = ["crates/farhelm-common","crates/farhelm-helm/src/credentials","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/checkouts","crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind"]
+participants = ["crates/farhelm-common","crates/farhelm-helm/src/credentials","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/checkouts","crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/service"]
 parts = ["environments-credentials"]
 +++
 
 # Agent credentials on a host
 
 The files the helm writes into a host's supervisor state directory for agent launches to use, and that supervisors of
-other versions read: the agent-credentials file and the GitHub token file. The helm writes them; the supervisor's launch
+other versions read: the agent-credentials file and the GitHub token file. The helm writes them, through provisioning
+commands on environment hosts and through the supervisor's `SyncCredentialFile` handler on ordinary SSH hosts, and
+through that handler removes both from this machine's local host when taking it over (R-QXX9C); the supervisor's launch
 reads them at spawn. Which credentials a user can pick, and where, is the environments-credentials part.
 
 ## Summary
 
 **The agent-credentials file**
 
-- R-Q5FB2: The stdin uploader atomically replaces one mode-0600 `agent-credentials` file in the supervisor's state
-  directory, bounded to 1 MiB of JSON.
+- R-Q5FB2: The stdin uploader (environment hosts) or `SyncCredentialFile` (ordinary SSH hosts) atomically replaces one
+  mode-0600 `agent-credentials` file in the supervisor's state directory, bounded to 1 MiB of JSON.
 - R-ZCNA5: The agent-credentials file maps Claude and Codex API endpoint selections to fixed environment names (list in
   detail).
 - R-WPGZ2: The helm sends the extended agent-credentials file only after a compatible supervisor (protocol 87 or later)
@@ -23,8 +25,9 @@ reads them at spawn. Which credentials a user can pick, and where, is the enviro
 
 **The GitHub token file**
 
-- R-EAJ19: The GitHub slot atomically installs a 0600 token file through stdin at the shared `github-token` path in the
-  supervisor's state directory, or unlinks only that file for None.
+- R-EAJ19: The GitHub slot atomically installs a 0600 token file, through stdin (environment hosts) or
+  `SyncCredentialFile` (ordinary SSH hosts), at the shared `github-token` path in the supervisor's state directory, or
+  unlinks only that file for None.
 - R-EWAC4: The supervisor's token reader trims the file and rejects empty, NUL-containing or unreadable values with
   fixed errors; a missing file leaves the child environment ordinary.
 - R-7TQEK: `LaunchSpec`, launch records and host argv and environment never carry the GitHub token.
@@ -34,10 +37,16 @@ reads them at spawn. Which credentials a user can pick, and where, is the enviro
 
 ### R-Q5FB2: One private agent-credentials file
 
-The private stdin uploader atomically replaces one mode-0600 `agent-credentials` file in the supervisor's state
-directory. The JSON is bounded to 1 MiB (`MAX_FILE_BYTES` in `crates/farhelm-common/src/recipe_credentials.rs`).
+On environment hosts the private stdin uploader, and on ordinary SSH hosts the supervisor's `SyncCredentialFile`
+handler, atomically replaces one mode-0600 `agent-credentials` file in the supervisor's state directory. The JSON is
+bounded to 1 MiB (`MAX_FILE_BYTES` in `crates/farhelm-common/src/recipe_credentials.rs`); the protocol's bound for the
+synced file equals it (R-YRX91).
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_delivery_installs_and_replaces_the_exact_private_file,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::the_synced_agent_file_bound_is_the_readers_cap,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::refused_content_leaves_the_installed_file_and_is_never_echoed,
+review
 
 ### R-ZCNA5: Environment names in the agent-credentials file
 
@@ -63,9 +72,10 @@ enforced_by: review
 
 ### R-EAJ19: The GitHub token file
 
-Beyond R-15CW7 (a recipe's GitHub block selects None or a GitHub-token name): recipes persist optional
-`github_token_credential` names. The GitHub slot atomically installs 0600 bytes through stdin at
-`github_token::host_file(remote_state_dir)`, the shared `github-token` basename, or unlinks only that file for None.
+Beyond R-15CW7 (a recipe's GitHub block selects None or a GitHub-token name): recipes and ordinary SSH hosts persist
+optional `github_token_credential` names. The GitHub slot atomically installs 0600 bytes at `github_token::host_file` of
+the supervisor's state directory, the shared `github-token` basename, or unlinks only that file for None: through stdin
+on environment hosts, and through the supervisor's `SyncCredentialFile` handler on ordinary SSH hosts.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_delivery_replaces_on_push_and_removes_on_reconnect

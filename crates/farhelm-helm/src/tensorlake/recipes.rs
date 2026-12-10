@@ -73,32 +73,15 @@ pub(crate) use crate::environment::recipes::{
 
 /// Name/kind admission belongs to the same transaction that saves the recipe;
 /// a separate catalog preflight would race deletion on another connection.
+/// The check itself is shared with ordinary SSH host credential saves.
 fn check_credentials(conn: &Connection, spec: &StoredRecipe) -> anyhow::Result<Option<Refusal>> {
-    if let Some(name) = &spec.github_token_credential
-        && !crate::credentials::has_kind(
-            conn,
-            name,
-            farhelm_proto::credentials::CredentialKind::GithubToken,
-        )?
-    {
-        return Ok(Some(Refusal::Invalid(
-            "select an existing GitHub token in Settings → Credentials".into(),
-        )));
-    }
-    for endpoint in [&spec.claude, &spec.codex].into_iter().flatten() {
-        if let Some(name) = &endpoint.token_credential
-            && !crate::credentials::has_kind(
-                conn,
-                name,
-                farhelm_proto::credentials::CredentialKind::EndpointToken,
-            )?
-        {
-            return Ok(Some(Refusal::Invalid(
-                "select an existing API endpoint token in Settings → Credentials".into(),
-            )));
-        }
-    }
-    Ok(None)
+    Ok(crate::credentials::check_references(
+        conn,
+        spec.claude.as_ref(),
+        spec.codex.as_ref(),
+        spec.github_token_credential.as_deref(),
+    )?
+    .map(|reason| Refusal::Invalid(reason.into())))
 }
 
 /// Why a recipe write did not happen. Each maps to one HTTP status and a
