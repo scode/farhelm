@@ -75,6 +75,15 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   spelling and capture a fresh Claude footer screen fixture so `permission_modes/claude` passes again. Plan:
   `plans/queue/claude-guarded-footer-spelling.md`.
 
+- **Replace Grok support with the unified Grok Build CLI.** Build support for the new Grok Build CLI (2.x, announced
+  2026-11-30: the Grok Build TUI's interface running Cursor's agent harness) as a replacement for the existing Grok
+  support, which was built against the 1.x CLI. Do not support both. Existing installs move with
+  `grok update --channel unified`, and a `grok --version` starting with `2.` is the new CLI
+  (https://docs.grok.com/build/whats-new).
+
+- **Remove Cursor support.** Remove the Cursor agent type (launched as `cursor-agent`). Cursor's agent harness now ships
+  inside the unified Grok Build CLI (see the entry above).
+
 ## Plan follow-ups
 
 - **Test schema 107 migration on the combined upgraded Claude-login host record.** Follow-up from
