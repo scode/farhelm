@@ -151,6 +151,30 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   delivered files until a helm connects again. The alternative was dropping the local-host removal, so those files would
   keep reaching local sessions with nothing in this helm showing them. Plan: `plans/queue/ssh-host-credentials.md`.
 
+- **Revisit the wording of how a managed checkout clone gets the GitHub token.** On 2026-12-10 the landing monitor
+  answered `ssh-host-credentials`' block on your behalf. The plan delivers saved credentials to ordinary SSH hosts, and
+  the checkouts rule R-TJCEE said Farhelm manages no credentials for a managed checkout's clone, which was already
+  untrue. The monitor approved the plan's rewrite: Farhelm adds no credentials to the clone's URL or Git's
+  configuration, and a Farhelm-managed GitHub token reaches the clone only as `GH_TOKEN`, on environment recipe hosts
+  through the gh credential helper. On an ordinary SSH host the token is then used only where the host's own Git is set
+  up to use `gh`. The alternative was keeping the old, untrue text. Plan: `plans/queue/ssh-host-credentials.md`.
+
+- **Revisit the silent failure of removing another Farhelm's credential files at Take over of the local host.** On
+  2026-12-10 the landing monitor answered `ssh-host-credentials`' block on your behalf. When Take over of this machine's
+  local host fails to remove the token files another Farhelm installation delivered there, the helm only logs it,
+  nothing retries, and that installation's tokens keep reaching sessions on this machine until someone deletes the files
+  by hand. The monitor approved writing that down in R-QXX9C's detail, with no code change. The alternative was showing
+  the failure as a **Credentials not delivered** warning on the local host, which changes the attention list rule
+  R-JPHQX and needs another round of building. Plan: `plans/queue/ssh-host-credentials.md`.
+
+- **Revisit the wording of when an Antigravity (ACP) session's blocked mark clears.** On 2026-12-10 the landing monitor
+  answered `directly-integrated-harnesses-acp`'s block on your behalf. These sessions have no terminal, and as you
+  approved at planning, sending a prompt, answering a permission question or cancelling the turn clears the blocked
+  mark. The monitor approved saying so in R-KAMR0's detail and in its summary line, following the alerts rule R-8XZ82.
+  The alternatives were the detail sentence alone, or changing the app so that only switching to the session clears the
+  mark, which would make the blocked mark and the alerts rule disagree about the same act. Plan:
+  `plans/queue/directly-integrated-harnesses-acp.md`.
+
 ## Immediate
 
 - **Replace Grok support with the unified Grok Build CLI.** Build support for the new Grok Build CLI (2.x, announced
