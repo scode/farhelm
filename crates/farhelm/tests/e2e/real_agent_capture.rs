@@ -336,13 +336,25 @@ fn resume_identity(conversation: &str) -> String {
 }
 
 /// Extract the exact runtime id the hook reported. Stored locators carry other evidence for the later resume check
-/// (Claude's, the transcript Restart checks for).
+/// (Claude's, the transcript Restart checks for), and a locator can gain that evidence after its first report, so
+/// comparisons between captures and against the hook log go through this id rather than the stored text.
 ///
-/// Only Codex, Grok and Claude locators are parsed. Anything else comes back whole, which is right for a bare id but
-/// not for a Pi or OMP locator: its `session_id` is not extracted, so comparing the result with the hook log or with
-/// another runtime id cannot be relied on for those two harnesses. `capture_timing_hooks` parses Pi and OMP locators
-/// itself (`turn_identity`), and `conversation_rotation` uses its ID checks only for Claude and Codex.
+/// Codex, Grok, Claude, Pi and OMP locators are parsed; text with no known prefix (a bare id) comes back whole. Pi
+/// and OMP go through the supervisor's own locator parser (`agent_kind::parse_locator`). Every drift category shares
+/// this one helper, so all of them compare the same ID for a given locator.
+///
+/// Panics when a known prefix carries a locator it cannot read. Callers pass locators the supervisor stored, which its
+/// own locator parser accepted first, so a panic means the stored shape changed rather than that a vendor misbehaved;
+/// a caller holding unvalidated text must not pass it here.
 fn reported_runtime_identity(conversation: &str) -> String {
+    use farhelm_supervisor::agent_kind::{LocatorVendor, parse_locator};
+    for (prefix, vendor) in [("omp:", LocatorVendor::Omp), ("pi:", LocatorVendor::Pi)] {
+        if conversation.starts_with(prefix) {
+            return parse_locator(vendor, conversation)
+                .expect("the stored locator parses")
+                .session_id;
+        }
+    }
     let Some((locator, field)) = conversation
         .strip_prefix("codex:")
         .map(|locator| (locator, "runtime_session_id"))

@@ -12,7 +12,7 @@
 //! and this case's tracked turns require committed reports.
 
 use super::*;
-use farhelm_proto::{LaunchPermission, SessionStatus};
+use farhelm_proto::LaunchPermission;
 use farhelm_supervisor::hosts::ProcessRoot;
 use farhelm_supervisor::scope::ScopeManager;
 
@@ -95,8 +95,10 @@ async fn check_base_session(env: &DriftEnv<'_>, profile: &Harness, id: &str) -> 
     .await?;
     // The reply and its report can arrive before the vendor's turn ends. Stopping then interrupts the turn, and
     // Codex 0.175.0 resumed such a conversation as "Conversation interrupted" with no context segment in its footer,
-    // which is the profile's readiness cue, so the resumed terminal never read as ready (2026-12-09).
-    wait_until_settled(&mut first, client, id).await?;
+    // which is the profile's readiness cue, so the resumed terminal never read as ready (2026-12-09). The session's
+    // status is the only rest signal this case has needed: it types nothing into the session after this turn, so it
+    // names none of the per-vendor busy markers the rotation category waits out before its slash command.
+    wait_until_settled(&mut first, client, id, &[]).await?;
 
     // Listing observes the stopped row but does not apply reports. Drain them before taking the baseline
     // so Restart cannot acknowledge a pending Turn-1 callback and count it as a new-generation witness.
@@ -137,41 +139,6 @@ async fn check_base_session(env: &DriftEnv<'_>, profile: &Harness, id: &str) -> 
     send_prompt(&mut second, RECALL_PROMPT, expected.reply, true).await?;
     wait_for_turn(&mut second, sup, id, &hook_log, &expected).await?;
     Ok(())
-}
-
-/// Wait until Farhelm's own status detection reads the session as at rest (idle, or waiting on its user), so that
-/// Stop lands between turns rather than inside one. This is the status half of the conversation-rotation category's
-/// `wait_until_at_rest`; the base case sends no slash command afterwards, so it needs none of that category's
-/// per-vendor busy markers. Refusals and an ended agent still end the wait with their own reason.
-async fn wait_until_settled(
-    terminal: &mut Terminal<'_>,
-    client: &SupervisorClient,
-    id: &str,
-) -> DriftResult {
-    let deadline = tokio::time::Instant::now() + TURN_LIMIT;
-    loop {
-        let screen = terminal.host.screen_tail(SCREEN_BYTES).to_lowercase();
-        terminal.check(&screen, true).await?;
-        let status = client
-            .list_sessions()
-            .await?
-            .sessions
-            .into_iter()
-            .find(|session| session.id == id)
-            .ok_or_else(|| anyhow::anyhow!("the base session vanished"))?
-            .status;
-        if matches!(status, SessionStatus::Idle | SessionStatus::Waiting) {
-            return Ok(());
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return Err(anyhow::anyhow!(
-                "the agent never came to rest after its first turn (status {status:?})\n{}",
-                terminal.diagnostics()
-            )
-            .into());
-        }
-        pace().await;
-    }
 }
 
 // ---- Codex's command process tree --------------------------------------------------------------------------------
@@ -393,29 +360,6 @@ async fn codex_probe_ready(terminal: &mut Terminal<'_>, profile: &Harness) -> Dr
     terminal.ready(&probe, TrustPolicy::AutoAnswer, false).await
 }
 
-/// The owned Codex process's whole command line, program first: for the native binary, the CLI and its arguments;
-/// for an npm install, the interpreter and script come first, which the negative control copies just the same. An
-/// argument that is not UTF-8 is refused (R-039HR) rather than replaced, since the
-/// negative control has to pass the very same words back to Codex.
-fn child_argv(term: &Terminal<'_>) -> anyhow::Result<Vec<String>> {
-    let bytes = read_child_proc(term, "cmdline")?;
-    split_cmdline(&bytes)
-}
-
-/// Split a NUL-terminated `/proc/<pid>/cmdline` into its arguments.
-fn split_cmdline(bytes: &[u8]) -> anyhow::Result<Vec<String>> {
-    let body = bytes.strip_suffix(b"\0").unwrap_or(bytes);
-    if body.is_empty() {
-        return Ok(Vec::new());
-    }
-    body.split(|byte| *byte == 0)
-        .map(|arg| {
-            String::from_utf8(arg.to_vec())
-                .map_err(|_| anyhow::anyhow!("an argument of the owned CLI child is not UTF-8"))
-        })
-        .collect()
-}
-
 /// What one run of `RECORD_TREE` showed: the recorded ancestry, and whether it puts the command inside the session's
 /// process tree (`chain_verdict`).
 struct ShellTree {
@@ -438,7 +382,7 @@ async fn probe_shell_tree(
     // `exec`, so that the recording shell is the very process Codex spawned (`chain_verdict` relies on it): Codex
     // starts a `!` command in a login shell that leads its own session, and a shell that did not replace itself would
     // leave that session leader between the script and the agent.
-    run_in_shell_mode(terminal, "exec sh ./record-tree.sh").await?;
+    run_in_codex_shell_mode(terminal, "exec sh ./record-tree.sh", false).await?;
     let chain = wait_for_chain(terminal, &work.join("tree.txt")).await?;
     if terminal.host.child_root() != Some(root) {
         return Err(anyhow::anyhow!("the agent process changed during the probe").into());
@@ -634,56 +578,6 @@ async fn scope_gone(scopes: &ScopeManager, unit: &str) -> anyhow::Result<bool> {
         }
         pace().await;
     }
-}
-
-/// Run `command` through Codex's shell mode (`!` in its composer) without a model turn: no vendor turn is spent, and
-/// no model can decline it. That matters on a machine whose user instructions tell the model to do something else
-/// first; Codex once refused to run the script when such a step failed. A `!` command is executed by Codex's app
-/// server, the same process that runs the model's tool calls, embedded or shared, so where it runs is where Codex's
-/// own commands run; it skips the sandbox and approval those take (Codex 0.163.0's source).
-///
-/// The `!` is sent alone and the footer's "Shell mode" awaited before the command is typed, because a `!` and the
-/// command sent together left the command unsubmitted; the cue must be absent beforehand, or the wait could end at
-/// once and bring that race back.
-async fn run_in_shell_mode(terminal: &mut Terminal<'_>, command: &str) -> DriftResult {
-    if terminal
-        .host
-        .screen_tail(SCREEN_BYTES)
-        .to_lowercase()
-        .contains("shell mode")
-    {
-        return Err(anyhow::anyhow!(
-            "\"shell mode\" was on screen before the `!`\n{}",
-            terminal.diagnostics()
-        )
-        .into());
-    }
-    terminal
-        .client
-        .send_keys(terminal.channel, b"!".to_vec())
-        .await;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        let text = terminal.host.screen_tail(SCREEN_BYTES).to_lowercase();
-        terminal.check(&text, false).await?;
-        if text.contains("shell mode") {
-            break;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return Err(anyhow::anyhow!(
-                "Codex did not enter its shell mode\n{}",
-                terminal.diagnostics()
-            )
-            .into());
-        }
-        pace().await;
-    }
-    terminal.type_text(command, false).await?;
-    terminal
-        .client
-        .send_keys(terminal.channel, b"\r".to_vec())
-        .await;
-    Ok(())
 }
 
 /// How long Codex may take to run the recording script once its shell-mode command is submitted. No model turn is

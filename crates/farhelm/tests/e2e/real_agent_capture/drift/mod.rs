@@ -13,7 +13,7 @@ use super::{
 };
 use crate::harness::*;
 use farhelm_proto::session_launch::CONVERSATION_PLACEHOLDER;
-use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchSelection, RestartOffer};
+use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchSelection, RestartOffer, SessionStatus};
 use farhelm_supervisor::agent_kind::AgentHooks;
 use farhelm_supervisor::hook_report::{HookLogLine, ReportAdmission, parse_log_line};
 use farhelm_supervisor::hosts::{HostTerminal, Liveness};
@@ -762,6 +762,135 @@ fn conversation_selector<'a>(
 async fn pace() {
     // sleep-ok: shared cadence for polling the real CLI's screen and accepted-report evidence.
     tokio::time::sleep(Duration::from_millis(350)).await;
+}
+
+// ---- Between turns: rest, the live command line and Codex's shell mode -------------------------------------------
+//
+// Several categories drive a session past its first turn: the base case stops it for Restart, and the rotation
+// category types a slash command into it. Each needs to know that the vendor is between turns, and some need the
+// session's live command line or Codex's model-free shell mode. These helpers are shared so the categories agree on
+// what "at rest" means.
+
+/// Whether the agent will take the next input: Farhelm's own status detection reads it at rest (idle, or waiting on
+/// its user) and the vendor shows none of `busy`, its running-turn markers. Either alone has let a command in too
+/// early, and a refused command closes a vendor's menu just as an accepted one does. A caller with no markers relies
+/// on the status alone.
+fn at_rest(status: &SessionStatus, screen: &str, busy: &[&str]) -> bool {
+    matches!(status, SessionStatus::Idle | SessionStatus::Waiting)
+        && !busy.iter().any(|marker| screen.contains(marker))
+}
+
+/// Wait until [`at_rest`] holds for session `id`, so that a Stop, a slash command or the next prompt lands between
+/// turns rather than inside one. A reply renders before the vendor's turn ends, so the capture that follows it says
+/// nothing about whether the agent is done. `busy` is the lowercase on-screen markers of a running turn, empty when
+/// the status alone is enough. Refusals and an ended agent end the wait with their own reason.
+async fn wait_until_settled(
+    terminal: &mut Terminal<'_>,
+    client: &SupervisorClient,
+    id: &str,
+    busy: &[&str],
+) -> DriftResult {
+    let deadline = tokio::time::Instant::now() + TURN_LIMIT;
+    loop {
+        let screen = terminal.host.screen_tail(SCREEN_BYTES).to_lowercase();
+        terminal.check(&screen, true).await?;
+        let status = client
+            .list_sessions()
+            .await?
+            .sessions
+            .into_iter()
+            .find(|session| session.id == id)
+            .ok_or_else(|| anyhow::anyhow!("the drift session vanished"))?
+            .status;
+        if at_rest(&status, &screen, busy) {
+            return Ok(());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(anyhow::anyhow!(
+                "the agent never came to rest after its turn (status {status:?})\n{}",
+                terminal.diagnostics()
+            )
+            .into());
+        }
+        pace().await;
+    }
+}
+
+/// The owned CLI process's whole command line, program first: for a native binary, the CLI and its arguments; for an
+/// npm install, the interpreter and script come first. Callers pass words from it back to a vendor (the base case's
+/// negative control), so an argument that is not UTF-8 is refused (R-039HR) rather than replaced. The read is revalidated against the host's pinned child (`read_child_proc`).
+fn child_argv(term: &Terminal<'_>) -> anyhow::Result<Vec<String>> {
+    let bytes = read_child_proc(term, "cmdline")?;
+    split_cmdline(&bytes)
+}
+
+/// Split a NUL-terminated `/proc/<pid>/cmdline` into its arguments, empty ones included.
+fn split_cmdline(bytes: &[u8]) -> anyhow::Result<Vec<String>> {
+    let body = bytes.strip_suffix(b"\0").unwrap_or(bytes);
+    if body.is_empty() {
+        return Ok(Vec::new());
+    }
+    body.split(|byte| *byte == 0)
+        .map(|arg| {
+            String::from_utf8(arg.to_vec())
+                .map_err(|_| anyhow::anyhow!("an argument of the owned CLI child is not UTF-8"))
+        })
+        .collect()
+}
+
+/// Run `command` through Codex's shell mode (`!` in its composer) without a model turn: no vendor turn is spent, and
+/// no model can decline it. That matters on a machine whose user instructions tell the model to do something else
+/// first; Codex once refused to run the script when such a step failed. A `!` command is executed by Codex's app
+/// server, the same process that runs the model's tool calls, embedded or shared, so where it runs is where Codex's
+/// own commands run; it skips the sandbox and approval those take (Codex 0.163.0's source). `turned` says whether
+/// this case already saw a successful turn, which decides how a login screen reads (`refusal`).
+///
+/// The `!` is sent alone and the footer's "Shell mode" awaited before the command is typed, because a `!` and the
+/// command sent together left the command unsubmitted; the cue must be absent beforehand, or the wait could end at
+/// once and bring that race back.
+async fn run_in_codex_shell_mode(
+    terminal: &mut Terminal<'_>,
+    command: &str,
+    turned: bool,
+) -> DriftResult {
+    if terminal
+        .host
+        .screen_tail(SCREEN_BYTES)
+        .to_lowercase()
+        .contains("shell mode")
+    {
+        return Err(anyhow::anyhow!(
+            "\"shell mode\" was on screen before the `!`\n{}",
+            terminal.diagnostics()
+        )
+        .into());
+    }
+    terminal
+        .client
+        .send_keys(terminal.channel, b"!".to_vec())
+        .await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let text = terminal.host.screen_tail(SCREEN_BYTES).to_lowercase();
+        terminal.check(&text, turned).await?;
+        if text.contains("shell mode") {
+            break;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(anyhow::anyhow!(
+                "Codex did not enter its shell mode\n{}",
+                terminal.diagnostics()
+            )
+            .into());
+        }
+        pace().await;
+    }
+    terminal.type_text(command, turned).await?;
+    terminal
+        .client
+        .send_keys(terminal.channel, b"\r".to_vec())
+        .await;
+    Ok(())
 }
 
 /// A model response and an accepted resumable report are independent evidence. After Restart the report must be
