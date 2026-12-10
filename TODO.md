@@ -78,13 +78,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
-- **Update Claude Guarded permission-footer reader for new spelling.** The `permission_modes` drift check (#5169) caught
-  Claude Code 2.1.332 drawing `⏵⏵ auto mode on (shift+tab to cycle)` in Guarded mode (`--permission-mode auto`), whereas
-  Farhelm's supervisor screen reader still expects `⏸ auto mode on` and reports the footer as unreadable (YOLO detection
-  is unaffected). Update the reader in `crates/farhelm-supervisor/src/agent_kind/screen_reader.rs` to recognize the new
-  spelling and capture a fresh Claude footer screen fixture so `permission_modes/claude` passes again. Plan:
-  `plans/queue/claude-guarded-footer-spelling.md`.
-
 - **Replace Grok support with the unified Grok Build CLI.** Build support for the new Grok Build CLI (2.x, announced
   2026-11-30: the Grok Build TUI's interface running Cursor's agent harness) as a replacement for the existing Grok
   support, which was built against the 1.x CLI. Do not support both. Existing installs move with

@@ -1,6 +1,9 @@
-//! Permission-mode grids captured without model turns on 2026-10-15. These
-//! deliberately live apart from activity fixtures: slash-command menus do not
-//! establish working/waiting/idle and need no title sidecars or paid turns.
+//! Permission-mode grids captured without model turns, one directory per agent
+//! version and capture date (R-4RG51). These deliberately live apart from
+//! activity fixtures: slash-command menus do not establish working/waiting/idle
+//! and need no title sidecars or paid turns. A newer capture is added beside
+//! the older ones rather than replacing them, so a footer spelling the reader
+//! still accepts keeps the grid it was drawn in.
 
 use super::screen_reader::{
     StatusLineYoloSupport, status_line_yolo, status_line_yolo_for_test,

@@ -1,7 +1,7 @@
 +++
 summary = "Everything pure the supervisor knows per agent harness: the kind seam and integration snapshot, argv/hook/locator grammar, record verification, screen readers (activity, permission footers, workspace trust), reporter assets, Claude workspace-trust edits, persistent hook files."
-depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture"]
-implements = ["agent-integration","session-status-row","launch-agent-options","sessions-restart","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-custom","harness-shells","session-creation"]
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-terminal-emulator","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store","crates/farhelm-common","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/service","crates/terminal-host","crates/farhelm-proto/src/grid"]
+implements = ["agent-integration","session-status-row","launch-agent-options","sessions-restart","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","session-creation","notifications-notices","environments-credentials"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/asset-js-tests/mock-child-process.mjs"
@@ -46,7 +46,7 @@ reason = "captured agent screens the screen readers are tested against; re-captu
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/status-lines/"
 tag = "permanent"
-reason = "captured YOLO footers per vendor version for the screen_yolo latch; re-captured as a set"
+reason = "captured permission-mode footers (YOLO, non-YOLO and unreadable) per vendor version and capture date for the footer readers; re-captured as a set"
 
 [[owns]]
 path = "docs/agent-screen-fixtures.md"
