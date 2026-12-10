@@ -17,6 +17,7 @@ python3 -B scripts/run-harness-drift.py --no-upgrade --category named_conversati
 python3 -B scripts/run-harness-drift.py --no-upgrade --category instructions_delivery
 python3 -B scripts/run-harness-drift.py --no-upgrade --category conversation_rotation --harness pi
 python3 -B scripts/run-harness-drift.py --no-upgrade --category persistent_hooks
+python3 -B scripts/run-harness-drift.py --no-upgrade --category screen_status
 python3 -B scripts/run-harness-drift.py --upgrade-only
 ```
 
@@ -149,6 +150,28 @@ Antigravity's `{}` reply are recognized on screen, not a vendor's own wording fo
 passes `--no-leader`, so the case covers Grok's private backend running the hooks and not its default shared leader,
 which runs them in whatever environment it started with: the copy links Grok's real directory, so without the flag the
 test could reach a leader you run.
+
+The `screen_status` category checks the status Farhelm reads from an agent's screen against the live agent. Each poll
+reads the screen the way the supervisor's sampler does, and also asks the supervisor for the session's listed status and
+trust flags, so a case checks both what the screen reader concludes and that it reaches the session list. Its harness
+list comes from the supervisor: every agent whose screen reader recognizes its screens, and every one whose
+workspace-trust question it recognizes. A non-ignored unit test fails when the two drift apart. Claude, Codex, Muse and
+Antigravity each start untrusted in a fresh directory, where their trust question must read as a recognized question,
+list the session as Waiting and raise its trust flag (and, for Claude, the Claude-only flag), and keep doing so for ten
+seconds, so that a layout the agent redraws within that time is checked too. The question is never answered. Claude's
+trust lives in a private copy of its configuration, Codex gets a private `CODEX_HOME` and a fresh git repository, Muse
+launches Guarded, and Antigravity gets an empty trusted-workspace list for that process only. Claude, Codex and Muse
+then each start a trusted session. The composer must read as a recognized Idle, and a turn must read as Working, be
+listed as Running, and return to Idle. On Claude and Codex the turn runs a slow shell command that needs approval, and
+the approval dialog must read as Waiting, with no trust flag raised, before the case approves it and the command writes
+its file. Muse's turn runs no tool, because Muse's own sandbox cannot start inside the test's session scope. Claude then
+asks a question through `AskUserQuestion`, which must read as Waiting; the case dismisses it unanswered. Last, Claude
+opens its transcript view (Ctrl+O) and both Claude and Codex open the model picker. Each must read as a recognized
+overlay while the listed status stays Idle across several samples. The overlays come last so that a misread one does not
+hide the other checks. The trusted sessions spend one turn on Muse, one on Codex and two on Claude; the untrusted
+launches spend none. The supervisor samples every 250 ms in these cases instead of every two seconds, so that a short
+Working state is sampled before it ends. Each case prints every change it sees in the reading and the listed status,
+with the screen's last rows, so a failure shows what came before it.
 
 An agent may save a trust choice for the temporary directory. Claude, the Muse launcher and OMP can update themselves
 during startup, so these cases disable their updaters for the test invocations using an environment variable for Claude

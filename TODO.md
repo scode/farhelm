@@ -270,12 +270,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   foreground-ownership harnesses (Claude, Codex, Muse, OMP, Grok, Antigravity), proving child invocations cannot replace
   or corrupt the foreground session's conversation ID. Plan: `plans/queue/drift-subagent-report-rejection.md`.
 
-- **Drift tests: terminal screen status and dialog detection.** Verify live anchored `Running` and `Idle` readings on
-  Claude, Codex, and Muse (catching silent fallback to generic change-counting when vendor TUI layout drifts), live
-  workspace-trust prompt detection on an untrusted directory for Claude, Codex, Muse, and Antigravity, and live
-  in-conversation `Waiting` approval/question dialogs and `Unknown` overlays (such as model pickers) on Claude and
-  Codex. Plan: `plans/queue/drift-status-dialog-detection.md`.
-
 - **Drift tests: running-agent prompt delivery via bracketed paste.** Verify live Claude and Codex TUIs enable terminal
   bracketed paste mode, and that Farhelm's bracketed-paste plus Enter (Claude) or Tab (Codex) submits cleanly at idle,
   preserves multiline prompts without premature submission, and queues cleanly while busy. Plan:
