@@ -771,9 +771,10 @@ async fn pace() {
 // its own. Each needs to know that the vendor is between turns, and some need the session's live command line or
 // Codex's model-free shell mode. These helpers are shared so the categories agree on what "at rest" means.
 
-/// The running-turn hint Claude Code 2.1.332, Codex 0.172.0 and Muse Code 1.4.25 show beside their work indicator,
-/// lowercased: the `busy` markers for [`wait_until_settled`] where Farhelm's status reads at rest before the vendor
-/// will take input. Muse 1.4.25 kept "Double checking (… esc to interrupt)" after its reply and its `Stop` on
+/// The running-turn hint Claude Code 2.1.332, Codex 0.172.0 and Muse Code 1.4.25 show beside their work indicator
+/// (still shown by Claude Code 2.1.341 and Codex 0.175.0), lowercased: the `busy` markers for [`wait_until_settled`]
+/// where Farhelm's status reads at rest before the vendor will take input, and the hint the prompt-delivery category's
+/// strict idle requires gone. Muse 1.4.25 kept "Double checking (… esc to interrupt)" after its reply and its `Stop` on
 /// 2026-11-27 and refused a command typed then, after the session's status had already read at rest.
 const INTERRUPTIBLE: &[&str] = &["esc to interrupt"];
 
@@ -1702,6 +1703,7 @@ mod model_selection;
 mod named_conversation;
 mod permission_modes;
 mod persistent_hooks;
+mod prompt_delivery;
 mod reasoning_effort;
 mod screen_status;
 mod subagent_rejection;
