@@ -225,7 +225,16 @@ fn profile(kind: LaunchHarness) -> Option<Harness> {
             "opencode",
             None,
             None,
-            &["opencode", "ask anything", "ctrl+p"][..],
+            // The agent and model line under the composer ("Build auto · GPT Luna Latest OpenRouter", or "Build · ..."
+            // without --auto), drawn once the TUI has its configuration from its server. OpenCode 2.5.1 draws the
+            // placeholder ("Ask anything…") and the "ctrl+p commands" hint about 1.4 seconds earlier, before its event
+            // stream connects, and an Enter sent then is dropped: the base case typed its prompt on the placeholder
+            // and the turn never started (2026-12-09). 1.19.6 drew the same line, with its server in-process.
+            //
+            // The cue keeps the composer's left bar ("┃  Build ..."). Every earlier reply in a resumed conversation ends
+            // in a footer like "Build · GPT Luna Latest · 824ms", without the bar, drawn about half a second before the
+            // composer's line. A bare "build · " matched that footer, and the named-conversation case lost its Enter.
+            &["┃  build auto · ", "┃  build · "][..],
             None,
             false,
             None,
@@ -320,6 +329,8 @@ fn refusal(text: &str, tail: &str, turned: bool) -> Option<DriftError> {
         "unknown option",
         "unknown flag",
         "unrecognized option",
+        // OpenCode 2.5.1: "Unrecognized flag: --model in command opencode".
+        "unrecognized flag",
     ]
     .iter()
     .any(|marker| text.contains(marker) || tail.contains(marker))
@@ -384,10 +395,18 @@ async fn opencode_workspace_session(work: &Path, binary: &str) -> Result<String,
     let output = vendor_lookup(
         work,
         binary,
+        // OpenCode 2.x dropped `--pure` (1.x's run without plugins) from `session list` and refuses it as an
+        // unrecognized flag. The list is still the current project's, newest first, as JSON rows with `id` and
+        // `directory`.
+        //
+        // `--standalone` keeps the lookup from starting 2.x's per-user background service (`opencode serve
+        // --service`). This lookup runs outside any Farhelm session, so a service it started would outlive the
+        // test, and every later OpenCode on the machine would attach to it. With `--standalone`, the list comes
+        // from a private server that exits with the command.
         &[
             "session",
             "list",
-            "--pure",
+            "--standalone",
             "--format",
             "json",
             "--max-count",
@@ -1782,6 +1801,52 @@ mod tests {
             "vendor login or credentials needed (finish signing in): approve in your browser to finish signing in."
         );
         assert!(refusal(screen, "", true).is_none());
+    }
+
+    /// OpenCode 2.5.1's resumed conversation draws each earlier reply's footer ("Build · GPT Luna Latest · 824ms")
+    /// about half a second before the composer's agent line, and a prompt typed on that early screen lost its Enter
+    /// (2026-12-09). Specified: a resumed screen with only the footer is not ready; the composer's line, with or
+    /// without `--auto`, is.
+    #[farhelm_testtrace::test]
+    fn an_opencode_reply_footer_is_not_its_composer() {
+        let cues = profile(LaunchHarness::OpenCode)
+            .expect("OpenCode has a drift profile")
+            .composer;
+        let ready = |screen: &str| {
+            let text = screen.to_lowercase();
+            cues.iter().any(|cue| text.contains(cue))
+        };
+        let footer = "  ┃\n  ┃  Remember FH12345678. Reply with that label. No tools.\n  ┃\n\n     FH12345678\n\n     \
+                      Build · GPT Luna Latest · 824ms · 109.9 tok/s\n";
+        assert!(!ready(footer));
+        for line in [
+            "Build auto · GPT Luna Latest OpenRouter",
+            "Build · GPT Luna Latest OpenRouter",
+        ] {
+            assert!(
+                ready(&format!("{footer}\n  ┃\n  ┃  {line}\n  ╹▀▀▀▀\n")),
+                "{line}"
+            );
+        }
+    }
+
+    /// OpenCode 2.5.1 rejects a flag it no longer takes with "Unrecognized flag", a wording none of the older
+    /// markers matched, so a removed launch flag was not reported as a refused launch.
+    /// Specified: that line (lowercased, as screens reach `refusal`) is a FAILED refusal of the launch arguments
+    /// both before and after a turn, because a refused flag is drift whatever the account state.
+    #[farhelm_testtrace::test]
+    fn an_unrecognized_flag_is_a_refused_launch() {
+        let screen = "error: unrecognized flag: --model in command opencode\n";
+        for turned in [false, true] {
+            let Some(DriftError::Failed(error)) = refusal(screen, "", turned) else {
+                panic!("an unrecognized flag must fail the case (turned: {turned})");
+            };
+            assert!(
+                error
+                    .to_string()
+                    .starts_with("CLI refused launch arguments")
+            );
+        }
     }
 
     /// Cursor 2026.11.22 leaves its answered trust box on screen and draws its banner and composer below it; the
