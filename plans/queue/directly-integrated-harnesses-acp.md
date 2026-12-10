@@ -1447,65 +1447,131 @@ mark's rule looks for it, and matches the alerts rule R-8XZ82. The code stays as
 Apply both texts with a spec history entry citing this answer, re-run the spec-compliance review on the whole stack, and
 deliver. This answer approves only this wording; any other product rule change still blocks.
 
-## Blocked
+### 2026-12-10: answer to a blocked question
 
-Blocked while landing on 2026-12-10 (claim aa6d3f).
+The question, as the executor put it:
 
-### Blocked at landing: what Error means for an Antigravity (ACP) session
+> Blocked while landing on 2026-12-10 (claim aa6d3f).
+>
+> ### Blocked at landing: what Error means for an Antigravity (ACP) session
+>
+> The landing monitor blocked this plan while landing it (round 419). None of its five PRs (#5245 to #5249) has merged,
+> and main holds none of the plan's code.
+>
+> Antigravity (ACP) is the new agent type this plan adds: Farhelm starts `agy acp` and drives it over the Agent Client
+> Protocol (ACP) instead of through a terminal. The plan's rules call agents driven this way "directly integrated
+> agents"; Antigravity (ACP) is the first.
+>
+> #### The problem
+>
+> The session list shows each session's status. Two product rules define two of those statuses in terms of the agent's
+> process:
+>
+> - R-NDD3T (session status row), detail: "**Exited**: the process ended." and "**Error**: the agent process could not
+>   be started at all."
+> - R-158VX (session creation), summary: "A created session's launch failure shows on it: Error if the program handed to
+>   exec could not start, Exited if it started then ended (detail)."
+>
+> An Antigravity (ACP) session can fail although its program started. After starting `agy acp`, Farhelm has to open a
+> conversation with it over the protocol. The plan shows Error when:
+>
+> - `agy` does not answer the protocol's opening exchange properly;
+> - a Restart or a start that names a conversation cannot continue that conversation;
+> - a Guarded launch cannot be guarded, because the agent offers no mode in which it asks before acting;
+> - the agent closes its output without exiting. This one can also happen mid-conversation, not only at the start.
+>
+> In the first three cases the agent's process is left running, idle, until the user stops, restarts, replaces or
+> deletes the session; in the fourth it has stopped talking to Farhelm and may or may not end on its own. The session
+> shows Error throughout, with a message naming the cause, and keeps showing it after the process ends.
+>
+> By the letter of the two rules none of these is Error, since the process did start. A failed session whose process is
+> still running would read as Idle (alive, at rest), and as Exited once the process ends. The plan always meant Error
+> here: its outline says the supervisor derives Error "directly from protocol state", and the supervisor rules this plan
+> adds say "Error for a failed start" (R-N0Z5E). But no approval covers new text for either product rule, and neither
+> was edited. The spec-compliance review run at landing therefore flags it as your decision, because it changes what a
+> product status means.
+>
+> #### Options
+>
+> 1. **Widen Error to cover these failures (recommended).** The code stays as built. Approve this wording:
+>    - R-NDD3T's Error becomes: "**Error**: the agent process could not be started at all, or, for a directly integrated
+>      agent, it started but its protocol session could not be opened or kept (R-N0Z5E); that Error stays after the
+>      process ends."
+>    - R-158VX's summary becomes: "A created session's launch failure shows on it: Error if the program handed to exec
+>      could not start, Exited if it started then ended; a directly integrated agent whose protocol session cannot be
+>      opened or kept shows Error, also after its process ends (detail)."
+>    - R-158VX's detail gains: "A directly integrated agent's program can start and its launch still fail: when its
+>      protocol session cannot be opened or kept (R-N0Z5E), the session shows Error with a message naming the cause, and
+>      keeps it after the process ends." ("Or kept" covers the agent closing its output mid-conversation.)
+> 2. **Keep the rules' wording and change the code.** A failed session would show Idle while its idle agent process
+>    stays, and Exited with an exit code once it ends. The session list would no longer show that anything went wrong;
+>    the user would have to open the session to find the cause. A variant ends the agent's process at once on a failed
+>    start, so the session shows Exited straight away; that also changes the plan's own rule that the process stays
+>    until the user acts.
+>
+> I recommend option 1. It is what the plan intended, it keeps a failed session visibly failed in the list, and it needs
+> only the wording above, no code change.
 
-The landing monitor blocked this plan while landing it (round 419). None of its five PRs (#5245 to #5249) has merged,
-and main holds none of the plan's code.
+The maintainer's answer:
 
-Antigravity (ACP) is the new agent type this plan adds: Farhelm starts `agy acp` and drives it over the Agent Client
-Protocol (ACP) instead of through a terminal. The plan's rules call agents driven this way "directly integrated agents";
-Antigravity (ACP) is the first.
+### Answer from the landing monitor (2026-12-10)
 
-#### The problem
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks": it is not a huge question (no feature is dropped or reversed, no data or security is at risk, nothing is
+irreversible or published, and no required authorization is involved). If the maintainer later decides otherwise, that
+is a follow-up, not a reason to stop the plan.
 
-The session list shows each session's status. Two product rules define two of those statuses in terms of the agent's
-process:
+#### Decision: option 1, widen Error
 
-- R-NDD3T (session status row), detail: "**Exited**: the process ended." and "**Error**: the agent process could not be
-  started at all."
-- R-158VX (session creation), summary: "A created session's launch failure shows on it: Error if the program handed to
-  exec could not start, Exited if it started then ended (detail)."
+A directly integrated agent whose program started but whose protocol session could not be opened or kept shows Error,
+with the message naming the cause, and keeps showing it after the process ends. The code stays as built. Edit the two
+product rules with exactly this wording, and approve it only for this wording:
 
-An Antigravity (ACP) session can fail although its program started. After starting `agy acp`, Farhelm has to open a
-conversation with it over the protocol. The plan shows Error when:
+- R-NDD3T (`CONTRACT/session-status-row.md`), the Error bullet of its detail becomes: "**Error**: the agent process
+  could not be started at all, or, for a directly integrated agent, it started but its protocol session could not be
+  opened or kept (R-N0Z5E); that Error stays after the process ends."
+- R-158VX (`CONTRACT/session-creation.md`), its summary becomes: "A created session's launch failure shows on it: Error
+  if the program handed to exec could not start, Exited if it started then ended; a directly integrated agent whose
+  protocol session cannot be opened or kept shows Error, also after its process ends (detail)."
+- R-158VX's detail gains: "A directly integrated agent's program can start and its launch still fail: when its protocol
+  session cannot be opened or kept (R-N0Z5E), the session shows Error with a message naming the cause, and keeps it
+  after the process ends."
 
-- `agy` does not answer the protocol's opening exchange properly;
-- a Restart or a start that names a conversation cannot continue that conversation;
-- a Guarded launch cannot be guarded, because the agent offers no mode in which it asks before acting;
-- the agent closes its output without exiting. This one can also happen mid-conversation, not only at the start.
+Record the edits in the rules' history as approved by this answer, and keep R-N0Z5E's wording consistent with them.
 
-In the first three cases the agent's process is left running, idle, until the user stops, restarts, replaces or deletes
-the session; in the fourth it has stopped talking to Farhelm and may or may not end on its own. The session shows Error
-throughout, with a message naming the cause, and keeps showing it after the process ends.
+#### Also fix before delivering again
 
-By the letter of the two rules none of these is Error, since the process did start. A failed session whose process is
-still running would read as Idle (alive, at rest), and as Exited once the process ends. The plan always meant Error
-here: its outline says the supervisor derives Error "directly from protocol state", and the supervisor rules this plan
-adds say "Error for a failed start" (R-N0Z5E). But no approval covers new text for either product rule, and neither was
-edited. The spec-compliance review run at landing therefore flags it as your decision, because it changes what a product
-status means.
+The landing's review and checks found these; each is a fix in this work, with no decision needed:
 
-#### Options
+1. R-TW6AZ (`crates/farhelm-helm/src/launches/INTERNALS.md`): its summary says model, effort, Guarded mode, initial
+   prompt and conversation "stay launch data", while its detail says only model, effort and Guarded stay "in the stored
+   selection". The initial prompt and a named conversation travel with the create and are never stored (R-EA1D2,
+   R-0BF8P). Make the summary say that (model, effort and Guarded mode stay in the stored selection; an initial prompt
+   or named conversation travels with the create, never stored; the supervisor applies all of them over the protocol),
+   add the matching sentence to the detail, and state the start command's contents as a contract rather than naming
+   `compile` and the direct compiler.
+2. R-HRGEV (`crates/farhelm-supervisor/src/launch/CONTRACT.md`): its summary leaves out the detail's accepted gap (a
+   daemon the login shell's startup leaves running inherits descriptors 40 and 41) and its obligation (a launch missing
+   either descriptor fails with an error). End the summary with "...; the shim restores them for the agent alone, and a
+   launch missing either fails with an error (accepted gap in detail)."
+3. Two comments made false by the stack's rewording of R-Q3Z6C: the module doc of
+   `crates/gui/farhelm-gui/src/desktop/menu.rs` ("Paste via File Upload, after Paste, is the terminal's alone") and the
+   doc of `the_menus_commands_are_handled_app_wide_...` in `crates/gui/farhelm-gui/src/desktop/tests.rs` ("only a
+   terminal has one"). Both should say a terminal or a directly integrated agent's surface.
+4. `python3 -B scripts/test-gui-agent.py` fails `test_the_launch_choices_are_the_wires`: `LAUNCH_HARNESSES` in
+   `scripts/gui-agent.py` lacks `antigravity_acp`, which the wire's `LaunchHarness` now has. Add it (and anything else
+   in the harness that lists launch choices), and run the test.
+5. The workspace test run at landing (recorder run 00b93976, arm64 Linux; 9,640 tests, one failure) fails
+   `agent_listing_real_stack::a_custom_named_start_uses_the_catalog_and_restarts_after_removal`
+   (`crates/farhelm/tests/e2e/agent_listing_real_stack.rs`, around line 647): the agent types it expects in the listing
+   lack `antigravity-acp`, which the listing now includes. Update the expectation, then search the tests for other
+   hand-written lists of every agent type that the stack's targeted runs did not reach, and run the full farhelm e2e
+   binary once before delivering.
 
-1. **Widen Error to cover these failures (recommended).** The code stays as built. Approve this wording:
-   - R-NDD3T's Error becomes: "**Error**: the agent process could not be started at all, or, for a directly integrated
-     agent, it started but its protocol session could not be opened or kept (R-N0Z5E); that Error stays after the
-     process ends."
-   - R-158VX's summary becomes: "A created session's launch failure shows on it: Error if the program handed to exec
-     could not start, Exited if it started then ended; a directly integrated agent whose protocol session cannot be
-     opened or kept shows Error, also after its process ends (detail)."
-   - R-158VX's detail gains: "A directly integrated agent's program can start and its launch still fail: when its
-     protocol session cannot be opened or kept (R-N0Z5E), the session shows Error with a message naming the cause, and
-     keeps it after the process ends." ("Or kept" covers the agent closing its output mid-conversation.)
-2. **Keep the rules' wording and change the code.** A failed session would show Idle while its idle agent process stays,
-   and Exited with an exit code once it ends. The session list would no longer show that anything went wrong; the user
-   would have to open the session to find the cause. A variant ends the agent's process at once on a failed start, so
-   the session shows Exited straight away; that also changes the plan's own rule that the process stays until the user
-   acts.
+For the record, not to fix: the GUI end-to-end smoke at landing failed once on its Remove host step (run 26da7a00, the
+question did not appear on the second Remove) and passed on a re-run at the same tree (run b3b50e68). The stack does not
+touch that flow, so it is noted as a single observation, not as a finding against this plan. The app lifecycle suite,
+the desktop app's tests, the doctests and clippy (including the desktop app with and without its test bridge) passed.
 
-I recommend option 1. It is what the plan intended, it keeps a failed session visibly failed in the list, and it needs
-only the wording above, no code change.
+Run `python3 -B scripts/spec-for check` and the spec-compliance review on the PRs these edits touch before pushing, and
+re-run the checks the fixes call for.
