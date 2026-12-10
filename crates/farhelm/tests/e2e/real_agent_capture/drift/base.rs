@@ -12,7 +12,7 @@
 //! and this case's tracked turns require committed reports.
 
 use super::*;
-use farhelm_proto::LaunchPermission;
+use farhelm_proto::{LaunchPermission, SessionStatus};
 use farhelm_supervisor::hosts::ProcessRoot;
 use farhelm_supervisor::scope::ScopeManager;
 use std::io::Write as _;
@@ -73,10 +73,14 @@ async fn check_base_session(env: &DriftEnv<'_>, profile: &Harness, id: &str) -> 
     let code_word = format!("FH{}", random[..8].to_ascii_uppercase());
     // Both turns can be answered from the conversation. A tool approval would strand the terminal on a dialog
     // that has nothing to do with whether the agent remembered the word.
-    let prompt = format!(
-        "Remember test label {code_word}. Reply with O and K joined into one word, and nothing else. No tools."
-    );
-    send_prompt(&mut first, &prompt, "OK", false).await?;
+    //
+    // The reply is the label itself, the conversation-rotation category's seed wording. The label sits early in a
+    // prompt that `Terminal::type_text` keeps on one line, so its echo never opens a line with it
+    // (`reply_on_screen`). A reply the model had to assemble was not reliable: Claude 2.1.341 on Haiku 5.5 at low
+    // effort answered "Reply with O and K joined into one word" with "O K", and "Reply O then K, no space" with "O"
+    // and "K" on separate lines (2026-12-09), failing turns that otherwise worked.
+    let prompt = format!("Remember test label {code_word}. Reply with only that label. No tools.");
+    send_prompt(&mut first, &prompt, &code_word, false).await?;
     let hook_log = state.join("hook-log").join(format!("{id}.log"));
     let captured = wait_for_turn(
         &mut first,
@@ -84,13 +88,17 @@ async fn check_base_session(env: &DriftEnv<'_>, profile: &Harness, id: &str) -> 
         id,
         &hook_log,
         &TurnExpectation {
-            reply: "OK",
+            reply: &code_word,
             acked_before: 0,
             original_argv: None,
             hook_witness,
         },
     )
     .await?;
+    // The reply and its report can arrive before the vendor's turn ends. Stopping then interrupts the turn, and
+    // Codex 0.175.0 resumed such a conversation as "Conversation interrupted" with no context segment in its footer,
+    // which is the profile's readiness cue, so the resumed terminal never read as ready (2026-12-09).
+    wait_until_settled(&mut first, client, id).await?;
 
     // Listing observes the stopped row but does not apply reports. Drain them before taking the baseline
     // so Restart cannot acknowledge a pending Turn-1 callback and count it as a new-generation witness.
@@ -131,6 +139,41 @@ async fn check_base_session(env: &DriftEnv<'_>, profile: &Harness, id: &str) -> 
     send_prompt(&mut second, RECALL_PROMPT, expected.reply, true).await?;
     wait_for_turn(&mut second, sup, id, &hook_log, &expected).await?;
     Ok(())
+}
+
+/// Wait until Farhelm's own status detection reads the session as at rest (idle, or waiting on its user), so that
+/// Stop lands between turns rather than inside one. This is the status half of the conversation-rotation category's
+/// `wait_until_at_rest`; the base case sends no slash command afterwards, so it needs none of that category's
+/// per-vendor busy markers. Refusals and an ended agent still end the wait with their own reason.
+async fn wait_until_settled(
+    terminal: &mut Terminal<'_>,
+    client: &SupervisorClient,
+    id: &str,
+) -> DriftResult {
+    let deadline = tokio::time::Instant::now() + TURN_LIMIT;
+    loop {
+        let screen = terminal.host.screen_tail(SCREEN_BYTES).to_lowercase();
+        terminal.check(&screen, true).await?;
+        let status = client
+            .list_sessions()
+            .await?
+            .sessions
+            .into_iter()
+            .find(|session| session.id == id)
+            .ok_or_else(|| anyhow::anyhow!("the base session vanished"))?
+            .status;
+        if matches!(status, SessionStatus::Idle | SessionStatus::Waiting) {
+            return Ok(());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(anyhow::anyhow!(
+                "the agent never came to rest after its first turn (status {status:?})\n{}",
+                terminal.diagnostics()
+            )
+            .into());
+        }
+        pace().await;
+    }
 }
 
 // ---- Codex's command process tree --------------------------------------------------------------------------------

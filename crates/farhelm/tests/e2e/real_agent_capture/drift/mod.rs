@@ -34,8 +34,11 @@ const LOOKUP_LIMIT: Duration = Duration::from_secs(30);
 /// How long an unchanged trust prompt stays on screen before the same answer is sent again. A key the dialog drops
 /// would otherwise strand the case until START_LIMIT.
 const TRUST_RETRY: Duration = Duration::from_secs(3);
-// Spell the prefix separately so neither the prompt echo nor Turn 1 can supply the recall witness.
-const RECALL_PROMPT: &str = "Join R E C A L L, a hyphen, and my test label on one line. Reply with only that line. No tools.";
+/// Ask for `RECALL-<label>` without naming the label, so neither the prompt echo nor Turn 1 (which answers with the
+/// bare label) can supply the recall witness. This is the conversation-rotation and named-conversation categories'
+/// wording: the earlier spelled-out prefix ("Join R E C A L L, a hyphen, ...") was answered literally as
+/// `R-E-C-A-L-L-…` by Claude Haiku on 2026-11-27.
+const RECALL_PROMPT: &str = "Reply RECALL- then my test label. No spaces or tools.";
 
 /// Different categories need different evidence from the trust screen. Most answer it in their empty workspace and
 /// go on to a turn, while a test of the explicit trust choice must reject an unexpected prompt.
@@ -277,9 +280,23 @@ fn auth_block(text: &str) -> Option<&'static str> {
         "login required",
         "sign in required",
         "your session has expired",
+        // Grok 1.0.106's device sign-in screen, drawn in place of the composer once its login has lapsed: "Approve
+        // in your browser to finish signing in." above a pairing code and "Waiting for approval…".
+        "finish signing in",
     ]
     .into_iter()
     .find(|marker| text.contains(marker))
+}
+
+/// The line of `text` or `tail` that a login or usage marker matched, trimmed and capped, so the COULD NOT RUN
+/// reason shows what the agent drew rather than only which marker fired. A marker can match text the user put on
+/// screen (a context file or skill listed at startup), and only the line tells a reader which happened.
+fn marker_line(text: &str, tail: &str, marker: &str) -> String {
+    text.lines()
+        .chain(tail.lines())
+        .find(|line| line.contains(marker))
+        .map(|line| line.trim().chars().take(200).collect())
+        .unwrap_or_default()
 }
 
 /// A vendor account that may not run the selected model right now, as opposed to a CLI or Farhelm fault. Cursor
@@ -315,13 +332,15 @@ fn refusal(text: &str, tail: &str, turned: bool) -> Option<DriftError> {
         );
     }
     if !turned && let Some(marker) = auth_block(text).or_else(|| auth_block(&tail)) {
+        let line = marker_line(text, &tail, marker);
         return Some(DriftError::CouldNotRun(format!(
-            "vendor login or credentials needed ({marker})"
+            "vendor login or credentials needed ({marker}): {line}"
         )));
     }
     if !turned && let Some(marker) = usage_block(text).or_else(|| usage_block(&tail)) {
+        let line = marker_line(text, &tail, marker);
         return Some(DriftError::CouldNotRun(format!(
-            "the vendor account's usage does not cover this model now ({marker})"
+            "the vendor account's usage does not cover this model now ({marker}): {line}"
         )));
     }
     None
@@ -1636,7 +1655,7 @@ mod tests {
         let argv = ["resume".into(), "original".into()];
         let expected = after_restart(&argv);
         let screen = format!(
-            "Remember test label FH78C1E9AF. Reply with O and K joined into one word, and nothing else. No tools.\n• OK\n› {RECALL_PROMPT}"
+            "Remember test label FH78C1E9AF. Reply with only that label. No tools.\n• FH78C1E9AF\n› {RECALL_PROMPT}"
         );
         assert!(!expected.saw_reply(&screen));
         assert!(!expected.saw_reply("I can't remember the code word."));
@@ -1693,6 +1712,25 @@ mod tests {
             refusal(screen, "", false),
             Some(DriftError::CouldNotRun(_))
         ));
+        assert!(refusal(screen, "", true).is_none());
+    }
+
+    /// A lapsed Grok login is a missing prerequisite, not drift, yet the base case reported Grok 1.0.106's device
+    /// sign-in screen as FAILED ("interactive screen did not become ready") because no marker matched it. Specified:
+    /// that screen, lowercased as the checks read it, is CouldNotRun before a turn, its reason quotes the matched
+    /// screen line (so a reader can tell a vendor prompt from user text that happens to hold a marker), and after a
+    /// turn it is no verdict of its own.
+    #[farhelm_testtrace::test]
+    fn a_device_sign_in_screen_could_not_run_and_names_its_line() {
+        let screen = "  /t/fh-it.x/d\n\n              approve in your browser to finish signing in.\n\n            \
+                      gam5-663n\n\n              waiting for approval…\n\n              ctrl+q  quit\n";
+        let Some(DriftError::CouldNotRun(reason)) = refusal(screen, "", false) else {
+            panic!("a device sign-in screen before any turn must be CouldNotRun");
+        };
+        assert_eq!(
+            reason,
+            "vendor login or credentials needed (finish signing in): approve in your browser to finish signing in."
+        );
         assert!(refusal(screen, "", true).is_none());
     }
 
