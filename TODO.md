@@ -187,6 +187,9 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
+- **Make Guarded mode for Codex use "approve for you".** Guarded mode for Codex does not seem to use "approve for you"
+  today, or at least it is not working, so sessions keep ending up in manual approval mode.
+
 - **Replace Grok support with the unified Grok Build CLI.** Build support for the new Grok Build CLI (2.x, announced
   2026-11-30: the Grok Build TUI's interface running Cursor's agent harness) as a replacement for the existing Grok
   support, which was built against the 1.x CLI. Do not support both. Existing installs move with
