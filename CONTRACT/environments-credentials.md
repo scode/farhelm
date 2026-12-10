@@ -8,8 +8,8 @@ scope = "Named credentials catalog and delivery to recipe hosts: per-agent None/
 This part covers the named credential catalog in Settings → Credentials and how an environment recipe's credential
 choices reach the hosts made from it. Recipes themselves, and when delivery runs and how it reports a late host, are in
 the environments-recipes part; what each harness does with a delivered credential (Codex's endpoint provider, Claude's
-settings files) is in its harness part. Farhelm does not store or ship vendor OAuth or consumer subscription credentials
-(R-RCF9H in the global part); the only agent credentials it supplies are API endpoints.
+settings files) is in its harness part. Farhelm does not store or ship agent vendor OAuth or consumer subscription
+credentials (R-RCF9H in the global part); the only agent credentials it supplies are API endpoints.
 
 ## Summary
 
@@ -71,8 +71,9 @@ settings files) is in its harness part. Farhelm does not store or ship vendor OA
   at their next connection.
 - R-76Y51: A leaked credential must still be revoked with the vendor even after removing it from Farhelm.
 - R-VRQS8: Upgrading drops saved Claude and Codex login entries and strips them from recipes (switching those agents to
-  None without changing snapshots); connected hosts clear Farhelm-managed Claude OAuth tokens on next connect, while any
-  previously delivered Codex auth.json stays on the host until signed out in Codex.
+  None without changing snapshots); connected hosts clear Farhelm-managed Claude OAuth tokens on next connect (deferred
+  past a failed credential lookup; detail), while any Codex auth.json already on the host stays until signed out in
+  Codex.
 
 **Where credentials live and who owns them**
 
@@ -307,12 +308,19 @@ enforced_by: review
 
 ### R-VRQS8: Upgrading drops saved agent logins
 
-The upgrade deletes the login entries rather than keeping data Farhelm does not deliver (R-RCF9H). A Codex auth.json a
-host already received belongs to Codex: removing it is not among the configuration edits R-AHMF8 allows.
+The upgrade deletes the login entries rather than keeping data Farhelm does not deliver (R-RCF9H). A failed helm
+credential lookup preserves the shared launch-credentials file (R-JGYNP), which defers removing the old Claude
+subscription token until the next successful connection. A Codex auth.json a host already received belongs to Codex:
+removing it is not among the configuration edits R-AHMF8 allows.
+
+Coverage: the schema-107 tests pin login removal and next-connect clearing, and the lookup-failure test pins shared-file
+preservation; their combined interaction is review.
 
 enforced_by:
 test:crates/farhelm-helm/src/credentials_tests.rs::schema_107_drops_subscription_logins_and_preserves_everything_else,
-test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_107_upgrade_clears_subscription_delivery_on_next_connect
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_107_upgrade_clears_subscription_delivery_on_next_connect,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::endpoint_lookup_failures_preserve_the_shared_file_and_fail_dependent_pushes,
+review
 
 ### R-F1MV9: Agent credentials stay on the agent's host
 

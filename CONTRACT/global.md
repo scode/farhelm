@@ -100,9 +100,9 @@ are the qualities Farhelm is built around.
 - R-BN9KY: A supervisor trusts its owning helm, not the reverse: the helm and GUI treat remote supervisor messages and
   agent-controlled output as untrusted, a remote host must not gain unauthorized execution or access to secrets on the
   helm's machine or another host through Farhelm, and redaction holds even against senders with local authority.
-- R-RCF9H: Farhelm does not store or ship vendor OAuth or consumer subscription credentials onto hosts on the user's
-  behalf, for terms-of-service reasons; introducing or reintroducing any such support requires an explicit decision made
-  with a human in the loop (the maintainer's explicit approval).
+- R-RCF9H: Farhelm does not store or ship agent vendor OAuth or consumer subscription credentials onto hosts on the
+  user's behalf, for terms-of-service reasons; introducing or reintroducing any such support requires an explicit
+  decision made with a human in the loop (the maintainer's explicit approval).
 
 **Network**
 
@@ -416,17 +416,21 @@ redaction promises remain requirements even where the sender already has local a
 
 enforced_by: review
 
-### R-RCF9H: No vendor OAuth or subscription credentials on hosts
+### R-RCF9H: No agent vendor OAuth or subscription credentials on hosts
 
-Farhelm does not accept, store, or deliver vendor OAuth tokens, refresh tokens, or consumer subscription login files
-onto any host (ordinary SSH hosts, Tensorlake sandboxes, or containers) on the user's behalf, for any harness.
-Introducing or reintroducing any support for shipping OAuth or consumer subscription credentials onto hosts requires an
-explicit decision made with a human in the loop (the maintainer's explicit approval); an agent must never add such
-support or authorize it as a logged decision (AGENTS.md, "Unattended runs").
+Farhelm does not accept, store, or deliver agent vendor OAuth tokens, refresh tokens, or consumer subscription login
+files onto any host (ordinary SSH hosts, Tensorlake sandboxes, or containers) on the user's behalf, for any harness.
+Introducing or reintroducing any support for shipping agent vendor OAuth or consumer subscription credentials onto hosts
+requires an explicit decision made with a human in the loop (the maintainer's explicit approval); an agent must never
+add such support or authorize it as a logged decision (AGENTS.md, "Unattended runs").
 
-Why: shipping vendor OAuth credentials on a user's behalf risks violating provider terms of service.
+Why: shipping agent vendor OAuth credentials on a user's behalf risks violating provider terms of service.
 
-enforced_by: review
+Coverage: the tests pin that no login credential kind decodes and that Claude launch credentials carry only endpoint
+keys; other harnesses and the human-in-the-loop approval requirement are review.
+
+enforced_by: test:crates/farhelm-proto/src/credentials.rs::removed_login_kinds_do_not_decode,
+test:crates/farhelm-helm/src/provisioning/agent_endpoints.rs::claude_environment_carries_only_the_selected_mode, review
 
 ### R-7RVP9: How Farhelm's components connect
 

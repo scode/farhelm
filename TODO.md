@@ -77,14 +77,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Plan follow-ups
 
-- **Refine `R-RCF9H` and `R-VRQS8` wording and citations.** Follow-up from `remove-oauth-credential-shipping` (#5218,
-  #5221): reword `R-RCF9H` in `CONTRACT/global.md` to say "agent vendor OAuth tokens" (or name the harnesses) so read
-  alone it cannot be misread as forbidding GitHub OAuth tokens (`gh auth token`); add test citations beside `review` in
-  `R-RCF9H`'s `enforced_by` for the two existing tests pinning that no login credential kind exists and that Claude
-  launch credentials carry only endpoint keys; and note in `R-VRQS8` (`CONTRACT/environments-credentials.md`) that a
-  failed helm credential lookup defers removing the old Claude subscription token until the next successful connection.
-  Plan: `plans/queue/oauth-credential-spec-wording.md`.
-
 - **Test schema 107 migration on the combined upgraded Claude-login host record.** Follow-up from
   `remove-oauth-credential-shipping` (#5218, #5221): add a unit test to the schema 107 upgrade tests covering the
   combined host delivery record most upgraded Claude-login hosts hold — both that Farhelm already cleaned up its old
