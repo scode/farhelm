@@ -51,6 +51,16 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   the agent screens first and fixing the rules in a separate change before landing the plan. Plan:
   `plans/queue/drift-status-dialog-detection.md`.
 
+- **Revisit leaving the stale Claude "Waiting for background agent" bug out of `drift-subagent-report-rejection`.** On
+  2026-12-10 the landing monitor answered the plan's block on your behalf. The plan adds live drift tests that a
+  subagent or nested agent cannot take over a session's conversation, and its Claude case found that Claude Code 2.1.341
+  leaves a finished "Waiting for 1 background agent to finish" line on screen, so a Claude session that ran a subagent
+  stays listed as Running while Claude waits for the user. The monitor had the plan file the bug in "Immediate" and
+  deliver with that Claude case failing, so the fix gets its own plan and a review focused on Claude's status reading,
+  away from `drift-status-dialog-detection`, which is changing the same reader. The alternatives were fixing it inside
+  this test plan (a product change and a release note it had ruled out), or also keeping the old standalone Claude check
+  until the fix lands. Plan: `plans/queue/drift-subagent-report-rejection.md`.
+
 - **Revisit pinning New terminal at the right end of the session's tab area.** On 2026-11-27 the landing monitor,
   landing `terminal-tab-hover-close` (#5096), blocked it because pressing `+` (New terminal) twice without moving the
   pointer pressed the new tab's close button the second time (the new tab's left slot lands where `+` was), and answered
