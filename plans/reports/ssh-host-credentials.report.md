@@ -298,3 +298,88 @@ stack also had the spec-compliance review, three reviewers each judging one shar
   - The Start a session docs page does not mention that an SSH host's chosen GitHub token reaches its sessions.
   - On an ordinary SSH host, a failure to reset the delivery record at Take over is only logged, like the related
     settlement failure above.
+
+### Landing
+
+#### What landed with it
+
+This was the only plan in the round. Since the stack was based, main gained only plan bookkeeping, so nothing on main
+could interact with it, and no protocol or schema version needed renumbering. The rebase applied without conflicts.
+
+This was the plan's second landing. At the first, the monitor stopped before merging anything and blocked the plan on
+the product rule for Take over of the local host. After that answer, the executor's own spec review blocked it again on
+two more product rule wordings. The monitor answered all three questions on your behalf, each recorded in TODO.md's
+"Plan decisions to revisit". The report's "Since the last delivery" section describes them correctly.
+
+#### Review
+
+An independent reviewer and I read the whole stack against main, with a focus on what changed since the first landing
+(spec text, the spec's change log and two docs pages). Three spec-compliance reviewers, one per part of the routed
+rules, checked it against the spec tree. Nothing needs you. We checked that:
+
+- every product rule edit matches its approval word for word: the new rule R-QXX9C and its detail sentence on a failed
+  removal, the Take over rule's pointer to it, the managed checkout clone rule R-TJCEE, the credential removal rule's
+  added sentence, and the four rule wordings approved at planning;
+- the code matches R-QXX9C: Take over removes both files only on the local host, a failure is only logged, and the rule
+  cites two tests that exist;
+- the module rule rewordings since the first landing agree with the code and with their own details;
+- the two docs changes are true: the Take over paragraph on the Manage hosts page, and the agent hook injection page
+  saying an SSH host's own Codex endpoint choice applies there as a recipe's does.
+
+The report says the last spec-compliance round found every part clean. That is no longer quite true: this landing's
+review found two more wording slips in module rules, which the landing fixed (below). The reviews' other notes are
+record only. Two are already in the report's follow-ups: the silent failed removal on the local host, and a Take over
+that fails partway clearing its "settle at the next connection" mark. One is new: the Manage hosts page calls the local
+host's removal best effort without saying that a failure shows nothing. A docs sentence saying so would match R-QXX9C.
+
+#### The fix the landing made
+
+One fix, folded into #5226, wording only:
+
+- The supervisor's rule on stale credential deliveries (R-4FXJF) said that a helm taking a host over forgets everything
+  it recorded as delivered there. The credentials module's Take over rule (R-VFXDK) drops only the three "what this helm
+  delivered" entries of the host's delivery record, on the local host sends removals of both files instead, and is best
+  effort. The supervisor's rule and the matching code comment now say so.
+- The module rule describing the two credential files on a host named only ordinary SSH hosts as receiving them through
+  the supervisor. It now also names the removals Take over sends to this machine's local host (R-QXX9C).
+
+The reviewer who found them checked the fix and found both resolved.
+
+#### Possible follow-ups
+
+The report's follow-ups stand. Two of them came out of the monitor's own review at the first landing, and both have a
+small fix: keeping the "settle at the next connection" mark set when a Take over's settlement fails, and widening the
+Codex help text in Host settings to say the endpoint token reaches every new session and terminal tab on the host.
+
+#### Checks
+
+The monitor's first landing (2026-12-10, before the blocks since) ran the code checks on the code that landed. Since
+then only spec text, the spec's change log, two docs pages and one code comment changed, so those runs are reused here
+rather than repeated. Everything run now ran on the stack rebased onto current main, and the checks the landing fix
+could affect ran again after it. Main after the merges is the tested tree plus plan bookkeeping.
+
+Run now:
+
+- `python3 -B scripts/spec-for check`, before and after the fix: seven errors, none from this plan. All are citations,
+  in the Antigravity (ACP) plan's file and in the report of `drift-status-dialog-detection`, of rules that the unlanded
+  ACP stack adds; they go away as it lands. The report counted eight on an earlier main: the set changes as other plans'
+  files on main change.
+- `dprint check` on every Markdown, JSON and TOML file the stack changes, and again on the two spec files the fix
+  touched: passed.
+- `python3 releasing/check-changelog.py format`: passed.
+- The docs website build (`bun install --frozen-lockfile`, then `bun run build` in `website/`): passed, with all
+  internal links valid, among them the new Take over paragraph's link to the Credentials section.
+- `rustfmt --check` on the one Rust file the fix touched (a code comment): passed.
+
+Reused, from the first landing, on code that differs from what landed only in that comment:
+
+- the whole Rust workspace through the recorder on the maintainer's SSH test worker, an arm64 (aarch64) Ubuntu machine
+  (`cargo nextest run --workspace --exclude farhelm-desktop`): run 77e2ddb2-7118-478b-a4f4-69495319370b, 9290 passed;
+  164 were not run (ignored or filtered out), and no test that ran skipped itself;
+- `cargo clippy --all-targets`, `cargo clippy -p farhelm --bins` and `cargo clippy -p farhelm-desktop --all-targets`, on
+  the test worker: only the unused `save_ntfy_config` warning in the helm that main already has;
+- the GPUI app's screenshot goldens, locally: run c3d672dc-81bc-4d68-8b51-31489565bf65, passed;
+- `cargo fmt --all -- --check` and the test-sleep check (`python -B scripts/check-test-sleeps.py`): passed.
+
+Skipped: every runtime test now, since nothing a test runs changed since those runs (only rule text, docs and one code
+comment); the end-to-end and desktop smoke tests, since no installer, updater or desktop wiring changed.
