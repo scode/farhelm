@@ -323,3 +323,84 @@ needed), carried as explicit steps in PR 1 and validated with `python3 -B script
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-10 (claim 888ec6).
+
+### What this plan is for
+
+Farhelm has a dormant feature, switched off at the helm, that lets one agent send a follow-up prompt into another
+running Claude or Codex session. Farhelm types the prompt as one bracketed paste and then a submit key: Enter for
+Claude, Tab for Codex. Tab was chosen for Codex because Codex's Enter steers the turn that is already running, while Tab
+waits behind it. The settled rule behind this is R-D8ZF7: Claude submits with Enter and Codex with Tab, whether the
+agent is idle or working. This plan adds a live drift-test category (`prompt_delivery`) checking, against the real
+agents, that the paste mode is on, that a two-line prompt with a tab in it arrives whole and is submitted at idle, and
+that a prompt sent while a turn is running "queues cleanly while busy without preempting an active turn" (the plan's
+wording). The plan's settled rule for the live run: if an agent's paste, submit or queue behavior turns out different,
+the plan blocks instead of loosening the test.
+
+### What execution found
+
+Codex 0.175.0 passes every check (runs 1edefe77-0cf1-4985-917e-6deef2248205 and, on the final code,
+42c094a8-873d-4987-9f83-12cf5bab1c8b). It shows the second prompt as queued, finishes the first turn with its reply, and
+then answers the second prompt as a turn of its own.
+
+Claude Code 2.1.341 passes the idle checks (paste mode on, the two-line prompt arrives whole, Enter submits) but fails
+the busy check, the same way in all four runs that reached it (8c1c23ad-7f3b-4399-bb72-0e3f053ecac4,
+18233749-9f17-4b9a-8ad7-2b3bb2606fdd, 732ad3cd-91d5-4f61-876e-8e1673775b89 and, on the final code,
+6e121565-cdf0-45a2-8fe3-a648ff3205e1). The test gives Claude a first prompt that runs a small script, holds that script
+open, and sends the second prompt while the session reads Running. Claude does show the second prompt as "Queued", and
+it does not interrupt the running script. But as soon as the script finishes, Claude hands the queued prompt to the
+model inside the same turn: it draws the second prompt right after the script's result, under one turn timer, before any
+reply to the first, and the model then answers only the second prompt. The reply the first prompt asked for never
+appears. The test judges this from where Claude drew the second prompt, not from what the model chose to answer, so it
+would fail the same way if the model had answered both.
+
+So on Claude, a prompt delivered while it is working does not wait for the running turn to finish: it joins that turn at
+its next step and can replace what the turn was about to say. That is close to the steering that Tab avoids on Codex. I
+cannot tell whether Claude changed this recently or has always done it. Nothing in Farhelm's product behavior changes
+today, because the feature is switched off.
+
+What is pushed: the test seam and spec cleanups (draft #5253) and the new category with both cases, the Claude busy
+check left strict (draft #5255). Both passed their review gate. The last PR removes the plan's TODO entry, as planned.
+
+### The question
+
+How should the category treat Claude's handling of a prompt sent while it is working?
+
+- **A. Keep the strict check, record the gap, and deliver with one red case (recommended).** Claude's case keeps failing
+  live, which is accurate: on Claude, a prompt sent while it works does not queue behind the turn the way the plan
+  expects. Add an entry to TODO.md's "Plan follow-ups" saying so, to settle before the feature is ever switched on (find
+  a Claude submit route that waits for the turn to end, or accept and document Claude's behavior). That entry carries
+  the open part of the plan's TODO entry, which is removed as planned. The plan delivers short of its done test,
+  knowingly. The cost comes later: until this is settled, every drift run that includes this category reports Claude's
+  case as FAILED and exits nonzero, and the drift-run procedure has whoever runs it triage every failure and file each
+  drift in TODO.md's "Immediate" bucket. That agent has to recognize this one as the known gap rather than file it
+  again, and a further change in Claude's behavior in this case would hide behind the same red line.
+- **A2. Make Claude's observed behavior its expected outcome, so drift runs stay green.** The test as it stands cannot
+  do this precisely: the outcome Claude produces (no reply to the first prompt before the second is drawn) is the same
+  outcome a properly queued turn would produce if the model's first reply merely came without the label the test looks
+  for. So A2 needs new matching for Claude's exact pattern (the second prompt drawn right after the script's result,
+  inside the same turn), and a per-agent expectation, which reverses the plan's choice of one test for both agents;
+  per-agent differences would go in the place the codebase keeps per-agent facts, not in the test body. It also means
+  running the review gate again and fresh live runs of both cases, since the four Claude runs were made against a test
+  that expected a clean queue. The plan's done test would then pass only in letter: "queues cleanly while busy" stays
+  unmet on Claude, and the open question lives only in the follow-up entry and the per-agent note, where a green case
+  makes it easy to forget. What it buys is quiet drift runs that still fail if Claude's behavior changes in either
+  direction.
+- **B. Accept Claude's behavior as "queues cleanly" and loosen the check for both agents.** The busy check would then
+  require only that nothing is answered while the script holds, that the script is not interrupted, that the second
+  prompt shows while held, and that it is answered after the script ends, dropping the check that the second prompt is
+  drawn only after the first prompt's reply. Both cases would pass and the plan would deliver green. The cost is that
+  the test would no longer notice an agent that folds a queued prompt into the running turn, which is the behavior
+  Farhelm picked Codex's Tab to avoid, and the plan's own guarantee would be weakened.
+- **C. Treat it as a product problem to fix in this plan.** Look for a different way to deliver to a busy Claude that
+  waits for the turn to end, change R-D8ZF7's Claude route, and re-verify live. This turns a test plan into a change to
+  a dormant product feature's delivery contract, with unknown effort, since no other Claude submit route has been tried.
+
+I recommend A. The feature is off, so nothing reaches users today, and this is exactly the kind of fact the drift test
+exists to surface before the feature is switched on. A red case is the honest state until someone decides whether a
+prompt to a working Claude may join its running turn, and the follow-up entry lets later drift runs recognize the
+failure as known. A2 is the choice if noisy drift runs matter more than that, at the cost of new matching code and
+another round of live runs. B would quietly settle the product question in the test.
