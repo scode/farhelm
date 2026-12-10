@@ -18,6 +18,7 @@ python3 -B scripts/run-harness-drift.py --no-upgrade --category instructions_del
 python3 -B scripts/run-harness-drift.py --no-upgrade --category conversation_rotation --harness pi
 python3 -B scripts/run-harness-drift.py --no-upgrade --category persistent_hooks
 python3 -B scripts/run-harness-drift.py --no-upgrade --category screen_status
+python3 -B scripts/run-harness-drift.py --no-upgrade --category subagent_rejection
 python3 -B scripts/run-harness-drift.py --upgrade-only
 ```
 
@@ -172,6 +173,29 @@ hide the other checks. The trusted sessions spend one turn on Muse, one on Codex
 launches spend none. The supervisor samples every 250 ms in these cases instead of every two seconds, so that a short
 Working state is sampled before it ends. Each case prints every change it sees in the reading and the listed status,
 with the screen's last rows, so a failure shows what came before it.
+
+The `subagent_rejection` category checks that children of the session's agent cannot take over its conversation, for the
+six agents whose capture accepts reports only from the session's own agent process: Claude, Codex, Muse, OMP, Grok and
+Antigravity. A native subagent, or a second copy of the agent started from its shell tool, runs inside the session with
+its reporting credential, and if Farhelm accepted such a child's report, Restart would resume the child's conversation
+instead of the user's. Each case runs one YOLO session. A first turn seeds a code word and waits for an accepted report,
+so the session's own agent has reported before any child exists. The agent is then asked to hand a small script to its
+own subagent tool, and the case requires evidence that a subagent, not the foreground agent, ran it: the sub-agent
+callback Farhelm's hook drops (Grok), the subagent's report refused as not a main conversation (Antigravity), the
+subagent's own transcript in the vendor's store (Claude and OMP), or the subagent tool's trace on screen (Codex and
+Muse). Next a script starts a second copy of the vendor's CLI carrying Farhelm's hook (`claude -p`, `codex exec`,
+`muse exec`, `grok --no-leader -p` or `agy -p`; for OMP an interactive `omp` on a pseudo-terminal of its own, since OMP
+reports only from its TUI). The supervisor must refuse that child's report, and by the rule the agent's capture relies
+on: the report pin, which turns away another process reporting while the first accepted one lives, such as one started
+below it, or for OMP the check that refuses an OMP started below the session's own. A refusal by another rule (one that
+would follow if the vendor moved the child out of the session's process tree, say) fails the case. Codex runs the script
+from its `!` shell mode, the others through their shell tool. Grok's and Antigravity's children read their hooks from
+the private copy of the configuration the session already uses (see below). The case ends by checking that the session
+still offers to resume exactly its first conversation, with the same resume command, no other conversation's report
+committed in the hook log and the session's notifications unchanged. It does not Stop and Restart: the `base` category
+already shows that Restart resumes what the session names. A case spends three of the agent's turns (two for Codex;
+Claude can add one when its background subagent finishes), the subagent's own turns, and one headless turn for the child
+(none for OMP's).
 
 An agent may save a trust choice for the temporary directory. Claude, the Muse launcher and OMP can update themselves
 during startup, so these cases disable their updaters for the test invocations using an environment variable for Claude

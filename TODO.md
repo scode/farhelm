@@ -284,11 +284,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ### Drift test feature coverage
 
-- **Drift tests: subagent and nested-agent report rejection.** Wire Claude's standalone shelled-out `claude -p` test
-  into the drift runner and add live coverage for both native subagents and shelled-out nested agents across all six
-  foreground-ownership harnesses (Claude, Codex, Muse, OMP, Grok, Antigravity), proving child invocations cannot replace
-  or corrupt the foreground session's conversation ID. Plan: `plans/queue/drift-subagent-report-rejection.md`.
-
 - **Drift tests: running-agent prompt delivery via bracketed paste.** Verify live Claude and Codex TUIs enable terminal
   bracketed paste mode, and that Farhelm's bracketed-paste plus Enter (Claude) or Tab (Codex) submits cleanly at idle,
   preserves multiline prompts without premature submission, and queues cleanly while busy. Plan:
