@@ -71,6 +71,16 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   shipping the false wording with a follow-up to fix it, or adding a separate restart-offer reason to the protocol.
   Plan: `plans/queue/directly-integrated-harnesses-acp.md`.
 
+- **Revisit delivering `drift-bracketed-paste-delivery` with Claude's busy-prompt case failing.** On 2026-12-10 the
+  landing monitor answered the plan's block on your behalf. The plan adds live drift tests for the dormant feature that
+  lets one agent send a follow-up prompt into another session. They found that Claude Code 2.1.341 folds a prompt sent
+  while it is working into the running turn, where it can replace that turn's reply. Codex waits for the turn to end.
+  The monitor kept the check strict and had the plan deliver with Claude's busy case failing. The plan files the open
+  question in "Plan follow-ups", to settle before the feature is switched on, and marks the failure as known in the
+  drift-test docs so drift runs do not refile it. The alternatives were making Claude's behavior its expected outcome
+  (new per-agent matching and more live runs), loosening the check for both agents, or changing how Farhelm delivers
+  prompts to a busy Claude inside this plan. Plan: `plans/queue/drift-bracketed-paste-delivery.md`.
+
 - **Revisit pinning New terminal at the right end of the session's tab area.** On 2026-11-27 the landing monitor,
   landing `terminal-tab-hover-close` (#5096), blocked it because pressing `+` (New terminal) twice without moving the
   pointer pressed the new tab's close button the second time (the new tab's left slot lands where `+` was), and answered
