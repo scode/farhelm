@@ -113,7 +113,7 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 **Host settings**
 
 - R-G8CKR: Every host, the local one included, has a settings dialog holding its destination, alias, icon and color,
-  checkout folder and five permissions (list in detail).
+  checkout folder and five permissions, and on an ordinary SSH host its credentials (list in detail).
 - R-FDMZZ: In the host settings dialog the header and footer stay visible while only the settings between them scroll.
 - R-MQYRV: The host settings' Checkouts section sits between Appearance and Permissions, needs an explicit Save, checks
   only the path's shape, and affects only new checkouts.
@@ -508,16 +508,18 @@ enforced_by: review
 
 The dialog holds: the destination (SSH hosts); the alias; a chosen icon and color; the checkout folder; whether the host
 starts YOLO sessions without asking; whether its sessions manage sessions on this same host without asking; whether it
-runs `farhelm` commands from its sessions without asking; and separate permissions to open public links and
-local-network links without asking (what each allows is in the agent command-line and link parts).
+runs `farhelm` commands from its sessions without asking; separate permissions to open public links and local-network
+links without asking (what each allows is in the agent command-line and link parts); and, on an ordinary SSH host only,
+a **Credentials** section after Permissions choosing the host's GitHub token and Claude Code and Codex credentials (what
+it offers and delivers is in the environment credentials part).
 
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::each_permission_saves_its_own_route_and_field,
-review
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::credentials_follow_permissions_on_an_ssh_host_only, review
 
 ### R-FDMZZ: The settings dialog's fixed header and footer
 
-The header and footer include the close controls and the note that the checkout folder needs an explicit Save while
-other changes save as they are made.
+The header and footer include the close controls and the note that the checkout folder, and on an ordinary SSH host its
+credentials, need an explicit Save while other changes save as they are made.
 
 enforced_by: review
 
@@ -525,7 +527,9 @@ enforced_by: review
 
 This holds for every host kind. An empty folder uses the default from Settings → Checkouts, shown as a placeholder;
 **Use default** clears a saved override. Saving checks the path's shape without contacting the host. Existing checkouts
-stay where they are. The checkout folder needs an explicit Save, while the other host settings save as they are changed.
+stay where they are. The checkout folder needs an explicit Save, as does an ordinary SSH host's Credentials section
+(placed after Permissions, so Checkouts stays between Appearance and Permissions), while the other host settings save as
+they are changed.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::the_checkouts_section_sits_between_appearance_and_permissions_on_every_host,

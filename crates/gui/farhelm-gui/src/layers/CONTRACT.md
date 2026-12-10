@@ -95,7 +95,7 @@ bell, the host rail's notices panel, status sounds).
 - R-X7RG1: Escape from a focused terminal goes to its program; otherwise it closes only the topmost layer (exceptions in
   detail).
 - R-DBKX9: The topmost dialog's dismissal hook decides each dismissal; an editor with a save in flight or an unsaved
-  draft stays.
+  draft stays (an unsaved draft asks first).
 - R-6E7NY: A question drawn inline in a dialog takes Escape first while focus is in it, as its Cancel.
 - R-KB711: A dialog's Close control goes through the dismissal hook; closes by opener, subject or reset do not.
 - R-H223C: Only a dialog that asks for it closes on a press its veil takes.

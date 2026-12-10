@@ -59,11 +59,12 @@ const RING_INSET: f32 = 1.;
 const ICON_BOX: f32 = 40.;
 
 /// What the avatar adds to its identity, in the old rail's order: the phase's words; then the work going on, or else
-/// "update available" when the badge shows; "credentials not delivered" for a sandbox or container whose credentials
-/// were not delivered ([`phase::credential_warning`]), and "tunnels failed, retrying" for a connected host whose
-/// forwards failed ([`phase::tunnels_failed`]), both of which also turn its dot amber; the too-new explanation for a
-/// host running a newer Farhelm; the last-read wording after a failed registry refresh (`last_read`); and the
-/// warning's explanation. The rail joins it to the host's identity as "<identity>: <words>".
+/// "update available" when the badge shows; "credentials not delivered" for any host whose Farhelm-managed
+/// credentials were not delivered, an ordinary SSH host's own or an environment's ([`phase::credential_warning`]),
+/// and "tunnels failed, retrying" for a connected environment host whose forwards failed ([`phase::tunnels_failed`]),
+/// both of which also turn its dot amber; the too-new explanation for a host running a newer Farhelm; the last-read
+/// wording after a failed registry refresh (`last_read`); and the warning's explanation. The rail joins it to the
+/// host's identity as "<identity>: <words>".
 pub(super) fn state_words(host: &HostView, status: &HostStatus, last_read: bool) -> String {
     let mut words = status
         .sign_in

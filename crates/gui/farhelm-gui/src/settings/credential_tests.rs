@@ -32,6 +32,14 @@ fn entry(name: &str, kind: &str, revision: u64, recipes: &[&str]) -> Value {
             "revision": revision, "used_by": recipes })
 }
 
+/// [`entry`] saved once and used by `recipes` and by the ordinary SSH hosts named `hosts` (`used_by_hosts`, their
+/// display names as the helm sends them, which are the hosts' own text).
+fn entry_used_by_hosts(name: &str, kind: &str, recipes: &[&str], hosts: &[&str]) -> Value {
+    let mut entry = entry(name, kind, 1, recipes);
+    entry["used_by_hosts"] = json!(hosts);
+    entry
+}
+
 /// The helm's Tensorlake settings as `GET /api/tensorlake` answers them, with or without a saved key.
 fn account(key_set: bool) -> Value {
     json!({ "api_key_set": key_set, "create_without_asking": false, "helm_tag": "fixture",
@@ -499,12 +507,12 @@ fn credentials_reads_its_catalog_whenever_shown_and_lists_each_entry_in_its_kind
     assert!(!drawn(cx, "credentials-loading"));
     let text = painted(cx);
     assert!(
-        text.contains("ci-token Used by recipes: build Saved 2026-11-14, 14:35"),
+        text.contains("ci-token Used by recipes: build. Saved 2026-11-14, 14:35"),
         "{text}"
     );
     assert!(
         text.contains(
-            "API endpoint tokens Add endpoint token work-endpoint No recipes use this credential. Replaced \
+            "API endpoint tokens Add endpoint token work-endpoint No recipes or SSH hosts use this credential. Replaced \
              2026-11-14, 14:35"
         ),
         "{text}"
@@ -854,8 +862,11 @@ fn delete_is_unavailable_while_a_recipe_uses_the_credential(cx: &mut TestAppCont
     press(cx, "credential-edit-used");
     // Tab to Cancel scrolls the editor's foot, where the use and the reason show, into view.
     reach(cx, "credential-cancel");
-    assert!(painted(cx).contains("Used by recipes: inference"));
-    assert!(painted(cx).contains("Delete is unavailable while a recipe uses this credential."));
+    assert!(painted(cx).contains("Used by recipes: inference."));
+    assert!(
+        painted(cx)
+            .contains("Delete is unavailable while a recipe or SSH host uses this credential.")
+    );
     assert_eq!(available(cx, "credential-delete"), Some(false));
     press(cx, "credential-back");
     let reads = sent(&mut helm);
@@ -889,6 +900,47 @@ fn delete_is_unavailable_while_a_recipe_uses_the_credential(cx: &mut TestAppCont
         (Method::Get, "/api/credentials"),
         "read again"
     );
+}
+
+/// R-8C32M and R-CQFT2: the lists show which recipes and which ordinary SSH hosts use each credential, and Delete is
+/// unavailable while either does, naming them; a host's name is the host's own text, which must reach the screen only
+/// escaped (R-BHA03, R-07RYQ), or a host could make its name read as something else. Specified: an endpoint token only
+/// an SSH host uses is listed as used by that host, its name's right-to-left override spelled `<U+202E>`, and one used
+/// by a recipe and a host names both; the editor of the host-only one names the host the same way, says why Delete is
+/// unavailable, and its Delete is unavailable.
+#[gpui::test]
+fn ssh_hosts_that_use_a_credential_are_named_as_host_text_and_hold_its_delete(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    let catalog = json!([
+        entry_used_by_hosts("shared", "github_token", &["build"], &["gpu-1"]),
+        entry_used_by_hosts("host-only", "endpoint_token", &[], &["box\u{202e}live"]),
+    ]);
+    show_credentials(&mut helm, cx, catalog);
+    assert_eq!(
+        label_of(cx, "credential-shared-usage").as_deref(),
+        Some("Used by recipes: build. Used by SSH hosts: gpu-1.")
+    );
+    let usage = label_of(cx, "credential-host-only-usage").unwrap_or_default();
+    assert_eq!(usage, "Used by SSH hosts: box<U+202E>live.");
+    assert!(
+        painted(cx).contains("box<U+202E>live"),
+        "the override is drawn spelled out"
+    );
+
+    press(cx, "credential-edit-host-only");
+    reach(cx, "credential-cancel");
+    assert_eq!(
+        label_of(cx, "credential-usage").as_deref(),
+        Some("Used by SSH hosts: box<U+202E>live.")
+    );
+    assert!(
+        painted(cx)
+            .contains("Delete is unavailable while a recipe or SSH host uses this credential.")
+    );
+    assert_eq!(available(cx, "credential-delete"), Some(false));
+    assert_eq!(sent(&mut helm), [], "nothing was deleted");
 }
 
 /// Back and Cancel leave the credential editor without a recipe-style departure question, dropping its draft. A
@@ -1099,7 +1151,10 @@ fn an_open_editor_follows_a_fresh_read_and_keeps_its_secret(cx: &mut TestAppCont
     // The usage line belongs to the scrollable page. The pinned Cancel button does not reveal it.
     super::tests::wheel(cx, 1000.);
     let text = painted(cx);
-    assert!(text.contains("No recipes use this credential."), "{text}");
+    assert!(
+        text.contains("No recipes or SSH hosts use this credential."),
+        "{text}"
+    );
     assert_eq!(secret(cx).1, "fictional-typed-secret", "the secret is kept");
 }
 

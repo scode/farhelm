@@ -376,7 +376,7 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
             (
                 Kind::Remedy,
                 "Adopt the identity the host reports, or fix the destination; adopting resets all five of this host's \
-                 permissions to asking"
+                 permissions to asking and clears any credentials chosen in its settings"
                     .to_owned()
             ),
         ]
@@ -762,6 +762,34 @@ fn credentials_not_delivered_are_said_and_turn_the_host_amber() {
     undelivered.state = connecting(1, None);
     assert_eq!(host_tone(&undelivered), Tone::Advisory);
     assert_eq!(tone(&undelivered.state), Tone::Pending);
+}
+
+/// Why this matters: an ordinary SSH host's own credential choices are delivered too, and a failed delivery must show
+/// in its details and turn its row and rail avatar amber as an environment's does; the helm reports it only on the host
+/// itself, since an SSH host has no environment view to carry a copy. Specified: an SSH host whose top-level credential
+/// warning is set has the details line "Credentials not delivered: <reason>", its reason escaped as host text, and an
+/// advisory host tone while its phase keeps its own; the top-level warning is read before an environment's copy.
+#[test]
+fn an_ssh_hosts_top_level_credential_warning_is_said_and_turns_it_amber() {
+    let mut ssh = host(2, "ssh", connected());
+    assert_eq!(host_tone(&ssh), Tone::Connected, "the premise: no warning");
+    ssh.credential_warning = Some("the supervisor\u{202e} refused".into());
+    assert_eq!(
+        lines_for(&ssh)[0],
+        (
+            Kind::Evidence,
+            "Credentials not delivered: the supervisor<U+202E> refused".to_owned()
+        )
+    );
+    assert_eq!(host_tone(&ssh), Tone::Advisory);
+    assert_eq!(tone(&ssh.state), Tone::Connected);
+
+    let mut both = sandbox(None);
+    both.credential_warning = Some("from the host".into());
+    if let Some(binding) = both.tensorlake.as_mut() {
+        binding.credential_warning = Some("from the sandbox".into());
+    }
+    assert_eq!(super::credential_warning(&both), Some("from the host"));
 }
 
 /// Why this matters: while a sandbox or container changes, its details say whom Farhelm asked and when, so a change

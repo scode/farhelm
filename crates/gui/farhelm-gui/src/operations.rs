@@ -174,8 +174,9 @@ pub enum Work {
     /// Answered at once, with the outcome in the pushed host list. Not supersedable. It changes no registry entry.
     RetryHost,
     /// The host menu's Adopt (`POST /api/hosts/{id}/adopt`), under the host's key, naming the identity the menu
-    /// showed: the helm records that identity for the entry, resets the host's five permissions to asking and
-    /// connects again (`hosts::remedies`). Not supersedable. It changes the registry's entry for the host.
+    /// showed: the helm records that identity for the entry, resets the host's five permissions to asking, clears an
+    /// ordinary SSH host's own credential choices, and connects again (`hosts::remedies`). Not supersedable. It
+    /// changes the registry's entry for the host.
     AdoptHost,
     /// Confirm management of a host. Add host registers the discovered
     /// entry. A frozen row only asks its existing connection to retry.

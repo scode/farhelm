@@ -191,6 +191,20 @@ impl HostKind {
         }
     }
 
+    /// Whether the host's settings offer a Credentials section of its own (a GitHub token and Claude Code's and Codex's
+    /// None or API endpoint, from Settings → Credentials): an ordinary SSH host only. The helm's own machine never has
+    /// credentials delivered to it, and a sandbox's or a container's come from its recipe, so neither has choices of its
+    /// own to make; a kind this build does not know is not assumed to. The helm sends [`HostView::credentials`] for
+    /// exactly the hosts that have them, but this is the GUI's own gate, decided per kind like every other offer.
+    pub(crate) fn offers_credentials(self) -> bool {
+        match self {
+            HostKind::Ssh => true,
+            HostKind::Local | HostKind::Tensorlake | HostKind::Podman | HostKind::Unrecognized => {
+                false
+            }
+        }
+    }
+
     /// Whether the host has an identity mark the user can choose (its icon and color): every kind this build knows.
     /// A kind it does not know draws no mark, so its settings offer none to choose.
     pub(crate) fn supports_appearance(self) -> bool {

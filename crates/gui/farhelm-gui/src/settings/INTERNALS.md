@@ -51,7 +51,8 @@ credential and Tensorlake key editors, the recipe editor, and the leftover-sandb
   meanwhile.
 - R-0SXH8: Closing Settings waits for a credential Delete still out; a Delete that outlives the dialog finishes without
   its view, and a late reply changes no retired view state.
-- R-FJKDA: Each credential catalog read refreshes an open editor's use metadata without replacing its unsaved secret.
+- R-FJKDA: Each credential catalog read refreshes an open editor's use metadata (the recipes and SSH hosts using it)
+  without replacing its unsaved secret.
 
 **Farhelm's Tensorlake SSH key**
 
@@ -213,9 +214,10 @@ enforced_by: test:credential_tests.rs::a_close_waits_for_a_credential_delete
 
 ### R-FJKDA: A catalog read refreshes an open editor without its secret
 
-Beyond R-CQFT2: Each catalog read's answer refreshes an open credential editor's use metadata (which recipes use it)
-without touching its unsaved secret draft. The helm pushes neither credentials nor recipes over the UI channel, so a
-change made elsewhere while the section stays shown arrives with the next read.
+Beyond R-CQFT2: Each catalog read's answer refreshes an open credential editor's use metadata (which recipes and which
+ordinary SSH hosts use it) without touching its unsaved secret draft. The helm pushes neither credentials nor recipes
+over the UI channel, and a host push does not carry the catalog's use lists, so a change made elsewhere (a recipe or a
+host choosing the credential) while the section stays shown arrives with the next read.
 
 enforced_by: test:credential_tests.rs::an_open_editor_follows_a_fresh_read_and_keeps_its_secret
 

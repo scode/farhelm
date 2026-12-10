@@ -2,7 +2,7 @@
 summary = "Host management in the GUI: the Hosts panel, Add host (SSH and Tensorlake), setup confirmation and progress card, Update and Update all, uninstall, remove, suspend/resume, host settings and identity marks, per-host-kind offers, refusals and remedies, and the helm's SSH sign-in questions."
 depends = ["crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/approvals","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel"]
-implements = ["hosts-ui","hosts-connection","hosts-provisioning","tensorlake-hosts","keyboard-focus","desktop-chrome-and-ui","environments-recipes","agent-cli-launch"]
+implements = ["hosts-ui","hosts-connection","hosts-provisioning","tensorlake-hosts","keyboard-focus","desktop-chrome-and-ui","environments-recipes","environments-credentials","agent-cli-launch","security"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/hosts.rs"
@@ -27,7 +27,7 @@ reason = "sign-in tests; move with sign_in.rs"
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "21 rule summaries come to 3.3 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "22 rule summaries come to 3.7 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Hosts in the GUI: contract

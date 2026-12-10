@@ -310,9 +310,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   the local Mac's supervisor from being started detached by the desktop app to the same per-user launchd job, so every
   Mac uses one consistent mechanism. Related: "Let the Mac's supervisor outlive the desktop app" under Maybe later.
 
-- **Credentials for ordinary SSH hosts.** The Credentials section of Settings serves environments through their recipes.
-  Extend it so ordinary SSH hosts can use the same named credentials. Plan: `plans/queue/ssh-host-credentials.md`.
-
 - **Outbound tunnels for ordinary SSH hosts.** Extend recipe outbound tunnels so ordinary SSH hosts can expose local
   services into remote sessions too. Asked for by the maintainer while planning `ssh-host-credentials` (which scopes
   ordinary SSH host settings to credentials only).

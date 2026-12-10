@@ -2,7 +2,7 @@
 summary = "The Settings dialog and its sections: shared-preference switches, appearance, terminal, checkouts, file types, notifications (ntfy), credentials, recipes and containers, Tensorlake, per-agent pages with workspace trust, custom agents, the app's own update switch, and search."
 depends = ["crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/store"]
 wire_depends = ["crates/farhelm-helm/src/notices","crates/farhelm-helm/src/ui_channel"]
-implements = ["settings-and-preferences","launch-agent-options","agent-integration","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","notifications-alerts","checkouts","file-links","app-updates","harness-custom","keyboard-focus","desktop-chrome-and-ui","harness-claude","harness-codex","harness-pi","environments-sandbox-sessions","destructive-consent","terminal-links","open-url-and-tunnels","terminal-core","hosts-provisioning","feedback-announcements-help"]
+implements = ["settings-and-preferences","launch-agent-options","agent-integration","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","notifications-alerts","checkouts","file-links","app-updates","harness-custom","keyboard-focus","desktop-chrome-and-ui","harness-claude","harness-codex","harness-pi","environments-sandbox-sessions","destructive-consent","terminal-links","open-url-and-tunnels","terminal-core","hosts-provisioning","feedback-announcements-help","security"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/environment_ui.rs"
@@ -23,7 +23,7 @@ reason = "27 rule summaries come to 4.5 KB, over the 3.0 KB summary cap for a mo
 # Settings: contract
 
 What other parts of the desktop app may rely on from the Settings dialog. Add host embeds the recipe editor this module
-owns, and the endpoint pickers outside Settings read its credential catalog.
+owns, and the credential pickers outside Settings (GitHub token and endpoint token) read its credential catalog.
 
 ## Summary
 
@@ -31,8 +31,8 @@ owns, and the endpoint pickers outside Settings read its credential catalog.
 
 - R-TTVXZ: Add host embeds the full recipe editor with deletion disabled, chosen by the editor's host rather than
   inferred from delete permission; the editor still owns its draft, requests and leave handling.
-- R-C5M7F: The metadata-only credential catalog reader also feeds the endpoint pickers in Settings and Add host, whether
-  or not Credentials is mounted; a failed refresh keeps the last good list.
+- R-C5M7F: The metadata-only credential catalog reader also feeds the credential pickers in Settings, Add host and an
+  ordinary SSH host's Host settings, whether or not Credentials is mounted; a failed refresh keeps the last good list.
 
 **Leftover sandboxes**
 
@@ -66,10 +66,11 @@ test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::new_recipe_opens_
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::a_close_while_the_recipe_save_is_out_stays_and_asks_nothing,
 review
 
-### R-C5M7F: The credential catalog feeds endpoint pickers
+### R-C5M7F: The credential catalog feeds credential pickers
 
-The metadata-only credential catalog reader also populates the endpoint pickers in Settings and in Add host,
-independently of whether the Credentials section is mounted. A failed refresh keeps the last good list.
+The metadata-only credential catalog reader also populates the endpoint pickers in Settings and in Add host, and the
+GitHub token and endpoint token pickers of an ordinary SSH host's Credentials section in Host settings (R-WTKZZ),
+independently of whether the Credentials section of Settings is mounted. A failed refresh keeps the last good list.
 
 enforced_by: review
 

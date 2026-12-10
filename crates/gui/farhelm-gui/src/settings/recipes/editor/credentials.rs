@@ -14,30 +14,27 @@
 //! - **The endpoint keeps its draft.** An agent's endpoint URL and token and its mode are separate fields that switching
 //!   modes never clears; the draft model sends only the selected mode's choice ([`super::draft`]).
 //! - **One catalog read per opening.** The catalog is not pushed, so the editor reads `GET /api/credentials` once when
-//!   it opens, as the old one loaded it on mounting. Until that answers, every picker is unavailable and "Loading
-//!   credentials…" shows; a failed read shows the helm's reason with Retry loading credentials, which reads again. A
-//!   credential added in Credentials while the editor stays open shows at the editor's next opening.
-//! - **A missing choice stays visible.** A name the catalog does not list (deleted since, or never of that kind) stays
-//!   the picker's choice, labelled "(unavailable)", with the old line saying to choose another, until the user does
-//!   ([`Select::retained`]). The helm refuses a save that names a missing or wrong-kind credential, so nothing here
-//!   checks the reference itself.
+//!   it opens, as the old one loaded it on mounting; a credential added in Credentials while the editor stays open
+//!   shows at the editor's next opening.
 //!
-//! NOTE: Credential names reach the pickers' labels as plain text, not host text: they are the user's own entries in
-//! this helm's catalog, which the helm holds to the recipe-name grammar (lowercase letters, digits and hyphens), as the
-//! Credentials section draws them.
+//! The catalog read with its loading and Retry lines, the picker with its "(unavailable)" choice, and the endpoint
+//! draft and mode are shared with an ordinary SSH host's credential choices in Host settings
+//! ([`crate::settings::named_credentials`], whose module docs hold those rules); the words, layout and save here are the
+//! recipe editor's own.
 
-use farhelm_helm_client::ApiPath;
 use farhelm_proto::LaunchHarness;
-use farhelm_proto::credentials::{Credential, CredentialKind};
+use farhelm_proto::credentials::CredentialKind;
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::{Editor, Input, caption, field, label};
-use crate::components::{HoverHelp, RadioGroup, RadioOption, Select, SelectOption};
-use crate::host_text::HostText;
-use crate::settings::recipes::draft::{AgentMode, Draft, EndpointDraft};
+use crate::components::{HoverHelp, RadioGroup, RadioOption};
+use crate::settings::named_credentials::{
+    self, AgentMode, Catalog, CatalogIds, ENDPOINT_MISSING, EndpointDraft, GITHUB_MISSING,
+};
+use crate::settings::recipes::draft::Draft;
 use crate::settings::{
     card,
     choices::{self, LABEL_GAP},
@@ -139,10 +136,8 @@ pub(super) struct AgentChoice {
 
 /// The editor's credential choices and the catalog they are chosen from (see the module docs).
 pub(super) struct Choices {
-    /// The catalog as its read answered; `None` until it does.
-    catalog: Option<Vec<Credential>>,
-    /// Why the last read failed, until a read answers.
-    unreadable: Option<HostText>,
+    /// The credential catalog the pickers offer, read when the editor opens.
+    catalog: Catalog,
     /// The GitHub token's name, empty for None.
     github: String,
     /// Claude's and Codex's choices.
@@ -162,8 +157,7 @@ impl Choices {
             }
         };
         Choices {
-            catalog: None,
-            unreadable: None,
+            catalog: Catalog::default(),
             github: baseline.github_token_credential.clone(),
             claude: agent(Agent::Claude, window, cx),
             codex: agent(Agent::Codex, window, cx),
@@ -223,30 +217,18 @@ enum Pick {
     Token(Agent),
 }
 
-/// What a picker is called and offers, from [`Pick::words`].
-struct PickWords {
-    /// The picker's element id, spelled out per picker: element ids the test harness finds are `'static`.
-    id: &'static str,
-    label: &'static str,
-    kind: CredentialKind,
-    /// The line under the picker while its choice is not in the catalog.
-    missing: &'static str,
-}
-
 impl Pick {
-    fn words(self) -> PickWords {
-        const ENDPOINT_MISSING: &str =
-            "The selected endpoint credential is unavailable. Choose another or None.";
+    fn words(self) -> named_credentials::Pick {
         match self {
-            Pick::Github => PickWords {
+            Pick::Github => named_credentials::Pick {
                 id: "recipe-github",
                 label: "GitHub token",
                 kind: CredentialKind::GithubToken,
-                missing: "The selected GitHub credential is unavailable. Choose another or None.",
+                missing: GITHUB_MISSING,
             },
             Pick::Token(agent) => {
                 let words = agent.words();
-                PickWords {
+                named_credentials::Pick {
                     id: words.token_id,
                     label: words.token,
                     kind: CredentialKind::EndpointToken,
@@ -260,23 +242,7 @@ impl Pick {
 impl Editor {
     /// Read the credential catalog (the module docs); its answer replaces what the pickers offer.
     pub(super) fn read_credentials(&mut self, cx: &mut Context<Self>) {
-        self.choices.unreadable = None;
-        let view = cx.weak_entity();
-        choices::read_route(
-            ApiPath::api(&["credentials"]),
-            "GET /api/credentials",
-            cx,
-            move |answer: Result<Vec<Credential>, HostText>, cx| {
-                let _ = view.update(cx, |editor, cx| {
-                    match answer {
-                        Ok(catalog) => editor.choices.catalog = Some(catalog),
-                        Err(reason) => editor.choices.unreadable = Some(reason),
-                    }
-                    cx.notify();
-                });
-            },
-        );
-        cx.notify();
+        Catalog::read(self, |editor| &mut editor.choices.catalog, cx);
     }
 
     /// A picker chose `name` (empty for None).
@@ -308,93 +274,53 @@ impl Editor {
             Pick::Github => &self.baseline.github_token_credential,
             Pick::Token(agent) => &agent.of(&self.baseline).0.token_credential,
         };
-        let PickWords {
-            id,
-            label: text,
-            kind,
-            missing,
-        } = pick.words();
-        let loaded = self.choices.catalog.is_some();
-        let names: Vec<&str> = self
-            .choices
-            .catalog
-            .iter()
-            .flatten()
-            .filter(|credential| credential.kind == kind)
-            .map(|credential| credential.name.as_str())
-            .collect();
-        let gone = !chosen.is_empty() && !names.contains(&chosen);
+        let words = pick.words();
         let weak = cx.weak_entity();
-        let retained = if loaded {
-            format!("{chosen} (unavailable)")
-        } else {
-            chosen.to_owned()
-        };
-        let select = Select::new(id, text, HoverHelp::tooltip(text), Role::ComboBox)
-            .options(
-                std::iter::once(SelectOption::new(
-                    "",
-                    "None",
-                    HoverHelp::tooltip("No credential"),
-                ))
-                .chain(names.iter().map(|name| {
-                    SelectOption::new(
-                        SharedString::from(name.to_string()),
-                        SharedString::from(name.to_string()),
-                        HoverHelp::tooltip("A credential saved in Settings → Credentials"),
-                    )
-                })),
-            )
-            .chosen(SharedString::from(chosen.to_owned()))
-            .retained(
-                retained,
-                HoverHelp::tooltip("Not in Settings → Credentials; choose another or None"),
-            )
-            .disabled(!loaded || self.busy())
-            .on_choose(move |value, _, cx| {
-                let name = value.to_string();
+        let select = named_credentials::picker(
+            &words,
+            &self.choices.catalog,
+            chosen,
+            self.busy(),
+            move |name, _, cx| {
                 let _ = weak.update(cx, |editor, cx| editor.pick(pick, name, cx));
-            });
+            },
+        );
         div()
             .flex()
             .flex_col()
             .gap(px(LABEL_GAP))
             .w_full()
             .min_w_0()
-            .child(label(text, self.host.has_back() && chosen != saved, cx))
+            .child(label(
+                words.label,
+                self.host.has_back() && chosen != saved,
+                cx,
+            ))
             .child(select)
-            .children(
-                (loaded && gone)
-                    .then(|| choices::failure_line(format!("{id}-missing"), missing, cx)),
-            )
+            .children(named_credentials::missing_line(
+                &words,
+                &self.choices.catalog,
+                chosen,
+                cx,
+            ))
             .into_any_element()
     }
 
     /// The catalog's loading line, or its failure with Retry loading credentials, above the pickers.
     fn catalog_state(&self, cx: &Context<Self>) -> Vec<AnyElement> {
-        if let Some(reason) = &self.choices.unreadable {
-            let weak = cx.weak_entity();
-            let retry = choices::retry_loading(
-                "recipe-credentials-retry",
-                "Retry loading credentials",
-                "Load the named credentials again",
-                move |cx| {
-                    let _ = weak.update(cx, |editor, cx| editor.read_credentials(cx));
-                },
-            )
-            .disabled(self.busy());
-            let line = choices::failure_outcome("recipe-credentials-error", reason, cx);
-            return choices::failure_with_retry(line, retry).into();
-        }
-        if self.choices.catalog.is_none() {
-            return vec![
-                choices::help("Loading credentials…", cx)
-                    .id("recipe-credentials-loading")
-                    .role(Role::Status)
-                    .into_any_element(),
-            ];
-        }
-        Vec::new()
+        let weak = cx.weak_entity();
+        self.choices.catalog.state(
+            CatalogIds {
+                loading: "recipe-credentials-loading",
+                error: "recipe-credentials-error",
+                retry: "recipe-credentials-retry",
+            },
+            self.busy(),
+            move |cx| {
+                let _ = weak.update(cx, |editor, cx| editor.read_credentials(cx));
+            },
+            cx,
+        )
     }
 
     /// One agent's block: its name, its mode choice, and the chosen mode's fields, then its help.
@@ -403,35 +329,24 @@ impl Editor {
         let choice = self.choices.agent(agent);
         let (saved_endpoint, saved_mode) = agent.of(&self.baseline);
         let weak = cx.weak_entity();
-        let modes = [
-            (
-                AgentMode::None,
-                "None",
-                "Farhelm sets nothing up for this agent's sign-in",
-            ),
-            (
-                AgentMode::Endpoint,
-                "API endpoint",
-                "Point the agent at an API endpoint, with an optional saved token",
-            ),
-        ]
-        .into_iter()
-        .fold(
-            RadioGroup::new(
-                format!("{}-mode", words.id),
-                words.mode,
-                HoverHelp::tooltip(words.mode),
-                Role::RadioGroup,
-            ),
-            |group, (mode, text, help)| {
-                group.option(RadioOption::new(text, HoverHelp::tooltip(help), mode))
-            },
-        )
-        .chosen(Some(choice.mode))
-        .disabled(self.busy())
-        .on_change(move |&mode, _, cx| {
-            let _ = weak.update(cx, |editor, cx| editor.choose_mode(agent, mode, cx));
-        });
+        let modes = AgentMode::OPTIONS
+            .into_iter()
+            .fold(
+                RadioGroup::new(
+                    format!("{}-mode", words.id),
+                    words.mode,
+                    HoverHelp::tooltip(words.mode),
+                    Role::RadioGroup,
+                ),
+                |group, (mode, text, help)| {
+                    group.option(RadioOption::new(text, HoverHelp::tooltip(help), mode))
+                },
+            )
+            .chosen(Some(choice.mode))
+            .disabled(self.busy())
+            .on_change(move |&mode, _, cx| {
+                let _ = weak.update(cx, |editor, cx| editor.choose_mode(agent, mode, cx));
+            });
         let in_settings = self.host.has_back();
         let modes = if in_settings {
             modes.small_segments().fit_words(true)

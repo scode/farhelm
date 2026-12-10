@@ -1211,7 +1211,9 @@ pub(super) fn host_menu_scene(state: &SceneState, window: &mut Window, cx: &mut 
 /// Checkouts, focus on the destination's Edit. The dialog opens once the connection has a UI session, whose store the
 /// snapshot made, as [`settings_scene`] opens Settings, and the checkout folder's read, sent as it opens, is answered
 /// at once as the reference stack had it: no folder of the host's own and no default, so the field shows "No default
-/// set". The fake, the connection and the watch are kept for the scene's life.
+/// set". The credential catalog's read, sent as it opens for `build-box`'s Credentials section, is answered at once
+/// with one GitHub token and one endpoint token, so the section's pickers are ready rather than loading. The fake, the
+/// connection and the watch are kept for the scene's life.
 pub(super) fn host_settings_dialog_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
     host_settings_scene(state, window, cx, false);
 }
@@ -1256,6 +1258,17 @@ fn host_settings_scene(
                 let answer = serde_json::json!({ "root": null, "default": null });
                 helm.reply(read.id, 200, Some(answer));
             }
+            if read.path == "/api/credentials" {
+                let entry = |name: &str, kind: &str| {
+                    serde_json::json!({ "name": name, "kind": kind, "created_at": 1_794_647_100,
+                                        "updated_at": 1_794_647_100, "revision": 1, "used_by": [] })
+                };
+                let answer = serde_json::json!([
+                    entry("ci-token", "github_token"),
+                    entry("work-endpoint", "endpoint_token"),
+                ]);
+                helm.reply(read.id, 200, Some(answer));
+            }
         }
         if invalid_tailscale_address {
             crate::hosts::enable_tailscale_for_golden(cx);
@@ -1271,7 +1284,8 @@ fn host_settings_scene(
     });
 }
 
-/// The host settings dialog, then (reference `host-settings-dialog-end`) its body scrolled to its end.
+/// The host settings dialog, then (reference `host-settings-dialog-end`) its body scrolled to its end: Permissions, then
+/// `build-box`'s Credentials with nothing chosen, Save credentials and the footer's note for a host with credentials.
 pub(super) fn host_settings_dialog_end_setup(
     state: &SceneState,
     window: &mut Window,

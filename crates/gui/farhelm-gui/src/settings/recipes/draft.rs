@@ -21,9 +21,12 @@
 //!   nothing the user did not touch, the credential choices included.
 
 use farhelm_proto::recipes::{
-    EndpointSave, EndpointView, RecipeBase, RecipeSave, RecipeSize, RecipeView, Tunnel,
-    check_recipe, parse_packages,
+    RecipeBase, RecipeSave, RecipeSize, RecipeView, Tunnel, check_recipe, parse_packages,
 };
+
+// An agent's endpoint draft and mode live with the other shared credential pieces, since an ordinary SSH host's
+// credential choices in Host settings choose the same way; other users import them from there.
+use crate::settings::named_credentials::{AgentMode, EndpointDraft};
 
 /// The base Farhelm builds on. Kept apart from the per-base text fields so switching bases never loses what was typed;
 /// packages apply to every base.
@@ -34,23 +37,6 @@ pub(in crate::settings) enum Base {
     Snapshot,
     /// An existing OCI image and the login account prepared inside it.
     ContainerImage,
-}
-
-/// One endpoint's URL and named credential selection, with no secret draft.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(in crate::settings) struct EndpointDraft {
-    pub(in crate::settings) base_url: String,
-    pub(in crate::settings) token_credential: String,
-}
-
-/// How one agent authenticates on hosts made from the recipe. Each agent keeps its endpoint draft while only the
-/// selected mode's choice reaches the recipe, so switching to None never submits a hidden endpoint.
-///
-/// There is no subscription mode: Settings offers no vendor OAuth or subscription login to pick (R-4GJDX).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::settings) enum AgentMode {
-    None,
-    Endpoint,
 }
 
 /// One tunnel row as typed. Ports stay text until save so a half-typed row does not fight the input.
@@ -133,20 +119,10 @@ impl Draft {
                 draft.container_user = user.clone();
             }
         }
-        let endpoint = |view: &Option<EndpointView>| EndpointDraft {
-            base_url: view
-                .as_ref()
-                .map(|endpoint| endpoint.base_url.clone())
-                .unwrap_or_default(),
-            token_credential: view
-                .as_ref()
-                .and_then(|endpoint| endpoint.token_credential.clone())
-                .unwrap_or_default(),
-        };
-        draft.claude = endpoint(&view.claude);
-        draft.codex = endpoint(&view.codex);
-        draft.claude_mode = mode(view.claude.is_some());
-        draft.codex_mode = mode(view.codex.is_some());
+        draft.claude = EndpointDraft::of(view.claude.as_ref());
+        draft.codex = EndpointDraft::of(view.codex.as_ref());
+        draft.claude_mode = AgentMode::of(view.claude.is_some());
+        draft.codex_mode = AgentMode::of(view.codex.is_some());
         draft.github_token_credential = view.github_token_credential.clone().unwrap_or_default();
         draft.tunnels = view
             .tunnels
@@ -194,12 +170,20 @@ impl Draft {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let claude = if self.claude_mode == AgentMode::Endpoint {
-            Some(endpoint_save(&self.claude).ok_or("Claude API endpoint needs a base URL")?)
+            Some(
+                self.claude
+                    .to_save()
+                    .ok_or("Claude API endpoint needs a base URL")?,
+            )
         } else {
             None
         };
         let codex = if self.codex_mode == AgentMode::Endpoint {
-            Some(endpoint_save(&self.codex).ok_or("Codex API endpoint needs a base URL")?)
+            Some(
+                self.codex
+                    .to_save()
+                    .ok_or("Codex API endpoint needs a base URL")?,
+            )
         } else {
             None
         };
@@ -234,31 +218,6 @@ impl Draft {
             },
         }
     }
-}
-
-/// The mode a saved agent opens in: API endpoint when it has one, otherwise None.
-fn mode(endpoint: bool) -> AgentMode {
-    if endpoint {
-        AgentMode::Endpoint
-    } else {
-        AgentMode::None
-    }
-}
-
-/// The save shape of one endpoint draft.
-///
-/// A blank base URL removes the endpoint's reference; the catalog value stays saved. Unlike an unsaved secret, a name
-/// needs no discard warning of its own.
-fn endpoint_save(draft: &EndpointDraft) -> Option<EndpointSave> {
-    let base_url = draft.base_url.trim();
-    if base_url.is_empty() {
-        return None;
-    }
-    Some(EndpointSave {
-        base_url: base_url.to_string(),
-        token_credential: (!draft.token_credential.is_empty())
-            .then(|| draft.token_credential.clone()),
-    })
 }
 
 #[cfg(test)]

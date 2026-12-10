@@ -649,6 +649,37 @@ fn credentials_and_tunnels_join_a_rows_words() {
     );
 }
 
+/// Why this matters: an ordinary SSH host's own credential choices can fail to reach it too, and then its agents may
+/// run without the endpoint or token the user chose while the connection looks fine; the attention list is where the
+/// user finds such a host (R-JPHQX, R-EQYJ5), from the same warning its Hosts row and rail avatar read. The helm
+/// reports it on the host itself ([`HostView::credential_warning`]), not on an environment view an SSH host lacks.
+/// Specified: a connected SSH host whose helm reports a credential warning is a problem row reading "Credentials not
+/// delivered"; an unreachable one reads "Unreachable, retrying; Credentials not delivered"; without the warning, a
+/// connected SSH host has no row.
+#[test]
+fn an_ssh_hosts_undelivered_credentials_are_a_problem_row() {
+    let warned = |state: HostStateView| {
+        let mut view = remote(2, "build", state);
+        view.credential_warning = Some("the supervisor refused the file".into());
+        view
+    };
+    let listed = [(warned(connected()), idle())];
+    let rows = classify(listed.iter().map(|(host, status)| (host, status)), false);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].kind, rows[0].words.as_str()),
+        (Kind::Problem, "Credentials not delivered")
+    );
+    assert_eq!(
+        problem_words(&warned(unreachable()), &idle()).as_deref(),
+        Some("Unreachable, retrying; Credentials not delivered")
+    );
+    assert_eq!(
+        problem_words(&remote(2, "build", connected()), &idle()),
+        None
+    );
+}
+
 /// Why this matters: R-Y6P3D: the close control dismisses only optional Update rows; required updates, problems and
 /// working hosts cannot be dismissed, and R-M8TK3 keeps the reminders hidden "until a host outside the dismissed update
 /// set gains an update". Specified: dismissed, an optional update has no row while a required one, a problem with an

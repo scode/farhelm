@@ -55,9 +55,12 @@ you have already seen stay under **?** → **Announcements**.
 
 ## Credentials
 
-GitHub tokens and API endpoint tokens that recipes can use
+GitHub tokens and API endpoint tokens that recipes and SSH hosts can use
 ([Save named credentials](/docs/using/tensorlake-sandboxes/#save-named-credentials)), and the **Tensorlake API key**,
-the same form as under [Tensorlake](#tensorlake). These are stored on the helm that shows you all your sessions.
+the same form as under [Tensorlake](#tensorlake). These are stored on the helm that shows you all your sessions. Each
+credential shows which recipes and SSH hosts use it, and you cannot delete it while any of them do. An SSH host chooses
+its credentials in its own settings
+([Choose credentials for an SSH host](/docs/using/manage-hosts/#choose-credentials-for-an-ssh-host)).
 [The pieces](/docs/how-it-works/the-pieces/)
 
 ## App

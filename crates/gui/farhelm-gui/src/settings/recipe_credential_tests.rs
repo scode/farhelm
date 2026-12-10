@@ -12,11 +12,11 @@ use farhelm_helm_client::fake::FakeHelm;
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
+use super::named_credentials::AgentMode;
 use super::recipe_editor_tests::{
     draft, one_command, open_editor_with, show, type_into, with_credentials,
 };
 use super::recipe_tests::{entry, idle};
-use super::recipes::draft::AgentMode;
 use super::tests::{available, drawn, fill, label_of, reach};
 use crate::test_support::{click, frame, keys, settle};
 

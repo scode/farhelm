@@ -624,17 +624,20 @@ test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::rows_group_prob
 
 Problem rows offer **Details**. The problem conditions are: Unreachable (worded **Unreachable, retrying**), Identity
 mismatch, Identity unverified, Duplicate, Retired, Unrecognized, a protocol skew without an available Update or with the
-host's higher protocol, an environment host's own trouble (**Resume failed**, **Stopped**, **Deleting failed**,
-**Credentials not delivered**, **Tunnels failed**), and an unacknowledged setup or Update warning, which reads **Setup
-or update needs attention**. A protocol skew whose required Update is on offer is an Update row (R-X9NQB), not a
-problem. An environment being destroyed is a working **Deleting** row, with no button (R-EQYJ5).
+host's higher protocol, **Credentials not delivered** on any host Farhelm delivers credentials to (an ordinary SSH host
+or an environment host), an environment host's own trouble (**Resume failed**, **Stopped**, **Deleting failed**,
+**Tunnels failed**), and an unacknowledged setup or Update warning, which reads **Setup or update needs attention**. A
+protocol skew whose required Update is on offer is an Update row (R-X9NQB), not a problem. An environment being
+destroyed is a working **Deleting** row, with no button (R-EQYJ5).
 
 Why: a sandbox or container a session owns has no avatar in the host rail, so the attention list is the main place its
-own trouble shows.
+own trouble shows. Undelivered credentials are listed for ordinary SSH hosts too, because a host can stay connected
+while the token or endpoint its sessions need never reached it.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::each_problem_has_its_words_and_healthy_hosts_have_none,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::environment_phases_have_their_rows_and_routine_ones_none,
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::an_ssh_hosts_undelivered_credentials_are_a_problem_row,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::failed_tunnels_show_only_while_the_host_reads_connected
 
 ### R-9Z36J: Hosts that need no row

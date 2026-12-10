@@ -165,13 +165,22 @@ pub(crate) fn host_tone(host: &HostView) -> Tone {
     tone(&host.state)
 }
 
-/// Why the helm could not deliver a sandbox's or a container's credentials, when it could not (the old
-/// `credential_delivery_failed`, whose reason the details show): an agent there may run without the keys it needs, and
-/// delivery can fail during setup too, so this does not wait for a connection.
+/// Why the helm could not deliver a host's Farhelm-managed credentials, when it could not (the old
+/// `credential_delivery_failed`, whose reason the details show): an ordinary SSH host's own choices or a sandbox's or a
+/// container's recipe credentials. An agent there may run without the keys it needs, and delivery can fail during setup
+/// too, so this does not wait for a connection.
+///
+/// Where the helm reports it is R-KRECB's: the top-level [`HostView::credential_warning`] is read first, and an
+/// environment's or a sandbox's nested copy when it is absent, so an environment host still warns if only a copy
+/// carries it.
 pub(crate) fn credential_warning(host: &HostView) -> Option<&str> {
-    host.environment
-        .as_ref()
-        .and_then(|environment| environment.credential_warning.as_deref())
+    host.credential_warning
+        .as_deref()
+        .or_else(|| {
+            host.environment
+                .as_ref()
+                .and_then(|environment| environment.credential_warning.as_deref())
+        })
         .or_else(|| {
             host.tensorlake
                 .as_ref()
@@ -274,8 +283,9 @@ pub(crate) enum Kind {
 }
 
 /// The lines a row shows when its details are open, in the old order: for a sandbox or an environment, the machine
-/// behind it (its name, recipe, container host and size), its forwards' health with one line per forward, and why its
-/// credentials were not delivered; the destination behind an alias; the evidence for the phase; and the remedy where
+/// behind it (its name, recipe, container host and size) and its forwards' health with one line per forward; for any
+/// host with Farhelm-managed credentials (an ordinary SSH host's own or an environment's), why they were not delivered;
+/// the destination behind an alias; the evidence for the phase; and the remedy where
 /// waiting will not help. `twin` names another host by id, as the duplicate lines mention the entry that holds the
 /// same machine, or `None` when the registry does not list it. `zone` is the viewer's time zone, for the times the
 /// evidence gives.
@@ -665,7 +675,7 @@ pub(crate) fn remedy(
         }
         HostStateView::IdentityMismatch { .. } => Some(line.text(
             "Adopt the identity the host reports, or fix the destination; adopting resets all five of this host's \
-             permissions to asking",
+             permissions to asking and clears any credentials chosen in its settings",
         )),
         HostStateView::OwnedElsewhere { .. } => Some(line.text(
             "Use Take over in Hosts to manage this host and its sessions from this Farhelm.",

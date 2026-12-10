@@ -54,6 +54,11 @@ these rules add to.
 **Host settings**
 
 - R-G409B: In host settings, saving an untouched alias closes its editor without writing.
+- R-VJ0D4: The Credentials section is offered by `HostKind::offers_credentials`, sits after Permissions, saves as
+  `Work::Save` under the host's key (busy, not disabled), holds the dialog on Close and Escape while that save runs,
+  asks once before a close discards changed unsaved choices, keeps touched choices across host pushes, and words a done
+  save from the returned host's connection state; an open field's typed draft (on a close control) and the checkout
+  folder's unsaved draft still go without asking (known gap against R-DBKX9).
 
 **The local host without a supervisor**
 
@@ -192,6 +197,33 @@ still be waiting for the host's locks at that moment; the code's doc on `save_fi
 (`crates/gui/farhelm-gui/src/hosts/settings.rs`) says sending the old value could undo it.
 
 enforced_by: test:settings/tests.rs::saving_an_untouched_alias_closes_it_without_writing
+
+### R-VJ0D4: The Credentials section
+
+Beyond R-WTKZZ (the product promise) and R-G8CKR (its place in Host settings): which kinds offer the section is answered
+by `HostKind::offers_credentials`, exhaustively per kind (R-48XTJ), even though the helm sends `HostView.credentials`
+only for ordinary SSH hosts.
+
+**Save credentials** runs as `Work::Save` under the host's operation key and draws busy, not disabled, while it is out.
+While it runs, both of the dialog's close controls and Escape leave Host settings open: they go through the same
+dismissal hook as Escape (R-KB711, R-DBKX9) instead of removing the layer directly. With no save out, a dismissal while
+the user has changed choices so that they differ from the stored ones stays and asks once (R-DBKX9): Keep editing keeps
+the dialog and its drafts, Discard closes it. Two other drafts still go without asking when the dialog closes: a close
+control passes an open Destination or Alias field and drops what was typed there, and the checkout folder field drops
+its unsaved draft. Both are a known gap against R-DBKX9 (an editor leaving an unsaved draft asks first), not intended
+behavior: they predate the Credentials section and are left for a separate decision. Each choice is its own draft, so a
+host push replaces the choices the user has not touched and keeps the ones they have (R-67WK1). A done save words its
+confirmation from the connection state of the host the reply returns, not from its `delivery_failure`, which is also
+absent when the host was not connected and nothing was sent (R-KRECB).
+
+enforced_by: test:offers/tests.rs::each_kind_decides_its_own_offers,
+test:settings/tests.rs::credentials_follow_permissions_on_an_ssh_host_only,
+test:settings/tests.rs::save_credentials_sends_the_selection_and_holds_the_dialog_while_out,
+test:settings/tests.rs::the_close_controls_pass_an_open_field_but_not_its_save,
+test:settings/tests.rs::unsaved_credential_choices_ask_before_a_close_discards_them,
+test:settings/tests.rs::an_open_field_takes_escape_before_unsaved_choices_ask,
+test:settings/tests.rs::a_done_save_says_whether_the_host_received_it,
+test:settings/tests.rs::untouched_choices_follow_pushes_and_touched_ones_stay, review
 
 ### R-PJQMQ: The app's sentence is the local host's only remedy
 

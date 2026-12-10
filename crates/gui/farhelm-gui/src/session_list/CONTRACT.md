@@ -2,7 +2,7 @@
 summary = "The sidebar's session list and host rail: rows, status marks, selection, filters, marking and bulk actions, pins and groups, hold, quick switcher, attention list, the row operations (Stop, Restart, Replace, Delete, environment Delete, rename), and checkout trash (the header's Trash button and cue, archive reads, the Trash dialog)."
 depends = ["crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel"]
-implements = ["session-list","session-status-row","session-view","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","checkouts-trash","hosts-ui","desktop-chrome-and-ui","environments-sandbox-sessions","environments-containers","settings-and-preferences","keyboard-focus","templates-quick-launch","launch-agent-options","launcher-flow","notifications-alerts","notifications-notices"]
+implements = ["session-list","session-status-row","session-view","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","checkouts-trash","hosts-ui","desktop-chrome-and-ui","environments-sandbox-sessions","environments-containers","environments-credentials","settings-and-preferences","keyboard-focus","templates-quick-launch","launch-agent-options","launcher-flow","notifications-alerts","notifications-notices","security"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/session_list.rs"
@@ -91,8 +91,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 - R-VBSGD: The attention list and the host rail read every host fact from the same source, per frame.
 - R-J2DFA: Always update requests the displayed Update rows, then saves the same automatic-update preference the
   Settings switch saves.
-- R-EQYJ5: For a sandbox and a container alike, a failed resume, a stopped or failed-to-delete environment, undelivered
-  credentials and failed tunnels are problem rows, and an environment being destroyed is a working "Deleting" row.
+- R-EQYJ5: For a sandbox and a container alike, a failed resume, a stopped or failed-to-delete environment and failed
+  tunnels are problem rows, and an environment being destroyed is a working "Deleting" row; undelivered credentials are
+  a problem row on a sandbox, a container or an ordinary SSH host.
 - R-936S3: Dismissing the attention list hides only optional Update rows, until a host outside the dismissed set gains
   an update or a reset shows them again; no helm-build condition applies.
 - R-DKCFE: The attention list's rows scroll within at most 280 px or 45% of the column height, keeping its heading and
@@ -215,14 +216,18 @@ under the preference row's key as the Settings switch saves it, so a later choic
 
 enforced_by: test:attention/tests.rs::always_update_asks_for_the_displayed_hosts_and_the_preference
 
-### R-EQYJ5: Environment hosts' own problems in the attention list
+### R-EQYJ5: Environment hosts' own problems, and undelivered credentials, in the attention list
 
 Beyond R-JPHQX and R-4S0RT: `classify` and `problem_words` in `attention.rs` classify a sandbox or container host's own
 trouble. "Resume failed", "Stopped", "Deleting failed", "Credentials not delivered" and "Tunnels failed" are problem
 rows; an environment being destroyed is a working "Deleting" row with an empty bar and no button. A sandbox's deletion
 that R-4S0RT has the sidebar show is therefore a "Deleting" row, and its failure a "Deleting failed" row.
 
-enforced_by: test:attention/tests.rs::environment_phases_have_their_rows_and_routine_ones_none, review
+"Credentials not delivered" is not environment-only: an ordinary SSH host whose last credential delivery failed (the
+host's own credential warning, which the host phase reads before the environment's) is the same problem row.
+
+enforced_by: test:attention/tests.rs::environment_phases_have_their_rows_and_routine_ones_none,
+test:attention/tests.rs::an_ssh_hosts_undelivered_credentials_are_a_problem_row, review
 
 ### R-936S3: Dismissal hides only optional Update rows
 
