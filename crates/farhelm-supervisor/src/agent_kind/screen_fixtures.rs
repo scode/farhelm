@@ -23,9 +23,10 @@
 //! independent check on the one place personal data could enter.
 
 use super::screen_reader::{
-    Reading, SAMPLE_TAIL_BYTES, SampleCounts, Screen, ScreenState, reader_for,
+    Reading, SAMPLE_TAIL_BYTES, SampleCounts, Screen, ScreenState, has_screen_rules_for_test,
+    reader_for, recognizes_trust_prompt_for_test, workspace_trust_prompt,
 };
-use farhelm_proto::AgentKind;
+use farhelm_proto::{AgentKind, LaunchHarness};
 use farhelm_terminal_emulator::{Collected, Emulator, FeedMode, Size, trim_screen_tail};
 use std::fs::File;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -45,12 +46,17 @@ const TRUST_ONLY_HARNESSES: &[&str] = &["antigravity"];
 
 /// The agent kind for a directory in either of the fixture harness lists.
 fn agent_kind(harness: &str) -> AgentKind {
+    launch_harness(harness).agent_kind()
+}
+
+/// The launch harness a fixture directory's screens were captured from.
+fn launch_harness(harness: &str) -> LaunchHarness {
     match harness {
-        "claude" => AgentKind::Claude,
-        "codex" => AgentKind::Codex,
-        "muse" => AgentKind::Muse,
-        "antigravity" => AgentKind::Antigravity,
-        other => panic!("no agent kind for harness {other:?}"),
+        "claude" => LaunchHarness::Claude,
+        "codex" => LaunchHarness::Codex,
+        "muse" => LaunchHarness::Muse,
+        "antigravity" => LaunchHarness::Antigravity,
+        other => panic!("no launch harness for harness {other:?}"),
     }
 }
 
@@ -825,5 +831,63 @@ fn waiting_alert_support_matches_the_captured_waiting_screens() {
             WaitingAlertSupport::WorkspaceTrustOnly
         };
         assert_eq!(kind.waiting_alert_support(), captured, "{kind:?}");
+    }
+}
+
+/// The live drift tests launch an untrusted session of each harness `recognizes_trust_prompt_for_test` names and
+/// require the session to report a workspace-trust question. This pins that answer to the captured trust screens.
+///
+/// Why it matters: a harness named without trust rules would fail its drift run for a reason that is not vendor drift,
+/// and one left out would never have its trust question checked against the live agent. A reader that gains or loses
+/// trust rules without the seam following is caught here.
+///
+/// Specified: for every launch harness, the seam answers true exactly when a captured Waiting screen whose scenario
+/// names trust exists for it, and each such screen, as the sampler keeps it, reads as the trust question through the
+/// sampler's own dispatch for that harness.
+#[test]
+fn trust_prompt_rules_match_the_captured_trust_screens() {
+    let fixtures = load_fixtures();
+    for &harness in LaunchHarness::ALL {
+        let screens: Vec<&ScreenFixture> = fixtures
+            .iter()
+            .filter(|fixture| {
+                fixture.expected == "waiting"
+                    && fixture.scenario.contains("trust")
+                    && launch_harness(&fixture.harness) == harness
+            })
+            .collect();
+        assert_eq!(
+            recognizes_trust_prompt_for_test(harness),
+            !screens.is_empty(),
+            "{harness:?}"
+        );
+        for fixture in screens {
+            assert!(
+                workspace_trust_prompt(
+                    Some(harness),
+                    reader_for(harness.agent_kind()),
+                    trim_screen_tail(&fixture.screen, SAMPLE_TAIL_BYTES),
+                ),
+                "{} is not read as the trust question",
+                fixture.path.display()
+            );
+        }
+    }
+}
+
+/// The live drift tests drive an activity session of each harness whose kind `has_screen_rules_for_test` says has screen
+/// rules, and require its composer, turns and dialogs to read as anchored states. This pins that answer to the captured
+/// activity screens.
+///
+/// Why it matters: the drift tests take their harness list from this answer, so a kind answered wrongly would either
+/// get a live check its reader cannot pass, or never have its screens checked against the live agent.
+///
+/// Specified: for every agent kind, the seam answers true exactly when the kind has a directory of captured activity
+/// screens (`HARNESSES`); kinds with only trust screens, and kinds with none, answer false.
+#[test]
+fn screen_rules_match_the_captured_activity_screens() {
+    for &kind in AgentKind::ALL {
+        let captured = HARNESSES.iter().any(|harness| agent_kind(harness) == kind);
+        assert_eq!(has_screen_rules_for_test(kind), captured, "{kind:?}");
     }
 }

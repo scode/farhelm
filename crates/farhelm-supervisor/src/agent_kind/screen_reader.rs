@@ -317,8 +317,11 @@ pub(crate) const SAMPLE_TAIL_BYTES: usize = 4096;
 /// process exists. Exits, launch errors, and interrupted sessions come
 /// from the lifecycle record and the terminal host's liveness verdict in
 /// `service::status`, which consults a reading only for a live terminal.
+///
+/// Public only so the drift tests can see it through [`read_screen_for_test`]: the module itself is crate-private,
+/// and nothing outside the crate names this type in a shipped build.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScreenState {
+pub enum ScreenState {
     /// The agent is producing output or showing that it is busy.
     Working,
     /// The agent shows a pending question or approval directed at the user.
@@ -332,10 +335,12 @@ pub(crate) enum ScreenState {
 }
 
 /// One reader's conclusion about one sampled screen.
+///
+/// Public, with its fields, for the same reason as [`ScreenState`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Reading {
+pub struct Reading {
     /// What the screen says the agent is doing.
-    pub(crate) state: ScreenState,
+    pub state: ScreenState,
     /// Whether the conclusion rests on recognized screen content rather
     /// than on change counting alone.
     ///
@@ -344,7 +349,7 @@ pub(crate) struct Reading {
     /// supervisor restart), a recognized working screen dates activity
     /// whether or not it changed, and an unanchored reading from a
     /// dedicated reader is the fallback that signals rule drift.
-    pub(crate) anchored: bool,
+    pub anchored: bool,
 }
 
 impl Reading {
@@ -417,6 +422,18 @@ pub(crate) trait ScreenReader: Sync {
         false
     }
 
+    /// Whether [`ScreenReader::trust_prompt`] recognizes any screen at all, so that a harness this reader serves can
+    /// be expected to show a recognized workspace-trust question. Only the tests ask: the sampler calls
+    /// `trust_prompt` on every screen whatever the answer, and a reader without trust rules answers false there by
+    /// default. Keep it true exactly where `trust_prompt` is overridden. The captured trust screens hold it to that
+    /// only for readers a launch harness reaches through its kind and that have a captured trust screen
+    /// (`screen_fixtures`); Muse's harness is answered by its own rule set, so Muse's override goes unchecked, and so
+    /// would a new reader's without a capture.
+    #[cfg(any(test, feature = "test-seams"))]
+    fn has_trust_prompt_rules(&self) -> bool {
+        false
+    }
+
     /// Classify one screen given the run's change-counting history.
     fn read(&self, counts: SampleCounts, screen: &Screen<'_>) -> Reading {
         let _ = screen;
@@ -462,6 +479,68 @@ pub(crate) fn reader_for(kind: AgentKind) -> &'static dyn ScreenReader {
     }
 }
 
+// ---------------------------------------------------------------------
+// Test seams: the readers as the drift tests see them
+// ---------------------------------------------------------------------
+
+/// What `kind`'s reader concludes from a live screen, read the way the supervisor's ticker reads it: the last
+/// [`SAMPLE_TAIL_BYTES`] of `raw_screen` after trailing whitespace is trimmed, and the title only when the reader asks
+/// for one ([`ScreenReader::wants_title`]). For the live drift tests, which capture a real agent's whole screen and need
+/// what the session listing cannot show them: whether the reading rests on recognized content (`anchored`), and the
+/// [`ScreenState::Unknown`] a menu or viewer reads as, which the sampler drops instead of storing.
+///
+/// The counts are a run's first sample (no history, no comparison yet), so an unanchored answer is change counting's
+/// conservative working reading. A test that cares about change counting reads the wire status instead.
+#[cfg(any(test, feature = "test-seams"))]
+pub fn read_screen_for_test(kind: AgentKind, raw_screen: &str, title: &str) -> Reading {
+    read_as_ticker(reader_for(kind), raw_screen, title)
+}
+
+/// [`read_screen_for_test`] for any reader, so the unit tests can show the title gating with a reader built to make it
+/// visible: every real reader that ignores the title also does not ask for it.
+#[cfg(any(test, feature = "test-seams"))]
+fn read_as_ticker(reader: &dyn ScreenReader, raw_screen: &str, title: &str) -> Reading {
+    let text = farhelm_terminal_emulator::trim_screen_tail(raw_screen, SAMPLE_TAIL_BYTES);
+    let title = if reader.wants_title() { title } else { "" };
+    let first_sample = SampleCounts {
+        samples: 1,
+        unchanged_streak: 0,
+    };
+    reader.read(first_sample, &Screen { text, title })
+}
+
+/// Whether `kind`'s reader recognizes its agent's screens ([`ScreenReader::has_screen_rules`]): the kinds whose live
+/// screens the drift tests expect to read anchored as working and idle.
+#[cfg(any(test, feature = "test-seams"))]
+pub fn has_screen_rules_for_test(kind: AgentKind) -> bool {
+    reader_for(kind).has_screen_rules()
+}
+
+/// Whether the sampler can recognize a workspace-trust question on a session launched with `harness`: the harnesses
+/// whose untrusted launches the drift tests expect to raise the session's trust flag.
+///
+/// Mirrors [`workspace_trust_prompt`]'s dispatch rather than asking the kind's reader alone, since that dispatch is
+/// what the sampler runs: Muse has its own rule, plain shells and custom commands never carry the hint, and every other
+/// harness goes through its kind's reader.
+#[cfg(any(test, feature = "test-seams"))]
+#[warn(clippy::wildcard_enum_match_arm)]
+pub fn recognizes_trust_prompt_for_test(harness: farhelm_proto::LaunchHarness) -> bool {
+    use farhelm_proto::LaunchHarness;
+    match harness {
+        LaunchHarness::Muse => true,
+        LaunchHarness::Claude
+        | LaunchHarness::Codex
+        | LaunchHarness::Goose
+        | LaunchHarness::Grok
+        | LaunchHarness::Antigravity
+        | LaunchHarness::Pi
+        | LaunchHarness::Omp
+        | LaunchHarness::Cursor
+        | LaunchHarness::OpenCode => reader_for(harness.agent_kind()).has_trust_prompt_rules(),
+        LaunchHarness::Bash | LaunchHarness::Zsh | LaunchHarness::Custom => false,
+    }
+}
+
 /// The screen's non-blank lines, top to bottom, with trailing blanks
 /// trimmed. Blank rows carry no anchor and would only make "the last few
 /// lines" depend on how tall the pane is.
@@ -503,6 +582,11 @@ impl ScreenReader for GenericReader {}
 struct AntigravityReader;
 
 impl ScreenReader for AntigravityReader {
+    #[cfg(any(test, feature = "test-seams"))]
+    fn has_trust_prompt_rules(&self) -> bool {
+        true
+    }
+
     fn trust_prompt(&self, text: &str) -> bool {
         // The terminal wraps both paths and prose at narrow widths. The complete
         // question, selected answer and final key hints must still form one menu
@@ -603,6 +687,11 @@ struct MuseReader;
 impl ScreenReader for MuseReader {
     fn trust_prompt(&self, text: &str) -> bool {
         muse_trust_prompt(text)
+    }
+
+    #[cfg(any(test, feature = "test-seams"))]
+    fn has_trust_prompt_rules(&self) -> bool {
+        true
     }
 
     fn has_screen_rules(&self) -> bool {
@@ -712,6 +801,11 @@ const CLAUDE_SPINNER_LINES_ABOVE_BOX: usize = 6;
 impl ScreenReader for ClaudeReader {
     fn claude_trust_prompt(&self, text: &str) -> bool {
         self.trust_prompt(text)
+    }
+
+    #[cfg(any(test, feature = "test-seams"))]
+    fn has_trust_prompt_rules(&self) -> bool {
+        true
     }
 
     fn trust_prompt(&self, text: &str) -> bool {
@@ -919,6 +1013,11 @@ impl ScreenReader for CodexReader {
     }
 
     fn has_screen_rules(&self) -> bool {
+        true
+    }
+
+    #[cfg(any(test, feature = "test-seams"))]
+    fn has_trust_prompt_rules(&self) -> bool {
         true
     }
 
@@ -1941,6 +2040,105 @@ mod tests {
         assert_eq!(
             read(AgentKind::Claude, wrapped_draft, "").state,
             ScreenState::Idle
+        );
+    }
+
+    /// The drift tests' screen seam reads only the tail the sampler keeps: the last [`SAMPLE_TAIL_BYTES`] of the
+    /// screen once trailing blank rows are trimmed.
+    ///
+    /// Why it matters: the drift tests read a real agent's whole screen and use this seam to say what the sampler
+    /// concludes from it. A seam that read more than the sampler could pass on an anchor the sampler never sees.
+    ///
+    /// Specified: a Codex model picker reads `Unknown` through the seam while its heading is inside the tail, even
+    /// with a tall terminal's empty rows below the footer; with the heading pushed more than the tail's size above the
+    /// footer, the reader still reads `Unknown` from the whole screen, but the seam does not.
+    #[test]
+    fn the_screen_seam_reads_only_the_sampled_tail() {
+        let menu = "› 1. Model A   Fast.\n  2. Model B   Thorough.\n\n  enter select · esc back";
+        let near = format!("  Select Model and Effort\n\n{menu}");
+        assert_eq!(
+            read_screen_for_test(AgentKind::Codex, &near, "codex"),
+            Reading::anchored(ScreenState::Unknown)
+        );
+        let padded = format!("{near}{}", "\n".repeat(SAMPLE_TAIL_BYTES));
+        assert_eq!(
+            read_screen_for_test(AgentKind::Codex, &padded, "codex"),
+            Reading::anchored(ScreenState::Unknown)
+        );
+
+        let filler: String = (0..80)
+            .map(|n| format!("  note {n:02}: {}\n", "x".repeat(60)))
+            .collect();
+        assert!(filler.len() > SAMPLE_TAIL_BYTES);
+        let far = format!("  Select Model and Effort\n{filler}\n{menu}");
+        // Premise: the reader recognizes the picker when handed the whole screen, so only the trim can change the
+        // seam's answer below.
+        assert_eq!(
+            read(AgentKind::Codex, &far, "codex"),
+            Reading::anchored(ScreenState::Unknown)
+        );
+        assert_ne!(
+            read_screen_for_test(AgentKind::Codex, &far, "codex").state,
+            ScreenState::Unknown
+        );
+    }
+
+    /// A reader whose reading is decided by the title alone, so that whether a title reached it is visible.
+    struct TitleDecides {
+        wants_title: bool,
+    }
+
+    impl ScreenReader for TitleDecides {
+        fn wants_title(&self) -> bool {
+            self.wants_title
+        }
+
+        fn read(&self, _counts: SampleCounts, screen: &Screen<'_>) -> Reading {
+            Reading::anchored(if screen.title.is_empty() {
+                ScreenState::Idle
+            } else {
+                ScreenState::Working
+            })
+        }
+    }
+
+    /// The screen seam hands a reader the title only when the reader asks for it, as the ticker does.
+    ///
+    /// Why it matters: the ticker fetches no title for a reader that does not want one, so a seam that passed the
+    /// title anyway could read a screen differently from the sampler. Every real reader that ignores the title also
+    /// does not ask for it, which is why a reader built for the test shows the gate.
+    ///
+    /// Specified: a reader that does not want the title is read with an empty one, and one that wants it gets it;
+    /// through Codex's reader, a Braille spinner title on an idle composer reads anchored `Working` and a plain title
+    /// anchored `Idle`; a screen no reader recognizes reads unanchored `Working`, never a change-counting `Idle`.
+    #[test]
+    fn the_screen_seam_hands_the_title_only_to_readers_that_ask() {
+        let screen = "anything";
+        let spinner = "⠋ task | codex";
+        assert_eq!(
+            read_as_ticker(&TitleDecides { wants_title: false }, screen, spinner).state,
+            ScreenState::Idle
+        );
+        assert_eq!(
+            read_as_ticker(&TitleDecides { wants_title: true }, screen, spinner).state,
+            ScreenState::Working
+        );
+
+        let composer = "• Done.\n› Ask Codex to do anything\n  footer\n  ? for shortcuts";
+        assert_eq!(
+            read_screen_for_test(AgentKind::Codex, composer, spinner),
+            Reading::anchored(ScreenState::Working)
+        );
+        assert_eq!(
+            read_screen_for_test(AgentKind::Codex, composer, "codex"),
+            Reading::anchored(ScreenState::Idle)
+        );
+        assert_eq!(
+            read_screen_for_test(AgentKind::Generic, screen, spinner),
+            Reading {
+                state: ScreenState::Working,
+                anchored: false,
+            }
         );
     }
 }
