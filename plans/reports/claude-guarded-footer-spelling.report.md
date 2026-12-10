@@ -94,3 +94,76 @@ Skipped: the test-sleep checker, because the only Rust test change is a module d
   capture shows. Both were fixed. The second round found no defects.
 - Execution-time spec-compliance review: five per-PR rounds while the manifest fixes above were being found. The fifth
   was clean. The whole-stack review after the rebase was clean, with record-only notes (the follow-ups above).
+
+### Landing
+
+#### What landed with it
+
+Nothing that interacts with it. Since the stack was based, main gained a helm upgrade test (#5232), a TODO entry
+recording a decision on the `ssh-host-credentials` plan (#5236) and plan bookkeeping, and this was the only plan in the
+round. None of it touches the supervisor's footer readers or the manifests this plan edits.
+
+#### Review
+
+An independent reviewer and I read the change against main and against the plans still being built. We checked that:
+
+- the new `⏵⏵ auto mode on` prefix cannot be mistaken for the YOLO footer, which is checked first, or for any other
+  Claude mode;
+- nothing else in the code, the specs or the docs relies on the old spelling;
+- the three new screens follow the captured-screen conventions and hold no personal details;
+- every module the manifest now names is one the module's code really uses.
+
+#### Fixes the landing made
+
+The spec-compliance review asked for two small fixes, and the landing made both in the plan's own commit before merging.
+The review then came back clean.
+
+- The per-harness module's manifest now also names the credentials part of the product spec. That module builds Codex's
+  endpoint settings, and it is what keeps the endpoint's token off Codex's command line, which the credentials part
+  promises (R-4Z3DG). Without the entry, changes to that code would not have been checked against that promise.
+- The new comment on the Claude footer reader now cites the rule that makes Guarded launch Claude with
+  `--permission-mode auto` (R-ANTM3), instead of restating it unsourced.
+
+Neither fix changes what the code does: one is a manifest entry, the other a comment.
+
+#### Possible follow-ups
+
+- As the report says, the reader still accepts `⏸ manual mode on`, which only a capture from an unsupported Claude Code
+  shows. A Manual-mode capture from a current Claude Code would settle whether to keep it.
+- The module's manifest now also depends on the terminal host, because a developer tool it owns (the screen-capture
+  backend) starts terminal hosts. So every later change to the per-harness code has its reviewers read the terminal
+  host's whole spec, even when the change has nothing to do with terminal hosts. Moving that tool's file to the module
+  that runs terminal hosts would avoid that extra reading.
+
+#### For plans still being built
+
+`ssh-host-credentials` (#5226) adds a different module to the same participant line of the shared agent-credentials
+contract. Its rebase will conflict there and must keep both entries.
+
+#### Checks
+
+These checks ran on the rebased PR just before the landing's two fixes. The fixes changed only a comment and a manifest
+entry, so the build and test results below still apply to the landed tree; `cargo fmt --all -- --check`, `dprint check`
+on the manifest and `spec-for check` ran again after them, with the same results. Main after the merge is the landed
+tree plus plan bookkeeping. The Rust build and tests ran on the maintainer's SSH test worker, an arm64 (aarch64) Ubuntu
+machine, to keep them off the shared development host; the source checks ran locally.
+
+- `cargo clippy -p farhelm-supervisor --all-targets`, on the test worker: no warnings.
+- The supervisor's per-harness tests and the session ticker's
+  (`cargo nextest run -p farhelm-supervisor --lib -E 'test(/^agent_kind::/) | test(/^service::ticker::/)'`), on the test
+  worker: recorded run f0bddd7c-d851-4886-9ae9-ae177ee63420, 164 passed. These include the captured-screen and footer
+  tests that read the three new Claude screens, and their privacy checks.
+- `cargo fmt --all -- --check`, the test-sleep check, the changelog format check, and `dprint check` on the five changed
+  Markdown files: passed.
+- `python3 -B scripts/spec-for check`: three errors, none from this plan. All three are in the `ssh-host-credentials`
+  plan's own file on main, which cites a rule (R-4FXJF) that only that plan's unlanded PR adds: two citations in the
+  question its executor blocked on, and a third that the landing monitor's answer to that block added after this plan's
+  executor ran the check, which is why the report counts two. The rule is not missing, only not landed yet, so no text
+  needs fixing: main without this PR reports the same three, and they go away when that plan lands with the rule.
+
+Reused: the live drift check of Claude's permission modes
+(`run-harness-drift.py --no-upgrade --category permission_modes --harness claude`), run
+f60dd613-95cc-4012-a1e3-6095f3b32b55 on the executor's rebased commit, which passed on Claude Code 2.1.341. It spends
+real Claude turns and is run only by opt-in, and nothing it exercises has changed since: the landing rebased the PR onto
+a main that gained a helm test and TODO entries, and its two fixes are a comment and a manifest entry. Skipped: every
+other suite, since the change touches only the supervisor's footer reader, its captured screens, and Markdown.
