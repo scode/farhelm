@@ -87,6 +87,25 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 - **Remove Cursor support.** Remove the Cursor agent type (launched as `cursor-agent`). Cursor's agent harness now ships
   inside the unified Grok Build CLI (see the entry above).
 
+- **Stop passing `--model` to OpenCode 2.x.** The `model_selection` drift case on opencode v2.5.1 (run
+  `e966e773-9e7d-4f50-9ef8-46e0d84439b8`) launches with `opencode/glm-5.3-flash`, and OpenCode exits at once with
+  `Unrecognized flag: --model in command opencode`. The 2.x interactive command takes only `--standalone`, `--server`,
+  `--auto`, `--continue`, `--session` and `--prompt`, so every OpenCode session launched with a chosen model fails to
+  start (1.19.6 took `--model`; `opencode run` still does). The TUI still honors a model from config: the drift tests
+  pin theirs with `OPENCODE_CONFIG_CONTENT='{"model": ...}'`, though an environment variable also reaches every process
+  the agent starts. The argument comes from `opencode_model_argument` in `crates/farhelm-helm/src/launches.rs`.
+
+- **Keep OpenCode 2.x's tool commands inside their session.** By default an OpenCode 2.x TUI attaches to one per-user
+  background service (`opencode serve --service`, started by whichever OpenCode needs it first and detached from it),
+  and that service's `opencode-pty daemon` runs the tool commands of every TUI attached to it. Checked by hand on v2.5.1
+  outside Farhelm (2026-12-09, no drift run): a second TUI's `sleep 45` ran as a child of the service the first TUI had
+  started. Under Farhelm, that puts one session's commands in another session's process tree and scope, out of reach of
+  its own Stop and Delete, the hazard Codex's `--no-daemon` closes (R-ZW5KV). With `--standalone`, the TUI starts a
+  private `opencode serve --stdio` child and the command ran under it, but that server and its pty daemon call `setsid`,
+  so check how Stop treats them before relying on it. Likely fix: pass `--standalone` for OpenCode where Codex gets
+  `--no-daemon` (`farhelm_args` in `crates/farhelm-supervisor/src/agent_kind/mod.rs`), plus a drift check that a tool
+  command stays in its session.
+
 ## Plan follow-ups
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
