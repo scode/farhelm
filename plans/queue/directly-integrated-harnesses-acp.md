@@ -1228,98 +1228,129 @@ option 1 is the right home. Without the pointers, though, R-7V91N and R-WQ1JJ wo
 Option 2 would put a surface that is not a terminal into the terminal rules' own wording. Option 3 would shrink the
 transcript in exactly the sessions where people read the most text.
 
-## Blocked
+### 2026-12-10: answer to a blocked question
 
-Blocked on 2026-12-10 (claim a848fa).
+The question, as the executor put it:
 
-### Two spec wordings need your approval before this plan can deliver
+> Blocked on 2026-12-10 (claim a848fa).
+>
+> ### Two spec wordings need your approval before this plan can deliver
+>
+> The Antigravity (ACP) stack is built, rebased on main as of 2026-12-10, and pushed as drafts. Everything else the
+> reviews found is fixed, apart from a few comment and wording touch-ups the next executor makes alongside your answer.
+> The whole-stack spec-compliance review left two product-rule changes that no approval in this plan covers. The plan's
+> Decisions say any other change to a root product rule blocks, so both wait for you. Each has a recommendation, and you
+> can answer them independently.
+>
+> ### 1. Custom agents saved under a word that later became a built-in agent type
+>
+> **What happens.** Adding Antigravity (ACP) reserves the agent-type word `antigravity-acp`, so nobody can register a
+> new custom agent with that ID. A user may already have one saved under it from an earlier release. That user's saved
+> custom agent, its sessions and templates must keep working: one stored session that fails validation makes the
+> supervisor refuse to load every session. So the stack checks the reservation only when a registration is created and
+> when `farhelm agent ... --agent <ID>` reads an ID. Saved registrations, stored sessions and templates check only the
+> ID's shape.
+>
+> **What that costs that user.** `--agent antigravity-acp` names the built-in type, so the agent CLI cannot reach their
+> custom agent by its ID. `farhelm agent agents` lists two rows with that ID, the built-in one and theirs. Their saved
+> agent still loads, launches from the app and can be edited. This is rare: it needs a custom agent registered under
+> exactly a word that a later release turns into a built-in type.
+>
+> **Which promises it breaks.** Three product rules say otherwise for that user:
+>
+> - R-8TTK1 (`CONTRACT/harness-custom.md`): "A custom agent ID is lowercase letters or digits with internal hyphens, at
+>   most 32 characters, not a built-in harness name or reserved word, and never changes."
+> - R-4R0NA (`CONTRACT/agent-cli-launch.md`): "`--agent` accepts a registered custom agent's ID; a command launch may
+>   declare `--agent custom` without a registration."
+> - R-WF3TF (`CONTRACT/agent-cli-core.md`): the agents listing shows each entry with its ID, which then appears twice.
+>
+> The stack records this as an accepted gap only in module rules (R-7K330, which R-128QJ and R-RH61W cite), not in a
+> product rule. A review, not you, settled that, and a module rule cannot make an exception to a product rule. It also
+> touches what agents were taught, which the agent CLI keeps working across versions (R-ZZXEG, a module rule that says a
+> new break there is a decision to surface): an agent told to use `--agent antigravity-acp` for that user's custom agent
+> now reaches the built-in one.
+>
+> **Options.**
+>
+> - (a) Approve this exception in the product spec. Add to R-8TTK1's detail, with a pointer from its summary: "A
+>   registration saved before its ID became a built-in agent type's word keeps loading, launching from the app and being
+>   editable; `--agent` with that word then names the built-in type, and the agents listing shows both." Add a short
+>   pointer to R-8TTK1 in R-4R0NA and R-WF3TF. Approving (a) also accepts the break for agents described above; R-ZZXEG
+>   gets a pointer to R-8TTK1 as the decision it surfaced. Code stays as built.
+> - (b) Keep R-8TTK1 strict and refuse such saved IDs wherever they are read. A stored session launched from such an
+>   agent then fails validation, so the supervisor cannot load any of that user's sessions, and their saved agent stops
+>   working. That trades a rare CLI gap for lost access to every session.
+> - (c) Make the CLI reach the custom agent too (a prefix such as `custom:<ID>`, say). That is a new CLI surface that
+>   needs its own product wording and tests, and it is out of this plan's scope.
+>
+> **Recommendation: (a).** It keeps every saved session loading, matches how the code already behaves, and limits the
+> cost to one CLI spelling for a rare case.
+>
+> ### 2. Where focus goes "home" in a directly integrated agent's session
+>
+> **What happens.** In a terminal session, when nothing holds keyboard focus on the main screen, focus goes back to the
+> session's terminal (R-S0XCJ, `CONTRACT/keyboard-focus.md`). An Antigravity (ACP) session has no main terminal. Its
+> home is the agent's own surface, the transcript and prompt editor. The stack builds it that way. Approval 18 (item 18
+> in the plan's list of rule changes you approved at planning) made that surface the session's home for shortcuts and
+> for the Escape guard (R-REG31: a second Escape within half a second of closing the last dialog goes nowhere).
+>
+> **What the spec says now.** The stack added to R-S0XCJ's detail: "In a directly integrated agent's session, its
+> surface is home in place of the terminal (R-Y35VV)." R-S0XCJ's summary still says focus goes to "the selected
+> session's terminal". Such a session's only terminals are its shell tabs, so a reader of the summary alone would send
+> focus to a shell tab. No approval names R-S0XCJ, and approval 18 does not say "focus goes home" in so many words, so
+> the review did not treat it as covered.
+>
+> **Options.**
+>
+> - (a) Approve the detail sentence above and a pointer in the summary: "whenever nothing holds focus it goes to the
+>   selected session's terminal (a directly integrated agent's surface, R-Y35VV), whatever the cause (shell-tab exit and
+>   accepted gap in detail)."
+> - (b) Approve the detail sentence only and leave the summary as it is. The summary then stays incomplete for these
+>   sessions.
+> - (c) Reject it. Focus then goes to a shell tab when one is open, and nowhere sensible when none is. That contradicts
+>   approval 18's home surface.
+>
+> Several other focus summaries say focus returns to "the terminal" (R-CAC7H, R-M8STH, R-DJG9G, R-JV4T2, R-Y88B9,
+> R-RDWSH). The focus rulebook makes every focus detail follow R-S0XCJ (R-ZQNZD), so one approved pointer in R-S0XCJ's
+> summary makes them all read correctly in these sessions; they need no wording of their own. The desktop app's focus
+> module repeats "the selected session's terminal" in its introduction; the next executor aligns it with whatever you
+> approve.
+>
+> **Recommendation: (a).** It is what approval 18 intends, and it follows the same pattern as the text-size pointers you
+> approved on 2026-12-10 for R-7V91N and R-WQ1JJ. The history entry for this edit would then cite your answer rather
+> than approval 18.
+>
+> ### What happens after the answer
+>
+> The executor that next claims this plan applies the approved wording (spec text and history entries, no code change
+> for either recommendation), re-runs the spec-compliance review, and delivers. If you choose 1(b) or 1(c), that
+> executor also changes how saved registrations are validated or adds the CLI spelling, with tests.
 
-The Antigravity (ACP) stack is built, rebased on main as of 2026-12-10, and pushed as drafts. Everything else the
-reviews found is fixed, apart from a few comment and wording touch-ups the next executor makes alongside your answer.
-The whole-stack spec-compliance review left two product-rule changes that no approval in this plan covers. The plan's
-Decisions say any other change to a root product rule blocks, so both wait for you. Each has a recommendation, and you
-can answer them independently.
+The maintainer's answer:
 
-### 1. Custom agents saved under a word that later became a built-in agent type
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-**What happens.** Adding Antigravity (ACP) reserves the agent-type word `antigravity-acp`, so nobody can register a new
-custom agent with that ID. A user may already have one saved under it from an earlier release. That user's saved custom
-agent, its sessions and templates must keep working: one stored session that fails validation makes the supervisor
-refuse to load every session. So the stack checks the reservation only when a registration is created and when
-`farhelm agent ... --agent <ID>` reads an ID. Saved registrations, stored sessions and templates check only the ID's
-shape.
+Take the recommendation on both questions: 1(a) and 2(a).
 
-**What that costs that user.** `--agent antigravity-acp` names the built-in type, so the agent CLI cannot reach their
-custom agent by its ID. `farhelm agent agents` lists two rows with that ID, the built-in one and theirs. Their saved
-agent still loads, launches from the app and can be edited. This is rare: it needs a custom agent registered under
-exactly a word that a later release turns into a built-in type.
+1. Custom agents saved under a word that later became a built-in agent type: option (a). Add the exception to R-8TTK1's
+   detail as proposed, with a pointer from its summary: "A registration saved before its ID became a built-in agent
+   type's word keeps loading, launching from the app and being editable; `--agent` with that word then names the
+   built-in type, and the agents listing shows both." Add a short pointer to R-8TTK1 in R-4R0NA and R-WF3TF, and in
+   R-ZZXEG as the decision that rule asks to surface. Keep the code as built.
+2. Focus home in a directly integrated agent's session: option (a). Keep the detail sentence the stack added to R-S0XCJ,
+   and add the pointer to its summary as proposed: "whenever nothing holds focus it goes to the selected session's
+   terminal (a directly integrated agent's surface, R-Y35VV), whatever the cause (shell-tab exit and accepted gap in
+   detail)." Align the desktop app's focus module introduction with it. The other focus rules that say "the terminal"
+   need no wording of their own.
 
-**Which promises it breaks.** Three product rules say otherwise for that user:
+This answer approves exactly that wording for R-8TTK1, R-4R0NA, R-WF3TF and R-S0XCJ, and the pointer in R-ZZXEG, and
+nothing more. Record it in the plan's `## Decisions`, cite this answer in the history entries, run the spec-compliance
+review on the stack again before delivery, and make the comment and wording touch-ups the block mentions. Any other
+change to a root product rule still blocks.
 
-- R-8TTK1 (`CONTRACT/harness-custom.md`): "A custom agent ID is lowercase letters or digits with internal hyphens, at
-  most 32 characters, not a built-in harness name or reserved word, and never changes."
-- R-4R0NA (`CONTRACT/agent-cli-launch.md`): "`--agent` accepts a registered custom agent's ID; a command launch may
-  declare `--agent custom` without a registration."
-- R-WF3TF (`CONTRACT/agent-cli-core.md`): the agents listing shows each entry with its ID, which then appears twice.
-
-The stack records this as an accepted gap only in module rules (R-7K330, which R-128QJ and R-RH61W cite), not in a
-product rule. A review, not you, settled that, and a module rule cannot make an exception to a product rule. It also
-touches what agents were taught, which the agent CLI keeps working across versions (R-ZZXEG, a module rule that says a
-new break there is a decision to surface): an agent told to use `--agent antigravity-acp` for that user's custom agent
-now reaches the built-in one.
-
-**Options.**
-
-- (a) Approve this exception in the product spec. Add to R-8TTK1's detail, with a pointer from its summary: "A
-  registration saved before its ID became a built-in agent type's word keeps loading, launching from the app and being
-  editable; `--agent` with that word then names the built-in type, and the agents listing shows both." Add a short
-  pointer to R-8TTK1 in R-4R0NA and R-WF3TF. Approving (a) also accepts the break for agents described above; R-ZZXEG
-  gets a pointer to R-8TTK1 as the decision it surfaced. Code stays as built.
-- (b) Keep R-8TTK1 strict and refuse such saved IDs wherever they are read. A stored session launched from such an agent
-  then fails validation, so the supervisor cannot load any of that user's sessions, and their saved agent stops working.
-  That trades a rare CLI gap for lost access to every session.
-- (c) Make the CLI reach the custom agent too (a prefix such as `custom:<ID>`, say). That is a new CLI surface that
-  needs its own product wording and tests, and it is out of this plan's scope.
-
-**Recommendation: (a).** It keeps every saved session loading, matches how the code already behaves, and limits the cost
-to one CLI spelling for a rare case.
-
-### 2. Where focus goes "home" in a directly integrated agent's session
-
-**What happens.** In a terminal session, when nothing holds keyboard focus on the main screen, focus goes back to the
-session's terminal (R-S0XCJ, `CONTRACT/keyboard-focus.md`). An Antigravity (ACP) session has no main terminal. Its home
-is the agent's own surface, the transcript and prompt editor. The stack builds it that way. Approval 18 (item 18 in the
-plan's list of rule changes you approved at planning) made that surface the session's home for shortcuts and for the
-Escape guard (R-REG31: a second Escape within half a second of closing the last dialog goes nowhere).
-
-**What the spec says now.** The stack added to R-S0XCJ's detail: "In a directly integrated agent's session, its surface
-is home in place of the terminal (R-Y35VV)." R-S0XCJ's summary still says focus goes to "the selected session's
-terminal". Such a session's only terminals are its shell tabs, so a reader of the summary alone would send focus to a
-shell tab. No approval names R-S0XCJ, and approval 18 does not say "focus goes home" in so many words, so the review did
-not treat it as covered.
-
-**Options.**
-
-- (a) Approve the detail sentence above and a pointer in the summary: "whenever nothing holds focus it goes to the
-  selected session's terminal (a directly integrated agent's surface, R-Y35VV), whatever the cause (shell-tab exit and
-  accepted gap in detail)."
-- (b) Approve the detail sentence only and leave the summary as it is. The summary then stays incomplete for these
-  sessions.
-- (c) Reject it. Focus then goes to a shell tab when one is open, and nowhere sensible when none is. That contradicts
-  approval 18's home surface.
-
-Several other focus summaries say focus returns to "the terminal" (R-CAC7H, R-M8STH, R-DJG9G, R-JV4T2, R-Y88B9,
-R-RDWSH). The focus rulebook makes every focus detail follow R-S0XCJ (R-ZQNZD), so one approved pointer in R-S0XCJ's
-summary makes them all read correctly in these sessions; they need no wording of their own. The desktop app's focus
-module repeats "the selected session's terminal" in its introduction; the next executor aligns it with whatever you
-approve.
-
-**Recommendation: (a).** It is what approval 18 intends, and it follows the same pattern as the text-size pointers you
-approved on 2026-12-10 for R-7V91N and R-WQ1JJ. The history entry for this edit would then cite your answer rather than
-approval 18.
-
-### What happens after the answer
-
-The executor that next claims this plan applies the approved wording (spec text and history entries, no code change for
-either recommendation), re-runs the spec-compliance review, and delivers. If you choose 1(b) or 1(c), that executor also
-changes how saved registrations are validated or adds the CLI spelling, with tests.
+Why: for the first question, option (b) would make a user's saved sessions fail to load to keep a rule strict, and
+option (c) is a new CLI spelling outside this plan. Option (a) keeps every saved agent and session working and costs one
+CLI spelling in a rare case, which the spec then states where a reader of the custom agent rules looks. For the second,
+the behavior is what approval 18 intended, and without the pointer a reader of R-S0XCJ's summary alone would send focus
+to a shell tab. It follows the same pattern as the text size pointers approved for R-7V91N and R-WQ1JJ.
