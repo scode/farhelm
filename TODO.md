@@ -41,6 +41,16 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   close it later, or resending both credential files on every SSH connect, which heals a stale file only at the next
   reconnect. Plan: `plans/queue/ssh-host-credentials.md`.
 
+- **Revisit fixing three screen-reading rules inside `drift-status-dialog-detection`.** On 2026-12-10 the landing
+  monitor answered the plan's block on your behalf. The plan adds live drift tests for session status and trust-question
+  detection, and its live run found three rules that no longer match current agents: Claude's model picker now shows the
+  session as waiting, Codex's trust question is no longer flagged, and Antigravity's trust question is sometimes missed.
+  The plan had ruled out product changes, but the monitor had it add a fix PR that widens the three rules to accept both
+  the old and the new screens, tested on hand-written screens, before the captured agent screens are refreshed. The
+  alternatives were delivering the tests failing and filing the three fixes as Immediate TODO entries, or re-capturing
+  the agent screens first and fixing the rules in a separate change before landing the plan. Plan:
+  `plans/queue/drift-status-dialog-detection.md`.
+
 - **Revisit pinning New terminal at the right end of the session's tab area.** On 2026-11-27 the landing monitor,
   landing `terminal-tab-hover-close` (#5096), blocked it because pressing `+` (New terminal) twice without moving the
   pointer pressed the new tab's close button the second time (the new tab's left slot lands where `+` was), and answered
