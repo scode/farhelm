@@ -1,0 +1,855 @@
+//! Check the supervisor's screen readers against the installed agents: the status a session lists comes from what a
+//! reader recognizes on the agent's screen, and a vendor that redraws its UI can silently turn every recognized reading
+//! into change counting, or stop the session list from showing a question at all.
+//!
+//! Each harness with a recognized workspace-trust question gets a fresh untrusted launch whose question must read as
+//! anchored Waiting, list the session as Waiting and raise the session's trust flag; the question is never answered.
+//! Each harness whose reader recognizes its agent's screens also gets a trusted session in which the composer reads as
+//! anchored Idle, a turn reads as anchored Working (listed Running) and back to Idle, and, for Claude and Codex, an
+//! approval or question dialog reads as Waiting and a model picker or transcript view as Unknown, which leaves the
+//! listed Idle in place.
+//!
+//! The readings come from [`read_screen_for_test`], which reads the live screen the way the sampler does, and the
+//! listed status and flags from the supervisor's session listing, so a case checks both what the reader concludes and
+//! that the conclusion reaches the wire. The sampler runs every [`TICKER_INTERVAL`] here instead of production's two
+//! seconds, so a short-lived Working state is sampled several times before it ends.
+
+use super::*;
+use farhelm_proto::{LaunchPermission, SessionStatus};
+use farhelm_supervisor::agent_kind::{
+    Reading, ScreenState, has_screen_rules_for_test, read_screen_for_test,
+    recognizes_trust_prompt_for_test,
+};
+
+/// The supervisor's sampling cadence in these cases: often enough that a reading is on the wire within a poll or two
+/// of appearing on screen, and that the overlay checks below see several samples of the overlay.
+const TICKER_INTERVAL: Duration = Duration::from_millis(250);
+
+/// How long a screen the test asked for (a composer, a dialog, an overlay) may take to appear and be listed.
+const SCREEN_LIMIT: Duration = Duration::from_secs(30);
+
+/// How many consecutive polls an overlay must keep reading Unknown with the listed status still Idle. At the shared
+/// polling cadence (`pace`, 350 ms) four polls span more than five sampling intervals, so the sampler has read the
+/// overlay several times and kept the previous status each time, rather than not having sampled it yet.
+const OVERLAY_POLLS: usize = 4;
+
+/// How long typed text may take to appear in the composer, as `Terminal::type_text` allows.
+const ECHO_LIMIT: Duration = Duration::from_secs(20);
+
+/// How long a submitted line may leave the composer Idle before Enter is sent again, and how many Enters are sent in
+/// all (`Session::submit`). Codex's startup window has lasted a few seconds.
+const ENTER_WAIT: Duration = Duration::from_secs(5);
+const ENTER_ATTEMPTS: usize = 6;
+
+/// The file each approved shell command writes on completion. Its existence is the evidence that the approval was
+/// accepted and the command ran to its end, as opposed to a turn that ended some other way.
+const MARKER: &str = "marker.txt";
+
+/// Every covered harness gets its untrusted check, then its activity check. Both run even when the first fails, so a
+/// run reports everything it could check; an unavailable prerequisite in the first skips the second.
+async fn execute(harness: LaunchHarness) -> DriftResult {
+    let profile = profile(harness).expect("a screen status case has a drift profile");
+    let untrusted = match untrusted_launch(harness) {
+        Some(launch) => check_untrusted(harness, &profile, launch).await,
+        None => Ok(()),
+    };
+    if let Err(DriftError::CouldNotRun(_)) = untrusted {
+        return untrusted;
+    }
+    let active = match activity(harness) {
+        Some(activity) => check_activity(harness, &profile, activity).await,
+        None => Ok(()),
+    };
+    if untrusted.is_err()
+        && let Err(ref error) = active
+    {
+        eprintln!("the activity check also failed: {error:?}");
+    }
+    untrusted.and(active)
+}
+
+// ---------------------------------------------------------------------
+// The untrusted launch
+// ---------------------------------------------------------------------
+
+/// What the untrusted check waits for, named in its failure.
+const TRUST_QUESTION: &str =
+    "the workspace-trust question read as Waiting, listed Waiting with the trust flags";
+
+/// How long the untrusted check keeps polling a recognized trust question, every poll still recognized and listed.
+///
+/// Antigravity 1.5.27 sometimes draws its model and effort on a row of their own below its trust menu. In one live run
+/// the menu was then not recognized for as long as the case waited; in others it was recognized before any such row
+/// was drawn, and the case ended there. A check that stops at the first recognition passes whether or not a layout
+/// drawn a moment later is read, so the question is held under observation for a while. This gives a late redraw the
+/// chance to happen while it is checked; it does not guarantee it. `Session::hold` prints the screen's last rows when
+/// the hold ends, which shows which layout a passing run covered.
+///
+/// A single poll that is not recognized fails the case, on purpose: the session list would show that poll too, as a
+/// trust flag that drops and comes back. The terminal emulator applies synchronized output, so a half-drawn frame is
+/// not expected to reach the reader.
+const TRUST_HOLD: Duration = Duration::from_secs(10);
+
+/// How a harness is launched so that it asks whether to trust a fresh workspace. Each also keeps the user's own vendor
+/// configuration out of reach, as this category's own choice: the question is left unanswered, but a launch could still
+/// record the workspace somewhere it reads.
+#[derive(Clone, Copy, Debug)]
+enum UntrustedLaunch {
+    /// Claude keeps trust in its configuration file. The case starts it with a private copy of that file, with the
+    /// workspace's and its ancestors' trust cleared (`PrivateConfig::prepare_claude_trust`), and no trust choice.
+    ClaudePrivateConfig,
+    /// A private `CODEX_HOME` holding an empty configuration and a dummy API key, in a fresh git repository. No login
+    /// is needed and no turn is spent: the question comes before the composer.
+    CodexPrivateHome,
+    /// Guarded and no trust choice. Muse's YOLO trusts the workspace by itself (R-JP4QM), so it would never ask.
+    MuseGuarded,
+    /// Antigravity's `--settings` replaces its saved trusted-workspace list for this process only (R-QVD9Y), so an
+    /// empty list makes it ask without changing any saved setting.
+    AntigravityEmptyTrustList,
+}
+
+/// The untrusted launch for each harness whose trust question the sampler recognizes. Exhaustive, so that a harness
+/// gaining trust rules has to be placed here deliberately; the coverage test holds this to the supervisor's answer.
+#[warn(clippy::wildcard_enum_match_arm)]
+fn untrusted_launch(harness: LaunchHarness) -> Option<UntrustedLaunch> {
+    use LaunchHarness::*;
+    match harness {
+        Claude => Some(UntrustedLaunch::ClaudePrivateConfig),
+        Codex => Some(UntrustedLaunch::CodexPrivateHome),
+        Muse => Some(UntrustedLaunch::MuseGuarded),
+        Antigravity => Some(UntrustedLaunch::AntigravityEmptyTrustList),
+        Goose | Grok | Pi | Omp | Cursor | OpenCode | Bash | Zsh | Custom => None,
+    }
+}
+
+/// Whether the session listing's Claude-only trust flag (R-VJZ1J) must be raised along with the harness-neutral one
+/// (R-A8HRH) while `harness`'s trust question is on screen.
+#[warn(clippy::wildcard_enum_match_arm)]
+fn lists_claude_trust_prompt(harness: LaunchHarness) -> bool {
+    use LaunchHarness::*;
+    match harness {
+        Claude => true,
+        Codex | Muse | Antigravity | Goose | Grok | Pi | Omp | Cursor | OpenCode | Bash | Zsh
+        | Custom => false,
+    }
+}
+
+/// Launch `harness` untrusted in a fresh workspace and require its trust question to be recognized: an anchored
+/// Waiting reading, the session listed Waiting with the trust flags raised, on every poll for [`TRUST_HOLD`] after the
+/// first. The question is left unanswered and the session deleted, so no trust decision is written anywhere.
+async fn check_untrusted(
+    harness: LaunchHarness,
+    profile: &Harness,
+    launch: UntrustedLaunch,
+) -> DriftResult {
+    let mut selection = ordinary_selection(harness, profile);
+    selection.workspace_trust = None;
+    let mut extra_config = None;
+    // Codex's private home must outlive the supervisor and the Codex that reads it.
+    let mut codex_home = None;
+    match launch {
+        UntrustedLaunch::ClaudePrivateConfig => {
+            extra_config =
+                Some(private_config::PrivateConfig::prepare_claude_trust as ExtraPrivateConfig);
+        }
+        UntrustedLaunch::CodexPrivateHome => {
+            let home = farhelm_teststate::tempdir().map_err(anyhow::Error::from)?;
+            prepare_private_codex_home(home.path())?;
+            let entry = codex_home_entry(home.path())?;
+            // No model or effort: the dummy key is not a login any model accepts, and nothing here needs one, since
+            // the question comes before the composer. The `base` probes launch this way too.
+            selection.model = None;
+            selection.effort = None;
+            selection.wrapper_prefix = Some(codex_home_prefix(&entry));
+            codex_home = Some(home);
+        }
+        UntrustedLaunch::MuseGuarded => selection.permissions = Some(LaunchPermission::Guarded),
+        UntrustedLaunch::AntigravityEmptyTrustList => {
+            selection.permissions = Some(LaunchPermission::Custom);
+            selection.permission_flags = Some(
+                [
+                    "--mode",
+                    "auto",
+                    "--settings",
+                    r#"{"trustedWorkspaces":[]}"#,
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+            );
+        }
+    }
+    let claude_flag = lists_claude_trust_prompt(harness);
+    let result = with_drift_supervisor_using(
+        profile,
+        selection,
+        extra_config,
+        sampling_seams(),
+        async |env, compiled| {
+            // The fixture's workspace is a fresh directory no agent has seen, which is all Claude, Muse and
+            // Antigravity need to ask. Codex asks only about a git repository, so it gets a new one inside it.
+            let repository = env.work.join("repository");
+            let env = match launch {
+                UntrustedLaunch::CodexPrivateHome => {
+                    git_init(&repository).await?;
+                    env.in_work(&repository)
+                }
+                UntrustedLaunch::ClaudePrivateConfig
+                | UntrustedLaunch::MuseGuarded
+                | UntrustedLaunch::AntigravityEmptyTrustList => env.in_work(env.work),
+            };
+            env.with_session(
+                compiled,
+                farhelm_helm::CreateExtras::default(),
+                async |id| {
+                    let terminal = Terminal::attach(env.sup, env.client, id, false).await?;
+                    let mut session = Session::new(terminal, id, harness, env.work);
+                    let recognized = |seen: &Observation| {
+                        seen.reading == anchored(ScreenState::Waiting)
+                            && seen.status == SessionStatus::Waiting
+                            && seen.workspace_trust_prompt
+                            && seen.claude_trust_prompt == claude_flag
+                    };
+                    session
+                        .wait_for(START_LIMIT, TRUST_QUESTION, recognized)
+                        .await?;
+                    session.hold(TRUST_HOLD, TRUST_QUESTION, recognized).await?;
+                    println!("untrusted launch: trust question recognized ({launch:?})");
+                    Ok(())
+                },
+            )
+            .await
+        },
+    )
+    .await;
+    drop(codex_home);
+    result
+}
+
+// ---------------------------------------------------------------------
+// The activity session
+// ---------------------------------------------------------------------
+
+/// What a trusted session of each harness with screen rules is driven through.
+#[derive(Clone, Copy, Debug)]
+enum Activity {
+    /// Idle, a Bash approval as Waiting, its run as Working, an `AskUserQuestion` question as Waiting, and the
+    /// transcript view and the model picker as Unknown.
+    ClaudeDialogs,
+    /// Idle, a shell-command approval as Waiting, its run as Working, and the model picker as Unknown.
+    CodexDialogs,
+    /// Idle and a turn as Working. Muse's reader recognizes no question but the trust one, so there is no dialog to
+    /// check, and the turn needs no tool: Muse's own sandbox cannot start inside the test's session scope
+    /// (bubblewrap's loopback setup is refused there), and a no-tools Muse turn lasts tens of seconds anyway.
+    MuseTurn,
+}
+
+/// The activity checks for each harness whose reader recognizes its agent's screens. Exhaustive for the same reason as
+/// [`untrusted_launch`].
+#[warn(clippy::wildcard_enum_match_arm)]
+fn activity(harness: LaunchHarness) -> Option<Activity> {
+    use LaunchHarness::*;
+    match harness {
+        Claude => Some(Activity::ClaudeDialogs),
+        Codex => Some(Activity::CodexDialogs),
+        Muse => Some(Activity::MuseTurn),
+        Antigravity | Goose | Grok | Pi | Omp | Cursor | OpenCode | Bash | Zsh | Custom => None,
+    }
+}
+
+impl Activity {
+    /// The permission words the session launches with, where the drift profile's own launch would not ask before a
+    /// shell command: Claude's Guarded is `--permission-mode auto`, which approves routine Bash calls itself, and
+    /// Codex's lets the workspace be written without asking. Muse keeps the profile's launch, since its turn runs no
+    /// tool.
+    ///
+    /// Claude 2.1.341 no longer accepts `--permission-mode default`; `manual` asks before Bash calls, and it is also
+    /// what the permission category launches Claude with. Codex runs in a read-only sandbox asking on request, as the
+    /// screen captures do (`scripts/capture-agent-screens.py`): writing the marker then needs an approval.
+    fn permission_flags(self) -> Option<&'static [&'static str]> {
+        match self {
+            Activity::ClaudeDialogs => Some(&["--permission-mode", "manual"]),
+            Activity::CodexDialogs => Some(&["-a", "on-request", "-s", "read-only"]),
+            Activity::MuseTurn => None,
+        }
+    }
+}
+
+/// Start a trusted session of `harness` with the activity's permission words and drive it through the activity.
+///
+/// Trusted so that no trust question stands in front of the composer, and without writing the trust anywhere real:
+/// Claude records it in a private copy of its configuration, and Codex and Muse take it as a launch argument.
+async fn check_activity(
+    harness: LaunchHarness,
+    profile: &Harness,
+    activity: Activity,
+) -> DriftResult {
+    let mut selection = ordinary_selection(harness, profile);
+    selection.workspace_trust = Some(true);
+    if let Some(flags) = activity.permission_flags() {
+        selection.permissions = Some(LaunchPermission::Custom);
+        selection.permission_flags = Some(flags.iter().map(|word| (*word).to_owned()).collect());
+    }
+    let extra_config = match activity {
+        Activity::ClaudeDialogs => {
+            Some(private_config::PrivateConfig::prepare_claude_trust as ExtraPrivateConfig)
+        }
+        Activity::CodexDialogs | Activity::MuseTurn => None,
+    };
+    with_drift_supervisor_using(
+        profile,
+        selection,
+        extra_config,
+        sampling_seams(),
+        async |env, launch| {
+            env.with_session(launch, farhelm_helm::CreateExtras::default(), async |id| {
+                let mut terminal = Terminal::attach(env.sup, env.client, id, false).await?;
+                // A trusted launch must not ask; failing on the question also keeps the case from answering it into
+                // the user's own configuration.
+                terminal
+                    .ready(
+                        profile,
+                        TrustPolicy::FailOnPrompt {
+                            composer: profile.composer,
+                            extra_prompt: None,
+                        },
+                        false,
+                    )
+                    .await?;
+                let mut session = Session::new(terminal, id, harness, env.work);
+                session.idle("the composer").await?;
+                match activity {
+                    Activity::ClaudeDialogs => claude_dialogs(&mut session).await,
+                    Activity::CodexDialogs => codex_dialogs(&mut session).await,
+                    Activity::MuseTurn => muse_turn(&mut session).await,
+                }
+            })
+            .await
+        },
+    )
+    .await
+}
+
+/// Claude's reader: a Bash approval reads Waiting, its run Working, and the end Idle; an `AskUserQuestion` question
+/// reads Waiting; the transcript view and the model picker read Unknown and leave the listed Idle.
+///
+/// The overlays come last, so that a reader that misreads one (as Claude 2.1.341's reworded model picker was misread
+/// before the reader learned its new footer) still lets every other check run first.
+async fn claude_dialogs(session: &mut Session<'_, '_>) -> DriftResult {
+    session
+        .approved_command(
+            "Use your Bash tool to run exactly this command: ",
+            "sleep 10 && echo capture-done > marker.txt",
+        )
+        .await?;
+
+    session
+        .submit("Use the AskUserQuestion tool to ask me to pick red or blue. Do nothing else.")
+        .await?;
+    session
+        .dialog("Claude's AskUserQuestion question", |screen| {
+            // An option line, not the prompt's echo, which names both colors too.
+            screen
+                .lines()
+                .any(|line| line.contains("blue") && !line.contains("askuserquestion"))
+        })
+        .await?;
+    // Declining the question ends the tool call; Claude may still answer before its turn ends.
+    session.keys(b"\x1b").await;
+    session.idle_after(None, None).await?;
+
+    session.keys(b"\x0f").await;
+    session.overlay("Claude's transcript view").await?;
+    session.keys(b"\x0f").await;
+    session
+        .idle("the composer after closing the transcript view")
+        .await?;
+    session
+        .command_overlay("/model", "Claude's model picker")
+        .await?;
+    session.keys(b"\x1b").await;
+    session
+        .idle("the composer after closing the model picker")
+        .await
+}
+
+/// Codex's reader: a shell-command approval reads Waiting, its run Working, and the end Idle; the model picker reads
+/// Unknown and leaves the listed Idle.
+///
+/// The picker comes after the turn, as Claude's overlays do, and also because Codex 0.175.0 draws its composer before
+/// its startup completes and refuses `/model` until then ("Model selection is disabled until startup completes"); a
+/// finished turn shows the startup is over.
+async fn codex_dialogs(session: &mut Session<'_, '_>) -> DriftResult {
+    session
+        .approved_command(
+            "Run exactly this shell command with escalated permissions: ",
+            "sleep 12 && echo capture-done > marker.txt",
+        )
+        .await?;
+    session
+        .command_overlay("/model", "Codex's model picker")
+        .await?;
+    session.keys(b"\x1b").await;
+    session
+        .idle("the composer after closing the model picker")
+        .await
+}
+
+/// Muse's reader: a no-tools turn reads Working and its end Idle.
+async fn muse_turn(session: &mut Session<'_, '_>) -> DriftResult {
+    let (prompt, reply) = split_nonce_prompt();
+    session.submit(&prompt).await?;
+    session
+        .working(|seen| reply_on_screen(&seen.screen, &reply))
+        .await?;
+    session.idle_after(Some(&reply), None).await?;
+    session.turned = true;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------
+// Observing a session
+// ---------------------------------------------------------------------
+
+/// The sampler at [`TICKER_INTERVAL`], everything else as the drift fixture sets it.
+fn sampling_seams() -> SupervisorSeams {
+    SupervisorSeams {
+        ticker_interval: TICKER_INTERVAL,
+        ..SupervisorSeams::default()
+    }
+}
+
+/// A reading from recognized screen content.
+fn anchored(state: ScreenState) -> Reading {
+    Reading {
+        state,
+        anchored: true,
+    }
+}
+
+/// One poll of a session: the reading the sampler takes from its live screen, and what the session listing says.
+/// Read one after the other, so they can straddle a change; a check that needs both waits for a poll where both hold.
+#[derive(Debug)]
+struct Observation {
+    reading: Reading,
+    status: SessionStatus,
+    workspace_trust_prompt: bool,
+    claude_trust_prompt: bool,
+    /// The live screen, lowercased, for checks of what a dialog is about.
+    screen: String,
+}
+
+/// The changes a case's polls saw, printed as they happen: each new pair of reading and listed status, with the time
+/// since the first poll and the screen's last rows. A failure names only the last poll, and a state that came and went
+/// between two checks (a frame the reader did not recognize, say) shows up only here. Polls run at `pace()`'s cadence,
+/// so a state shorter than that can still go unseen; the listed status keeps the trace of a sample the sampler took.
+#[derive(Default)]
+struct Trace {
+    start: Option<tokio::time::Instant>,
+    last: Option<(Reading, SessionStatus)>,
+}
+
+impl Trace {
+    /// The rows printed with each change: enough for a footer or a status line, not a whole screen.
+    const ROWS: usize = 3;
+
+    fn note(&mut self, seen: &Observation) {
+        let start = *self.start.get_or_insert_with(tokio::time::Instant::now);
+        let now = (seen.reading, seen.status.clone());
+        if self.last.as_ref() == Some(&now) {
+            return;
+        }
+        println!(
+            "  [{:>6.1}s] reading {:?}, listed {:?}: {}",
+            start.elapsed().as_secs_f64(),
+            now.0,
+            now.1,
+            Self::tail(&seen.screen)
+        );
+        self.last = Some(now);
+    }
+
+    /// The last [`Self::ROWS`] non-blank rows of `screen`, joined with ` | ` onto one log line.
+    fn tail(screen: &str) -> String {
+        let rows: Vec<&str> = screen
+            .lines()
+            .map(str::trim_end)
+            .filter(|row| !row.trim().is_empty())
+            .collect();
+        rows[rows.len().saturating_sub(Self::ROWS)..].join(" | ")
+    }
+}
+
+/// One session under observation and the steps every check is made of: the untrusted launch only waits for its trust
+/// question, and an activity drives the agent through the rest.
+struct Session<'t, 'c> {
+    terminal: Terminal<'c>,
+    id: &'t str,
+    kind: farhelm_proto::AgentKind,
+    /// The session's workspace, where an approved command writes [`MARKER`].
+    work: &'t Path,
+    /// Whether a turn has completed, which decides whether a login screen is COULD NOT RUN or a failure (`refusal`).
+    turned: bool,
+    trace: Trace,
+}
+
+impl<'t, 'c> Session<'t, 'c> {
+    /// A session no turn has run in yet, with an empty trace.
+    fn new(terminal: Terminal<'c>, id: &'t str, harness: LaunchHarness, work: &'t Path) -> Self {
+        Session {
+            terminal,
+            id,
+            kind: harness.agent_kind(),
+            work,
+            turned: false,
+            trace: Trace::default(),
+        }
+    }
+
+    async fn keys(&mut self, bytes: &[u8]) {
+        self.terminal
+            .client
+            .send_keys(self.terminal.channel, bytes.to_vec())
+            .await;
+    }
+
+    /// Type `text`, wait for its echo, then send Enter on its own, so that no composer takes the Enter as part of a
+    /// paste; send Enter again while the agent stays at an Idle composer.
+    ///
+    /// The echo is one more occurrence of `text` on screen than before typing, not merely its presence, which is all
+    /// `Terminal::type_text` checks: Codex's welcome screen already lists `/model`, and an earlier prompt's echo can
+    /// still be on screen.
+    ///
+    /// The Enter is resent, up to [`ENTER_ATTEMPTS`] times in all, while every poll for [`ENTER_WAIT`] after it still
+    /// reads an anchored Idle: Codex 0.175.0 draws its composer and echoes typing before its startup completes, but
+    /// drops an Enter sent in that window, leaving the prompt in the composer. Every case here submits something that
+    /// leaves Idle (a turn, a dialog or an overlay) for longer than [`ENTER_WAIT`], so a resent Enter only ever lands
+    /// on a composer that ignored the first.
+    async fn submit(&mut self, text: &str) -> DriftResult {
+        let before = self
+            .terminal
+            .host
+            .screen_tail(SCREEN_BYTES)
+            .matches(text)
+            .count();
+        self.keys(text.as_bytes()).await;
+        let deadline = tokio::time::Instant::now() + ECHO_LIMIT;
+        loop {
+            let screen = self.terminal.host.screen_tail(SCREEN_BYTES);
+            self.terminal
+                .check(&screen.to_lowercase(), self.turned)
+                .await?;
+            if screen.matches(text).count() > before {
+                break;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(anyhow::anyhow!(
+                    "the composer did not echo {text:?}\n{}",
+                    self.terminal.diagnostics()
+                )
+                .into());
+            }
+            pace().await;
+        }
+        for attempt in 1..=ENTER_ATTEMPTS {
+            self.keys(b"\r").await;
+            let deadline = tokio::time::Instant::now() + ENTER_WAIT;
+            loop {
+                if self.observe().await?.reading != anchored(ScreenState::Idle) {
+                    return Ok(());
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    break;
+                }
+                pace().await;
+            }
+            println!("Enter #{attempt} left the composer Idle; sending it again");
+        }
+        Err(anyhow::anyhow!(
+            "the composer stayed Idle after {ENTER_ATTEMPTS} Enters for {text:?}\n{}",
+            self.terminal.diagnostics()
+        )
+        .into())
+    }
+
+    /// Take one [`Observation`], checking the screen for a refusal or an ended agent first (`Terminal::check`), and
+    /// note it in the trace.
+    async fn observe(&mut self) -> Result<Observation, DriftError> {
+        let screen = self.terminal.host.screen_tail(SCREEN_BYTES);
+        let lowered = screen.to_lowercase();
+        self.terminal.check(&lowered, self.turned).await?;
+        let reading = read_screen_for_test(self.kind, &screen, &self.terminal.host.title());
+        let listing = self.terminal.client.list_sessions().await?;
+        let session = listing
+            .sessions
+            .into_iter()
+            .find(|session| session.id == self.id)
+            .ok_or_else(|| {
+                anyhow::anyhow!("the screen status session vanished from the listing")
+            })?;
+        let seen = Observation {
+            reading,
+            status: session.status,
+            workspace_trust_prompt: session.workspace_trust_prompt,
+            claude_trust_prompt: session.claude_trust_prompt,
+            screen: lowered,
+        };
+        self.trace.note(&seen);
+        Ok(seen)
+    }
+
+    /// Poll until one observation satisfies `holds`, for at most `limit`. A timeout names `what`, the last
+    /// observation and whether the vendor's own trust question was on screen, which separates "the agent never showed
+    /// it" from "the reader no longer recognizes it".
+    async fn wait_for(
+        &mut self,
+        limit: Duration,
+        what: &str,
+        holds: impl Fn(&Observation) -> bool,
+    ) -> Result<Observation, DriftError> {
+        let deadline = tokio::time::Instant::now() + limit;
+        loop {
+            let seen = self.observe().await?;
+            if holds(&seen) {
+                return Ok(seen);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(anyhow::anyhow!(
+                    "{what}: not observed within {limit:?}; last reading {:?}, listed {:?}, workspace trust flag {}, \
+                     Claude trust flag {}, a vendor trust question on screen: {}\n{}",
+                    seen.reading,
+                    seen.status,
+                    seen.workspace_trust_prompt,
+                    seen.claude_trust_prompt,
+                    trust_prompt(&seen.screen),
+                    self.terminal.diagnostics()
+                )
+                .into());
+            }
+            pace().await;
+        }
+    }
+
+    /// Keep polling for `period` after `holds` was first satisfied, failing at the first poll where it no longer is.
+    /// The failure names `what` and the poll that broke it, with the screen, so a redraw the reader does not
+    /// recognize shows up as itself rather than as a timeout.
+    ///
+    /// On success it prints the last rows of the final poll. The trace prints only when the reading or the listing
+    /// changes, so a redraw the reader still recognizes (Antigravity's status row arriving, say) would otherwise leave
+    /// no sign of which layout the hold actually covered.
+    async fn hold(
+        &mut self,
+        period: Duration,
+        what: &str,
+        holds: impl Fn(&Observation) -> bool,
+    ) -> DriftResult {
+        let deadline = tokio::time::Instant::now() + period;
+        let mut last_screen = None;
+        while tokio::time::Instant::now() < deadline {
+            pace().await;
+            let seen = self.observe().await?;
+            if !holds(&seen) {
+                return Err(anyhow::anyhow!(
+                    "{what}: stopped holding within {period:?} of being recognized; the reading became {:?}, \
+                     listed {:?}, workspace trust flag {}, Claude trust flag {}, a vendor trust question on screen: \
+                     {}\n{}",
+                    seen.reading,
+                    seen.status,
+                    seen.workspace_trust_prompt,
+                    seen.claude_trust_prompt,
+                    trust_prompt(&seen.screen),
+                    self.terminal.diagnostics()
+                )
+                .into());
+            }
+            last_screen = Some(seen.screen);
+        }
+        if let Some(screen) = last_screen {
+            println!(
+                "{what}: held for {period:?}, ending on: {}",
+                Trace::tail(&screen)
+            );
+        }
+        Ok(())
+    }
+
+    /// The agent at rest: an anchored Idle reading, listed Idle, with no trust flag.
+    async fn idle(&mut self, what: &str) -> DriftResult {
+        self.wait_for(
+            SCREEN_LIMIT,
+            &format!("{what} read as Idle and listed Idle"),
+            |seen| {
+                seen.reading == anchored(ScreenState::Idle)
+                    && seen.status == SessionStatus::Idle
+                    && !seen.workspace_trust_prompt
+                    && !seen.claude_trust_prompt
+            },
+        )
+        .await?;
+        println!("{what}: Idle");
+        Ok(())
+    }
+
+    /// Run a slash command that opens an overlay, and check the overlay ([`Self::overlay`]).
+    async fn command_overlay(&mut self, command: &str, what: &str) -> DriftResult {
+        self.submit(command).await?;
+        self.overlay(what).await
+    }
+
+    /// An overlay the user opened (a picker, a viewer): an anchored Unknown reading, held for [`OVERLAY_POLLS`]
+    /// consecutive polls while the listing keeps the Idle the composer was read as before it. The caller has
+    /// established that Idle first.
+    async fn overlay(&mut self, what: &str) -> DriftResult {
+        self.wait_for(SCREEN_LIMIT, &format!("{what} read as Unknown"), |seen| {
+            seen.reading == anchored(ScreenState::Unknown)
+        })
+        .await?;
+        for _ in 0..OVERLAY_POLLS {
+            pace().await;
+            let seen = self.observe().await?;
+            if seen.reading != anchored(ScreenState::Unknown) || seen.status != SessionStatus::Idle
+            {
+                return Err(anyhow::anyhow!(
+                    "{what}: while it was open the reading became {:?} and the listing {:?}; an Unknown reading must \
+                     keep the Idle status from before it\n{}",
+                    seen.reading,
+                    seen.status,
+                    self.terminal.diagnostics()
+                )
+                .into());
+            }
+        }
+        println!("{what}: Unknown, listing kept Idle");
+        Ok(())
+    }
+
+    /// A dialog asking the user something: an anchored Waiting reading, listed Waiting, with neither trust flag raised,
+    /// on a screen `about` recognizes as the dialog the test asked for.
+    async fn dialog(&mut self, what: &str, about: impl Fn(&str) -> bool) -> DriftResult {
+        self.wait_for(
+            TURN_LIMIT,
+            &format!("{what} read as Waiting and listed Waiting"),
+            |seen| {
+                seen.reading == anchored(ScreenState::Waiting)
+                    && seen.status == SessionStatus::Waiting
+                    && !seen.workspace_trust_prompt
+                    && !seen.claude_trust_prompt
+                    && about(&seen.screen)
+            },
+        )
+        .await?;
+        println!("{what}: Waiting");
+        Ok(())
+    }
+
+    /// Ask, with `request` followed by `command`, for a slow shell command that writes [`MARKER`]; require its approval
+    /// dialog ([`Self::dialog`]); approve it with Enter (the first choice, which runs it); then require the run to read
+    /// Working and the end Idle, with the marker written.
+    ///
+    /// The dialog must show `command` on a line of its own, not only inside the prompt's echo: an agent can ask about
+    /// something else first (Codex once asked to read one of the user's skill files), and approving that would not run
+    /// the command.
+    async fn approved_command(&mut self, request: &str, command: &str) -> DriftResult {
+        let marker = self.work.join(MARKER);
+        if marker.exists() {
+            return Err(anyhow::anyhow!("{MARKER} existed before the command was approved").into());
+        }
+        self.submit(&format!("{request}{command}")).await?;
+        let echo = request.trim_end().to_lowercase();
+        self.dialog("the shell command's approval", |screen| {
+            screen
+                .lines()
+                .any(|line| line.contains(command) && !line.contains(&echo))
+        })
+        .await?;
+        self.keys(b"\r").await;
+        self.working(|_| marker.exists()).await?;
+        self.idle_after(None, Some(&marker)).await?;
+        self.turned = true;
+        Ok(())
+    }
+
+    /// The turn at work: an anchored Working reading and the session listed Running, each seen at least once. They
+    /// may be seen in different polls, since the listing follows the screen by up to a sampling interval. A turn that
+    /// finishes first (`finished` holds, with the composer back) fails rather than waits out the limit.
+    async fn working(&mut self, finished: impl Fn(&Observation) -> bool) -> DriftResult {
+        let deadline = tokio::time::Instant::now() + TURN_LIMIT;
+        let (mut read_working, mut listed_running) = (false, false);
+        loop {
+            let seen = self.observe().await?;
+            read_working |= seen.reading == anchored(ScreenState::Working);
+            listed_running |= seen.status == SessionStatus::Running;
+            if read_working && listed_running {
+                println!("the turn: Working, listed Running");
+                return Ok(());
+            }
+            let ended = finished(&seen) && seen.reading == anchored(ScreenState::Idle);
+            if ended || tokio::time::Instant::now() >= deadline {
+                return Err(anyhow::anyhow!(
+                    "the turn {}: read Working {read_working}, listed Running {listed_running}; last reading {:?}, \
+                     listed {:?}\n{}",
+                    if ended { "ended first" } else { "timed out" },
+                    seen.reading,
+                    seen.status,
+                    self.terminal.diagnostics()
+                )
+                .into());
+            }
+            pace().await;
+        }
+    }
+
+    /// The turn over: Idle as [`Self::idle`] reads it, with the turn's evidence present (its `reply` on screen, its
+    /// `finished` file written).
+    async fn idle_after(&mut self, reply: Option<&str>, finished: Option<&Path>) -> DriftResult {
+        self.wait_for(
+            TURN_LIMIT,
+            "the end of the turn read as Idle and listed Idle",
+            |seen| {
+                seen.reading == anchored(ScreenState::Idle)
+                    && seen.status == SessionStatus::Idle
+                    && reply.is_none_or(|reply| reply_on_screen(&seen.screen, reply))
+                    && finished.is_none_or(Path::exists)
+            },
+        )
+        .await?;
+        println!("the end of the turn: Idle");
+        Ok(())
+    }
+}
+
+drift_cases! {
+    execute;
+    drift_claude => Claude,
+    drift_codex => Codex,
+    drift_muse => Muse,
+    drift_antigravity => Antigravity,
+}
+
+/// Which agents this category covers is the supervisor's answer, not a list kept here: every built-in harness whose
+/// kind's reader recognizes its screens gets the activity check, and every one whose trust question the sampler
+/// recognizes gets the untrusted check. A reader that gains rules without a case here, or a case left behind after its
+/// reader lost them, fails this test rather than going unchecked against the live agent.
+///
+/// Specified: for every built-in harness, it has a case exactly when it has screen or trust-prompt rules, an activity
+/// exactly when its kind's reader has screen rules, and an untrusted launch exactly when the sampler recognizes its
+/// trust question.
+#[farhelm_testtrace::test]
+fn screen_status_covers_every_harness_with_screen_or_trust_rules() {
+    for &harness in LaunchHarness::BUILT_INS {
+        let screen_rules = has_screen_rules_for_test(harness.agent_kind());
+        let trust_rules = recognizes_trust_prompt_for_test(harness);
+        assert_eq!(
+            HARNESSES.contains(&harness),
+            screen_rules || trust_rules,
+            "{harness:?}"
+        );
+        assert_eq!(activity(harness).is_some(), screen_rules, "{harness:?}");
+        assert_eq!(
+            untrusted_launch(harness).is_some(),
+            trust_rules,
+            "{harness:?}"
+        );
+    }
+    // The premise that the supervisor names something to check at all.
+    assert!(!HARNESSES.is_empty());
+}

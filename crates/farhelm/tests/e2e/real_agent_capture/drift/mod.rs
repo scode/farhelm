@@ -19,6 +19,8 @@ use farhelm_supervisor::hook_report::{HookLogLine, ReportAdmission, parse_log_li
 use farhelm_supervisor::hosts::{HostTerminal, Liveness};
 use futures_util::FutureExt as _;
 use std::cell::Cell;
+use std::io::Write as _;
+use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -1226,6 +1228,79 @@ impl DriftEnv<'_> {
     }
 }
 
+// ---------------------------------------------------------------------
+// A private Codex home and a fresh git workspace
+// ---------------------------------------------------------------------
+
+// Shared by the `base` category's daemon probes and the `screen_status` category's untrusted launch: both need a
+// Codex that reaches its composer, or its trust question, without a vendor login and without reading or writing the
+// user's real `~/.codex`, beyond what R-J8PDG requires.
+
+/// Codex's own daemon settings file under `CODEX_HOME`, with its updater turned off. Left on, the private shared
+/// server downloads the newest Codex and swaps its app server for it within minutes (0.172.0 fetched and ran 0.175.0
+/// in December 2026), so the negative control would exercise a Codex other than the one under test, and the updater
+/// process outlives `codex app-server daemon stop`. The key is read by `codex-rs/app-server-daemon/src/settings.rs`
+/// (`rust-v0.172.0`); a Codex that stopped reading it shows up as the version check in `daemon_answers` failing.
+const DAEMON_SETTINGS: (&str, &str) = (
+    "app-server-daemon/settings.json",
+    r#"{"updater":{"autoUpdateEnabled":false}}"#,
+);
+
+/// Fill a fresh private `CODEX_HOME`: a dummy API key (mode 0600, as Codex keeps its own), an empty `config.toml` and
+/// the daemon settings that keep its updater off (`DAEMON_SETTINGS`). The key only has to let Codex reach its composer;
+/// nothing here sends a prompt.
+fn prepare_private_codex_home(home: &Path) -> anyhow::Result<()> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(home.join("auth.json"))?
+        .write_all(br#"{"OPENAI_API_KEY":"sk-farhelm-probe"}"#)?;
+    std::fs::write(home.join("config.toml"), "")?;
+    let (settings, contents) = DAEMON_SETTINGS;
+    let settings = home.join(settings);
+    let state = settings
+        .parent()
+        .expect("the daemon settings file sits in a directory");
+    // Codex keeps its daemon state private, so the directory starts that way.
+    std::fs::DirBuilder::new().mode(0o700).create(state)?;
+    std::fs::write(settings, contents)?;
+    Ok(())
+}
+
+/// The `CODEX_HOME=<home>` environment entry that gives a Codex launch the private home. A home that is not UTF-8 is
+/// refused rather than converted lossily (R-039HR): a replaced character would name another directory, possibly none,
+/// and Codex would then fall back to a home of its own choosing.
+fn codex_home_entry(home: &Path) -> anyhow::Result<String> {
+    let home = home
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("the private CODEX_HOME path is not UTF-8"))?;
+    Ok(format!("CODEX_HOME={home}"))
+}
+
+/// The launch prefix that gives a Farhelm Codex launch the private home: `env` and the `CODEX_HOME=<home>` entry,
+/// quoted as one raw shell word (R-NQHRB), so a path with spaces or `$` cannot split or expand.
+fn codex_home_prefix(home_entry: &str) -> Vec<String> {
+    vec!["env".into(), shell_words::quote(home_entry).into_owned()]
+}
+
+/// Make `work` a new, empty git repository: a fresh workspace Codex has never seen, which it asks about trusting.
+async fn git_init(work: &Path) -> DriftResult {
+    std::fs::create_dir(work).map_err(anyhow::Error::from)?;
+    let status = tokio::process::Command::new("git")
+        .args(["init", "-q"])
+        .arg(work)
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .status()
+        .await
+        .map_err(|error| anyhow::Error::new(error).context("could not run git init"))?;
+    if !status.success() {
+        return Err(anyhow::anyhow!("git init exited {status}").into());
+    }
+    Ok(())
+}
+
 /// Keep the installed CLI version under test through both Start and Restart.
 fn update_override_prefix(profile: &Harness, state: &Path) -> anyhow::Result<Option<Vec<String>>> {
     match profile.update_override {
@@ -1490,6 +1565,7 @@ mod named_conversation;
 mod permission_modes;
 mod persistent_hooks;
 mod reasoning_effort;
+mod screen_status;
 mod workspace_trust;
 
 #[cfg(test)]
@@ -1953,5 +2029,24 @@ mod tests {
         );
         assert_eq!(first_whole_word(b"codex\0-c\0x=1\0", &["-c"]), Some("-c"));
         assert_eq!(first_whole_word(b"", &["-c"]), None);
+    }
+
+    /// A Codex launch reaches its private home only through the `CODEX_HOME` entry, passed as a raw shell word. A home
+    /// that splits, expands or loses a character would point Codex at another home: the user's real one, or one where the
+    /// `base` category's shared server under test is not running. Specified: the entry names the path exactly; Farhelm's launch prefix is `env` and the entry as one
+    /// shell word, even with spaces and `$`; a non-UTF-8 home is refused. The `base` negative control's own quoting is
+    /// specified with the control (`the_negative_control_is_the_checked_launch_without_no_daemon`).
+    #[farhelm_testtrace::test]
+    fn the_private_codex_home_reaches_codex_as_one_exact_word() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let home = Path::new("/tmp/fh-it.x/a home $HOME");
+        let entry = codex_home_entry(home).unwrap();
+        assert_eq!(entry, "CODEX_HOME=/tmp/fh-it.x/a home $HOME");
+        assert_eq!(
+            shell_words::split(&codex_home_prefix(&entry).join(" ")).unwrap(),
+            ["env", entry.as_str()]
+        );
+        let not_utf8 = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/fh-it.x/\xff"));
+        assert!(codex_home_entry(not_utf8).is_err());
     }
 }
