@@ -60,6 +60,119 @@ consequences.
   forwards keep working until it closes; R-X13TX accepts this but gives no reason (the reason lives only in ssh.rs
   docs).
 
+- [`trailing-ssh-creds-adopt-races-save.md`](trailing-ssh-creds-adopt-races-save.md) — Adopting a new SSH host identity
+  does not take the host write lock, so an overlapping credential save can corrupt the adopted host's snapshot or
+  deliver pre-adoption credentials to the new machine (bucket uncertain).
+
+- [`trailing-ssh-creds-save-not-full-sync.md`](trailing-ssh-creds-save-not-full-sync.md) — Revoking or changing
+  credentials assigned to an ordinary SSH host commits under WAL/NORMAL instead of FULL sync, so power loss can restore
+  and re-deliver a revoked credential (bucket uncertain).
+
+- [`trailing-ssh-creds-reconnect-false-sent.md`](trailing-ssh-creds-reconnect-false-sent.md) — When an SSH host
+  disconnects during Save credentials and immediately reconnects with a failed delivery, Host settings can report
+  'Credentials saved and sent to this host' even though delivery failed (bucket uncertain).
+
+- [`trailing-ssh-creds-takeover-settle-not-retried.md`](trailing-ssh-creds-takeover-settle-not-retried.md) — A failed or
+  timed-out take-over credential settlement clears its pending flag so later reconnects never retry it, and on managed
+  hosts leaves stale credentials with no host warning (local-host first-attempt best effort is covered by
+  R-QXX9C/R-VFXDK).
+
+- [`trailing-ssh-creds-replaced-lease-reports-sent.md`](trailing-ssh-creds-replaced-lease-reports-sent.md) — When a
+  credential save or replacement on an older host lease gets Replaced while a newer lease is live, Farhelm reports no
+  failure or warning even though the newer lease has not delivered and may be cancelled before doing so.
+
+- [`trailing-acp-approval-cards-hide-conversation.md`](trailing-acp-approval-cards-hide-conversation.md) — Agent
+  approval cards for Antigravity (ACP) named-conversation starts omit the conversation ID, looking identical to a fresh
+  session while opening and continuing the existing conversation on Allow (borderline `highest`/`high`).
+
+- [`trailing-acp-approval-cards-hide-restart-command.md`](trailing-acp-approval-cards-hide-restart-command.md) —
+  Antigravity (ACP) Launch and Restart approval cards show 'resume command: none', and Restart cards hide the actual
+  command, wrapper prefix, and permission flags that will run (borderline `highest`/`high`).
+
+- [`trailing-direct-agent-mode-update-bypasses-guarded.md`](trailing-direct-agent-mode-update-bypasses-guarded.md) — A
+  mode update emitted during a Guarded direct-agent session's startup or Restart can let the initial prompt run
+  unguarded or falsely latch YOLO (bucket uncertain; real `agy acp` emission timing unverified).
+
+- [`trailing-direct-agent-ask-bar-truncation-and-update-loss.md`](trailing-direct-agent-ask-bar-truncation-and-update-loss.md)
+  — Direct-agent permission requests truncate titles past 1,024 bytes and drop updated tool-call diffs, content, or
+  paths carried on the permission request (and snapshots can trim referenced tool calls), hiding part of what the user
+  approves.
+
+- [`trailing-direct-agent-unbounded-intents-brick-checkpoint.md`](trailing-direct-agent-unbounded-intents-brick-checkpoint.md)
+  — A burst of over 4,096 unhandled agent requests can produce a checkpoint that Farhelm later refuses to read on
+  reconnect or supervisor restart, stranding the session so it can only be deleted (borderline `highest`/`high`).
+
+- [`trailing-direct-agent-reload-skips-launch-records.md`](trailing-direct-agent-reload-skips-launch-records.md) —
+  Supervisor reload never checks agent-host launch records when the stored host address is empty, stranding live
+  direct-agent hosts across crashes, keyed retries, or ambiguous restarts until a later Restart kills them (borderline
+  `highest`/`high`).
+
+- [`trailing-direct-agent-reload-skips-agents-dir-check.md`](trailing-direct-agent-reload-skips-agents-dir-check.md) —
+  Direct-agent reload and startup cleanup connect to sockets under `<state dir>/agents` without checking that the
+  directory is private (0700), user-owned, and not a symlink, bypassing R-9Q4QD (bucket uncertain).
+
+- [`trailing-direct-agent-delete-skips-recorded-hosts.md`](trailing-direct-agent-delete-skips-recorded-hosts.md) —
+  Delete preflight and consent guards skip agent-host launch records, letting a guarded Delete kill a live leftover
+  direct agent unasked and letting a Delete that must refuse on a bad record destroy tabs, uploads, and processes first.
+
+- [`trailing-direct-agent-missing-child-sweep-root.md`](trailing-direct-agent-missing-child-sweep-root.md) — Stop,
+  Restart, and Delete pass no child process-tree sweep root for directly integrated agents, letting env-scrubbed,
+  SIP-masked, or SIGHUP-ignoring descendants survive on unscoped hosts and race a Restart (borderline `highest`/`high`).
+
+- [`trailing-direct-agent-restart-skips-current-gen-settle.md`](trailing-direct-agent-restart-skips-current-gen-settle.md)
+  — When a direct-agent session has no live runtime in memory, Restart skips settling the current generation's launch
+  record, leaving its starter unfenced and host running alongside the new agent (borderline `highest`/`high`).
+
+- [`trailing-direct-agent-restart-drops-consent-recheck.md`](trailing-direct-agent-restart-drops-consent-recheck.md) —
+  Direct-agent Restart closes the runtime before settling earlier launch records and omits the post-settle working-agent
+  consent recheck, so an agent that started working in the window can be killed without consent (borderline
+  `highest`/`high`).
+
+- [`trailing-direct-agent-restart-reply-drops-open-tabs.md`](trailing-direct-agent-restart-reply-drops-open-tabs.md) —
+  Direct-agent Restart returns stale session info with an empty tab list, hiding live open shell tabs until the next
+  full list refresh and letting an immediate Delete close them without open-tab confirmation.
+
+- [`trailing-direct-agent-restart-delete-race-skips-sweep.md`](trailing-direct-agent-restart-delete-race-skips-sweep.md)
+  — When direct-agent Restart observes the session deleted at confirmation time, it skips sweeping the new process tree,
+  recording pending scope cleanup, ending the old host, and removing the unconsumed launch spec (borderline
+  `highest`/`high`).
+
+- [`trailing-direct-agent-attachment-enter-approves-ask.md`](trailing-direct-agent-attachment-enter-approves-ask.md) —
+  With a direct-agent permission request open, pressing Enter (or single-key ask shortcuts) when the prompt editor holds
+  only attached files answers the permission request instead of sending the attachment (borderline `highest`/`high`).
+
+- [`trailing-direct-agent-held-key-approves-ask.md`](trailing-direct-agent-held-key-approves-ask.md) — Direct-agent
+  keyboard handling ignores `event.is_held`, allowing a held auto-repeating shortcut key to approve a pending permission
+  request as soon as the 400 ms ask guard elapses (borderline `highest`/`high`).
+
+- [`trailing-direct-agent-ask-bar-stale-rendered-ask.md`](trailing-direct-agent-ask-bar-stale-rendered-ask.md) — The
+  direct-agent ask bar neither re-arms its 400 ms safety guard when tool-call details mutate nor reconciles cached
+  shortcut bindings when options reorder under the same request ID (and its R-N40W8 tests miss reordered options).
+
+- [`trailing-direct-agent-markdown-link-spoofing.md`](trailing-direct-agent-markdown-link-spoofing.md) — Per-span
+  markdown link detection in direct-agent transcripts allows pixel-identical URL spoofing with zero hover disclosure and
+  bypasses adjacent-escape link suppression (R-Z6HX9 / R-TVR0D).
+
+- [`trailing-direct-agent-remote-loopback-opens-undisclosed.md`](trailing-direct-agent-remote-loopback-opens-undisclosed.md)
+  — On macOS, clicking a remote direct agent's loopback URL before the background tunnels fetch completes (or after it
+  fails) opens local `localhost` without the required R-99F5K hover disclosure (borderline `highest`/`high`).
+
+- [`trailing-direct-agent-multiline-tool-title-truncated.md`](trailing-direct-agent-multiline-tool-title-truncated.md) —
+  Multi-line tool titles in direct-agent transcripts silently drop lines 2..N even in open drawers, and the permission
+  ask bar omits the referenced tool call's title when the permission request does not repeat it.
+
+- [`trailing-direct-agent-trim-evicts-pending-ask-tool.md`](trailing-direct-agent-trim-evicts-pending-ask-tool.md) —
+  Direct-agent transcript trimming can evict a tool call still referenced by a pending permission request, stripping its
+  diff, command, or path details from the ask bar while leaving it approvable.
+
+- [`trailing-acp-gui-ignores-screen-yolo-latch.md`](trailing-acp-gui-ignores-screen-yolo-latch.md) — The desktop app
+  ignores the supervisor's `screen_yolo` latch for Antigravity (ACP), leaving a green Guarded shield on rows and on
+  prompt approval cards targeting an escalated session (borderline `highest`/`high`).
+
+- [`trailing-direct-agent-error-row-missing-ended-guard.md`](trailing-direct-agent-error-row-missing-ended-guard.md) —
+  Stop, Delete, and Replace on a direct-agent Error row omit the agent-ended guard (R-9BG71), so a newly restarted agent
+  can be killed unasked; module rule R-5939G names Stop only and cannot waive the product rule.
+
 ## High priority: material UX degradation
 
 - [`trailing-recent-setup-wrapper-prefix-elided.md`](trailing-recent-setup-wrapper-prefix-elided.md) — Two Recent setups
@@ -93,6 +206,78 @@ consequences.
 - [`trailing-provisioning-run-cap-blocks-other-hosts.md`](trailing-provisioning-run-cap-blocks-other-hosts.md) — The
   helm admits at most four provisioning runs fleet-wide (Setup, Update, Uninstall and new environment session launches),
   so with four hosts updating, another host's Update or a new sandbox or container session waits, against R-AHFM9.
+
+- [`trailing-direct-agent-unbounded-error-breaks-listing.md`](trailing-direct-agent-unbounded-error-breaks-listing.md) —
+  Unbounded direct-agent initialize or session-open error messages can push the supervisor's session-list reply past the
+  8 MiB frame limit and break listing every session on that host.
+
+- [`trailing-direct-agent-end-turn-starts-queued-on-dead.md`](trailing-direct-agent-end-turn-starts-queued-on-dead.md) —
+  When a direct agent exits or is stopped mid-turn with a prompt queued, `AcpDriver::on_end` pops the queued prompt and
+  starts a phantom active turn on the dead session.
+
+- [`trailing-direct-agent-turn-end-strands-pending-ask.md`](trailing-direct-agent-turn-end-strands-pending-ask.md) —
+  Ending a direct-agent turn does not clear pending permission requests, leaving the session stuck in Waiting with an
+  un-dismissible stale ask bar that blocks Escape and agent prompt delivery.
+
+- [`trailing-direct-agent-connects-before-journal-replay.md`](trailing-direct-agent-connects-before-journal-replay.md) —
+  After reconnect or supervisor restart, the direct-agent runtime publishes Connected and serves viewers and prompts
+  from its stale checkpoint before replaying the host's journal tail.
+
+- [`trailing-direct-agent-gap-before-begin-fails-startup.md`](trailing-direct-agent-gap-before-begin-fails-startup.md) —
+  Pre-protocol startup output that overflows the agent host's journal before the runtime catches up permanently fails
+  direct-agent startup and causes the line skipper to eat the initialize response.
+
+- [`trailing-direct-agent-restart-carried-exited-locks-composer.md`](trailing-direct-agent-restart-carried-exited-locks-composer.md)
+  — Restarting an exited or stopped direct-agent session carries the old ended state into the new transcript, locking
+  out the prompt editor and showing the live session as ended.
+
+- [`trailing-direct-agent-unavailable-link-serves-stale-state.md`](trailing-direct-agent-unavailable-link-serves-stale-state.md)
+  — Once a direct-agent core is restored, its status and attach handlers ignore `Unavailable` and `Connecting` host
+  links, suppressing Unknown status updates and serving stale snapshots to viewers.
+
+- [`trailing-direct-agent-gone-host-leaves-viewers-stuck.md`](trailing-direct-agent-gone-host-leaves-viewers-stuck.md) —
+  When a direct-agent host exits as Gone, its runtime task returns without closing attached viewers or clearing cached
+  state, leaving open views frozen with endless 'try again shortly' refusals.
+
+- [`trailing-direct-agent-unbounded-live-events-detach-viewers.md`](trailing-direct-agent-unbounded-live-events-detach-viewers.md)
+  — Direct-agent event fitting leaves session metadata, plan entries, and tool-call paths unbounded, allowing live
+  events past 1 MiB to detach every attached viewer with a stream error.
+
+- [`trailing-direct-agent-delete-cannot-signal-stopped-host.md`](trailing-direct-agent-delete-cannot-signal-stopped-host.md)
+  — Unconditional Delete has no verified-signal fallback for a stopped or unresponsive agent host, leaving the
+  direct-agent session permanently undeletable and contradicting sweep/CONTRACT.md.
+
+- [`trailing-direct-agent-stop-dead-drops-exit-code.md`](trailing-direct-agent-stop-dead-drops-exit-code.md) — Stop's
+  dead-or-absent branch ignores direct-agent runtimes, discarding the observed exit code, sentinel address, and
+  launch/wrapper-failure classification when stopping an already-exited direct agent.
+
+- [`trailing-direct-agent-restart-swallows-confirm-db-error.md`](trailing-direct-agent-restart-swallows-confirm-db-error.md)
+  — Direct-agent Restart swallows a database error on `ConfirmRunning`, ending the old host and returning success while
+  leaving the new agent-host address unpersisted.
+
+- [`trailing-direct-agent-restart-unwind-order-wrong.md`](trailing-direct-agent-restart-unwind-order-wrong.md) —
+  Direct-agent Restart's failed-spawn unwind sweeps processes before shutting down a remaining host, rolls back even
+  after a failed sweep, and hides cleanup failures from its error message.
+
+- [`trailing-direct-agent-ask-details-not-keyboard-scrollable.md`](trailing-direct-agent-ask-details-not-keyboard-scrollable.md)
+  — The direct-agent ask bar's scrollable tool-call details box has no keyboard scroll stop, so keyboard-only users
+  cannot read commands or diffs longer than 12 lines before approving.
+
+- [`trailing-direct-agent-hides-tunnel-notices.md`](trailing-direct-agent-hides-tunnel-notices.md) — The direct-agent
+  view never renders the tunnel notice line, silently hiding tunnel read and close failures whenever the tunnel popover
+  is closed.
+
+- [`trailing-direct-agent-inert-surface-leaks-focus-and-links.md`](trailing-direct-agent-inert-surface-leaks-focus-and-links.md)
+  — An inert direct-agent view leaves the new-lines pill focusable beneath the scrim, keeps its key context and capture
+  active, and fails to clear floating link disclosures or selection.
+
+- [`trailing-direct-agent-reconnect-flushes-queued-prompt-out-of-order.md`](trailing-direct-agent-reconnect-flushes-queued-prompt-out-of-order.md)
+  — When an unconfirmed direct-agent prompt is restored to the editor after a reconnect, the next queued prompt is
+  immediately flushed to the agent out of order.
+
+- [`trailing-direct-agent-composer-sync-paste-breaks-files.md`](trailing-direct-agent-composer-sync-paste-breaks-files.md)
+  — The direct-agent prompt editor reads the clipboard synchronously on paste, breaking file and screenshot attachments
+  on Wayland and pasting text labels instead of images on macOS.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
@@ -353,8 +538,9 @@ consequences.
   shown shell tab can fall back to session Delete when the tab set went inert after the frame.
 
 - [`trailing-grid-decode-error-reconnects-forever.md`](trailing-grid-decode-error-reconnects-forever.md) — When a host's
-  terminal stream sends a message the app cannot decode, the terminal shows Reconnecting and re-probes forever (every
-  half second after any good output) instead of stopping on the stream-error band R-13JEK promises.
+  terminal or direct-agent stream sends a message the app cannot decode, the view shows Reconnecting and re-probes
+  forever (every half second after any good output) instead of stopping on the stream-error band R-13JEK and R-FCWQN
+  promise.
 
 - [`trailing-user-visible-text-errors.md`](trailing-user-visible-text-errors.md) — The fresh-install message says ? is
   at the top of the sidebar (it is at the foot of the host rail), and the citation rewrite put rule IDs into
@@ -387,9 +573,9 @@ consequences.
   wording in quotation marks under a rule ID that does not contain it; plus a few other wrong or false comments.
 
 - [`trailing-module-manifests-under-declare.md`](trailing-module-manifests-under-declare.md) — Across the GUI, helm,
-  supervisor and proto modules, manifests omit modules their code calls and product parts their code implements (some
-  guarding credential, consent and session-identity promises), so `spec-for` does not route those rules to changes
-  there.
+  supervisor, CLI and proto modules (including modules updated for direct agents), manifests omit modules their code
+  calls and product parts their code implements (some guarding credential, consent, direct-agent and session-identity
+  promises), so `spec-for` does not route those rules to changes there.
 
 - [`trailing-startup-sweep-approval-list-incomplete.md`](trailing-startup-sweep-approval-list-incomplete.md) — The root
   rule R-7NVTN requires maintainer approval for start-up sweeps and inter-process locks and lists those approved so far,
@@ -438,3 +624,87 @@ consequences.
   Tailscale SSH mode on a frozen SSH host wakes `wait_out_sign_in_freeze` via `hold_connection` before the store write
   runs, so a failed save (such as a concurrent Podman place reference) erases the persisted `sign_in_needed` freeze and
   dials the unchanged host.
+
+- [`trailing-boat-pool-and-lease-bugs.md`](trailing-boat-pool-and-lease-bugs.md) — Maintainer tooling: six bugs in
+  `scripts/boat/` across lease renewal/release, unlocked `pool down()` reads, exit-0 on missing exec frames, `NaN`
+  `--budget` bypass, and unguarded `JSON.parse` orphaning sandboxes.
+
+- [`trailing-drift-and-screen-test-gaps.md`](trailing-drift-and-screen-test-gaps.md) — Test tooling:
+  `subagent_rejection` omits liveness/refusal checks while polling, `omp-child.py` stops `SIGKILL` escalation once the
+  direct child exits, and `screen_status::Session::idle_after` omits documented trust assertions.
+
+- [`trailing-agent-host-accounting-and-test-gaps.md`](trailing-agent-host-accounting-and-test-gaps.md) — Agent-host
+  `INPUT_COST` under-accounts 48-byte segments as 32 bytes, and four agent-host tests miss oversized checkpoints,
+  simultaneous rejections, `pre_exec` fd-7 exec-pipe clobbering, and real-pipe `StreamClosed`.
+
+- [`trailing-direct-agent-test-and-helper-gaps.md`](trailing-direct-agent-test-and-helper-gaps.md) — Test/helper gaps:
+  stale `SyncCredentialFile` test comment, TUI `hook_snapshot` for ACP, `ZDOTDIR` leak and wrong rule citations in
+  `direct_agents.rs`, untested fd handoff wrappers, and `FakeDirectAgent` divergence.
+
+- [`trailing-direct-agent-spec-summary-mismatches.md`](trailing-direct-agent-spec-summary-mismatches.md) — Spec text:
+  summary lines of eight direct-agent/ACP rules (`R-M3TA9`, `R-B2T5W`, `R-77XBE`, `R-FKKYZ`, `R-HQJ57`, `R-E956A`,
+  `R-Z6HX9`, `R-89Q4W`) omit or contradict obligations in their detail sections.
+
+- [`trailing-ssh-creds-replacement-stale-host-alias.md`](trailing-ssh-creds-replacement-stale-host-alias.md) — When a
+  credential replacement fails to deliver to an SSH host whose alias was just edited, the failure notice reports the
+  stale host alias.
+
+- [`trailing-ssh-creds-ui-draft-and-save-glitches.md`](trailing-ssh-creds-ui-draft-and-save-glitches.md) — Host
+  settings' SSH credentials editor leaves untouched drafts stale after a refused save (would move to `highest` if
+  concurrent non-GUI saves/adopts are added), skips Save redraws, allows edits while catalog load fails, and keeps stale
+  error alerts.
+
+- [`trailing-ssh-creds-warning-masks-attention-and-update.md`](trailing-ssh-creds-warning-masks-attention-and-update.md)
+  — An SSH host's credential warning downgrades red attention states (identity mismatch, ownership conflict, version
+  skew) to amber and hides the 'Needs update' row and Update action in the attention list.
+
+- [`trailing-acp-command-template-allows-direct-agent.md`](trailing-acp-command-template-allows-direct-agent.md) —
+  Template validation and the GUI editor allow saving Command templates declaring Antigravity (ACP), producing
+  unappliable templates.
+
+- [`trailing-acp-tooltip-empty-flags-line.md`](trailing-acp-tooltip-empty-flags-line.md) — Guarded Antigravity (ACP)
+  launcher and session-row permission tooltips append an empty 'Flags: ' line.
+
+- [`trailing-direct-agent-acp-protocol-parsing-and-limits.md`](trailing-direct-agent-acp-protocol-parsing-and-limits.md)
+  — ACP driver resolves effort before model config updates, mishandles JSON `null` fields in wire parsing, leaves
+  `sessionId` unbounded/empty-permitting, and omits overflow/ID checks on checkpoint restore.
+
+- [`trailing-direct-agent-core-edge-cases.md`](trailing-direct-agent-core-edge-cases.md) — Direct-agent core lets closed
+  stdout overwrite startup errors, allows duplicate mode IDs to exceed the 1 MiB snapshot bound, and keeps feeding
+  post-exit descendant stdout into the driver and activity clock.
+
+- [`trailing-direct-agent-mac-keep-version-inherits-pipes.md`](trailing-direct-agent-mac-keep-version-inherits-pipes.md)
+  — On macOS versioned layouts, `session_hold`'s detached keep-version process inherits direct-agent protocol pipes on
+  FDs 40 and 41, keeping pipe ends open until the keeper exits.
+
+- [`trailing-direct-agent-startup-reclaim-and-record-handling.md`](trailing-direct-agent-startup-reclaim-and-record-handling.md)
+  — Direct-agent orphan reclaim races pending scope cleanups, lacks timeouts, and leaves stale `.host` records behind;
+  `settle_earlier_agent_hosts` silently skips unreadable or newer-version records instead of failing closed.
+
+- [`trailing-direct-agent-host-connection-and-shutdown-bugs.md`](trailing-direct-agent-host-connection-and-shutdown-bugs.md)
+  — Agent-host client misclassifies all first-Info failures as `Malformed`, orderly stop closes direct runtimes in the
+  wrong phase without waiting for `.held`, and `end_unreported_host` uses terminal-host's protocol version.
+
+- [`trailing-direct-agent-supervisor-status-and-exit-bugs.md`](trailing-direct-agent-supervisor-status-and-exit-bugs.md)
+  — Supervisor direct-agent reporting marks replayed creates `terminal_missing`, bypasses activity throttling, drops
+  wrapper stderr excerpts and `SentinelError` socket addresses, and discards exit codes on Stop.
+
+- [`trailing-direct-agent-supervisor-tab-restart-lock-bugs.md`](trailing-direct-agent-supervisor-tab-restart-lock-bugs.md)
+  — Direct-agent `open_tab` accepts `Link::Connecting`, two Restart rollback paths read `hosts_stopping` outside the
+  sessions lock, and direct-agent Restart skips stored/reported conversation validation.
+
+- [`trailing-direct-agent-link-detection-and-disclosure-bugs.md`](trailing-direct-agent-link-detection-and-disclosure-bugs.md)
+  — Direct-agent transcript links lack line-length bounds, reopen refused loopback disclosures, hide late file-link
+  status updates, diverge from terminal refusal/layering rules, and stay pinned over scrolled rows.
+
+- [`trailing-direct-agent-ime-and-escape-focus-bugs.md`](trailing-direct-agent-ime-and-escape-focus-bugs.md) — Stale IME
+  marked text after blur/exit locks out session shortcuts, ended direct-agent surfaces mishandle focus/scroll/Mac Copy,
+  and idle Escape in an empty prompt editor blocks tooltip and focus-help dismissal.
+
+- [`trailing-direct-agent-composer-attachments-and-refusals.md`](trailing-direct-agent-composer-attachments-and-refusals.md)
+  — Direct-agent composer removes chips by index (and prints bogus ask hints >9), shadows refusals behind stale unsent
+  notes, drops attachment chips on reconnect restore, and uploads past the 32-file cap or onto ended agents.
+
+- [`trailing-direct-agent-transcript-memory-and-drawer-bugs.md`](trailing-direct-agent-transcript-memory-and-drawer-bugs.md)
+  — Direct-agent view leaks paste/timer tasks on retire, grows `seen_asks`/thoughts unbounded, normalizes away
+  whitespace/CRLF in diffs, overwrites plan/meta on rebuild, and mis-toggles reused tool-call drawers.
