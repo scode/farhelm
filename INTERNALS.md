@@ -95,8 +95,9 @@ where the reason is known; dated decisions and retired designs are in `spec-lore
   is no reason to choose a start-up sweep.
 - R-NVVVC: When quitting leaves temporary files or other resources behind, the default fix is to clean them up on the
   quit path, even when the quit skips the code that normally cleans up.
-- R-7NVTN: No start-up sweep for leftovers, crash and force-quit leftovers included, and no inter-process locking or
-  ownership markers, without the maintainer's approval for the specific case (approved cases in detail).
+- R-7NVTN: In the user-facing product, no start-up sweep for leftovers, crash and force-quit leftovers included, and no
+  inter-process locking or ownership markers, without the maintainer's approval for the specific case (approved cases in
+  detail). It does not apply to maintainer tooling.
 
 **Concern triggers**
 
@@ -443,6 +444,8 @@ them is such an addition. Approved so far, as start-up sweeps: the terminal-host
 retry of failed Restart cleanup after a session's deletion (R-TTSY5), the installer's clearing of a killed run's staging
 and trash folders at its next run (R-1172X), and the startup sweep's removal of an unknown or superseded launch's hold
 marks (R-RNNTW); as an ownership marker between processes: the desktop app's supervisor record (R-5CNBG).
+
+The rule is meant only for the user-facing product. It does not apply to maintainer tooling.
 
 enforced_by: review
 

@@ -19,10 +19,15 @@
 #   published (`boat-tests.ts docs --build-there`);
 # - fallback fonts for the symbols agents print that the app's bundled fonts lack (`●` from DejaVu, `⎿` from FreeMono):
 #   the image has none, so a docs capture drew them as empty boxes where the development machines draw the glyphs;
+# - the Podman test payload builder's prerequisites (`musl-tools`, `file`, `binutils`), for a workspace nextest run
+#   built on the member through `boat-tests.ts exec` (the archive shards get the payloads built locally instead);
 # - a key for passwordless self-ssh.
+#
+# The marker's name carries a version: bump it when this list grows, so members bootstrapped by an older version run
+# the new steps on their next claim (every step is safe to rerun).
 set -u
 H=/home/user
-MARK=$H/.farhelm-bootstrapped
+MARK=$H/.farhelm-bootstrapped-2
 step() { echo "== $(date -u +%H:%M:%S) $1"; }
 test -f "$MARK" && { echo "already bootstrapped"; exit 0; }
 step apt
@@ -32,7 +37,7 @@ sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essentia
   python3 podman uidmap passt slirp4netns fuse-overlayfs tmux mutter dbus-user-session mesa-vulkan-drivers \
   libegl-mesa0 libxkbcommon0 libfontconfig1 librsvg2-bin fonts-dejavu-core fonts-freefont-ttf \
   pkg-config libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libglib2.0-dev \
-  >/dev/null || exit 1
+  musl-tools file binutils >/dev/null || exit 1
 step podman
 podman pull -q docker.io/library/ubuntu@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852 \
   >/dev/null || { echo "podman pull failed"; exit 1; }

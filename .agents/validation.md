@@ -1297,14 +1297,17 @@ systemd or SSH substrate ran.
   Run them, with `deno check`, when the harness changes; seconds, no sandbox. Using the harness itself is described in
   `.agents/tensorlake.md`.
 - `deno check scripts/boat/boat-tests.ts`, `deno test -A scripts/boat/boat-tests.ts` and
-  `shellcheck scripts/boat/sandbox/*.sh` — the boat harness's own checks (the Rust shard, GPUI and docs screenshot
-  runner and its pool): the shard configuration dropping only the local fixture build and keeping the scoped Podman
-  setup, how an exec's output frames are read (an exec without its exit frame is never trusted), how a docs run's pages
-  spread over its members with the same page's shots kept together, when a malformed docs member limit is refused, which
-  old outputs a selected docs run clears, the default sandbox name prefix, when a target directory outside the checkout
-  is linked to the sandbox tree's `target/` (and which checkout and target paths are refused), and that a
-  `--reuse-stage` rerun only reuses a tree its own checkout staged. Run them when the harness changes (seconds, no
-  sandbox). Using the harness itself is described in `.agents/boat.md`.
+  `shellcheck scripts/boat/sandbox/*.sh` — the boat harness's own checks (its leases and `exec`, the Rust shard, GPUI
+  and docs screenshot runners, and the pool in `scripts/boat/pool.ts`, whose tests run through the import): when a lease
+  holds its members and when release and `down` may delete them, lease durations, which members a lease prefers, member
+  locks refusing a second holder, what the warm-tree sync (`sandbox/sync-tree.sh`, run locally against temporary
+  directories) keeps, replaces and deletes, the shard configuration dropping only the local fixture build and keeping
+  the scoped Podman setup, how an exec's output frames are read (an exec without its exit frame is never trusted), how a
+  docs run's pages spread over its members with the same page's shots kept together, when a malformed docs member limit
+  is refused, which old outputs a selected docs run clears, the default sandbox name prefix, when a target directory
+  outside the checkout is linked to the sandbox tree's `target/` (and which checkout and target paths are refused), and
+  that a `--reuse-stage` rerun only reuses a tree its own checkout staged. Run them when the harness changes (seconds,
+  no sandbox; needs rsync and git). Using the harness itself is described in `.agents/boat.md`.
 - `shellcheck -x scripts/test-worker/test-worker.sh scripts/test-worker/remote/*.sh` and
   `python3 -m py_compile scripts/test-worker/lock-output.py scripts/test-worker/remote/prune.py scripts/test-worker/remote/run-workload.py scripts/test-worker/test-test-worker.py`
   — the SSH test worker harness's own checks (the driver, the worker's bootstrap, runners, lock and stop, and the sync's

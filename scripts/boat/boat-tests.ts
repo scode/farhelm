@@ -1,21 +1,26 @@
 #!/usr/bin/env -S deno run -A
 /**
- * Runs Farhelm's slow test suites on a pool of boat sandboxes (https://docs.boat.dev): hash partitions of a locally
- * built Rust nextest archive, and the GPUI app's end-to-end suites against locally built binaries. Builds and lints stay
- * on the development machine; only test execution moves. `.agents/boat.md` says when to use it and how.
+ * Runs work on a pool of boat sandboxes (https://docs.boat.dev): explicit leases for whatever an agent's bottleneck is
+ * (an edit-build-test loop on a warm tree, a clippy run, a narrow test selection, a disposable experiment), and three
+ * fixed workloads that predate leases: hash partitions of a locally built Rust nextest archive, the GPUI app's
+ * end-to-end suites against locally built binaries, and the docs website's screenshots. `.agents/boat.md` says when to
+ * use which, and how; `pool.ts` holds the pool, its locks and its records.
  *
- * Why a pool rather than a sandbox per shard: boat charges per sandbox start (the $20 plan includes 12 a minute, 60 an
+ * Why a pool rather than a sandbox per run: boat charges per sandbox start (the $20 plan includes 12 a minute, 60 an
  * hour and 200 a day; past that each costs 3-7 cents or is refused), while running time is cheap, and boat has no
  * snapshot templates to clone from, so every new sandbox pays half a minute or more of bootstrap. So sandboxes are
- * created once, bootstrapped once (`sandbox/bootstrap.sh`), and reused by every later run until `down`; each run resets
- * the sandbox it uses (`sandbox/reset.sh`). The pool lives in `<scratch>/pool.json`; every sandbox in it was created by
- * this script for the caller, named `<prefix><n>`. Sandboxes the pool does not list are never touched.
+ * created once, bootstrapped once (`sandbox/bootstrap.sh`), and reused until `down`; every run resets the member it
+ * uses (`sandbox/reset.sh`), keeping only what that run reuses (a warm `exec` tree, or a staged Rust archive).
  *
- * Concurrent runs (a Rust run and a GUI run at once) share the pool: each run claims members through lock files in
- * `<scratch>/locks/`, so they never use the same sandbox, and the pool never grows beyond `--budget` (default 4).
- *
- * Subcommands (all take `--scratch <dir>`, outside the checkout):
- *   up --count <n> [--type large]       make sure n pool members exist and are bootstrapped
+ * Subcommands (all take `--scratch <dir>`, outside the checkout, plus `--budget`, `--type` and `--prefix`):
+ *   lease --minutes <m> [--count <n>] [--label <text>] [--disposable]
+ *                                       hold n members for m minutes (at most 240), preferring this checkout's warm
+ *                                       trees; prints the lease id
+ *   renew --lease <id> --minutes <m>    move an unexpired lease's expiry to m minutes from now
+ *   release --lease <id> [--delete]     end a lease; members keep their warm trees unless --delete (or disposable)
+ *   exec --lease <id> --out <dir> [--member <name>] [--reset] [--untracked] -- <command...>
+ *                                       sync the working copy into the member's tree and run the command there
+ *   up --count <n>                      make sure n members exist and are bootstrapped
  *   rust --shards <n> --out <dir> (--archive <file> | --reuse-stage) [-- <nextest filter>]
  *                                       hash partitions of a nextest archive over n members
  *   gui --out <dir> [--no-build] [smoke] [lifecycle]
@@ -24,7 +29,8 @@
  *                                       the docs website's screenshots (`scripts/docs-screenshots.sh`): the whole
  *                                       capture on one member, or the named pages spread over up to n members;
  *                                       --build-there builds on the member, for a publishable capture
- *   status | extend [--ttl <s>] | down  list, push out deadlines, delete every member
+ *   status | extend [--ttl <s>] | down [--force]
+ *                                       list, push out deadlines, delete every member
  *
  * Sandboxes are created with --no-env (no account secrets reach them), --no-snapshots and --no-monitoring, and only
  * when `boat limits` says the start is free; a refused or paid start is reported, never retried.
@@ -32,10 +38,51 @@
 import $ from "jsr:@david/dax@0.50.1";
 import { parseArgs } from "jsr:@std/cli@1.0.32/parse-args";
 import { assertEquals, assertThrows } from "jsr:@std/assert@1.0.19";
+import {
+  bexec,
+  bexecOk,
+  claim,
+  config,
+  defaultPrefix,
+  deleteForRelease,
+  down,
+  ensureTtl,
+  type ExecResult,
+  forgetTrees,
+  get,
+  H,
+  type Lease,
+  leaseLive,
+  leaseMinutes,
+  leaseOrder,
+  leaseTtlSeconds,
+  lockNamed,
+  markDirty,
+  type Member,
+  type MemberLock,
+  MIN_TTL_S,
+  pushScripts,
+  put,
+  readLease,
+  readLeases,
+  readPool,
+  readRustStage,
+  readTrees,
+  releaseDeletions,
+  releaseMemberLock,
+  removeLease,
+  restage,
+  stagedMembers,
+  status,
+  tryMemberLock,
+  withPoolLock,
+  writeLease,
+  writePool,
+  writeRustStage,
+  writeTrees,
+} from "./pool.ts";
 
 const HERE = import.meta.dirname!;
-const SANDBOX_SCRIPTS = ["bootstrap.sh", "reset.sh", "run-rust-shard.sh", "run-gui.sh", "run-docs.sh"];
-const H = "/home/user";
 // The checkout whose build is tested; `--repo` overrides it for a copy of this script run from elsewhere.
 let REPO = Deno.realPathSync(`${HERE}/../..`);
 // The local Cargo target directory, as cargo resolves it for REPO (`targetDir`): set before anything is packed.
@@ -43,262 +90,6 @@ let TARGET = "";
 // Where the sandbox runners keep their recorder evidence (`--output-root`), relative to H, and where `collect` fetches
 // it from. Deliberately outside /tmp/farhelm-tmp, the recorder's default: see run-rust-shard.sh.
 const RUNS_IN_HOME = "test-runs";
-let PREFIX = "";
-let BUDGET = 4;
-// A run that starts with less than this left before a member's hard deadline first pushes the deadline out to it. A
-// sandbox stops at its deadline even mid-command, and with snapshots off that loses its disk.
-const MIN_TTL_S = 3 * 3600;
-
-type Member = { name: string; id: string; type: string; created: string };
-
-/** The default name prefix: `farhelm-boat-<checkout>-`, the checkout directory's name lowercased with everything
- * outside [a-z0-9] turned into `-`, so two checkouts' pools never share names. */
-export function defaultPrefix(repo: string): string {
-  const base = repo.split("/").filter(Boolean).pop() ?? "checkout";
-  return `farhelm-boat-${base.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}-`;
-}
-
-// --- boat CLI helpers
-
-type ExecResult = { code: number; out: string; sawExit: boolean };
-
-/** Reads the JSON-line frames `boat exec --timeout 0` prints: the command's output, its exit code, and whether the
- * stream ended with an exit frame at all. Without one the remote command may still be running. */
-export function readFrames(stdout: string, localCode: number): ExecResult {
-  let out = "";
-  let code = localCode;
-  let sawExit = false;
-  for (const line of stdout.split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const f = JSON.parse(line);
-      if (f.type === "stdout" || f.type === "stderr") out += f.data;
-      if (f.type === "exit") {
-        sawExit = true;
-        code = f.exitCode ?? (f.signal ? 128 : code);
-      }
-    } catch {
-      out += line + "\n";
-    }
-  }
-  return { code, out, sawExit };
-}
-
-/** Runs a command on a sandbox in one attached exec with no time limit (boat's default kills a command after 30 s, and
- * any bound would end a slow run on a clock). A member whose exec ended without an exit frame must not be reused
- * (`markDirty`). */
-async function bexec(id: string, cmd: string[]): Promise<ExecResult> {
-  const r = await $`boat exec --timeout 0 ${id} -- ${cmd}`.noThrow().stdout("piped").stderr("piped");
-  const res = readFrames(r.stdout, r.code);
-  if (!res.sawExit) {
-    res.out += `\n[boat exec ended without an exit frame; local code ${r.code}]\n${r.stderr.slice(-2000)}`;
-  }
-  return res;
-}
-
-async function bexecOk(m: Member, cmd: string[]) {
-  const r = await bexec(m.id, cmd);
-  if (!r.sawExit) await markDirty(m);
-  if (r.code !== 0) throw new Error(`${m.name}: ${cmd.join(" ")} exited ${r.code}\n${r.out.slice(-3000)}`);
-  return r.out;
-}
-
-async function put(m: Member, local: string, remote: string) {
-  await $`boat scp ${local} ${m.id}:${remote}`.quiet();
-}
-
-async function get(m: Member, remote: string, local: string) {
-  await $`boat scp ${m.id}:${remote} ${local}`.noThrow().quiet();
-}
-
-async function info(id: string): Promise<Record<string, unknown> | null> {
-  const r = await $`boat info ${id} --json`.noThrow().stdout("piped").stderr("piped");
-  if (r.code !== 0) return null;
-  try {
-    // `boat info --json` wraps the record: {"sandbox": {...}}.
-    const j = JSON.parse(r.stdout);
-    return j.sandbox ?? j;
-  } catch {
-    return null;
-  }
-}
-
-// --- the pool file and member locks
-
-let SCRATCH = "";
-const poolFile = () => `${SCRATCH}/pool.json`;
-
-function readPool(): Member[] {
-  try {
-    return JSON.parse(Deno.readTextFileSync(poolFile()));
-  } catch (e) {
-    if (e instanceof Deno.errors.NotFound) return [];
-    throw e;
-  }
-}
-
-function writePool(pool: Member[]) {
-  Deno.writeTextFileSync(poolFile(), JSON.stringify(pool, null, 1));
-}
-
-function alive(pid: number) {
-  try {
-    Deno.statSync(`/proc/${pid}`);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Pool updates go through one lock so concurrent runs do not lose each other's members. */
-async function withPoolLock<T>(f: () => Promise<T>): Promise<T> {
-  const lock = `${SCRATCH}/pool.lock`;
-  for (;;) {
-    try {
-      Deno.writeTextFileSync(lock, String(Deno.pid), { createNew: true });
-      break;
-    } catch (e) {
-      if (!(e instanceof Deno.errors.AlreadyExists)) throw e;
-      const pid = Number(Deno.readTextFileSync(lock).trim());
-      if (!pid || !alive(pid)) Deno.removeSync(lock);
-      else await $.sleep(500);
-    }
-  }
-  try {
-    return await f();
-  } finally {
-    Deno.removeSync(lock);
-  }
-}
-
-const lockPath = (m: Member) => `${SCRATCH}/locks/${m.name}`;
-
-function tryLock(m: Member): boolean {
-  Deno.mkdirSync(`${SCRATCH}/locks`, { recursive: true });
-  try {
-    Deno.writeTextFileSync(lockPath(m), String(Deno.pid), { createNew: true });
-    return true;
-  } catch (e) {
-    if (!(e instanceof Deno.errors.AlreadyExists)) throw e;
-    const pid = Number(Deno.readTextFileSync(lockPath(m)).trim());
-    if (pid && alive(pid)) return false;
-    Deno.writeTextFileSync(lockPath(m), String(Deno.pid));
-    return true;
-  }
-}
-
-function unlock(m: Member) {
-  try {
-    Deno.removeSync(lockPath(m));
-  } catch { /* already gone */ }
-}
-
-/** A member whose exec ended without an exit frame may still be running that command: delete it rather than reuse it. */
-async function markDirty(m: Member) {
-  console.log(`${m.name}: an exec ended without its exit frame; deleting the sandbox rather than reusing it`);
-  await $`boat delete ${m.id} --yes`.noThrow().quiet();
-  await withPoolLock(async () => writePool(readPool().filter((x) => x.id !== m.id)));
-}
-
-// --- creating and bootstrapping members
-
-/** Creates `count` members after checking that every start is free. Never retries a refused or paid start. */
-async function create(count: number, type: string): Promise<Member[]> {
-  const lim = JSON.parse(await $`boat limits --json`.text());
-  const remaining = Math.min(lim.starts.minute.remaining, lim.starts.hour.remaining, lim.starts.day.remaining);
-  if (!lim.canStart || lim.nextStartDollars !== 0 || remaining < count) {
-    throw new Error(
-      `boat starts are not free for ${count} sandboxes (canStart ${lim.canStart}, next start $${lim.nextStartDollars}, ` +
-        `remaining ${remaining}, window frees at ${lim.startWindowFull?.freesAt ?? "n/a"}); not creating`,
-    );
-  }
-  const listing = JSON.parse(await $`boat list --all --json`.text());
-  const taken = new Set<string>(listing.sandboxes.map((s: { name: string }) => s.name));
-  for (const m of readPool()) taken.add(m.name);
-  const names: string[] = [];
-  for (let i = 1; names.length < count; i++) if (!taken.has(`${PREFIX}${i}`)) names.push(`${PREFIX}${i}`);
-  return await Promise.all(names.map(async (name) => {
-    const r = await $`boat new --no-env --no-snapshots --no-monitoring --type ${type} --ttl ${
-      String(MIN_TTL_S)
-    } --name ${name} --json`.noThrow().stdout("piped").stderr("piped");
-    const frames = r.stdout.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
-    const id = frames.find((f) => f.id)?.id;
-    if (!id) throw new Error(`boat new ${name} failed: ${r.stderr.slice(-1000)}`);
-    const m = { name, id, type, created: new Date().toISOString() };
-    await withPoolLock(async () => writePool([...readPool(), m]));
-    if (!frames.some((f) => f.event === "ready")) throw new Error(`boat new ${name} (${id}) never reported ready`);
-    console.log(`created ${name} ${id} (${type})`);
-    return m;
-  }));
-}
-
-async function pushScripts(m: Member) {
-  await bexecOk(m, ["mkdir", "-p", `${H}/bin`]);
-  for (const f of SANDBOX_SCRIPTS) await put(m, `${HERE}/sandbox/${f}`, `${H}/bin/${f}`);
-}
-
-async function bootstrap(m: Member) {
-  await pushScripts(m);
-  const out = await bexecOk(m, ["bash", `${H}/bin/bootstrap.sh`]);
-  console.log(`${m.name}: bootstrapped\n${out.trim().split("\n").slice(-6).join("\n")}`);
-}
-
-/** Drops members boat no longer has running (deleted, stopped at their deadline) from the pool. */
-async function prune() {
-  const pool = readPool();
-  const live: Member[] = [];
-  for (const m of pool) {
-    const state = String((await info(m.id))?.state ?? "gone");
-    if (["ready", "idle", "running", "provisioned"].includes(state)) live.push(m);
-    else console.log(`${m.name} ${m.id}: ${state}; dropped from the pool`);
-  }
-  if (live.length !== pool.length) {
-    const ids = new Set(live.map((m) => m.id));
-    await withPoolLock(async () => writePool(readPool().filter((m) => ids.has(m.id))));
-  }
-}
-
-/** Claims n free members, creating (and bootstrapping) new ones within the budget when too few are free. */
-async function claim(n: number, type: string): Promise<Member[]> {
-  await prune();
-  const got: Member[] = [];
-  for (const m of readPool()) if (got.length < n && m.type === type && tryLock(m)) got.push(m);
-  const missing = n - got.length;
-  if (missing > 0) {
-    const room = BUDGET - readPool().length;
-    if (room < missing) {
-      got.forEach(unlock);
-      throw new Error(`need ${missing} more ${type} sandboxes, but the budget of ${BUDGET} leaves room for ${room}`);
-    }
-    let fresh: Member[];
-    try {
-      fresh = await create(missing, type);
-    } catch (e) {
-      got.forEach(unlock);
-      throw e;
-    }
-    for (const m of fresh) tryLock(m);
-    got.push(...fresh);
-  }
-  // bootstrap.sh is a no-op on a member that finished it, so every claim runs it: a member whose bootstrap failed gets
-  // it again then.
-  try {
-    await Promise.all(got.map(async (m) => {
-      await ensureTtl(m);
-      await bootstrap(m);
-    }));
-  } catch (e) {
-    got.forEach(unlock);
-    throw e;
-  }
-  return got;
-}
-
-async function ensureTtl(m: Member) {
-  const i = await info(m.id);
-  const left = (Date.parse(String(i?.archiveAfter ?? 0)) - Date.now()) / 1000;
-  if (left < MIN_TTL_S) await $`boat extend ${m.id} --ttl ${String(MIN_TTL_S)}`.quiet();
-}
 
 /** Brings back a run's summary and logs, and for a failed run the recorder's retained run directories. */
 async function collect(m: Member, label: string, files: string[], r: ExecResult, out: string) {
@@ -310,6 +101,12 @@ async function collect(m: Member, label: string, files: string[], r: ExecResult,
     await bexec(m.id, ["tar", "-czf", `${H}/out/${label}/runs.tar.gz`, "-C", H, RUNS_IN_HOME]);
     await get(m, `${H}/out/${label}/runs.tar.gz`, `${dir}/runs.tar.gz`);
   }
+}
+
+/** Forgets what the records say the given members hold, because this run is about to replace their trees. Done before
+ * the reset, so no record ever names a tree that is half gone. */
+async function replacingTrees(members: Member[]) {
+  await withPoolLock((held) => forgetTrees(held, members.map((m) => m.name)));
 }
 
 // --- packing the tree
@@ -380,27 +177,34 @@ export function targetAlias(repo: string, target: string): string | null {
   return t;
 }
 
-/** The shell command that replaces the sandbox's tree with the packs in `<H>/stage` (src, git, and the named extra
- * tars, unpacked in the tree's root), and links the local target directory's path to the tree's `target/` when the two
- * differ (`targetAlias`). Any tree an earlier run left at this path goes, Rust or GUI alike.
- *
- * The tree and the symlink are listed in `<H>/stage/tree` first, before either exists, so that even a half-finished
- * unpack is removed by the next reset that does not keep the stage (reset.sh). The tree's missing parents are created
- * owned by root (install's `-d`); nothing on the sandbox writes there, which is why the recorder's evidence goes to
- * `<H>/test-runs` and not to its default under /tmp/farhelm-tmp, a parent of every agent workspace.
+/** The shell steps that make an empty tree at `repo` on the sandbox, after listing it (and the target symlink, when
+ * there is one) in `<H>/stage/tree` first, before either exists, so that even a half-finished setup is removed by the
+ * next reset that does not keep the stage (reset.sh). The tree's missing parents are created owned by root (install's
+ * `-d`); nothing on the sandbox writes there, which is why the recorder's evidence goes to `<H>/test-runs` and not to
+ * its default under /tmp/farhelm-tmp, a parent of every agent workspace.
  *
  * Both paths pass `treePathProblem` (refused here otherwise), so they hold no quote or other shell syntax; they are
  * single-quoted anyway, so the command stays correct if that rule is ever loosened by mistake. */
-export function unpackCommand(repo: string, target: string, extra: string[]): string {
+function freshTreeSteps(repo: string, alias: string | null): string[] {
   const problem = treePathProblem(repo);
   if (problem) throw new Error(`unsupported checkout path ${repo}: ${problem}`);
-  const alias = targetAlias(repo, target);
   const q = (path: string) => `'${path}'`;
-  const parent = alias?.slice(0, alias.lastIndexOf("/")) ?? "";
   return [
     `printf '%s\\n' ${[repo, ...(alias ? [alias] : [])].map(q).join(" ")} >${H}/stage/tree`,
     `sudo -n rm -rf ${q(repo)}`,
     `sudo -n install -d -o user -g user ${q(repo)}`,
+  ];
+}
+
+/** The shell command that replaces the sandbox's tree with the packs in `<H>/stage` (src, git, and the named extra
+ * tars, unpacked in the tree's root), and links the local target directory's path to the tree's `target/` when the two
+ * differ (`targetAlias`). Any tree an earlier run left at this path goes, whatever made it. */
+export function unpackCommand(repo: string, target: string, extra: string[]): string {
+  const alias = targetAlias(repo, target);
+  const q = (path: string) => `'${path}'`;
+  const parent = alias?.slice(0, alias.lastIndexOf("/")) ?? "";
+  return [
+    ...freshTreeSteps(repo, alias),
     `cd ${q(repo)}`,
     `tar -xzf ${H}/stage/src.tar.gz`,
     `tar -xzf ${H}/stage/git.tar.gz`,
@@ -413,6 +217,14 @@ export function unpackCommand(repo: string, target: string, extra: string[]): st
       ]
       : []),
   ].join(" && ");
+}
+
+/** The shell command that makes an empty warm tree for `exec` at `repo`, marked `warm` in `<H>/stage/kind` so the next
+ * `exec` from the same checkout can tell it apart from a Rust, GUI or docs tree at the same path (those runs leave no
+ * kind file, since a full reset removes the whole stage). Builds there use the tree's own `target/`: nothing is shipped
+ * from the local target directory, so no symlink is needed. */
+export function warmTreeCommand(repo: string): string {
+  return [...freshTreeSteps(repo, null), `printf 'warm\\n' >${H}/stage/kind`].join(" && ");
 }
 
 async function unpack(m: Member, extra: string[]) {
@@ -435,10 +247,9 @@ async function nextestDir() {
 }
 
 async function packRust(nextest: string, skipPodman: boolean) {
-  // One pack directory per process, as in packGui: concurrent Rust runs from several checkouts share the scratch. The
-  // caller removes it once the run is over; a failed pack removes it here.
-  const out = `${SCRATCH}/rust-pack-${Deno.pid}`;
-  await $`rm -rf ${out}`;
+  // One pack directory per run: concurrent Rust runs from several checkouts share the scratch. The caller removes it
+  // once the run is over; a failed pack removes it here.
+  const out = `${config.scratch}/rust-pack-${crypto.randomUUID()}`;
   await $`mkdir -p ${out}`;
   try {
     await packSource(out);
@@ -460,74 +271,8 @@ async function packRust(nextest: string, skipPodman: boolean) {
   return out;
 }
 
-const RUST_STAGE = () => `${SCRATCH}/rust-stage.json`;
-
-/** Which members hold each checkout's staged Rust tree (`--reuse-stage`), by checkout path: the members of that
- * checkout's last Rust run, minus any a later run (Rust, GUI or docs, from any checkout) replaced. One scratch, and so
- * one record, serves every checkout using the pool, hence the key. A member is listed under at most one checkout. */
-type RustStage = Record<string, string[]>;
-
-/** Reads the record. Anything else, including the shapes earlier versions wrote (a bare list of names, or one
- * checkout's `{repo, members}`), reads as empty: those named no checkout, or one whose tree a later run may since have
- * replaced without saying so. */
-export function parseRustStage(text: string): RustStage {
-  try {
-    const record = JSON.parse(text);
-    if (record === null || typeof record !== "object" || Array.isArray(record) || "members" in record) return {};
-    return Object.fromEntries(
-      Object.entries(record).filter(([, names]) => Array.isArray(names) && names.every((nm) => typeof nm === "string")),
-    ) as RustStage;
-  } catch {
-    return {};
-  }
-}
-
-/** The members a `--reuse-stage` run from `repo` may rerun on; refused when that checkout staged nothing. */
-export function stagedMembers(stage: RustStage, repo: string): string[] {
-  const names = stage[repo];
-  if (!names?.length) throw new Error(`no staged tree from ${repo} is recorded; run with --archive instead`);
-  return names;
-}
-
-/** The record after `names` were staged for `repo` (they replace whatever those members held before), or after a GUI
- * or docs run replaced their trees (`repo` null). */
-export function restage(stage: RustStage, repo: string | null, names: string[]): RustStage {
-  const next: RustStage = {};
-  for (const [r, held] of Object.entries(stage)) {
-    const kept = held.filter((nm) => !names.includes(nm));
-    if (r !== repo && kept.length) next[r] = kept;
-  }
-  if (repo !== null) next[repo] = names;
-  return next;
-}
-
-/** Applies `change` to the record under the pool lock, replacing the file atomically, so concurrent runs from several
- * checkouts neither lose each other's entries nor read a half-written file. */
-async function updateRustStage(change: (stage: RustStage) => RustStage) {
-  await withPoolLock(async () => {
-    let text = "";
-    try {
-      text = Deno.readTextFileSync(RUST_STAGE());
-    } catch { /* no record yet */ }
-    const temporary = `${RUST_STAGE()}.${Deno.pid}`;
-    Deno.writeTextFileSync(temporary, JSON.stringify(change(parseRustStage(text))));
-    Deno.renameSync(temporary, RUST_STAGE());
-  });
-}
-
-function rustStage(): RustStage {
-  try {
-    return parseRustStage(Deno.readTextFileSync(RUST_STAGE()));
-  } catch {
-    return {};
-  }
-}
-
-/** Drops a member whose staged tree a GUI or docs run is about to replace. */
-async function unstage(m: Member) {
-  await updateRustStage((stage) => restage(stage, null, [m.name]));
-}
-
+/** One shard on one member. `staged` says whether this member now holds the archive (its upload and unpack
+ * succeeded), which decides whether the run may be recorded for `--reuse-stage`; a failing test does not undo it. */
 async function rustShard(
   m: Member,
   pack: string | null,
@@ -538,7 +283,7 @@ async function rustShard(
   filter: string[],
   out: string,
   skipPodman: boolean,
-) {
+): Promise<{ code: number; staged: boolean }> {
   await pushScripts(m);
   await bexecOk(m, ["bash", `${H}/bin/reset.sh`, ...(pack ? [] : ["keep-stage"])]);
   if (pack && archive) {
@@ -565,7 +310,7 @@ async function rustShard(
   await collect(m, `shard${k}`, ["summary.txt", "console.log"], r, out);
   if (!r.sawExit) await markDirty(m);
   console.log(`shard${k} (${m.name}): exit ${r.code}`);
-  return r.code;
+  return { code: r.code, staged: r.sawExit };
 }
 
 async function runRust(a: Record<string, string>, filter: string[]) {
@@ -576,56 +321,52 @@ async function runRust(a: Record<string, string>, filter: string[]) {
   const reuse = Boolean(a["reuse-stage"]);
   if (!reuse && !a.archive) throw new Error("--archive is required unless --reuse-stage");
   const pack = reuse ? null : await packRust(nextest, skipPodman);
-  let members: Member[];
-  if (reuse) {
-    // A reused stage must be on the members that hold it: the ones this checkout's previous Rust run used, recorded
-    // below. Each member's own record of its tree (`<H>/stage/tree`, first line) must name this checkout too, since
-    // that is what the shard will run in.
-    const names = stagedMembers(rustStage(), REPO);
-    const pool = readPool();
-    const candidates = names.map((nm) => pool.find((m) => m.name === nm)).filter((m): m is Member => !!m);
-    // Lock one at a time and release only what this run locked: another run's lock is not ours to drop.
-    members = [];
-    for (const m of candidates) {
-      if (!tryLock(m)) break;
-      members.push(m);
-    }
-    if (members.length !== n || candidates.length !== n) {
-      members.forEach(unlock);
-      throw new Error(`the staged members (${names.join(", ")}) are not all free and present`);
-    }
-    try {
-      for (const m of members) {
-        const r = await bexec(m.id, ["head", "-n1", `${H}/stage/tree`]);
-        const holds = r.code === 0 && r.out.trim() ? r.out.trim() : "no recorded tree";
-        if (holds !== REPO) throw new Error(`${m.name} holds ${holds}, not ${REPO}; run with --archive`);
-      }
-      await Promise.all(members.map(ensureTtl));
-    } catch (e) {
-      members.forEach(unlock);
-      throw e;
-    }
-  } else {
-    try {
-      members = await claim(n, a.type ?? "large");
-    } catch (e) {
-      if (pack) await $`rm -rf ${pack}`;
-      throw e;
-    }
-  }
+  let locks: MemberLock[];
   try {
-    const codes = await Promise.all(
+    if (reuse) {
+      // A reused stage must be on the members that hold it: the ones this checkout's previous Rust run used, recorded
+      // below. Each member's own record of its tree (`<H>/stage/tree`, first line) must name this checkout too, since
+      // that is what the shard will run in.
+      const names = stagedMembers(readRustStage(), REPO);
+      if (names.length !== n) throw new Error(`the staged members (${names.join(", ")}) are not ${n}`);
+      locks = await lockNamed(names, "rust --reuse-stage");
+      try {
+        for (const { member: m } of locks) {
+          const r = await bexec(m.id, ["head", "-n1", `${H}/stage/tree`]);
+          const holds = r.code === 0 && r.out.trim() ? r.out.trim() : "no recorded tree";
+          if (holds !== REPO) throw new Error(`${m.name} holds ${holds}, not ${REPO}; run with --archive`);
+        }
+        await Promise.all(locks.map((l) => ensureTtl(l.member)));
+      } catch (e) {
+        locks.forEach(releaseMemberLock);
+        throw e;
+      }
+    } else {
+      locks = await claim(n, a.type ?? "large", { holder: "rust --archive" });
+      await replacingTrees(locks.map((l) => l.member));
+    }
+  } catch (e) {
+    if (pack) await $`rm -rf ${pack}`;
+    throw e;
+  }
+  const members = locks.map((l) => l.member);
+  try {
+    const results = await Promise.all(
       members.map((m, i) =>
         rustShard(m, pack, a.archive ?? null, nextest, i + 1, n, filter, a.out, skipPodman).catch((e) => {
           console.log(`shard${i + 1} (${m.name}): harness error: ${e.message}`);
-          return 99;
+          return { code: 99, staged: false };
         })
       ),
     );
-    if (!reuse) await updateRustStage((stage) => restage(stage, REPO, members.map((m) => m.name)));
-    console.log(codes.every((c) => c === 0) ? "ALL SHARDS PASSED" : "SOME SHARDS FAILED");
+    // Recorded only when every member holds this archive: a set with a member that failed to stage would rerun one
+    // partition against an older archive, or against none.
+    if (!reuse && results.every((r) => r.staged)) {
+      await withPoolLock((held) => writeRustStage(held, restage(readRustStage(), REPO, members.map((m) => m.name))));
+    }
+    console.log(results.every((r) => r.code === 0) ? "ALL SHARDS PASSED" : "SOME SHARDS FAILED");
   } finally {
-    members.forEach(unlock);
+    locks.forEach(releaseMemberLock);
     if (pack) await $`rm -rf ${pack}`;
   }
 }
@@ -637,9 +378,8 @@ async function runRust(a: Record<string, string>, filter: string[]) {
 const GUI_BINARIES = ["farhelm-desktop", "farhelm", "farhelm-fixtures", "gpui-agent"].map((b) => `debug/${b}`);
 
 async function packGui(build: boolean, untracked = false, buildThere = false) {
-  // One pack directory per process: concurrent docs runs from several agents must not repack over each other.
-  const out = `${SCRATCH}/gui-pack-${Deno.pid}`;
-  await $`rm -rf ${out}`;
+  // One pack directory per run: concurrent docs runs from several agents must not repack over each other.
+  const out = `${config.scratch}/gui-pack-${crypto.randomUUID()}`;
   await $`mkdir -p ${out}`;
   if (build) {
     const py = "import importlib.util as u, sys; s = u.spec_from_file_location('ga', sys.argv[1]); " +
@@ -683,13 +423,13 @@ async function clearDocsOutputs(root: string, selections: string[]) {
 
 /** Claims up to `n` free members, settling for fewer (at least one) when the rest of the budget is busy: a docs run with
  * several pages runs them on whatever members it can get rather than failing. */
-async function claimUpTo(n: number, type: string): Promise<Member[]> {
+async function claimUpTo(n: number, type: string, holder: string): Promise<MemberLock[]> {
   for (let k = n; k > 1; k--) {
     try {
-      return await claim(k, type);
+      return await claim(k, type, { holder });
     } catch { /* fewer */ }
   }
-  return await claim(1, type);
+  return await claim(1, type, { holder });
 }
 
 /** Each member captures its entire share with one staged app. Logs identify the share by its first page, or "all"
@@ -702,8 +442,8 @@ async function docsOnMember(
   mode: string,
 ): Promise<boolean> {
   await pushScripts(m);
+  await replacingTrees([m]);
   await bexecOk(m, ["bash", `${H}/bin/reset.sh`]);
-  await unstage(m);
   for (const f of ["src.tar.gz", "git.tar.gz", "bin.tar.gz"]) await put(m, `${pack}/${f}`, `${H}/stage/${f}`);
   await unpack(m, ["bin.tar.gz"]);
   const r = await bexec(m.id, ["bash", `${H}/bin/run-docs.sh`, REPO, mode, ...selections]);
@@ -727,11 +467,11 @@ async function docsOnMember(
 
 /** A malformed limit must fail while the previous capture and previews are still intact. */
 function docsMemberLimit(value: string | undefined): number {
-  const requested = Number(value ?? BUDGET);
+  const requested = Number(value ?? config.budget);
   if (!Number.isSafeInteger(requested) || requested < 1) {
     throw new Error("--members must be a positive integer");
   }
-  return Math.min(requested, BUDGET);
+  return Math.min(requested, config.budget);
 }
 
 /** The docs screenshots on the pool: a full capture on one member, or selected pages and shots spread over up to
@@ -753,23 +493,23 @@ async function runDocs(a: Record<string, string>, selections: string[]) {
   }
   await clearDocsOutputs(`${a.out}/docs/shots`, selections);
   const pack = await packGui(!a["no-build"] && !buildThere, true, buildThere);
-  let members: Member[] = [];
+  let locks: MemberLock[] = [];
   try {
-    members = await claimUpTo(want, a.type ?? "large");
-    const shares = spread(selections, members.length);
+    locks = await claimUpTo(want, a.type ?? "large", "docs");
+    const shares = spread(selections, locks.length);
     const mode = buildThere ? "build" : "shipped";
     // A failed transfer must leave the other members their locks and source until their captures finish.
     const results = await Promise.allSettled(
-      shares.map((share, i) => docsOnMember(members[i], pack, share, a.out, mode)),
+      shares.map((share, i) => docsOnMember(locks[i].member, pack, share, a.out, mode)),
     );
     for (const [i, result] of results.entries()) {
-      if (result.status === "rejected") console.error(`${members[i].name}: ${result.reason}`);
+      if (result.status === "rejected") console.error(`${locks[i].member.name}: ${result.reason}`);
     }
     const ok = results.every((result) => result.status === "fulfilled" && result.value);
     console.log(ok ? `DOCS SHOTS CAPTURED into ${a.out}/docs/shots` : "DOCS SHOTS FAILED (see the lines above)");
     if (!ok) Deno.exitCode = 1;
   } finally {
-    members.forEach(unlock);
+    locks.forEach(releaseMemberLock);
     await $`rm -rf ${pack}`;
   }
 }
@@ -777,12 +517,14 @@ async function runDocs(a: Record<string, string>, selections: string[]) {
 async function runGui(a: Record<string, string>, suites: string[]) {
   const chosen = suites.length ? suites : ["smoke", "lifecycle"];
   const pack = await packGui(!a["no-build"]);
-  const [m] = await claim(1, a.type ?? "large");
+  let lock: MemberLock | undefined;
   try {
+    [lock] = await claim(1, a.type ?? "large", { holder: "gui" });
+    const m = lock.member;
     await pushScripts(m);
+    // The GUI tree replaces whatever this member held.
+    await replacingTrees([m]);
     await bexecOk(m, ["bash", `${H}/bin/reset.sh`]);
-    // The GUI tree replaces any staged Rust tree on this member.
-    await unstage(m);
     for (const f of ["src.tar.gz", "git.tar.gz", "bin.tar.gz"]) await put(m, `${pack}/${f}`, `${H}/stage/${f}`);
     await unpack(m, ["bin.tar.gz"]);
     const r = await bexec(m.id, ["bash", `${H}/bin/run-gui.sh`, REPO, ...chosen]);
@@ -791,58 +533,285 @@ async function runGui(a: Record<string, string>, suites: string[]) {
     console.log(r.out.trim().split("\n").slice(-30).join("\n"));
     console.log(r.code === 0 ? "GUI SUITES PASSED" : `GUI SUITES FAILED (exit ${r.code})`);
   } finally {
-    unlock(m);
+    if (lock) releaseMemberLock(lock);
     await $`rm -rf ${pack}`;
   }
 }
 
-// --- pool management
+// --- leases
 
-async function status() {
-  await prune();
-  for (const m of readPool()) {
-    const i = await info(m.id);
-    let locked = "";
-    try {
-      locked = Deno.readTextFileSync(lockPath(m)).trim();
-    } catch { /* free */ }
-    console.log(
-      `${m.name} ${m.id} ${m.type} ${i?.state} until ${i?.archiveAfter}${locked ? ` (in use by ${locked})` : ""}`,
-    );
+/** `lease`: holds members for the agent's own estimate of the work, preferring the ones that already hold this
+ * checkout's warm tree. The lease file is written only once every member is bootstrapped and its deadline pushed past
+ * the expiry, and before the member locks are let go, so a failed `lease` leaves no lease behind and a successful one
+ * never has a moment where its members are free. */
+async function runLease(a: Record<string, string>) {
+  const minutes = leaseMinutes(a.minutes);
+  const count = Number(a.count ?? "1");
+  if (!Number.isSafeInteger(count) || count < 1) throw new Error("--count must be a positive integer");
+  const problem = treePathProblem(REPO);
+  if (problem) throw new Error(`unsupported checkout path ${REPO}: ${problem}`);
+  const id = crypto.randomUUID();
+  const label = a.label ?? "";
+  const locks = await claim(count, a.type ?? "large", {
+    holder: `lease ${id}${label ? ` "${label}"` : ""}`,
+    order: (candidates, trees, stage) => leaseOrder(candidates, trees, stage, REPO, Boolean(a.disposable)),
+  });
+  try {
+    const expires = Date.now() + minutes * 60_000;
+    await Promise.all(locks.map((l) => ensureTtl(l.member, leaseTtlSeconds(expires, Date.now()))));
+    const disposable = Boolean(a.disposable);
+    const lease: Lease = {
+      id,
+      checkout: REPO,
+      label,
+      members: locks.map((l) => ({ name: l.member.name, id: l.member.id })),
+      expires: new Date(expires).toISOString(),
+      disposable,
+      created: new Date().toISOString(),
+    };
+    await withPoolLock((held) => {
+      writeLease(held, lease);
+      if (disposable) {
+        const trees = readTrees();
+        for (const { member: m } of locks) trees[m.name] = { id: m.id, checkout: REPO, disposable: true };
+        writeTrees(held, trees);
+      }
+    });
+    const trees = readTrees();
+    console.log(`lease ${id} expires ${lease.expires}${disposable ? " (disposable)" : ""}`);
+    for (const { member: m } of locks) {
+      const entry = trees[m.name]?.id === m.id && !trees[m.name].disposable ? trees[m.name] : null;
+      console.log(`member ${m.name} ${m.id} ${entry?.checkout === REPO ? "warm tree of this checkout" : "cold"}`);
+    }
+  } finally {
+    locks.forEach(releaseMemberLock);
   }
 }
 
-async function down() {
-  const pool = readPool();
-  await Promise.all(pool.map((m) => $`boat delete ${m.id} --yes`.noThrow().quiet()));
-  writePool([]);
-  await updateRustStage(() => ({}));
-  const listing = JSON.parse(await $`boat list --all --json`.text());
-  const ids = new Set(pool.map((m) => m.id));
-  const left = listing.sandboxes.filter((s: { id: string; state: string }) => ids.has(s.id) && s.state !== "deleted");
-  console.log(
-    left.length
-      ? `STILL PRESENT: ${JSON.stringify(left.map((s: { name: string; id: string }) => [s.name, s.id]))}`
-      : `deleted ${pool.length}`,
-  );
+/** The lease after renewing it for `minutes` from `now`. Only while unexpired: an expired lease's members may already be
+ * someone else's, so the agent takes a new lease instead, which prefers the members still holding its warm tree. */
+export function renewedLease(lease: Lease, minutes: number, now: number): Lease {
+  if (!leaseLive(lease, now)) {
+    throw new Error(`lease ${lease.id} has expired; take a new lease (it prefers the members holding your warm tree)`);
+  }
+  return { ...lease, expires: new Date(now + minutes * 60_000).toISOString() };
 }
+
+/** `renew`: see `renewedLease`; also pushes the members' hard deadlines past the new expiry. */
+async function runRenew(a: Record<string, string>) {
+  const minutes = leaseMinutes(a.minutes);
+  const lease = await withPoolLock((held) => {
+    const found = readLease(a.lease ?? "");
+    if (!found) throw new Error(`no lease ${a.lease}`);
+    const lease = renewedLease(found, minutes, Date.now());
+    writeLease(held, lease);
+    return lease;
+  });
+  const ids = new Set(lease.members.map((m) => m.id));
+  const ttl = leaseTtlSeconds(Date.parse(lease.expires), Date.now());
+  await Promise.all(readPool().filter((m) => ids.has(m.id)).map((m) => ensureTtl(m, ttl)));
+  console.log(`lease ${lease.id} expires ${lease.expires}`);
+}
+
+/** `release`: ends a lease. Members keep their trees for a later lease from the same checkout unless `--delete` asks
+ * for them to be deleted now; a disposable lease's members are always deleted. */
+async function runRelease(a: Record<string, string>) {
+  const stuck = await withPoolLock(async (held) => {
+    const lease = readLease(a.lease ?? "");
+    if (!lease) throw new Error(`no lease ${a.lease}`);
+    const doomed = releaseDeletions(lease, readLeases(), readPool(), Boolean(a.delete), Date.now());
+    const stuck = doomed.length ? await deleteForRelease(held, doomed) : [];
+    removeLease(held, lease.id);
+    console.log(`released ${lease.id}${doomed.length ? `; deleted ${doomed.map((m) => m.name).join(", ")}` : ""}`);
+    if (a.delete && !doomed.length && !lease.disposable) {
+      console.log(
+        "nothing deleted: the lease had expired, so its members may be another run's by now (`down` deletes the pool)",
+      );
+    }
+    return stuck;
+  });
+  if (stuck.length) throw new Error(`boat did not confirm deleting ${stuck.join(", ")}; they stay in the pool, dirty`);
+}
+
+// --- exec
+
+/** The working copy as `exec` ships it: the files `jj file list -r @` names in a jj checkout (jj has already snapshotted
+ * every file it does not ignore, new ones included up to its `snapshot.max-new-file-size`, 1 MiB by default), or the
+ * files git tracks that exist on disk (a tracked file deleted without `git rm` is not shipped), plus with `untracked`
+ * the ones it would not ignore. The source id names what was shipped, as `scripts/test-worker/test-worker.sh` composes
+ * it. */
+async function packWorkingCopy(untracked: boolean): Promise<{ dir: string; source: string }> {
+  const dir = `${config.scratch}/exec-pack-${crypto.randomUUID()}`;
+  await $`mkdir -p ${dir}`;
+  try {
+    let files: string[];
+    let source: string;
+    if (await $.path(`${REPO}/.jj`).exists()) {
+      if (untracked) {
+        throw new Error("--untracked is for git checkouts: jj already ships every file it does not ignore");
+      }
+      files = (await $`jj file list -r @`.cwd(REPO).text()).split("\n").filter(Boolean);
+      source = (await $`jj log -r @ --no-graph -T commit_id`.cwd(REPO).text()).trim();
+    } else {
+      const others = untracked ? ["--others", "--exclude-standard"] : [];
+      const listed = (await $`git ls-files -z --cached ${others}`.cwd(REPO).text()).split("\0").filter(Boolean);
+      files = [];
+      for (const f of listed) if (await $.path(`${REPO}/${f}`).exists()) files.push(f);
+      source = `${(await $`git rev-parse HEAD`.cwd(REPO).text()).trim()}-plus-working-tree`;
+    }
+    await Deno.writeTextFile(`${dir}/files`, files.join("\0") + "\0");
+    await $`tar --null -czf ${dir}/src.tar.gz -T ${dir}/files`.cwd(REPO);
+    return { dir, source };
+  } catch (e) {
+    await $`rm -rf ${dir}`;
+    throw e;
+  }
+}
+
+/** The member `exec` runs on and its lease, checked under the pool lock: the lease exists, is unexpired, belongs to
+ * `repo` (a tree belongs to one checkout), and still lists a member the pool has. */
+function execTarget(
+  leaseId: string,
+  wanted: string | undefined,
+  repo: string,
+  now: number,
+): { lease: Lease; member: Member } {
+  const lease = readLease(leaseId);
+  if (!lease) throw new Error(`no lease ${leaseId}`);
+  if (!leaseLive(lease, now)) throw new Error(`lease ${lease.id} has expired; take a new lease`);
+  if (lease.checkout !== repo) {
+    throw new Error(
+      `lease ${lease.id} belongs to ${lease.checkout}, not ${repo}: take a lease of your own from the same scratch`,
+    );
+  }
+  const ids = new Set(lease.members.map((m) => m.id));
+  const members = readPool().filter((m) => ids.has(m.id) && !m.dirty);
+  const member = wanted ? members.find((m) => m.name === wanted) : members.length === 1 ? members[0] : undefined;
+  if (!member) {
+    throw new Error(
+      wanted
+        ? `lease ${lease.id} holds no usable member ${wanted} (it holds ${members.map((m) => m.name).join(", ")})`
+        : `lease ${lease.id} holds ${members.length} usable members; name one with --member`,
+    );
+  }
+  return { lease, member };
+}
+
+/** `exec`: syncs the working copy into a leased member's tree and runs one command there, bringing back its summary,
+ * console log and, when it failed, the recorder's retained runs. The tree and its `target/` stay for the next `exec`
+ * from this checkout, so builds there are incremental. Exits with the command's status. */
+async function runExec(a: Record<string, string>, cmd: string[]) {
+  if (!cmd.length) throw new Error("exec needs a command after --");
+  if (!a.lease) throw new Error("--lease <id> is required");
+  const out = a.out;
+  if ((await $.path(out).exists()) && [...Deno.readDirSync(out)].length) {
+    throw new Error(`${out} is not empty: give every exec an evidence directory of its own`);
+  }
+  // The lease check and the member lock in one pool-locked step: a release or `down` cannot slip in between, and the
+  // lock is taken where claims and `status` take and probe theirs.
+  const { lease, lock } = await withPoolLock(async () => {
+    const { lease, member } = execTarget(a.lease, a.member, REPO, Date.now());
+    const lock = await tryMemberLock(member, `exec on lease ${a.lease}: ${cmd.join(" ").slice(0, 80)}`);
+    if (!lock) throw new Error(`${member.name} is running another command; wait for it, or use another member`);
+    return { lease, lock };
+  });
+  const m = lock.member;
+  let pack: string | undefined;
+  try {
+    await ensureTtl(m);
+    await pushScripts(m);
+    const packed = await packWorkingCopy(Boolean(a.untracked));
+    pack = packed.dir;
+    const kept = await bexec(m.id, ["sh", "-c", `head -n1 ${H}/stage/tree; cat ${H}/stage/kind`]);
+    const warm = !a.reset && kept.code === 0 && kept.out.trim() === `${REPO}\nwarm`;
+    await withPoolLock((held) => {
+      forgetTrees(held, [m.name]);
+      const trees = readTrees();
+      trees[m.name] = { id: m.id, checkout: REPO, disposable: lease.disposable };
+      writeTrees(held, trees);
+    });
+    if (warm) {
+      await bexecOk(m, ["bash", `${H}/bin/reset.sh`, "keep-stage"]);
+    } else {
+      await bexecOk(m, ["bash", `${H}/bin/reset.sh`]);
+      await bexecOk(m, ["sh", "-c", warmTreeCommand(REPO)]);
+    }
+    console.log(`${m.name}: ${warm ? "warm tree kept" : "fresh tree"}; syncing ${packed.source}`);
+    await put(m, `${pack}/src.tar.gz`, `${H}/stage/src.tar.gz`);
+    // Both run inside `farhelm-*` scopes (in-scope.sh), so a run whose local side died is stopped, whole, by the next
+    // reset's sweep of those units before anything else touches the tree.
+    const unit = `farhelm-exec-${crypto.randomUUID()}`;
+    await bexecOk(m, [
+      "bash",
+      `${H}/bin/in-scope.sh`,
+      `${unit}-sync`,
+      "bash",
+      `${H}/bin/sync-tree.sh`,
+      `${H}/stage`,
+      REPO,
+      packed.source,
+    ]);
+    const r = await bexec(m.id, ["bash", `${H}/bin/in-scope.sh`, unit, "bash", `${H}/bin/run-exec.sh`, REPO, ...cmd]);
+    await $`mkdir -p ${out}`;
+    await Deno.writeTextFile(`${out}/exec.log`, r.out.slice(-20000));
+    const wanted = ["summary.txt", "console.log"];
+    for (const f of wanted) await get(m, `${H}/out/exec/${f}`, `${out}/${f}`);
+    if (r.code !== 0 && r.sawExit) {
+      await bexec(m.id, [
+        "sh",
+        "-c",
+        `test -d ${H}/${RUNS_IN_HOME} && tar -czf ${H}/out/exec/runs.tar.gz -C ${H} ${RUNS_IN_HOME}`,
+      ]);
+      await get(m, `${H}/out/exec/runs.tar.gz`, `${out}/runs.tar.gz`);
+    }
+    const missing = [];
+    for (const f of wanted) if (!(await $.path(`${out}/${f}`).exists())) missing.push(f);
+    if (!r.sawExit) await markDirty(m);
+    console.log(r.out.trim().split("\n").slice(-40).join("\n"));
+    if (missing.length) console.log(`could not copy back ${missing.join(", ")}; see ${out}/exec.log`);
+    console.log(`${m.name}: exit ${r.code}; evidence in ${out}`);
+    Deno.exitCode = r.code;
+  } finally {
+    releaseMemberLock(lock);
+    if (pack) await $`rm -rf ${pack}`;
+  }
+}
+
+// --- the command line
 
 if (import.meta.main) {
   const args = parseArgs(Deno.args, {
-    string: ["scratch", "count", "type", "shards", "out", "archive", "ttl", "repo", "prefix", "budget", "members"],
+    string: [
+      "scratch",
+      "count",
+      "type",
+      "shards",
+      "out",
+      "archive",
+      "ttl",
+      "repo",
+      "prefix",
+      "budget",
+      "members",
+      "minutes",
+      "label",
+      "lease",
+      "member",
+    ],
     collect: ["only"],
-    boolean: ["reuse-stage", "no-build", "build-there"],
+    boolean: ["reuse-stage", "no-build", "build-there", "disposable", "delete", "force", "reset", "untracked"],
     "--": true,
   });
   const [cmd, ...rest] = args._.map(String);
   const a = args as unknown as Record<string, string>;
   if (!a.scratch) throw new Error("--scratch <dir> is required");
-  SCRATCH = a.scratch;
+  config.scratch = a.scratch;
   if (a.repo) REPO = Deno.realPathSync(a.repo);
-  PREFIX = a.prefix ?? defaultPrefix(REPO);
-  if (a.budget) BUDGET = Number(a.budget);
-  await $`mkdir -p ${SCRATCH}`;
-  if ((cmd === "rust" || cmd === "gui" || cmd === "docs") && !a.out) throw new Error("--out <dir> is required");
+  config.prefix = a.prefix ?? defaultPrefix(REPO);
+  if (a.budget) config.budget = Number(a.budget);
+  await $`mkdir -p ${config.scratch}`;
+  const tail = (args["--"] ?? []).map(String);
+  if (["rust", "gui", "docs", "exec"].includes(cmd) && !a.out) throw new Error("--out <dir> is required");
   if (cmd === "rust" || cmd === "gui" || cmd === "docs") {
     // Refuse a checkout or target path the sandbox could not safely replace before anything is built or packed.
     const problem = treePathProblem(REPO);
@@ -851,19 +820,29 @@ if (import.meta.main) {
     targetAlias(REPO, TARGET);
   }
   if (cmd === "up") {
-    const ms = await claim(Number(a.count ?? "1"), a.type ?? "large");
-    ms.forEach(unlock);
+    const locks = await claim(Number(a.count ?? "1"), a.type ?? "large", { holder: "up" });
+    locks.forEach(releaseMemberLock);
     await status();
-  } else if (cmd === "rust") await runRust(a, (args["--"] ?? []).map(String));
+  } else if (cmd === "lease") await runLease(a);
+  else if (cmd === "renew") await runRenew(a);
+  else if (cmd === "release") await runRelease(a);
+  else if (cmd === "exec") await runExec(a, tail);
+  else if (cmd === "rust") await runRust(a, tail);
   else if (cmd === "gui") await runGui(a, rest);
   else if (cmd === "docs") await runDocs(a, (args.only ?? []).map(String));
   else if (cmd === "status") await status();
   else if (cmd === "extend") {
     for (const m of readPool()) await $`boat extend ${m.id} --ttl ${a.ttl ?? String(MIN_TTL_S)}`.quiet();
     await status();
-  } else if (cmd === "down") await down();
-  else throw new Error("usage: boat-tests.ts up|rust|gui|docs|status|extend|down --scratch <dir> ... (see the header)");
+  } else if (cmd === "down") await down(Boolean(a.force));
+  else {
+    throw new Error(
+      "usage: boat-tests.ts lease|renew|release|exec|up|rust|gui|docs|status|extend|down --scratch <dir> ... (see the header)",
+    );
+  }
 }
+
+// --- tests
 
 /** Shards consume staged payloads through nextest's scoped setup environment and cannot run Cargo. Exercise the shard
  * runner's actual config rewrite against the repository's configuration: it must drop the fixture builder and keep
@@ -901,6 +880,103 @@ Deno.test("the shard config removes only the local fixture builder and keeps the
   }
 });
 
+/** The warm tree's whole value rests on what a sync keeps and what it replaces, and a mistake either way is silent: a
+ * build against a stale file that the working copy no longer has, or a cold build because build output or file times
+ * were lost. Runs the real `sync-tree.sh` against temporary directories (rsync and git are local tools here too) and
+ * pins: a file missing from the new pack is deleted, including one a previous sync's staging still held; a changed file
+ * gets a time newer than any earlier build (never the local file's own, possibly older, time), while an unchanged one
+ * keeps its time; build output under `target/`, `node_modules/` and `.ci-nextest/` survives; and the tree ends as a
+ * one-commit git repository naming the source id and holding exactly the shipped files, a tracked file a nested
+ * `.gitignore` names included, and no build output. */
+Deno.test("a sync mirrors the pack into the tree and keeps build output and unchanged file times", async () => {
+  const root = await Deno.makeTempDir({ prefix: "farhelm-boat-sync-" });
+  try {
+    const [checkout, stage, tree] = [`${root}/checkout`, `${root}/stage`, `${root}/tree`];
+    for (const d of [checkout, `${stage}/src`, `${tree}/target`, `${tree}/node_modules`, `${tree}/.ci-nextest`]) {
+      await Deno.mkdir(d, { recursive: true });
+    }
+    const old = new Date("2026-01-01T00:00:00Z");
+    // The tree as an earlier sync and build left it.
+    for (const [path, text] of [["same.txt", "same"], ["changed.txt", "before"], ["removed.txt", "gone"]]) {
+      await Deno.writeTextFile(`${tree}/${path}`, text);
+      await Deno.utime(`${tree}/${path}`, old, old);
+    }
+    for (const kept of ["target/out.rlib", "node_modules/m.js", ".ci-nextest/cargo-nextest"]) {
+      await Deno.writeTextFile(`${tree}/${kept}`, "build output");
+    }
+    // A stale file in the previous staging directory must not reach the tree.
+    await Deno.writeTextFile(`${stage}/src/removed.txt`, "stale");
+    // The new working copy: `changed.txt` was edited, but carries a time older than the tree's build.
+    await Deno.writeTextFile(`${checkout}/same.txt`, "same");
+    await Deno.writeTextFile(`${checkout}/changed.txt`, "after");
+    await Deno.utime(`${checkout}/changed.txt`, old, old);
+    // Shipped source that a nested `.gitignore` names, as the repository's vendored crates have.
+    await Deno.mkdir(`${checkout}/sub`);
+    await Deno.writeTextFile(`${checkout}/sub/.gitignore`, "Cargo.lock\n");
+    await Deno.writeTextFile(`${checkout}/sub/Cargo.lock`, "lock");
+    await $`tar -czf ${stage}/src.tar.gz same.txt changed.txt sub`.cwd(checkout);
+    await $`bash ${HERE}/sandbox/sync-tree.sh ${stage} ${tree} source-123`.quiet();
+    assertEquals(await $.path(`${tree}/removed.txt`).exists(), false);
+    assertEquals(await Deno.readTextFile(`${tree}/changed.txt`), "after");
+    assertEquals((await Deno.stat(`${tree}/changed.txt`)).mtime! > old, true);
+    assertEquals((await Deno.stat(`${tree}/same.txt`)).mtime!.getTime(), old.getTime());
+    for (const kept of ["target/out.rlib", "node_modules/m.js", ".ci-nextest/cargo-nextest"]) {
+      assertEquals(await Deno.readTextFile(`${tree}/${kept}`), "build output");
+    }
+    assertEquals((await $`git -C ${tree} log --format=%s`.text()).trim(), "boat exec sync of source-123");
+    assertEquals(
+      (await $`git -C ${tree} ls-files`.text()).trim().split("\n"),
+      ["changed.txt", "same.txt", "sub/.gitignore", "sub/Cargo.lock"],
+    );
+    assertEquals(await Deno.readTextFile(`${tree}/sub/Cargo.lock`), "lock");
+    assertEquals((await Deno.readTextFile(`${stage}/source.txt`)).trim(), "source-123");
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+/** `exec` builds in a tree that belongs to one checkout and to a lease that still holds it, so the target check must
+ * refuse an expired lease (its members may be another run's), another checkout's lease (its tree would be wiped), and
+ * an ambiguous member; and `renew` must refuse to revive an expired lease. Uses a temporary scratch for the records. */
+Deno.test("exec only targets a live lease of its own checkout, and renew refuses an expired lease", async () => {
+  const saved = config.scratch;
+  config.scratch = await Deno.makeTempDir({ prefix: "farhelm-boat-exec-target-" });
+  try {
+    const now = 1_000_000;
+    const pool: Member[] = ["a", "b"].map((name) => ({ name, id: `bx_${name}`, type: "large", created: "" }));
+    const lease = (id: string, members: Member[], expires: number, checkout = "/w/a"): Lease => ({
+      id,
+      checkout,
+      label: "",
+      members: members.map((m) => ({ name: m.name, id: m.id })),
+      expires: new Date(expires).toISOString(),
+      disposable: false,
+      created: "",
+    });
+    const ids = ["1", "2", "3", "4"].map((d) => `00000000-0000-0000-0000-00000000000${d}`);
+    await withPoolLock((held) => {
+      writePool(held, pool);
+      writeLease(held, lease(ids[0], [pool[0]], now + 1));
+      writeLease(held, lease(ids[1], [pool[0]], now));
+      writeLease(held, lease(ids[2], [pool[0]], now + 1, "/w/other"));
+      writeLease(held, lease(ids[3], pool, now + 1));
+    });
+    assertEquals(execTarget(ids[0], undefined, "/w/a", now).member.name, "a");
+    assertThrows(() => execTarget(ids[1], undefined, "/w/a", now), Error, "has expired");
+    assertThrows(() => execTarget(ids[2], undefined, "/w/a", now), Error, "belongs to /w/other");
+    assertThrows(() => execTarget(ids[3], undefined, "/w/a", now), Error, "name one with --member");
+    assertEquals(execTarget(ids[3], "b", "/w/a", now).member.name, "b");
+    assertThrows(() => renewedLease(lease(ids[1], [pool[0]], now), 10, now), Error, "has expired");
+    assertEquals(
+      renewedLease(lease(ids[0], [pool[0]], now + 1), 10, now).expires,
+      new Date(now + 600_000).toISOString(),
+    );
+  } finally {
+    await Deno.remove(config.scratch, { recursive: true });
+    config.scratch = saved;
+  }
+});
+
 Deno.test("a docs run's pages spread round-robin over the members it got, in page order within each", () => {
   assertEquals(spread(["a", "b", "c", "d", "e"], 3), [["a", "d"], ["b", "e"], ["c"]]);
   assertEquals(spread(["a", "b"], 3), [["a"], ["b"]]);
@@ -911,8 +987,8 @@ Deno.test("a docs run's pages spread round-robin over the members it got, in pag
 
 Deno.test("docs member limits reject malformed sizes before a capture can be prepared", () => {
   assertEquals(docsMemberLimit("1"), 1);
-  assertEquals(docsMemberLimit(undefined), BUDGET);
-  assertEquals(docsMemberLimit(String(BUDGET + 1)), BUDGET);
+  assertEquals(docsMemberLimit(undefined), config.budget);
+  assertEquals(docsMemberLimit(String(config.budget + 1)), config.budget);
   for (const invalid of ["many", "0", "1.5", "Infinity"]) {
     assertThrows(() => docsMemberLimit(invalid), Error, "--members must be a positive integer");
   }
@@ -937,7 +1013,8 @@ Deno.test("a selected docs run clears only its outputs and invalidates a prior f
 /** Agent workspaces build into a target directory outside the checkout, and test binaries have that path compiled
  * in, so a shard can only find its binaries if the sandbox links that path to the tree's `target/`. Pins when a link is
  * made, that a path which would clobber the source or the tree is refused before anything is packed, and that the
- * command lists what it creates for reset.sh before creating it. */
+ * command lists what it creates for reset.sh before creating it. An exec tree gets the same listing and the `warm`
+ * kind, written last, so a tree whose setup failed halfway is never taken for warm. */
 Deno.test("a target directory outside the checkout is linked to the tree's target/, and risky ones are refused", () => {
   assertEquals(targetAlias("/w/repo", "/w/repo/target"), null);
   assertEquals(targetAlias("/w/repo", "/w/repo/target/"), null);
@@ -968,6 +1045,7 @@ Deno.test("a target directory outside the checkout is linked to the tree's targe
   }
   for (const bad of ["/", "/repo", "/w/a b", "/w/../x", H, `${H}/git/repo`]) {
     assertThrows(() => unpackCommand(bad, `${bad}/target`, []), Error, "unsupported checkout path");
+    assertThrows(() => warmTreeCommand(bad), Error, "unsupported checkout path");
   }
   const own = unpackCommand("/w/repo", "/w/repo/target", ["x.tar.gz"]).split(" && ");
   assertEquals(own[0], `printf '%s\\n' '/w/repo' >${H}/stage/tree`);
@@ -979,38 +1057,7 @@ Deno.test("a target directory outside the checkout is linked to the tree's targe
     "sudo -n rm -rf '/w/target'",
     "sudo -n ln -s '/w/repo/target' '/w/target'",
   ]);
-});
-
-/** Every checkout using a pool shares its scratch and so its one stage record. Pins that a `--reuse-stage` rerun goes
- * only to members holding this checkout's staged tree, that a later run on a member takes it from whichever checkout
- * held it, that the shapes earlier versions wrote (which named no checkout, or one that may be stale) count as nothing
- * staged, and that a malformed record does too. */
-Deno.test("a reused stage must be this checkout's", () => {
-  let stage = restage({}, "/w/a", ["m1", "m2"]);
-  stage = restage(stage, "/w/b", ["m3"]);
-  assertEquals(stagedMembers(stage, "/w/a"), ["m1", "m2"]);
-  assertThrows(() => stagedMembers(stage, "/w/c"), Error, "no staged tree from /w/c");
-  stage = restage(stage, "/w/b", ["m2"]);
-  assertEquals(stage, { "/w/a": ["m1"], "/w/b": ["m2"] });
-  stage = restage(stage, null, ["m1"]);
-  assertEquals(stage, { "/w/b": ["m2"] });
-  assertEquals(parseRustStage(JSON.stringify(stage)), stage);
-  for (const old of ['["m1"]', '{"repo":"/w/a","members":["m1"]}', '{"/w/a":"m1"}', "null", "not json"]) {
-    assertEquals(parseRustStage(old), {});
-  }
-});
-
-Deno.test("the default prefix is derived from the checkout's directory name", () => {
-  assertEquals(defaultPrefix("/home/u/git/Farhelm_Main.2"), "farhelm-boat-farhelm-main-2-");
-});
-
-Deno.test("an exec's frames give its output and exit code, and say when the exit frame never came", () => {
-  const frames = [
-    '{"type":"attached"}',
-    '{"type":"stdout","data":"a\\n"}',
-    '{"type":"stderr","data":"b\\n"}',
-    '{"type":"exit","exitCode":3}',
-  ].join("\n");
-  assertEquals(readFrames(frames, 3), { code: 3, out: "a\nb\n", sawExit: true });
-  assertEquals(readFrames('{"type":"stdout","data":"x"}', 143), { code: 143, out: "x", sawExit: false });
+  const warm = warmTreeCommand("/w/repo").split(" && ");
+  assertEquals(warm[0], `printf '%s\\n' '/w/repo' >${H}/stage/tree`);
+  assertEquals(warm.at(-1), `printf 'warm\\n' >${H}/stage/kind`);
 });
