@@ -1,3 +1,20 @@
+### Since the last review
+
+At landing, the monitor blocked on what Error means for an Antigravity (ACP) session, and the answer widened it (the
+fifth block below). Applying that answer and the reviews that followed changed four PRs; none was added or dropped:
+
+- #5246 (protocol, helm and CLI): two spec summaries, the launch choices of the script agents use to drive the desktop
+  app in tests (it did not know the new type), and the agent listing end-to-end test.
+- #5247 (the supervisor, with the helm and protocol code those changes need): the Error rules in the approved words; a
+  Stop during startup shows Exited; the agent CLI's Delete and uninstall treat a failed session as possibly running, and
+  uninstall's refusal says how to clear it.
+- #5248 (the desktop app): Stop, Delete and Replace of a failed session work again and ask first, with wording that says
+  the agent may still be running.
+- #5249 (docs): Read the session list's Error line, a note on Stop, restart, and resume that Delete of a failed session
+  still asks, and the uninstall paragraph on Manage hosts.
+
+#5245 (the agent host) is unchanged apart from being rebased onto current main.
+
 ### What this was about
 
 The TODO entry asked Farhelm to support agents it drives directly, over a protocol, instead of through their terminal
@@ -25,11 +42,11 @@ What landed:
 - **Docs.** The Work in a session page, the agent pages and the CLI reference describe all of this. Changed pages, all
   by title: Supported agents, Antigravity, Agent wrappers, Custom commands, Agent hook injection, Security model, The
   pieces, What survives what, Approve what agents do, Keyboard shortcuts, Manage hosts, New terminals, Read the session
-  list, Settings, Start a session, Stop, restart, and resume, and Work in a session. The website's manifest maps the new
-  directly integrated agents part to them.
+  list, Settings, Start a session, Stop, restart, and resume, and Work in a session. The product spec gained a part for
+  directly integrated agents, and the docs site's list of which pages cover which part names these pages for it.
 
-Four blocks came up during execution, and the landing monitor answered each on your behalf (the plan's Decisions,
-2026-12-10):
+Five blocks came up, four during execution and one at landing, and the landing monitor answered each on your behalf (the
+plan's Decisions, 2026-12-10):
 
 - **Restart's "why unavailable" text** (R-1DHJ0, R-C34JG). The old text promised that Restart would become available as
   soon as the session started, which is false when the agent cannot continue conversations. The reason the desktop app
@@ -37,17 +54,28 @@ Four blocks came up during execution, and the landing monitor answered each on y
   the session and point to Restart with… (the app's reason also keeps the feedback invitation). When the supervisor
   already knows the agent cannot continue the conversation, it refuses the Restart and names the conversation the
   session kept.
-- **Text size.** The transcript and prompt editor follow the terminal text size. A new rule in the directly integrated
-  agents' part states this, and R-7V91N and R-WQ1JJ point to it.
-- **Two rules from the third block.** A custom agent saved under a word that later becomes a built-in type keeps working
-  except under `--agent`, stated in R-8TTK1 with pointers from R-4R0NA, R-WF3TF and R-ZZXEG. Focus "home" in these
-  sessions is the agent's surface, stated in R-S0XCJ's summary.
+- **Text size.** The question was whether the new view follows the terminal text size setting. The answer: the
+  transcript and prompt editor follow it. A new product rule states this, and the two text-size rules for terminals
+  point to it.
+- **Two rules from the third block.** First, a custom agent saved under an ID that later becomes a built-in type keeps
+  working everywhere except `farhelm agent --agent <ID>`, which then names the built-in type (R-8TTK1; the rules on
+  `--agent`, on the agents listing and on what agents are taught point to it). Second, when nothing holds keyboard
+  focus, it goes to the session view in these sessions, as it goes to the agent's terminal in a terminal session
+  (R-S0XCJ).
 - **When the blocked mark clears** (R-KAMR0). In these sessions, sending the agent a prompt, answering its permission
   question or cancelling its turn clears the blocked mark, the way typing in a terminal does; changing its mode or model
   does not. You approved that behavior at planning; the answer put it into the product rule's wording. No code changed.
+- **What Error means for these sessions** (R-NDD3T, R-158VX), raised at landing. An Antigravity (ACP) session's program
+  can start and its launch still fail: the agent does not answer the protocol's opening exchange, a Restart or named
+  start cannot continue its conversation, a Guarded launch cannot be guarded, or the agent stops answering while it
+  keeps running. The answer widened Error to cover these: the session shows Error with the cause, also after the agent's
+  process ends. Both product rules now say so, in the approved words. The same answer listed five fixes, all made: two
+  spec summaries (what the Antigravity (ACP) launch runs, and how a launch hands the agent host its pipes), two stale
+  comments, the test-driving script's launch choices, and the agent listing end-to-end test, plus one run of the whole
+  `farhelm` end-to-end suite.
 
-The last rounds applied that fourth answer, re-ran the whole-stack spec-compliance review, and rebased the stack onto
-the ssh-host-credentials plan, which landed meanwhile.
+The last rounds applied that fifth answer. Their reviews found that a failed session's agent, which stays running and
+idle until you act, could not be ended from the desktop app at all; the fixes are under "Things you should know".
 
 ### Things you should know
 
@@ -55,14 +83,35 @@ the ssh-host-credentials plan, which landed meanwhile.
   conversation (resume and load), so Restart works with it. This was checked with the protocol's start-up handshake
   only, with no model turn. That handshake does not show the agent's modes, though. Whether `agy` offers the mode that
   Guarded needs is unverified; see the next item.
-- **A Guarded launch that cannot be guarded fails.** If the agent offers no auto-approval mode to switch off, or refuses
-  the switch, the launch fails instead of running unguarded. If real `agy` turns out to offer no modes, every
-  default-mode launch of this agent fails until that is fixed.
+- **A Guarded launch that cannot be guarded fails.** Guarded needs the agent in an asking mode (one where it asks before
+  it acts). If the agent is in none and offers none, or refuses to switch to one, the launch fails instead of running
+  unguarded. If real `agy` turns out to offer no modes, every default-mode launch of this agent fails until that is
+  fixed.
 - **Restart never starts a new conversation in place of the old one.** If the agent cannot continue the kept
   conversation, Restart fails and the session keeps it. The error names its ID, and Restart with… on another launch can
   continue it. A named start (`--conversation <ID>`) that cannot continue fails the same way. The plan's outline first
   had it open a new conversation with a warning; the product rules on Restart do not allow that, so the stack follows
   the rules.
+- **A failed Antigravity (ACP) session can still have a running agent.** When the protocol session fails, the agent's
+  process can stay running, idle, until you stop, restart, replace or delete the session. The landing-round reviews
+  found that the desktop app read such an Error row as "nothing runs", like a terminal agent's Error (a program that
+  never ran), so the supervisor refused its Stop, Delete and Replace and the agent could not be ended from the app. Now
+  those work. Delete and Replace ask first, unless Skip session confirmations is on, and the question says the agent
+  failed and may still be running. Restart's confirmation says the agent failed rather than that it never started.
+- **The cost of that fix** (R-5939G). For a terminal session, Stop from a row that shows the agent ended carries a
+  guard: if the command line or another agent restarted the agent after the row was drawn, the supervisor refuses rather
+  than end the new run (R-9BG71). A failed Antigravity (ACP) row cannot carry that guard, since its agent may be running
+  either way, so a Stop in that window ends the restarted agent too. Fixing that needs the Stop request to name which
+  run it means, which is a protocol change.
+- **The agent CLI and uninstall follow the same reading.** An agent deleting such a session with `farhelm` needs
+  `--stop-if-running`, as for a running one. Uninstalling Farhelm from a host names it among the running sessions that
+  block the uninstall, and keeps doing so after you stop it: the session still shows Error, and the session list carries
+  nothing that shows its agent has since ended. Delete clears it; a Restart or Replace clears it only once the new run
+  is stopped without failing again. The refusal names such sessions and says to delete them, and the Manage hosts page
+  and the changelog entry say the same. The helm's uninstall rule (R-K8PV2) records this as an accepted gap. Terminal
+  sessions showing Error are unchanged.
+- **A Stop during startup shows Exited.** If you stop an Antigravity (ACP) session before its protocol session opens, it
+  shows Exited, as a stopped terminal session does, not Error with "the agent ended before its session opened".
 - **A refusal sticks after an agent update.** Once a run is known to be unable to continue conversations, Restart on the
   same launch keeps being refused even after the agent is updated. Changing a launch setting clears it.
 - **The YOLO shield after a supervisor restart.** If the agent switched itself or was switched to an unrestricted mode,
@@ -83,9 +132,9 @@ the ssh-host-credentials plan, which landed meanwhile.
     pipes. In round 2 Opus asked to add close-stdin, for a stop that only closes input. I kept it out because nothing
     needs it, and a later version can add it for new hosts without breaking old ones. By the last round, both reviewers
     agreed with leaving all three out.
-- **A golden test is now immune to key order.** The test that pins the supervisor's saved delivery intents compares them
-  as decoded JSON, not as text. A workspace build that includes the desktop app changes JSON key order, and the standard
-  workspace test run would otherwise have failed on it.
+- **A fixture comparison no longer depends on key order.** The test that compares what the supervisor saves for an agent
+  session (its checkpoint) against recorded samples now compares decoded JSON, not text. A workspace build that includes
+  the desktop app changes JSON key order, and the standard workspace test run would otherwise have failed on it.
 - **One regression was caught in review.** An intermediate fix had dropped the setting that stops Git from prompting in
   the post-clone command of a managed checkout. It was restored and is pinned by a test.
 - **Remote links in the transcript.** In a remote session, clicking a link to a loopback address opens it on the Mac,
@@ -108,10 +157,10 @@ the ssh-host-credentials plan, which landed meanwhile.
 These are follow-up candidates only; none blocks landing.
 
 - **Restart and launch behavior:**
-  - Check whether the installed `agy` offers the asking mode Guarded needs (a mode in which the agent asks before it
-    acts): one real Antigravity (ACP) launch in the default mode settles it. Recommended first, since a missing mode
-    means every default launch fails (see above). The check run here used only the start-up handshake, which does not
-    report modes; an agent reports them when a session opens.
+  - Check whether the installed `agy` offers the asking mode Guarded needs: one real Antigravity (ACP) launch in the
+    default mode settles it. Recommended first, since a missing mode means every default launch fails (see above). The
+    check run here used only the start-up handshake, which does not report modes; an agent reports them when a session
+    opens.
   - If it turns out `agy` cannot be guarded, a Guarded launch could run unguarded with a warning instead of failing.
     That is a product decision; I recommend keeping the failure unless the check above shows `agy` offers no asking mode
     at all.
@@ -122,26 +171,41 @@ These are follow-up candidates only; none blocks landing.
     Antigravity (ACP) it says "as soon as it starts", as it does for Goose. That is false only for an agent that cannot
     continue conversations, and the approved wording of R-C34JG kept this per-agent timing, so it stayed. I recommend
     leaving it while the installed `agy` can resume.
-  - The desktop app asks for Restart consent only while the agent is working.
-  - The recovery card points to Restart with… in the Restart menu rather than offering it on the card.
+  - If the supervisor has stopped retrying a session whose agent host it cannot use, it needs consent to stop that host
+    before a Restart, but the desktop app gives that consent only while the agent is working, so a Restart from the app
+    there is refused with no way to consent. I recommend having the app ask in that state too; it is a small change in
+    the app's Restart confirmation.
+  - When a Restart fails, the card the session view shows still leads with "choose Replace" and only mentions Restart
+    with… in the Restart menu. A Restart with… button on the card would save a step; I recommend it as a small
+    follow-up.
 - **Terminal host spec:** the terminal host's own spec does not yet mark the message-kind ranges the agent host uses as
   reserved. Both permanence reviewers suggested it. The terminal host's spec changes only under its own change policy,
   so this plan left it alone.
-- **Checkout preparation for a managed checkout:** it turns off Git's terminal prompts but leaves graphical askpass
-  helpers to the user's setup. Background Git turns those off.
+- **Checkout preparation for a managed checkout:** for these sessions, which have no terminal, the clone or update turns
+  off Git's terminal prompts, so a checkout that needs credentials fails instead of hanging. It does not also turn off a
+  graphical password helper the host may have configured, which Farhelm's own background Git operations do. On a host
+  with one, the preparation could wait on a prompt nobody sees. I recommend turning those off too, the way background
+  Git does.
+- **Uninstall refusal quoting (already on main):** the refusal that names sessions blocking a host's uninstall shows
+  each title in doubled quotes (`""my session""`), because the title is quoted once by the helper that escapes it and
+  again around it. A one-line fix, left alone here because it predates this plan.
 - **Desktop app:**
-  - The vendored UI framework ignores a file dropped right after a key press until the pointer moves. This affects
-    terminals too. Fixing it needs a change to the vendored code with its patch file.
+  - The UI framework the app is built on ignores a file dropped right after a key press until the pointer moves. This
+    affects terminals too. Fixing it needs a change to Farhelm's patched copy of that framework.
   - A refused prompt could clear its "sending…" right away, but that needs the protocol to name the refused prompt.
-- **Wording and test cleanups:**
-  - Code comments still say "superseded agent hosts" where the specs say "agent terminal host".
-  - One protocol type's doc cites an Antigravity-specific rule.
-  - Named-start tests cannot tell "a prompt was given" from "which failure path ran".
+- **Wording and test cleanups** (none changes behavior):
+  - Some code comments use an older name for the terminal host that runs an agent than the specs use.
+  - One protocol type's documentation cites an Antigravity-specific rule where a general one would do.
+  - The tests of a new session that names a conversation cannot tell whether an initial prompt was given apart from
+    which failure path ran, since the two coincide in every case they cover.
 - **Spec items recorded, not fixed:**
   - R-A70GF says a refused prompt "comes back only as a warning", but past a backlog of refusals the warning is dropped.
-  - R-AVXBQ's summary pointer could be clearer.
-  - No test pins a thought that starts folded (R-F20D9), or a burst of refusals larger than the backlog.
-  - The post-clone setting could also be pinned end to end.
+  - The summary of the rule on what Restart with offers for these sessions (R-AVXBQ) could point more clearly at its
+    detail.
+  - No test pins that the agent's thinking starts folded in the transcript, or a burst of refusals larger than the
+    backlog.
+  - The setting that stops Git from prompting after a managed checkout's clone is pinned by a unit test only; an
+    end-to-end test could pin it too.
   - Three product rules still speak of the agent's "terminal" where a directly integrated agent has its session view
     instead: R-8QPR7 (the agent explains itself in its own terminal), R-ZNH3T (the user's own typing in its terminal)
     and R-0XTTT (paths printed in terminal output can be downloaded; the transcript's paths are covered by R-Z6HX9 in
@@ -164,16 +228,33 @@ These are follow-up candidates only; none blocks landing.
     a prompt clearing it, as R-KAMR0 now does.
   - The credentials rule for agent spawns (R-865TB) lists agent, tab and Restart spawns in its detail but not a directly
     integrated agent's spawn, which does get the credentials (the launch internals' R-N26NZ says so).
-  - One history entry of this plan calls R-0T985's edit maintainer-approved; it was an ordinary rewording that kept the
-    meaning.
+  - One spec history entry of this plan calls an edit to a product rule (R-0T985) maintainer-approved; it was an
+    ordinary rewording that kept the meaning.
+  - The session list's product rule on which sessions count as ended (R-3V5KZ) glosses ended as "stopped, exited,
+    interrupted or never started". A failed Antigravity (ACP) session counts as ended for bulk Restart and Replace,
+    which is right, but its agent did start. Rewording the gloss (for example "or Error") is a product-rule edit, so it
+    was left for you.
+  - Two more summaries read narrower or wider than they now are. R-0WZW2 says a wrapper exiting 127 makes the session
+    Exited, while for these sessions that is Error under R-158VX's new exception. R-ZT4FW speaks of pasting or dropping
+    into a session terminal, though the session view classifies pastes and drops the same way.
+  - Two smaller tightenings were suggested. The rules on the error output quoted when a program never started (R-NB4RF,
+    R-2SM19) could say that a closed protocol stream's quote is a different one. The rule that a user's Stop shows
+    Exited (R-ZKTPS) could point in its summary at the exception in its detail.
+  - Instead of giving up the restarted-agent guard for a failed Antigravity (ACP) row (above), the Stop request could
+    carry which run the row showed, so the supervisor could still refuse a Stop of a newer run. That is a protocol
+    change and a follow-up candidate.
+  - Likewise, the session list could show that a failed Antigravity (ACP) session's agent has ended after a Stop (for
+    example with the "stopped by user" note a stopped session carries). Uninstall could then clear after a Stop instead
+    of needing a Delete, and the app would stop warning about an agent that is gone. Also a protocol addition.
 - **Open question: how much testing the agent host needs.** Its internal spec records an open question (R-1JM4B): should
   the agent host get the coverage bar and mutation testing the terminal host has? The terminal host must stay compatible
   with every running copy, and the agent host has the same constraint. The options are the terminal host's full bar
-  (most protection, and its CI cost), a bar for the protocol code only, or leaving it at the golden protocol fixtures
-  and unit tests it has now. I recommend the protocol-only bar: a wire mistake there is what would strand running
-  sessions across an update. Nothing in this work depends on the answer.
-- **Missing direct-agent tests.** Paste into the prompt editor, Paste via file upload making an attachment chip, the
-  Edit menu item and the refusal while disconnected have no tests of their own (the terminal halves do).
+  (most protection, and its CI cost), a bar for the protocol code only, or leaving it at the recorded protocol samples
+  its tests compare against and the unit tests it has now. I recommend the protocol-only bar: a wire mistake there is
+  what would strand running sessions across an update. Nothing in this work depends on the answer.
+- **Missing session view tests.** Paste into the prompt editor, a paste that uploads a file and adds an attachment chip,
+  the Edit menu's paste item, and the session view refusing input while disconnected have no tests of their own (the
+  terminal versions do). I recommend adding them as a small follow-up.
 
 ### The PRs
 
@@ -185,13 +266,51 @@ These are follow-up candidates only; none blocks landing.
 
 ### Checks
 
+The checks below come in the order the work happened: rounds before the rebase, the rebase onto main, then the landing
+rounds. The landing rounds changed code in four places: the supervisor (what a failed session shows), the helm (the
+agent CLI's Delete and uninstall), the protocol crate (one shared check of whether an agent is known to have ended) and
+the desktop app (Stop, Delete, Replace and Restart of a failed session). The landing-round runs cover those changes; the
+earlier runs still cover everything else, which those rounds did not touch.
+
+**At landing.** The landing monitor's runs had two failures. The workspace run (00b93976) failed the agent listing
+end-to-end test, which the fifth block's fixes covered. The desktop app's end-to-end smoke run failed once on its Remove
+host step (26da7a00) and passed on a re-run of the same tree (b3b50e68); the monitor recorded it as a single
+observation, not a finding against this plan, since the stack does not touch that flow.
+
+**Run in the landing rounds**, after the fifth answer:
+
+- The whole `farhelm` end-to-end suite at the first landing-round tip: run 002787bc, 588/588 passed. The zsh case was
+  not exercised (zsh is not installed in the test environment). The fixed agent listing test passed.
+- Supervisor status and direct-agent tests: runs 2ea222ca (96/96) and 3c0a20f1 (76/76).
+- Protocol, supervisor and helm tests for the shared "may still be running" reading, the agent CLI's Delete and
+  uninstall: run e69dc695, 484/485. The one failure was the checkpoint fixture test, whose readable copies of the saved
+  status needed the new flag; the saved bytes did not change. Fixed and re-run as part of 3c0a20f1.
+- Desktop app session list, shortcuts, desktop and session pane tests, which hold all the changed app code: runs
+  c0d95415 and b09af026, 870/870 each. No recorded screen image of the app shows a failed Antigravity (ACP) session, so
+  the changed confirmation wording needed no image update.
+- End-to-end tests for these sessions, the agent listing and the agent relay's Delete, after the desktop app and agent
+  CLI fixes: run 5686af24, 25/25 passed (the zsh case again not exercised). The fixes after it changed only the
+  uninstall refusal's text, spec and docs wording, and unit tests, which the runs below cover. No end-to-end test covers
+  uninstall; its check is covered by the helm's unit tests.
+- The shared "agent known ended" answer for every agent type and status, the agent CLI's Delete guard and uninstall's
+  refusal: run 24bae5e0, 13/13 passed; after later fixes, runs a7311e4f and 01a5344e, 11/11 each. Run 093b263a in
+  between failed one new assertion of mine that assumed how titles are quoted (see the follow-ups); the assertion was
+  fixed.
+- The changelog fragment format check: clean.
+- The test of the test-driving script's launch choices: passed.
+- `cargo clippy --all-targets` on the protocol, supervisor, helm and desktop app crates: clean apart from main's helm
+  ntfy warning.
+- Test-sleep checker: 311 delays, none without a reason. Website build: 41 pages, all internal links valid.
+  `scripts/spec-for check` at the tip: 0 errors.
+
 **Run after the final rebase** onto main with the ssh-host-credentials plan (it moved this stack's protocol bump to 97
-and merged manifests, history files and the Settings golden list; the code itself merged without conflicts):
+and merged spec manifests, spec history files and the list of the Settings screen's recorded images; the code itself
+merged without conflicts):
 
 - `cargo nextest run` on the protocol crate's unit tests, the supervisor's service, launch and direct-agent unit tests,
   and the helm's client, credentials and checkout-config unit tests: run 3b92cba5, 1442/1442 passed.
-- GPUI golden scenes (`scripts/check-gui-goldens.py`): run 8d78bf39, no differences. Both plans changed scenes, so this
-  confirms the merged list matches what the tip draws.
+- The desktop app's recorded screen images (`scripts/check-gui-goldens.py`): run 8d78bf39, no differences. Both plans
+  changed images, so this confirms the merged set matches what the tip draws.
 - `cargo clippy --all-targets` on the protocol, helm, helm client, supervisor, agent host, `farhelm` and desktop app
   crates: no warnings from this stack. The one warning, unused code in the helm's ntfy settings, is on main too.
 - Website build (`bun install --frozen-lockfile`, `bun run build`), re-run after the rebase: 41 pages built, all
@@ -202,20 +321,21 @@ and merged manifests, history files and the Settings golden list; the code itsel
 **Run in the rounds before the rebase:**
 
 - The direct-agent test selection (`cargo nextest run -p farhelm-supervisor --lib`, `direct_agent::` and
-  `direct_agents::`), with the YOLO latch test: runs b89a6698 and, after its assertions were extended, 81c21f0c, each
-  82/82 passed.
+  `direct_agents::`), with the test of the YOLO shield after a supervisor restart: runs b89a6698 and, after its
+  assertions were extended, 81c21f0c, each 82/82 passed.
 - The checkout preparation test (`launch::tests::git_preparation_prompts_only_when_the_launch_has_a_terminal`): runs
   ae7513b7 and ea49ca71, each 1/1 passed.
 - `cargo fmt`, dprint and the test-sleep checker (310 delays, none without a reason) at each round.
 
-**Reused from earlier rounds**, still covering the code as delivered. Since those runs, the code changes were the YOLO
-latch fix and its test (covered above), comments, spec text and one test, plus the rebase, whose code merged cleanly and
-is covered by the post-rebase runs above.
+**Reused from earlier rounds.** Between these runs and the landing rounds, the code changed only in the YOLO shield fix
+and its test (covered above), comments, spec text and one test, plus the rebase, whose code merged cleanly and is
+covered by the post-rebase runs above. The landing rounds' code changes are covered by the landing-round runs. The
+desktop app's full run (1e0d1afd) predates the app changes, which the 870-test runs above cover.
 
-- Fake-ACP end-to-end suite for these sessions: run 1551f9f0, 16/16, and earlier run 1586dbbf, 15/15. In both, the zsh
-  case returned early because the machine has no zsh, so it was not exercised.
+- End-to-end suite for these sessions against a stand-in ACP agent: run 1551f9f0, 16/16, and earlier run 1586dbbf,
+  15/15. In both, the zsh case was not exercised.
 - Restarting host agents: runs 9ed915ff and 65e7d9e9, 38/38 each.
-- PR 3's end-to-end suite: d38f4f66, 34/34.
+- #5247's end-to-end suite: d38f4f66, 34/34.
 - Structured launches and containerized sessions: 39a00ab3, 20 passed.
 - Unit tests:
   - supervisor and protocol direct-agent tests: 27fd614b, 95/95;
@@ -223,42 +343,56 @@ is covered by the post-rebase runs above.
   - agent-kind and drift units: 11d2ab5c, 218/218;
   - protocol, helm and desktop app: 033366e5, 727 passed;
   - desktop app: 1e0d1afd, 1523/1523.
-- The golden checkpoint test: 317096ce with the desktop app in the build and c3b423b4 without it, 8/8 each.
+- The checkpoint fixture test: 317096ce with the desktop app in the build and c3b423b4 without it, 8/8 each.
 
 **Earlier failures, all fixed:**
 
-- a2753677 (94/95) and dbfdeaed (299/300): the golden checkpoint key-order failure described above.
+- a2753677 (94/95) and dbfdeaed (299/300): the checkpoint key-order failure described above.
 - e503fa6d: a drift unit test failed; it was fixed and re-run as 75f82cc8, which passed.
 
 **Skipped:**
 
 - Supervisor end-to-end tests after the rebase: main's change delivers credential files and leaves the spawn path's
   readers alone, and the direct-agent spawn code merged without conflicts; the unit tests above cover both sides.
-- Supervisor end-to-end tests in the last rounds before the rebase: the latch change is in the driver's restore logic,
-  which the unit tests drive directly; the other changes were comments and test assertions.
+- Supervisor end-to-end tests in the last rounds before the rebase: the YOLO shield change is in how the supervisor
+  restores a session after a restart, which the unit tests drive directly; the other changes were comments and test
+  assertions.
 - Full workspace runs: no change the targeted runs above do not cover.
 
 ### Review gate
 
-- **Protocol permanence (PR 1).** GPT 6.2 Sol and Opus 5.5, both at high effort, reviewed the agent host's protocol
-  until neither had an open finding.
+- **Protocol permanence (#5245).** GPT 6.2 Sol and Opus 5.5, both at high effort, reviewed the agent host's protocol
+  until neither had a finding above low.
 - **Per-PR reviews.** Every PR passed an Opus 5.5 high-effort review gate, and every PR that edits a spec passed the
   spec-compliance review.
 - **Whole-stack spec-compliance review, twice.** First at the old base, in four shards. Every finding it tagged "fix in
-  this work" was fixed in its own PR:
+  this work" was fixed in the PR it concerned:
   - a launch-refusal sentence that went beyond its approval was dropped;
   - summary pointers were added where details carried exceptions;
   - modules now declare the dependencies and parts they use;
   - the YOLO shield's restart behavior was fixed (see above);
   - a few comments and history lines were corrected.
 
-  Follow-up rounds reviewed those fixes: two delta spec-compliance reviews (three shards, then two) and Opus 5.5
-  high-effort gates. Their findings were wording and citations, all fixed.
+  Follow-up rounds reviewed those fixes: two spec-compliance reviews of just the changes (split three ways, then two)
+  and Opus 5.5 high-effort gates. Their findings were wording and citations, all fixed.
 
-  Then again after the rebase, over the whole stack, in four shards. Three shards were clean. The lead found two things
-  to fix: the supervisor's direct-agent module did not declare that it can affect the saved-credentials promises (its
-  spawn decides what reaches the agent), and one history entry was out of date order. Both were fixed and checked by an
-  Opus 5.5 gate. That review also confirmed that the rebase kept both sides of every merged rule and manifest, and that
-  these sessions follow the new credential rules.
-- **Nothing blocks landing.** No finding needed the maintainer beyond the four blocks already answered. The rule wording
+  Then again after the rebase, over the whole stack, in four shards. Three shards were clean. The shard that also checks
+  the whole found two things to fix: the supervisor's direct-agent module did not declare that it can affect the
+  saved-credentials promises (its spawn decides what reaches the agent), and one history entry was out of date order.
+  Both were fixed and checked by an Opus 5.5 gate. That review also confirmed that the rebase kept both sides of every
+  merged rule and manifest, and that these sessions follow the new credential rules.
+- **Landing rounds.** The fifth answer's edits got a whole-stack spec-compliance review in four shards and an Opus 5.5
+  high-effort gate. They found the problems with failed Antigravity (ACP) sessions described above: the app could not
+  end them, and a Stop during startup showed Error. The next round's fixes got a three-shard spec-compliance review and
+  a gate, which found that the startup check missed a report carrying the agent's error output, and that the agent CLI
+  and uninstall still read failed sessions as ended. Those fixes got an Opus 5.5 gate that also checked the rules they
+  touch. It found that uninstall's refusal told you to stop a failed session, which does not clear it, plus a rule
+  summary that overstated when a Stop shows Exited, an accepted gap not marked as one, and a test that missed one
+  branch; all fixed. A last Opus 5.5 gate on those fixes found that Restart or Replace does not reliably clear the
+  uninstall block either, so the refusal and docs now point to Delete, the helm's uninstall rule (R-K8PV2) records the
+  block as an accepted gap, and the changelog entry carries it as a caveat. A final Opus 5.5 gate found nothing above
+  low: the gap's wording was too strong, the refusal should name the sessions it means, and a test could not tell a
+  terminal agent's Error apart; all fixed as it proposed. I did not run another gate on those last edits, since each was
+  the reviewer's own wording or test.
+- **Nothing blocks landing.** No finding needed the maintainer beyond the five blocks already answered. The rule wording
   gaps and the testing question are listed above for you, with the other record-only findings.
