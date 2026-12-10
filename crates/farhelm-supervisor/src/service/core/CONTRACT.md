@@ -32,7 +32,7 @@ reason = "about 75 report-admission and restart rules, most of them per-harness 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "59 rule summaries come to 9.2 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "58 rule summaries come to 9.1 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Supervisor lifecycle verbs
@@ -115,7 +115,7 @@ admission decides is in this module's `INTERNALS.md`.
 - R-5AZYG: (Dormant) Prompt delivery holds the target's lifecycle claim through the last send and needs a live agent
   terminal reading Running or Idle.
 - R-ZD519: (Dormant) Delivery is one bracketed paste then the submit bytes, as two confirmed sends without taking over a
-  viewer, and is refused unless the emulator records bracketed paste on.
+  viewer, and is refused unless the emulator has caught up with its host and records bracketed paste on.
 - R-E4NJS: (Dormant) Prompts have no queue, receipt store or idempotency key; a lost or failed reply may follow partial
   or complete input, so a retry is a new send.
 - R-76E2N: Ordinary attached-client typing is never status-gated; the status check belongs only to the agent-requested

@@ -66,16 +66,16 @@ reason = "65 rule summaries come to 9.9 KB, over the 3.0 KB summary cap for a mo
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "17 rule summaries come to 3.0 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "18 rule summaries come to 3.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Agent kinds
 
 What the rest of the supervisor, the launch shim and running sessions may rely on from the per-harness layer: what a
 launch's placeholders become at spawn, which reporter surfaces stay frozen across versions, the files Farhelm owns in an
-agent's configuration, and how the Claude trust edit behaves when it cannot run. The map of where each per-harness
-answer lives is the module docs of `crates/farhelm-supervisor/src/agent_kind/mod.rs`; user-visible per-harness behavior
-is in the harness parts.
+agent's configuration, which keys submit a running-agent prompt, and how the Claude trust edit behaves when it cannot
+run. The map of where each per-harness answer lives is the module docs of
+`crates/farhelm-supervisor/src/agent_kind/mod.rs`; user-visible per-harness behavior is in the harness parts.
 
 ## Summary
 
@@ -117,6 +117,11 @@ is in the harness parts.
   Antigravity's is a Farhelm plugin under its config's `plugins/farhelm/` (SessionStart, Stop).
 - R-DZ94T: The persistent hook command uses the stable `farhelm` forwarder without `--announce`, and the hook files hold
   no Farhelm token or session identity.
+
+**Running-agent prompt delivery (dormant)**
+
+- R-D8ZF7: (Dormant) Claude's submit is CR and Codex's is Tab, at both Running and Idle; another delivery route goes
+  behind the same per-kind strategy seam.
 
 **Claude workspace trust**
 
@@ -280,6 +285,11 @@ The tracked launch supplies its credential in the environment.
 Why: these callbacks also run outside Farhelm.
 
 enforced_by: review
+
+### R-D8ZF7: Prompt submit bytes per kind
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::prompt_strategies_pin_the_verified_submit_keys_and_supported_kinds
 
 ### R-A1G8J: When the Claude trust edit is skipped
 

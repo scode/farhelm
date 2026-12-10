@@ -143,8 +143,6 @@ are the child module `crates/farhelm-supervisor/src/service/core/host_handover`.
 
 - R-2PJ97: (Dormant) No activity or attachment lock is held across an await, and prompt delivery never takes the
   target's agent-request fence.
-- R-D8ZF7: (Dormant) Claude's submit is CR and Codex's is Tab, at both Running and Idle; another delivery route goes
-  behind the same per-kind strategy seam.
 
 ## Rules
 
@@ -618,8 +616,3 @@ enforced_by: review
 Why: crossing prompt requests must not wait for each other's relay fences.
 
 enforced_by: review
-
-### R-D8ZF7: Prompt submit bytes per kind
-
-enforced_by:
-test:crates/farhelm-supervisor/src/agent_kind/mod.rs::prompt_strategies_pin_the_verified_submit_keys_and_supported_kinds
