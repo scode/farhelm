@@ -798,6 +798,146 @@ async fn schema_107_upgrade_clears_subscription_delivery_on_next_connect() {
     assert_eq!(f.operations(), before, "the upgraded host has settled");
 }
 
+/// Why it matters: a schema 106 helm recorded a Claude launch stamp only after
+/// it had settled the legacy settings stamp as Cleared, either by removing its
+/// old keys from `~/.claude/settings.json` or, on a host it never wrote them
+/// to, directly (R-CN0ND). So a host it gave a Claude subscription login
+/// through the launch credentials file holds Cleared beside a Subscription
+/// launch stamp, unlike the record the test above plants. The upgrade must
+/// clear only the launch stamp, so the next connection drops the token
+/// (R-VRQS8), while the Cleared legacy stamp keeps the one-time settings
+/// cleanup from running again over settings that are now the user's (R-Q15H7).
+/// Specified: before the upgrade, the planted schema 106 record does not decode
+/// at all, because the Subscription stamp no longer exists. Reopening the store
+/// runs schema 107. Afterwards the stored JSON holds `"claude": "Cleared"`
+/// unchanged, a null `claude_environment` and no `codex_auth` key, and keeps
+/// every other field exactly as planted. Delivery's own reader decodes it with
+/// the legacy stamp Cleared, the launch stamp unknown and every sibling stamp
+/// as planted. No connection runs: the test above covers what the next
+/// connection does with an unknown launch stamp.
+#[farhelm_testtrace::test]
+async fn schema_107_clears_only_the_launch_stamp_of_a_cleaned_up_subscription_host() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("helm.db");
+    let store = HelmStore::open(&path).await.unwrap();
+    let mut f = Fixture::with_store(root, store, true).await;
+    f.admit().await;
+    assert!(
+        f.delivery.read_record(&f.row).await.is_ok(),
+        "premise: the host's record reads before anything is planted"
+    );
+
+    // The record a schema 106 helm left on a host after settling its legacy
+    // Claude settings and delivering a Claude login. `codex_auth` is null because
+    // a schema 106 helm wrote the key even for a host that never got a Codex login.
+    let work = f.stamp("work", 1).await;
+    let planted = serde_json::json!({
+        "home": f.home,
+        "claude": "Cleared",
+        "claude_environment": {"Subscription": {"name": "claude-work", "revision": 2, "incarnation": "fixture-claude"}},
+        "claude_onboarding_seeded": true,
+        "codex": "Cleared",
+        "codex_environment": {"Endpoint": {"base_url": "https://codex.example/v1", "credential": work}},
+        "codex_auth": null,
+        "github": {"Token": {"name": "git-work", "revision": 3, "incarnation": "fixture-github"}},
+    });
+    let host = f.row.id;
+    let text = planted.to_string();
+    f.store
+        .conn()
+        .call("plant the schema 106 combined record", move |conn| {
+            conn.execute(
+                "UPDATE hosts SET tensorlake_credential_delivery = ?1 WHERE id = ?2",
+                rusqlite::params![text, host],
+            )?;
+            conn.execute_batch("PRAGMA user_version = 106;")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(
+        f.delivery.read_record(&f.row).await.is_err(),
+        "premise: a Subscription stamp no longer decodes, so only the upgrade can make this record readable"
+    );
+
+    // Reopening runs the upgrade; delivery then reads only the migrated store.
+    let Fixture {
+        _root,
+        home,
+        store,
+        row,
+        backend,
+        delivery,
+        events,
+    } = f;
+    drop((store, delivery));
+    let store = HelmStore::open(&path).await.unwrap();
+    let (version, stored): (i64, String) = store
+        .conn()
+        .call("upgraded combined record", move |conn| {
+            let version = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            let stored = conn.query_row(
+                "SELECT tensorlake_credential_delivery FROM hosts WHERE id = ?1",
+                [host],
+                |row| row.get(0),
+            )?;
+            Ok((version, stored))
+        })
+        .await
+        .unwrap();
+    assert_eq!(version, crate::store::SCHEMA_VERSION);
+    let delivery = CredentialDelivery::new(store.clone(), backend.clone());
+    let f = Fixture {
+        _root,
+        home,
+        store,
+        row,
+        backend,
+        delivery,
+        events,
+    };
+
+    let stored: serde_json::Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(
+        stored["claude"], "Cleared",
+        "a Cleared legacy stamp must survive, or the settings cleanup would run again"
+    );
+    assert_eq!(
+        stored.get("claude_environment"),
+        Some(&serde_json::Value::Null)
+    );
+    assert!(stored.get("codex_auth").is_none());
+    let mut expected = planted.clone();
+    expected["claude_environment"] = serde_json::Value::Null;
+    expected.as_object_mut().unwrap().remove("codex_auth");
+    assert_eq!(
+        stored, expected,
+        "every other field keeps its planted value"
+    );
+
+    let migrated = f.delivery.read_record(&f.row).await.unwrap();
+    assert_eq!(migrated.claude, Some(EndpointStamp::Cleared));
+    assert_eq!(migrated.claude_environment, None);
+    assert_eq!(migrated.home.as_deref(), Some(f.home.as_path()));
+    assert!(migrated.claude_onboarding_seeded);
+    assert_eq!(migrated.codex, Some(EndpointStamp::Cleared));
+    assert_eq!(
+        migrated.codex_environment,
+        Some(EndpointStamp::Endpoint {
+            base_url: "https://codex.example/v1".into(),
+            credential: Some(f.stamp("work", 1).await),
+        })
+    );
+    assert_eq!(
+        migrated.github,
+        Some(GithubStamp::Token {
+            name: "git-work".into(),
+            revision: 3,
+            incarnation: "fixture-github".into(),
+        })
+    );
+}
+
 /// A legacy URL can override the launch environment, so a failed cleanup
 /// must withhold the whole Claude snapshot while other deliveries proceed.
 /// A later GitHub failure must leave the cleanup warning on the host and on a save that needs Claude.

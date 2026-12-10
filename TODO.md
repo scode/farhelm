@@ -86,11 +86,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Plan follow-ups
 
-- **Test schema 107 migration on the combined upgraded Claude-login host record.** Follow-up from
-  `remove-oauth-credential-shipping` (#5218, #5221): add a unit test to the schema 107 upgrade tests covering the
-  combined host delivery record most upgraded Claude-login hosts hold — both that Farhelm already cleaned up its old
-  Claude settings and that it last delivered a subscription login. Plan: `plans/queue/schema-107-combined-host-test.md`.
-
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
   watchdog and operation keys interact, and verify the boundaries in `Work::lane()`. Connecting N hosts and opening
   Checkout Trash can send up to 2N reads in quick succession. Revisit the choice to wait for the pushed epoch after a
