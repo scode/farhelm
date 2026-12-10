@@ -361,72 +361,114 @@ No rule text changes. Explicit manifest routing step (validated with `python3 -B
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-10 (claim b9b3f3).
+### 2026-12-10: answer to a blocked question
 
-### What this plan is about
+The question, as the executor put it:
 
-The session list shows each agent session as working, waiting or idle, and flags a session whose agent is asking whether
-to trust its workspace. Farhelm works this out by reading the agent's terminal screen, using rules written against
-screens captured from older agent versions. When a vendor redraws its interface, those rules quietly stop matching. The
-status then falls back to guessing from screen changes, and a question the agent asks no longer shows as waiting.
+> Blocked on 2026-12-10 (claim b9b3f3).
+>
+> ### What this plan is about
+>
+> The session list shows each agent session as working, waiting or idle, and flags a session whose agent is asking
+> whether to trust its workspace. Farhelm works this out by reading the agent's terminal screen, using rules written
+> against screens captured from older agent versions. When a vendor redraws its interface, those rules quietly stop
+> matching. The status then falls back to guessing from screen changes, and a question the agent asks no longer shows as
+> waiting.
+>
+> This plan adds a live check for that: a new `screen_status` category of the real-agent drift tests. It launches
+> Claude, Codex, Muse and Antigravity untrusted and requires each trust question to be recognized. Then it drives
+> Claude, Codex and Muse through their idle prompt, a turn, an approval dialog and a question, and finally the model
+> picker and transcript view. At each step it checks both what the screen reader concludes and what the session list
+> shows. Both PRs are built and open as drafts: #5241 lets the tests call the screen readers, and #5242 adds the
+> category. The plan said not to change the product's screen readers when the live run finds vendor drift, and to stop
+> and ask instead.
+>
+> ### What the live run found
+>
+> The run used the installed agents: Claude Code 2.1.341, Codex 0.175.0, Muse 1.4.28 and Antigravity 1.5.27. The screens
+> the rules were written against come from Claude Code 2.1.319, Codex 0.166.0, Muse 1.4.14 and Antigravity 1.5.13. Three
+> checks fail, and each failure is a real misreading in Farhelm today, not a fault in the test:
+>
+> 1. **Claude Code: the model picker shows as "waiting".** The picker's last line changed from "Enter to set as default
+>    · s to use this session only · Esc to cancel" to "↑/↓ to navigate · s to use this session only · enter to save ·
+>    esc to cancel". Farhelm recognizes the picker only by "Enter to set as default". It now takes the picker for an
+>    approval dialog, so opening `/model` lists the session as waiting for the user.
+> 2. **Codex: the workspace-trust question is no longer flagged as one.** The trust dialog's key hints gained a third
+>    entry: "enter continue · esc back · ^c quit". Farhelm's rule requires the line to end at "esc back". The session is
+>    still listed as waiting, but not as a trust question.
+> 3. **Antigravity: the workspace-trust question can stop being recognized.** Antigravity sometimes draws its model and
+>    effort ("Gemini 4 Hydrogen · low") on a row of its own below the menu's "↑/↓ Navigate · enter Confirm". The rule
+>    only accepts that status on the same row as the key hints. One run saw this after Antigravity's sign-in step, and
+>    the session was listed as idle and not flagged for the whole 90 seconds the test waited. In a later run the menu
+>    was recognized within a second, before any such row appeared. The check therefore fails only some of the time.
+>
+> Everything else passed against the live agents:
+>
+> - Claude: the trust question, idle prompt, Bash approval dialog, the turn's working state and its end, the question
+>   from its AskUserQuestion tool, and the transcript view.
+> - Codex: the idle prompt, the approval dialog, the turn, and the model picker (which correctly keeps the session
+>   idle).
+> - Muse: its whole check.
+> - Antigravity: its whole check, in the later run.
+>
+> One smaller observation, which needs no decision now: in Codex's first few seconds the composer is already drawn but
+> Codex is still starting. In that window Codex ignores Enter, and its busy spinner makes the session briefly list as
+> working. A `/model` opened in that window kept the session listed as working until the picker closed. The test now
+> works around the ignored Enter by resending it.
+>
+> The retained runs for the failures are `b208f29a` (Claude), `f09fbfcb` (Codex) and `4179c725` (Antigravity). The
+> passing runs are `fa1b8048` (Antigravity) and `58cf5f61` (Muse).
+>
+> ### The question
+>
+> The plan's done criterion is that all four cases pass live, which cannot happen until the product's rules follow the
+> vendors. How should this plan finish?
+>
+> - **A. Fix the three rules in this plan (recommended).** Add a PR, ahead of the one that adds the category, that
+>   widens the Claude picker, Codex trust and Antigravity trust rules to accept both the old and the new screens, with
+>   unit tests on hand-written screens built from the lines quoted above (the captured agent screens stay untouched).
+>   All four live cases would then pass, which meets the plan's done criterion as written. The cost is a small step into
+>   product code that the plan ruled out, made before the captured agent screens are refreshed; refreshing them is its
+>   own flow and spends vendor turns.
+> - **B. Deliver the tests as they are and file the three as Immediate TODO entries.** This keeps the plan out of
+>   product code. Until those fixes land, the category fails whenever a drift run includes it: the Claude and Codex
+>   failures every time, and the Antigravity one sometimes.
+> - **C. Re-capture the agent screens first, fix the rules against the new captures in a separate change, then land this
+>   plan.** This is the most thorough path, but the plan waits on two other pieces of work.
 
-This plan adds a live check for that: a new `screen_status` category of the real-agent drift tests. It launches Claude,
-Codex, Muse and Antigravity untrusted and requires each trust question to be recognized. Then it drives Claude, Codex
-and Muse through their idle prompt, a turn, an approval dialog and a question, and finally the model picker and
-transcript view. At each step it checks both what the screen reader concludes and what the session list shows. Both PRs
-are built and open as drafts: #5241 lets the tests call the screen readers, and #5242 adds the category. The plan said
-not to change the product's screen readers when the live run finds vendor drift, and to stop and ask instead.
+The maintainer's answer:
 
-### What the live run found
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-The run used the installed agents: Claude Code 2.1.341, Codex 0.175.0, Muse 1.4.28 and Antigravity 1.5.27. The screens
-the rules were written against come from Claude Code 2.1.319, Codex 0.166.0, Muse 1.4.14 and Antigravity 1.5.13. Three
-checks fail, and each failure is a real misreading in Farhelm today, not a fault in the test:
+Take option A: fix the three rules in this plan.
 
-1. **Claude Code: the model picker shows as "waiting".** The picker's last line changed from "Enter to set as default ·
-   s to use this session only · Esc to cancel" to "↑/↓ to navigate · s to use this session only · enter to save · esc to
-   cancel". Farhelm recognizes the picker only by "Enter to set as default". It now takes the picker for an approval
-   dialog, so opening `/model` lists the session as waiting for the user.
-2. **Codex: the workspace-trust question is no longer flagged as one.** The trust dialog's key hints gained a third
-   entry: "enter continue · esc back · ^c quit". Farhelm's rule requires the line to end at "esc back". The session is
-   still listed as waiting, but not as a trust question.
-3. **Antigravity: the workspace-trust question can stop being recognized.** Antigravity sometimes draws its model and
-   effort ("Gemini 4 Hydrogen · low") on a row of its own below the menu's "↑/↓ Navigate · enter Confirm". The rule only
-   accepts that status on the same row as the key hints. One run saw this after Antigravity's sign-in step, and the
-   session was listed as idle and not flagged for the whole 90 seconds the test waited. In a later run the menu was
-   recognized within a second, before any such row appeared. The check therefore fails only some of the time.
+- Add a PR below the one that adds the `screen_status` category. In it, widen three rules so they accept both the old
+  screens and the ones the live run saw:
+  - Claude's model picker: recognize the new last line ("↑/↓ to navigate · s to use this session only · enter to save ·
+    esc to cancel") as well as "Enter to set as default". Opening `/model` should then keep the session listed as idle,
+    not waiting.
+  - Codex's workspace-trust question: recognize its key-hint line with or without the trailing "^c quit". The session
+    should be flagged as a trust question again.
+  - Antigravity's workspace-trust question: recognize the menu when the model and effort are on their own row below "↑/↓
+    Navigate · enter Confirm", as well as on the same row. Being recognized only some of the time is the failure, so a
+    case that passes once is not enough. The unit tests must cover the separate-row layout.
+- Cover each widened rule with unit tests on hand-written screens built from the lines the live run saw (the retained
+  runs `b208f29a`, `f09fbfcb` and `4179c725`). Keep at least one old-layout case per rule, so a later edit cannot
+  quietly drop the old screens. Leave the captured agent screens untouched; refreshing them is its own flow.
+- The fix changes what users see (a session's status and its trust flag), so that PR is a `fix:` with a changelog
+  fragment, even though the plan said no release note was needed. If a spec file describes any of these screens in a way
+  that names only the old wording, update it in the same PR. Run the spec-compliance review on that PR.
+- After the fix, all four live `screen_status` cases must pass, as the done criterion says. Run the Antigravity case
+  more than once, since its failure showed up only some of the time.
 
-Everything else passed against the live agents:
+Leave the Codex startup observation (Enter ignored, and the session briefly listed as working before Codex is ready) as
+it is. Keep the test's resend workaround, and mention it in the report.
 
-- Claude: the trust question, idle prompt, Bash approval dialog, the turn's working state and its end, the question from
-  its AskUserQuestion tool, and the transcript view.
-- Codex: the idle prompt, the approval dialog, the turn, and the model picker (which correctly keeps the session idle).
-- Muse: its whole check.
-- Antigravity: its whole check, in the later run.
-
-One smaller observation, which needs no decision now: in Codex's first few seconds the composer is already drawn but
-Codex is still starting. In that window Codex ignores Enter, and its busy spinner makes the session briefly list as
-working. A `/model` opened in that window kept the session listed as working until the picker closed. The test now works
-around the ignored Enter by resending it.
-
-The retained runs for the failures are `b208f29a` (Claude), `f09fbfcb` (Codex) and `4179c725` (Antigravity). The passing
-runs are `fa1b8048` (Antigravity) and `58cf5f61` (Muse).
-
-### The question
-
-The plan's done criterion is that all four cases pass live, which cannot happen until the product's rules follow the
-vendors. How should this plan finish?
-
-- **A. Fix the three rules in this plan (recommended).** Add a PR, ahead of the one that adds the category, that widens
-  the Claude picker, Codex trust and Antigravity trust rules to accept both the old and the new screens, with unit tests
-  on hand-written screens built from the lines quoted above (the captured agent screens stay untouched). All four live
-  cases would then pass, which meets the plan's done criterion as written. The cost is a small step into product code
-  that the plan ruled out, made before the captured agent screens are refreshed; refreshing them is its own flow and
-  spends vendor turns.
-- **B. Deliver the tests as they are and file the three as Immediate TODO entries.** This keeps the plan out of product
-  code. Until those fixes land, the category fails whenever a drift run includes it: the Claude and Codex failures every
-  time, and the Antigravity one sometimes.
-- **C. Re-capture the agent screens first, fix the rules against the new captures in a separate change, then land this
-  plan.** This is the most thorough path, but the plan waits on two other pieces of work.
+Why A: the plan ruled out product changes so that a test plan would not quietly rewrite product behavior. These three
+fixes are the narrow product changes that the tests show are needed, and the test results are the evidence for them.
+Each fix widens a rule, so the screens Farhelm already recognizes are still recognized. Option B would ship a drift
+category that fails on every run until someone fixes the same three rules. Option C makes this plan wait on two other
+pieces of work, when the fix needs no new captures.
