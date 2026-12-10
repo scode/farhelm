@@ -79,3 +79,52 @@ code.
   run after the fix came back clean, with no rule broken and no rule edit needed. It confirmed that the entry is
   accurate, and that the test stays inside the delivery code, the only code allowed to read delivery records (R-FZTH7).
   Its two optional suggestions are under follow-ups.
+
+### Landing
+
+#### What landed with it
+
+Nothing that interacts with it. Since the executor's rebase, main gained two new TODO entries (#5233, about moving to
+the new Grok Build CLI and dropping Cursor) and plan bookkeeping, and this was the only plan in the round. The landing
+made no fixes: the PR merged as delivered, rebased onto the newer main.
+
+An independent reviewer and I read the change against main and against the plans still being built. We checked that the
+record the test plants is the one a helm from before the upgrade really wrote for such a host, against that helm's own
+code: the settings cleanup is marked done before any Claude login delivery is recorded. We also checked that the upgrade
+changes exactly the fields the test says it does, and that the test proves its starting point before it acts. The new
+map entry is accurate: the credential delivery code makes automatic agent configuration edits of the kinds the sessions
+and restarts rule R-AHMF8 limits, including the two the report names.
+
+The spec-compliance review was clean. It found nothing to fix and nothing that needs you.
+
+Possible follow-ups, none needed for this landing:
+
+- Nothing yet tests the next connection on a host holding this exact record: that it skips the settings cleanup and does
+  remove the Claude subscription login from the host. The plan chose not to run a connection; the earlier upgrade test
+  covers a connection from a related record. A test for this record would close the gap.
+- As the report says, R-VRQS8 and R-Q15H7 could list the new test among the tests that enforce them. The spec review
+  thought it fits R-VRQS8 well and R-Q15H7 less so, since the test runs no connection, where that rule's cleanup
+  happens.
+
+#### For plans still being built
+
+`ssh-host-credentials` changes the same line of the credential delivery code's map entry. Its rebase will conflict there
+and must keep the sessions and restarts entry this plan added.
+
+#### Checks
+
+These checks ran on the PR as it landed. Main after the merge is that exact tree plus plan bookkeeping. The Rust build
+and tests ran on the maintainer's SSH test worker, an arm64 (aarch64) Ubuntu machine, to keep them off the shared
+development host; the source checks ran locally.
+
+- `cargo clippy -p farhelm-helm --all-targets`, on the test worker. It ran without `-D warnings`, because one warning
+  already on main since #5120 (an unused method in the helm's notification settings) would fail that flag. That was the
+  only warning.
+- The helm library tests (`cargo nextest run -p farhelm-helm --lib`), on the test worker: recorded run
+  cd1641b6-c32f-403d-9eeb-a928c08a0807, 2031 passed, including the new test and both earlier schema 107 tests. The two
+  tests nextest skipped are the opt-in macOS provisioning tests, which need a real Mac.
+- `python3 -B scripts/spec-for check` (no errors), `cargo fmt --all -- --check`, the test-sleep check, and
+  `dprint check` on the two changed Markdown files: passed.
+
+Reused: nothing; the executor's narrow run (a109fd40-35ef-41b5-a25f-3cf7ff6f730b) is superseded by the full helm library
+run above. Skipped: every other suite, since no production code changed.
