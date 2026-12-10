@@ -233,3 +233,29 @@ The runner continues across these outcomes. It exits nonzero on any failure and 
 could not run. Unavailable harnesses in an all-harness run are reported without making a runnable harness's verdict
 ambiguous. Directly running a matching ignored Rust test without the runner fails on missing prerequisites so libtest
 cannot misreport them as a pass.
+
+## What a request to run the drift tests includes
+
+NOTE: This section is addressed to an agent. A human running the suite by hand can stop at the table.
+
+The point of a drift run is a list of the real bugs that vendor drift has caused in Farhelm, within what the current
+cases check. So a request to run the drift tests, in any category or harness selection, also asks the agent to carry the
+run through to that list without stopping to ask along the way:
+
+- Triage every FAILED, COULD NOT RUN and UPGRADE FAILED line from its retained run before deciding anything. Each is one
+  of three things. Drift: the upgraded agent now behaves in a way Farhelm's product code has to follow (a reworded
+  screen or footer, a changed flag, hook payload or conversation store). A test setup problem: the case's harness,
+  fixture, wait, expectation or upgrade recipe is wrong while the product would work. A missing prerequisite: a login, a
+  credential such as `OPENROUTER_API_KEY`, or a vendor account limit, which is reported and nothing more (never sign in
+  on the maintainer's behalf).
+- Fix test setup problems in the drift tests or the upgrade recipes, then rerun only the cases that failed, with
+  `--no-upgrade` and the same `--category` and `--harness` selection, until they pass or show the drift underneath. Each
+  fix goes up as a draft PR through the `jjstack` skill, validated per `.agents/validation.md`. Do not change product
+  code or loosen a check to make a case pass: a case that fails because the product no longer matches the agent is
+  drift, however small the product fix looks.
+- File each drift as an entry in TODO.md's "Immediate" bucket, in its own draft PR, separate from the test fixes. The
+  entry names the harness and the version it ran against, the failing case, what the agent does now against what Farhelm
+  expects (quote the screen or payload), the retained run ID, and where the fix probably goes when the triage showed it.
+  The existing Immediate entries show the shape.
+- Merge nothing. The final report lists each case's outcome, the test fix PRs, the TODO entries filed, and what could
+  not run and why.
