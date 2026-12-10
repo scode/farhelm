@@ -2,7 +2,7 @@
 summary = "Named write-only credential catalog and per-host credential delivery: immutable name and kind, revisions, recipe references protecting deletion, nonsecret delivery stamps, slot ordering, connect-hook leases deciding which connections a replacement pushes to, secrets never in Debug, argv or logs."
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/store","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm-supervisor"]
-implements = ["environments-credentials","environments-recipes","harness-codex","harness-claude","tensorlake-hosts"]
+implements = ["environments-credentials","environments-recipes","harness-codex","harness-claude","sessions-restart","tensorlake-hosts"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/credentials_tests.rs"
