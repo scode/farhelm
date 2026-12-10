@@ -59,7 +59,7 @@ shim, teardown, capture passes); they sit here until the harness crate exists.
 - R-R1C0V: Claude's trust-question detection recognizes only the captured question, its answers and footer, never an
   ordinary input box.
 - R-PQ813: The Codex, Muse and Antigravity trust recognizers require the dialog's choices and current footer, pinned to
-  captured vendor menus (list in detail).
+  captured or live-seen vendor menus (list and accepted gap in detail).
 
 **Screen readers and their fixtures**
 
@@ -74,7 +74,8 @@ shim, teardown, capture passes); they sit here until the harness crate exists.
   reads "can't tell" so the previous reading stands.
 - R-H5FRR: Muse's reader anchors idle on its composer and footer, working on an adjacent Working or Thinking line, and
   waiting on its trust menu first (accepted gap in detail).
-- R-554ZY: The dedicated readers' rules are held to real screens captured from the vendors' current releases.
+- R-554ZY: The dedicated readers' rules are held to real screens captured from the vendors' current releases, except
+  three newer layouts held only to hand-written screens until the next re-capture (accepted gap in detail).
 - R-A47QM: Reader rules are tested against captures under `crates/farhelm-supervisor/tests/fixtures/screens/`,
   re-captured in a real terminal host; captures made in tmux before November 2026 stay.
 - R-JBW6Q: The older Muse trust-only fixtures stay as trust-question evidence; the 1.4.14 directory also holds working
@@ -340,19 +341,26 @@ test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::claude_trust_pro
 
 ### R-PQ813: The other trust recognizers
 
-- Codex uses its captured 0.159.0 folder-access menu (`waiting-trust`) and the reported Quit variant
-  (`waiting-derived-trust-quit`, derived from that capture). The Back choice requires `esc back`, and Quit requires
+- Codex uses its captured 0.159.0 folder-access menu (`waiting-trust`), the reported Quit variant
+  (`waiting-derived-trust-quit`, derived from that capture), and the Back menu as a live drift run saw it on 0.175.0,
+  whose footer adds `^c quit`. The Back choice requires `esc back`, optionally followed by `^c quit`, and Quit requires
   `esc quit`.
 - Muse uses its captured 1.4.10-R6427.1 and 1.4.14 startup trust menus.
-- Antigravity uses its captured 1.5.13 trust menu and its current confirmation footer.
+- Antigravity uses its captured 1.5.13 trust menu and its current confirmation footer. The model and effort may share
+  the footer's row or, as a live drift run saw on 1.5.27, sit alone on an indented row below it. Accepted gap: any
+  indented `<text> · <text>` row that is the last row below an otherwise intact trust menu, with only blank rows between
+  them, keeps the menu recognized, so output shaped like that under a stale menu leaves the session listed as waiting on
+  a trust question.
 
 The read and draw paths apply to the recognized question in every directory.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::codex_trust_prompt_matches_captured_dialog_only,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::codex_trust_prompt_accepts_quit_only_with_its_current_footer,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::codex_trust_prompt_accepts_the_ctrl_c_hint,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_trust_prompt_matches_captured_clipped_footers,
-test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::antigravity_reads_only_the_current_trust_menu
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::antigravity_reads_only_the_current_trust_menu,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::antigravity_trust_menu_allows_its_status_on_a_row_of_its_own
 
 ### R-K29Q0: Anchored readings
 
@@ -403,6 +411,7 @@ Beyond R-9PXZ6: examples of a recognized screen with no state are a model picker
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::codex_title_decides_streaming_work_and_waiting_wins,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::claude_model_picker_is_recognized_by_either_footer,
 test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in,
 review
 
@@ -425,6 +434,11 @@ test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixture
 ### R-554ZY: Readers are held to real screens
 
 The capture procedure is `docs/agent-screen-fixtures.md`.
+
+Accepted gap until the next re-capture: three layouts that live drift runs saw are covered only by unit tests on
+hand-written screens built from what the run showed, because the captures predate them. They are Claude Code 2.1.341's
+model-picker footer (R-B2YZD), Codex 0.175.0's trust footer with `^c quit`, and Antigravity 1.5.27's model and effort on
+their own row below the trust menu (both R-PQ813). Re-capturing the screens closes the gap.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in

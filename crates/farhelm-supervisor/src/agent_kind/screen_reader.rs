@@ -496,9 +496,10 @@ struct GenericReader;
 
 impl ScreenReader for GenericReader {}
 
-/// Antigravity 1.5.13 has a distinct startup trust menu. Only that menu
-/// supplies a Waiting reading. Other screens still use change counting,
-/// without treating a lack of anchors as screen-reader drift.
+/// Antigravity has a distinct startup trust menu (captured on 1.5.13, and
+/// seen live on 1.5.27 with its model and effort on a row of their own).
+/// Only that menu supplies a Waiting reading. Other screens still use change
+/// counting, without treating a lack of anchors as screen-reader drift.
 struct AntigravityReader;
 
 impl ScreenReader for AntigravityReader {
@@ -507,9 +508,21 @@ impl ScreenReader for AntigravityReader {
         // question, selected answer and final key hints must still form one menu
         // at the bottom of the screen.
         const FOOTER: &str = "↑/↓ Navigate · enter Confirm";
-        // The footer can share its physical row with the model and effort.
-        // An output row below it means the menu is no longer the current view.
+        // Antigravity 1.5.27 can draw the model and effort on a row of their
+        // own below the footer. That row is set aside first, and what is left
+        // must then end in the footer like any other screen. The row above it
+        // has to end the way the footer does, because the footer itself has
+        // the status row's `<a> · <b>` shape and must not be set aside.
         let text = text.trim_end();
+        let text = text
+            .rsplit_once('\n')
+            .filter(|(above, last)| {
+                is_antigravity_status_row(last) && above.trim_end().ends_with("enter Confirm")
+            })
+            .map_or(text, |(above, _)| above.trim_end());
+        // The footer can also share its physical row with the model and
+        // effort. Any other row below it is output, and means the menu is no
+        // longer the current view.
         let body = text.rsplit_once('\n').and_then(|(body, last)| {
             let status = last.trim_start().strip_prefix(FOOTER)?;
             (status.is_empty() || status.starts_with(char::is_whitespace)).then_some(body)
@@ -548,6 +561,31 @@ impl ScreenReader for AntigravityReader {
             generic_reading(counts)
         }
     }
+}
+
+/// Whether `line` is Antigravity's model and effort drawn on a row of its own
+/// below the trust menu's footer, as Antigravity 1.5.27 sometimes draws it
+/// (`Gemini 4 Hydrogen · low`, pushed to the right edge).
+///
+/// The shape, not the model names, because the catalog changes: one
+/// `<model> · <effort>` pair and nothing else, indented. The indent is what
+/// was observed (the row is right-aligned), and it keeps a line of output at
+/// column zero, such as an agent reply, from passing for the status row and
+/// reviving a menu that is no longer current.
+///
+/// Accepted gap: any indented row of that shape that is the last row below a
+/// menu that is otherwise intact, with nothing but blank rows between them,
+/// reads as the status row, so the menu still counts as current. Nothing like
+/// it has been seen. The cost would be a session listed as waiting on a trust
+/// question for as long as that row is the last one.
+fn is_antigravity_status_row(line: &str) -> bool {
+    if !line.starts_with(char::is_whitespace) {
+        return false;
+    }
+    let Some((model, effort)) = line.trim().split_once(" · ") else {
+        return false;
+    };
+    !model.trim().is_empty() && !effort.trim().is_empty() && !effort.contains(" · ")
 }
 
 // ---------------------------------------------------------------------
@@ -630,7 +668,8 @@ fn is_muse_working_line(line: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------
-// Claude Code (observed on 2.1.285, 2.1.296 and 2.1.319)
+// Claude Code (observed on 2.1.285, 2.1.296 and 2.1.319; the model
+// picker's footer also on 2.1.341)
 // ---------------------------------------------------------------------
 
 /// Claude Code's reader.
@@ -706,9 +745,7 @@ impl ScreenReader for ClaudeReader {
             let footer = last_lines(&lines, CLAUDE_FOOTER_LINES);
             // Menus and viewers the user opened. Checked before the dialog
             // footer because the model picker ends in "Esc to cancel" too.
-            if any_contains(footer, "showing detailed transcript")
-                || any_contains(footer, "enter to set as default")
-            {
+            if any_contains(footer, "showing detailed transcript") || claude_model_picker(footer) {
                 return Reading::anchored(ScreenState::Unknown);
             }
             if any_contains(footer, "esc to cancel") {
@@ -722,6 +759,21 @@ impl ScreenReader for ClaudeReader {
         }
         Reading::anchored(ScreenState::Idle)
     }
+}
+
+/// Whether Claude's dialog footer is the `/model` picker's, which asks the
+/// user nothing.
+///
+/// Two spellings. Through 2.1.319 the footer read "Enter to set as default ·
+/// s to use this session only · Esc to cancel". By 2.1.341 it reads "↑/↓ to
+/// navigate · s to use this session only · enter to save · esc to cancel".
+/// Both carry the picker-only "s to use this session only", which is what
+/// the new spelling is recognized by; "enter to save" is not used, because
+/// it is the kind of hint another dialog could show, and an unrecognized
+/// dialog ending in "esc to cancel" should keep reading Waiting.
+fn claude_model_picker(footer: &[&str]) -> bool {
+    any_contains(footer, "enter to set as default")
+        || any_contains(footer, "s to use this session only")
 }
 
 /// The index of the horizontal rule that opens Claude's input box: the
@@ -796,7 +848,8 @@ fn is_claude_working_line(line: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------
-// Codex (observed on 0.159.0 and 0.166.0)
+// Codex (observed on 0.159.0 and 0.166.0; the trust menu's footer also on
+// 0.175.0)
 // ---------------------------------------------------------------------
 
 /// Codex's reader.
@@ -849,8 +902,12 @@ impl ScreenReader for CodexReader {
             && joined.contains("1. Trust and continue")
             // Each exit choice belongs to its own footer. The footer must
             // end the screen: transcript output after it retires the hint.
+            // Codex 0.175.0 added "^c quit" to the Back menu's footer. The
+            // Quit menu was only ever reported with its old footer, so that
+            // stays the only one it pairs with.
             && [
                 ("2. Back to Agent Command Center", "enter continue · esc back"),
+                ("2. Back to Agent Command Center", "enter continue · esc back · ^c quit"),
                 ("2. Quit", "enter continue · esc quit"),
             ]
             .iter()
@@ -1037,6 +1094,190 @@ mod tests {
             let reading = reader.read(quiet, &Screen { text, title: "" });
             assert_eq!(reading.state, generic_reading(quiet).state);
             assert!(!reading.anchored);
+        }
+    }
+
+    /// Antigravity 1.5.27's trust menu as a live drift run saw it (run
+    /// `4179c725`, 2026-12-10), with the workspace path replaced: the model and
+    /// effort drawn right-aligned on a row of their own below the key hints.
+    fn antigravity_trust_with_status_row() -> String {
+        [
+            "Accessing workspace:",
+            "",
+            "/work/d",
+            "",
+            "Do you trust the contents of this project?",
+            "",
+            "Antigravity CLI requires permission to read, edit, and execute files here.",
+            "",
+            "> Yes, I trust this folder",
+            "  No, exit",
+            "",
+            "  ↑/↓ Navigate · enter Confirm",
+            &format!("{}Gemini 4 Hydrogen · low", " ".repeat(92)),
+        ]
+        .join("\n")
+    }
+
+    /// Antigravity 1.5.27 sometimes draws its model and effort on their own
+    /// row under the trust menu, and the menu was then not recognized: the
+    /// session listed idle with no trust flag for as long as a live drift run
+    /// waited. Specified: the trust question is recognized, and reads anchored
+    /// Waiting, with that row below the footer (also when the footer wraps),
+    /// with either answer selected, and in the captured 1.5.13 layouts (no status, or status on the
+    /// footer's row); output after the status row, or a status-shaped row at
+    /// column zero, is not the menu.
+    #[test]
+    fn antigravity_trust_menu_allows_its_status_on_a_row_of_its_own() {
+        let reader = reader_for(AgentKind::Antigravity);
+        let live = antigravity_trust_with_status_row();
+        let declined = live.replace(
+            "> Yes, I trust this folder\n  No, exit",
+            "  Yes, I trust this folder\n> No, exit",
+        );
+        assert_ne!(declined, live, "fixture premise: both answers exist");
+        let wrapped_footer = live.replace("Navigate · enter", "Navigate ·\n  enter");
+        assert_ne!(wrapped_footer, live, "fixture premise: the footer exists");
+        let captured =
+            include_str!("../../tests/fixtures/screens/antigravity/1.5.13/waiting-trust.txt");
+        let captured_with_status =
+            captured.replace("enter Confirm", "enter Confirm  gemini-4-neon · auto");
+        assert_ne!(
+            captured_with_status, captured,
+            "fixture premise: the footer exists"
+        );
+        for text in [
+            live.as_str(),
+            &declined,
+            &wrapped_footer,
+            captured,
+            &captured_with_status,
+        ] {
+            assert!(reader.trust_prompt(text), "{text}");
+            let reading = reader.read(counts(9, 9), &Screen { text, title: "" });
+            assert_eq!(reading, Reading::anchored(ScreenState::Waiting), "{text}");
+        }
+        let unindented = live.replace(&" ".repeat(92), "");
+        assert_ne!(
+            unindented, live,
+            "fixture premise: the status row is indented"
+        );
+        for text in [
+            format!("{live}\nType your message"),
+            unindented,
+            live.replace("Gemini 4 Hydrogen · low", "Gemini 4 Hydrogen low"),
+        ] {
+            assert!(!reader.trust_prompt(&text), "{text}");
+        }
+    }
+
+    /// Claude Code 2.1.341 respelled the `/model` picker's footer, and the
+    /// picker then read as a dialog: opening it listed the session as waiting
+    /// for the user (live drift run `b208f29a`, 2026-12-10). Specified: the
+    /// picker reads anchored Unknown, which keeps the session's status, under
+    /// both the 2.1.341 footer and the captured 2.1.319 one; a dialog ending in
+    /// "enter to save · esc to cancel" without the picker's "s to use this
+    /// session only" still reads Waiting.
+    #[test]
+    fn claude_model_picker_is_recognized_by_either_footer() {
+        // The live picker, abridged: one of its model rows (`3. Fable`), the
+        // prices and two wrapped continuation rows are left out. Its last two
+        // non-blank rows, the effort row and the footer, are as seen, and no
+        // row is shaped like the input box.
+        let live = [
+            "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔",
+            "  Select model",
+            "  Your pick is the default for new sessions. For other models, use --model.",
+            "",
+            "    1. Default (recommended)  Use the default model (currently Opus 5.5)",
+            "    2. Opus                   Opus 5.5 · Best for everyday, complex tasks",
+            "    4. Sonnet                 Sonnet 5.5 · Efficient for routine tasks",
+            "  ❯ 5. Haiku ✔                Haiku 5.5 · Fastest for quick answers",
+            "",
+            "  ○ Low effort ←/→ to adjust",
+            "",
+            "  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel",
+        ]
+        .join("\n");
+        let captured =
+            include_str!("../../tests/fixtures/screens/claude/2.1.319/unknown-model-picker.txt");
+        assert!(
+            captured.contains("Enter to set as default"),
+            "fixture premise: the captured picker has the old footer"
+        );
+        for text in [live.as_str(), captured] {
+            assert_eq!(
+                read(AgentKind::Claude, text, ""),
+                Reading::anchored(ScreenState::Unknown),
+                "{text}"
+            );
+        }
+        let other_dialog = live.replace("s to use this session only · ", "");
+        assert_ne!(
+            other_dialog, live,
+            "fixture premise: the picker hint exists"
+        );
+        assert_eq!(
+            read(AgentKind::Claude, &other_dialog, ""),
+            Reading::anchored(ScreenState::Waiting),
+            "{other_dialog}"
+        );
+    }
+
+    /// Codex 0.175.0's trust menu as a live drift run saw it (run `f09fbfcb`,
+    /// 2026-12-10), with the folder path replaced.
+    fn codex_trust_with_ctrl_c_hint() -> String {
+        [
+            "  Folder access",
+            "  /work/repository",
+            "",
+            "  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Folder",
+            "  settings can run code automatically, even without a model request. Continue only if you trust these files. Your",
+            "  trust decision will be saved.",
+            "",
+            "› 1. Trust and continue",
+            "  2. Back to Agent Command Center",
+            "",
+            "  enter continue · esc back · ^c quit",
+        ]
+        .join("\n")
+    }
+
+    /// Codex 0.175.0 added "^c quit" to its trust menu's key hints, and the
+    /// session then listed as waiting without being flagged as a trust
+    /// question (live drift run `f09fbfcb`, 2026-12-10). Specified: the Back
+    /// menu is a trust question with or without that hint, reading anchored
+    /// Waiting; the hint still has to end the screen, and it does not let the
+    /// Quit choice pair with the Back menu's footer.
+    #[test]
+    fn codex_trust_prompt_accepts_the_ctrl_c_hint() {
+        let reader = reader_for(AgentKind::Codex);
+        let live = codex_trust_with_ctrl_c_hint();
+        let selected_back = live.replace(
+            "› 1. Trust and continue\n  2. Back to Agent Command Center",
+            "  1. Trust and continue\n› 2. Back to Agent Command Center",
+        );
+        assert_ne!(selected_back, live, "fixture premise: both choices exist");
+        let captured = include_str!("../../tests/fixtures/screens/codex/0.159.0/waiting-trust.txt");
+        assert!(
+            captured.trim_end().ends_with("enter continue · esc back"),
+            "fixture premise: the captured footer has no ^c hint"
+        );
+        for text in [live.as_str(), &selected_back, captured] {
+            assert!(reader.trust_prompt(text), "{text}");
+            assert!(!reader.claude_trust_prompt(text), "{text}");
+            assert_eq!(
+                read(AgentKind::Codex, text, ""),
+                Reading::anchored(ScreenState::Waiting),
+                "{text}"
+            );
+        }
+        for text in [
+            format!("{live}\n• That was the trust dialog."),
+            live.replace("2. Back to Agent Command Center", "2. Quit"),
+            live.replace("esc back · ", ""),
+        ] {
+            assert!(!reader.trust_prompt(&text), "{text}");
         }
     }
 
