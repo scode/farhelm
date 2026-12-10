@@ -1220,6 +1220,34 @@ fn update_override_prefix(profile: &Harness, state: &Path) -> anyhow::Result<Opt
     }
 }
 
+/// The latest OpenAI Luna on OpenRouter, through OpenRouter's own alias for it: a very cheap model that the
+/// maintainer chose for OpenCode's drift turns, and the alias keeps the case on the newest Luna without edits.
+const OPENCODE_DRIFT_MODEL: &str = "openrouter/~openai/gpt-luna-latest";
+
+/// Environment entries a harness's drift launches carry in their wrapper prefix, set after the login shell has loaded
+/// its startup files, on Start and on Restart alike. Each entry is one shell word, already quoted: the prefix reaches
+/// the launch as raw shell words, and an unquoted JSON value lost its double quotes there.
+///
+/// OpenCode's are there because its drift turns are meant to run on OpenRouter, and Farhelm's launcher can name no
+/// OpenRouter model for OpenCode (it accepts only the `opencode` provider). Left to the user's configured default,
+/// the case ran on whatever provider that names: on 2026-12-09 a retired local load balancer, which answered every
+/// turn with "No available accounts". `OPENCODE_CONFIG_CONTENT` is OpenCode's inline configuration, layered over the
+/// user's own files, so the pin needs no private copy of them. A category that passes `--model` still wins, since
+/// OpenCode lets the flag override any configured model. The OpenRouter key comes from OpenCode's own login store.
+#[warn(clippy::wildcard_enum_match_arm)]
+fn drift_launch_env(harness: LaunchHarness) -> Vec<String> {
+    use LaunchHarness::*;
+    match harness {
+        OpenCode => {
+            let config = serde_json::json!({ "model": OPENCODE_DRIFT_MODEL });
+            let entry = format!("OPENCODE_CONFIG_CONTENT={config}");
+            vec![shell_words::quote(&entry).into_owned()]
+        }
+        Claude | Codex | Antigravity | Goose | Grok | Muse | Pi | Omp | Cursor | Bash | Zsh
+        | Custom => Vec::new(),
+    }
+}
+
 /// A category-specific mirror may depend on the canonical workspace the launch will use.
 type ExtraPrivateConfig = fn(&Path, &Path) -> anyhow::Result<private_config::PrivateConfig>;
 
@@ -1296,6 +1324,11 @@ async fn with_drift_supervisor_using(
         // Set GROK_HOME in the launch wrapper after the login shell has loaded its startup files. Start and Restart
         // must read the same mirror where the test installed its hooks.
         prefix.extend(["env".into(), format!("GROK_HOME={}", home.display())]);
+    }
+    let launch_env = drift_launch_env(harness);
+    if !launch_env.is_empty() {
+        prefix.push("env".into());
+        prefix.extend(launch_env);
     }
     if !prefix.is_empty() {
         prefix.extend(selection.wrapper_prefix.take().unwrap_or_default());
@@ -1699,6 +1732,23 @@ mod tests {
         assert!(trust_prompt(&selected));
         assert_eq!(trust_answer(&selected), Some(&b"\r"[..]));
         assert_eq!(trust_answer(&screen("  ", "▶ ")), None);
+    }
+
+    /// OpenCode's drift turns must run on the pinned OpenRouter model whatever the user's configured default is, and a
+    /// first attempt reached OpenCode with its JSON quotes stripped by the shell, which made OpenCode exit on invalid
+    /// configuration. Specified: the prefix entries, split as the launch's shell splits them, give OpenCode exactly
+    /// `OPENCODE_CONFIG_CONTENT={"model":"<pinned model>"}`, and no other harness gets an entry.
+    #[farhelm_testtrace::test]
+    fn opencode_gets_its_model_pin_as_one_intact_shell_word() {
+        let entries = drift_launch_env(LaunchHarness::OpenCode);
+        let words = shell_words::split(&entries.join(" ")).unwrap();
+        assert_eq!(
+            words,
+            [format!(
+                "OPENCODE_CONFIG_CONTENT={{\"model\":\"{OPENCODE_DRIFT_MODEL}\"}}"
+            )]
+        );
+        assert!(drift_launch_env(LaunchHarness::Codex).is_empty());
     }
 
     /// A spent vendor allowance is a missing prerequisite like a login, not a Farhelm or CLI fault, so before any turn
