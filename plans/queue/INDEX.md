@@ -4,4 +4,3 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight 237f28] `ssh-host-credentials.md` — Extend Settings → Credentials to ordinary SSH hosts over the supervisor protocol (after `remove-oauth-credential-shipping.md`)
 - [in-flight a848fa] `directly-integrated-harnesses-acp.md` — Add experimental directly integrated harnesses via ACP starting with Antigravity (ACP) and `agent-host`
-- [landing 4c6ece] `drift-bracketed-paste-delivery.md` — Add live drift coverage for Claude and Codex bracketed-paste prompt delivery (mode 2004, idle multiline+tab submit, and busy queuing)

@@ -101,3 +101,100 @@ finding, a badly wrapped paragraph in a spec file, is fixed. The rule moves and 
 record-only notes: the kept design history for re-enabling agent prompts still says Claude queues a pasted prompt until
 the turn ends, which the follow-up above should add to; and no rule cites the new guard test that ties the live cases to
 the supervisor's delivery list, though one could.
+
+### Landing
+
+#### What landed with it
+
+This was the only plan in the round. Since the stack was built, main gained `drift-subagent-report-rejection`, landed on
+2026-12-10, and one TODO entry recording the landing monitor's decision on the ACP plan's text size question. That plan
+reworked the helpers the drift categories share (how they wait for an agent to come to rest, read its command line, and
+use Codex's shell mode), and this plan's new category uses those helpers. The rebase conflicted in three places, each
+resolved by keeping both sides: the list of modules `crates/farhelm` depends on, the drift-test docs (both new
+categories' run commands and paragraphs, each with its known-failure note), and TODO.md, where each plan had removed its
+own "Drift test feature coverage" entry, so neither remains. The new category compiled against the reworked helpers
+unchanged. It had kept its own copy of a screen text the helpers now share, which the landing fixed (below).
+
+#### Review
+
+An independent reviewer and I read the stack against main and against the plans still being built. Two spec-compliance
+reviewers, one per half of the routed rules, checked it against the spec tree. Neither found anything to fix or anything
+that needs you. We checked that:
+
+- the submit-key rule moved word for word with its ID, and the corrected delivery-rule summary matches both its own
+  detail and the supervisor's code;
+- the new manifest entry letting the farhelm crate's tests reach the supervisor's core module follows the precedent the
+  conversation-capture module set for the same tests;
+- the widened submit-key unit test (the report's prompt-strategy unit test) now checks every agent kind. The list it
+  replaced had left out Antigravity and the custom kind;
+- each of the busy check's seven failure verdicts has a unit fixture, so none can pass by accident, and its time limits
+  add up to 23 seconds, under the 30 seconds the held script waits.
+
+The busy check carries more machinery than its verdict needs. The verdict comes from the final screen and the held
+script's outcome; the script's heartbeat file and the three-second watch only make an interrupted turn fail sooner. That
+is extra code, not wrong code, so it stays.
+
+#### The fix the landing made
+
+One fix, folded into #5255. The category kept its own copy of the "esc to interrupt" text that marks a running turn,
+which the shared drift helpers now hold for every category. It now uses the shared one, so a vendor rewording that hint
+is fixed in one place. A comment in it also named two helpers by names they lost when main reworked them, and it now
+names the shared helper. The report says the test file came through unchanged from earlier checks; that is no longer
+true of the landed file, though the change has no effect at run time.
+
+#### Possible follow-ups
+
+- The report's follow-up stands: settle how a follow-up prompt reaches a working Claude. When it is settled, two places
+  that cite the TODO entry need updating with it: the comment on the per-agent delivery choice in the supervisor, and
+  the known-failure paragraph in the drift-test docs.
+- A drift run over every category now ends with two known Claude failures by design, this category's busy check and
+  `subagent_rejection`'s. Both are marked as known in the drift-test docs.
+- If the shared wait for an agent to come to rest took a condition, this category's own copy of that loop could go, and
+  three places that look up a session's status in the session list could share one helper.
+
+#### For plans still being built
+
+- `directly-integrated-harnesses-acp` adds an Antigravity harness that Farhelm delivers prompts to directly rather than
+  by typing them. After it rebases, two of this stack's tests fail at run time until it acts:
+  - the per-agent submit-key test needs an arm for the new kind;
+  - the category's guard test expects a live paste case for every agent with any delivery route. It should count only
+    agents that run in a terminal or have the typed route.
+
+  Its rebase also meets mechanical conflicts in the delivery route's doc comment, the delivery-rule summary (keep both
+  additions), the supervisor service manifest's front matter, and the farhelm crate's dependency list.
+- `ssh-host-credentials` rewrites lines next to the supervisor service manifest's exports line this stack changed; keep
+  both sides.
+
+#### Checks
+
+The Rust build and tests ran on the maintainer's SSH test worker, an arm64 (aarch64) Ubuntu machine, to keep them off
+the shared development host; the source checks ran locally. Everything ran on the rebased stack, and the checks the
+landing fix could affect ran again after it. Main after the merges is the tested tree plus plan bookkeeping.
+
+- `cargo clippy -p farhelm-supervisor -p farhelm --all-targets`, on the test worker, before and after the fix: only the
+  unused `save_ntfy_config` warning in the helm that main already has. This build compiles the supervisor's new test
+  seam and the new category against the shared drift helpers main gained since the stack was built.
+- `cargo clippy -p farhelm --bins`, on the test worker, before the fix (which changed only test files): the same single
+  warning. It shows the shipped binary builds without the seam, which only test builds turn on.
+- The tests under `real_agent_capture::` that need no live agent, plus the supervisor's submit-key unit test
+  (`cargo nextest run -p farhelm-supervisor -p farhelm --lib --test e2e`, filtered to those), through the recorder on
+  the test worker: 97 passed, with no runtime skips, both before the fix (run 97f19375-5e20-4073-8f68-a01d447e9a44) and
+  after it (run 0fc8bbdf-fece-4719-a7fd-f9152a210a27). That includes the category's five tests, its guard test among
+  them, and the report's prompt-strategy unit test, so these runs replace the report's reused run of it.
+- `cargo fmt --all -- --check` and the test-sleep check (`python -B scripts/check-test-sleeps.py`), before and after the
+  fix, and `dprint check` on the changed Markdown and spec files: passed.
+- `python3 scripts/check-agents-md.py`, since the drift-test docs page is the real agent tests' flow file: no errors in
+  any file this stack touches. Its errors are in two queued review feedback files, plus one warning in the triage
+  archive, all already on main.
+- `python3 -B scripts/spec-for check`: ten errors, none from this plan, the same ten main has. All ten cite two rules
+  that unlanded PRs of the plans `ssh-host-credentials` and `directly-integrated-harnesses-acp` add: six in those two
+  plans' own files and four in the report of `drift-status-dialog-detection`. They go away as those two plans land.
+
+Reused: the executor's live runs of this category
+(`python3 -B scripts/run-harness-drift.py --no-upgrade --category prompt_delivery`), in which Codex passed (run
+9d06b2af-2105-4e99-9d3c-4a441853756a) and Claude failed only the known busy check (run
+778a2056-a05d-4d7d-935c-3b3bf144bf22). They spend real vendor turns and run only by opt-in. Nothing on their path has
+changed in behavior: the test file came through the rebase unchanged, the shared helpers main reworked are ones it does
+not call at run time, and the landing fix swapped its busy-hint text for the shared constant holding the same text.
+Skipped: every other suite and drift category, since the stack changes no shipped code: it adds an opt-in test category,
+a seam compiled only for tests, a unit test, comments, spec files, docs and TODO.md.
