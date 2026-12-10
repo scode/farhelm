@@ -122,6 +122,10 @@ resume.
 Antigravity also works through wrappers that stay running. Pass on the session's environment so the hooks can report
 from inside Farhelm. See [Antigravity](/docs/agents/antigravity/#set-up-restart) for the hooks you need to install.
 
+A wrapper prefix for the experimental [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) must not print
+anything to its standard output: that carries the agent's messages to Farhelm, and anything the wrapper prints there
+would be mixed into them. Write to standard error instead.
+
 Codex also works through a wrapper that stays running, including one named `codex` itself. Farhelm follows the first
 Codex process whose conversation it accepts; wrappers above that process do not need to replace themselves. If another
 Codex process started inside the session reports first, Farhelm may briefly follow its conversation. When the Codex

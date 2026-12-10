@@ -41,7 +41,9 @@ dark in every appearance.
 
 The [terminal link choices](/docs/using/session-list/#terminal-links), the file types that open with Cmd-click
 (Ctrl-click on Linux), and on a Mac, [tunnels](/docs/using/work-in-a-session/#open-a-remote-localhost-link) for remote
-localhost links.
+localhost links. The link choices apply to terminals; a web link in an
+[Antigravity (ACP) session's transcript](/docs/using/work-in-a-session/#antigravity-acp-sessions) opens on a click
+whatever they say.
 
 ## Notifications
 
@@ -113,6 +115,9 @@ available. [Workspace trust](/docs/using/start-a-session/#workspace-trust)
 [Grok](/docs/agents/grok/#setup) and [Antigravity](/docs/agents/antigravity/#set-up-restart) have their own **Set up
 conversation hooks on all hosts** switches. **Show the hook setup prompt and hint** restores the offer in the launcher
 and the hint above sessions started without setup.
+
+The experimental [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) has a page of its own that says it is
+experimental and has nothing to set up: it needs neither conversation hooks nor a directory-trust switch.
 
 ## Custom agents
 

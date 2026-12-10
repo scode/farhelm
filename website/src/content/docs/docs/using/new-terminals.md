@@ -12,6 +12,10 @@ Since 0.34.0, every new terminal (a new agent session, a new shell tab) runs wit
 either. Instead, each terminal is owned by a small Farhelm process that does the bare minimum to keep the terminal
 running, including for short periods while other Farhelm processes restart, such as during updates.
 
+An [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) session's agent has no terminal. A similar small
+Farhelm process of its own keeps the agent and its transcript instead, through the same restarts and updates, and the
+shell tabs beside it are ordinary terminals like these.
+
 Farhelm has since stopped supporting old terminals, the ones that still ran in tmux. Earlier releases warned about them
 with a note at the top of each such session and a notification in the session list.
 

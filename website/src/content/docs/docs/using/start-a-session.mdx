@@ -102,6 +102,10 @@ of these agents, start [Bash or Zsh, after the agent chips,](/docs/agents/shells
 tab for a [custom command](/docs/agents/custom-commands/), or
 [register it as a custom agent](/docs/agents/custom-agents/) to give it a chip of its own.
 
+**Antigravity (ACP) · experimental** runs Antigravity in a session Farhelm draws itself, with a transcript and a prompt
+editor in place of the agent's terminal; a note under its choices says so when you choose it. It offers **Guarded** and
+**YOLO** but not **Custom**. See [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp).
+
 To start a known agent through another command, open **More options** on the **Agent** tab and enter a **Wrapper prefix**. Farhelm places it
 before the command it builds for that agent; [Agent wrappers](/docs/agents/agent-wrappers/) explains what the wrapper
 must pass through and when to use a custom command instead.
@@ -122,9 +126,10 @@ This works in New, Clone and Replace with, for an agent in an existing directory
 instead; use its absolute path or a path relative to the session directory, without spaces or `~`.
 
 The choice applies to this start only. Templates and recent setups do not save it, and a later Clone starts fresh.
-The agent handles a mistyped id. If Farhelm started the Goose conversation, **Restart** becomes available when Goose
-reports it again. To reopen a Cursor or OpenCode conversation later, enter its id again. For restarting a session whose
-id Farhelm never learned, see [Restart with](/docs/using/stop-restart-resume/#the-headers-actions).
+The agent handles a mistyped id (an Antigravity (ACP) session fails instead, with an error naming it). If Farhelm
+started the Goose conversation, **Restart** becomes available when Goose reports it again. To reopen a Cursor or
+OpenCode conversation later, enter its id again. For restarting a session whose id Farhelm never learned, see
+[Restart with](/docs/using/stop-restart-resume/#the-headers-actions).
 
 ## Supply the first message
 
@@ -297,7 +302,10 @@ When no [prepared checkout](/docs/using/start-a-session/#prepared-checkouts) is 
 session's terminal. The agent starts once that finishes. Both commands use the host's own Git credentials, so anything
 Git asks for, such as a password, shows up in the terminal for you to answer. A private repository without a credential
 helper can ask twice. If either command fails, the session's status shows error, the terminal says what went wrong,
-and any partial clone stays where it is.
+and any partial clone stays where it is. An [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) session has
+no terminal for this: Git runs without one, its output shows as notices in the transcript, and it cannot ask you for a
+password, so a clone that needs one fails instead. The same goes for updating a
+[prepared checkout](#prepared-checkouts).
 
 In a [container session](/docs/agents/containerized-sessions/) or
 [Tensorlake sandbox](/docs/using/tensorlake-sandboxes/#managed-checkouts), private repositories need a

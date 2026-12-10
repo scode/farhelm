@@ -209,15 +209,18 @@ This applies to SSH hosts. A Tensorlake host has [Delete sandbox](#suspend-or-de
 **Uninstall** first shows what it will remove from the host: the [supervisor](/docs/how-it-works/the-pieces/)'s service
 and Farhelm's program files, each with its path there. On a remote Mac this removes its background job and the job's
 file in `~/Library/LaunchAgents`. It also names the directory that holds the host's Farhelm data, which it keeps, and
-stops the small Farhelm processes that keep its terminals running. Nothing changes until you select **Uninstall** in
+stops the small Farhelm processes that keep its terminals and its
+[Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) agents running. Nothing changes until you select **Uninstall** in
 that dialog. Once it is done, the host is gone from the list. A short line above it confirms the
 removal; hover over the line to see where the data remains, or use its Copy button to copy that directory's path. You
 can dismiss the line with ×. Delete the directory on the host yourself if you want the data gone too.
 
 Uninstall never stops a session for you. If any session on the host has not ended (it is running, waiting or idle, or
 its status is not known yet), or still has a terminal tab open, it says which ones and does nothing. Stop those sessions
-first; Stop also closes their terminal tabs, as in [Stop, restart, and resume](/docs/using/stop-restart-resume/). Do not start a
-session on the host while the uninstall runs: one started then can end along with Farhelm. Uninstall also needs Farhelm
+first; Stop also closes their terminal tabs, as in [Stop, restart, and resume](/docs/using/stop-restart-resume/). An
+Antigravity (ACP) session showing error counts too, since its agent may still be running, and it keeps blocking the
+uninstall after you stop it, because Farhelm cannot tell whether its agent ended: delete it. Do not start a session on
+the host while the uninstall runs: one started then can end along with Farhelm. Uninstall also needs Farhelm
 to be connected to the host so it can check. If its row shows **Unreachable, retrying**, **Needs update**, **Too new**,
 **Identity mismatch**, **Identity unverified**, **Duplicate** or **Managed by another Farhelm**, fix that first: the refusal says how, and so do the
 host's [details](#see-more-about-each-host). **Remove** still works. A few less common setups are

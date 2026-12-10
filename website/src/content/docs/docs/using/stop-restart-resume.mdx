@@ -25,7 +25,9 @@ Restart continues the conversation Farhelm is following for the session. When Fa
 conversation it can resume, because the agent cannot report one or none was captured, **Restart** is greyed out and
 hovering over it says why. Right after a launch that is usually just a wait: Farhelm captures a Codex or [Muse](/docs/agents/muse/) conversation once
 you submit your first prompt, a Pi or OMP conversation after the agent's first reply, a Claude conversation a few
-seconds after it starts, and a Goose conversation as soon as it starts. Claude saves nothing until your first prompt,
+seconds after it starts, and a Goose conversation as soon as it starts. If an
+[Antigravity (ACP)](#restart-an-antigravity-acp-session) agent can continue conversations at all, Farhelm captures its
+conversation as soon as the agent opens it, which it does as it starts. Claude saves nothing until your first prompt,
 so a Claude **Restart** before then starts Claude afresh in the same directory
 ([Claude Code](/docs/agents/claude/#gotchas-and-quirks)). [Grok](/docs/agents/grok/#setup) and
 [Antigravity](/docs/agents/antigravity/#set-up-restart) report after your first prompt once Farhelm sets up their hooks.
@@ -89,6 +91,39 @@ choice you already made. **Restart with** asks it when the new settings are YOLO
 launches, and so does a plain **Replace** of a YOLO session on such a host, where it can offer **Replace as guarded
 instead**. [Confirm a YOLO launch](/docs/using/start-a-session/#confirm-a-yolo-launch) covers its answers.
 
+### Restart an Antigravity (ACP) session
+
+An [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) session has a transcript instead of a terminal, and
+**Restart** keeps it. Farhelm starts the agent again and asks it to resume the conversation through its protocol. The
+earlier transcript stays, with a faint line marking where the new run begins. When the agent can only reload the
+conversation rather than resume it, the agent shows the conversation again itself, and that replaces the earlier
+transcript, so nothing appears twice. Shell tabs keep running, as for any other session.
+
+Restart never starts a new conversation. When the agent cannot continue this one, the Restart fails: an error names the
+conversation and says **Replace** starts the session over, the earlier transcript stays, and the session list keeps
+showing the error after the agent exits. Until you restart the session, the agent takes no prompts
+([Send prompts](/docs/using/work-in-a-session/#send-prompts)). Another try may work, so **Restart** stays available,
+unless the agent cannot continue conversations at all (after **Restart with** a launch whose agent cannot, for example).
+Then **Restart** is not offered, and hovering over it says Farhelm has no conversation it can resume and points you to
+**Restart with**, which is the way back: choose a launch whose agent can continue the conversation, and enter the
+conversation's ID under **More options** (a failed Restart's error names it). **Replace** starts the session over
+instead. While **Restart** is available, **Restart with** continues the same conversation with your new settings, or
+another one you name by its ID.
+
+If Farhelm cannot start the new run at all, the session goes back to its earlier transcript, with the agent stopped,
+and keeps it even when the host's [supervisor](/docs/how-it-works/the-pieces/) restarts; **Restart** can try again.
+After **Stop**, or when the agent ends by itself, the transcript stays readable too.
+
+The agent runs in a small Farhelm process on the host that keeps it and its transcript
+([New terminals](/docs/using/new-terminals/)). **Stop** and **Restart** can refuse, changing nothing:
+
+- While Farhelm is still connecting to that process, for example just after the supervisor restarted, they say to try
+  again shortly.
+- When Farhelm cannot use that process, they leave it running, even if you confirmed, and the message says what can
+  help: updating Farhelm on the host when a newer Farhelm started the process or wrote its state, and deleting the
+  session where Delete would end the process.
+- When the agent of an earlier **Restart** that failed may still be running, **Restart** says to try again.
+
 ## Stop or delete
 
 <Screenshot
@@ -98,7 +133,8 @@ instead**. [Confirm a YOLO launch](/docs/using/start-a-session/#confirm-a-yolo-l
 
 Both are in a session's menu in the [session list](/docs/using/session-list/) and at the right of the row above the
 terminal, beside its tabs. Delete asks you to confirm, with one exception: from the session
-list, a session that has already ended and has no shell tabs open is deleted at once.
+list, a session that has already ended and has no shell tabs open is deleted at once. An Antigravity (ACP) session
+showing error still asks, since its agent may still be running.
 When a confirmation opens, Enter confirms it; **Cancel** backs out. The YOLO question still starts on **Cancel**.
 
 [Container sessions](/docs/agents/containerized-sessions/#stopping-and-deleting) and
@@ -158,9 +194,10 @@ which directory was left behind; Farhelm no longer manages it.
 ## After a reboot
 
 When a host reboots, every session still running on it ends and shows as interrupted, and its terminal contents are
-gone. Farhelm does not start them again by itself; opening one shows a card in place of its terminal, with **Restart**
-when Farhelm can resume its conversation, and **Replace**, which starts the session over. To start several of them
-again at once, mark them and use **Restart/Replace** ([Stop or delete](#stop-or-delete)).
+gone, as is an Antigravity (ACP) session's transcript. Farhelm does not start them again by itself; opening one shows a
+card in place of its terminal, with **Restart** when Farhelm can resume its conversation, and **Replace**, which starts
+the session over. To start several of them again at once, mark them and use **Restart/Replace**
+([Stop or delete](#stop-or-delete)).
 
 The same kind of card appears when a session's terminal is gone for another reason: it ended outside Farhelm, for
 example when its container was stopped, or it never started. While the card shows, the session's shell tabs are hidden.

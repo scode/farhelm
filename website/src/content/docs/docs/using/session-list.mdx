@@ -61,8 +61,10 @@ Approval cards and finished turns do not send ntfy alerts.
 Each alert then waits out the **Grace period**, 10 seconds unless you choose another, and is not sent if you get to the
 session first: switch to it, type or click in its terminal, or press a key, click or scroll in it while it is open and
 waiting in Farhelm's active window. It is also not sent if the session stops waiting before then. Only what you do in
-that session counts: Farhelm's window being in front, or the session merely being open, does not. Choose **Off** to
-send alerts without the wait.
+that session counts: Farhelm's window being in front, or the session merely being open, does not. In an
+[Antigravity (ACP) session](/docs/using/work-in-a-session/#antigravity-acp-sessions), sending a prompt, answering the
+agent's question or cancelling its turn counts as typing in its terminal. Choose
+**Off** to send alerts without the wait.
 
 Turn on **Quiet hours** to make alerts quieter during hours you choose, at night for example. Alerts sent from the start
 hour up to the end hour go out at the **Quiet hours priority** instead of the usual one, or not at all with **Off**. The
@@ -168,6 +170,11 @@ icon you can hover over):
 - **Interrupted**: a reboot of the host, or a Farhelm update that ended an
   [old terminal](/docs/using/new-terminals/), ended the agent. The session waits for you to start it again.
 - **Error**: the agent could not start; the reason follows the word. An agent that starts and then quits shows exited.
+  An [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) session is the exception: when its agent starts but
+  Farhelm cannot start or continue a conversation with it, or the agent stops answering Farhelm while it keeps running,
+  the session shows error with the reason, and keeps showing it after the agent exits. Its agent may stay running,
+  idle, until you stop, restart, replace or delete the session
+  ([Restart an Antigravity (ACP) session](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session)).
 
 An exited session's terminal stays readable for as long as its host stays up. A reboot clears it, so an interrupted
 session has no terminal until you start it again. [Stop, restart, and resume](/docs/using/stop-restart-resume/) covers
@@ -181,7 +188,9 @@ a web link and keeps the click from reaching the program, so agents such as Code
 Choose **Open in Farhelm and also pass the click on** if your program needs link clicks; it may open a second browser
 tab. Choose **Pass the click on only** to leave links entirely to the program. If that program does not handle mouse
 clicks, clicking opens nothing. This choice does not change file downloads. Your helm keeps this choice, and it takes
-effect at once.
+effect at once. It applies to terminals only: a web link in an
+[Antigravity (ACP) session's transcript](/docs/using/work-in-a-session/#antigravity-acp-sessions) opens on a click
+whatever this choice says.
 
 This section also has **File types to open with Cmd-click** (**Ctrl-click** on Linux). The field
 defaults to `md, txt, json, png, jpg, jpeg, gif, webp, bmp, avif`; save a comma-separated list to change which

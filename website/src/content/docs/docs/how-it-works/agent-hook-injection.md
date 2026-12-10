@@ -51,6 +51,10 @@ tracking, so its sessions cannot be restarted; replace starts one over.
 [Antigravity's setup](/docs/agents/antigravity/#set-up-restart) uses `SessionStart` and `Stop` hooks. Each reports the
 conversation ID that Antigravity was using.
 
+The experimental [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) uses no hooks at all; see
+[Antigravity (ACP) needs no hooks](#antigravity-acp-needs-no-hooks). Nothing else on this page applies to it except
+`FARHELM_AGENT_INSTRUCTIONS`.
+
 ## Why hooks at all
 
 Farhelm's job on a restart is to bring back the conversation you were in, not just the agent. Working that out from the
@@ -242,6 +246,19 @@ accepted `/new` delivery race.
 Antigravity reports after your first prompt. Farhelm checks the first line of its conversation log to give **Restart**
 the main conversation. The [Antigravity guide](/docs/agents/antigravity/#find-a-conversation-id) explains how to open a
 conversation by ID.
+
+## Antigravity (ACP) needs no hooks
+
+Farhelm drives [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) through the agent's protocol, and the
+agent names its conversation there as soon as it opens it, so Farhelm records it without a hook, a reporter or a
+directory-trust switch. There is no hook log for such a session, and the steps in
+[When something goes wrong](#when-something-goes-wrong) do not apply to it.
+
+The line about the `farhelm agent` command that the other agents get from their hooks or launch arguments reaches
+Antigravity (ACP) as an addition to its instructions when Farhelm opens the conversation, together with the request to
+say when it is blocked if **Blocked agents** in Settings asks for that. `FARHELM_AGENT_INSTRUCTIONS=off` leaves both
+out. `FARHELM_AGENT_HOOKS` does not apply to Antigravity (ACP): there is no hook to turn off, and the conversation is
+recorded whatever it says.
 
 ## Turning it off
 

@@ -34,6 +34,10 @@ that conversation instead of starting fresh, as
 [Continue a conversation you know](/docs/using/start-a-session/#continue-a-conversation-you-know) does in the launcher.
 It does not work for a custom command, a new managed checkout, or a spawn that reuses its own session's settings.
 
+`--agent antigravity-acp` starts the experimental [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp), and
+its `--prompt` message becomes its first prompt. A `--command` launch cannot declare `antigravity-acp` as its agent
+type; use `--agent antigravity-acp` without `--command`.
+
 ## The card
 
 When an agent asks to change something, a compact card appears near the top of the main area, below an open session's

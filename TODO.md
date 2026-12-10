@@ -257,15 +257,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Near term
 
-- **Support directly integrated harnesses (e.g., via ACP).** Support directly integrated harnesses, such as through ACP.
-  We want to support this concept generally, with the initial implementation being Antigravity based on ACP, without
-  hardcoding things for just Antigravity.
-
-  We want to make this fit cleanly into the existing abstractions of how agent kinds are handled, and in the case of
-  Antigravity, there will be two kinds: the ACP kind and the normal TUI kind that we already have. We want the user
-  interface to still feel like it's a terminal, even though under the hood it's not. Plan:
-  `plans/queue/directly-integrated-harnesses-acp.md`.
-
 - **Make the main agent tab closeable like any other terminal tab.** Allow closing the main agent tab on its own while
   keeping the session and any open shell tabs alive, with Restart/Replace recreating the agent tab and its only special
   status being that it always sits left-most when present. Deferred from `terminal-tab-shortcuts` because it spans the
