@@ -31,6 +31,16 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Plan decisions to revisit
 
+- **Revisit closing the stale SSH credential delivery race before `ssh-host-credentials` lands.** On 2026-12-10 the
+  landing monitor answered the plan's block on your behalf. The plan delivers saved credentials to ordinary SSH hosts,
+  and its executor found that a delivery stuck unread on a dropped connection could be applied after a newer save, so a
+  token the user removed would come back on the host, be used by new sessions, and show as removed in Host settings with
+  nothing reported. The monitor had the plan close it now: the helm numbers each delivery per host and file, and the
+  supervisor refuses one older than the last it applied. That costs the plan another round of building and review. The
+  alternatives were the executor's recommendation, accepting the gap in the removal rule (R-42X20) with a follow-up to
+  close it later, or resending both credential files on every SSH connect, which heals a stale file only at the next
+  reconnect. Plan: `plans/queue/ssh-host-credentials.md`.
+
 - **Revisit pinning New terminal at the right end of the session's tab area.** On 2026-11-27 the landing monitor,
   landing `terminal-tab-hover-close` (#5096), blocked it because pressing `+` (New terminal) twice without moving the
   pointer pressed the new tab's close button the second time (the new tab's left slot lands where `+` was), and answered
