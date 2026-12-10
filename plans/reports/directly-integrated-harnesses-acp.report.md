@@ -396,3 +396,97 @@ desktop app's full run (1e0d1afd) predates the app changes, which the 870-test r
   the reviewer's own wording or test.
 - **Nothing blocks landing.** No finding needed the maintainer beyond the five blocks already answered. The rule wording
   gaps and the testing question are listed above for you, with the other record-only findings.
+
+### Landing
+
+#### What landed with it
+
+This was the only plan in the round. Since the stack was based, main gained only plan bookkeeping and the TODO.md entry
+recording the fifth answer, so nothing on main could interact with it, and no protocol or schema version needed
+renumbering. The stack applied without conflicts.
+
+This was the plan's second landing. At the first (round 419) the monitor stopped before merging anything and blocked the
+plan on what Error means for an Antigravity (ACP) session; that fifth answer is in the plan's Decisions and in TODO.md's
+"Plan decisions to revisit". The report's "Since the last review" section describes what changed after it correctly.
+
+#### Review
+
+I read every change since the round 419 landing against that answer. The approved wording of R-NDD3T and R-158VX is in
+both product rules word for word, with its history entry, and all five fixes the answer listed are made: the Antigravity
+(ACP) launch rule (R-TW6AZ), the launch rule on the agent host's pipes (R-HRGEV), the two Paste via File Upload
+comments, the test-driving script's launch choices, and the agent listing end-to-end test. The new behavior since then
+works as the report says: a failed Antigravity (ACP) session's agent may still run, so the desktop app's Stop, Delete
+and Replace ask first and say so, the agent command line's Delete wants `--stop-if-running` for it, uninstall counts it,
+and a Stop while such a session is still starting shows Exited, not Error.
+
+Four spec-compliance reviewers, one per part of the routed rules, checked the whole stack. One part was clean. The
+others found nothing that leaves behavior broken, loses data or weakens security, but two findings need you and two are
+wording or routing fixes:
+
+- **Stop on a failed Antigravity (ACP) row.** Because such an agent may still run, the row sends no "refuse if the agent
+  is running" guard; sending it is what kept these sessions from being stopped or deleted at all. The session list's
+  module rule (R-5939G) calls that an accepted gap of the product rule R-9BG71, which a module rule cannot accept. The
+  reviewers split on whether R-9BG71 needs a sentence approving it or already holds, since such a row does not show an
+  ended agent. The exposure is the same draw-to-click race a row in Unknown status already has.
+- **Uninstall and a stopped, failed Antigravity (ACP) session.** Such a session keeps blocking a host's Uninstall after
+  you stop it, until you delete it, because the session list cannot show that its agent exited. Uninstall's refusal
+  names it and says to delete it, and the Manage hosts page and the release note say so. Only the provisioning module
+  rule (R-K8PV2) records this; the product rule R-SJSYW does not mention it.
+- `crates/farhelm-proto` should declare the destructive consent and hosts provisioning parts, since its new "agent known
+  ended" answer decides both; and R-5939G's wording needs fixing whichever way the first point goes.
+
+Per your instruction for this plan (2026-12-10: send it back only for something fundamental and record spec-compliance
+points that can wait as follow-ups), none of these blocked the landing. All three are in TODO.md's "Plan follow-ups".
+This makes the report's last line, that no finding needed you beyond the five answered blocks, no longer true.
+
+The reviews' other notes are record only, most carried over from round 419. One is new: R-K8PV2 and a code comment say a
+Replace clears the uninstall block "once stopped", while a Replace deletes the source session and so clears it at once.
+The uninstall follow-up includes it.
+
+#### Possible follow-ups
+
+The report's follow-ups stand, plus the three TODO entries above.
+
+#### Checks
+
+The landing at round 419 ran the code checks on the stack as it was before the fifth answer. This landing ran again
+every check that the changes since then could affect, on the stack rebased onto current main. That rebase changed
+nothing: main had gained only plan bookkeeping. Main after the merges is the tested tree plus plan bookkeeping.
+
+Run now, on the maintainer's SSH test worker, an arm64 (aarch64) Ubuntu machine:
+
+- the whole Rust workspace through the recorder (`cargo nextest run --workspace --exclude farhelm-desktop`), which
+  includes the whole `farhelm` end-to-end suite and the fixed agent listing test: run
+  15fbc6f2-5b09-415f-b290-77b72c0c0013, 9644 passed. 167 were not run (ignored or filtered out). One test that ran
+  skipped its zsh check (`the_protocol_survives_a_login_zsh`, no zsh on the worker), which is missing coverage of that
+  case, not a pass;
+- the workspace doctests (`cargo test --locked --doc --workspace --exclude farhelm-desktop`): run
+  0337b1a4-a6ea-49e3-8d8c-54bcdbbdd367, passed;
+- the GPUI app's end-to-end smoke (`scripts/gui-e2e-smoke.py`, which covers Stop, Delete and Replace from the session
+  list): run f1f5b41a-c65e-4b8f-b45c-138ec0868e79, 49 steps passed, one skipped on Linux as always (paste);
+- `cargo clippy --all-targets` and `cargo clippy -p farhelm --bins`: only the unused `save_ntfy_config` warning in the
+  helm that main already has;
+- the docs website build (`bun install --frozen-lockfile`, then `bun run build` in `website/`): passed, all internal
+  links valid, among them the new links to the Antigravity (ACP) sections.
+
+Run now, locally:
+
+- `python3 -B scripts/spec-for check`: 0 errors;
+- `dprint check` on every Markdown, MDX, JSON and TOML file the stack changes: passed;
+- `python3 releasing/check-changelog.py format`: passed;
+- `python3 -B scripts/test-gui-agent.py` (the test-driving script's launch choices, which the fifth answer fixed):
+  passed;
+- `cargo fmt --all -- --check` and the test-sleep check (`python -B scripts/check-test-sleeps.py`): passed.
+
+Reused from the round 419 landing, on a tree whose differences touch none of what they cover (no manifest, `Cargo.lock`,
+desktop app crate or app startup changed since):
+
+- `cargo clippy -p farhelm-desktop --all-targets`, with and without `--features agent`, on the test worker: only main's
+  warning;
+- the desktop app's own tests (`cargo nextest run -p farhelm-desktop`) and the Linux app lifecycle suite
+  (`scripts/gui-lifecycle.py`), on the test worker: passed;
+- the dependency policy (`cargo-deny --locked check licenses sources`), the gated dependency notices check and the crate
+  layering check: passed.
+
+Skipped: the GPUI screenshot goldens, since no drawing code changed since the executor's run 8d78bf39 (only confirmation
+wording on rows of failed Antigravity (ACP) sessions, which no golden shows).
