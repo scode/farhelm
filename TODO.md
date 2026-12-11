@@ -185,6 +185,16 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   session shows Idle while its idle agent process stays and Exited once it ends, with the cause no longer visible in the
   session list. Plan: `plans/queue/directly-integrated-harnesses-acp.md`.
 
+- **Revisit keeping a `/model` or `/effort` choice only for an Antigravity (ACP) agent's run.** On 2026-12-11 the
+  landing monitor answered `acp-slash-commands`'s block on your behalf. The plan adds `/model` and `/effort` to these
+  sessions, and no rule said how long a choice lasts. The monitor kept the behavior as built: a choice lasts for the
+  agent's run and survives `/clear`, while Restart, and Restart with's defaults, go back to the model and effort the
+  session was launched with. The row's hovers, the details bar and the agent mark's full launch command keep naming the
+  launch's settings (R-X68AF, R-SEM24), and only the status line shows the live ones. The alternative was carrying the
+  last choice across Restart and showing it in the row and details bar, which is likely what a user who switched models
+  expects, but needs the session's recorded launch settings to change during a run and is better as its own follow-up
+  plan. Plan: `plans/queue/acp-slash-commands.md`.
+
 ## Immediate
 
 - **Add initial slash commands and a slash-command menu to experimental ACP sessions.** With the new experimental ACP
