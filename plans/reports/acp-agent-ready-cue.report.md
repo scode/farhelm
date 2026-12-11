@@ -1,3 +1,44 @@
+### Since the last review
+
+The first delivery of this plan did not land. The landing monitor's spec-compliance review found an accepted gap in the
+detail of the new rule R-0STE1. After reconnecting to a long-running session whose turns have all aged out of the
+transcript Farhelm keeps, the `Agent ready` row comes back. That made the rule's summary, which says the cue clears once
+the first turn begins, untrue in that case. The history entry had called this "no change of the approved meaning". The
+monitor blocked the plan and then answered the block on your behalf with option A: accept the gap, point at it from the
+summary, and add no protocol flag for it. It recorded that call in TODO.md's "Plan decisions to revisit".
+
+This round changes only spec, history, manifest and changelog text. No code changed, and the three PRs were rebased onto
+a main that had gained only plan bookkeeping and that TODO entry:
+
+- [#5285](https://github.com/scode/farhelm/pull/5285/changes) changed: R-MG4R6, the protocol's rule for the stream of
+  events the supervisor sends each viewer of a direct-agent session, now says in its summary that the stream carries the
+  phase of the agent's protocol session (starting, ready, failed or lost) and each change of it, which only its detail
+  described.
+- [#5286](https://github.com/scode/farhelm/pull/5286/changes): rebased only.
+- [#5287](https://github.com/scode/farhelm/pull/5287/changes) changed:
+  - R-0STE1's summary now points at both cases where the cue shows again: after a `/clear`, and the accepted gap after a
+    reconnect.
+  - The history entry for that gap now says it changes the approved meaning and that the landing monitor accepted it on
+    your behalf on 2026-12-11, as a decision to revisit.
+  - R-0HQSX's detail had added duties to the failure line: say which of the three cases happened, without blame and
+    without promising a way back. Those duties moved into the desktop app's own direct-agent rules (R-F20D9, summary and
+    detail), and R-0HQSX now only points there.
+  - R-1S9PD's summary now says a pane whose agent ended, failed or lost its connection refuses a dropped file before
+    uploading it, in the closed line's words, as its detail already did.
+  - The reviews after those edits asked for more of the same kind, all text and all describing code as it already was.
+    R-F20D9's summary and detail now spell out when the header reads `● ready` and when the `Agent ready` row shows (the
+    row also needs a live connection, a running agent and no prompt waiting or on its way), and the header's order
+    (`connecting…`, then `ended`, then the startup phase, then a ready agent's turn state). The supervisor's R-ZE9PQ and
+    the protocol's R-6A50T summaries now state the order of events around the move to ready. R-1S9PD's detail had said
+    every file past the 32-attachment limit is refused before it uploads; the check is once per drop, so a drop that
+    crosses the limit uploads files that then get no chip, and the text now says so. It also records a known gap, below.
+  - The desktop module's summaries are now about 3 KB against a 2.5 KB cap, and its internals summary about 3.8 KB
+    against 3 KB. The module records allowances for both, since shortening them would drop obligations.
+  - The ACP changelog fragment gained the reconnect caveat, and its ready-cue sentence now gives the header and the row
+    their own conditions.
+
+The rest of this report is the first delivery's, updated where this round changed something.
+
 ### What this was about
 
 An Antigravity (ACP) session gave no clear sign that the agent had started. Before the first prompt the surface showed
@@ -37,8 +78,9 @@ The stack has three PRs:
   - Prompts typed then show `◌ queued`; Esc in an empty editor drops the last one.
   - Built-in commands such as `/clear` are refused with a note ("still starting") and stay in the editor, because they
     act on a conversation the agent has not opened yet. The agent's own slash commands queue like prompts.
-  - Once ready, the header reads `● ready` (green), the marker takes the prompt color, the startup output hides, an
-    `Agent ready` row appears until the first turn starts, and the queued prompts go in order.
+  - Once ready, the marker takes the prompt color, the startup output hides, and the queued prompts go in order. If no
+    turn has started, the header reads `● ready` (green), and while no prompt is waiting or on its way either, an
+    `Agent ready` row shows below the transcript. A launch prompt's turn that is already running shows instead of both.
   - If setup fails or the connection is lost, the editor is replaced by a status line. Any prompts still waiting are
     dropped, and a note names the first of them. Focus moves to the transcript, which stays scrollable.
 - **The display texts differ from the plan's.** Since the plan was written, `/clear` landed: it opens a new conversation
@@ -51,8 +93,8 @@ The stack has three PRs:
   - `✕ session lost` became `✕ agent connection lost`, and the line "The agent stopped responding. Its transcript stays
     here." became "Farhelm lost its connection to the agent. Its transcript stays here."
 
-  Your approved summary of the new rule, "failed to start", is kept word for word. Its detail says a failed `/clear`
-  reads the same way. Spec review judged this a wording refinement that needs no approval.
+  The words "failed to start" in your approved summary of the new rule are kept as written. Its detail says a failed
+  `/clear` reads the same way. Spec review judged this a wording refinement that needs no approval.
 - **R-ATSYP merges two approved texts.** After this plan was approved, the plan that lets Antigravity (ACP) take prompts
   while it works (`antigravity-acp-mid-turn-prompts`) landed and gave R-ATSYP an exception for agents that take a prompt
   mid-turn. The rule now carries both changes in one summary: prompts typed while the agent starts or works queue until
@@ -78,8 +120,9 @@ The stack has three PRs:
   supervisor now also keeps the current run's checkout output while the agent replays its history.
 - **Accepted gaps, stated in the specs:**
   - The `Agent ready` row comes back in two cases where there is no new start: after reconnecting to a session whose
-    first turn has aged out of the transcript Farhelm keeps, and after `/clear`. Telling these apart would need a new
-    protocol field.
+    turns have all aged out of the transcript Farhelm keeps, and after `/clear`. After `/clear` this is right, since the
+    new conversation has no turn yet. The reconnect case goes against your approved summary, and the landing monitor
+    accepted it on your behalf (see "Since the last review"). Closing it would need a new protocol field.
   - Keeping a reader's scroll position steady when the startup output hides above them is exact in the common cases. It
     falls back to the old behavior (the view may shift) after a reconnect while the agent starts, and when a tool's
     output changes height in the same moment.
@@ -87,9 +130,19 @@ The stack has three PRs:
     it. It then lets your own queued prompts go to the supervisor early, where Esc can no longer take them back. They
     are still delivered once and in order. Telling them apart would need the supervisor's queue at the moment the agent
     is ready, which the protocol does not carry.
-- **A small rough edge left as it is.** A file dropped on a pane whose agent failed is refused, and no upload starts.
-  The note it shows repeats the failure line already there. When a note naming a dropped prompt is up, the refusal shows
-  nothing new at all.
+- **An attachment refusal can go unseen (older than this plan).** The prompt editor has one note line. While it shows a
+  note about a prompt that was handed back or dropped, a refusal note cannot show. For a pane whose agent failed this
+  costs nothing, since the line in place of the editor already says the same. For the 32-attachment limit it can: a drop
+  that crosses the limit uploads the extra files, which get no chip, and with that note line taken nothing says so. This
+  goes against the attachments rule that upload failures are visible and nothing disappears silently (R-EDBS2). The
+  desktop module's spec now records it as a known gap. It needs a reconnect that hands a prompt back, then a drop of
+  more files than the draft has room for.
+- **The startup rule's detail and a launch prompt.** R-0STE1's approved detail says that on the move to ready the header
+  turns green and an `Agent ready` row appears, "which goes once the first prompt or turn begins". When the session has
+  a launch prompt, its turn begins before the agent reads ready, so neither shows: the header goes from `◐ starting…` to
+  the turn. The spec-compliance review judged this compliant, since the cue marks the stretch between ready and the
+  first turn and here that stretch is empty. The code review read the sentence as a promise that both appear. I left
+  your approved text as it is; the desktop module's detail states the launch-prompt case.
 - **Startup model and effort refusals keep the agent ready.** If the agent refuses the requested model or effort during
   setup, the session still reads ready, as before: the agent takes prompts, and the refusal shows as a warning.
 - **Older apps and supervisors.** This is a protocol bump (to 99), handled like every other: a desktop app and a
@@ -101,6 +154,17 @@ The stack has three PRs:
   built. Nothing to do.
 
 ### Open questions and possible follow-ups
+
+- **Closing the reconnect gap.** If you reverse the landing monitor's call, the fix is a "this run has had a turn" flag
+  in the catch-up the desktop app gets on reconnect, which needs another protocol bump, a supervisor change, a desktop
+  change and tests. I would leave it as is: the case needs a long-running session reopened after its turns aged out, and
+  the effect is one extra line while the agent still takes prompts.
+
+- **Showing attachment refusals beside an unsent-prompt note.** The fix for the gap above is to draw both notes. I
+  recommend a small follow-up, with a test that drops more files than fit while a handed-back prompt's note shows.
+- **Optional wording for R-0STE1.** If you want its detail to read true literally for a launch prompt, add after the
+  sentence about the move to ready: "When a launch prompt's turn has already begun by then, the header shows that turn
+  and no row appears." No behavior would change.
 
 - **A `session/new` reply without a conversation id.** If an agent answered the request that opens a conversation
   without giving it an id, the supervisor would still mark it ready, though later steps need that id. This predates the
@@ -121,7 +185,11 @@ The stack has three PRs:
 
 ### Checks run, reused and skipped
 
-These ran on the final code; the only push after them changed spec wording:
+This round, on the text it changed: `dprint` on the changed spec files, clean; `scripts/spec-for check`, no errors (its
+383 warnings are the same as on main); `releasing/check-changelog.py format`, passed. No runtime tests ran this round,
+since no code changed.
+
+These ran on the final code; every push after them changed only spec, history, manifest and changelog text:
 
 - Desktop direct-agent tests (`cargo nextest run -p farhelm-gui --lib -E 'test(/^direct_agent::/)'`): 134 of 134 passed,
   run ae19ecc8-41b2-4f71-ad33-13308d14653c.
@@ -136,27 +204,32 @@ These ran on the final code; the only push after them changed spec wording:
 
 Reused, each from code unchanged since:
 
-- Protocol tests, all of them, with the supervisor's direct-agent tests: 473 passed on the first PR's final code, run
-  ecca1f15-0dc7-40c3-9ee6-ecf0e1b3e7d6. The protocol direct-agent tests again in the third PR's first round: 17 passed,
-  run 907e9380-d3bf-4ed7-b224-ab54a44f3358. The protocol code has not changed since; only its spec text has.
-- Helm client tests: 99 passed, run 1fb3ddf7-2933-418c-9f7c-d641a7f3871d. Untouched since the first PR.
-- Checkpoint view tests: 10 passed, run e47c3dcb-4ba2-4673-ac30-78f535bfd8cb. The first PR added the phase to their
-  hand-kept view files; the saved checkpoints themselves are unchanged.
-- ACP driver tests: 47 passed, run d5765db2-8fff-4a54-bc7b-a225ce66dda4. Run on the second PR, and the later supervisor
-  runs above include them.
+- Protocol tests, all of them, with the supervisor's direct-agent tests
+  (`cargo nextest run -p farhelm-supervisor -p farhelm-proto --lib -E 'test(/direct_agent/) | package(farhelm-proto)'`):
+  473 passed on the first PR's final code, run ecca1f15-0dc7-40c3-9ee6-ecf0e1b3e7d6. The protocol direct-agent tests
+  again in the third PR's first round (`cargo nextest run -p farhelm-proto --lib -E 'test(/direct_agent::/)'`): 17
+  passed, run 907e9380-d3bf-4ed7-b224-ab54a44f3358. The protocol code has not changed since; only its spec text has.
+- Helm client tests (`cargo nextest run -p farhelm-helm-client`): 99 passed, run 1fb3ddf7-2933-418c-9f7c-d641a7f3871d.
+  Untouched since the first PR.
+- Checkpoint view tests (`cargo nextest run -p farhelm-supervisor --lib -E 'test(/direct_agent::checkpoint::/)'`): 10
+  passed, run e47c3dcb-4ba2-4673-ac30-78f535bfd8cb. The first PR added the phase to their hand-kept view files; the
+  saved checkpoints themselves are unchanged.
+- ACP driver tests (`cargo nextest run -p farhelm-supervisor --lib -E 'test(/direct_agent::acp::/)'`): 47 passed, run
+  d5765db2-8fff-4a54-bc7b-a225ce66dda4. Run on the second PR, and the later supervisor runs above include them.
 - Website build with its link check: passed in the third PR's second round. The docs pages have not changed since.
-- `releasing/check-changelog.py format`: passed when the fragments were written. They have not changed since.
-- `scripts/check-agents-md.py`: run after the review queue item was renamed. It reports only the errors already on main
-  (see follow-ups).
+- `scripts/check-agents-md.py`: run after the review queue item was renamed to cover only the supervisor half of the
+  Restart bug. It reports only the errors already on main (see follow-ups).
 
 Same-session failures I kept (not flakes):
 
-- 0d054474-ad2e-4bc9-8902-596a3130a100, 85568d29-3cc4-49f6-93b7-d88ffdf94f64 and b10fc5ed-0f99-4d55-9012-8dfe0aed212d:
+- 0d054474-ad2e-4bc9-8902-596a3130a100, 85568d29-3cc4-49f6-93b7-d88ffdf94f64 and b10fc5ed-0f99-4d55-9012-8dfe0aed212d
+  (`cargo nextest run -p farhelm-gui --lib -E 'test(/^direct_agent::/) | test(/^terminal::set::tests::.*direct_agent/)'`):
   new desktop tests failing while they were being written. All pass now.
 - e7d37290-fad2-4666-8209-25410db16a47, 77a57b48-d5c8-44cf-944d-d14baec6efad, 762dc7c2-77cd-4897-9d10-1fa40bd04e85,
-  f206a5d4-cceb-42cf-9391-f0a844ea9ddc, dcc4ed43-4c96-4592-8dd2-0ae4afde6698, da2368c0-14f3-4d25-bb0c-09645b068545 and
-  76f55865-515a-4490-958f-cd1411a828c4: deliberate runs against the old behavior. They show the new tests fail without
-  the fixes.
+  f206a5d4-cceb-42cf-9391-f0a844ea9ddc and da2368c0-14f3-4d25-bb0c-09645b068545
+  (`cargo nextest run -p farhelm-gui --lib -E 'test(/<the new tests' names>/)'`), and
+  dcc4ed43-4c96-4592-8dd2-0ae4afde6698 and 76f55865-515a-4490-958f-cd1411a828c4 (the same with `-p farhelm-supervisor`):
+  deliberate runs of the new tests against the old behavior. They show the new tests fail without the fixes.
 
 Skipped:
 
@@ -199,5 +272,17 @@ GPT-6.2 Sol at high effort reviewed each PR for correctness, design and idiom.
 Spec-compliance reviews ran on each PR that edits specs. Their findings were wording, missing pointers, manifest entries
 and history lines, all fixed. The whole stack was then reviewed in two parts. Round one found one wrong reason in the
 new rule's detail, which said `/clear` sets up a new protocol session; it opens a fresh conversation in the same one.
-Round two was clean. Nothing needed your approval: the reviews judged the merged R-ATSYP summary and the changed display
-texts to be covered by your planning approvals.
+Round two was clean, and judged the merged R-ATSYP summary and the changed display texts to be covered by your planning
+approvals. The landing monitor's own review then found the reconnect gap and the three wording fixes described in "Since
+the last review", and blocked the plan.
+
+This round, the code reviewer (GPT-6.2 Sol, high effort) read the text changes six times, each against the code. Every
+round found summaries or details that said less or more than the code does. Those are the clarifications listed in
+"Since the last review", and the last round found only one clause missing from a summary, which was added. Two of its
+points are not acted on, both stated above: the R-0STE1 launch-prompt wording, which the spec review judged compliant,
+and the code side of the attachment-note gap, which predates this plan and is a recommended follow-up.
+
+The spec-compliance review of the whole stack ran in two parts and was clean at the end. The part covering the protocol
+and supervisor rules was clean after one fix (the readying order in R-ZE9PQ and R-6A50T). The part covering the desktop
+app and the product rules re-checked each fix round and ended clean. Its only open item is record only: the
+attachment-note gap, which it asked to be named against R-EDBS2 (done) and brought to you (above).
