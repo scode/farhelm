@@ -8,6 +8,16 @@ implements = ["direct-agents","security","session-view","attachments","keyboard-
 path = "crates/gui/farhelm-gui/src/direct_agent.rs"
 tag = "permanent"
 reason = "module file beside its directory"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "size"
+reason = "13 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links; the slash menu's lifecycle (R-51AQN), its mechanism moved to slash.rs, still takes it past 20 KB"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "summary"
+reason = "R-51AQN's summary carries the obligations its detail adds (built-ins never queue, /clear keeps the chips, the highlight held by row), which takes the summary just past 3 KB"
 +++
 
 # Direct-agent surface: contract
@@ -27,10 +37,13 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 - R-48NJ4: Each attachment's catch-up starts with its one snapshot; a breach is a protocol fault the surface restarts on
   the terminal's fault ladder, ending on a red "Agent stream error" band.
 - R-67S0N: Every string the agent or host supplied reaches the screen and the accessibility tree only through the
-  host-text element, prose and diffs included.
+  host-text element, prose and diffs included; a command or choice completed into the prompt editor goes there only in
+  its escaped spelling.
 - R-MVNCQ: The experimental notice and `· exp` come only from the session's launch harness being experimental, never
   from a harness's name.
-- R-P8XKC: In the prompt editor Enter sends the prompt and Shift+Enter breaks the line.
+- R-P8XKC: In the prompt editor Enter sends the prompt, runs the open slash-command menu's highlighted command or a
+  built-in command typed with the menu closed, and in an empty editor answers a waiting request with the picked option;
+  Shift+Enter breaks the line.
 - R-F20D9: Running and failed tool calls show open, finished read, search, fetch and think calls fold to their header
   and stats, other finished calls stay open, an agent's thought starts folded to a dim preview, and an open drawer shows
   at most 12 lines; an answered permission request leaves one record line; a prompt queued during a turn shows as queued
@@ -96,13 +109,23 @@ enforced_by: test:tests.rs::an_event_before_the_snapshot_restarts_the_stream, re
 ### R-67S0N: Agent text goes through host text
 
 Beyond R-TVR0D and R-07RYQ: transcript rows, the ask bar's title and option labels, mode names, the queued, `sending…`
-and queued-at-the-agent rows and the unsent-prompt notes are drawn as host sentences, so the agent's text is escaped and
-direction-isolated and the app's own words around it stay plain. Agent text is split at its line breaks, and its tabs
+and queued-at-the-agent rows, the unsent-prompt notes, the slash-command menu's rows (the agent's command names and
+descriptions, its configuration choices' names and IDs) and their accessible names, the status line's mode, model and
+effort, and a command's refusal that quotes a typed value are drawn as host sentences, and Tab puts a command or choice
+in the editor in its escaped spelling, never raw, so the agent's text is escaped and direction-isolated and the app's
+own words around it stay plain. A prompt the editor gets back (a history walk, a put-back after a reattach) shows a
+leading `/word` holding an invisible or direction-changing character in that spelling too, whether or not the agent
+still advertises the command (R-3K9DF's editor exception). Agent text is split at its line breaks, and its tabs
 expanded, before it becomes a row, so a reply's paragraphs stay paragraphs and only characters that are not layout show
 as escapes.
 
 enforced_by: test:tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
-test:tests.rs::the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed
+test:tests.rs::the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed,
+test:tests.rs::the_menu_and_the_status_line_draw_the_agents_names_escaped,
+test:tests.rs::tab_completes_the_agents_names_escaped_and_sending_reads_them_back,
+test:tests.rs::a_recalled_or_put_back_command_prompt_shows_the_agents_name_escaped,
+test:tests.rs::a_recalled_prompt_shows_a_withdrawn_commands_name_escaped,
+test:tests.rs::a_cleared_draft_holding_a_completed_command_is_recalled_as_it_was
 
 ### R-MVNCQ: Experimental marks come from the launch harness
 
@@ -116,9 +139,20 @@ enforced_by: test:tests.rs::an_agent_that_exited_leaves_its_transcript_and_a_cal
 
 The prompt editor is a text field, not a terminal: R-869QJ's ESC CR applies to the session's shell tabs, and here
 Shift+Enter inserts a line break while Enter sends the editor's text as one prompt (or queues it, while a turn runs).
-The hint under the editor says so.
+The hint under the editor says so. Enter has three other meanings, each where the user cannot mean a prompt: while the
+slash-command menu is open it runs the highlighted command or choice (R-QHC43); with the menu closed, a one-line draft
+that starts with its slash and is exactly `/clear`, or `/model` or `/effort` with or without a value (trailing spaces
+aside), runs that built-in command, while any other `/something`, and a built-in's name with a line break (U+2028 and
+U+2029 included) or with spaces before its slash, is sent as a prompt as typed; and in an empty editor it answers a
+waiting permission request with the option Up and Down picked (R-N40W8).
 
-enforced_by: test:tests.rs::enter_sends_and_shift_enter_breaks_the_line
+enforced_by: test:tests.rs::enter_sends_and_shift_enter_breaks_the_line,
+test:tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
+test:tests.rs::an_unknown_slash_command_and_an_agent_command_go_out_as_prompts,
+test:tests.rs::an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option,
+test:tests.rs::a_clear_with_a_line_break_or_leading_spaces_is_sent_as_typed,
+test:tests.rs::a_choice_typed_exactly_is_highlighted_over_a_longer_active_one,
+test:tests.rs::a_menu_left_empty_by_the_agent_reads_the_draft_as_typed
 
 ### R-XJGTX: The surface follows the terminal text size
 

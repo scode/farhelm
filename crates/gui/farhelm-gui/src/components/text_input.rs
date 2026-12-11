@@ -426,6 +426,28 @@ impl TextInputState {
         self.1.replace(self.text(cx));
     }
 
+    /// [`Self::set_text`], with the caret after the new text instead of where Kit leaves it: for text the user goes on
+    /// typing after, as a completion is (the direct agent's slash-command menu). Kit's multi-line fields put the caret
+    /// at the start on `set_value`, which suits a restored draft but would send the next keystroke in front of a
+    /// completed command. Like `set_text`, not an edit.
+    pub(crate) fn set_text_at_end(
+        &self,
+        text: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.set_text(text, window, cx);
+        let end = self.text(cx).len();
+        match &self.0 {
+            Field::Line(input) => {
+                input.update(cx, |state, cx| state.set_selected_range(end..end, cx))
+            }
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
+                area.update(cx, |state, cx| state.set_selected_range(end..end, cx))
+            }
+        }
+    }
+
     /// Stage an edit for a golden. Kit raises the change event so a form's usual draft binding sees it.
     #[cfg(test)]
     pub(crate) fn edit_for_golden(&self, text: &'static str, window: &mut Window, cx: &mut App) {

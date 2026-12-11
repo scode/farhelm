@@ -399,6 +399,10 @@ retired: R-976QA
   does not send focus to a shell tab; the other focus rules that say "the terminal" follow R-S0XCJ (R-ZQNZD) and need no
   wording of their own; source: answered on the maintainer's behalf 2026-12-10 by the plans landing monitor, on a block
   of the `directly-integrated-harnesses-acp` plan
+- 2026-12-11 (R-Y35VV): named the direct-agent surface's open slash-command menu beside its ask bar as the surface's own
+  keys, and said in the detail that plain Tab completes the menu's highlighted choice while the menu is open instead of
+  moving focus; Shift+Tab still moves focus, so the transcript stays reachable; source: maintainer approval at planning
+  of the `acp-slash-commands` plan
 
 ## Input that arrives before the screen catches up
 
@@ -652,6 +656,11 @@ retired: R-ZP6WB
   clears the session's blocked mark and withdraws its held alerts, while changing the agent's mode, model or effort
   still does not. Both rules name it beside the other three; source: maintainer decision at planning of the
   `acp-slash-commands` plan
+- 2026-12-11 (R-X68AF, R-SEM24): reworded both rules to name the model, effort and mode Farhelm applied at launch rather
+  than the ones its protocol applies, since the slash-command menu (R-QHC43) can change the model and effort during a
+  run and the row and details bar keep naming the launch's, with the live ones in the session's status line only;
+  source: the landing monitor's answer on the maintainer's behalf 2026-12-11 (a decision to revisit), to the block of
+  the `acp-slash-commands` plan
 
 ## Deleting sessions
 
@@ -1027,6 +1036,15 @@ retired: R-EPPK8
   field (R-WF3TF), which its detail already said. The trigger was a TODO entry saying nothing in the launcher made
   Antigravity (ACP)'s experimental state obvious; source: maintainer decision 2026-12-10, at planning of the
   `acp-launcher-experimental-badge` plan
+- 2026-12-11 (R-QHC43): added the direct-agent surface's slash-command menu: built-in `/clear`, `/model` and `/effort`
+  plus the agent's own commands, opened by typing `/` at the start of a one-line prompt, with the active model and
+  effort shown beside the mode in the status line. `/mode` was left out of this first slice, and an unknown `/command`
+  goes to the agent as a prompt rather than being refused; source: maintainer approval at planning of the
+  `acp-slash-commands` plan
+- 2026-12-11 (R-QHC43): said that a `/model` or `/effort` choice lasts for the agent's run and survives `/clear`, while
+  Restart starts again from the launch's model and effort and Restart with opens on the launch's settings, rather than
+  carrying the choice across Restart, which stays a possible follow-up; source: the landing monitor's answer on the
+  maintainer's behalf 2026-12-11 (a decision to revisit), to the block of the `acp-slash-commands` plan
 
 ## Agent CLI
 

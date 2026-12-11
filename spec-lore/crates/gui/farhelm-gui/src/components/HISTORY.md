@@ -38,3 +38,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   source: I0161.1.
 - undated (R-YHQG8, R-3Z621): the old spec enforced the animation-time rules with an enumerated list of tests; those
   names now sit on the rules' `enforced_by` lines; source: I0174.1.
+- 2026-12-11 (R-3K9DF): the detail names one place an escaped spelling goes into a field the user edits: a directly
+  integrated agent's command or choice completed into its prompt editor, read back to the raw value when sent (R-51AQN,
+  R-67S0N); source: the landing monitor's fix for the `acp-slash-commands` plan's landing spec-compliance review.

@@ -7,7 +7,7 @@
 //! surface's spec is `CONTRACT/direct-agents.md`; this module's own contract and internals are in its `CONTRACT.md`
 //! and `INTERNALS.md`.
 //!
-//! Two parts:
+//! Its parts:
 //!
 //! - **The transcript model** (`transcript`): a pure model of what the stream's events add up to, and the flat rows
 //!   it lays them out as. No GPUI, so its folding, layout and escaping boundaries are tested without a window.
@@ -16,8 +16,12 @@
 //!   ([`crate::terminal::chrome`]), so an outage reads the same on either surface.
 //! - **The transcript's links** (`links`): its clickable web addresses and file paths, recognized by the terminal's own
 //!   rules and acted on through the terminal's file links, so a printed path behaves as it does in a terminal.
+//! - **The slash-command menu** (`slash`): what typing `/` in the prompt editor offers (Farhelm's own `/clear`,
+//!   `/model` and `/effort`, then the agent's advertised commands), read from the draft's text alone, and what each
+//!   command sends.
 
 mod links;
+mod slash;
 mod transcript;
 pub(crate) mod view;
 

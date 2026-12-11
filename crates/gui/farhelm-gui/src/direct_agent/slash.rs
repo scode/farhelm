@@ -1,0 +1,828 @@
+//! The slash-command menu: what typing `/` at the start of a one-line prompt offers, and what each command does
+//! (R-QHC43, R-51AQN).
+//!
+//! ## The draft is the state
+//!
+//! What the menu shows is derived from the editor's text alone, every time it is drawn ([`query`]), never kept as a
+//! stage of its own: `/`, `/mo` or `/model` list the commands, built-ins first (`/clear`, `/model`, `/effort`) and then
+//! the ones the agent advertises, filtered by what follows the slash; `/model ` or `/effort ` with a space, optionally
+//! followed by more text, lists that setting's advertised choices in the same menu, the active one marked. So
+//! Backspace, undo, a paste or a draft restored from an earlier view can never leave the menu showing something the
+//! text does not say. The only state besides the text is whether the menu is open, which row is highlighted, and
+//! whether the user closed it ([`Slash`]).
+//!
+//! ## What a command does
+//!
+//! A row the user runs (Enter, a click) becomes a [`Run`]: `/clear` asks the supervisor for a new conversation,
+//! `/model` and `/effort` either fill the editor so the menu drills down to the choices, or, on a choice, set the
+//! agent's advertised configuration option, and an agent's own command goes out as an ordinary prompt. With the menu
+//! closed, Enter reads the typed text the same way ([`typed`]): a recognized built-in runs, and any other `/something`
+//! (an unadvertised command, a pasted path such as `/etc/hosts`) is a prompt like any other text. An advertised command
+//! named as a built-in is therefore reachable only from the menu, where it is a row of its own after the built-ins.
+//!
+//! ## Where it is drawn
+//!
+//! The menu is the layer manager's never-focus popover (`layers::Popover::floating`, R-RWZ0K) of the component layer's
+//! option rows (`OptionRow::in_popover().compact()`), so the editor keeps focus and every key. Its anchor is one element
+//! around the ask bar and the editor, opened on [`Anchor::capped_to_room_above`] with [`MENU_MIN_ROOM`] as the least
+//! room: the layer manager lays the menu out at prepaint against the anchor's bounds in the frame being drawn, no taller
+//! than the room above it, and draws it not at all where one row does not fit (R-JARBF). The view only asks
+//! ([`Slash::lacks_room`]) when a key arrives. The view opens it from the editor's `TextInputEvent::Changed`, the one
+//! event a user's edit sends and `set_text` does not, and catches Tab as `actions::FocusNext` on its way down.
+//!
+//! ## Host text
+//!
+//! Command names and descriptions and choice names and IDs are the agent's, so every row draws them through a host
+//! sentence, escaped, and names the row by that sentence (R-67S0N). The raw values go back to the agent only: in the
+//! prompt an agent command sends and in a `SetConfigOption`'s IDs. Tab puts a command or choice in the editor in its
+//! escaped spelling ([`farhelm_proto::text::escaped`]), never raw, since the editor draws its text as it is and a
+//! direction override or an invisible character there would hide what the draft says (R-TVR0D). Sending reads that
+//! spelling back: a choice is matched by its escaped ID as well as its raw one, and a prompt that starts with the
+//! escaped name of a command the agent advertised has that name put back raw ([`typed`]). The escaping spells a
+//! literal `<U+` as an escape of its own, so no other text has the same spelling and the reading back is exact. For an
+//! ordinary name the two spellings are the same and nothing changes.
+
+use farhelm_proto::direct_agent::{ConfigCategory, ConfigChoice, ConfigOption, SessionMeta};
+use farhelm_proto::text::{escaped, is_presentation_unsafe};
+use gpui::{
+    AnyElement, App, AppContext as _, Context, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, WeakEntity, Window, div, px,
+};
+
+use super::view::DirectAgentView;
+use crate::components::{HoverHelp, OptionRow, Role, Vertical};
+use crate::focus::Mark;
+use crate::host_text::{HostSentence, HostText};
+use crate::layers::{self, Anchor, LayerId, Popover};
+use crate::theme::{self, metrics};
+
+// ---- Words and ids -------------------------------------------------------------------------------------------------
+
+/// The open menu's surface, which tests find it by.
+pub(crate) const MENU_ID: &str = "direct-agent-slash";
+
+/// The element the menu is anchored above: the ask bar and the prompt editor together, so the menu never covers a
+/// waiting request (R-N40W8).
+pub(crate) const ANCHOR_ID: &str = "direct-agent-slash-anchor";
+
+/// The anchor's keyed state, which must differ from the element's own id (GPUI keys element state by path and type).
+const ANCHOR_KEY: &str = "direct-agent-slash-anchor-state";
+
+/// The menu's list role's accessible name.
+const MENU_LABEL: &str = "Commands";
+
+/// The line a menu shows when nothing matches any more (the agent withdrew what was shown while it was open).
+const EMPTY_TEXT: &str = "No matching command";
+
+/// How wide the menu is drawn, in pixels: a computed width rather than one taken from its content, so up to
+/// [`farhelm_proto::direct_agent::DIRECT_AGENT_MAX_LIST`] rows never make layout shape each label to size the list
+/// (R-MH2DV, R-44AXK). Long rows are cut at the edge.
+const MENU_WIDTH: f32 = 460.;
+
+/// The list's height cap, past which it scrolls: the launcher's floating lists' 260 pixels. Lower still where the room
+/// above the anchor is less: the layer manager caps the layer to that room as it places it
+/// ([`Anchor::capped_to_room_above`]), and the list shrinks and scrolls.
+const MENU_MAX_HEIGHT: f32 = 260.;
+
+/// The least room above the anchor in which the menu is shown at all: the surface's padding and borders and one compact
+/// row (a 13 px line in 5 px of padding each way, and its border). With less, a waiting request and the editor take
+/// the pane's height, and the menu stays out of the way, closed as far as Enter, Tab and the arrows go, rather than
+/// covering the request. The layer manager does the hiding, against the frame being drawn
+/// ([`Anchor::capped_to_room_above`]); Escape still closes the hidden layer, and the menu then stays closed until the
+/// next edit, as any dismissal does.
+pub(crate) const MENU_MIN_ROOM: f32 = 44.;
+
+/// The list's padding and the gap between rows, the launcher's floating lists'.
+const MENU_PAD: f32 = 6.;
+const ROW_GAP: f32 = 2.;
+
+/// The width a row's text is cut to: the menu's, less the surface's and a compact row's borders and padding and the
+/// list's padding.
+const TEXT_WIDTH: f32 = MENU_WIDTH - 2. * (1. + MENU_PAD + 1. + 7.);
+
+// ---- The draft's reading -------------------------------------------------------------------------------------------
+
+/// A command Farhelm runs itself rather than sending to the agent. The menu lists them first, in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Builtin {
+    Clear,
+    Model,
+    Effort,
+}
+
+impl Builtin {
+    /// Every built-in, in the menu's order.
+    pub(crate) const ALL: [Builtin; 3] = [Builtin::Clear, Builtin::Model, Builtin::Effort];
+
+    /// The command's name, without the slash.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Builtin::Clear => "clear",
+            Builtin::Model => "model",
+            Builtin::Effort => "effort",
+        }
+    }
+
+    /// What the menu says the command does.
+    fn description(self) -> &'static str {
+        match self {
+            Builtin::Clear => "Start a new conversation",
+            Builtin::Model => "Choose the agent's model",
+            Builtin::Effort => "Choose the agent's reasoning effort",
+        }
+    }
+
+    /// The configuration option a value command sets, by its advertised category; `None` for `/clear`.
+    fn category(self) -> Option<ConfigCategory> {
+        match self {
+            Builtin::Clear => None,
+            Builtin::Model => Some(ConfigCategory::Model),
+            Builtin::Effort => Some(ConfigCategory::Effort),
+        }
+    }
+
+    /// The word a refusal and a choice's hover help use for the setting.
+    fn setting(self) -> &'static str {
+        match self {
+            Builtin::Clear => "conversation",
+            Builtin::Model => "model",
+            Builtin::Effort => "effort",
+        }
+    }
+
+    /// The built-in named `name` exactly, if any.
+    fn named(name: &str) -> Option<Builtin> {
+        Builtin::ALL
+            .into_iter()
+            .find(|builtin| builtin.name() == name)
+    }
+
+    /// The value command named `name` exactly, if any.
+    fn valued(name: &str) -> Option<Builtin> {
+        [Builtin::Model, Builtin::Effort]
+            .into_iter()
+            .find(|builtin| builtin.name() == name)
+    }
+
+    /// The editor text that drills down to this value command's choices.
+    fn drill_down(self) -> String {
+        format!("/{} ", self.name())
+    }
+}
+
+/// What a draft asks the menu to show, read from its text alone ([`query`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Query<'a> {
+    /// The commands whose names start with `filter` (no whitespace yet: `/`, `/mo`).
+    Commands { filter: &'a str },
+    /// A value command's choices whose name or ID holds `filter` (`/model `, `/effort hi`).
+    Choices { command: Builtin, filter: &'a str },
+}
+
+/// How `draft` reads as a menu query: a one-line draft starting with `/` and no whitespace lists commands; `/model `
+/// or `/effort ` followed by anything on the same line lists that setting's choices. Anything else (a line break, an
+/// argument to another command) shows no menu.
+pub(crate) fn query(draft: &str) -> Option<Query<'_>> {
+    let rest = draft.strip_prefix('/')?;
+    if rest.contains(breaks_line) {
+        return None;
+    }
+    match rest.split_once(char::is_whitespace) {
+        None => Some(Query::Commands { filter: rest }),
+        Some((name, filter)) => Builtin::valued(name).map(|command| Query::Choices {
+            command,
+            filter: filter.trim(),
+        }),
+    }
+}
+
+/// Whether `ch` ends a line, for telling a one-line draft from a longer one: the line-ending controls (line feed,
+/// vertical tab, form feed, carriage return, next line) and the line and paragraph separators U+2028 and U+2029, which
+/// `farhelm_proto::text` counts among the characters that break a line without being controls. A pasted `/clear`
+/// ended by any of them is text, never the command.
+fn breaks_line(ch: char) -> bool {
+    matches!(
+        ch,
+        '\n' | '\u{0B}' | '\u{0C}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+/// One row the menu offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Entry {
+    /// One of Farhelm's own commands, listed whether or not the agent offers what it changes.
+    Builtin(Builtin),
+    /// A command the agent advertised, as it wrote it.
+    Agent {
+        name: String,
+        description: Option<String>,
+    },
+    /// One value of the setting a value command chooses.
+    Choice {
+        command: Builtin,
+        option_id: String,
+        id: String,
+        name: String,
+        /// The agent's current value.
+        active: bool,
+    },
+}
+
+/// The first advertised option a value command sets, if the agent offers one.
+fn option_for(command: Builtin, meta: &SessionMeta) -> Option<&ConfigOption> {
+    let category = command.category()?;
+    meta.config_options
+        .iter()
+        .find(|option| option.category == category)
+}
+
+/// The rows `query` lists against what the agent advertises, in the menu's order.
+///
+/// Commands match by name prefix, ignoring case, as a command line completes; built-ins come first. An advertised
+/// command that shares a built-in's name is listed too, after the built-ins, as the agent's: R-QHC43 promises every
+/// command the agent advertises, and the menu is the one place it can be reached, since the name typed with the menu
+/// closed runs the built-in ([`typed`]). Its row id differs from the built-in's ([`row_id`]). Choices match where their
+/// name or ID contains the filter, ignoring case, since a model's name may start with its family (`Gemini 4 Neon`).
+/// Advertised entries keep the agent's order, each name or ID once (the rows' ids are made from them, R-SAMRN).
+pub(crate) fn entries(query: Query<'_>, meta: &SessionMeta) -> Vec<Entry> {
+    match query {
+        Query::Commands { filter } => {
+            let filter = filter.to_lowercase();
+            let mut seen: Vec<&str> = Vec::new();
+            let builtins = Builtin::ALL
+                .into_iter()
+                .filter(|builtin| builtin.name().starts_with(&filter))
+                .map(Entry::Builtin);
+            let mut entries: Vec<Entry> = builtins.collect();
+            for command in &meta.commands {
+                if seen.contains(&command.name.as_str())
+                    || !command.name.to_lowercase().starts_with(&filter)
+                {
+                    continue;
+                }
+                seen.push(&command.name);
+                entries.push(Entry::Agent {
+                    name: command.name.clone(),
+                    description: command.description.clone(),
+                });
+            }
+            entries
+        }
+        Query::Choices { command, filter } => {
+            let Some(option) = option_for(command, meta) else {
+                return Vec::new();
+            };
+            let filter = filter.to_lowercase();
+            let mut seen: Vec<&str> = Vec::new();
+            let mut entries = Vec::new();
+            for choice in &option.choices {
+                // The escaped spellings count too: Tab puts a choice's escaped ID in the editor, and the row it came
+                // from must still be listed under it.
+                let matches = [
+                    choice.name.clone(),
+                    choice.id.clone(),
+                    escaped(&choice.name),
+                    escaped(&choice.id),
+                ]
+                .iter()
+                .any(|spelling| spelling.to_lowercase().contains(&filter));
+                if !matches || seen.contains(&choice.id.as_str()) {
+                    continue;
+                }
+                seen.push(&choice.id);
+                entries.push(Entry::Choice {
+                    command,
+                    option_id: option.id.clone(),
+                    id: choice.id.clone(),
+                    name: choice.name.clone(),
+                    active: choice.id == option.current,
+                });
+            }
+            entries
+        }
+    }
+}
+
+/// The row a menu for `query` over `entries` highlights before the user moves it. In a choice list, the choice the
+/// typed filter names exactly comes first ([`exact_rank`], the same precedence Enter with the menu closed uses), so
+/// `/model pro` highlights `pro` even while a longer `pro-preview` is the active one; then the active choice, so Enter
+/// alone keeps the setting; and otherwise the first row.
+pub(crate) fn default_highlight(query: Query<'_>, entries: &[Entry]) -> usize {
+    let exact = match query {
+        Query::Choices { filter, .. } if !filter.is_empty() => entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| match entry {
+                Entry::Choice { id, name, .. } => Some((exact_rank(id, name, filter)?, index)),
+                _ => None,
+            })
+            .min()
+            .map(|(_, index)| index),
+        _ => None,
+    };
+    exact
+        .or_else(|| {
+            entries
+                .iter()
+                .position(|entry| matches!(entry, Entry::Choice { active: true, .. }))
+        })
+        .unwrap_or(0)
+}
+
+/// How exactly `value`, as typed, names the choice `id` (`name`), lower being closer, or `None` if it does not name
+/// it: the ID as the editor spells it, which is what Tab writes (0); the ID as the agent wrote it (1); the name as the
+/// editor spells it (2) or as written (3); then the ID (4) and the name (5) ignoring case. One precedence serves the
+/// menu's highlight ([`default_highlight`]) and Enter with the menu closed ([`typed`]), so the two never pick different
+/// choices for one draft.
+///
+/// The editor's spelling ranks ahead of the raw ID because two choices can tie otherwise: an ID that is literally
+/// `n<U+200B>eon` in ASCII, and one holding a real zero-width space, which Tab writes as `n<U+200B>eon`. The escaping
+/// spells the literal one differently (its `<U+` becomes an escape of its own), so only the real one matches at rank
+/// 0, and the choice Tab completed is the one Enter sends.
+fn exact_rank(id: &str, name: &str, value: &str) -> Option<u8> {
+    let wanted = value.to_lowercase();
+    let folded = |raw: &str| raw.to_lowercase() == wanted || escaped(raw).to_lowercase() == wanted;
+    if escaped(id) == value {
+        Some(0)
+    } else if id == value {
+        Some(1)
+    } else if escaped(name) == value {
+        Some(2)
+    } else if name == value {
+        Some(3)
+    } else if folded(id) {
+        Some(4)
+    } else if folded(name) {
+        Some(5)
+    } else {
+        None
+    }
+}
+
+/// The choice of `choices` that `value` names most exactly ([`exact_rank`]), the first in the agent's order on a tie.
+fn exact_choice<'a>(choices: &'a [ConfigChoice], value: &str) -> Option<&'a ConfigChoice> {
+    choices
+        .iter()
+        .enumerate()
+        .filter_map(|(index, choice)| {
+            Some((exact_rank(&choice.id, &choice.name, value)?, index, choice))
+        })
+        .min_by_key(|(rank, index, _)| (*rank, *index))
+        .map(|(_, _, choice)| choice)
+}
+
+/// Up or Down from row `from` over `count` rows, wrapping, as the launcher's floating lists step; from no row (the
+/// one the user picked was withdrawn), Down starts at the first row and Up at the last. `None` with no rows.
+pub(crate) fn step(from: Option<usize>, arrow: Vertical, count: usize) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    Some(match (from, arrow) {
+        (None, Vertical::Down) => 0,
+        (None, Vertical::Up) => last,
+        (Some(from), Vertical::Down) => (from + 1) % count,
+        (Some(from), Vertical::Up) => (from + last) % count,
+    })
+}
+
+// ---- What a command does -------------------------------------------------------------------------------------------
+
+/// What running a row or an Enter on typed text asks the view to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Run {
+    /// Start a fresh conversation on the running agent (`DirectAgentInput::NewConversation`).
+    NewConversation,
+    /// Put this text in the editor and leave it there: a value command without its value, whose choices the menu then
+    /// lists.
+    Fill(String),
+    /// Send this text as an ordinary prompt: an agent's own command, or anything Farhelm does not recognize.
+    Prompt(String),
+    /// Set the agent's configuration option `option_id` to `value` (`DirectAgentInput::SetConfigOption`).
+    SetConfig { option_id: String, value: String },
+    /// Send nothing and say why in the editor's note.
+    Refuse(Refusal),
+}
+
+/// Why a value command sent nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// The agent advertises no option of the command's category.
+    NoOption(Builtin),
+    /// The typed value matches none of the option's choices; it carries what the user typed.
+    NoChoice(Builtin, String),
+}
+
+impl Refusal {
+    /// The note's sentence. The typed value is the user's, but it is drawn as host text all the same, so a pasted
+    /// direction override cannot reorder the app's words around it (R-67S0N).
+    pub(crate) fn sentence(&self, id: &'static str) -> HostSentence {
+        match self {
+            Refusal::NoOption(command) => HostSentence::new(id).text(format!(
+                "This agent offers no {} setting, so /{} has nothing to change.",
+                command.setting(),
+                command.name()
+            )),
+            Refusal::NoChoice(command, typed) => HostSentence::new(id)
+                .text(format!(
+                    "This agent offers no {} called ",
+                    command.setting()
+                ))
+                .host(&HostText::from_host(typed.as_str()))
+                .text(format!(". Type /{} to see its choices.", command.name())),
+        }
+    }
+}
+
+impl Entry {
+    /// What running this row does (Enter on it, or a click).
+    pub(crate) fn run(&self, meta: &SessionMeta) -> Run {
+        match self {
+            Entry::Builtin(Builtin::Clear) => Run::NewConversation,
+            Entry::Builtin(command) => match option_for(*command, meta) {
+                Some(_) => Run::Fill(command.drill_down()),
+                None => Run::Refuse(Refusal::NoOption(*command)),
+            },
+            Entry::Agent { name, .. } => Run::Prompt(format!("/{name}")),
+            Entry::Choice { option_id, id, .. } => Run::SetConfig {
+                option_id: option_id.clone(),
+                value: id.clone(),
+            },
+        }
+    }
+
+    /// What plain Tab puts in the editor for this row: the command, with a space after one that takes more (a value
+    /// command, an agent's command), or a choice spelled as the command and its ID. The agent's parts are in their
+    /// escaped spelling, never raw (see "Host text" in the module docs); sending reads them back.
+    ///
+    /// An agent's command named as a built-in is the exception: with a space after it the menu would close, and Enter
+    /// would then read the text as the built-in. Without one the menu stays open over the same rows, and the view keeps
+    /// the agent's row picked, so Enter sends it to the agent.
+    pub(crate) fn completion(&self) -> String {
+        match self {
+            Entry::Builtin(Builtin::Clear) => "/clear".to_owned(),
+            Entry::Builtin(command) => command.drill_down(),
+            Entry::Agent { name, .. } if Builtin::named(name).is_some() => format!("/{name}"),
+            Entry::Agent { name, .. } => format!("/{} ", escaped(name)),
+            Entry::Choice { command, id, .. } => format!("/{} {}", command.name(), escaped(id)),
+        }
+    }
+}
+
+/// What Enter does with `text` while the menu is closed (the user closed it, or nothing matched): `/clear` clears,
+/// `/model` and `/effort` run as their rows do or set the typed value, and everything else, unrecognized `/commands`
+/// included, is an ordinary prompt.
+///
+/// A built-in runs only from a draft that is one line and starts with its slash, as the menu's own reading
+/// ([`query`]) requires: `/clear` followed by a line break, or with spaces before its slash, is text the user means to
+/// send, and is sent verbatim rather than clearing the conversation. A line break is any of [`breaks_line`]'s, and
+/// only trailing spaces and tabs on that one line are forgiven. A prompt naming an advertised command in the escaped spelling Tab wrote has the name put back raw
+/// ([`agent_prompt`]).
+pub(crate) fn typed(text: &str, meta: &SessionMeta) -> Run {
+    let prompt = || Run::Prompt(agent_prompt(text, meta));
+    if text.contains(breaks_line) {
+        return prompt();
+    }
+    let Some(rest) = text.trim_end_matches([' ', '\t']).strip_prefix('/') else {
+        return prompt();
+    };
+    let (name, value) = rest
+        .split_once(char::is_whitespace)
+        .map_or((rest, ""), |(name, value)| (name, value.trim()));
+    if name == Builtin::Clear.name() && value.is_empty() {
+        return Run::NewConversation;
+    }
+    let Some(command) = Builtin::valued(name) else {
+        return prompt();
+    };
+    let Some(option) = option_for(command, meta) else {
+        return Run::Refuse(Refusal::NoOption(command));
+    };
+    if value.is_empty() {
+        return Run::Fill(command.drill_down());
+    }
+    match exact_choice(&option.choices, value) {
+        Some(choice) => Run::SetConfig {
+            option_id: option.id.clone(),
+            value: choice.id.clone(),
+        },
+        None => Run::Refuse(Refusal::NoChoice(command, value.to_owned())),
+    }
+}
+
+/// `text` as the prompt to send: unchanged, unless it starts with `/` and the escaped spelling of an advertised command
+/// whose raw name differs from it, followed by whitespace or nothing, which is how Tab completes such a command. That
+/// spelling is put back raw, so the agent gets its own command; the rest of the text is the user's and goes as typed.
+fn agent_prompt(text: &str, meta: &SessionMeta) -> String {
+    let Some(rest) = text.strip_prefix('/') else {
+        return text.to_owned();
+    };
+    let word_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let (word, tail) = rest.split_at(word_end);
+    meta.commands
+        .iter()
+        .find(|command| {
+            let spelled = escaped(&command.name);
+            spelled != command.name && spelled == word
+        })
+        .map_or_else(
+            || text.to_owned(),
+            |command| format!("/{}{tail}", command.name),
+        )
+}
+
+/// `text` as the editor shows it when the view puts a prompt back in the editor (a history walk, a prompt put back
+/// after a reattach): unchanged, unless it starts with `/` and a word holding an invisible or direction-changing
+/// character, followed by whitespace or nothing. That word is written in its escaped spelling, as Tab writes an
+/// advertised command's name, so such a character an agent put in a command's name never sits in the editor unseen
+/// (R-TVR0D, R-67S0N). The rest of the text is the user's and stays as it was.
+///
+/// The word is escaped whether or not the agent still advertises it. A prompt that once completed an agent command
+/// holds that command's raw name, and the agent may withdraw the command before the user walks back to it; a check
+/// against the advertised commands would then put the raw name in the editor (a landing review found exactly that).
+/// Sending reads an advertised command's spelling back to its raw name ([`agent_prompt`]); a word no command claims
+/// any more goes out in the escaped spelling the editor shows.
+///
+/// Only a word with such a character is touched, never one merely spelled differently by the escaping: the escaping is
+/// not idempotent (a literal `<U+` gains an escape of its own), and some entries are already in the editor's spelling,
+/// such as a draft cleared with Ctrl+C after Tab completed a command, or a withdrawn command's escaped name sent
+/// earlier. Escaping those again would show, and send, a name no command has.
+pub(crate) fn editor_spelling(text: &str) -> String {
+    let Some(rest) = text.strip_prefix('/') else {
+        return text.to_owned();
+    };
+    let word_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let (word, tail) = rest.split_at(word_end);
+    if word.chars().any(is_presentation_unsafe) {
+        format!("/{}{tail}", escaped(word))
+    } else {
+        text.to_owned()
+    }
+}
+
+// ---- The open menu's state -----------------------------------------------------------------------------------------
+
+/// The menu's state besides the draft: its layer, its anchor, the highlighted row and whether the user closed it.
+/// Owned by the view; none of it outlives the view.
+#[derive(Default)]
+pub(crate) struct Slash {
+    /// The open menu's layer, as last opened. The layer manager closes it on its own (Escape, a press outside, its
+    /// anchor no longer drawn) without telling the view, so [`Slash::is_open`] asks it rather than trusting this.
+    layer: Option<LayerId>,
+    /// The ask bar and editor's container, refreshed every frame the editor is drawn.
+    anchor: Option<Anchor>,
+    /// The row the user moved the highlight to, by its row id ([`row_id`]: what it shows, never its place); `None`
+    /// until they move it, when [`default_highlight`] decides. An identity rather than an index, because the agent can
+    /// change its advertised rows while the menu is open: an index would then point at another command or value, and
+    /// Enter would run what the user never picked. If the row is withdrawn, nothing is highlighted until they pick
+    /// again ([`Shown::highlighted`]). Every edit drops it, since the rows change with the text.
+    pub(crate) highlighted: Option<SharedString>,
+    /// The user closed the menu over this draft (Escape, a press outside): it stays closed until their next edit.
+    pub(crate) dismissed: bool,
+}
+
+impl Slash {
+    /// Whether the menu is open: opened by the view and not since closed by the layer manager.
+    pub(crate) fn is_open(&self, window: &Window, cx: &App) -> bool {
+        self.layer
+            .is_some_and(|layer| layers::is_open(layer, window, cx))
+    }
+
+    /// Track the element the menu opens above, and return its tracker for the element to draw. The anchor exists only
+    /// while the editor is drawn, so an inert or ended surface's menu closes with its anchor.
+    pub(crate) fn track_anchor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement + use<> {
+        let anchor =
+            Anchor::for_element(ANCHOR_KEY, window, cx).capped_to_room_above(px(MENU_MIN_ROOM));
+        let tracker = anchor.track();
+        self.anchor = Some(anchor);
+        tracker
+    }
+
+    /// Open the menu above the anchor as a popover that never takes focus, carrying `mark`, the edit that asked for it
+    /// (R-35JH4). Nothing opens before the anchor has been drawn once.
+    pub(crate) fn open(
+        &mut self,
+        mark: &Mark,
+        window: &mut Window,
+        cx: &mut Context<DirectAgentView>,
+    ) {
+        let Some(anchor) = self.anchor.clone() else {
+            return;
+        };
+        let view = cx.weak_entity();
+        let menu = cx.new(|cx| SlashMenu::new(view, cx));
+        let container = cx.focus_handle();
+        self.layer =
+            layers::open_popover(Popover::floating(menu, container, anchor), mark, window, cx);
+    }
+
+    /// Whether the layer manager drew the menu not at all in the last frame, for want of [`MENU_MIN_ROOM`] above the
+    /// ask bar and editor ([`Anchor::lacks_room_above`]): then the keys treat it as closed. `false` before the anchor
+    /// has been drawn.
+    pub(crate) fn lacks_room(&self, window: &Window) -> bool {
+        self.anchor
+            .as_ref()
+            .is_some_and(|anchor| anchor.lacks_room_above(window))
+    }
+
+    /// Close the menu if it is open, and drop the highlight. Not a dismissal: the next edit may open it again.
+    pub(crate) fn close(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some(layer) = self.layer.take()
+            && layers::is_open(layer, window, cx)
+        {
+            layers::close(layer, window, cx);
+        }
+        self.highlighted = None;
+    }
+
+    /// Notice a menu the layer manager closed on its own (Escape, a press outside, the anchor gone) and record it as
+    /// the user's dismissal, which holds until their next edit. Called as the view draws, which it does in every frame
+    /// its anchor is drawn in, so the first frame after the close sees it.
+    pub(crate) fn follow(&mut self, window: &Window, cx: &App) {
+        if self.layer.is_none() || self.is_open(window, cx) {
+            return;
+        }
+        self.layer = None;
+        self.highlighted = None;
+        self.dismissed = true;
+    }
+}
+
+// ---- The open menu's view ------------------------------------------------------------------------------------------
+
+/// What the open menu draws, read from the view's draft and the agent's advertised state at this draw: its rows, and
+/// the index of the highlighted one. `None` when there are no rows, or when the row the user picked has been withdrawn
+/// since: then nothing is highlighted, and Enter reads the typed text as with the menu closed rather than running a row
+/// the user did not pick.
+pub(crate) struct Shown {
+    pub(crate) entries: Vec<Entry>,
+    pub(crate) highlighted: Option<usize>,
+}
+
+impl Shown {
+    /// The highlighted row, if any: what Enter and Tab act on.
+    pub(crate) fn selected(&self) -> Option<&Entry> {
+        self.entries.get(self.highlighted?)
+    }
+}
+
+/// The open menu's view: the rows the view's draft lists, kept scrolled so the highlighted row is in view. It holds
+/// nothing that takes focus (R-RWZ0K): its rows are option rows, and the keys stay with the editor.
+pub(crate) struct SlashMenu {
+    view: WeakEntity<DirectAgentView>,
+    scroll: ScrollHandle,
+    /// The row last scrolled into view. The list scrolls only when the highlight moves, so a wheel scroll is not pulled
+    /// back on the next redraw (and a turn's once-a-second redraw moves nothing).
+    scrolled_to: Option<usize>,
+    /// Redraws the rows when the view changes (an edit, the highlight, the agent's advertised commands).
+    _redraw: Option<Subscription>,
+}
+
+impl SlashMenu {
+    fn new(view: WeakEntity<DirectAgentView>, cx: &mut Context<Self>) -> Self {
+        let redraw = view
+            .upgrade()
+            .map(|entity| cx.observe(&entity, |_, _, cx| cx.notify()));
+        SlashMenu {
+            view,
+            scroll: ScrollHandle::new(),
+            scrolled_to: None,
+            _redraw: redraw,
+        }
+    }
+}
+
+impl Render for SlashMenu {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(view) = self.view.upgrade() else {
+            return div().into_any_element();
+        };
+        // Where not one row fits above the anchor the layer manager draws none of this ([`MENU_MIN_ROOM`]); where it
+        // fits, it caps the height to the room. Both against the frame being drawn, so nothing here measures.
+        let list = layers::surface(cx)
+            .id(MENU_ID)
+            .debug_selector(|| MENU_ID.into())
+            .role(Role::ListBox)
+            .aria_label(MENU_LABEL)
+            .flex()
+            .flex_col()
+            .gap(px(ROW_GAP))
+            .p(px(MENU_PAD))
+            .w(px(MENU_WIDTH))
+            .max_h(px(MENU_MAX_HEIGHT))
+            // Shrinkable below its rows' height, so the layer manager's cap to the room above the anchor
+            // (`Anchor::capped_to_room_above`) shortens the list, which then scrolls, rather than being cut off. The
+            // cap clips nothing outside this surface, so its drop shadow is drawn at every height.
+            .flex_shrink(1.)
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .text_size(metrics::TEXT_MD);
+        let Some(shown) = view.read(cx).slash_shown(cx) else {
+            return list.into_any_element();
+        };
+        if shown.entries.is_empty() {
+            let dim = theme::color(theme::palette(cx).fg_1);
+            return list
+                .child(div().px(px(7.)).text_color(dim).child(EMPTY_TEXT))
+                .into_any_element();
+        }
+        if let Some(highlighted) = shown.highlighted
+            && self.scrolled_to != Some(highlighted)
+        {
+            self.scroll.scroll_to_item(highlighted);
+            self.scrolled_to = Some(highlighted);
+        }
+        let rows: Vec<AnyElement> = shown
+            .entries
+            .into_iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                row(entry, Some(index) == shown.highlighted, &self.view).into_any_element()
+            })
+            .collect();
+        list.children(rows).into_any_element()
+    }
+}
+
+/// The element id of `entry`'s row: the thing it shows, never its position (R-SAMRN), so its hover help follows it as
+/// the filter changes the rows above it.
+pub(crate) fn row_id(entry: &Entry) -> SharedString {
+    match entry {
+        Entry::Builtin(builtin) => format!("{MENU_ID}-{}", builtin.name()).into(),
+        Entry::Agent { name, .. } => format!("{MENU_ID}-command-{name}").into(),
+        Entry::Choice { id, .. } => format!("{MENU_ID}-choice-{id}").into(),
+    }
+}
+
+/// One row: the command or choice as a host sentence (the agent's parts escaped, R-67S0N) cut at the menu's computed
+/// width, named by that sentence, with hover help in the app's own words. A click runs it, and the floating popover
+/// leaves focus in the editor (R-RWZ0K).
+fn row(entry: Entry, selected: bool, view: &WeakEntity<DirectAgentView>) -> OptionRow {
+    let id = row_id(&entry);
+    let words = HostSentence::new(SharedString::from(format!("{id}-words")));
+    let (words, help) = match &entry {
+        Entry::Builtin(builtin) => (
+            words.text(format!("/{} — {}", builtin.name(), builtin.description())),
+            builtin.description().to_owned(),
+        ),
+        Entry::Agent { name, description } => {
+            let words = words.text("/").host(&HostText::from_host(name.as_str()));
+            let words = match description {
+                Some(description) => words
+                    .text(" — ")
+                    .host(&HostText::from_host(description.as_str())),
+                None => words,
+            };
+            (
+                words,
+                "Send this command to the agent as a prompt".to_owned(),
+            )
+        }
+        Entry::Choice {
+            command,
+            id,
+            name,
+            active,
+            ..
+        } => {
+            let words = words.host(&HostText::from_host(name.as_str()));
+            let words = if id == name {
+                words
+            } else {
+                words
+                    .text(" (")
+                    .host(&HostText::from_host(id.as_str()))
+                    .text(")")
+            };
+            let words = if *active {
+                words.text(" · current")
+            } else {
+                words
+            };
+            (
+                words,
+                format!("Switch the agent to this {}", command.setting()),
+            )
+        }
+    };
+    let label = words.accessible_name();
+    let view = view.clone();
+    OptionRow::new(id, label, HoverHelp::tooltip(help), Role::ListBoxOption)
+        .in_popover()
+        .compact()
+        .selected(selected)
+        .child(
+            div()
+                .flex_none()
+                .w(px(TEXT_WIDTH))
+                .truncate()
+                .child(words.named_by_parent()),
+        )
+        .on_click(move |_, window, cx| {
+            let entry = entry.clone();
+            let _ = view.update(cx, |view, cx| view.run_slash_entry(&entry, window, cx));
+        })
+}

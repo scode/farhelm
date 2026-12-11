@@ -1,6 +1,6 @@
 +++
 summary = "The layer manager and notices: the one owner of overlays (dialogs, popovers, menus, approval region, pills, cues, tooltips), the z-order ladder and link-cover hit test; the notice center (alone posts and withdraws banners and approval cards), the session row bell, the host rail's notices panel and status sounds."
-depends = ["crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/store"]
+depends = ["crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/store"]
 wire_depends = ["crates/farhelm-helm/src/notices","crates/farhelm-helm/src/ui_channel"]
 implements = ["keyboard-focus","desktop-chrome-and-ui","agent-cli-approvals","terminal-links","notifications-alerts","notifications-notices","hosts-ui","helm-connection","launcher-flow"]
 
@@ -102,10 +102,13 @@ bell, the host rail's notices panel, status sounds).
 - R-9VHNH: Dialogs are centered, or near the window's top when the opener asks.
 - R-SH3DN: An overlay closes when its subject is gone, not when it moves.
 - R-Z0P6X: A popover is as wide as its content, or exactly its anchor's width when the opener asks.
+- R-JARBF: A popover placed above its anchor flips below only when it does not fit above but fits below, unless its
+  opener caps it to the room above: then it never flips, its content must shrink to that room, and it is not drawn where
+  even the opener's least height does not fit.
 - R-RWZ0K: A popover opened as never-focus takes no focus, traps no Tab, returns no focus, and closes alone.
 - R-9B0KF: Closing a layer closes the layers opened from it (exceptions in detail).
-- R-X9JFN: The launcher's floating lists and the terminal's overlays on a zero-size anchor use never-focus popovers;
-  "the topmost layer" in the focus rules means the topmost layer that holds focus.
+- R-X9JFN: The launcher's floating lists, a direct agent's slash-command menu and the terminal's overlays on a zero-size
+  anchor use never-focus popovers; "the topmost layer" in the focus rules means the topmost layer that holds focus.
 - R-G5V54: One popover lets the pointer through (the drag-copy notice): only its × takes input, and neither Escape nor
   an outside press closes it.
 - R-6Z885: A popover may take focus without trapping Tab (the tunnel list); leaving it closes it.
@@ -308,6 +311,22 @@ it at the old width.
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popover_matching_its_anchor_is_as_wide_as_it_in_the_same_frame
 
+### R-JARBF: Popovers above their anchor
+
+A popover placed above its anchor (`Anchor::above`) sits above it, left edges aligned, and flips below only when it
+would run past the content area's top and fits below, as a popover below its anchor flips above. An opener that must
+keep what lies below the anchor clear caps it instead (`Anchor::capped_to_room_above`): the popover is never taller than
+the room between the anchor's top and the content area's top, measured against the anchor in the frame being drawn, so
+it never flips; and where that room is less than the least height the opener names, the popover is not drawn at all,
+though it stays open, and the anchor answers whether that is so (`Anchor::lacks_room_above`) for the opener's keys. The
+cap clips nothing, so the popover keeps its shadow and its content must shrink itself.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popover_above_its_anchor_stays_above_and_flips_below_only_when_it_cannot_fit,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popover_above_an_anchor_without_room_falls_back_below_it,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::the_room_above_an_anchor_is_what_keeps_a_popover_above_it,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_capped_popover_without_its_least_room_is_not_drawn
+
 ### R-RWZ0K: Popovers that never take focus
 
 A popover may be one that never takes focus: opening it moves no focus, it traps no Tab, closing it returns no focus,
@@ -332,9 +351,10 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_over_a_popover_that_ne
 
 ### R-X9JFN: Who uses never-focus popovers
 
-The launcher's floating lists and the terminal's overlays on a zero-size anchor element use the never-focus popover.
-Wherever the focus rules say "the topmost layer" (Tab's trap, where focus recovers) they mean the topmost layer that
-holds focus, which such a popover never is.
+The launcher's floating lists, a directly integrated agent's slash-command menu (above its prompt editor, R-JARBF) and
+the terminal's overlays on a zero-size anchor element use the never-focus popover. Wherever the focus rules say "the
+topmost layer" (Tab's trap, where focus recovers) they mean the topmost layer that holds focus, which such a popover
+never is.
 
 enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::focus_moves_go_on_under_a_popover_that_never_takes_focus
 

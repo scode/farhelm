@@ -31,7 +31,8 @@
 //! - **Three kinds of layer.** A dialog is centered over a veil (or near the window's top, for an opener that asks:
 //!   [`Dialog::placement`]). A popover (a menu, opened from [`Popover::menu`]) is drawn below its anchor, or
 //!   beside it when the anchor asks for that ([`Anchor::beside`], the session row's menu flying out beside the
-//!   sidebar). An anchored dialog ([`open_anchored`]) is drawn like a popover but answers like a dialog: it has a
+//!   sidebar), or above it ([`Anchor::above`], a directly integrated agent's slash-command menu over its prompt
+//!   editor). An anchored dialog ([`open_anchored`]) is drawn like a popover but answers like a dialog: it has a
 //!   subject, a main action for Enter and its own empty-space rule. It is how the prompt asks a question beside the
 //!   control it is about (a row's Delete question, opened from the row's menu, as the old app turned the menu into the
 //!   question). An anchored layer is as wide as its content, or exactly as wide as its anchor when the anchor asks for
@@ -343,6 +344,9 @@ enum Kind {
         placement: Placement,
         /// Whether it is exactly as wide as its anchor ([`Anchor::matching_width`]).
         matches_width: bool,
+        /// The least room above its anchor in which it is drawn, when its height is capped to that room
+        /// ([`Anchor::capped_to_room_above`]); `None` for an uncapped popover.
+        cap_above: Option<Pixels>,
         /// Whether a press on it reaches what it covers ([`Popover::passes_pointer`]): `false` for every anchored
         /// layer but a popover opened that way, which never takes focus ([`open_popover`] makes sure).
         passes_pointer: bool,
@@ -395,6 +399,18 @@ pub enum Placement {
     /// content area instead and scrolls inside it (`session_list/menu.rs`, through `notices_bell::window_cap`), so a long
     /// refusal in it stays in reach.
     Beside,
+    /// Above the anchor, left edges aligned, or below it only when it would run off the content area's top and fits
+    /// below: [`Placement::Below`] the other way up. For a list that belongs above the control it floats beside, such
+    /// as a directly integrated agent's slash-command menu over its prompt editor, which sits at the bottom of the pane
+    /// with the ask bar right above it: placed below, a short menu would open under the editor, and with an ask bar
+    /// showing it would cover the request's options. Unlike the other named placements it is not one of the old app's
+    /// rules (that app had no such menu); it is a named rule rather than [`Placement::By`] so that it shares the flip
+    /// and the clamp every named placement gets (R-PCNBW keeps the owner's own rules to the one caller).
+    ///
+    /// An owner that must never fall below, because below is what it would cover, also asks for its height to be
+    /// capped to the room above ([`Anchor::capped_to_room_above`]); then it never flips, and where even its least
+    /// useful height does not fit above it is not drawn.
+    Above,
     /// Prefer the right of the parent item, with the left side available
     /// when it has more room and the right would cover part of the menu.
     Submenu,
@@ -560,6 +576,9 @@ pub struct Anchor {
     placement: Placement,
     /// Whether a layer opened on this anchor is exactly as wide as it ([`Anchor::matching_width`]).
     matches_width: bool,
+    /// When a layer placed above this anchor is no taller than the room there, the least room in which it is drawn at
+    /// all ([`Anchor::capped_to_room_above`]).
+    cap_above: Option<Pixels>,
 }
 
 /// An anchor element's state between frames, kept in its keyed element state: GPUI releases it when the element is not
@@ -584,6 +603,7 @@ impl Anchor {
             state: state.downgrade(),
             placement: Placement::Below,
             matches_width: false,
+            cap_above: None,
         }
     }
 
@@ -595,6 +615,30 @@ impl Anchor {
             placement: Placement::Beside,
             ..self
         }
+    }
+
+    /// This anchor, with the layer opened on it placed above it ([`Placement::Above`]) instead of below: for a list
+    /// that floats over a control at the bottom of its pane. Like [`Anchor::beside`], the placement travels with the
+    /// anchor.
+    pub fn above(self) -> Anchor {
+        Anchor {
+            placement: Placement::Above,
+            ..self
+        }
+    }
+
+    /// The height a layer placed [`Anchor::above`] this anchor has before it would run past the top of the window's
+    /// content area, gap included: from the anchor's last drawn top up to the area's top, never negative. `None` while
+    /// the anchor has not been drawn.
+    ///
+    /// The layer manager caps a layer's height to this as it places it on [`Anchor::capped_to_room_above`]. Read outside
+    /// the layer's own placement it is the last frame's.
+    pub(crate) fn room_above(&self, window: &Window) -> Option<Pixels> {
+        let anchor = self.drawn_bounds()?;
+        Some(room_above_in(
+            anchor,
+            crate::desktop::linux_title_bar::content_area(window),
+        ))
     }
 
     /// This anchor, with the layer opened on it placed at `at` ([`Placement::AtPoint`]): a context menu opened by a
@@ -649,6 +693,42 @@ impl Anchor {
         Anchor {
             matches_width: true,
             ..self
+        }
+    }
+
+    /// This anchor, placed [`Anchor::above`] it, with the layer's height capped to the room above it
+    /// ([`room_above_in`]), so it never flips below: for a list over a control whose surroundings below must stay
+    /// visible (the direct agent's slash-command menu over its ask bar and editor). Only a placement above caps.
+    ///
+    /// Where the room is less than `least` (what the owner needs to show anything useful, such as one row of a list)
+    /// the layer is drawn not at all, though it stays open: neither squeezed to nothing nor flipped below. The owner
+    /// asks [`Anchor::lacks_room_above`] whether that is so, to treat its keys as if the layer were closed. The decision
+    /// is the layer manager's, made against the frame being drawn, so the owner needs no frame of its own to notice the
+    /// anchor moving.
+    ///
+    /// The cap is measured against the anchor's bounds in the frame being drawn: the layer is laid out at prepaint, as a
+    /// width-matching one is, in a column no taller than the room. Laid out with the window, its height would be
+    /// settled before the anchor records where it moved to, and in the frame after the anchor rose (a request's ask bar
+    /// arriving under the menu) the old height would be placed against the new bounds and clamped over what is below.
+    ///
+    /// The content must let itself shrink (a root with no least height that scrolls inside, as [`surface`] content can
+    /// be); content that will not spills past the room. It is not clipped at the room, since a clip there would also cut
+    /// off the surface's own drop shadow.
+    pub fn capped_to_room_above(self, least: Pixels) -> Anchor {
+        Anchor {
+            placement: Placement::Above,
+            cap_above: Some(least),
+            ..self
+        }
+    }
+
+    /// Whether a layer opened on this anchor is drawn not at all for lack of room above it
+    /// ([`Anchor::capped_to_room_above`]'s `least`), as of the last frame drawn: what the user sees when a key arrives.
+    /// `false` for an anchor that caps nothing, and before the anchor has been drawn.
+    pub(crate) fn lacks_room_above(&self, window: &Window) -> bool {
+        match (self.cap_above, self.room_above(window)) {
+            (Some(least), Some(room)) => room < least,
+            _ => false,
         }
     }
 
@@ -783,8 +863,8 @@ pub struct Popover {
     /// beside (the old launcher closed its lists on Tab and on blur): that is its owner's to do.
     /// A menu opened through [`open_submenu`] can defer its start until [`enter_submenu`] gives it focus ownership.
     pub start: Option<FocusHandle>,
-    /// The element it is drawn below (or beside, [`Anchor::beside`]), following it as it moves; it closes when the
-    /// element is no longer drawn.
+    /// The element it is drawn below (or beside, [`Anchor::beside`], or above, [`Anchor::above`]), following it as it
+    /// moves; it closes when the element is no longer drawn.
     pub anchor: Anchor,
     /// Where focus goes when it closes with focus inside it, under the same rules as [`Dialog::returns_to`]:
     /// [`focus::ReturnTo::Opener`] (what held focus when it opened) for a popover opened from the control that keeps
@@ -1065,6 +1145,9 @@ impl Anchor {
             surface: Rc::new(Cell::new(None)),
             placement: self.placement.clone(),
             matches_width: self.matches_width,
+            cap_above: self
+                .cap_above
+                .filter(|_| matches!(self.placement, Placement::Above)),
             passes_pointer,
         }
     }
@@ -2479,6 +2562,7 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
                 surface,
                 placement,
                 matches_width,
+                cap_above,
                 ..
             } => {
                 // A popover that lets the pointer through gets neither part: its wrapper registers no hit area, so
@@ -2513,11 +2597,19 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
                             }
                         })
                 });
+                // A capped layer's height is set at prepaint ([`Anchor::capped_to_room_above`]); the layer's own
+                // wrapper passes that cap on as a column that may shrink, so a view that lets itself shrink (no least
+                // height, scrolling inside) fits it.
+                let content = content.when(cap_above.is_some(), |content| {
+                    content.flex().flex_col().flex_shrink(1.).min_h(px(0.))
+                });
                 PlacedPopover {
                     anchor: anchor.clone(),
                     surface: surface.clone(),
                     placement: placement.clone(),
                     matches_width: *matches_width,
+                    cap_above: *cap_above,
+                    hidden: false,
                     child: content.into_any_element(),
                 }
                 .into_any_element()
@@ -2630,6 +2722,10 @@ struct PlacedPopover {
     surface: AnchorBounds,
     placement: Placement,
     matches_width: bool,
+    /// The least room above the anchor in which a capped layer is drawn ([`Anchor::capped_to_room_above`]).
+    cap_above: Option<Pixels>,
+    /// Set at prepaint when a capped layer has less than its least room: then nothing is laid out or painted.
+    hidden: bool,
     child: AnyElement,
 }
 
@@ -2644,13 +2740,21 @@ const BESIDE_GAP: Pixels = px(10.);
 /// `top: rect.min_y() - 4`.
 const BESIDE_RISE: Pixels = px(4.);
 
+/// [`Anchor::room_above`] for an anchor drawn at `anchor` in content area `area`: a pure function, like
+/// [`popover_origin`], for `layers_tests.rs`. A layer this tall or shorter placed [`Placement::Above`] the anchor stays
+/// above it, wholly inside the area.
+pub(crate) fn room_above_in(anchor: Bounds<Pixels>, area: Bounds<Pixels>) -> Pixels {
+    (anchor.top() - POPOVER_GAP - area.top()).max(px(0.))
+}
+
 /// The top-left corner, in window coordinates, of a popover `size` big placed by `placement` against `anchor` (this
 /// frame's bounds, `None` while the anchor has never been drawn) and kept inside `area`, the window's content area
 /// ([`crate::desktop::linux_title_bar::content_area`]).
 ///
 /// Every placement answers inside `area`: flush against its right and bottom edges when it would run past them, and
 /// against its left and top edges as a last resort, which a popover wider or taller than the area also gets. Below
-/// flips above its anchor when it would run past the area's bottom and fits above it within the area's top. The area,
+/// flips above its anchor when it would run past the area's bottom and fits above it within the area's top, and Above
+/// flips below it when it would run past the area's top and fits below it within the area's bottom. The area,
 /// not the window, because on Linux the window holds GPUI Kit's frame and the window's own title bar, and a popover
 /// clamped to the window could end in the frame, outside the page. R-7RPY1 refuses a click on a terminal link whose
 /// destination display is not wholly inside the page, and a display ending in Kit's frame is not; the click check
@@ -2689,6 +2793,17 @@ pub(crate) fn popover_origin(
                 above
             } else {
                 below
+            };
+            point(anchor.left(), y)
+        }
+        (Some(anchor), Placement::Above) => {
+            let below = anchor.bottom() + POPOVER_GAP;
+            let above = anchor.top() - POPOVER_GAP - size.height;
+            // Above unless it would run off the area's top and it fits below, over the area's bottom.
+            let y = if above < area.top() && below + size.height <= area.bottom() {
+                below
+            } else {
+                above
             };
             point(anchor.left(), y)
         }
@@ -2736,7 +2851,9 @@ impl Element for PlacedPopover {
             position: gpui::Position::Absolute,
             ..Style::default()
         };
-        if self.matches_width {
+        // Both wait for prepaint, when the anchor has recorded this frame's bounds: one to take its width, the other
+        // to cap its height to the room above it.
+        if self.matches_width || self.cap_above.is_some() {
             return (window.request_layout(style, [], cx), None);
         }
         let child = self.child.request_layout(window, cx);
@@ -2755,12 +2872,37 @@ impl Element for PlacedPopover {
         let size = match *child {
             Some(child) => window.layout_bounds(child).size,
             None => {
-                // The anchor's tracker has recorded this frame's bounds by now. The content goes in a wrapper of
-                // exactly that width, which it fills as any block does; its height is its own.
-                let width = self.anchor.get().map_or(px(0.), |anchor| anchor.size.width);
+                // The anchor's tracker has recorded this frame's bounds by now. A width-matching layer's content goes
+                // in a wrapper of exactly that width, which it fills as any block does; its height is its own. A
+                // capped layer's goes in a column no taller than the room above the anchor, which content that lets
+                // itself shrink fits by scrolling. No clip: it would cut off the surface's drop shadow.
+                let anchor = self.anchor.get();
+                let area = crate::desktop::linux_title_bar::content_area(window);
+                // Too little room for even what the owner needs: drawn not at all (and so pressed nowhere) rather
+                // than squeezed or flipped below over what the owner keeps clear. Decided here, against this frame's
+                // anchor, so the layer appears and disappears in the very frame the anchor moves.
+                if let (Some(least), Some(anchor)) = (self.cap_above, anchor)
+                    && room_above_in(anchor, area) < least
+                {
+                    self.hidden = true;
+                    self.surface.set(None);
+                    return;
+                }
                 let content = std::mem::replace(&mut self.child, gpui::Empty.into_any_element());
-                self.child = div().w(width).child(content).into_any_element();
-                let space = gpui::size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
+                let mut wrapper = div();
+                let mut width = AvailableSpace::MaxContent;
+                if self.matches_width {
+                    let anchor_width = anchor.map_or(px(0.), |anchor| anchor.size.width);
+                    wrapper = wrapper.w(anchor_width);
+                    width = AvailableSpace::Definite(anchor_width);
+                }
+                if self.cap_above.is_some()
+                    && let Some(anchor) = anchor
+                {
+                    wrapper = wrapper.flex().flex_col().max_h(room_above_in(anchor, area));
+                }
+                self.child = wrapper.child(content).into_any_element();
+                let space = gpui::size(width, AvailableSpace::MinContent);
                 self.child.layout_as_root(space, window, cx)
             }
         };
@@ -2797,7 +2939,9 @@ impl Element for PlacedPopover {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.child.paint(window, cx);
+        if !self.hidden {
+            self.child.paint(window, cx);
+        }
     }
 }
 

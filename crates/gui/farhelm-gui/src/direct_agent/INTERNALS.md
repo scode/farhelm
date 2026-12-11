@@ -18,9 +18,10 @@ copy holds, and how a row's links are found and followed.
 
 - R-W4Y0S: A drawer the user folded or opened keeps that state as its call finishes and through a reattach's rebuild.
 - R-Q76YA: The transcript follows its newest rows while following is set: reaching the bottom or being clamped onto it,
-  End, the pill or sending a prompt sets it, and any upward scroll the user makes clears it; otherwise the rows appended
-  since, and not rows a fold opened, are counted on the `↓ N new lines` pill (rows that arrive while detached and come
-  back in the snapshot go uncounted: accepted gap in detail), and a trim keeps the reader's rows in place.
+  End, the pill, sending a prompt or sending `/clear` sets it, and any upward scroll the user makes clears it; otherwise
+  the rows appended since, and not rows a fold opened, are counted on the `↓ N new lines` pill (rows that arrive while
+  detached and come back in the snapshot go uncounted: accepted gap in detail), and a trim keeps the reader's rows in
+  place.
 - R-9AFFA: The model keeps at most 8192 items and 2 MiB of item text; past either it drops its oldest items to three
   quarters of both, with a marker. The view's rows, sentences and link targets are a cache, made again when the model's
   generation moves, in which an unchanged row keeps its sentence and link targets.
@@ -32,6 +33,12 @@ copy holds, and how a row's links are found and followed.
 - R-7Q1B1: The transcript is a named tab stop before the prompt editor, through the component layer's scroll stop, whose
   scroll keys scroll it; the surface's own handle is no stop. Shift+PageUp/PageDown scroll it from the editor. Its fold
   rows are clicked, not focused.
+
+**The slash-command menu**
+
+- R-51AQN: The slash menu, a never-focus popover above the ask bar and editor, opens only on a user edit of a one-line
+  `/` draft, reads its rows from the draft and holds its highlight by row; Escape closes it until the next edit.
+  Built-ins never queue, and `/clear` keeps the chips (rest in detail).
 
 **Keys, attachments, drafts and copy**
 
@@ -95,15 +102,16 @@ test:transcript.rs::a_thought_cut_from_its_turn_never_takes_a_real_turns_key
 ### R-Q76YA: Following the newest rows
 
 Following is an explicit state, not a reading of the scroll position. Reaching the bottom sets it (a wheel or the scroll
-keys stopping within a 2 px rounding allowance of it, End), and so do the pill and sending a prompt; so does finding the
-offset exactly at the bottom, where a fold or a resize clamps a reader who was just above it, since they then see the
-newest row. Any upward scroll the user makes clears it, however small, so a gentle scroll up is never snapped back. The
-user's scrolling is told from the frame's own by comparing the offset at each draw with where the last frame left it,
-recorded after GPUI's clamp and scroll to the bottom, so a fold's clamp, a resize or a trim never reads as the user
-scrolling. The offset compared is clamped to the top first: GPUI's wheel handler leaves a turn unclamped until the next
-layout, so an upward wheel over a transcript too short to scroll would otherwise read as a scroll up though nothing
-moved. While following, the transcript is scrolled to its bottom on every frame, not only when rows are added, so a
-streaming reply that grows its last row by wrapping stays in view; otherwise output never moves the reader.
+keys stopping within a 2 px rounding allowance of it, End), and so do the pill, sending a prompt and sending `/clear`
+(whether or not the supervisor then refuses the clear); so does finding the offset exactly at the bottom, where a fold
+or a resize clamps a reader who was just above it, since they then see the newest row. Any upward scroll the user makes
+clears it, however small, so a gentle scroll up is never snapped back. The user's scrolling is told from the frame's own
+by comparing the offset at each draw with where the last frame left it, recorded after GPUI's clamp and scroll to the
+bottom, so a fold's clamp, a resize or a trim never reads as the user scrolling. The offset compared is clamped to the
+top first: GPUI's wheel handler leaves a turn unclamped until the next layout, so an upward wheel over a transcript too
+short to scroll would otherwise read as a scroll up though nothing moved. While following, the transcript is scrolled to
+its bottom on every frame, not only when rows are added, so a streaming reply that grows its last row by wrapping stays
+in view; otherwise output never moves the reader.
 
 The pill counts the rows appended since the reader left the bottom: the model's rows plus the rows its trims dropped
 (`Transcript::trimmed_rows`), less the marker and less the net rows fold changes added (`Transcript::fold_rows`: a
@@ -132,6 +140,7 @@ test:tests.rs::a_fold_at_the_bottom_while_following_keeps_following,
 test:tests.rs::a_clamp_to_the_exact_bottom_resumes_following,
 test:tests.rs::a_resize_that_clamps_a_reader_onto_the_bottom_resumes_following,
 test:tests.rs::output_just_before_a_reattachs_snapshot_is_still_counted,
+test:tests.rs::an_ordinary_reattach_keeps_a_scrolled_up_reader_where_they_were,
 test:tests.rs::output_while_the_view_is_not_drawn_is_counted_across_a_reattach,
 test:tests.rs::opening_drawers_that_share_a_reused_id_is_not_new_output,
 test:transcript.rs::fold_changes_are_counted_apart_from_new_rows
@@ -173,12 +182,72 @@ the editor goes on to whatever the window draws next. The surface's own focus ha
 programmatic home that R-40VYY hands on to the editor, and as a stop it would hand Shift+Tab straight back to the editor
 and trap it there.
 
+While the slash-command menu is open, plain Tab from the editor completes the menu's highlighted row instead of moving
+focus (R-Y35VV, R-51AQN); once the menu is closed Tab moves focus again. Shift+Tab is never taken, so the transcript
+stays reachable backwards from the editor either way.
+
 From the editor, Shift+PageUp and Shift+PageDown scroll the transcript as they scroll a terminal's scrollback, so a
 keyboard user can read back without leaving the prompt. Fold rows are clickable only: they are not tab stops, since a
 stop per drawer would put hundreds of stops between the editor and the rest of the window.
 
 enforced_by: test:tests.rs::tab_reaches_the_transcript_and_the_scroll_keys_scroll_it,
-test:tests.rs::a_reader_scrolled_up_stays_put_and_the_pill_counts_what_arrived
+test:tests.rs::a_reader_scrolled_up_stays_put_and_the_pill_counts_what_arrived,
+test:tests.rs::tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_transcript
+
+### R-51AQN: The slash-command menu's lifecycle
+
+Beyond R-QHC43: the menu is a never-focus popover (R-RWZ0K) of option rows, so the editor keeps focus and every key, and
+a click on a row leaves focus in the editor (R-1A6DV). It opens above one element holding the ask bar and the editor,
+capped to the room above it (R-JARBF), so it never covers a waiting request's details or options (R-N40W8), not even in
+the frame where a request's arrival raises the ask bar. Where not one row fits it is not drawn: Enter, Tab and the
+arrows then treat it as closed, and Escape closes it as it would a drawn menu. It closes when the editor goes (an inert
+or ended surface).
+
+It opens only on the user's own edit that leaves a one-line draft starting with `/`, with that edit's mark (R-35JH4). A
+restored draft (R-F8PMQ), a prompt put back after a reattach and a history walk are not edits and never open it; the
+view's own changes (a completion, a command run) may close it, never open it; Ctrl+C's clear and a history walk close
+it, the walk even when the menu is not drawn for want of room. Its rows are read from the draft at every draw, so the
+command list and a value command's choices are one menu that changes in place, never a popover opened from another
+(R-9B0KF). Up to 512 advertised entries draw at a computed width (R-44AXK). An advertised command named as a built-in is
+listed as the agent's own row after the built-ins.
+
+While it is open, Up and Down move its highlight before the prompt history sees them, plain Tab completes the
+highlighted row with the caret after it, in the agent's parts' escaped spelling (sending reads it back to the raw value,
+R-TVR0D), and Enter or a click runs it. A choice the typed filter names exactly is highlighted ahead of the active one,
+by the precedence Enter with the menu closed also uses, so the choice Tab completed is the one sent. The highlight is
+held by the row's identity, never its index: the agent changing its rows never moves it to another; a completed choice
+or agent command stays the pick until the next edit or arrow; once the picked row is withdrawn nothing is highlighted,
+and Enter reads the typed text as with the menu closed. A history walk and a prompt put back after a reattach show a
+leading `/word` that holds an invisible or direction-changing character escaped, as Tab writes a command's name, whether
+or not the agent still advertises it; an entry already in that spelling stays as it is, since escaping is not
+idempotent. Escape records a dismissal that holds until the next edit; the draft is not empty, so it never drops a
+queued prompt or cancels the turn (R-DBDAA).
+
+A built-in (`/clear`, `/model <choice>`, `/effort <choice>`) runs only while the surface is live and connected (not
+ended, not inert), and is never queued as a prompt is: while it is not, the draft stays and a note says why. A running
+turn does not hold a built-in back; the supervisor refuses a `/clear` mid-turn (R-BWGME). An agent's own command and any
+other `/` text are prompts, queued as any prompt is. `/clear` keeps the attachment chips for the next prompt and follows
+the newest rows, so the cleared conversation opens at its bottom; a snapshot alone never sets following (R-Q76YA).
+
+enforced_by: test:tests.rs::typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type,
+test:tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
+test:tests.rs::tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_transcript,
+test:tests.rs::escape_closes_the_menu_and_keeps_the_draft_and_the_turn,
+test:tests.rs::the_menu_opens_above_the_editor_and_any_waiting_request,
+test:tests.rs::a_restored_draft_and_a_history_walk_do_not_open_the_menu,
+test:tests.rs::clear_asks_for_a_new_conversation_and_keeps_the_attachments,
+test:tests.rs::an_ordinary_reattach_keeps_a_scrolled_up_reader_where_they_were,
+test:tests.rs::typing_after_a_completion_goes_on_after_it,
+test:tests.rs::a_choice_typed_exactly_is_highlighted_over_a_longer_active_one,
+test:tests.rs::ctrl_c_closes_the_menu_with_the_draft_it_clears,
+test:tests.rs::a_short_window_shrinks_the_menu_rather_than_covering_the_request,
+test:tests.rs::tab_completes_the_agents_names_escaped_and_sending_reads_them_back,
+test:tests.rs::a_withdrawn_row_never_moves_the_users_pick_onto_another,
+test:tests.rs::a_menu_left_empty_by_the_agent_reads_the_draft_as_typed,
+test:tests.rs::the_choice_tab_completes_is_the_one_enter_sends,
+test:tests.rs::a_recalled_or_put_back_command_prompt_shows_the_agents_name_escaped,
+test:tests.rs::a_choice_completed_by_tab_stays_the_pick_when_the_agent_withdraws_it,
+test:tests.rs::an_agent_command_named_as_a_built_in_is_listed_and_sent_to_the_agent
 
 ### R-K1HWE: Where the answer keys are read
 

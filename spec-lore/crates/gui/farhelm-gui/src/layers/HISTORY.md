@@ -13,6 +13,23 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-11-15 (R-JTDP4): the foundations owner decided that the raised tunnel warning's veil stays under the approval
   cards (rung 4), so the product's "remain usable" wins over the old app's blocking backdrop (dated in `layers.rs`'s
   ladder); source: I0103.3.
+- 2026-12-11 (R-X9JFN, R-PCNBW): added the direct agent's slash-command menu to the popovers that never take focus, and
+  gave the layer manager a named placement above the anchor (`Anchor::above`) for it, with the same flip and clamp as
+  the placement below, instead of an owner-computed `Placement::By`; source: executor decision in the
+  `acp-slash-commands` plan.
+- 2026-12-11 (R-X9JFN): `Placement::Above` also caps the layer's height to the room above its anchor, laying the layer
+  out at prepaint as a width-matching one is, so the cap uses the anchor's bounds in the frame being drawn. A cap the
+  owner computed from the last frame's bounds left one frame in which the old height met the new anchor; source:
+  executor decision in the `acp-slash-commands` plan, answering an independent review's finding.
+- 2026-12-11 (R-X9JFN): the height cap became the owner's opt-in (`Anchor::capped_to_room_above`), because capping every
+  `Placement::Above` layer made every one fit and so took away the flip below the placement promises; the cap also no
+  longer clips the layer, which had cut off the surface's own drop shadow, so content that must fit lets itself shrink;
+  source: executor decision in the `acp-slash-commands` plan, answering an independent review's third round.
+- 2026-12-11 (R-JARBF, R-X9JFN): the placement above an anchor and its opt-in cap moved out of R-X9JFN, whose subject is
+  which popovers never take focus, into a rule of their own, R-JARBF. The cap also gained the opener's least room: below
+  it the layer manager draws the popover not at all, deciding against the anchor in the frame being drawn, so the slash
+  menu needs no frame of its own to re-measure (that frame had needed a lint exception outside the exception owners,
+  R-6ZC3N); source: executor decision in the `acp-slash-commands` plan, answering the stack's spec-compliance review.
 
 ## The old app's z-order
 
