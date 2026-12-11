@@ -142,6 +142,11 @@ that it is experimental and has nothing to set up.
 
 ### Gotchas for Antigravity (ACP)
 
+- While only a command the agent left running in the background (a dev server, a watcher) keeps its turn open, the
+  session still shows the turn as working and its status as running. Send your next prompt anyway: a background command
+  alone does not hold it up, so it goes at once, ends that turn, and the command keeps running. Cancelling the turn
+  (Ctrl+C in an empty editor, or Escape there with nothing queued) stops those commands too
+  ([Send prompts](/docs/using/work-in-a-session/#send-prompts)).
 - The transcript is kept in memory on the host, up to a limit. A very long session loses its oldest part, and output
   that the host could not keep while nobody was reading it shows as a gap notice. A host reboot loses the transcript;
   **Restart** can still continue the conversation. See [What survives what](/docs/how-it-works/what-survives-what/).

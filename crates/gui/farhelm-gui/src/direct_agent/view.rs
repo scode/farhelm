@@ -24,6 +24,13 @@
 //! deliveries, so after a `UserPrompt` the queue stays shut until a turn starts or ends or the agent exits: otherwise
 //! the next queued prompt would go out in the gap and arrive during the turn.
 //!
+//! An agent whose session metadata says it takes a prompt mid-turn (`SessionMeta::mid_turn_prompts`) is the exception:
+//! there the running turn does not hold the queue shut, so a prompt goes at once (`sending…`) rather than waiting
+//! `queued` for the turn's end, and the supervisor ends the open turn where the new one starts (R-S4ME6). One prompt in
+//! flight at a time still keeps the order, so a second typed before the first comes back waits as `queued` for that,
+//! and a pending permission request shuts the queue, with or without a turn running. A prompt that went at once is no
+//! longer the view's, so Escape cannot take it back.
+//!
 //! Nothing is ever resent (R-PXT0D). A reattach's catch-up is a snapshot and then live events, with no replayed tail,
 //! so a prompt in flight across a reattach is settled once the new attachment is live, from the snapshot alone: it
 //! was delivered if it is the rebuilt transcript's last prompt; the supervisor holds it if the snapshot's queued
@@ -463,7 +470,8 @@ pub struct DirectAgentView {
     pub(super) links: TranscriptLinks,
     sending: Option<Sending>,
     /// A `UserPrompt` came and its turn has not started yet: the queue stays shut until a turn starts or ends, the
-    /// agent exits, or a snapshot says where things stand (see "Prompts and the queue").
+    /// agent exits, or a snapshot says where things stand (see "Prompts and the queue"). An agent that takes a prompt
+    /// mid-turn ignores it ([`DirectAgentView::agent_takes_prompt`]).
     turn_pending: bool,
     /// A prompt of unknown fate to put back in the editor at the next draw, which has the window it needs.
     restore: Option<String>,
@@ -930,6 +938,7 @@ impl DirectAgentView {
         match &output {
             // Whichever prompt it is, its turn is about to start: the queue waits for that (see "Prompts and the
             // queue"). Another viewer's prompt shuts it as well, which costs nothing, since its turn starts next too.
+            // An agent that takes a prompt mid-turn does not wait for it.
             DirectAgentOutput::UserPrompt { text, .. } => {
                 if self
                     .sending
@@ -1168,17 +1177,32 @@ impl DirectAgentView {
 
     // ---- Prompts ---------------------------------------------------------------------------------------------------
 
-    /// Whether a prompt may go out now: live, usable, the agent idle and still running, nothing else on its way or
-    /// about to start a turn, and nothing held by the supervisor ahead of it.
+    /// Whether a prompt may go out now: live, usable, the agent still running, nothing else on its way, nothing held
+    /// by the supervisor ahead of it, and the agent able to take it ([`DirectAgentView::agent_takes_prompt`]).
     fn can_send(&self) -> bool {
         self.is_live()
             && !self.inert
             && self.attachment.is_some()
             && self.sending.is_none()
-            && !self.turn_pending
             && self.transcript.held().is_empty()
-            && self.transcript.turn().is_none()
             && !self.transcript.exited()
+            && self.agent_takes_prompt()
+    }
+
+    /// Whether the agent can take a prompt now, by what the session's metadata says it does with one mid-turn
+    /// (R-ATSYP, R-89Q4W).
+    ///
+    /// An agent that takes a prompt mid-turn gets it whenever no permission request waits, turn or no turn: the
+    /// supervisor ends the open turn where the new one starts (R-S4ME6), so neither the running turn nor
+    /// `turn_pending` closes the gate. A waiting request does, even with no turn running: the user answers it first,
+    /// and with a turn open the supervisor would hold the prompt anyway. Any other agent takes a prompt only between
+    /// turns, with no turn running and none about to start.
+    fn agent_takes_prompt(&self) -> bool {
+        if self.transcript.meta().mid_turn_prompts {
+            self.transcript.ask().is_none()
+        } else {
+            !self.turn_pending && self.transcript.turn().is_none()
+        }
     }
 
     /// Send the oldest queued prompt if one may go out now.

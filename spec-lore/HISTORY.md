@@ -1042,6 +1042,12 @@ retired: R-EPPK8
   (an accepted gap), a cancel also ends them, and a prompt waits while a permission request is pending. Review later
   added "(exception in detail)" to the summary, pointing at that wait with no change of meaning; source: maintainer
   decision 2026-12-10, planning of antigravity-acp-mid-turn-prompts
+- 2026-12-10 (R-ATSYP): the maintainer approved, word for word, the summary's exception that an agent taking a prompt
+  mid-turn (its harness part says which) gets each typed prompt at once, in order, ending its open turn there, instead
+  of the local queue; the detail adds the pointer to R-7SXR6 and that `Esc` cannot take back a prompt already sent, the
+  two additions the approval allowed (the desktop app's one-prompt-in-flight wait stays in its own module rules). Review
+  later added "(exception in detail)" to the summary and "and when such a prompt still waits" to that pointer, with no
+  change of meaning; source: maintainer decision 2026-12-10, planning of antigravity-acp-mid-turn-prompts
 - 2026-12-11 (R-QHC43): added the direct-agent surface's slash-command menu: built-in `/clear`, `/model` and `/effort`
   plus the agent's own commands, opened by typing `/` at the start of a one-line prompt, with the active model and
   effort shown beside the mode in the status line. `/mode` was left out of this first slice, and an unknown `/command`

@@ -29,8 +29,10 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-N40W8: A pending permission request is pinned in an ask bar above the prompt editor, showing the exact command, path
   or diff untruncated and the agent's options, and a choice acts on the option the bar showed; single keys answer it
   only while the editor is empty, after a 400 ms guard, and `Alt+1/2/3` answer it with a draft typed.
-- R-ATSYP: Prompts typed while the agent works queue locally and are sent in order when the turn ends; `Esc` in an empty
-  editor cancels the running turn or drops the last queued prompt.
+- R-ATSYP: Prompts typed while the agent works queue locally and are sent in order when the turn ends, except to an
+  agent that takes a prompt mid-turn (its harness part says which), which gets each one at once, in order, ending its
+  open turn there (exception in detail); `Esc` in an empty editor cancels the running turn or drops the last queued
+  prompt.
 - R-Z6HX9: The agent's replies render as styled monospace markdown with clickable web links and file paths (none that
   contains or touches a visible escape, R-TVR0D), a web link opening on click (or through a tunnel on Cmd-click for a
   remote loopback link in the Mac app, per R-EAST9), subject to hover disclosure (R-99F5K), whatever the terminals' web
@@ -114,10 +116,13 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_the_who
 
 ### R-ATSYP: The local prompt queue
 
-`Esc` with an empty editor cancels the running turn or drops the last queued prompt.
+`Esc` with an empty editor cancels the running turn or drops the last queued prompt. Which agents take a prompt
+mid-turn, and when such a prompt still waits, is their harness part's to say (Antigravity (ACP): R-7SXR6). A prompt sent
+at once has left the editor's queue, so `Esc` cannot take it back.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_drops_the_last_queued_prompt_before_it_cancels_the_turn,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ctrl_c_clears_a_draft_and_then_cancels_the_turn, review
 
