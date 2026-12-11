@@ -46,8 +46,8 @@ terminal is in the terminal-links part.
 - R-HEH9R: Without the matching permission, Allow and Always allow open the link after the card's ordinary pause.
 - R-CQK03: With the matching permission on, the link opens at once without a card.
 - R-3WMPV: Dismiss on a link card refuses the request.
-- R-6D18Q: The window and its cards open no link themselves; the embedded helm opens it through the desktop's native
-  opener after approval.
+- R-6D18Q: Link approval cards and tunneled loopback clicks never open a link from the window; the embedded helm opens
+  it through the desktop's native opener (plain clicks on links in a terminal or transcript open directly from the app).
 
 **Tunnels: the offer and consent**
 
@@ -91,8 +91,8 @@ terminal is in the terminal-links part.
   several; both ports stay visible and a long host name ellipsizes.
 - R-SGXW9: The pill's list offers a close per listener and Close all, which tries each listener shown, in order, and
   keeps failures with their reasons; it works while the host is disconnected.
-- R-14Z7Z: Tunnel read and close failures show in a dismissible notice below the top row, even with no pill; refreshing
-  the list does not dismiss a close failure.
+- R-14Z7Z: Tunnel read, open and close failures show in a dismissible notice below the top row, even with no pill;
+  refreshing the list does not dismiss an open or close failure.
 - R-Z7T07: Escape closes the tunnel list and returns focus as R-DK175 says (the pill if it held focus); Tab moves
   through its controls, and leaving the list closes it without reclaiming focus.
 
@@ -223,11 +223,14 @@ test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::browser_link_cli_wait
 
 ### R-6D18Q: The helm opens links
 
-The desktop app's window and its cards never open a link themselves: an Open answer goes to the embedded helm, which
-opens the link through the native opener.
+An approval card's Open or Tunnel answer and a Cmd-click tunnel in a terminal or directly integrated agent's transcript
+never open the link from the window: the request goes to the embedded helm, which opens the link (or the rewritten
+tunnel URL) through the desktop's native opener. Plain clicks on links in a terminal or transcript open directly from
+the desktop app through the native opener without going through the helm.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm,
 review
 
 ### R-EAST9: The Cmd-click tunnel offer
@@ -244,7 +247,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cmd_click_asks_the_warn
 
 enforced_by:
 test:crates/gui/farhelm-grid-model/tests/links.rs::tunnel_ports_are_offered_only_for_normalized_loopback_and_wildcard_hosts,
-test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_local_sessions_loopback_address_gets_no_offer
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_local_sessions_loopback_address_gets_no_offer,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_local_sessions_loopback_address_gets_no_hover_and_no_tunnel
 
 ### R-34JY5: Tunnel and open on a link card
 
@@ -285,6 +289,7 @@ which closes existing tunnels; a later tunnel request then needs the warning aga
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::the_tunnel_switch_turns_on_only_through_the_warning,
 test:crates/farhelm-helm/src/tunnels.rs::close_revoke_and_shutdown_cancel_active_relays
 
@@ -355,7 +360,8 @@ The notice adds no permanent row.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_failed_read_after_close_all_keeps_the_close_failure_inside_the_open_list,
-test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_failed_tunnel_read_shows_why_and_is_tried_again_on_the_next_hover
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_failed_tunnel_read_shows_why_and_is_tried_again_on_the_next_hover,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed
 
 ### R-Z7T07: The list's keyboard
 
