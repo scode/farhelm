@@ -67,3 +67,70 @@ The PR spec review passed after correcting descriptions of Clone, agent requests
 dependency and a test comment. Those corrections preserve existing behavior.
 
 Both reviewers of the full stack found it consistent with the approved behavior. No unresolved findings.
+
+### Landing
+
+#### What landed with it
+
+This was the only plan in the round. Main gained nothing since the stack's base except plan bookkeeping, so nothing on
+main could interact with it. The stack was rebased onto main with no conflict.
+
+#### Fixes made at landing
+
+All rule text and history, from the spec-compliance review. None changes what a rule requires:
+
+- R-N7W3Q's new summary says the helm recomputes workspace trust for an inherited launch, but its detail still said the
+  helm launches the stored launch as is. The detail now says the helm recomputes only the trust arguments for the
+  destination and keeps every other argument, the saved permission arguments included, and that the supervisor refuses a
+  legacy or forged inheritance.
+- The executor's rewording of R-XAPXM, a helm rule about reproducing a composed launch, said every finished launch must
+  match a fresh compile. Copies of older Guarded Codex launches made by an agent's Clone or inherited spawn deliberately
+  keep their old arguments, so they do not match. The rule now limits that to newly composed launches and says the YOLO
+  rule judges such a copy.
+- History entries now record your approval of the new Codex Guarded flags (R-ANTM3), with the tradeoff it accepted: on a
+  host that asks before YOLO launches, an agent's clone or inherited spawn of an older Guarded Codex launch is refused.
+  They also record the two rewordings above.
+
+#### Review
+
+Two spec-compliance reviewers each checked the change against one part of the routed rules. Neither found a violation or
+anything that needs you. The one product rule change, the Codex clause of R-ANTM3, matches the wording you approved, and
+the other rule edits the plan listed were made as approved. The executor also reworded two rules the plan did not list,
+R-XAPXM and R-JQWJZ (what an agent's create carries), and mapped the Codex docs page to three more product parts. Both
+reviewers found these to be corrections of outdated wording that change no obligation. One reviewer asked for the two
+fixes above. It checked them against the code and found both resolved, then asked for two more wording corrections:
+limiting R-XAPXM's copies to an agent's clone, since a Clone in the app composes a fresh launch, and recording in the
+R-ANTM3 history entry that such copies of older launches are now refused. Both were made as it proposed them.
+
+#### Possible follow-ups
+
+- The pending `grok-build` plan's approved text for R-ANTM3 still has the old Codex clause. Whoever executes it must
+  keep the new Codex flags rather than apply that text word for word. The careful rebase and spec review in that plan's
+  own execution should catch this.
+- Some GUI test fixtures and one screenshot golden still use the old "Guarded · Codex sandboxed auto" wording as sample
+  text for long help. They do not read the help that sessions show, so they pass. Changing the golden would mean
+  capturing it again.
+
+The report's open questions and follow-ups stand.
+
+#### Checks
+
+Run now on the maintainer's SSH test worker, an arm64 (aarch64) Ubuntu machine, at the rebased stack before the fixes
+made at landing (those changed only rule text and history):
+
+- the workspace tests through the recorder (`cargo nextest run --workspace --exclude farhelm-desktop`): run 57066c75,
+  9781 passed, 167 skipped. One runtime skip: the check that an agent's protocol survives a login zsh (the worker has no
+  zsh; this change does not touch that launch path). This covers every test that pins a compiled Codex launch, beyond
+  the 120 the executor selected;
+- `cargo clippy --all-targets`: only the unused `save_ntfy_config` warning in the helm that main already has.
+
+Run now, locally: the docs website build (`bun install --frozen-lockfile`, then `bun run build` in `website/`, 41
+pages), `cargo fmt --all -- --check`, the test-sleep check (`python -B scripts/check-test-sleeps.py`) and
+`python3 releasing/check-changelog.py format`: passed. At the final tree: `python3 -B scripts/spec-for check` (0 errors)
+and `dprint check` on every Markdown, MDX, JSON and TOML file the change touches (the changelog fragment is excluded
+from dprint): passed. `python3 scripts/check-agents-md.py` reports the same errors main already has.
+
+Skipped: the GPUI screenshot goldens and the GUI smoke. The only drawn change is the Codex Guarded help, shown on hover,
+and no golden scene or smoke step draws it (one golden uses its own copy of the old wording as sample text). Also
+skipped: the doctests, since no documented example changed; the desktop app crate's tests and lints, since nothing in
+`crates/farhelm-desktop` changed; and live Codex turns, as the plan agreed.
