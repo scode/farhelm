@@ -286,3 +286,89 @@ The spec-compliance review of the whole stack ran in two parts and was clean at 
 and supervisor rules was clean after one fix (the readying order in R-ZE9PQ and R-6A50T). The part covering the desktop
 app and the product rules re-checked each fix round and ended clean. Its only open item is record only: the
 attachment-note gap, which it asked to be named against R-EDBS2 (done) and brought to you (above).
+
+### Landing
+
+#### What landed with it
+
+This was the only plan in the round. Main gained nothing since the stack's base except plan bookkeeping and the TODO
+entry recording the decision on the reconnect gap, so nothing on main could interact with it, and the stack landed
+without a rebase.
+
+#### The earlier landing block
+
+The previous landing round blocked this plan: R-0STE1's detail carried an accepted gap that the approved summary did not
+allow. After reconnecting to a long-running session whose turns have all aged out of the transcript Farhelm keeps, the
+`Agent ready` cue shows again. The landing monitor answered the block on your behalf: it accepted the gap, had the
+summary point at it and asked for three wording fixes. That decision is in TODO.md's "Plan decisions to revisit". This
+delivery made exactly those edits, and the reviews below confirmed that.
+
+#### Fixes made at landing
+
+All rule text, the manifest, one docs sentence and two code comments, from the spec-compliance review. None changes what
+an approved product rule means:
+
+- R-0STE1's detail had said the header turns green and the `Agent ready` row appears at every move to ready. When the
+  session's launch prompt has already started a turn by then, the header shows that turn and no row appears, as the
+  code, the desktop app's own rule and the approved acceptance criteria all say. The detail now says so. The summary,
+  under which the cue clears once the first turn begins, already covered this case.
+- The desktop app's rule R-F20D9 now ties `● ready` to the conversation on screen having had no turn, with `/clear` and
+  a reattach pointed at its detail. It had said the run, which after a `/clear` has had turns. R-Q76YA's summary now
+  says its detail holds two accepted gaps, as the history records, not one.
+- The desktop direct-agent module now declares that it implements the Restart part, since the surface reads the Restart
+  separator and hides an earlier run's startup notices.
+- Two new comments in the desktop transcript code restated the supervisor's rule for dropping held prompts. They now
+  cite it (R-D4659).
+- The docs page on working in a session said an earlier run's notices "stay hidden" after a Restart. That was untrue
+  when the earlier run had failed, since its notices were showing. The page now says they are hidden.
+
+#### Review
+
+Two spec-compliance reviewers each checked the stack against one part of the routed rules. Neither found a violation or
+anything that needs you. Both asked for the fixes above, and the reviewer covering the desktop app's rules then checked
+those fixes and found them clean. The product-rule edits (R-0STE1, R-ATSYP, R-0HQSX, R-20EX4, R-P0G71) match the
+approved wording plus the edits the block's answer directed.
+
+#### Possible follow-ups
+
+- The attachment limit has a gap against the promise that upload failures are visible and no attachment disappears
+  silently (R-EDBS2). This gap predates the plan, and the report describes it. The reviewer noted that this delivery
+  rewrote the desktop app's attachment rule (R-1S9PD) to say what the code does and recorded the gap without a decision.
+  Either the code could keep the promise (refuse or trim at the limit, and show both notes), or the promise could accept
+  the gap. That choice is yours.
+- The reviewers found the goal file's spec section asking for a failure after the agent was ready to read as setup
+  failed, where its acceptance criteria and the approved rule say lost connection. The code follows the criteria and the
+  approved rule, so nothing needs changing.
+
+The report's open questions and follow-ups stand.
+
+#### Checks
+
+The plan's code is exactly what the previous landing round tested when it blocked the plan. This delivery changed only
+rule text, history, the manifest and the changelog fragment, and the fixes made at landing change only rule text, the
+manifest, one docs sentence and two code comments. Main after the merge is the tested tree plus plan bookkeeping. So the
+builds and test runs of that round still cover the code, and this round reran only the checks that read the changed
+text.
+
+Reused from the previous landing round, at the same code, on the maintainer's SSH test worker, an arm64 (aarch64) Ubuntu
+machine:
+
+- the workspace tests through the recorder (`cargo nextest run --workspace --exclude farhelm-desktop`, with
+  `CARGO_BUILD_JOBS=4`): run d6a5dc86, 9780 passed, 167 skipped; one runtime skip, the check that an agent's protocol
+  survives a login zsh (the worker has no zsh; the stack does not change that launch path);
+- `cargo clippy --all-targets` and `cargo clippy -p farhelm --bins`: only the unused `save_ntfy_config` warning in the
+  helm that main already has;
+- the docs website build (`bun install --frozen-lockfile`, then `bun run build` in `website/`): passed. This round's
+  one-word change to a docs paragraph cannot affect the build.
+
+Reused from the previous landing round, locally: `cargo fmt --all -- --check` and the test-sleep check
+(`python -B scripts/check-test-sleeps.py`). This round's comment edits were checked with `rustfmt --check` on the file.
+
+Run now, locally, at the final tree: `python3 -B scripts/spec-for check` (0 errors), `dprint check` on every Markdown,
+MDX, JSON and TOML file the change touches (the changelog fragments are excluded from dprint), and
+`python3 releasing/check-changelog.py format`: passed. `python3 scripts/check-agents-md.py` reports the same errors main
+already has.
+
+Skipped: the GPUI screenshot goldens and the GUI smoke, since no golden scene or smoke step shows the direct-agent
+surface; the doctests, since no documented example changed; the desktop app crate's own tests and lints, since nothing
+in `crates/farhelm-desktop` changed.
