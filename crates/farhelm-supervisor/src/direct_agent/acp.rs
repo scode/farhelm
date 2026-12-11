@@ -1989,6 +1989,12 @@ impl AcpDriver {
                     ));
                 }
             }
+            // Token and cost accounting the agent reports after its turns.
+            // Nothing in the direct surface shows usage, and it arrives as
+            // routinely as the turns themselves, so it is consumed quietly
+            // rather than shown as an unhandled update: the notice made a
+            // healthy startup look like a protocol problem (R-GB1W8).
+            "usage_update" => {}
             other => {
                 let other = if other.is_empty() { "update" } else { other };
                 self.unhandled(other, out);
@@ -2003,7 +2009,9 @@ impl AcpDriver {
         {
             return;
         }
-        out.notice(NoticeKind::Info, format!("· unhandled {kind}"));
+        // No leading dot: a viewer draws every notice behind its own gutter
+        // mark, so one in the text showed twice.
+        out.notice(NoticeKind::Info, format!("unhandled {kind}"));
         self.state.unhandled.push(kind);
     }
 
