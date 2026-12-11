@@ -40,7 +40,9 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
 
 **Workspace trust in a compiled launch**
 
-- R-XAPXM: The helm resolves trust settings into the agent selection before compiling, so the compiler stays pure.
+- R-XAPXM: For a new composition the helm resolves destination trust in the selection and commands before approval or
+  dispatch. The compiler can reproduce a built-in launch from that selection without reading settings. Trust edits on
+  saved launches preserve the other arguments (R-JW1F1).
 - R-X4VC4: The helm derives workspace trust when composing: disposable destinations enable it where the harness supports
   it, other destinations use the agent's Settings switch.
 - R-416A7: Before enabling automatic trust, the helm checks Custom words for the harness's own trust options and, if it
@@ -242,12 +244,13 @@ enforced_by: test:crates/farhelm-helm/src/checkout_config.rs::claude_trust_http_
 enforced_by: test:crates/farhelm-helm/src/checkout_config.rs::cancelled_trust_saves_still_publish_the_committed_choice,
 review
 
-### R-XAPXM: Trust is resolved before compilation
+### R-XAPXM: Reproducing the resolved launch
 
-The helm resolves the workspace-trust settings into the agent selection for any directory before compiling, and the
-compiler reads no settings (R-NZB2S).
-
-Why: so the YOLO guard can reproduce a launch exactly.
+The helm can compile a draft to validate it before it knows the destination. It resolves trust before compiling the
+trust arguments. A newly composed built-in launch must agree with what the pure compiler would produce from the resolved
+selection (R-NZB2S), so the YOLO guard can reproduce it exactly. A saved launch whose trust arguments were recomputed
+(agent clone, inherited spawn) keeps its other arguments and can differ from a fresh compile; the YOLO rule judges such
+a copy (R-6HYAQ).
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::create_normalizes_workspace_trust_at_destination_dispatch,
 review

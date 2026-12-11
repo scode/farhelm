@@ -29,6 +29,10 @@ or removing a cited rule; nothing here is a current rule.
   which protected against a retry racing Delete and re-creating the session. The maintainer chose session lifetime
   because a key that outlives its session protects nothing, losing a reply and then deleting and retrying is rare, and
   an agent's fresh request still needs the user's approval; source: I0355.1
+- 2026-12-11 (R-N7W3Q): the summary and detail now say the helm recomputes an inherited launch's workspace-trust
+  arguments for the destination and keeps the rest; both had said the helm launches the stored launch as is, leaving out
+  the trust recompute R-89YGK already described. No behavior changed; source: plan `codex-guarded-review` and its
+  landing spec review.
 
 ## Test support
 

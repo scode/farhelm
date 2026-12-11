@@ -140,7 +140,7 @@ and keeps their saved commands.
 | Claude | Auto mode: its classifier approves or blocks actions | `--permission-mode auto` |
 | Antigravity | Auto mode: commands run in its sandbox and it evaluates requests to leave it; its default mode where your account or host lacks auto mode | `--mode auto` |
 | Antigravity (ACP) | The same modes as Antigravity, which Farhelm sets through the agent's protocol once it starts | None |
-| Codex | Sandboxed auto: workspace commands run in a sandbox; requests to leave it follow your approval policy | `-a on-request -s workspace-write` |
+| [Codex](/docs/agents/codex/) | New launches keep the workspace sandbox and ask Codex to review eligible actions for you | `-a on-request -s workspace-write -c approvals_reviewer="auto_review"` |
 | Grok | Auto-review: its classifier approves or blocks actions | `--permission-mode auto` |
 | Muse | Auto-review: its AI reviewer checks eligible actions, with a workspace sandbox | `--permission-profile :auto-review` |
 | OMP | Write: workspace edits are approved automatically; other actions ask you | `--approval-mode write` |

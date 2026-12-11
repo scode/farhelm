@@ -26,7 +26,7 @@ parts = ["harness-claude"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/codex.md"
-parts = ["harness-codex"]
+parts = ["harness-codex","launch-agent-options","sessions-restart","sessions-lifecycle","session-status-row"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/containerized-sessions.md"

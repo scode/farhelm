@@ -588,7 +588,16 @@ impl LaunchHarness {
         match self {
             LaunchHarness::Claude | LaunchHarness::Grok => &["--permission-mode", "auto"],
             LaunchHarness::Antigravity => &["--mode", "auto"],
-            LaunchHarness::Codex => &["-a", "on-request", "-s", "workspace-write"],
+            // The approval policy says when to ask. Without a separate reviewer
+            // choice, Codex can still send every request to the user.
+            LaunchHarness::Codex => &[
+                "-a",
+                "on-request",
+                "-s",
+                "workspace-write",
+                "-c",
+                r#"approvals_reviewer="auto_review""#,
+            ],
             LaunchHarness::Muse => &["--permission-profile", ":auto-review"],
             LaunchHarness::Omp => &["--approval-mode", "write"],
             LaunchHarness::Cursor

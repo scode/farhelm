@@ -1,6 +1,6 @@
 +++
 summary = "Consent before acting: the in-memory pending-approval table keyed by arriving connection (resolve, ask, recheck), what a card shows is what approval does, per-host and own-host standing grants with identity binding, the YOLO guard on every create path, browser-request classification, Delete refusing waiting requests."
-depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/store","crates/farhelm-helm/src/ui_channel","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
+depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/store","crates/farhelm-helm/src/ui_channel","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 implements = ["agent-cli-approvals","launch-agent-options","destructive-consent","open-url-and-tunnels","terminal-links","session-identity","agent-cli-launch","agent-cli-core"]
 
 [[owns]]

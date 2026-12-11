@@ -403,6 +403,66 @@ mod tests {
         assert!(format!("{refused:#}").contains("may not start a YOLO launch"));
     }
 
+    /// Older Guarded Codex sessions have the same explicit choice as new
+    /// ones. On a host that asks before YOLO, an agent's copy must match
+    /// both current commands (R-6HYAQ). The plain Restart exemption
+    /// (R-T8V44) makes a mismatch in the resume command alone significant.
+    #[farhelm_testtrace::test]
+    async fn a_guarded_codex_copy_needs_current_start_and_resume_commands() {
+        use farhelm_proto::{LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch};
+
+        let harness = crate::rest_harness::idle_helm().await;
+        let host = crate::rest_harness::local_id(&harness.store).await;
+        harness
+            .store
+            .set_yolo_without_asking(host, false)
+            .await
+            .unwrap();
+        let current = crate::launches::compile(LaunchSelection {
+            harness: LaunchHarness::Codex,
+            permissions: Some(LaunchPermission::Guarded),
+            custom_agent: None,
+            permission_flags: None,
+            model: None,
+            effort: None,
+            wrapper_prefix: None,
+            container: None,
+            workspace_trust: None,
+        })
+        .unwrap();
+        assert_eq!(
+            check_agent(&harness.state, host, &current).await.unwrap(),
+            AgentVerdict::Vouched
+        );
+
+        for (old_start, old_resume) in [(true, false), (false, true), (true, true)] {
+            let mut copy = current.clone();
+            let SessionLaunch::Agent {
+                start,
+                resume: Some(resume),
+                ..
+            } = &mut copy
+            else {
+                panic!("Codex has both commands");
+            };
+            for (argv, old) in [(start, old_start), (resume, old_resume)] {
+                if old {
+                    assert_eq!(&argv[5..7], ["-c", r#"approvals_reviewer="auto_review""#]);
+                    argv.drain(5..7);
+                }
+            }
+            assert_eq!(copy.yolo(), Some(false));
+            let refused = check_agent(&harness.state, host, &copy).await.unwrap_err();
+            assert_eq!(
+                refused
+                    .downcast_ref::<crate::SupervisorError>()
+                    .unwrap()
+                    .kind(),
+                farhelm_proto::ErrorKind::Unauthorized
+            );
+        }
+    }
+
     /// A matching command proves what Farhelm composed, but only request
     /// provenance says whether the agent chose its wrapper. The approval
     /// exception covers that one choice without admitting a YOLO launch.

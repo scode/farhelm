@@ -2310,7 +2310,7 @@ mod tests {
     fn request_defaults_compile_to_guarded_flags() {
         assert_eq!(
             compile(selection(LaunchHarness::Codex)).unwrap().invocation,
-            "codex -a on-request -s workspace-write"
+            r#"codex -a on-request -s workspace-write -c 'approvals_reviewer="auto_review"'"#
         );
         assert_eq!(
             compile(selection(LaunchHarness::Claude))
@@ -2341,7 +2341,14 @@ mod tests {
             ),
             (
                 LaunchHarness::Codex,
-                vec!["-a", "on-request", "-s", "workspace-write"],
+                vec![
+                    "-a",
+                    "on-request",
+                    "-s",
+                    "workspace-write",
+                    "-c",
+                    r#"approvals_reviewer="auto_review""#,
+                ],
                 Some("resume"),
             ),
             (
@@ -3407,8 +3414,6 @@ mod tests {
         for (harness, trust, expected_flag) in [
             (LaunchHarness::Claude, Some(true), None),
             (LaunchHarness::Claude, Some(false), None),
-            (LaunchHarness::Codex, Some(true), None),
-            (LaunchHarness::Codex, Some(false), None),
             (LaunchHarness::Muse, Some(true), Some("--trust-workspace")),
             (LaunchHarness::Muse, Some(false), None),
             (LaunchHarness::Pi, Some(true), Some("--approve")),
@@ -3438,20 +3443,49 @@ mod tests {
                     compile(selection(harness)).unwrap().invocation
                 );
             }
-            if harness == LaunchHarness::Codex {
-                assert_eq!(argv[0], "codex");
-                assert_eq!(&argv[1..5], ["-a", "on-request", "-s", "workspace-write"]);
-                assert_eq!(argv[5], "-c");
-                assert_eq!(
-                    argv[6],
-                    if trust == Some(true) {
-                        farhelm_proto::session_launch::CODEX_TRUSTED_CWD_PLACEHOLDER
-                    } else {
-                        farhelm_proto::session_launch::CODEX_UNTRUSTED_CWD_PLACEHOLDER
-                    }
-                );
-            }
             assert_eq!(compiled.selection.permissions, harness.omitted_permission());
+        }
+
+        // Codex uses -c for effort, approval review and project trust. All
+        // three must reach the same process, including on resume.
+        for (trust, marker) in [
+            (
+                true,
+                farhelm_proto::session_launch::CODEX_TRUSTED_CWD_PLACEHOLDER,
+            ),
+            (
+                false,
+                farhelm_proto::session_launch::CODEX_UNTRUSTED_CWD_PLACEHOLDER,
+            ),
+        ] {
+            let mut choice = selection(LaunchHarness::Codex);
+            choice.effort = Some(LaunchEffort::High.into());
+            choice.workspace_trust = Some(trust);
+            let compiled = compile(choice).unwrap();
+            let argv = shell_words::split(&compiled.invocation).unwrap();
+            assert_eq!(compiled.selection.workspace_trust, Some(trust));
+            assert_eq!(
+                compiled.selection.permissions,
+                Some(LaunchPermission::Guarded)
+            );
+            let expected = [
+                "codex",
+                "-c",
+                "model_reasoning_effort=high",
+                "-a",
+                "on-request",
+                "-s",
+                "workspace-write",
+                "-c",
+                r#"approvals_reviewer="auto_review""#,
+                "-c",
+                marker,
+            ];
+            assert_eq!(argv, expected);
+            assert_eq!(
+                compiled.resume_template.unwrap(),
+                [expected.as_slice(), &["resume", CONVERSATION_PLACEHOLDER]].concat()
+            );
         }
         for harness in [LaunchHarness::Cursor, LaunchHarness::Goose] {
             let mut choice = selection(harness);
