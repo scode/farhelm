@@ -205,3 +205,96 @@ for the record only, and nothing needs you.
 Record-only findings worth knowing, beyond the ones above: a menu row's escaped command name is not kept apart from the
 surrounding text's writing direction (no rule requires it); and the new end-to-end Restart test lives in a test module
 whose manifest does not list the product part it checks.
+
+### Landing
+
+#### What landed with it
+
+This was the only plan in the round. Since its PRs were based, main gained only plan bookkeeping, so nothing else could
+interact with it. The protocol bump to 98 sits directly on main's 97.
+
+#### Review
+
+I read the change against the plan and its Decisions. A fresh-context code review then traced, in particular, the fix
+rounds the report says only the executor reviewed. It found no blocker and nothing to fix at landing:
+
+- the Guarded fix holds on every path it traced: no prompt reaches a Guarded launch's new conversation before the asking
+  mode is confirmed, whether after a reconnect, lost output, a refused mode switch or a closed input;
+- the new Restart refusals all come before anything stops;
+- an older saved state still reads, and an older supervisor leaves a newer one alone;
+- the menu's placement change cannot move the launcher's popovers;
+- the report's five known risks are as described.
+
+It raised three narrow follow-ups, none of which weakens Guarded:
+
+- A `/clear` the agent's host accepted but has not yet handed to the agent counts as sent. If output is lost in that
+  moment, Farhelm abandons the clear with a warning, and the conversation the agent then opens goes unused.
+- `/clear` does not check prompts the desktop app itself still holds. If a turn ends just as the user sends `/clear`, a
+  prompt they queued before it can go into the new conversation.
+- After a clear in a Guarded session fails once the agent has opened the new conversation, a plain Restart resumes that
+  empty conversation. The one the user left is then reachable only through Restart with, by an id the app does not show.
+
+Three spec-compliance reviewers, one per part of the routed rules, checked the rebased stack. Every product rule edit
+carries an approved wording: R-QHC43, R-Y35VV, R-8XZ82 and R-KAMR0 from planning, and R-QHC43's last sentence with the
+R-X68AF and R-SEM24 rewording from the answer to the block. No finding needed you. Their fixes in this work, which I
+made at landing:
+
+- In the desktop app, a prompt brought back into the editor (a history walk, or one put back after a reconnect) showed
+  an agent command's name with its invisible or direction-changing characters raw once the agent had stopped offering
+  the command. This is the report's fifth known risk, which the plan's acceptance criteria do not accept. Such a name
+  now always comes back escaped. My first version of this fix escaped every leading word whose escaped spelling differs.
+  A fresh review of the fix found that this escaped an already escaped name a second time, such as a draft cleared with
+  Ctrl+C after Tab completed a command, so Enter would have sent the agent a name no command has. The fix now escapes
+  only a word holding such a character, and two new tests cover the withdrawn command and the cleared draft. One
+  record-only edge remains: an agent that advertises both a command and a lookalike spelled with a literal `<U+...>`
+  escape can have a recalled lookalike sent as the real command.
+- Rule text only: the components rule on escaped spellings and the direct-agent text rule's summary now name the editor
+  as the one place an escaped spelling is edited; the menu's lifecycle rule now says a built-in waits only for a live,
+  connected surface, not for the turn to end, as the code does; the supervisor's clear rule's summary names the prompt
+  held during a clear; the sentence about the first whole message after lost output moved to the rule about lost output
+  (R-2G0T3), with its test; the popover module's manifest names its dependency on the desktop module; and the supervisor
+  contract's summary size note was corrected.
+
+Record-only notes from the reviews: the menu's escaped command names are not isolated from the surrounding text's
+direction; the new end-to-end Restart test lives in a test module whose manifest does not list the product part it
+checks; the plan's concern answers about saved state and about what `farhelm agent restart` reports turned from no to
+yes, both as the report already describes.
+
+#### Possible follow-ups
+
+The report's open questions and follow-ups stand. The code review's three follow-ups above are new.
+
+#### Checks
+
+The stack changes the protocol, the helm, the supervisor's direct-agent runtime and its saved state, the fake ACP agent,
+the end-to-end suite and the desktop app, including the popover placement the launcher shares. Main after the merge is
+the tested tree plus plan bookkeeping. The landing fixes changed the desktop app's slash-menu code and tests and rule
+text, so every Rust check below that ran before them was run again after them, except the doctests and the GUI smoke,
+which the fixes cannot reach.
+
+Run now, on the maintainer's SSH test worker, an arm64 (aarch64) Ubuntu machine:
+
+- the workspace tests through the recorder (`cargo nextest run --workspace --exclude farhelm-desktop`, with
+  `CARGO_BUILD_JOBS=4`) at the final tree: run dd343609, 9729 passed, 167 skipped; one runtime skip, the check that an
+  agent's protocol survives a login zsh (the worker has no zsh; the stack does not change that launch path). An earlier
+  attempt, run ed99f057, never ran tests: the worker killed the compiler building the desktop app's test binary, a
+  memory event on the worker, which is why the build jobs were capped. A second attempt was stopped by me because the
+  tree was about to change;
+- `cargo clippy --all-targets`, before and after the landing fixes, and `cargo clippy -p farhelm --bins`: only the
+  unused `save_ntfy_config` warning in the helm that main already has;
+- the workspace doctests through the recorder: run 353f768b, passed;
+- the GPUI end-to-end smoke (`scripts/gui-e2e-smoke.py`), since the menu changed popover placement the app shares: run
+  0fa37373, 49 steps, one skipped on Linux as always (paste);
+- the docs website build (`bun install --frozen-lockfile`, then `bun run build` in `website/`): passed.
+
+Run now, locally:
+
+- the GPUI screenshot goldens comparison (`python3 scripts/check-gui-goldens.py` through the recorder): run
+  fb57ba6c-3125-45b5-bb20-291e4526c9d1, no differences. The landing fixes change no drawing;
+- `python3 -B scripts/spec-for check`, before and after the landing fixes: 0 errors;
+- `dprint check` on every Markdown, MDX, JSON and TOML file the change touches (the changelog fragments are excluded
+  from dprint), `python3 releasing/check-changelog.py format`, `cargo fmt --all -- --check` and the test-sleep check
+  (`python -B scripts/check-test-sleeps.py`): passed;
+- `python3 scripts/check-agents-md.py`: the same 8 errors and 1 warning main has, in files this change does not touch.
+
+Skipped: the desktop app crate's own tests and lints, since nothing in `crates/farhelm-desktop` changed.
