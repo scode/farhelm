@@ -278,7 +278,8 @@ fn an_unplaced_row_draws_no_host_mark_and_keeps_its_slot(cx: &mut TestAppContext
 /// whose token is the harness's own wire name with its underscore dropped (`open_code` is the `opencode` mark). An
 /// experimental direct-integration variant is the same vendor's agent and draws the mark of the harness whose models it
 /// offers (`LaunchHarness::model_catalog`; Antigravity (ACP) draws the Antigravity mark), its experimental status
-/// being shown in words rather than by a picture of its own.
+/// being shown in words rather than by a picture of its own. Saved Cursor launches are covered separately below,
+/// since they no longer appear among the launcher's choices.
 #[test]
 fn every_agent_type_draws_the_mark_named_for_it() {
     for harness in LaunchHarness::BUILT_INS {
@@ -308,6 +309,14 @@ fn the_agent_mark_follows_the_launch_and_inks_with_its_identity() {
         (
             command("claude --yolo", true, json!("grok")),
             HarnessGlyph::Grok,
+        ),
+        (
+            agent("cursor", Value::Null, &["cursor-agent"]),
+            HarnessGlyph::Cursor,
+        ),
+        (
+            command("wrapped-agent", false, json!("cursor")),
+            HarnessGlyph::Cursor,
         ),
         (
             agent("antigravity", json!("guarded"), &["agy", "--mode", "auto"]),
@@ -661,9 +670,9 @@ fn the_description_escapes_the_command_it_quotes() {
 /// R-X3YRS, R-XJB4D: for Claude, Grok, Muse and Cursor a definite no-checks reading "changes any shield other than YOLO
 /// or asserted-YOLO to the YOLO shield", its text names the observed mode while "retaining the launch mode and
 /// command", it "never makes the shield safer than its launch choice", legacy sessions and the other agents "are not
-/// read", and a later run without evidence shows the launch again. A guarded Claude launch, a Muse command asserted not
-/// YOLO and a Grok one escalate to the YOLO shield, their descriptions leading with the observation in the agent's own
-/// words and then `Launched as:` and the launch's own description, unchanged; an asserted-YOLO command keeps the YOLO
+/// read", and a later run without evidence shows the launch again. A guarded Claude launch and commands asserting
+/// non-YOLO for Muse, Grok and Cursor escalate to the YOLO shield. Their descriptions lead with the observation in
+/// the agent's words and then `Launched as:` and the original description. An asserted-YOLO command keeps the YOLO
 /// shield; a Codex launch (no status-line reading) and a legacy session ignore the evidence; and without the evidence
 /// every description is the launch's alone.
 #[test]
@@ -679,6 +688,10 @@ fn status_line_evidence_escalates_the_shield_and_keeps_the_launch_described() {
         ),
         (command("muse", false, json!("muse")), "YOLO"),
         (command("grok", false, json!("grok")), "always-approve"),
+        (
+            command("wrapped-agent", false, json!("cursor")),
+            "Run Everything",
+        ),
     ];
     for (launch, mode) in escalating {
         assert_ne!(

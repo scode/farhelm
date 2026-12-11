@@ -2003,6 +2003,40 @@ fn the_help_flag_still_prints_clap_usage() {
     );
 }
 
+/// Older sessions can still send the Cursor spelling to the helm. None of the
+/// CLI's local guidance should teach an agent to choose it for a new launch,
+/// including the choices clap prints when the agent gets the ID syntax wrong.
+#[farhelm_testtrace::test]
+fn cursor_is_absent_from_launch_guidance() {
+    let temp = farhelm_teststate::tempdir().unwrap();
+    let socket = temp.path().join("unused.sock");
+    for (args, expected) in [
+        (&["instructions"][..], "accept initial prompts"),
+        (&["create", "--help"][..], "--agent <TYPE>"),
+    ] {
+        let output = output_with_timeout(agent_command_with_args(&socket, args));
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains(expected), "{args:?}: {text}");
+        assert!(
+            !text.to_ascii_lowercase().contains("cursor"),
+            "{args:?}: {text}"
+        );
+    }
+
+    let output = output_with_timeout(agent_command_with_args(
+        &socket,
+        &["create", "--agent", "not an ID"],
+    ));
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        error.contains("built-in types") && error.contains("codex"),
+        "{error}"
+    );
+    assert!(!error.contains("cursor"), "{error}");
+}
+
 /// Spec: `farhelm agent create` puts every flag on the wire under its
 /// protocol spelling, prints ONLY the new session's id on stdout, and puts
 /// the human-readable confirmation on stderr.

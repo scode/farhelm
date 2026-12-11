@@ -64,7 +64,7 @@ client preference row every client shares (list order, last-selected session, co
 confirmation choices, and more fields: `farhelm_proto::ui_channel::Preferences` lists them). It also holds composer,
 launch, folder and environment history, launch templates, checkout configuration, credentials, ordinary SSH hosts'
 credential choices, ntfy alerts, the viewer-state tables (seen stamps, notification marks, pins, mutes, blocked marks,
-groups), the Tensorlake account and recipes, and agent create bindings.
+groups), and the Tensorlake account and recipes.
 
 enforced_by: review
 

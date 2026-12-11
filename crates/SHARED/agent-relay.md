@@ -93,8 +93,10 @@ agent-cli parts.
   create/clone/spawn, the YOLO rule.
 - R-QYJS7: The relay has its own doorway check (`validate_agent_verb`) with no REST counterpart; its refusals are
   relay-specific.
-- R-MT5QX: For a create request, the supervisor relay only checks bounds (host name per R-N51DP, at most 64 template
-  names of at most 128 bytes without control characters, flags within 64 KiB); the helm decides whether it can launch.
+- R-MT5QX: The supervisor relay checks only bounds on a create's launch flags (64 KiB), host name (R-N51DP) and template
+  names (at most 64, each at most 128 bytes without control characters). Before relaying a spawn it also refuses
+  inheritance from a legacy session or an inherited launch supplied without `--inherit-agent`. The helm decides whether
+  it can launch.
 - R-N51DP: The relay bounds an agent request's host name separately (1024 bytes), never against the create-field
   allowance, which covers only what a create carries (for an agent create, the flags of R-MT5QX).
 - R-7HJGB: The supervisor only relays HostAdd's Tailscale bit; it cannot validate it because the parser lives in the
@@ -479,11 +481,15 @@ enforced_by: test:crates/farhelm-supervisor/src/service/handlers.rs::validate_ag
 test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_the_creating_verbs,
 test:crates/farhelm-supervisor/src/service/handlers.rs::dispatch_refuses_an_invalid_agent_verb_as_an_agent_response
 
-### R-MT5QX: The relay only bounds-checks a create
+### R-MT5QX: Checks before relaying a create
 
-The flags' JSON must fit the 64 KiB create cap.
+The flags' JSON must fit the 64 KiB create cap. The supervisor checks inheritance separately. With `--inherit-agent`, it
+refuses a spawn from a legacy session (R-EY4Z6). Without `--inherit-agent`, it refuses a spawn if the CLI filled in
+`SpawnPlacement::inherited_launch`.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::a_forged_or_legacy_inheritance_is_refused_before_relaying,
+review
 
 ### R-N51DP: The agent host name bound
 
@@ -547,13 +553,12 @@ enforced_by: review
 
 Beyond R-89YGK (`--inherit-agent` reuses the asking session's stored launch, supplied by its own supervisor): the
 supervisor fills in that session's exact stored launch (`SpawnPlacement::inherited_launch`), overwriting whatever the
-CLI sent, before relaying it, and refuses a legacy or forged inheritance instead. The helm launches the relayed launch
-rather than resolving templates and flags: it recomputes only the launch's workspace-trust arguments for the destination
-(R-89YGK, R-VP1QF) and keeps every other argument, the saved permission arguments included.
+CLI sent, before relaying it (for refusals before relay see R-MT5QX). The helm checks eligibility and applies
+destination trust to the relayed launch without resolving templates and flags. It recomputes only the workspace-trust
+arguments (R-89YGK, R-VP1QF) and keeps every other argument, the saved permission arguments included.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/service/handlers.rs::an_inheriting_spawn_is_relayed_with_the_sessions_own_launch,
-test:crates/farhelm-supervisor/src/service/handlers.rs::a_forged_or_legacy_inheritance_is_refused_before_relaying
+test:crates/farhelm-supervisor/src/service/handlers.rs::an_inheriting_spawn_is_relayed_with_the_sessions_own_launch
 
 ### R-XBTEJ: Sessions create only through the relay
 

@@ -1,11 +1,11 @@
 //! Tests of the recovery card (`card.rs`): when the pane shows it in place of the open session's terminals and mounts
-//! none, how it gives way to a new terminal once the session recovers, its Restart and inline Replace, a
-//! legacy session's Replace with, the lines it takes over from the header, and the card as where focus rests.
+//! none, how it gives way to a new terminal once the session recovers, its Restart and inline Replace, Replace with
+//! for launches that can't be copied, the lines it takes over from the header, and the card as where focus rests.
 //!
 //! Everything runs in the real main view over the helm client's fake, whose connection hands out fake terminal streams
 //! and records them (`test_support::open_main`), and reads what the window sent from the fake and what it drew from
 //! GPUI's driver record of the frame. The card is `session-interrupted-card`; its buttons are `session-card-restart`
-//! and `session-card-replace` (`session-card-replace-with` for a legacy launch); its wait line is
+//! and `session-card-replace` (`session-card-replace-with` for a legacy launch or retired agent). Its wait line is
 //! `session-card-<restart|replace>-progress-label-<key>`, and the refusal it draws is the header's line,
 //! `session-header-outcome-<key>`. The first session of every snapshot is the open one.
 
@@ -1058,27 +1058,178 @@ fn the_cards_replace_shows_its_wait_and_refusal_in_the_card(cx: &mut TestAppCont
     );
 }
 
-/// A legacy launch cannot be copied as it is, so plain Replace would only meet the helm's refusal; the old card offered
-/// the launcher's Replace with in its place (`terminal-restart.spec.ts`, "an interrupted legacy session offers Replace
-/// with": "no plain Replace"). Specified: an interrupted session whose launch is legacy draws the card's Replace with
-/// and no plain Replace.
+/// A missing terminal needs the same way out as an interrupted session, even if the host knows the exit status.
+/// Neither kind of Cursor session can be copied. The card should explain why and open Replace with for editing,
+/// keeping the recorded command and declaration rather than guessing what the wrapper does.
 #[gpui::test]
-fn a_legacy_sessions_card_offers_replace_with_in_place_of_replace(cx: &mut TestAppContext) {
-    let legacy = json!({"kind": "legacy", "invocation": "claude", "agent_kind": "claude", "resume_template": null});
-    let main = open_main(cx, snapshot(&[(interrupted("a").launch(legacy), 0)], false));
-    assert!(drawn(main.cx, "session-card-replace-with"));
-    assert!(!drawn(main.cx, "session-card-replace"));
+fn cursor_recovery_requires_replace_with(cx: &mut TestAppContext) {
+    let mut main = open_main(
+        cx,
+        snapshot(
+            &[
+                (interrupted("a").cursor_agent(), 0),
+                (missing_terminal("b").cursor_command(), 0),
+            ],
+            true,
+        ),
+    );
+    for (row, cause) in [
+        ("session-row-a", "host reboot"),
+        ("session-row-b", "terminal is gone"),
+    ] {
+        test_support::click(main.cx, row);
+        let explanation =
+            label_of(main.cx, CARD).expect("the open session shows its recovery card");
+        assert!(explanation.contains(cause), "{explanation}");
+        for words in [
+            "can't restart",
+            "Cursor",
+            "Replace with",
+            "another agent or command",
+        ] {
+            assert!(explanation.contains(words), "{explanation}");
+        }
+        assert!(!drawn(main.cx, "session-card-restart"));
+        assert!(!drawn(main.cx, "session-card-replace"));
+        assert!(takes_clicks(main.cx, "session-card-replace-with"));
+    }
+    assert!(streams(&main).is_empty());
+    test_support::click(main.cx, "session-card-replace-with");
+    assert!(launcher_drawn(main.cx));
+    let draft = crate::launcher::view_tests::draft(main.cx);
+    assert_eq!(draft.mode, Mode::ReplaceWith { source: "b".into() });
+    assert_eq!(draft.tab, Tab::Command);
+    assert_eq!(draft.command.command, "wrapped-agent");
+    assert_eq!(
+        draft.command.agent,
+        Some(farhelm_proto::LaunchHarness::Cursor)
+    );
+    assert!(sent(&mut main.helm).is_empty());
 }
 
-/// The rest of the same old case, "prefilled with its command": the card's words promise that "Replace with opens the
-/// launcher with its command to start it over", and a legacy launch keeps nothing else to start from, so the launcher
+/// Skipping confirmations would otherwise send a Replace immediately. The disabled controls must say where to
+/// correct the saved choice, and leave both the row's launcher entries and the header's split menu reachable.
+#[gpui::test]
+fn a_saved_cursor_launch_needs_an_edit_in_the_row_and_header(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, snapshot(&[(interrupted("a").cursor_agent(), 0)], true));
+    assert!(drawn(main.cx, CARD));
+    let help = hover(main.cx, "session-header-restart").expect("an unavailable action says why");
+    assert!(
+        help.contains("no longer offers") && help.contains("Replace with"),
+        "{help}"
+    );
+    test_support::click(main.cx, "session-header-restart");
+    assert!(sent(&mut main.helm).is_empty());
+    test_support::click(main.cx, "session-header-restart-options");
+    assert!(drawn(main.cx, "session-header-restart-options-menu"));
+    for item in [
+        "session-header-restart-options-plain",
+        "session-header-restart-options-with",
+    ] {
+        let help = hover(main.cx, item).expect("the disabled menu item gives a way out");
+        assert!(
+            help.contains("no longer offers") && help.contains("Replace with"),
+            "{help}"
+        );
+        assert!(!takes_clicks(main.cx, item), "{item}");
+    }
+    test_support::keys(main.cx, "escape");
+    check_cannot_copy(&mut main, "no longer offers");
+}
+
+/// A captured conversation and resume command allow Restart but can't reconstruct a fresh launch. Plain
+/// Replace stays unavailable wherever it appears, and restarting from the card resumes the original session.
+#[gpui::test]
+fn a_resumable_legacy_session_offers_restart_but_only_edited_replacement(cx: &mut TestAppContext) {
+    let mut main = open_main(
+        cx,
+        snapshot(&[(interrupted("a").legacy_claude(true), 0)], true),
+    );
+    assert!(drawn(main.cx, CARD));
+    assert!(takes_clicks(main.cx, "session-card-restart"));
+    assert!(takes_clicks(main.cx, "session-card-replace-with"));
+    assert!(!drawn(main.cx, "session-card-replace"));
+    check_cannot_copy(&mut main, "before launch kinds");
+    test_support::keys(main.cx, "escape");
+    assert!(!drawn(main.cx, "session-menu"));
+    test_support::click(main.cx, "session-card-restart");
+    assert_eq!(sent(&mut main.helm), [restart("a")]);
+}
+
+/// Exercise both surfaces under skipped confirmations, when an accidental plain Replace would send at once.
+/// Leave the row menu open so a disabled click can be distinguished from an accepted action.
+fn check_cannot_copy(main: &mut MainWindow, why: &str) {
+    let help = hover(main.cx, "session-header-replace").expect("the main action explains why");
+    assert!(
+        help.contains(why) && help.contains("Replace with"),
+        "{help}"
+    );
+    test_support::click(main.cx, "session-header-replace");
+    assert!(sent(&mut main.helm).is_empty());
+    test_support::click(main.cx, "session-header-replace-options");
+    assert!(drawn(main.cx, "session-header-replace-options-menu"));
+    assert!(!takes_clicks(
+        main.cx,
+        "session-header-replace-options-plain"
+    ));
+    assert!(takes_clicks(main.cx, "session-header-replace-options-with"));
+    let help = hover(main.cx, "session-header-replace-options-plain")
+        .expect("the split menu explains why");
+    assert!(
+        help.contains(why) && help.contains("Replace with"),
+        "{help}"
+    );
+    test_support::keys(main.cx, "escape");
+    test_support::click(main.cx, "session-menu-a");
+    assert!(drawn(main.cx, "session-menu"));
+    for item in ROW_ACTIONS {
+        assert_eq!(
+            takes_clicks(main.cx, item),
+            item != "session-menu-replace",
+            "{item}"
+        );
+    }
+    let help = hover(main.cx, "session-menu-replace").expect("the row explains the refusal");
+    assert!(
+        help.contains(why) && help.contains("Replace with"),
+        "{help}"
+    );
+    test_support::click(main.cx, "session-menu-replace");
+    assert!(drawn(main.cx, "session-menu"));
+    assert!(sent(&mut main.helm).is_empty());
+}
+
+/// A legacy launch cannot be copied as it is, so plain Replace would only meet the helm's refusal; the old card offered
+/// the launcher's Replace with in its place (`terminal-restart.spec.ts`, "an interrupted legacy session offers Replace
+/// with": "no plain Replace"). Without a stored resume command there is no Restart either, so the header's
+/// explanation must point to the one action the card offers.
+#[gpui::test]
+fn a_legacy_sessions_card_offers_replace_with_in_place_of_replace(cx: &mut TestAppContext) {
+    let main = open_main(
+        cx,
+        snapshot(&[(interrupted("a").legacy_claude(false), 0)], false),
+    );
+    assert!(!drawn(main.cx, "session-card-restart"));
+    assert!(drawn(main.cx, "session-card-replace-with"));
+    assert!(!drawn(main.cx, "session-card-replace"));
+    let help =
+        hover(main.cx, "session-header-restart").expect("Restart points to an available action");
+    assert!(
+        help.contains("no stored resume command") && help.contains("Replace with"),
+        "{help}"
+    );
+}
+
+/// The rest of the same old case, "prefilled with its command". A legacy launch keeps only a command to start from, so the launcher
 /// must open on that command, for this session. Specified: on an interrupted legacy session a whose stored command is
 /// `claude`, a click on the card's Replace with opens the launcher in Replace with of a, on the Command tab, its Agent
 /// command field showing `claude`.
 #[gpui::test]
 fn the_cards_replace_with_opens_the_launcher_on_the_sessions_command(cx: &mut TestAppContext) {
-    let legacy = json!({"kind": "legacy", "invocation": "claude", "agent_kind": "claude", "resume_template": null});
-    let mut main = open_main(cx, snapshot(&[(interrupted("a").launch(legacy), 0)], false));
+    let mut main = open_main(
+        cx,
+        snapshot(&[(interrupted("a").legacy_claude(false), 0)], false),
+    );
     lifecycle(&mut main.helm);
     assert!(!launcher_drawn(main.cx), "the premise: no launcher is open");
     test_support::click(main.cx, "session-card-replace-with");
@@ -1102,8 +1253,7 @@ fn the_cards_replace_with_opens_the_launcher_on_the_sessions_command(cx: &mut Te
 /// Replace with opens the launcher and Sessions shows in place of the panel.
 #[gpui::test]
 fn the_cards_replace_with_from_hosts_shows_sessions(cx: &mut TestAppContext) {
-    let legacy = json!({"kind": "legacy", "invocation": "claude", "agent_kind": "claude", "resume_template": null});
-    let mut collections = snapshot(&[(interrupted("a").launch(legacy), 0)], false);
+    let mut collections = snapshot(&[(interrupted("a").legacy_claude(false), 0)], false);
     collections.push(fixture_hosts(&[0]));
     let main = open_main(cx, collections);
     test_support::click(main.cx, "hosts-panel-toggle");
@@ -1332,8 +1482,7 @@ fn the_cards_restart_and_replace_wait_for_a_host_change(cx: &mut TestAppContext)
 /// nothing.
 #[gpui::test]
 fn the_cards_replace_with_says_why_it_waits_while_a_launch_is_pending(cx: &mut TestAppContext) {
-    let legacy = json!({"kind": "legacy", "invocation": "claude", "agent_kind": "claude", "resume_template": null});
-    let mut collections = snapshot(&[(interrupted("a").launch(legacy), 0)], false);
+    let mut collections = snapshot(&[(interrupted("a").legacy_claude(false), 0)], false);
     collections.push(fixture_hosts(&[0]));
     let mut main = open_main(cx, collections);
     creates_answering(&mut main.helm, main.cx, &json!([]));

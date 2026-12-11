@@ -1821,10 +1821,103 @@ fn custom_opens_its_flags_editor_and_enter_there_only_chooses(cx: &mut TestAppCo
     assert!(has_node(cx, "launcher-flags-error") && !has_node(cx, "launcher-flag-words"));
 }
 
-/// Switching to an agent type that cannot keep a deliberate choice says what it cleared, under the agent choices, as
-/// the old launcher's choice error did. Specified: High effort chosen on Codex, then Cursor (which offers no effort):
-/// the effort is cleared and a notice says so; Cursor's note about tracking and Resume shows too, and goes on the
-/// Command tab, which would not launch Cursor (the old `cursor-composer` spec's last step).
+/// Even a hidden model row could make typing a literal ID choose its owner. Seed the catalog with
+/// current and older models of a retired agent and check that only the supported agent reaches search.
+#[gpui::test]
+fn an_old_catalog_cannot_supply_retired_models(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
+    answer_catalog(
+        &mut helm,
+        cx,
+        Some(serde_json::json!([
+            {"id":"auto", "harness":"cursor", "efforts":[]},
+            {"id":"composer-2.5", "harness":"cursor", "efforts":[], "latest":false},
+            {"id":"current", "harness":"codex", "efforts":["high"]},
+        ])),
+    );
+    assert!(search_focused(cx));
+    super::search_view_tests::type_in(cx, "model:");
+    let results = read(cx, |launcher, _, cx| launcher.search_results(cx));
+    assert_eq!(results.rows.len(), 1);
+    keys(cx, "enter");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Codex));
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("current"));
+}
+
+/// A Clone keeps the old model and the YOLO meaning of an omitted permission visible without
+/// offering Cursor's controls. Until the user chooses another agent, pressing Launch sends nothing.
+#[gpui::test]
+fn a_saved_cursor_choice_shows_the_reason_and_can_be_changed(cx: &mut TestAppContext) {
+    let source = super::draft_tests::session(super::draft_tests::agent_launch(
+        LaunchSelection {
+            harness: LaunchHarness::Cursor,
+            model: Some("composer-2.5".into()),
+            custom_agent: None,
+            effort: None,
+            permissions: None,
+            permission_flags: None,
+            workspace_trust: None,
+            wrapper_prefix: None,
+            container: None,
+        },
+        false,
+    ));
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::clone_of(&source, Some(1)));
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Cursor));
+    let summary = name_of(cx, "launcher-retired-agent").unwrap();
+    for word in ["Cursor", "composer-2.5", "YOLO", "no longer offered"] {
+        assert!(summary.contains(word), "{summary}");
+    }
+    assert!(!has_node(cx, "launcher-harness-Cursor"));
+    click_in_body(cx, "launcher-more-options");
+    assert!(drawn(cx, "launcher-wrapper-row"));
+    for row in [
+        "launcher-prompt-row",
+        "launcher-conversation-row",
+        "launcher-permissions-row",
+        "launcher-model-row",
+    ] {
+        assert!(!drawn(cx, row), "{row}");
+    }
+    test_support::click(cx, "launcher-launch");
+    assert!(shown_refusal(cx).unwrap().contains("Cursor"));
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    click_in_body(cx, "launcher-harness-Codex");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Codex));
+    assert!(!has_node(cx, "launcher-retired-agent"));
+    assert!(drawn(cx, "launcher-prompt-row"));
+}
+
+/// The declaration on a saved command must not appear to be None before the user chooses None.
+/// The command remains theirs to edit, even when its executable happens to be cursor-agent.
+#[gpui::test]
+fn a_saved_cursor_command_shows_its_declaration_until_cleared(cx: &mut TestAppContext) {
+    let command = "cursor-agent {farhelm_args}";
+    let source =
+        super::draft_tests::session(SessionLaunch::Command(farhelm_proto::CommandLaunch {
+            custom_agent: None,
+            agent: Some(LaunchHarness::Cursor),
+            command: command.into(),
+            yolo: false,
+            resume: None,
+        }));
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::clone_of(&source, Some(1)));
+    assert_eq!(draft(cx).command.agent, Some(LaunchHarness::Cursor));
+    assert!(painted(cx, "Cursor (not offered)"));
+    test_support::click(cx, "launcher-launch");
+    assert!(shown_refusal(cx).unwrap().contains("Cursor"));
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    test_support::click(cx, "launcher-command-agent");
+    test_support::click(cx, "launcher-command-agent-option-none");
+    assert_eq!(draft(cx).command.agent, None);
+    assert_eq!(draft(cx).command.command, command);
+    test_support::click(cx, "launcher-command-agent");
+    assert!(has_node(cx, "launcher-command-agent-option-none"));
+    assert!(!has_node(cx, "launcher-command-agent-option-Cursor"));
+}
+
+/// A deliberate choice mustn't disappear silently. Switching from Codex with High effort to OpenCode
+/// clears the effort, hides the effort row and explains what changed.
 #[gpui::test]
 fn a_switch_that_clears_a_choice_says_so(cx: &mut TestAppContext) {
     let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
@@ -1839,33 +1932,16 @@ fn a_switch_that_clears_a_choice_says_so(cx: &mut TestAppContext) {
         !has_node(cx, "launcher-choice-notice"),
         "the premise: nothing to say yet"
     );
-    test_support::click(cx, "launcher-harness-Cursor");
+    test_support::click(cx, "launcher-harness-OpenCode");
     assert_eq!(draft(cx).agent.effort, None);
     assert!(
         has_node(cx, "launcher-choice-notice"),
         "the cleared effort is said"
     );
-    assert!(!drawn(cx, "launcher-effort-row"), "Cursor offers no effort");
-    assert!(painted(
-        cx,
-        "Cursor session tracking and Resume are not supported."
-    ));
-    // The note is the Agent tab's: the Command tab keeps the Cursor draft but does not launch it.
-    test_support::click(cx, "launcher-tabs-Command");
-    assert_eq!(draft(cx).tab, Tab::Command, "the premise: the Command tab");
     assert!(
-        drawn(cx, "launcher-command-row"),
-        "the premise: its fields show"
+        !drawn(cx, "launcher-effort-row"),
+        "OpenCode offers no effort"
     );
-    assert_eq!(
-        draft(cx).agent.harness,
-        Some(LaunchHarness::Cursor),
-        "the Agent tab's draft is kept"
-    );
-    assert!(!painted(
-        cx,
-        "Cursor session tracking and Resume are not supported."
-    ));
 }
 
 /// A failed catalog read says so with the read's own words beside Retry, and Retry reads it again, the line going away
@@ -1906,7 +1982,7 @@ fn each_agent_type_offers_its_own_permission_vocabulary(cx: &mut TestAppContext)
         "Smart approve",
         "Chat",
     ];
-    let cases: [(&'static str, &[&str], &str, bool); 10] = [
+    let cases: [(&'static str, &[&str], &str, bool); 9] = [
         (
             "launcher-harness-Codex",
             &["Guarded", "YOLO", "Custom"],
@@ -1930,12 +2006,6 @@ fn each_agent_type_offers_its_own_permission_vocabulary(cx: &mut TestAppContext)
             &["Guarded", "YOLO", "Custom"],
             "Guarded",
             true,
-        ),
-        (
-            "launcher-harness-Cursor",
-            &["YOLO", "Custom"],
-            "YOLO",
-            false,
         ),
         (
             "launcher-harness-Grok",
@@ -3075,7 +3145,7 @@ fn prompt_and_conversation_rows_follow_the_agents_capabilities(cx: &mut TestAppC
             .iter()
             .any(|text| text.contains("Farhelm will not capture"))
     };
-    // Cursor goes last so the Command switch has both fields and the warning to hide.
+    // OpenCode goes last so the Command switch has both fields and the warning to hide.
     for (button, agent, prompt, warns_on_named_start) in [
         (
             "launcher-harness-Claude",
@@ -3087,16 +3157,15 @@ fn prompt_and_conversation_rows_follow_the_agents_capabilities(cx: &mut TestAppC
         ("launcher-harness-Grok", LaunchHarness::Grok, true, false),
         ("launcher-harness-Muse", LaunchHarness::Muse, true, false),
         ("launcher-harness-OMP", LaunchHarness::Omp, true, false),
+        // Goose can report after named start through the reporter saved with the conversation.
+        ("launcher-harness-Goose", LaunchHarness::Goose, false, false),
+        ("launcher-harness-Pi", LaunchHarness::Pi, false, false),
         (
             "launcher-harness-OpenCode",
             LaunchHarness::OpenCode,
             true,
             true,
         ),
-        // Goose can report after named start through the reporter saved with the conversation.
-        ("launcher-harness-Goose", LaunchHarness::Goose, false, false),
-        ("launcher-harness-Pi", LaunchHarness::Pi, false, false),
-        ("launcher-harness-Cursor", LaunchHarness::Cursor, true, true),
     ] {
         test_support::click(cx, button);
         assert_eq!(draft(cx).agent.harness, Some(agent), "{button}");

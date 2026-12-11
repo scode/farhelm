@@ -101,7 +101,7 @@ struct Harness {
     update_override: Option<UpdateOverride>,
 }
 
-/// Each built-in agent needs a deliberate test profile for checking its vendor's behavior.
+/// Only built-in agents available for new terminal launches get a live test profile.
 #[warn(clippy::wildcard_enum_match_arm)]
 fn profile(kind: LaunchHarness) -> Option<Harness> {
     use LaunchHarness::*;
@@ -216,15 +216,6 @@ fn profile(kind: LaunchHarness) -> Option<Harness> {
             false,
             Some(UpdateOverride::Omp),
         ),
-        Cursor => (
-            "cursor-agent",
-            None,
-            None,
-            &["cursor agent", "→"][..],
-            None,
-            false,
-            None,
-        ),
         OpenCode => (
             "opencode",
             None,
@@ -243,7 +234,7 @@ fn profile(kind: LaunchHarness) -> Option<Harness> {
             false,
             None,
         ),
-        Bash | Zsh | Custom | AntigravityAcp => return None,
+        Cursor | Bash | Zsh | Custom | AntigravityAcp => return None,
     };
     Some(Harness {
         binary,
@@ -375,14 +366,35 @@ fn refusal(text: &str, tail: &str, turned: bool) -> Option<DriftError> {
     None
 }
 
-/// Run a selector lookup in the same workspace as the interactive launch. A refusal after a successful turn belongs
-/// to the test result, even if the same response could signal missing credentials before the first turn.
-async fn vendor_lookup(
-    work: &Path,
-    binary: &str,
-    args: &[&str],
-    turned: bool,
-) -> Result<String, DriftError> {
+/// An untracked seed turn has no captured ID. OpenCode's session list must identify exactly one conversation
+/// for the workspace. A refusal after the turn succeeded fails the case, even if the same refusal would have
+/// meant missing credentials before that turn.
+#[warn(clippy::wildcard_enum_match_arm)]
+async fn untracked_selector(env: &DriftEnv<'_>, profile: &Harness) -> Result<String, DriftError> {
+    use LaunchHarness::*;
+    let binary = profile.binary;
+    let work = env.work;
+    let args = match env.harness {
+        // OpenCode 2.x refuses the old `--pure` option. Use `--standalone` so this lookup outside any
+        // Farhelm session cannot start a shared background server that would outlive the test.
+        OpenCode => [
+            "session",
+            "list",
+            "--standalone",
+            "--format",
+            "json",
+            "--max-count",
+            "32",
+        ],
+        Cursor | Claude | Codex | Antigravity | Goose | Grok | Muse | Pi | Omp | Bash | Zsh
+        | Custom | AntigravityAcp => {
+            return Err(anyhow::anyhow!(
+                "no way to find an uncaptured conversation for {:?}",
+                env.harness
+            )
+            .into());
+        }
+    };
     let mut command = tokio::process::Command::new(binary);
     command
         .args(args)
@@ -399,50 +411,13 @@ async fn vendor_lookup(
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         return Err(
-            refusal(&stderr.to_lowercase(), &stdout, turned).unwrap_or_else(|| {
+            refusal(&stderr.to_lowercase(), &stdout, true).unwrap_or_else(|| {
                 anyhow::anyhow!("{binary} {args:?} exited {}\n{stderr}", output.status).into()
             }),
         );
     }
-    String::from_utf8(output.stdout).map_err(|error| anyhow::Error::from(error).into())
-}
-
-/// Call after a successful OpenCode turn in `work`. The lookup must find exactly one conversation there.
-/// A refusal, missed match or ambiguity at this point fails the selected drift case.
-async fn opencode_workspace_session(work: &Path, binary: &str) -> Result<String, DriftError> {
-    let output = vendor_lookup(
-        work,
-        binary,
-        // OpenCode 2.x dropped `--pure` (1.x's run without plugins) from `session list` and refuses it as an
-        // unrecognized flag. The list is still the current project's, newest first, as JSON rows with `id` and
-        // `directory`.
-        //
-        // `--standalone` keeps the lookup from starting 2.x's per-user background service (`opencode serve
-        // --service`). This lookup runs outside any Farhelm session, so a service it started would outlive the
-        // test, and every later OpenCode on the machine would attach to it. With `--standalone`, the list comes
-        // from a private server that exits with the command.
-        &[
-            "session",
-            "list",
-            "--standalone",
-            "--format",
-            "json",
-            "--max-count",
-            "32",
-        ],
-        true,
-    )
-    .await?;
-    opencode_session(&output, work).map_err(Into::into)
-}
-
-/// Cursor's interactive resume picker cannot identify a seed for tests. Allocate a chat before its first turn.
-async fn cursor_chat_id(work: &Path, binary: &str, turned: bool) -> Result<String, DriftError> {
-    let output = vendor_lookup(work, binary, &["create-chat"], turned).await?;
-    let id = output.trim();
-    uuid::Uuid::parse_str(id)
-        .map_err(|_| anyhow::anyhow!("Cursor create-chat did not return a chat UUID"))?;
-    Ok(id.to_owned())
+    let listed = String::from_utf8(output.stdout).map_err(anyhow::Error::from)?;
+    opencode_session(&listed, work).map_err(Into::into)
 }
 
 /// Accept either spelling of a symlinked workspace. Keep the raw path when resolution fails, and require
@@ -1748,33 +1723,6 @@ mod tests {
             let (prompt, reply) = split_nonce_prompt();
             assert!(!prompt.contains(&reply), "{prompt:?} contains {reply:?}");
         }
-    }
-
-    /// Both Cursor checks need a known chat ID before the seed turn. Only a UUID from the allocator is usable.
-    #[farhelm_testtrace::test]
-    async fn cursor_chat_allocation_requires_a_uuid_from_create_chat() {
-        let scratch = farhelm_teststate::tempdir().unwrap();
-        let binary = scratch.path().join("fixture-cursor");
-        let id = "6fdde3de-eb85-4c20-a119-cf4cd1ba9400";
-        crate::host_creates::script(
-            &binary,
-            &format!(
-                "[ \"$#\" = 1 ] && [ \"$1\" = create-chat ] || exit 64\nprintf '%s\\n' '{id}'"
-            ),
-        );
-        assert_eq!(
-            cursor_chat_id(scratch.path(), binary.to_str().unwrap(), false)
-                .await
-                .unwrap(),
-            id
-        );
-        crate::host_creates::script(&binary, "printf '%s\\n' fixture-no-chat-id");
-        let error = cursor_chat_id(scratch.path(), binary.to_str().unwrap(), false)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(error, DriftError::Failed(error) if error.to_string().contains("chat UUID"))
-        );
     }
 
     /// Reaping the terminal hosts cannot make up for a failed Create or an unconfirmed Delete.

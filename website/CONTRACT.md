@@ -34,7 +34,7 @@ parts = ["environments-recipes","environments-containers","agent-cli-environment
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/cursor.md"
-parts = ["harness-cursor"]
+parts = ["harness-cursor","session-status-row","session-creation","sessions-lifecycle","session-view","durability-and-upgrades","environments-containers","agent-cli-core","agent-cli-launch","harness-custom"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/custom-agent-contract.md"
@@ -46,7 +46,7 @@ parts = ["harness-custom"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/custom-commands.md"
-parts = ["session-creation","open-url-and-tunnels","harness-opencode","process-cleanup"]
+parts = ["session-creation","open-url-and-tunnels","harness-opencode","process-cleanup","harness-cursor"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/goose.md"
@@ -58,7 +58,7 @@ parts = ["harness-grok"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/index.mdx"
-parts = ["launch-agent-options","sessions-restart","agent-integration","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","direct-agents"]
+parts = ["launch-agent-options","sessions-restart","session-status-row","agent-integration","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-opencode","harness-custom","harness-shells","direct-agents"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/muse.md"
@@ -98,7 +98,7 @@ parts = ["hosts-provisioning","install-local"]
 
 [[docs]]
 page = "website/src/content/docs/docs/how-it-works/agent-hook-injection.md"
-parts = ["sessions-restart","agent-integration","agent-cli-core","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","direct-agents"]
+parts = ["sessions-restart","agent-integration","agent-cli-core","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-opencode","harness-custom","harness-shells","direct-agents"]
 
 [[docs]]
 page = "website/src/content/docs/docs/how-it-works/security-model.md"
@@ -118,7 +118,7 @@ parts = ["global","feedback-announcements-help"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/approve-agent-requests.md"
-parts = ["launch-agent-options","open-url-and-tunnels","agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments"]
+parts = ["launch-agent-options","open-url-and-tunnels","agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","harness-cursor"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/keyboard-shortcuts.mdx"
@@ -126,7 +126,7 @@ parts = ["launcher-composer","templates-quick-launch","terminal-core","terminal-
 
 [[docs]]
 page = "website/src/content/docs/docs/using/launch-templates.mdx"
-parts = ["templates","templates-quick-launch","agent-cli-launch"]
+parts = ["templates","templates-quick-launch","agent-cli-launch","harness-cursor"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/manage-hosts.mdx"
@@ -134,7 +134,7 @@ parts = ["hosts-connection","hosts-provisioning","hosts-ui","tensorlake-hosts","
 
 [[docs]]
 page = "website/src/content/docs/docs/using/new-terminals.md"
-parts = ["durability-and-upgrades","terminal-core","direct-agents"]
+parts = ["durability-and-upgrades","terminal-core","direct-agents","session-view","harness-cursor"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/send-feedback.md"
@@ -142,7 +142,7 @@ parts = ["feedback-announcements-help"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/session-list.mdx"
-parts = ["hosts-ui","sessions-lifecycle","sessions-delete","checkouts-trash","session-list","session-status-row","notifications-alerts","notifications-notices","terminal-links","desktop-chrome-and-ui","templates-quick-launch","direct-agents"]
+parts = ["hosts-ui","sessions-lifecycle","sessions-delete","checkouts-trash","session-list","session-status-row","notifications-alerts","notifications-notices","terminal-links","desktop-chrome-and-ui","templates-quick-launch","direct-agents","harness-cursor"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/settings.md"
@@ -150,11 +150,11 @@ parts = ["tensorlake-hosts","environments-recipes","environments-credentials","e
 
 [[docs]]
 page = "website/src/content/docs/docs/using/start-a-session.mdx"
-parts = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","direct-agents"]
+parts = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","direct-agents","harness-cursor"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/stop-restart-resume.mdx"
-parts = ["environments-sandbox-sessions","durability-and-upgrades","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","process-cleanup","environments-containers","terminal-tabs","direct-agents","session-view"]
+parts = ["environments-sandbox-sessions","durability-and-upgrades","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","process-cleanup","environments-containers","terminal-tabs","direct-agents","session-view","harness-cursor"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/tensorlake-sandboxes.md"

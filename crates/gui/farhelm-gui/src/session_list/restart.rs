@@ -10,8 +10,8 @@
 //! bar's Restart/Replace (`super::bulk`) sends it for each marked session that can resume. Here's the TLDR of the
 //! rules:
 //!
-//! - **Offered only when the conversation can be resumed.** The session's `restart_offer` (the supervisor's, never
-//!   re-derived here) decides. When it is not Resume, the header still draws Restart, greyed but focusable, and its
+//! - **Offered only when the conversation can be resumed.** The supervisor supplies `restart_offer`. A retired
+//!   agent can't be relaunched regardless of that offer. An unavailable Restart stays greyed but focusable, and its
 //!   hover help and accessible name say why ([`offer_label`], [`hover_help`]), so the reason stays reachable. For a
 //!   directly integrated agent, an uncaptured conversation's reason states no timing: it says Farhelm has no
 //!   conversation it can resume, then names Restart with, and the Restart menu it is in, before Replace
@@ -54,15 +54,15 @@ use crate::prompt::{Answer, Question};
 
 // ---- Whether Restart is offered, and the words that say so -----------------------------------------------------------
 
-/// Whether `row`'s Restart can run at all: only when the supervisor says its own conversation can be resumed.
+/// Restart needs both a conversation the supervisor can resume and an agent Farhelm still offers.
 pub(crate) fn offered(row: &SessionRow) -> bool {
-    row.info.restart_offer.can_restart()
+    row.info.restart_offer.can_restart() && super::replace::retired_agent(row).is_none()
 }
 
-/// Restart's accessible name for `offer`: the offer rather than the action, because "Restart" alone would leave the
+/// Restart's accessible name for `row`: the offer rather than the action, because "Restart" alone would leave the
 /// user guessing whether the conversation survives, which R-3XDE5 requires an honest answer to before the click.
-pub(crate) fn offer_label(offer: RestartOffer) -> &'static str {
-    if offer.can_restart() {
+pub(crate) fn offer_label(row: &SessionRow) -> &'static str {
+    if offered(row) {
         "Resume conversation"
     } else {
         "Restart unavailable"
@@ -72,8 +72,7 @@ pub(crate) fn offer_label(offer: RestartOffer) -> &'static str {
 /// Restart's hover help begins with the offer name. The same sentence supplies the accessible description,
 /// with the host's error escaped separately from the words around it.
 pub(crate) fn hover_help(row: &SessionRow, id: &'static str) -> HostSentence {
-    let sentence =
-        HostSentence::new(id).text(format!("{} — ", offer_label(row.info.restart_offer)));
+    let sentence = HostSentence::new(id).text(format!("{} — ", offer_label(row)));
     offer_continuation(sentence, row, false)
 }
 
@@ -120,8 +119,8 @@ fn offer_continuation(sentence: HostSentence, row: &SessionRow, menu: bool) -> H
     }
 }
 
-/// Whether a restart resumes the conversation, and why not when it cannot, as one clause without its period. Every
-/// unavailable clause names Replace, since R-3XDE5 makes Replace the way such a session starts over. No "Restart is
+/// Whether a restart resumes the conversation, and why not when it cannot, as one clause without its period. Name
+/// Replace with when the launch can't be copied and plain Replace otherwise. No "Restart is
 /// unavailable" here: the accessible name says so, and the hover help joins the two. The interrupted card's text
 /// (`session_pane/card.rs`) is built from the same clause, so the card and the hover help cannot drift apart.
 pub(crate) fn offer_clause(
@@ -130,6 +129,12 @@ pub(crate) fn offer_clause(
     ended: bool,
     capitalize: bool,
 ) -> HostSentence {
+    if let Some(reason) = super::replace::retired_agent_reason(row) {
+        return sentence.text(reason);
+    }
+    // A legacy session may resume. When it can't, both the card and the header must point to an action the user
+    // can actually take, even when the reason for the missing conversation is the same as on a newer session.
+    let legacy = row.info.launch.launch_kind() == LaunchKind::Legacy;
     let words = match row.info.restart_offer {
         RestartOffer::Resume => "restarting resumes this session's own conversation",
         RestartOffer::NotCaptured => {
@@ -137,9 +142,19 @@ pub(crate) fn offer_clause(
                 sentence,
                 &row.info,
                 ended,
-                REPLACE_STARTS_OVER,
+                if legacy {
+                    "Replace with opens the launcher with its command to start it over"
+                } else {
+                    "Replace starts the session over"
+                },
                 capitalize,
             );
+        }
+        RestartOffer::NoConversationReporting if legacy => {
+            "Farhelm has no conversation reporting for this session's agent. Use Replace with… to start it over"
+        }
+        RestartOffer::NoResumeCommand if legacy => {
+            "this session has no stored resume command. Use Replace with… to start it over"
         }
         RestartOffer::NoConversationReporting if row.info.launch.is_shell() => {
             "this shell has no conversation to resume, so Replace starts a fresh shell"
@@ -161,12 +176,8 @@ pub(crate) fn offer_clause(
     }
 }
 
-/// How an uncaptured conversation's explanation says the session can start over, on every surface that offers plain
-/// Replace.
-pub(crate) const REPLACE_STARTS_OVER: &str = "Replace starts the session over";
-
 /// What an uncaptured conversation means for this session, ending in `start_over`, the way the surface offers to
-/// start the session over ([`REPLACE_STARTS_OVER`], or the interrupted card's Replace with for a legacy launch). While
+/// start the session over (Replace with for a legacy launch). While
 /// the agent may still report, it says, naming the agent, when Restart normally becomes available (the agent kind's own
 /// timing, the one source of those facts); once the agent has ended that would be false, so it says the conversation
 /// was never captured. A kind that names no agent gets the same shape with no per-agent claim.
@@ -177,7 +188,7 @@ pub(crate) const REPLACE_STARTS_OVER: &str = "Replace starts the session over";
 /// `not_captured` offer can also stand for a run whose agent can continue no conversation, where "Restart becomes
 /// available as soon as it starts" never comes true, and for a session that kept an earlier run's capture, where
 /// "never captured" is false. The hook blocker's wording stays first; no directly integrated agent has one.
-pub(crate) fn not_captured_clause(
+fn not_captured_clause(
     sentence: HostSentence,
     info: &SessionInfo,
     ended: bool,

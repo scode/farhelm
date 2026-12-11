@@ -59,8 +59,6 @@ export const agents = [
     tip: { trust: 'An off-by-default setting trusts any directory on a new launch. YOLO and Muse’s own settings can also grant trust.', status: 'Reads Muse’s working indicator and idle prompt.', waiting: 'Directory trust only. Questions and approvals during a conversation have not been verified.', resume: 'Muse 1.4.14 or later; available once you submit your first prompt. Older saved launches must be recreated.' } },
   { name: 'Grok', href: '/docs/agents/grok/', tier: 1, v: { launch: 'y', model: 'n', effort: 'n', perms: 'y', trust: 'y', status: 'p', waiting: 'n', blocked: 'n', resume: 'p', warn: 'p', farhelm: 'n' },
     tip: { trust: 'Never asks, so there is nothing to answer.', model: "Grok uses the model in its own settings.", status: basic, resume: 'Enable hook setup. Restart becomes available after your first prompt.', warn: 'Warns if automatic setup fails, a session with setup goes without a report after its first prompt, or a conversation file is missing at restart.' } },
-  { name: 'Cursor', href: '/docs/agents/cursor/', tier: 2, v: { launch: 'y', model: 'y', effort: 'n', perms: 'p', trust: 'n', status: 'p', waiting: 'n', blocked: 'n', resume: 'n', warn: 'n', farhelm: 'n' },
-    tip: { perms: 'Defaults to YOLO. Custom permission flags are also available.', trust: 'Cursor asks whether to trust a new directory, even in YOLO mode, and Farhelm cannot answer that for you.', status: basic, resume: 'Farhelm cannot follow its conversation, so the session cannot be restarted.' } },
   { name: 'OpenCode', href: '/docs/agents/opencode/', tier: 2, v: { launch: 'y', model: 'y', effort: 'n', perms: 'p', trust: 'y', status: 'p', waiting: 'n', blocked: 'n', resume: 'n', warn: 'n', farhelm: 'n' },
     tip: { trust: 'Never asks, so there is nothing to answer.', perms: 'YOLO only.', status: basic, resume: 'Farhelm cannot follow its conversation, so the session cannot be restarted.' } },
   { name: 'Shells', href: '/docs/agents/shells/', head: 'Bash and Zsh in their own sessions.', tier: 3, v: { launch: 'y', model: 'n', effort: 'n', perms: 'n', trust: 'n', status: 'p', waiting: 'n', blocked: 'n', resume: 'n', warn: 'n', farhelm: 'n' },
@@ -120,7 +118,7 @@ Under **More options** on the session launcher's **Agent** tab, every agent here
 agent's command and runs it through those words; see [Agent wrappers](/docs/agents/agent-wrappers/) for the wrapper's
 requirements. The prefix does not change which permission mode you chose.
 
-Choose **Custom** to supply your own permission flags for Antigravity, Claude, Codex, Grok, Muse, Cursor or OMP
+Choose **Custom** to supply your own permission flags for Antigravity, Claude, Codex, Grok, Muse or OMP
 (Antigravity (ACP) does not offer it). They replace Farhelm's permission flags; you are responsible for making sure they
 only change permissions. Farhelm does not check what they do, so the session gets the amber YOLO shield and hosts that
 ask before YOLO launches still ask.
@@ -147,7 +145,7 @@ and keeps their saved commands.
 
 Guarded is the default for every agent that offers it, unless you chose another mode or the launcher remembered one. Goose keeps its
 approve, smart approve and chat choices and starts in YOLO unless you choose another mode.
-Cursor defaults to YOLO, Pi and OpenCode offer YOLO only, and
+Pi and OpenCode offer YOLO only, and
 [custom agents](/docs/agents/custom-agents/) always count as YOLO. [Custom commands](/docs/agents/custom-commands/) use your own assertion about whether
 the command is YOLO.
 
@@ -157,7 +155,7 @@ agent, always-allow answers, managed settings, plugins and switching modes insid
 allowed, and the agent may change between versions. Check its own mode when that matters. A green shield describes
 the launch choice, not a live audit of its actions.
 
-For Claude, Grok, Muse and Cursor, Farhelm also tries to notice a no-checks mode on the agent's status line and changes
+For Claude, Grok and Muse, Farhelm also tries to notice a no-checks mode on the agent's status line and changes
 the shield to YOLO when it sees one. Hover says which mode was seen. This is best effort: detection can be missed or
 late, and it still cannot see allow rules, hooks or managed settings. Once noticed, the YOLO shield stays for the rest
 of that agent run, even if you switch back to asking first. This avoids showing a safer shield if a later switch to

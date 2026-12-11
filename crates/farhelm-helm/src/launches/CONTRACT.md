@@ -1,8 +1,8 @@
 +++
 summary = "Turning launch intent into a launch: the release-owned model catalog and argv compiler (start and resume), workspace-trust policy, custom agents compiled at admission, the templates catalog, conversation-hook consent, composer history; and checkout configuration (where fresh checkouts go, post-clone command, preview resolution, compare_on_save, per-harness agent-trust switches, repository history, the checkout-config CLI)."
-depends = ["crates/farhelm-common","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/launch"]
+depends = ["crates/farhelm-common","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor","crates/farhelm-supervisor/src/agent_kind"]
-implements = ["launcher-flow","launch-agent-options","templates","templates-quick-launch","session-creation","sessions-restart","agent-integration","checkouts","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","agent-cli-launch","durability-and-upgrades","direct-agents"]
+implements = ["launcher-flow","launch-agent-options","templates","templates-quick-launch","session-creation","sessions-lifecycle","sessions-restart","agent-integration","checkouts","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","agent-cli-core","agent-cli-launch","durability-and-upgrades","direct-agents"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/agent_hook_setup.rs"
@@ -140,9 +140,8 @@ R-..." adds only what this module promises on top of that product rule.
 - R-JB7V7: Nothing derives a resume command: the helm composes an agent launch's start and resume, a command launch
   carries its own, and a legacy session keeps its stored one.
 - R-DHX8N: The helm composes an agent start command with `{farhelm_args}` last and, for agent types with conversation
-  reporting, a resume command of the start choices, the resume selector, then `{farhelm_args}`; Cursor and OpenCode get
-  no resume command, and a directly integrated agent's start command has no `{farhelm_args}` and it gets no resume
-  command (detail).
+  reporting, a resume command of the start choices, the resume selector, then `{farhelm_args}`. OpenCode gets no resume
+  command. A directly integrated agent's start command has no `{farhelm_args}` and it gets no resume command (detail).
 - R-KXBBT: `{farhelm_args}` sits where the previous release appended Farhelm's arguments, so an upgraded session and a
   new one spawn alike.
 - R-0BF8P: A named conversation start travels as a transient `NamedConversationStart { conversation, argv }`; the raw
@@ -176,9 +175,11 @@ R-..." adds only what this module promises on top of that product rule.
 - R-2ZF2Q: The retired `workspace_trust` template field stays readable but is ignored on apply, dropped on every save,
   cleared by the editor and never offered by Save as template.
 - R-MDN9D: Every template save checks a non-empty name of at most 128 bytes without surrounding spaces or control
-  characters, fields within 64 KiB, and standalone unquoted placeholders.
+  characters, fields within 64 KiB, and standalone unquoted placeholders. A retired Cursor agent field fails the save
+  check (R-WQSFF).
 - R-QWZHF: An agent's template writes use the same store path as the GUI's, with a precondition and refusals of their
-  own.
+  own. Even a shortcut-only edit must pass the save check on the merged template before approval. If it still selects or
+  declares Cursor, the helm refuses the edit (R-WQSFF, R-WVMVV).
 - R-Y9CTY: New-name whitespace checks are separate from the stored-shape check, which stays permissive so historical
   names with spaces still save and delete undo can recreate them (where each check runs in detail).
 
@@ -384,8 +385,7 @@ standard streams, so its start command has no `{farhelm_args}` and it has no res
 conversation to resume reach it over the protocol (R-TW6AZ).
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::every_agent_type_composes_start_and_resume_with_farhelm_args,
-test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data,
-test:crates/farhelm-helm/src/launches.rs::cursor_launches_preserve_intent_without_conversation_integration
+test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data
 
 ### R-KXBBT: Where Farhelm's arguments go
 
@@ -461,7 +461,7 @@ host, destination and session name have no reset: a template sets them or leaves
 
 enforced_by:
 test:crates/farhelm-proto/src/launcher.rs::template_json_keeps_absent_and_null_apart_and_refuses_unknown_fields,
-test:crates/farhelm-helm/src/launches.rs::a_saved_cursor_template_can_reset_to_explicit_yolo, review
+test:crates/farhelm-helm/src/launches.rs::a_saved_opencode_template_can_reset_to_explicit_yolo, review
 
 ### R-E1FN4: The session name's kind
 
@@ -491,22 +491,26 @@ enforced_by: test:crates/farhelm-helm/src/templates.rs::template_saves_drop_lega
 
 ### R-MDN9D: The template save check
 
-Beyond R-1EEKC (placeholders in launch and resume commands must stand alone as unquoted words): the shared save check
-validates a non-empty name of at most 128 bytes with no surrounding spaces or control characters, fields within the 64
-KiB a create is held to, and each Farhelm placeholder's placement, using the command launch's validator to refuse quoted
-placeholders or placeholders joined to other text. Whether a template's fields apply is decided when it is applied, not
-on save; placeholder counts and requirements that depend on the assembled launch belong to launch admission.
+Beyond R-1EEKC, the shared save check validates name, field size and placeholder placement. It refuses quoted
+placeholders or placeholders joined to other text. Whether the remaining fields fit the assembled launch is decided on
+application. Placeholder counts and requirements that depend on the assembled launch belong to launch admission.
 
 enforced_by: test:crates/farhelm-helm/src/templates.rs::a_template_write_with_a_bad_name_or_field_is_refused,
-test:crates/farhelm-helm/src/templates.rs::template_put_refuses_bad_placeholder_placement_without_writing
+test:crates/farhelm-helm/src/templates.rs::template_put_refuses_bad_placeholder_placement_without_writing,
+test:crates/farhelm-helm/src/templates.rs::saved_cursor_templates_stay_readable_until_repaired_or_deleted
 
 ### R-QWZHF: Agent template writes
 
 Beyond R-EAS4J (an agent's template write lands only on the template its approval card showed): the precondition and the
 agent-only refusals sit on top of the GUI's store path.
 
+`agent template edit` accepts `--no-quick-launch` or `--no-key` alone (R-2AB7P), but saves the template and its bindings
+together (R-M2T0G). Omitting `--agent` keeps the saved choice (R-WVMVV), so a Cursor template still fails the save check
+(R-WQSFF). Clicking the lit bolt in Templates clears only the preference (R-KXXMT, R-W7W3F).
+
 enforced_by: test:crates/farhelm-helm/src/store.rs::conditional_template_writes_refuse_any_other_template,
-test:crates/farhelm-helm/src/templates.rs::conditional_template_save_keeps_raw_legacy_precondition
+test:crates/farhelm-helm/src/templates.rs::conditional_template_save_keeps_raw_legacy_precondition,
+test:crates/farhelm-helm/src/agent_requests.rs::clearing_a_cursor_templates_quick_launch_mark_requires_a_valid_agent_edit
 
 ### R-Y9CTY: Where name whitespace is checked
 

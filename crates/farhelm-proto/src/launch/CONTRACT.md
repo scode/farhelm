@@ -1,6 +1,6 @@
 +++
 summary = "Launch vocabulary both sides must agree on exactly: LaunchSelection and LaunchHarness capability methods, SessionLaunch as one resolved value end to end, launcher template application and catalog families, command placeholder filling, conversation selectors, YOLO classification, custom-agent catalog entries."
-implements = ["launcher-composer","launch-agent-options","templates","session-creation","sessions-restart","agent-cli-launch","agent-cli-approvals","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","templates-quick-launch","durability-and-upgrades","direct-agents"]
+implements = ["launcher-composer","launch-agent-options","templates","session-creation","sessions-restart","agent-cli-core","agent-cli-launch","agent-cli-approvals","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","templates-quick-launch","durability-and-upgrades","direct-agents","environments-containers"]
 
 [[owns]]
 path = "crates/farhelm-proto/src/command_shell.rs"
@@ -125,13 +125,14 @@ rule here names the shared type or function every side uses, so no side keeps it
 - R-TZYXB: Model changes drop unsupported efforts; on an agent-type change a matching catalog entry keeps the model,
   else the old type's custom model clears; a borrowed catalog is read but never owned, and a model survives a switch
   between a borrower and its lender (list in detail).
-- R-Q9RWS: The fold refuses inapplicable fields, ownerless agent choices, model IDs the catalog reserves, unsupported
-  effort/permission, undeclarable command agents, fixed or unknown hosts; any refusal leaves the launcher unchanged
-  (list in detail).
+- R-Q9RWS: The fold refuses inapplicable fields, retired agent choices or declarations (R-WQSFF), ownerless agent
+  choices, model IDs the catalog reserves, unsupported effort/permission, undeclarable command agents, fixed or unknown
+  hosts. Any refusal leaves the launcher unchanged (list in detail).
 - R-1Z1R5: The helm's `farhelm spawn` keeps its strict host flag (no equal-value removal there).
 - R-M72RW: The eligibility fold lives in the protocol crate and also judges ⚡ marking, hints and agent writes; only the
   active kind counts (Agent needs an agent, including a registration ID for Custom; Command a nonblank command; no kind
-  means Agent).
+  means Agent), except that a retired agent choice or declaration on either kind fails it, even in a stack whose later
+  template overrides it (R-WQSFF).
 - R-4AVYG: The eligibility fold keeps the Agent tab's custom registration choice across tab switches; an explicit null
   ID or a switch to a built-in agent on that tab clears it.
 - R-JGKYE: Saving a template that chooses the custom agent type or names a custom registration checks its literal model
@@ -181,7 +182,7 @@ to continue none cannot resume it. A PTY agent's launch keeps its placeholders a
 
 enforced_by: test:crates/farhelm-proto/src/session_launch.rs::direct_agent_launches_resume_over_their_protocol, review
 
-### R-JQWJZ: Agent creates carry a request
+### R-JQWJZ: Who supplies an agent's launch
 
 The relay carries template names and launcher edits for ordinary creates and non-inheriting spawns. Only the helm
 composes the commands for an agent selection.
@@ -370,13 +371,14 @@ test:crates/farhelm-proto/src/launcher.rs::a_custom_model_survives_switching_bet
 
 ### R-Q9RWS: What the fold refuses
 
-Beyond R-94924: `apply_template` refuses a field that does not apply to the launch kind then active; an agent-launch
-choice with no agent type (other than the single-owner model case); an ID reserved by the model catalog; an effort or
-permission the agent type does not offer; on the command kind, an agent type no command launch may declare (a shell, or
-a directly integrated agent such as Antigravity (ACP), R-YHNGN); a host the caller holds fixed; and a host no known
-install has (a host row in the identity-mismatch phase does not count, exactly as for the create default).
+Beyond R-94924, `apply_template` refuses a field that does not apply to the active launch kind, a retired agent type on
+either tab, an agent-launch choice with no agent type (except a single-owner model), an ID reserved by the model
+catalog, an effort or permission the agent type does not offer, a host the caller holds fixed, or a host no known
+install has (a host row in the identity-mismatch phase does not count, exactly as for the create default). On the
+Command tab it also refuses a shell or directly integrated agent such as Antigravity (ACP) as a declaration (R-YHNGN).
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_field_that_does_not_apply_refuses_the_template_naming_it,
+test:crates/farhelm-proto/src/launcher.rs::a_cursor_template_requires_repair_before_save_or_application,
 test:crates/farhelm-proto/src/launcher.rs::a_command_template_cannot_declare_a_direct_agent, review
 
 ### R-1Z1R5: Spawn's fixed host stays strict
@@ -392,7 +394,8 @@ Beyond R-W7W3F (which templates may be marked or launched directly): the fold li
 single template for ⚡ marking, its hints and agent writes.
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::quick_launch_requires_the_active_kinds_choice,
-test:crates/farhelm-proto/src/launcher.rs::a_shell_template_is_eligible_and_only_applies_on_the_agent_tab
+test:crates/farhelm-proto/src/launcher.rs::a_shell_template_is_eligible_and_only_applies_on_the_agent_tab,
+test:crates/farhelm-proto/src/launcher.rs::a_cursor_template_requires_repair_before_save_or_application
 
 ### R-4AVYG: The Agent tab keeps its registration
 

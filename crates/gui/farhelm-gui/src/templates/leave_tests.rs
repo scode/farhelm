@@ -493,6 +493,33 @@ fn a_template_failing_save_rules_is_deleted_permanently(cx: &mut TestAppContext)
     assert!(!drawn(cx, "templates-undo-notice"));
 }
 
+/// Undo would have to recreate the retired declaration. Delete stays permanent even
+/// after the user removes that declaration from the draft without saving it.
+#[gpui::test]
+fn a_saved_cursor_declaration_makes_deletion_permanent(cx: &mut TestAppContext) {
+    let command = "my-tool {farhelm_args}";
+    let saved = template(
+        "old",
+        TemplateFields {
+            kind: Some(LauncherKind::Command),
+            agent: Some(farhelm_proto::LaunchHarness::Cursor),
+            command: Some(command.into()),
+            yolo: Some(false),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = open_header(cx, &[saved], None);
+    open_editor(&mut helm, "template-open-old", cx);
+    assert!(drawn(cx, "templates-agent-refusal"));
+    assert!(painted(cx).contains("Cursor (not offered)"));
+    click(cx, "templates-remove-agent");
+    assert_eq!(draft(cx).fields.agent, None);
+    assert_eq!(draft(cx).fields.command.as_deref(), Some(command));
+    assert!(painted(cx).contains("Delete permanently"));
+    delete_open(&mut helm, "old", &[], cx);
+    assert!(!drawn(cx, "templates-undo-notice"));
+}
+
 /// A template saved before placeholder checks can still open with its command
 /// intact. Delete is permanent because Undo would have to save that command.
 /// A replacement under the same name changes the label on the next frame.

@@ -269,12 +269,11 @@ def launch_programs(source: str) -> list[str]:
     """The program names `fn program` in crates/farhelm-helm/src/launches.rs (`source`) maps the launch harnesses to,
     read from its same-line `LaunchHarness::X => "name"` arms. Fails when the function has an arm written any other way
     (a constant, a call, a value on the next line), so such an entry fails the wrapper test instead of being skipped.
-    The one exception is the custom harness's `unreachable!` arm: a custom agent runs its registered command, never a
-    program this match names, and a staged run registers none."""
+    Only Custom and the retired Cursor harness have no built-in program. A staged run registers no custom agents."""
     body = source[source.index("fn program(harness: LaunchHarness)"):]
     body = body[: body.index("\n}\n")]
     programs = re.findall(r'LaunchHarness::\w+ => "([^"]+)"', body)
-    no_program = len(re.findall(r"LaunchHarness::Custom => unreachable!\(", body))
+    no_program = len(re.findall(r"LaunchHarness::(?:Custom|Cursor) => unreachable!\(", body))
     arms = body.count("=>")
     if arms != len(programs) + no_program:
         raise AssertionError(f"{arms} arms but {len(programs)} same-line quoted names in `fn program`: {body}")
@@ -1424,13 +1423,11 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(hosts["gpu-1"], {"alias": "gpu-1", "launches": [], "folders": [], "trash": [], "files": []})
 
     def test_the_launch_choices_are_the_wires(self):
-        """A recent setup's choices reach the app in the wire's names, which it reads strictly, so the harness's lists
-        must be the wire's own, or a scenario the harness accepts would fail the app's launch (or one it refuses would
-        have worked). Specified against crates/farhelm-proto/src/launch.rs: the harnesses are every `LaunchHarness`
-        variant but `custom`, which needs a registered custom agent a scenario cannot name, the efforts every
-        `LaunchEffort`, and the permissions every `LaunchPermission` but `custom`, which needs flags a scenario cannot
-        give, each in snake_case unless the variant carries its own `#[serde(rename = "...")]` (Antigravity (ACP)'s
-        `antigravity-acp`), which the app reads instead."""
+        """The app reads staged history using the wire names from crates/farhelm-proto/src/launch.rs. A mismatch
+        would break app startup. Include every `LaunchHarness` except `custom`, which needs a registered agent, and
+        `cursor`, whose saved setups are hidden. Include every `LaunchEffort` and every `LaunchPermission` except
+        `custom`, which needs flags a scenario cannot give. The wire uses snake_case unless the variant has a
+        `#[serde(rename = "...")]` (Antigravity (ACP)'s `antigravity-acp`)."""
         source = (REPO / "crates/farhelm-proto/src/launch.rs").read_text()
 
         def variants(name: str) -> list[str]:
@@ -1450,7 +1447,7 @@ class ScenarioTest(unittest.TestCase):
                     rename = None
             return names
 
-        self.assertEqual(sorted(gui_agent.LAUNCH_HARNESSES + ("custom",)), sorted(variants("LaunchHarness")))
+        self.assertEqual(sorted(gui_agent.LAUNCH_HARNESSES + ("custom", "cursor")), sorted(variants("LaunchHarness")))
         self.assertEqual(sorted(gui_agent.LAUNCH_EFFORTS), sorted(variants("LaunchEffort")))
         self.assertEqual(sorted(gui_agent.LAUNCH_PERMISSIONS + ("custom",)), sorted(variants("LaunchPermission")))
 
@@ -1458,7 +1455,7 @@ class ScenarioTest(unittest.TestCase):
         """The staged host values are edited by hand like the rest of the scenario, and a typo would stage nothing and
         leave a picture that looks plausible and is wrong. Specified, each by its message naming the entry: a field
         that is not a list, an entry that is not an object, an unknown or missing key, an empty string, a negative or
-        boolean number, an unknown host, a harness, effort or permission the wire does not know (`custom` included),
+        boolean number, an unknown host, a harness, effort or permission the scenario cannot show,
         and a trash root that is not absolute."""
         setup = '{ host: "local", cwd: "~/a", harness: "claude", age: 1 }'
         trash = '{ host: "local", repository: "a/b", checkout: "c", root: "/w", age: 1, bytes: 2 }'
@@ -1476,6 +1473,7 @@ class ScenarioTest(unittest.TestCase):
             (r"launch_history\[0\]: unknown host 'nowhere'",
              f"launch_history: [{setup.replace('local', 'nowhere')}]"),
             (r"harness must be one of", f"launch_history: [{setup.replace('claude', 'cursor-agent')}]"),
+            (r"harness must be one of", f"launch_history: [{setup.replace('claude', 'cursor')}]"),
             (r"effort must be one of", f'launch_history: [{setup[:-2]}, effort: "huge" }}]'),
             (r"permissions must be one of", f'launch_history: [{setup[:-2]}, permissions: "custom" }}]'),
             (r"workspace_trust must be true or false", f"launch_history: [{setup[:-2]}, workspace_trust: 1 }}]"),

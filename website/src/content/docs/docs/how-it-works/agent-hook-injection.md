@@ -42,9 +42,6 @@ install and no changes to its saved configuration. Muse Code 1.4.24 strips Farhe
 hooks. Farhelm gives each hook its report destination in the command it builds so your conversation can still be picked
 up by **Restart**.
 
-[Cursor has basic launch support only](/docs/agents/cursor/): it uses no hook or status wrapper and has no conversation
-tracking, so its sessions cannot be restarted; replace starts one over.
-
 [Grok's guide](/docs/agents/grok/#setup) explains where Farhelm installs the `SessionStart`, `UserPromptSubmit`, and
 `Stop` hooks, including when you set `GROK_HOME`.
 
@@ -117,9 +114,9 @@ include it. See [Grok setup](/docs/agents/grok/#setup).
   [you turned it off](#turning-it-off). Farhelm builds that command itself and knows where the reporter goes. With a
   [wrapper prefix](/docs/agents/agent-wrappers/), the reporter's arguments follow the prefix, and the wrapper must pass
   them and its environment through to the agent.
-- **Cursor and [OpenCode](/docs/agents/opencode/#commands-opencode-runs)** get no reporter. For OpenCode,
-  `{farhelm_args}` still supplies `--standalone` even with `FARHELM_AGENT_HOOKS=none`. It keeps commands in the session
-  without tracking the conversation or enabling **Restart**.
+- **[OpenCode](/docs/agents/opencode/#commands-opencode-runs)** gets no reporter. `{farhelm_args}` still supplies
+  `--standalone` even with `FARHELM_AGENT_HOOKS=none`. It keeps commands in the session without tracking the
+  conversation or enabling **Restart**.
 - **A [custom command](/docs/agents/custom-commands/) that declares its agent** must contain `{farhelm_args}` exactly
   once. For an agent that gets its settings on the command line, Farhelm puts the arguments there. Farhelm does not read
   the rest of the command, so it does not notice a `--settings` of your own for Claude (Claude honors only the last

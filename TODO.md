@@ -219,9 +219,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   `grok update --channel unified`, and a `grok --version` starting with `2.` is the new CLI
   (https://docs.grok.com/build/whats-new). Plan: `plans/queue/grok-build.md`.
 
-- **Remove Cursor support.** Remove the Cursor agent type (launched as `cursor-agent`). Cursor's agent harness now ships
-  inside the unified Grok Build CLI (see the entry above). Plan: `plans/queue/remove-cursor.md`.
-
 - **Stop passing `--model` to OpenCode 2.x.** The `model_selection` drift case on opencode v2.5.1 (run
   `e966e773-9e7d-4f50-9ef8-46e0d84439b8`) launches with `opencode/glm-5.3-flash`, and OpenCode exits at once with
   `Unrecognized flag: --model in command opencode`. The 2.x interactive command takes only `--standalone`, `--server`,

@@ -40,8 +40,8 @@ fn modes(harness: LaunchHarness) -> Vec<Mode> {
             choice(SmartApprove, &["GOOSE_MODE=smart_approve"]),
             choice(Chat, &["GOOSE_MODE=chat"]),
         ],
-        LaunchHarness::Cursor => vec![choice(Yolo, &["--force"])],
-        LaunchHarness::Pi
+        LaunchHarness::Cursor
+        | LaunchHarness::Pi
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
@@ -54,14 +54,13 @@ fn modes(harness: LaunchHarness) -> Vec<Mode> {
     if harness.offers_permission(Custom) {
         let custom = match harness {
             LaunchHarness::Antigravity => &["--mode", "auto", "--settings", "{}"][..],
-            // Distinct words let the case detect a silent fallback to the launcher's default.
-            LaunchHarness::Cursor => &["-f"][..],
             LaunchHarness::Claude => &["--permission-mode", "manual"][..],
             LaunchHarness::Codex => &["-a", "on-request", "-s", "read-only"][..],
             LaunchHarness::Grok => &["--permission-mode", "default"][..],
             LaunchHarness::Muse => &["--approval-mode", "untrusted"][..],
             LaunchHarness::Omp => &["--approval-mode", "always-ask"][..],
-            LaunchHarness::Goose
+            LaunchHarness::Cursor
+            | LaunchHarness::Goose
             | LaunchHarness::Pi
             | LaunchHarness::OpenCode
             | LaunchHarness::Bash
@@ -367,7 +366,6 @@ drift_cases! {
     drift_muse => Muse,
     drift_omp => Omp,
     drift_goose => Goose,
-    drift_cursor => Cursor,
 }
 
 /// New permission choices must get a deliberate drift case. The base category already starts YOLO-only agents.
@@ -404,16 +402,13 @@ fn permission_modes_cover_agents_with_permission_choices() {
     }
 }
 
-/// Every footer the supervisor reads must be checked against a live launch, or a vendor's rewording would pass the
-/// drift run unnoticed: a harness with a reader needs a YOLO launch (the bypass footer), and a harness whose reader
-/// recognizes a non-bypass footer also needs a Guarded launch, with the launcher's Guarded words, where it offers
-/// Guarded. Specified: every harness the supervisor reads a footer for has a case in this category, whose modes hold a
-/// YOLO launch, and a Guarded launch with exactly `guarded_flags()` when the reader recognizes a non-bypass footer and
-/// the harness offers Guarded, and no Guarded launch otherwise.
+/// A vendor's rewording must fail a live case for each offered harness with a footer reader. Check YOLO and,
+/// where both the launcher and the reader support it, Guarded with the launcher's exact words. The supervisor's
+/// status-line fixtures also check retired harnesses, whose running sessions still need the warning.
 #[farhelm_testtrace::test]
 fn permission_modes_check_every_footer_the_supervisor_reads() {
     let mut checked = Vec::new();
-    for harness in LaunchHarness::ALL.iter().copied() {
+    for harness in LaunchHarness::BUILT_INS.iter().copied() {
         if !reads_yolo_footer(harness) {
             continue;
         }

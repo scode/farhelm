@@ -560,6 +560,135 @@ fn a_generic_custom_command_template_cannot_be_saved_on_the_agent_tab(cx: &mut T
     assert!(saves(&mut helm).is_empty());
 }
 
+/// A retired value must be visible even though the picker no longer offers it. An unrelated edit
+/// cannot save the old choice. Replacing the choice lets that same edit through.
+#[gpui::test]
+fn a_saved_cursor_template_stays_visible_until_repaired(cx: &mut TestAppContext) {
+    let saved = template(
+        "old",
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            agent: Some(LaunchHarness::Cursor),
+            model: Some(Some("auto".into())),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = open_header(cx, &[saved], Some("old"));
+    open_editor(&mut helm, "template-open-old", cx);
+    assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::Cursor));
+    assert!(drawn(cx, "templates-agent-refusal"));
+    assert!(painted(cx).contains("Cursor (not offered)"));
+    assert!(painted(cx).contains("Quick launch is still marked"));
+    click(cx, "templates-remove-model");
+    assert_eq!(draft(cx).fields.model, None);
+    click(cx, "templates-save");
+    assert!(painted(cx).contains("Change or remove the agent type"));
+    assert!(saves(&mut helm).is_empty());
+
+    click(cx, "templates-agent");
+    click(cx, "templates-agent-option-Codex");
+    assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::Codex));
+    assert!(!drawn(cx, "templates-agent-refusal"));
+    click(cx, "templates-save");
+    assert_eq!(
+        saves(&mut helm),
+        vec![(
+            "/api/templates/old".into(),
+            json!({"kind": "agent", "agent": "codex"})
+        )]
+    );
+}
+
+/// Only the retired agent needs repair here. Telling the user to remove the other fields would lose
+/// the wrapper, prompt and reset, which can all stay when the user chooses a compatible replacement.
+#[gpui::test]
+fn a_retired_agent_refusal_keeps_the_other_template_fields(cx: &mut TestAppContext) {
+    let saved = template(
+        "old",
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            agent: Some(LaunchHarness::Cursor),
+            permissions: Some(None),
+            wrapper_prefix: Some(Some(vec!["nice".into()])),
+            prompt: Some("Review this change".into()),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = open_header(cx, &[saved], None);
+    open_editor(&mut helm, "template-open-old", cx);
+    assert_eq!(
+        field_rows(cx),
+        [
+            "templates-field-agent",
+            "templates-field-permissions",
+            "templates-field-wrapper",
+            "templates-field-prompt"
+        ]
+    );
+    assert!(drawn(cx, "templates-agent-refusal"));
+    for field in ["permissions", "wrapper", "prompt"] {
+        assert!(!drawn(cx, &format!("templates-{field}-refusal")), "{field}");
+    }
+    assert!(frame(cx).iter().any(|node| {
+        node.element_id.as_deref() == Some("templates-incompatible-permission-mode")
+            && node.label.as_deref() == Some("YOLO (reset)")
+    }));
+
+    click(cx, "templates-agent");
+    click(cx, "templates-agent-option-Codex");
+    assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::Codex));
+    click(cx, "templates-save");
+    assert_eq!(
+        saves(&mut helm),
+        vec![(
+            "/api/templates/old".into(),
+            json!({
+                "kind": "agent", "agent": "codex", "permissions": null,
+                "wrapper_prefix": ["nice"], "prompt": "Review this change"
+            })
+        )]
+    );
+}
+
+/// A saved Custom choice and its words stay visible through retirement. A replacement that doesn't
+/// accept Custom must still trigger the ordinary approvals refusal before the user can save.
+#[gpui::test]
+fn saved_cursor_approvals_are_checked_against_the_replacement(cx: &mut TestAppContext) {
+    let saved = template(
+        "old",
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            agent: Some(LaunchHarness::Cursor),
+            permissions: Some(Some(farhelm_proto::LaunchPermission::Custom)),
+            permission_flags: Some(vec!["--mode".into(), "ask me".into()]),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = open_header(cx, &[saved], None);
+    open_editor(&mut helm, "template-open-old", cx);
+    assert!(drawn(cx, "templates-agent-refusal"));
+    assert!(!drawn(cx, "templates-permissions-refusal"));
+    let nodes = frame(cx);
+    for (id, value) in [
+        ("templates-incompatible-permission-mode", "Custom"),
+        ("templates-incompatible-permission-flags", "--mode 'ask me'"),
+    ] {
+        assert!(
+            nodes.iter().any(|node| {
+                node.element_id.as_deref() == Some(id) && node.label.as_deref() == Some(value)
+            }),
+            "{id} should show {value}"
+        );
+    }
+    click(cx, "templates-agent");
+    click(cx, "templates-agent-option-Goose");
+    assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::Goose));
+    assert!(!drawn(cx, "templates-agent-refusal"));
+    assert!(drawn(cx, "templates-permissions-refusal"));
+    click(cx, "templates-save");
+    assert!(saves(&mut helm).is_empty());
+}
+
 /// A Command template's agent type lists exactly the built-in types a command may declare, so neither the shells nor
 /// a directly integrated agent such as Antigravity (ACP) (R-GFBK1). Why this matters: applying a command
 /// template that declares one is refused, so the editor must not offer to write it.
@@ -581,6 +710,7 @@ fn a_command_templates_agent_type_offers_only_declarable_types(cx: &mut TestAppC
         drawn(cx, "templates-agent-option-Codex"),
         "the premise: the list is open"
     );
+    assert!(!drawn(cx, "templates-agent-option-Cursor"));
     for &harness in LaunchHarness::BUILT_INS {
         let option = format!(
             "templates-agent-option-{}",

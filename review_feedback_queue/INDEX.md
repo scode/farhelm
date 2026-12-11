@@ -593,7 +593,7 @@ consequences.
 
 - [`trailing-spec-text-product-parts.md`](trailing-spec-text-product-parts.md) — Root and product-part rules that
   contradict the code or each other: summaries narrower or wider than their details, stale known gaps, missing
-  exceptions and wrong cross-references (about 21 items).
+  exceptions and wrong cross-references (20 items).
 
 - [`trailing-spec-text-supervisor-modules.md`](trailing-spec-text-supervisor-modules.md) — Supervisor module rules that
   misstate the code or each other: incomplete lists (state directory, reload causes, undeletable sessions), stale

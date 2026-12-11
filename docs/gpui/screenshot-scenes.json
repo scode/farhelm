@@ -2946,6 +2946,16 @@
       "reference": null
     },
     {
+      "golden": "launcher-experimental-agent",
+      "title": "New session with the experimental agent warning and a badge on the recent setup",
+      "reference": null
+    },
+    {
+      "golden": "launcher-experimental-agent-narrow",
+      "title": "A narrow launcher with the experimental agent warning and a badge on the search result",
+      "reference": null
+    },
+    {
       "golden": "launcher-shell-wrapper",
       "title": "A Bash launch with its Wrapper prefix field and help open",
       "reference": null
@@ -3251,8 +3261,8 @@
       "reference": null
     },
     {
-      "golden": "settings-cursor",
-      "title": "Cursor's Settings page with no settings to configure",
+      "golden": "settings-goose",
+      "title": "Goose's Settings page with no settings to configure",
       "reference": null
     },
     {

@@ -109,7 +109,8 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-P1BHA: Replace from the row menu asks for inline confirmation without opening the launcher.
 - R-5ET5A: Replace creates before it deletes, so a failed create leaves the source untouched; if the following removal
   fails, the reply names both sessions and the user resolves it by hand (accepted gap in detail).
-- R-2RVX3: Replace is offered wherever Clone is offered.
+- R-2RVX3: Replace is offered wherever Clone is offered, except that a legacy session (R-EY4Z6) or one that selected or
+  declared Cursor (R-HPYP7) offers only Replace with.
 - R-4WWSV: After about two seconds, a pending Replace shows a shared spinner, host and elapsed seconds; a refusal keeps
   its ordinary explanation.
 

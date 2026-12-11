@@ -268,34 +268,14 @@ fn ensure_seed_still_captured(
     Ok(())
 }
 
-/// Cursor can allocate an ID before starting the seed. OpenCode creates an ID on the first turn, then the list
-/// can identify it using the test's fresh working directory.
+/// A named start without a report needs the vendor's own ID for the conversation this workspace just seeded.
 async fn check_without_capture(
     env: &DriftEnv<'_>,
     profile: &Harness,
     launch: SessionLaunch,
     code_word: &str,
 ) -> DriftResult {
-    use LaunchHarness::*;
-    let cursor_id = match env.harness {
-        Cursor => Some(cursor_chat_id(env.work, profile.binary, false).await?),
-        // OpenCode's ID is found after the seed turn, from its session list.
-        OpenCode => None,
-        Claude | Codex | Antigravity | Muse | Goose | Pi | Omp | Grok | Bash | Zsh | Custom
-        | AntigravityAcp => {
-            return Err(anyhow::anyhow!(
-                "no way to find an uncaptured conversation for {:?}",
-                env.harness
-            )
-            .into());
-        }
-    };
-    let extras = cursor_id
-        .as_deref()
-        .map(|id| named_extras(&launch, id))
-        .transpose()?
-        .unwrap_or_default();
-    env.with_session(launch.clone(), extras, async |id| {
+    env.with_session(launch.clone(), CreateExtras::default(), async |id| {
         let mut terminal = Terminal::attach(env.sup, env.client, id, false).await?;
         terminal
             .ready(profile, TrustPolicy::AutoAnswer, false)
@@ -307,10 +287,7 @@ async fn check_without_capture(
     })
     .await?;
 
-    let target = match cursor_id {
-        Some(id) => id,
-        None => opencode_workspace_session(env.work, profile.binary).await?,
-    };
+    let target = untracked_selector(env, profile).await?;
     env.with_session(
         launch.clone(),
         named_extras(&launch, &target)?,
@@ -391,7 +368,6 @@ drift_cases! {
     drift_muse => Muse,
     drift_pi => Pi,
     drift_omp => Omp,
-    drift_cursor => Cursor,
     drift_opencode => OpenCode,
 }
 

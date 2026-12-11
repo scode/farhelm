@@ -362,7 +362,6 @@ const fn conversation_label(harness: LaunchHarness) -> &'static str {
     match harness {
         LaunchHarness::Pi | LaunchHarness::Omp => "Session file",
         LaunchHarness::Goose | LaunchHarness::OpenCode => "Session ID",
-        LaunchHarness::Cursor => "Chat ID",
         LaunchHarness::Claude
         | LaunchHarness::Codex
         | LaunchHarness::Muse
@@ -370,6 +369,6 @@ const fn conversation_label(harness: LaunchHarness) -> &'static str {
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Custom
         | LaunchHarness::Grok => "Conversation ID",
-        LaunchHarness::Bash | LaunchHarness::Zsh => "Conversation ID",
+        LaunchHarness::Cursor | LaunchHarness::Bash | LaunchHarness::Zsh => "Conversation ID",
     }
 }

@@ -172,8 +172,8 @@ fn render(agent: &Command) -> String {
          Antigravity requests its auto mode (its default mode where auto mode is unavailable), and\n\
          OMP's guarded choice approves workspace edits and asks about other actions. Your\n\
          own rules and in-session mode switches can loosen these modes. Older saved agent launches without a\n\
-         recorded permission mode count as YOLO. Cursor defaults to YOLO. A command\n\
-         launch uses --command. Declaring a custom agent supplies YOLO. Otherwise supply\n\
+         recorded permission mode count as YOLO.\n\
+         A command launch uses --command. Declaring a custom agent supplies YOLO. Otherwise supply\n\
          --yolo or --no-yolo to state whether it bypasses human, classifier and sandbox\n\
          safety checks. Farhelm believes the statement and never\n\
          checks the command, so say it truthfully. On a command launch --agent TYPE declares\n\
@@ -190,6 +190,8 @@ fn render(agent: &Command) -> String {
          a fresh managed checkout. A choice nothing\n\
          set is the agent type's default, never the user's remembered GUI choice; pass default\n\
          to reset one a template set.\n\
+         A template that selects or declares a retired agent type needs editing before use.\n\
+         A later template or --agent flag cannot override the refusal.\n\
          template create NAME and template edit NAME write templates from create's flags plus\n\
          --cwd or --gh/--github, --title, --title-kind base|fixed and --host (never --template).\n\
          A template's title defaults to a base name: used as-is when free, otherwise\n\
@@ -212,17 +214,18 @@ fn render(agent: &Command) -> String {
          source's launch inherit. Spawn creates on this host only, from --inherit-agent (this\n\
          session's own launch) or from the same launch flags as create, never both; a template\n\
          that sets a host or managed checkout is refused there. Clone takes no repository\n\
-         option and copies the source's existing directory. Clone and --inherit-agent refuse a session created\n\
-         before launch kinds; use create instead.\n\
+         option and copies the source's existing directory. Clone and --inherit-agent refuse\n\
+         sessions from before launch kinds and those that selected or declared a retired\n\
+         agent type. Use create with a new launch instead.\n\
          \n\
          create and spawn accept --prompt TEXT or --prompt-file PATH (- reads stdin),\n\
          mutually exclusive. The message is sent once, when the agent starts; Restart,\n\
          Clone and Replace do not send it again. Templates can set a prompt for every\n\
          launch using them, including template create/edit through these shared flags.\n\
-         Antigravity, Antigravity (ACP), Claude, Codex, Cursor, Grok, Muse, OMP and OpenCode\n\
-         accept initial prompts; Goose, Pi and custom commands do not. Muse cannot combine\n\
-         one with a named conversation. --inherit-agent refuses prompt flags; use an\n\
-         ordinary spawn.\n\
+         Antigravity, Antigravity (ACP), Claude, Codex, Grok, Muse, OMP and OpenCode\n\
+         accept initial prompts. Goose, Pi, custom agents and command launches do not.\n\
+         Muse cannot combine one with a named conversation. --inherit-agent refuses prompt\n\
+         flags. Use an ordinary spawn.\n\
          Newlines and tabs are allowed; other control characters are refused. The prompt\n\
          shares the 64 KiB launch budget. A create's approval card shows the full message.\n\
          \n\
@@ -304,10 +307,13 @@ fn render(agent: &Command) -> String {
          \n\
          A lost or malformed mutation reply means the outcome may be unknown. List again before\n\
          retrying. For create, clone or spawn, retry with the SAME --idempotency-key and exactly\n\
-         the same other flags and templates; do not mint a new key. Ordinary valid actions need\n\
-         no extra confirmation. An approved managed-checkout retry returns its session without\n\
-         another card or clone; one never approved still asks. A recorded checkout refusal\n\
-         requires a new idempotency key; a changed request under an old key is refused.\n\
+         the same other flags and template names. Do not mint a new key. The request must\n\
+         still resolve. For example, a retired agent type can now prevent that.\n\
+         Ordinary valid actions need no extra confirmation. A retry of an approved managed\n\
+         checkout can recover the original launch and prompt even after a template edit.\n\
+         It needs no second checkout approval. The YOLO and wrapper rules still apply.\n\
+         A recorded checkout refusal requires a new idempotency key. A changed request\n\
+         under an old key is refused.\n\
          \n\
          Results come from the helm that owns this host and cover its fleet, whether or not\n\
          this session is on screen. If no helm is connected to this host, ask the user to open\n\

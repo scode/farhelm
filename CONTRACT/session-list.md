@@ -78,14 +78,14 @@ sessions-lifecycle, and the main pane in session-view.
   deleted; pending Stops do not delay it.
 - R-3V5KZ: **Restart/Replace** is offered only while some marked displayed row is not a retired containerized session
   and every such row has ended or lost its terminal.
-- R-CH7N8: Restart/Replace gives each resumable session its ordinary Restart and every other its ordinary Replace; its
-  hover help says "Restart when possible, Replace when not".
+- R-CH7N8: Restart/Replace gives each resumable session its ordinary Restart and otherwise uses ordinary Replace where
+  available (R-2RVX3). Its hover help says "Restart when possible, Replace when not".
 - R-4B1FS: Restart/Replace runs on the click with no question; each request is the row's unasked one (Restart with an
   unasked click's consent, Replace with the displayed row's Delete guard).
 - R-HEN3Y: Restart/Replace leaves out a row whose Replace would end something possibly running, with a line pointing to
   its own Replace, unless session confirmations are skipped.
-- R-QJK5S: Restart/Replace silently leaves out retired sessions (marks kept) and sessions already restarting or being
-  replaced, and leaves out with a line saying so a session whose environment is busy.
+- R-QJK5S: Restart/Replace silently leaves out retired containerized sessions (marks kept) and sessions already
+  restarting or being replaced, and leaves out with a line saying so a session whose environment is busy.
 - R-T6SEX: Restart/Replace is unavailable with a reason while no marked session could start, and waits during a host
   change; rows that changed meanwhile are not sent.
 - R-E517W: Restart/Replace rows show the ordinary progress and refusals, a Replace's YOLO question asks on its row, and
@@ -489,7 +489,10 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::restart_replac
 A session that can resume is never started over.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::cursor_bulk_replace_is_refused_with_confirmations,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::cursor_bulk_replace_is_refused_even_when_confirmations_are_skipped,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_batch_can_resume_a_legacy_session_but_never_copies_one
 
 ### R-4B1FS: Restart/Replace asks nothing
 
@@ -513,9 +516,9 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::with_confirmat
 
 ### R-QJK5S: Rows Restart/Replace leaves out
 
-Retired sessions are left out without a line and keep their marks, and so are sessions already restarting or being
-replaced. A session whose environment is being deleted, suspended, stopped or changing is left out with a line saying
-so.
+Retired containerized sessions are left out without a line and keep their marks, and so are sessions already restarting
+or being replaced. A session whose environment is being deleted, suspended, stopped or changing is left out with a line
+saying so.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/retired_tests.rs::the_marked_bar_leaves_a_retired_row_out_of_every_batch,

@@ -157,10 +157,13 @@ pub fn ranked<'a>(
     filter: &RecentFilter,
     destination: Option<DraftDestination<'_>>,
 ) -> Vec<&'a LaunchHistoryEntry> {
-    let has_repositories = history
+    // Search (including past models) and the strip share these rows. Keep the history itself intact, since
+    // the last folder and the repository and recipe pickers still need launches made with a retired agent.
+    let offered = history
         .launches
         .iter()
-        .any(|entry| entry.github_repo.is_some());
+        .filter(|entry| !entry.selection.harness.is_retired());
+    let has_repositories = offered.clone().any(|entry| entry.github_repo.is_some());
     let wanted = |entry: &LaunchHistoryEntry| -> bool {
         match destination {
             None => true,
@@ -180,7 +183,7 @@ pub fn ranked<'a>(
     // Grouped by setup; the first (newest) occurrence is the row, and its index breaks ties. The helm keeps the history
     // short, so a scan per entry is cheap.
     let mut groups: Vec<(&LaunchHistoryEntry, SetupKey, usize)> = Vec::new();
-    for entry in history.launches.iter() {
+    for entry in offered {
         if !wanted(entry) || !matches_filter(&entry.selection, filter) {
             continue;
         }

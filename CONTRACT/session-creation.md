@@ -52,7 +52,7 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 
 - R-8P0EV: New, Clone and Replace with offer an optional one-time conversation selector under More options for agent
   launches; empty means a fresh start.
-- R-QD59H: The selector's label is per harness: conversation id, session id, chat id or session file (list in detail).
+- R-QD59H: The selector's label is per harness (conversation id, session id or session file, list in detail).
 - R-ZHT0B: Selecting a different agent type or a shell clears the conversation selector.
 - R-TGTSF: The selector is never saved in templates, recent setups, defaults or the session's stored launch, so a later
   Clone starts fresh.
@@ -62,8 +62,8 @@ The spec also calls an agent type a harness, after the vendor program behind it.
   control characters, or oversized, are refused.
 - R-2H1PS: A session-file selector may be absolute or relative to the session directory; a leading `~` is refused.
 - R-ANCKG: A launch to a new managed checkout and any command launch refuse a conversation selector.
-- R-CY72P: For Cursor and OpenCode the selector says Farhelm will not capture the named conversation and a later Restart
-  will be unavailable.
+- R-CY72P: For OpenCode the selector says Farhelm will not capture the named conversation and a later Restart will be
+  unavailable.
 
 **The initial prompt**
 
@@ -195,7 +195,7 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 
 ### R-DTKM4: A launch
 
-The known agent types are Claude Code, Codex and the other harnesses the global part lists.
+R-GGZXH lists the built-in agent types. R-X0YPF covers custom registrations.
 
 enforced_by: review
 
@@ -294,8 +294,8 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::prompt_and_conversation_
 
 ### R-QD59H: Selector labels
 
-Claude, Antigravity (TUI), Antigravity (ACP), Codex, Grok and Muse label it **conversation id**; Goose and OpenCode
-**session id**; Cursor **chat id**; Pi and OMP **session file**.
+Claude, Antigravity (TUI), Antigravity (ACP), Codex, Grok and Muse label it **conversation id**, Goose and OpenCode
+**session id**, Pi and OMP **session file**.
 
 enforced_by: review
 
@@ -337,7 +337,7 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::named_start_refuses_unsupported_destinations_and_commands,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_checkout_reveals_the_folded_conversation_it_refuses
 
-### R-CY72P: No capture for Cursor and OpenCode
+### R-CY72P: No capture for OpenCode
 
 enforced_by: review
 

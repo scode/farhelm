@@ -564,7 +564,9 @@ class UpgradePhaseTests(unittest.TestCase):
     """The runner brings each harness to its latest release before testing it, and says so when it could not."""
 
     def test_every_drift_case_has_a_recipe_for_the_binary_it_launches(self):
-        """A new drift case without a recipe would quietly test a stale CLI; a renamed binary would upgrade nothing."""
+        """A missing recipe would leave a CLI stale. An extra recipe would run its updater even after retirement
+        because `--upgrade-only` uses the recipe list without consulting the live cases."""
+        self.assertNotIn("cursor", harness_upgrades.RECIPES)
         source = (DRIFT_SOURCE / "mod.rs").read_text()
         for name, recipe in harness_upgrades.RECIPES.items():
             self.assertIn(f'"{recipe.binary}"', source, name)
@@ -620,7 +622,7 @@ class UpgradePhaseTests(unittest.TestCase):
             self.assertEqual((Path(directory) / "quiet").read_text(), "yes\nyes\n")
 
     def test_the_installer_runs_only_after_the_updater_fails(self):
-        """Cursor's and goose's updaters broke while their installers worked; a working updater is never bypassed."""
+        """Goose's installer worked when its updater broke. Only a failed update should trigger the fallback."""
         recipe = harness_upgrades.Recipe(
             "fake", ("fake", "update"), installer_url="https://example.invalid/install", installer_env={"CONFIGURE": "false"},
         )

@@ -12,7 +12,7 @@ never touches a live Farhelm, its supervisor, or its sessions. It needs the buil
 
 Every command after `start` names the run by the directory `start` printed:
 
-    run=$(scripts/agent-tui.py start --cwd "$scratch" -- cursor-agent)
+    run=$(scripts/agent-tui.py start --cwd "$scratch" -- claude)
     scripts/agent-tui.py wait "$run" 'Trust|trust' --timeout 30   # prints the screen once it matches
     scripts/agent-tui.py settle "$run" --quiet 3                   # or: wait until the screen stops changing
     scripts/agent-tui.py screen "$run"                             # the visible grid, as Farhelm samples it

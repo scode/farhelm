@@ -194,7 +194,7 @@ impl SearchPermission {
     fn offered_by(self, harness: Option<LaunchHarness>) -> bool {
         match harness {
             None => matches!(self, SearchPermission::Yolo | SearchPermission::Guarded),
-            Some(harness) => harness.offers_permission(self.permission()),
+            Some(harness) => !harness.is_retired() && harness.offers_permission(self.permission()),
         }
     }
 }

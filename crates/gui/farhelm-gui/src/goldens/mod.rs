@@ -1996,10 +1996,10 @@ static SCENES: &[Scene] = &[
         setup: settings_grok_setup,
     },
     Scene {
-        name: "settings-cursor",
+        name: "settings-goose",
         size: (800., 830.),
         draw: empty,
-        setup: settings_cursor_setup,
+        setup: settings_goose_setup,
     },
     Scene {
         name: "settings-notifications",

@@ -277,6 +277,17 @@ impl LaunchDraft {
         {
             return Some(FOLDER_DEFAULT_WAITING.to_owned());
         }
+        // Clone and Replace with seed both kinds of saved launch. Switching tabs leaves the other draft intact,
+        // so only the choice that would actually be sent can prevent this launch.
+        let agent = match self.tab {
+            Tab::Agent => self.agent.harness,
+            Tab::Command => self.command.agent,
+        };
+        if let Some(agent) = agent
+            && let Err(reason) = agent.require_offered()
+        {
+            return Some(reason);
+        }
         match self.tab {
             Tab::Agent => {
                 if let Some(reason) = self.agent_refusal(target.catalog) {
@@ -532,7 +543,7 @@ impl LaunchDraft {
         let supported = self
             .agent
             .harness
-            .is_none_or(|harness| harness.supports_initial_prompt(false));
+            .is_none_or(|harness| !harness.is_retired() && harness.supports_initial_prompt(false));
         (self.tab == Tab::Agent && supported && !self.prompt.is_empty())
             .then_some(self.prompt.as_str())
     }
@@ -548,7 +559,8 @@ impl LaunchDraft {
     /// registration is unread, so the user can keep or enter the name while the launch waits.
     pub(super) fn offers_conversation(&self) -> bool {
         self.agent.harness.is_some_and(|harness| {
-            harness.offers_named_conversation()
+            !harness.is_retired()
+                && harness.offers_named_conversation()
                 && (!harness.uses_custom_catalog()
                     || matches!(
                         self.agent.custom_registration,

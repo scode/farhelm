@@ -304,7 +304,7 @@ fn an_agent_create_body_carries_the_draft() {
 #[test]
 fn each_agent_types_create_carries_only_what_it_takes() {
     use LaunchEffort::{High, Max};
-    use LaunchHarness::{Codex, Cursor, Goose, Grok, Omp, OpenCode, Pi};
+    use LaunchHarness::{Codex, Goose, Grok, Omp, OpenCode, Pi};
     use LaunchPermission::{Approve, Guarded, Yolo};
     let hosts = hosts();
     let catalog = vec![LaunchCatalogModel {
@@ -337,13 +337,13 @@ fn each_agent_types_create_carries_only_what_it_takes() {
     type Edits = fn(&mut LaunchDraft, &[LaunchCatalogModel]);
     let cases: [(&str, Edits, LaunchSelection); 4] = [
         (
-            "Cursor with a typed model and YOLO",
+            "A former Cursor model name typed literally on Codex",
             |draft, catalog| {
-                draft.choose_harness(Cursor, Some(catalog), None);
+                draft.choose_harness(Codex, Some(catalog), None);
                 draft.choose_permissions(Some(Yolo));
                 draft.choose_custom_model("composer-2.5", Some(catalog));
             },
-            launch(Cursor, Some("composer-2.5"), None, Some(Yolo)),
+            launch(Codex, Some("composer-2.5"), None, Some(Yolo)),
         ),
         (
             "Grok after Codex's typed model and High",
@@ -440,6 +440,136 @@ fn a_prompt_the_agent_cannot_take_stays_out_of_the_body() {
     let body = draft.create_body(target(&hosts, None)).unwrap();
     assert_eq!(body.prompt, None);
     assert_eq!(draft.prompt, "hello");
+}
+
+/// A retired agent is editable in Clone and Replace with. Keeping its Custom flags or wrapper on a new
+/// agent would silently change what the user chose to run. The ordinary source and destination guards still apply.
+#[test]
+fn a_saved_cursor_agent_requires_a_new_choice_on_the_active_tab() {
+    let hosts = hosts();
+    let target = target(&hosts, None);
+    let launch = super::draft_tests::agent_launch(
+        LaunchSelection {
+            harness: LaunchHarness::Cursor,
+            model: Some("composer-2.5".into()),
+            permissions: Some(LaunchPermission::Custom),
+            permission_flags: Some(vec!["--old".into()]),
+            wrapper_prefix: Some(vec!["old-wrapper".into()]),
+            ..codex()
+        },
+        false,
+    );
+    let source = session(launch, RestartOffer::default());
+    let mut clone = LaunchDraft::clone_of(&source, Some(1));
+    let mut replace = LaunchDraft::replace_with("s1", &source, Some(1));
+    for draft in [&clone, &replace] {
+        assert_eq!(draft.agent.harness, Some(LaunchHarness::Cursor));
+        assert_eq!(draft.agent.wrapper, "old-wrapper");
+        assert_eq!(draft.agent.permission_flags, "--old");
+        assert_eq!(draft.agent.model.as_deref(), Some("composer-2.5"));
+        let reason = draft.refusal(target, None).unwrap();
+        assert!(
+            reason.contains("Cursor") && reason.contains("agent type"),
+            "{reason}"
+        );
+    }
+    assert!(clone.create_body(target).is_none());
+    assert!(
+        replace
+            .replace_body(target, DeleteGuard::AgentEnded)
+            .is_none()
+    );
+    clone.choose_tab(Tab::Command);
+    clone.edit_command("cursor-agent".into());
+    assert!(
+        clone.create_body(target).is_none(),
+        "a new command needs a YOLO answer"
+    );
+    clone.choose_command_yolo(false);
+    let created = clone.create_body(target).unwrap();
+    assert_eq!(created.command.unwrap().command, "cursor-agent");
+    assert!(created.launch.is_none());
+    assert_eq!(clone.agent.harness, Some(LaunchHarness::Cursor));
+
+    replace.choose_harness(LaunchHarness::Codex, None, Some(&["new-wrapper".into()]));
+    assert_eq!(replace.agent.permission_flags, "");
+    let replaced = replace
+        .replace_body(target, DeleteGuard::AgentEnded)
+        .unwrap();
+    assert!(replaced.only_if_agent_ended);
+    let with = replaced.with.unwrap();
+    assert_eq!(with.title.as_deref(), Some("source"));
+    assert_eq!(with.cwd, "/src/project");
+    assert_eq!(with.host, Some(1));
+    let agent = with.launch.unwrap();
+    assert_eq!(agent.harness, LaunchHarness::Codex);
+    assert!(agent.model.is_none() && agent.permission_flags.is_none());
+    assert_eq!(agent.wrapper_prefix, Some(vec!["new-wrapper".into()]));
+}
+
+/// An authored command can still invoke the same program once its declaration is gone. Clearing it
+/// leaves the text for the user to repair and keeps Resume dormant. A switch to Agent ignores both.
+#[test]
+fn a_retired_declaration_leaves_command_repairs_to_the_user() {
+    let hosts = hosts();
+    let target = target(&hosts, None);
+    let saved = CommandLaunch {
+        custom_agent: None,
+        command: "cursor-agent  {farhelm_args}".into(),
+        yolo: false,
+        agent: Some(LaunchHarness::Cursor),
+        resume: Some("my-resume {conversation} {farhelm_args}".into()),
+    };
+    let source = session(
+        SessionLaunch::Command(saved.clone()),
+        RestartOffer::default(),
+    );
+    assert!(LaunchDraft::restart_with("s1", &source, Some(1)).is_none());
+    let mut clone = LaunchDraft::clone_of(&source, Some(1));
+    let mut replace = LaunchDraft::replace_with("s1", &source, Some(1));
+    for draft in [&clone, &replace] {
+        assert_eq!(draft.tab, Tab::Command);
+        assert_eq!(draft.command_launch().as_ref(), Some(&saved));
+        assert!(draft.refusal(target, None).unwrap().contains("Cursor"));
+    }
+    assert!(clone.create_body(target).is_none());
+    assert!(
+        replace
+            .replace_body(target, DeleteGuard::AgentEnded)
+            .is_none()
+    );
+    clone.choose_harness(LaunchHarness::Codex, None, None);
+    assert_eq!(
+        clone.create_body(target).unwrap().launch.unwrap().harness,
+        LaunchHarness::Codex
+    );
+    assert_eq!(clone.command_launch().as_ref(), Some(&saved));
+
+    replace.choose_command_agent(None);
+    assert_eq!(replace.command.command, saved.command);
+    assert_eq!(Some(&replace.command.resume), saved.resume.as_ref());
+    assert!(
+        replace
+            .refusal(target, None)
+            .unwrap()
+            .contains("{farhelm_args}")
+    );
+    replace.edit_command("cursor-agent  --mine".into());
+    let with = replace
+        .replace_body(target, DeleteGuard::AgentEnded)
+        .unwrap()
+        .with
+        .unwrap();
+    assert_eq!(
+        with.command,
+        Some(CommandLaunch {
+            command: "cursor-agent  --mine".into(),
+            agent: None,
+            resume: None,
+            yolo: false,
+            custom_agent: None,
+        })
+    );
 }
 
 /// A command launch's create sends the command as written with its YOLO answer and declared agent; the resume command

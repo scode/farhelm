@@ -765,6 +765,12 @@ impl AgentRequestHandler for HelmAgentRequests {
                         mutating,
                     );
                 };
+                if let Err(error) = crate::sessions::require_reusable_launch(
+                    &shown,
+                    "start a new session with another agent or command",
+                ) {
+                    return outcome_of(Err(error), mutating);
+                }
                 let action = ApprovalAction::Restart {
                     target: crate::approvals::describe_session(
                         &state,
@@ -2702,8 +2708,9 @@ async fn resolve_agent_create(
 /// may ride beside it. The launch is believed as the supervisor sent it: a
 /// spawn acts only on its own host, which the threat model already trusts
 /// (R-KA084 accepts that a compromised supervisor could misreport it).
-/// This only selects the source launch: `create_for_agent` still checks its
-/// original words and recomputes destination trust before approval.
+/// An inherited launch bypasses compilation, so check its recorded agent
+/// type here. `create_for_agent` still checks the original words and
+/// recomputes destination trust before approval.
 fn inherited_spawn_resolution(
     views: &[crate::hosts::HostView],
     origin: AgentOrigin,
@@ -2745,6 +2752,10 @@ fn inherited_spawn_resolution(
     else {
         return Err(crate::sessions::no_such_host(origin.host));
     };
+    crate::sessions::require_reusable_launch(
+        &launch,
+        "drop --inherit-agent and choose another --agent or a --command",
+    )?;
     Ok(ResolvedCreate {
         host: origin.host,
         host_name,
@@ -3503,6 +3514,18 @@ async fn write_template_for_agent(
     };
     if mixes_launch_kinds(&template.fields) {
         return Err(changes_launch_kind(&template.name));
+    }
+    // Even --no-quick-launch writes the merged template. An agent edit
+    // cannot unset a saved declaration, and changing it alone would give
+    // the same command another program's integration.
+    if let Some(agent) = template.fields.agent
+        && agent.is_retired()
+    {
+        return Err(crate::sessions::invalid_request(format!(
+            "{} is no longer offered. Choose another --agent for an Agent template. \
+             For a command, omit --agent on create or remove the saved agent type in the Templates dialog.",
+            agent.display_name()
+        )));
     }
     farhelm_proto::launcher::check_template_shape(&template)
         .map_err(crate::sessions::invalid_request)?;
@@ -11424,6 +11447,221 @@ mod tests {
         );
     }
 
+    /// A saved command with no hint of Cursor in its text. Copy eligibility
+    /// has to come from the declaration, even on an environment host.
+    fn cursor_source(id: &str) -> SessionInfo {
+        let launch = farhelm_proto::SessionLaunch::Command(farhelm_proto::CommandLaunch {
+            command: "wrapper {farhelm_args}".into(),
+            agent: Some(farhelm_proto::LaunchHarness::Cursor),
+            custom_agent: None,
+            resume: None,
+            yolo: false,
+        });
+        launch
+            .validate_new()
+            .expect("valid pre-upgrade declaration");
+        SessionInfo {
+            invocation: launch.display_command(),
+            launch,
+            ..session(id, 2)
+        }
+    }
+
+    /// Old agents may still use the flag, copy a command declaration
+    /// without a flag, or name a template that predates retirement. None
+    /// of those requests can be approved. Show the remedy before a card
+    /// and keep the old template intact, even on a shortcut-only edit.
+    #[farhelm_testtrace::test]
+    async fn cursor_requests_are_refused_before_agent_approval() {
+        use farhelm_proto::launcher::{TemplateDestination, TemplateFields};
+        use farhelm_proto::{LaunchHarness, SpawnPlacement};
+
+        let source = cursor_source("source");
+        let launch = source.launch.clone();
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let (observe, peer) = crate::rest_harness::silent_supervisor(peer);
+        let (h, local) = spliced_local_fleet(client, vec![source, session("asker", 1)]).await;
+        h.store
+            .set_commands_without_asking(local, false)
+            .await
+            .unwrap();
+        let _gui = h.manager.ui_seat().hold();
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let origin = origin_of(&h, local);
+        let folder = TemplateFields {
+            destination: Some(TemplateDestination::Folder("/work".into())),
+            ..Default::default()
+        };
+        let flags = TemplateFields {
+            agent: Some(LaunchHarness::Cursor),
+            ..folder.clone()
+        };
+        put_template(&h, "old", flags.clone()).await;
+        let before = h.store.launch_templates().await.unwrap();
+        assert_eq!(before[0].fields, flags);
+        let preferences = h.store.preferences().await.unwrap();
+        let create = |edits, spawn: Option<SpawnPlacement>| AgentVerb::Create {
+            conversation: None,
+            host: spawn.is_none().then(|| "this machine".into()),
+            templates: Vec::new(),
+            edits,
+            intent_key: None,
+            confirm_yolo: false,
+            spawn,
+        };
+        for (asker, verb, remedy) in [
+            ("asker", create(flags.clone(), None), "--agent"),
+            (
+                "asker",
+                create(flags.clone(), Some(SpawnPlacement::default())),
+                "--agent",
+            ),
+            (
+                "source",
+                create(
+                    folder,
+                    Some(SpawnPlacement {
+                        inherit_agent: true,
+                        inherited_launch: Some(Box::new(launch)),
+                        parent: None,
+                    }),
+                ),
+                "--inherit-agent",
+            ),
+            (
+                "asker",
+                AgentVerb::Clone {
+                    source_session_id: Some(full_id(&h, local, "source")),
+                    host: Some("this machine".into()),
+                    cwd: None,
+                    title: None,
+                    intent_key: None,
+                    confirm_yolo: false,
+                },
+                "Replace with",
+            ),
+            (
+                "asker",
+                AgentVerb::Restart {
+                    session_id: Some(full_id(&h, local, "source")),
+                    stop_if_running: true,
+                },
+                "new session",
+            ),
+            ("asker", template_create(&["old"], None), "Change or remove"),
+            (
+                "asker",
+                AgentVerb::TemplateCreate {
+                    name: "new".into(),
+                    fields: flags,
+                    shortcuts: Default::default(),
+                    host: None,
+                },
+                "Choose another --agent for an Agent template",
+            ),
+            (
+                "asker",
+                AgentVerb::TemplateCreate {
+                    name: "command".into(),
+                    fields: TemplateFields {
+                        agent: Some(LaunchHarness::Cursor),
+                        ..command_template("cursor-agent {farhelm_args}")
+                    },
+                    shortcuts: Default::default(),
+                    host: None,
+                },
+                "omit --agent on create",
+            ),
+            (
+                "asker",
+                AgentVerb::TemplateEdit {
+                    name: "old".into(),
+                    fields: Default::default(),
+                    shortcuts: TemplateShortcutEdit {
+                        quick_launch: Some(true),
+                        ..Default::default()
+                    },
+                    host: None,
+                },
+                "Choose another --agent for an Agent template",
+            ),
+        ] {
+            let request = format!("{verb:?}");
+            let outcome =
+                tokio::time::timeout(RESPONDER_JOIN_BUDGET, handler.handle(origin, asker, verb))
+                    .await
+                    .unwrap_or_else(|_| {
+                        panic!("expected a refusal without approval for {request}")
+                    });
+            let (kind, message) = refused(outcome);
+            assert_eq!(kind, ErrorKind::InvalidRequest, "{request}: {message}");
+            assert!(
+                message.contains("Cursor") && message.contains(remedy),
+                "{request}: {message}"
+            );
+            assert!(h.state.approvals.list().is_empty(), "{request}");
+        }
+        assert_eq!(h.store.launch_templates().await.unwrap(), before);
+        assert_eq!(h.store.preferences().await.unwrap(), preferences);
+        observe.send(()).expect("start post-request observation");
+        peer.await.unwrap();
+    }
+
+    /// Clearing a pre-upgrade mark through the CLI still saves the template.
+    /// Refuse before approval and keep both the mark and the saved choice.
+    /// A saved command needs the Templates dialog to remove its declaration.
+    /// Omitting --agent on edit would leave that declaration in place.
+    #[farhelm_testtrace::test]
+    async fn clearing_a_cursor_templates_quick_launch_mark_requires_a_valid_agent_edit() {
+        let (h, local, _) = two_host_fleet().await;
+        let fields = farhelm_proto::launcher::TemplateFields {
+            agent: Some(farhelm_proto::LaunchHarness::Cursor),
+            ..command_template("cursor-agent {farhelm_args}")
+        };
+        put_template(&h, "old", fields.clone()).await;
+        h.store
+            .update_preferences(crate::store::PreferencePatch {
+                quick_launch_template: Some(Some("old".into())),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let before = h.store.preferences().await.unwrap();
+        assert_eq!(before.quick_launch_template.as_deref(), Some("old"));
+        assert_eq!(h.store.launch_templates().await.unwrap()[0].fields, fields);
+        h.store
+            .set_commands_without_asking(local, false)
+            .await
+            .unwrap();
+        let _gui = h.manager.ui_seat().hold();
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let verb = AgentVerb::TemplateEdit {
+            name: "old".into(),
+            fields: Default::default(),
+            host: None,
+            shortcuts: TemplateShortcutEdit {
+                quick_launch: Some(false),
+                ..Default::default()
+            },
+        };
+        let outcome = tokio::time::timeout(
+            RESPONDER_JOIN_BUDGET,
+            handler.handle(origin_of(&h, local), "local-live", verb),
+        )
+        .await
+        .expect("refusal before approval");
+        let (kind, message) = refused(outcome);
+        assert_eq!(kind, ErrorKind::InvalidRequest);
+        assert!(
+            message.contains("Cursor")
+                && message.contains("remove the saved agent type in the Templates dialog"),
+            "{message}"
+        );
+        assert!(h.state.approvals.list().is_empty());
+        assert_eq!(h.store.preferences().await.unwrap(), before);
+        assert_eq!(h.store.launch_templates().await.unwrap()[0].fields, fields);
+    }
+
     /// Spec: a create that names neither an agent type nor a command, and
     /// applies no template that does, is refused naming `--agent` before
     /// any target is contacted.
@@ -12444,6 +12682,169 @@ mod tests {
         );
         drop(h);
         responder.await.unwrap();
+    }
+
+    /// The helm may finish a pending Cursor checkout only against the
+    /// fingerprint that binds its original launch and prompt. The template
+    /// now resolves to a guarded launch, so only a check of the retained
+    /// command can catch that recovery would still start a YOLO session.
+    #[farhelm_testtrace::test]
+    async fn checkout_retry_recovers_the_accepted_cursor_launch_after_a_template_edit() {
+        use crate::rest_harness::FakeSupervisor;
+        use farhelm_proto::launcher::{LauncherKind, TemplateDestination, TemplateFields};
+        use farhelm_proto::{ControlMsg, GithubCheckoutRecovery, LaunchHarness, LaunchPermission};
+
+        // The old helm compiled the launch. The supervisor owns the prompt
+        // separately and binds both to the fingerprint it hands back.
+        let pending = GithubCheckoutRecovery {
+            launch: serde_json::from_value(serde_json::json!({
+                "kind": "agent",
+                "selection": {
+                    "harness": "cursor", "permissions": "yolo", "model": null, "effort": null
+                },
+                "start": ["cursor-agent", "--force", "{farhelm_args}"],
+                "resume": null
+            }))
+            .unwrap(),
+            prompt: Some("Review the original changes".into()),
+            title: Some("review".into()),
+            repo: farhelm_proto::parse_github_repo("owner/project").unwrap(),
+            cwd: "/checkouts/project-review".into(),
+            fingerprint: "accepted Cursor launch and prompt".into(),
+            agent_wrapper_supplied: false,
+            wrapper_approved: false,
+        };
+        pending.launch.validate_new().unwrap();
+        pending
+            .launch
+            .validate_initial_prompt(pending.prompt.as_deref(), false)
+            .unwrap();
+        assert_eq!(pending.launch.yolo(), Some(true));
+
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let ((h, local, remote), mut target) = tokio::join!(
+            creating_fleet(client, vec![session("asker", 1)]),
+            FakeSupervisor::accept(peer)
+        );
+        // A fresh create from this caller would wait for a card. No one
+        // answers one here, so only the approved checkout can succeed.
+        h.store
+            .set_commands_without_asking(local, false)
+            .await
+            .unwrap();
+        let caller = h
+            .store
+            .list_hosts()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == local)
+            .unwrap();
+        assert!(!caller.commands_without_asking);
+        let _gui = h.manager.ui_seat().hold();
+        let edited = TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            agent: Some(LaunchHarness::Claude),
+            permissions: Some(Some(LaunchPermission::Guarded)),
+            prompt: Some("Review a different change".into()),
+            destination: Some(TemplateDestination::Github("owner/project".into())),
+            name: Some("review".into()),
+            ..Default::default()
+        };
+        put_template(&h, "review", edited.clone()).await;
+        assert_eq!(h.store.launch_templates().await.unwrap()[0].fields, edited);
+        let key = asker_scoped_intent_key(
+            &h.store.registry_namespace().await.unwrap(),
+            &caller.entry_uuid,
+            "asker",
+            Some("retry-key".into()),
+        )
+        .unwrap();
+        let respond = async {
+            // Both retries inspect. Only the permissive host can recover,
+            // and only by returning the opaque token for the original pair.
+            for inspecting in [true, true, false] {
+                let ControlMsg::ReconcileGithubCheckout {
+                    req_id,
+                    intent_key,
+                    client_identity,
+                    inspect_only,
+                    expected_fingerprint,
+                    approve_wrapper_recovery,
+                    refuse_unknown,
+                    ..
+                } = target.recv().await
+                else {
+                    panic!("recovery must never preview or create another checkout");
+                };
+                assert_eq!(intent_key, key);
+                // Frozen agent_create_v1 digest for --host user@builder
+                // --template review. Neither version of the template enters it.
+                assert_eq!(
+                    client_identity,
+                    "be5722019497a901ce27b6f54d0b30677cc43dec6ab478a417969bf1e69ac3f0"
+                );
+                assert_eq!(inspect_only, inspecting);
+                assert!(!approve_wrapper_recovery && !refuse_unknown);
+                assert_eq!(
+                    expected_fingerprint.as_ref(),
+                    (!inspecting).then_some(&pending.fingerprint)
+                );
+                target
+                    .send(&ControlMsg::GithubCheckoutReconciled {
+                        req_id,
+                        snapshot: inspecting.then(|| Box::new(pending.clone())),
+                        session: (!inspecting).then(|| SessionInfo {
+                            launch: pending.launch.clone(),
+                            invocation: pending.launch.display_command(),
+                            title: pending.title.clone().unwrap(),
+                            cwd: pending.cwd.clone(),
+                            github_repo: Some(pending.repo.clone()),
+                            ..session("original-child", 100)
+                        }),
+                    })
+                    .await;
+            }
+        };
+        let retry = async {
+            let handler = HelmAgentRequests::for_state(&h.state);
+            let origin = origin_of(&h, local);
+            let request = AgentVerb::Create {
+                conversation: None,
+                host: Some("user@builder".into()),
+                templates: vec!["review".into()],
+                edits: Default::default(),
+                intent_key: Some("retry-key".into()),
+                confirm_yolo: false,
+                spawn: None,
+            };
+            h.store
+                .set_yolo_without_asking(remote, false)
+                .await
+                .unwrap();
+            let refused = handler.handle(origin, "asker", request.clone()).await;
+            assert!(
+                matches!(&refused, AgentOutcome::Err { kind: ErrorKind::Unauthorized, message }
+                if message.contains("asks before YOLO launches")),
+                "{refused:?}"
+            );
+            h.store.set_yolo_without_asking(remote, true).await.unwrap();
+            let recovered = handler.handle(origin, "asker", request).await;
+            let AgentOutcome::Ok {
+                reply: AgentReply::Created { session: child, .. },
+            } = recovered
+            else {
+                panic!("expected the approved session: {recovered:?}");
+            };
+            assert_eq!(child.id, full_id(&h, remote, "original-child"));
+            assert_eq!(child.cwd, pending.cwd);
+            assert!(h.state.approvals.list().is_empty());
+        };
+        tokio::time::timeout(RESPONDER_JOIN_BUDGET, async {
+            tokio::join!(respond, retry);
+        })
+        .await
+        .expect("an approved retry must not wait for a new card");
     }
 
     /// A template Base searches occupied previews before approval, and the
@@ -16280,7 +16681,8 @@ mod tests {
     /// The refusals that keep an environment launch honest come before any
     /// card: a key a retry could never find, a `--conversation` that a new
     /// environment's fresh agent could not resume, overrides a copy into a new
-    /// environment cannot honor, and a place that cannot run one. A card for
+    /// environment cannot honor, retired agents (including a clone's saved
+    /// declaration), and a place that cannot run one. A card for
     /// any of these would ask the user to approve something that then fails
     /// or quietly does something else.
     #[farhelm_testtrace::test]
@@ -16305,7 +16707,7 @@ mod tests {
             &h,
             farhelm_proto::ProviderKind::Podman,
             client_side,
-            vec![session("contained", 50)],
+            vec![cursor_source("contained")],
         )
         .await;
         let _gui = h.manager.ui_seat().hold();
@@ -16348,9 +16750,22 @@ mod tests {
             templates: Vec::new(),
             edits: environment_edits(),
         };
+        let retired = AgentVerb::CreateEnvironment {
+            recipe: "dev".into(),
+            container_host: Some(listed_name(&h, local).await),
+            templates: Vec::new(),
+            edits: farhelm_proto::launcher::TemplateFields {
+                agent: Some(farhelm_proto::LaunchHarness::Cursor),
+                command: Some("wrapper {farhelm_args}".into()),
+                ..environment_edits()
+            },
+        };
+        assert_eq!(owned_rows(&h).await, vec![owned]);
         for (verb, expected) in [
             (keyed, "an idempotency key cannot be used"),
             (named, "--conversation cannot be used"),
+            (retired, "Cursor"),
+            (clone(None, None, None), "Cursor"),
             (clone(Some(&remote_name), None, None), "takes no --host"),
             (clone(None, Some("/work"), None), "takes no --cwd"),
             (
@@ -16379,6 +16794,7 @@ mod tests {
             assert!(message.contains(expected), "{shown}: {message}");
             assert!(h.state.approvals.list().is_empty(), "{shown}: no card");
         }
+        assert_eq!(owned_rows(&h).await, vec![owned]);
         assert_eq!(
             containers.builds.load(std::sync::atomic::Ordering::SeqCst),
             0

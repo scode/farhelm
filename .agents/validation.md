@@ -867,7 +867,7 @@ systemd or SSH substrate ran.
   `dbus-run-session` and lavapipe on Linux, or a logged-in GUI session of the same user on a Mac. Run the tests when the
   script changes, and an end-to-end run when the script, the bridge's wiring in `farhelm-gui` or `farhelm-desktop`, or
   the app's startup changes. Rejected images stay in the run directory under unique names that later captures cannot
-  overwrite.
+  overwrite. The scenario tests also check that staged history refuses retired choices.
 - `python3 -B scripts/test-gui-screenshot-batch.py` — the page `scripts/gui-screenshot-batch.py` builds to compare the
   GPUI app with the old app's reference pictures (`docs/gpui/screenshot-batch.md`): unported reference scenes say "not
   yet ported" and pictures the batch did not take say "not captured in this batch", mockups are labelled, a capture sits
@@ -1282,8 +1282,8 @@ systemd or SSH substrate ran.
 - `python3 -B scripts/test-run-harness-drift.py` — the drift runner's build and category discovery, default base
   selection, refusal when any named harness has no matching case, child environment, timeouts, verdicts and evidence
   against stand-ins, including cancellation without a failing drift verdict. It also checks the once-per-harness upgrade
-  step (`scripts/harness_upgrades.py`): a recipe for every drift case's binary, versions around each updater, stdin
-  closed, the fallback installer only after a failed updater, HTTPS throughout the download, and a failed upgrade
+  step (`scripts/harness_upgrades.py`): recipes for exactly the base cases' binaries, versions around each updater,
+  stdin closed, the fallback installer only after a failed updater, HTTPS throughout the download, and a failed upgrade
   failing the run; and each updater's transient user scope against stand-ins whose workers detach with `setsid` (a
   worker that finishes after the updater exits waited for, one still running at the deadline or behind an overrunning
   updater stopped with it, SIGTERM stopping the scope before the cancellation ends the run, a signal as the updater
@@ -1292,7 +1292,8 @@ systemd or SSH substrate ran.
   systemd user manager and print `SKIPPED` without one, which is missing coverage. Run it when the runner or upgrade
   recipes change. Seconds and zero vendor turns. The non-ignored e2e tests in `real_agent_capture::drift::tests` check
   the reply and recall lines, fresh accepted hook evidence, matching resume arguments, captured conversation selectors,
-  and cleanup after a panicking check without starting a vendor CLI. The base module pins which harnesses it covers.
+  and cleanup after a panicking check without starting a vendor CLI. The base module checks that only offered terminal
+  agents have live profiles. The supervisor's status-line fixtures still exercise retired agents' permission warnings.
   Tests in `real_agent_capture::drift::private_config::tests` check the private copy of a vendor's configuration (hook
   files and the directories above them private, everything else linked, rewritten files copied back only over an
   unchanged original, unconfirmed teardown skips write-back, and a failed replacement leaves later copies eligible but

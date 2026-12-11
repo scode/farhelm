@@ -3,7 +3,7 @@
 Use this suite to check that the latest release of each agent CLI still accepts Farhelm's launch commands and that the
 agents with conversation tracking still report a conversation Farhelm can restart. Run it deliberately on Linux. The
 runner first upgrades each selected agent (see "Upgrading the agents first"). The default category then sends two
-prompts per agent (one for Cursor) using your existing vendor login or provider credentials.
+prompts per agent using your existing vendor login or provider credentials.
 
 ```sh
 python3 -B scripts/run-harness-drift.py --list
@@ -39,11 +39,10 @@ The resumed agent must recall the code word in a second reply. Farhelm must also
 the original resume arguments intact. The Codex, Antigravity and Grok checks require a committed report for the resumed
 generation and its conversation ID.
 
-Cursor and OpenCode have no conversation tracking. Their base cases launch with their YOLO flags, answer a workspace
-trust question if one appears, send a short prompt and wait for its reply on screen. OpenCode's cases run on
-OpenRouter's latest Luna (`openrouter/~openai/gpt-luna-latest`, set through `OPENCODE_CONFIG_CONTENT`) whatever
-OpenCode's own default model is, so they need OpenCode's OpenRouter login. A category that names a model still overrides
-it.
+OpenCode has no conversation tracking. Its base case launches with its YOLO flag, answers a workspace trust question if
+one appears, sends a short prompt and waits for its reply on screen. OpenCode's cases run on OpenRouter's latest Luna
+(`openrouter/~openai/gpt-luna-latest`, set through `OPENCODE_CONFIG_CONTENT`) whatever OpenCode's own default model is,
+so they need OpenCode's OpenRouter login. A category that names a model still overrides it.
 
 OpenCode's base case keeps that first session running and starts a second with the same launch (`--auto --standalone`)
 in a fresh directory. The second turn asks OpenCode to run a shell script that records its ancestry and stays alive for
@@ -83,14 +82,13 @@ passes the effort to Goose and that Goose reaches its prompt and answers; a pass
 provider applied. Goose, Pi and OMP need `OPENROUTER_API_KEY` for the whole case and report COULD NOT RUN without it.
 
 The `permission_modes` category opens the CLI with the launcher's approval choices and checks the live permission footer
-wherever Farhelm reads one (Claude, Grok, Muse and Cursor). A YOLO launch must show a footer Farhelm reads as bypass,
-and the session listing must then report YOLO. Claude, Grok and Muse also get a Guarded launch, whose footer must read
-as a recognized non-YOLO footer: a footer Farhelm cannot read at all fails, rather than passing as not YOLO, so a vendor
-rewording or moving its footer is caught on both kinds of launch. Cursor shows no definite non-YOLO footer and is
-checked on YOLO (`--force`) only. Which agents have which footer readers comes from the supervisor itself, so a reader
-added there is checked here for any agent that already has a case in this category. Tracked agents complete one text
-turn with Custom permission flags. The test checks that Restart keeps those arguments in order and that the new process
-reaches its composer.
+wherever Farhelm reads one for an offered agent (Claude, Grok and Muse). A YOLO launch must show a footer Farhelm reads
+as bypass, and the session listing must then report YOLO. Claude, Grok and Muse also get a Guarded launch, whose footer
+must read as a recognized non-YOLO footer: a footer Farhelm cannot read at all fails, rather than passing as not YOLO,
+so a vendor rewording or moving its footer is caught on both kinds of launch. Which agents have which footer readers
+comes from the supervisor itself, so a reader added there is checked here for any agent that already has a case in this
+category. Tracked agents complete one text turn with Custom permission flags. The test checks that Restart keeps those
+arguments in order and that the new process reaches its composer.
 
 The `named_conversation` category seeds a conversation from each test workspace, kept in the vendor's own store like any
 other, and checks that a launch with an explicit ID or file recalls the seed. Pi and OMP exercise both absolute and
@@ -102,9 +100,8 @@ The `initial_prompt` category starts each agent that accepts a launch prompt wit
 begins with `--`, checks that the process received it as one argument, and checks the reply, which needs both lines. For
 the agents whose conversations Farhelm tracks, Restart must then reopen the conversation without the prompt in its
 arguments, so the prompt is not sent again. Where the agent also accepts a launch prompt when it opens a named
-conversation, another launch prompt must recall the seed turn's word. Cursor's fresh launch still runs without a
-selector. The case allocates a separate chat ID with `cursor-agent create-chat` and starts a seed turn before testing
-named recall on that chat.
+conversation, another launch prompt must recall the seed turn's word. For OpenCode the test looks up the seed
+conversation in the vendor's session list by its working directory. Exactly one session must match.
 
 The `capture_timing_hooks` category checks whether Restart becomes available before or after the first text turn. It
 looks for the installed vendor's turn callbacks in the hook log and checks that they stay off the screen. A harness that
@@ -301,10 +298,9 @@ COULD NOT RUN and reports an UPGRADE FAILED line with the agent and the updater'
 - **PASSED** means all of that case's live checks ran and succeeded.
 - **COULD NOT RUN** means a prerequisite was missing, or a vendor prompt the test leaves for the vendor's user to answer
   stood in the way, such as Codex's model retirement notice. A vendor account whose usage no longer covers the model
-  (Cursor's "not included in your weekly usage") before the case's first successful turn counts as a missing
-  prerequisite. The table gives the reason, such as a missing binary or a login screen. A model selection case reports
-  it when any of its models could not run, even when the others were confirmed; the retained run names each model's
-  outcome.
+  before the case's first successful turn counts as a missing prerequisite. The table gives the reason, such as a
+  missing binary or a login screen. A model selection case reports it when any of its models could not run, even when
+  the others were confirmed; the retained run names each model's outcome.
 - **UPGRADE FAILED** means the agent's updater (and its fallback installer, if it has one) failed. The case still ran,
   against the version shown.
 - **FAILED** means the CLI or test failed after starting. The retained run contains its output, source identity and

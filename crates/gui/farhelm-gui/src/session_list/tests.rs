@@ -209,6 +209,46 @@ impl Fixture {
         self.launch = Some(launch);
         self
     }
+    /// A legacy session kept its invocation and could also keep a resume command. Only the resumable fixture
+    /// has both that command and the supervisor's offer to resume a captured conversation.
+    pub(crate) fn legacy_claude(self, resumable: bool) -> Self {
+        let resume = resumable.then_some(["claude", "--resume", "{conversation}"]);
+        self.launch(json!({
+            "kind": "legacy", "invocation": "claude", "agent_kind": "claude",
+            "resume_template": resume,
+        }))
+        .invocation("claude")
+        .agent_kind("claude")
+        .restart_offer(if resumable {
+            "resume"
+        } else {
+            "no_resume_command"
+        })
+    }
+
+    /// A stored Cursor launch with no recorded permission. The supervisor reports generic activity
+    /// for both this launch and a command declaring Cursor, so only the launch itself can identify the agent.
+    pub(crate) fn cursor_agent(self) -> Self {
+        self.launch(json!({
+            "kind": "agent",
+            "selection": {"harness": "cursor"},
+            "start": ["cursor-agent", "{farhelm_args}"],
+            "resume": null,
+        }))
+        .agent_kind("generic")
+        .restart_offer("no_conversation_reporting")
+    }
+
+    /// Only the declaration identifies Cursor here. Replace with must preserve the user's wrapper.
+    pub(crate) fn cursor_command(self) -> Self {
+        self.launch(json!({
+            "kind": "command", "command": "wrapped-agent", "yolo": false,
+            "agent": "cursor", "resume": null,
+        }))
+        .agent_kind("generic")
+        .restart_offer("no_conversation_reporting")
+    }
+
     /// The session with status-line evidence of a mode without checks, as the supervisor reports it.
     pub(crate) fn screen_yolo(mut self) -> Self {
         self.screen_yolo = true;

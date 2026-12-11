@@ -4977,6 +4977,136 @@ async fn plain_replace_of_a_legacy_session_is_refused_with_its_remedy() {
     peer.await.unwrap();
 }
 
+/// An old client can still select or declare Cursor. Both requests must fail
+/// before environment registration, a create, or a restart that could stop
+/// the source. Plain Replace copies the saved launch without compiling it,
+/// so a check only in the compiler would let that request through.
+#[farhelm_testtrace::test]
+async fn cursor_requests_leave_the_source_and_launch_defaults_intact() {
+    use farhelm_proto::{Place, SessionInfo, SessionLaunch};
+    use serde_json::json;
+
+    let selection = json!({"harness": "cursor"});
+    let command = json!({"agent": "cursor", "command": "wrapper {farhelm_args}", "yolo": false});
+    let saved = [
+        (
+            "selected",
+            SessionLaunch::Agent {
+                selection: serde_json::from_value(selection.clone()).unwrap(),
+                start: vec![
+                    "cursor-agent".into(),
+                    "--force".into(),
+                    "{farhelm_args}".into(),
+                ],
+                resume: None,
+                custom_reporting: None,
+            },
+        ),
+        (
+            "declared",
+            SessionLaunch::Command(serde_json::from_value(command.clone()).unwrap()),
+        ),
+    ];
+    let sources = saved
+        .iter()
+        .map(|(id, launch)| {
+            launch.validate_new().expect("valid pre-upgrade launch");
+            SessionInfo {
+                invocation: launch.display_command(),
+                agent_kind: launch.agent_kind(),
+                launch: launch.clone(),
+                ..rest_harness::session(id, 1)
+            }
+        })
+        .collect();
+    let (client, peer) = tokio::io::duplex(64 * 1024);
+    let (h, local) = spliced_replace_harness(client, sources).await;
+    let (observe, peer) = silent_supervisor(peer);
+    h.await_refreshed(local).await;
+    let preferences = h.store.preferences().await.unwrap();
+    for request in [
+        json!({"cwd": "~", "launch": selection}),
+        json!({"cwd": "~", "command": command}),
+    ] {
+        let environment = json!({
+            "place": Place::PodmanHost(local), "recipe": "dev", "request": request,
+        });
+        for (path, body) in [
+            ("/api/sessions", request),
+            ("/api/environment-sessions", environment),
+        ] {
+            let (status, text) = post_text(&h, path, body).await;
+            assert_eq!(
+                status,
+                axum::http::StatusCode::BAD_REQUEST,
+                "{path}: {text}"
+            );
+            assert!(
+                text.contains("Cursor") && text.contains("Change or remove"),
+                "{path}: {text}"
+            );
+        }
+    }
+    for (id, launch) in saved {
+        let cached = || h.store.cached_session(local, id);
+        assert_eq!(cached().await.unwrap().unwrap().launch, launch);
+        for (action, body) in [
+            ("replace", json!({})),
+            ("restart", json!({})),
+            ("restart", json!({"with": {"harness": "codex"}})),
+        ] {
+            let path = h.local_session_uri(&format!("/api/sessions/{id}/{action}"));
+            let (status, text) = post_text(&h, &path, body).await;
+            assert_eq!(
+                status,
+                axum::http::StatusCode::BAD_REQUEST,
+                "{path}: {text}"
+            );
+            assert!(
+                text.contains("Cursor") && text.contains("Replace with"),
+                "{path}: {text}"
+            );
+        }
+        assert_eq!(cached().await.unwrap().unwrap().launch, launch);
+    }
+    assert_eq!(h.store.preferences().await.unwrap(), preferences);
+    assert!(
+        h.store
+            .launch_history(local, "local-identity")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !h.store
+            .list_hosts()
+            .await
+            .unwrap()
+            .iter()
+            .any(|row| row.is_session_owned())
+    );
+    observe.send(()).expect("start post-request observation");
+    peer.await.unwrap();
+}
+
+/// A command's text is opaque. Removing its declaration and correcting
+/// its placeholders lets the user keep running the program they named.
+#[test]
+fn an_undeclared_cursor_agent_command_keeps_its_own_words() {
+    let command = farhelm_proto::CommandLaunch {
+        command: "cursor-agent --model 'literal name'".into(),
+        agent: None,
+        custom_agent: None,
+        yolo: false,
+        resume: None,
+    };
+    assert_eq!(
+        super::resolve_launch_request(farhelm_proto::LaunchRequest::Command(command.clone()), None)
+            .unwrap(),
+        farhelm_proto::SessionLaunch::Command(command),
+    );
+}
+
 /// Plain Replace of an agent launch copies its stored launch exactly —
 /// selection, composed start and resume commands — rather than composing
 /// anew through today's catalog.

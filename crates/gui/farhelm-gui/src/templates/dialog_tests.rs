@@ -611,6 +611,31 @@ fn the_bolt_marks_and_clears_through_the_preferences(cx: &mut TestAppContext) {
     assert_eq!(body, serde_json::json!({"quick_launch_template": null}));
 }
 
+/// A stored Cursor binding is still visible and removable. Clearing it must never edit the template itself.
+#[gpui::test]
+fn a_retired_agents_quick_launch_mark_can_be_cleared(cx: &mut TestAppContext) {
+    let saved = template(
+        "old",
+        TemplateFields {
+            agent: Some(LaunchHarness::Cursor),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = open_header(cx, &[saved], Some("old"));
+    click(cx, "templates-button");
+    assert_eq!(bolt_lit(cx, "old"), Some(true));
+    click(cx, "template-bolt-old");
+    let (id, body) = one_write(&mut helm);
+    assert_eq!(body, serde_json::json!({"quick_launch_template": null}));
+    store_and_reply(&mut helm, id, &Preferences::default(), cx);
+    assert_eq!(bolt_lit(cx, "old"), Some(false));
+    click(cx, "template-bolt-old");
+    assert!(
+        helm.commands().is_empty(),
+        "an obsolete choice cannot be marked again"
+    );
+}
+
 /// A template that cannot launch on its own cannot be marked: its bolt is unavailable. A marked template that no longer
 /// qualifies keeps an available bolt, so the mark can still be cleared (R-W7W3F: "A marked template that does not
 /// qualify can still be unmarked").
@@ -1068,7 +1093,7 @@ fn template_bolt_help_clears_the_open_number_menu(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         let tooltip = crate::layers::shown_tooltip(window, cx).expect("the hover reached the bolt");
         let expected =
-            super::shortcuts::bolt_help(false, super::shortcuts::may_mark(&templates[0]));
+            super::shortcuts::bolt_help(false, super::shortcuts::may_mark(&templates[0]), None);
         assert_eq!(tooltip.text.as_ref(), expected);
     });
     if let Some(card) = cx.debug_bounds("tooltip-card") {

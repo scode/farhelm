@@ -401,8 +401,8 @@ impl SessionLaunch {
     /// that model stored the choice; a session in a new recipe-backed
     /// container runs an ordinary launch on a host the helm's registry marks
     /// as the environment's, so this is never a question
-    /// about the host or its provider. A command or legacy launch is never
-    /// retired.
+    /// about the host or its provider. A command can declare a retired agent
+    /// type, but that leaves its terminal and session controls available.
     pub fn is_retired_container(&self) -> bool {
         self.agent_selection()
             .is_some_and(|selection| selection.container.is_some())
@@ -545,7 +545,9 @@ impl SessionLaunch {
     /// compiler bug rather than a user mistake; a command launch's are
     /// the command-launch rules (R-4Y697, R-2XND9). Validity that needs more
     /// than shape (a model the catalog offers, a directory that exists) is
-    /// checked where that knowledge lives.
+    /// checked where that knowledge lives. The helm checks [`LaunchHarness::is_retired`]
+    /// before composing a new launch. Running that check here would also reject
+    /// a launch an older helm already composed on the same protocol.
     pub fn validate_new(&self) -> Result<(), String> {
         match self {
             SessionLaunch::Agent {
@@ -823,6 +825,47 @@ mod tests {
             agent,
             resume: resume.map(str::to_string),
         })
+    }
+
+    /// A supervisor must still accept either form of Cursor launch from a same-protocol
+    /// helm. The omitted agent permission counts as YOLO, while a command keeps the
+    /// user's assertion even when its program happens to be the old launcher binary.
+    #[test]
+    fn resolved_cursor_launches_keep_their_wire_shape_and_permissions() {
+        let agent = serde_json::json!({
+            "kind": "agent",
+            "selection": {"harness": "cursor", "model": "auto", "effort": null, "permissions": null},
+            "start": ["cursor-agent", "--model", "auto", "{farhelm_args}"],
+            "resume": null,
+        });
+        let command = serde_json::json!({
+            "kind": "command", "agent": "cursor", "command": "cursor-agent {farhelm_args}",
+            "yolo": false, "resume": null,
+        });
+        for (json, yolo) in [(agent, true), (command, false)] {
+            let launch: SessionLaunch = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(launch.agent_type(), Some(LaunchHarness::Cursor));
+            assert_eq!(launch.agent_kind(), AgentKind::Generic);
+            assert!(!launch.has_resume());
+            assert!(!launch.is_retired_container());
+            assert_eq!(launch.yolo(), Some(yolo));
+            launch.validate_new().unwrap();
+            if let Some(selection) = launch.agent_selection() {
+                for named in [false, true] {
+                    launch
+                        .validate_initial_prompt(Some("--help"), named)
+                        .unwrap();
+                }
+                assert_eq!(
+                    selection
+                        .harness
+                        .initial_prompt_arguments("--help")
+                        .unwrap(),
+                    ["--", "--help"]
+                );
+            }
+            assert_eq!(serde_json::to_value(&launch).unwrap(), json);
+        }
     }
 
     /// Spec: the command-launch rules (R-4Y697, R-2XND9), as one table —

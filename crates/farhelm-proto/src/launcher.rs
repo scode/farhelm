@@ -11,8 +11,8 @@
 //!
 //! Nothing here validates a launch as a whole; that is the
 //! helm's compiler for an agent launch and [`crate::CommandLaunch::validate`]
-//! for a command launch. Quick-launch eligibility only checks whether the active
-//! kind has its required agent or command. Applying a template checks whether
+//! for a command launch. Quick-launch eligibility checks for a retired choice
+//! and whether the active kind has its required agent or command. Applying a template checks whether
 //! each of its fields APPLIES to the launcher it is applied to.
 
 use serde::{Deserialize, Serialize};
@@ -54,7 +54,10 @@ impl LaunchCatalogModel {
 
     /// A family word selects only the current catalog row, even when the same family has older selectable IDs.
     pub fn matches_family_word(&self, query: &str) -> bool {
-        self.latest && !self.family.is_empty() && self.family.eq_ignore_ascii_case(query)
+        !self.harness.is_retired()
+            && self.latest
+            && !self.family.is_empty()
+            && self.family.eq_ignore_ascii_case(query)
     }
 }
 
@@ -62,9 +65,7 @@ impl LaunchCatalogModel {
 /// The helm tests that this list exactly matches the families it serves.
 pub const CATALOG_FAMILIES: &[&str] = &[
     "astra",
-    "auto",
     "carbon",
-    "composer",
     "fable",
     "glm",
     "glm-flash",
@@ -219,6 +220,7 @@ pub fn reconcile_harness_selection(
         let in_source = source.catalog_model_id(model);
         catalog
             .iter()
+            .filter(|candidate| !candidate.harness.is_retired())
             .filter(|candidate| {
                 (candidate.id == in_destination && (candidate.latest || candidate.harness == rows))
                     || (model_owner != Some(harness)
@@ -439,6 +441,12 @@ pub fn stacked_quick_launch_eligible<'t>(
     let mut has_custom_agent = false;
     let mut command = None;
     for fields in templates {
+        // A retired choice fails application at this step, even if a later template
+        // would overwrite it or switch tabs. An existing mark can still be cleared
+        // (R-W7W3F).
+        if fields.agent.is_some_and(LaunchHarness::is_retired) {
+            return false;
+        }
         if let Some(next) = fields.kind {
             kind = next;
         }
@@ -574,7 +582,8 @@ pub fn check_new_template_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Refuse templates whose names, commands or size cannot be safely edited.
+/// Check a template before saving it. A stored template may still name a retired
+/// agent type so the user can see and correct the field.
 /// Session names and commands cannot contain controls or invisible formatting
 /// characters: the single-line editor cannot show or preserve them. Every save path shares
 /// this check; applying an already stored template does not run it, so legacy
@@ -587,6 +596,11 @@ pub fn check_new_template_name(name: &str) -> Result<(), String> {
 /// of the launch. Requirements that depend on the assembled launch, such as
 /// which placeholders the command may use, are checked when it is launched.
 pub fn check_template_shape(template: &LaunchTemplate) -> Result<(), String> {
+    if let Some(agent) = template.fields.agent {
+        agent
+            .require_offered()
+            .map_err(|reason| format!("agent type {reason}"))?;
+    }
     if (template.fields.host.is_some() && template.fields.launch_target().is_some())
         || (template.fields.recipe.is_some() && template.fields.target.is_some())
     {
@@ -900,6 +914,9 @@ pub fn apply_template(
 
     // 2. The agent type, which each kind keeps in its own field.
     if let Some(agent) = fields.agent {
+        agent
+            .require_offered()
+            .map_err(|reason| refuse("agent type", reason))?;
         match kind {
             LauncherKind::Agent => {
                 let selection = LaunchSelection {
@@ -1030,7 +1047,7 @@ pub fn apply_template(
             let owners: Vec<LaunchHarness> = context
                 .catalog
                 .iter()
-                .filter(|entry| entry.id == model.as_str())
+                .filter(|entry| !entry.harness.is_retired() && entry.id == model.as_str())
                 .map(|entry| entry.harness)
                 .collect();
             next.harness = match owners.as_slice() {
@@ -1057,7 +1074,10 @@ pub fn apply_template(
                     // it: a bare OpenCode name another type also lists is
                     // OpenCode's (`LaunchHarness::catalog_model_id`).
                     let spelled = harness.catalog_model_id(model);
-                    let mut known = context.catalog.iter().filter(|entry| entry.id == spelled);
+                    let mut known = context
+                        .catalog
+                        .iter()
+                        .filter(|entry| !entry.harness.is_retired() && entry.id == spelled);
                     if harness.uses_custom_catalog() {
                         crate::custom_agents::validate_model_or_effort(model)
                             .map_err(|reason| refuse("model", reason.into()))?;
@@ -1838,6 +1858,93 @@ mod tests {
             known_recipes: &[],
             known_places: &[],
             host_fixed,
+        }
+    }
+
+    /// A saved Cursor field stays readable for repair on either tab. Even a later
+    /// template changing the agent cannot make the original edit applicable.
+    #[test]
+    fn a_cursor_template_requires_repair_before_save_or_application() {
+        let context = context(&[], &[], false);
+        for json in [
+            r#"{"agent":"cursor","permissions":null}"#,
+            r#"{"kind":"command","agent":"cursor","command":"run {farhelm_args}","yolo":false}"#,
+        ] {
+            let mut saved = template("saved", serde_json::from_str(json).unwrap());
+            assert_eq!(saved.fields.agent, Some(LaunchHarness::Cursor));
+            let error = check_template_shape(&saved).unwrap_err();
+            assert!(
+                error.contains("agent type") && error.contains("Cursor"),
+                "{error}"
+            );
+            assert!(!quick_launch_eligible(&saved.fields));
+
+            let replacement = template(
+                "other",
+                TemplateFields {
+                    agent: Some(LaunchHarness::Claude),
+                    ..Default::default()
+                },
+            );
+            assert!(!stacked_quick_launch_eligible([
+                &saved.fields,
+                &replacement.fields
+            ]));
+            let refusal =
+                apply_templates(&LauncherState::default(), [&saved, &replacement], &context)
+                    .unwrap_err();
+            assert_eq!(refusal.template, "saved");
+            assert_eq!(refusal.field, "agent type");
+            assert!(refusal.reason.contains("Change or remove"), "{refusal}");
+
+            saved.fields.agent = replacement.fields.agent;
+            check_template_shape(&saved).unwrap();
+            assert!(quick_launch_eligible(&saved.fields));
+            let repaired = apply_template(&LauncherState::default(), &saved, &context).unwrap();
+            if let Some(command) = saved.fields.command {
+                assert_eq!(repaired.command, command);
+                assert_eq!(repaired.command_agent, Some(LaunchHarness::Claude));
+            } else {
+                assert_eq!(repaired.harness, Some(LaunchHarness::Claude));
+            }
+        }
+    }
+
+    /// Even an old catalog must neither infer Cursor nor reserve its model IDs against
+    /// literal use by another harness. The model on its own is still a valid partial template.
+    #[test]
+    fn cursor_model_ids_need_an_explicit_agent() {
+        for (id, family) in [("auto", "auto"), ("composer-2.5", "composer")] {
+            assert!(!is_catalog_family_word(family));
+            for latest in [true, false] {
+                let catalog = [LaunchCatalogModel {
+                    id: id.into(),
+                    family: family.into(),
+                    latest,
+                    harness: LaunchHarness::Cursor,
+                    efforts: vec![],
+                }];
+                assert!(!catalog[0].matches_family_word(family));
+                let context = context(&catalog, &[], false);
+                let saved = template(
+                    "model",
+                    TemplateFields {
+                        model: Some(Some(id.into())),
+                        ..Default::default()
+                    },
+                );
+                check_template_shape(&saved).unwrap();
+                let refusal =
+                    apply_template(&LauncherState::default(), &saved, &context).unwrap_err();
+                assert_eq!(refusal.field, "model");
+                let state = LauncherState {
+                    harness: Some(LaunchHarness::Claude),
+                    ..Default::default()
+                };
+                let applied = apply_template(&state, &saved, &context).unwrap();
+                assert_eq!(applied.model_owner, state.harness);
+                assert_eq!(applied.model.as_deref(), Some(id));
+            }
         }
     }
 
@@ -2633,7 +2740,7 @@ mod tests {
             efforts: vec![LaunchEffort::Low],
         }];
         let fields = TemplateFields {
-            agent: Some(LaunchHarness::Cursor),
+            agent: Some(LaunchHarness::Claude),
             model: Some(Some("gpt-6-astra".into())),
             ..TemplateFields::default()
         };
@@ -2643,9 +2750,9 @@ mod tests {
             &context(&catalog, &[], false),
         )
         .unwrap();
-        assert_eq!(applied.harness, Some(LaunchHarness::Cursor));
+        assert_eq!(applied.harness, Some(LaunchHarness::Claude));
         assert_eq!(applied.model.as_deref(), Some("gpt-6-astra"));
-        assert_eq!(applied.model_owner, Some(LaunchHarness::Cursor));
+        assert_eq!(applied.model_owner, Some(LaunchHarness::Claude));
     }
 
     /// Spec: a template's stored JSON distinguishes a field left out from a

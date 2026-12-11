@@ -7,13 +7,9 @@ on the version that produced it, and `--upgrade-only` upgrades without running t
 
 Each harness is upgraded with the vendor's own updater, never by reinstalling through a package manager the agent
 guesses at, because the updater knows how its CLI was installed (npm prefix, bun, a self-managed versions directory).
-Two updaters were broken on 2026-11-22, so those harnesses fall back to the vendor's documented `curl | bash`
-installer, and only after the updater fails:
-
-- `cursor-agent update` (2026.10.14) failed with `[unauthenticated] Error` while `cursor-agent status` reported a
-  working login. Cursor's installer upgraded it.
-- `goose update` (1.60.2) panicked in Sigstore verification ("no sigstore-crypto CryptoProvider installed") after
-  downloading the archive. Goose's installer does not do that verification, so the fallback trusts GitHub's HTTPS alone.
+Goose falls back to the vendor's documented installer only after the updater fails. On 2026-11-22 `goose update`
+(1.60.2) panicked in Sigstore verification ("no sigstore-crypto CryptoProvider installed") after downloading the
+archive. Goose's installer skips that verification, so the fallback trusts GitHub's HTTPS alone.
 
 Every updater and installer runs in a transient systemd user scope of its own (`run_updater`), so nothing it starts in
 the background can swap a binary after the upgrade step is over.
@@ -60,7 +56,7 @@ class Recipe(NamedTuple):
     installer_env: dict[str, str] = {}
 
 
-# Keyed by drift case name, which is not always the binary name (antigravity is `agy`, cursor is `cursor-agent`).
+# Keyed by drift case name, which can differ from the binary name (antigravity is `agy`).
 RECIPES: dict[str, Recipe] = {
     "claude": Recipe("claude", ("claude", "update")),
     "codex": Recipe("codex", ("codex", "update")),
@@ -86,7 +82,6 @@ RECIPES: dict[str, Recipe] = {
     # `--self` updates pi itself, which is also what a bare `pi update` does; installed extensions are left alone.
     "pi": Recipe("pi", ("pi", "update", "--self")),
     "omp": Recipe("omp", ("omp", "update")),
-    "cursor": Recipe("cursor-agent", ("cursor-agent", "update"), installer_url="https://cursor.com/install"),
     "opencode": Recipe("opencode", ("opencode", "upgrade")),
 }
 

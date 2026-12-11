@@ -52,8 +52,8 @@ Declaring the agent type gives the session what Farhelm does for that agent, as 
 Codex's and Muse's reading of the screen, including showing when the agent waits for you (for Muse, only at its
 directory-trust question), and conversation tracking for Claude, Codex, Muse, Goose, OMP, Pi,
 [Grok](/docs/agents/grok/#setup) and [Antigravity](/docs/agents/antigravity/#set-up-restart). Grok and Antigravity use
-the hook setup switch on their own Settings pages. Declaring Cursor or OpenCode gives no tracking, since Farhelm has
-none for them. A declared custom agent uses the
+the hook setup switch on their own Settings pages. Farhelm can't track [OpenCode](/docs/agents/opencode/) conversations.
+A declared custom agent uses the
 [custom-agent reporter](/docs/agents/custom-agents/contract/#3-reporting-the-active-conversation) and always counts as
 YOLO. The command's declaration enables its reporter directly, even if the registered agent has reporting disabled.
 
@@ -109,4 +109,5 @@ and the limitations of remote login callbacks. A command can ask explicitly with
 ## Reusing a command
 
 Save a command and its fields as a [launch template](/docs/using/launch-templates/) to start it again without typing it,
-or choose **Clone** on a session started from it.
+or choose **Clone** on a session started from it. If you declared Cursor in an earlier release,
+[change or clear the declaration](/docs/agents/cursor/#start-another-session) before running the command again.

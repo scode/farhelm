@@ -13,7 +13,7 @@ server, not only private ones) and R-5Q8F9 (the app has no loading state after a
 
 ## Details
 
-Bucket: `other`. From the trailing review of `b2d540a8..0707b891` (run bfc60e63-3574-41fe-ad2f-3f5afa0bed46). The 21
+Bucket: `other`. From the trailing review of `b2d540a8..0707b891` (run bfc60e63-3574-41fe-ad2f-3f5afa0bed46). The 20
 sections below are the reviewers' records, copied from their findings logs; line numbers are against the reviewed commit
 each names (the tip above unless a section says otherwise).
 
@@ -642,30 +642,6 @@ Confidence: confirmed.
 proposed_drop: none
 
 possible_cover: none
-
-### R-DTKM4 points to a harness list in the global part that does not exist.
-
-Reviewer record `p08/f1` (finding); location: CONTRACT/session-creation.md:196.
-
-Reviewer's TLDR: The session-creation spec says the known agent types are 'Claude Code, Codex and the other harnesses
-the global part lists', but the global product part lists no harnesses. A reader looking for the authoritative list of
-agent types the Agent tab can start is sent to a file that does not have it.
-
-CONTRACT/session-creation.md:196 (detail of R-DTKM4). The old text (spec-lore/frozen/SPEC.md lines 58-59, unit P0012.1)
-said 'Claude Code, Codex, and the other harnesses under Topology'; the migration rewrote 'under Topology' as 'the global
-part lists'. CONTRACT/global.md at the tip names no harness besides Claude Code and Codex in its intro paragraph (grep
-for Goose/Cursor/OpenCode/Antigravity in CONTRACT/global.md finds nothing). The per-harness list now lives in the
-harness parts (CONTRACT/harness-*.md) and agent-integration.md, and R-QD59H in the same file enumerates harnesses
-itself. Fix: point to the part that actually holds the list (likely CONTRACT/agent-integration.md or the harness-*
-parts), or drop the clause.
-
-Reviewer's suggested bucket: other (documentation cross-reference; no security or data consequence).
-
-Confidence: confirmed.
-
-proposed_drop: none.
-
-possible_cover: none.
 
 ### The session-creation part says every refused quick launch gets the bordered alert, but a quick launch refused by its templates shows a plain line.
 

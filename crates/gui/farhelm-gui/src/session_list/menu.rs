@@ -90,7 +90,8 @@
 //! question its Replace met or its interrupted card's Replace question is open, every command here is unavailable
 //! ([`refused`]; R-DEXZZ: an open lifecycle confirmation or a pending request refuses another lifecycle action);
 //! opening the session stays possible, and other sessions' menus are untouched. Replace also waits for a host change
-//! ([`launch_wait`]). A refusal or a notice from the helm shows inside the menu as well as on the row, since the open
+//! ([`launch_wait`]). If the launch can't be copied, plain Replace points to Replace with so the user can edit it.
+//! A refusal or a notice from the helm shows inside the menu as well as on the row, since the open
 //! menu covers the row's own copy ([`super::outcome`]).
 //!
 //! **The button's reveal.** The button is drawn on every row but shows only while there is a reason to: the pointer is
@@ -1152,19 +1153,21 @@ impl RowMenu {
         .disabled(
             launcher_busy || environment.is_some_and(|host| !host.permits_launch_preparation()),
         );
+        let cannot_copy = replace::unavailable(row);
+        let replace_wait = launch_wait.or(cannot_copy);
         let replace = lifecycle(
             "session-menu-replace",
             Icon::Replace,
             "Replace",
-            launch_wait.unwrap_or_else(|| replace::menu_help(row)),
-            if row.info.launch.is_shell() {
+            replace_wait.unwrap_or_else(|| replace::menu_help(row)),
+            cannot_copy.unwrap_or(if row.info.launch.is_shell() {
                 "Fresh shell, same settings"
             } else {
                 "Fresh conversation, same settings"
-            },
+            }),
             LifecycleCommand::Replace,
         )
-        .disabled(busy || launch_wait.is_some() || frozen);
+        .disabled(busy || replace_wait.is_some() || frozen);
         let stop = lifecycle(
             "session-menu-stop",
             Icon::Stop,

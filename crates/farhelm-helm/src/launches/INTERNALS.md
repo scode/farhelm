@@ -68,8 +68,8 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
   custom names become `opencode/<model>`, and YOLO is `--auto`.
 - R-BW4QS: OpenCode has an empty effort vocabulary, the generic activity classifier and no resume template, so Farhelm
   claims no effort or conversation-lifecycle contract for it.
-- R-S701A: Cursor maps to the Generic kind with no resume or capture, launches `cursor-agent` and uses `--model` only;
-  the UI discloses the missing tracking and Resume.
+- R-S701A: A saved Cursor launch retains the Generic integration with no resume or capture. The helm refuses new Cursor
+  choices and declarations before compilation.
 - R-KAHKF: Bash and Zsh run `bash`/`zsh` from PATH after the ordinary launch setup; their Farhelm argument slot stays
   empty and they get no resume command or agent option.
 - R-EQPCN: Grok's dedicated agent kind keeps its ownership policy across helm and supervisor storage; status comes from
@@ -94,8 +94,7 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
   templates through `fill_slots`, without parsing captured locator provenance; a direct launch keeps its start argv.
 - R-DV4XK: Muse named starts use its ordinary `resume <uuid>` template; a Muse fallback suffix remains only for older
   stored launches with no resume command.
-- R-96WEK: Cursor and OpenCode get one-time named-start suffixes in the helm only (`--resume`, `--session`); their
-  ordinary resume stays absent.
+- R-96WEK: OpenCode gets a one-time `--session` named-start suffix in the helm only. Its ordinary resume stays absent.
 - R-XZ82Q: Exhaustive per-harness facts say whether a named start is offered, takes a session file and can report
   afterwards; labels stay in the UI composer.
 - R-VFZYM: A custom agent's named start takes the one-time `AgentVerb::Create.conversation` selector and the same resume
@@ -337,15 +336,11 @@ these are deliberate.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::opencode_refuses_an_unsupported_effort, review
 
-### R-S701A: Cursor
-
-Beyond R-HPYP7 (Cursor launches without conversation tracking or Resume): the structured harness maps to the existing
-Generic integration kind, with no resume template or capture machinery, and has no separate effort flag. The UI keeps
-the Cursor harness in launch intent.
+### R-S701A: Saved Cursor launches
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::helm_shaped_launches_get_the_restart_the_helm_composed_for,
-test:crates/farhelm-helm/src/launches.rs::cursor_launches_preserve_intent_without_conversation_integration
+test:crates/farhelm-helm/src/launches.rs::saved_cursor_launches_stay_generic_but_cannot_be_compiled_or_named
 
 ### R-KAHKF: Bash and Zsh
 
@@ -431,9 +426,7 @@ test:crates/farhelm-helm/src/launches.rs::named_start_uses_resume_argv_without_s
 enforced_by: test:crates/farhelm-helm/src/launches.rs::older_muse_launches_keep_named_start_without_backfilling_resume,
 test:crates/farhelm-helm/src/launches.rs::named_start_uses_resume_argv_without_storing_the_selector
 
-### R-96WEK: Cursor and OpenCode named starts
-
-Cursor's suffix is `--resume` and OpenCode's `--session`.
+### R-96WEK: OpenCode named starts
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::named_start_uses_resume_argv_without_storing_the_selector, review
 
@@ -453,7 +446,7 @@ test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::a_custom_named_start_
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::each_catalog_family_has_one_latest_per_harness,
 test:crates/farhelm-helm/src/launches.rs::grok_family_keeps_the_older_id_and_uses_its_successor,
-test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_custom_cursor_spelling
+test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_custom_claude_spelling
 
 ### R-T25SQ: Folding models against the whole catalog
 
@@ -463,7 +456,7 @@ was recognized. The GUI and the helm compiler apply the same rule to typed model
 borrows another's rows (Antigravity (ACP) reads Antigravity (TUI)'s) is folded as the lender: those rows are its own
 models, not foreign ones, and they never reserve a spelling against the lender.
 
-enforced_by: test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_custom_cursor_spelling,
+enforced_by: test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_custom_claude_spelling,
 test:crates/farhelm-helm/src/launches.rs::shared_models_keep_owner_and_goose_modes_do_not_cross_harnesses,
 test:crates/farhelm-proto/src/launcher.rs::a_direct_variant_shares_its_drivers_models_without_owning_them, review
 

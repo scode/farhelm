@@ -852,6 +852,14 @@ impl TemplatesDialog {
         let marked = bindings.is_marked(&template.name);
         let eligible = shortcuts::may_mark(template);
         let bound = bindings.key_of(&template.name);
+        // A saved shortcut can outlive the agent type. Its key and mark still work as bindings, but
+        // neither a direct launch nor a sequence can apply the template until the user repairs it.
+        let retired = template
+            .fields
+            .agent
+            .and_then(|agent| agent.require_offered().err());
+        let bolt_help = shortcuts::bolt_help(marked, eligible, retired.as_deref());
+        let key_help = shortcuts::key_help(eligible, bound, retired.as_deref());
         let weak = cx.weak_entity();
         let weak_open = weak.clone();
 
@@ -863,7 +871,7 @@ impl TemplatesDialog {
                 .text("Quick launch ")
                 .host(&name)
                 .accessible_name(),
-            HoverHelp::tooltip(shortcuts::bolt_help(marked, eligible)).beside_list(false),
+            HoverHelp::tooltip(bolt_help).beside_list(false),
             Role::Button,
         )
         .tier(Tier::QuickMark { lit: marked })
@@ -901,7 +909,7 @@ impl TemplatesDialog {
                 .text("Number shortcut ")
                 .host(&name)
                 .accessible_name(),
-            HoverHelp::tooltip(shortcuts::key_help(eligible, bound)).beside_list(false),
+            HoverHelp::tooltip(key_help).beside_list(false),
             Role::Button,
         )
         .tier(Tier::NumberKey {

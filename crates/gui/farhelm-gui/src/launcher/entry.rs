@@ -370,13 +370,16 @@ fn unsupported_resume_reason(harness: LaunchHarness) -> String {
 /// The old app's `restart_with_reason` (`session_view.rs` at the reference commit): a legacy launch is never changed
 /// (Replace with is the way), an agent launch can be edited when its conversation can be resumed or it can take a
 /// named one (a stored resume command, or a directly integrated agent's protocol: R-0B625), and a command launch when
-/// it declared an agent type and a resume command and its conversation can be resumed. A retired container session
-/// supports Delete only.
+/// it declared an agent type and a resume command and its conversation can be resumed. Restart with holds the
+/// agent type fixed, so only Replace with can repair a retired choice. A retired container supports Delete only.
 pub(super) fn restart_with_reason(row: &SessionRow) -> Option<HostSentence> {
     let info = &row.info;
     let offer = info.restart_offer;
     if info.launch.is_retired_container() {
         return Some(restart_with_menu_reason(RETIRED_CONTAINER_REASON));
+    }
+    if let Some(reason) = crate::session_list::replace::retired_agent_reason(row) {
+        return Some(restart_with_menu_reason(reason));
     }
     if info.launch.is_shell() {
         return Some(restart_with_menu_reason(

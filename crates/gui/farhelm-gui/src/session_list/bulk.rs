@@ -61,7 +61,7 @@
 //! ([`startable`]), the state a host reboot leaves a fleet in, so that one press starts them all again instead of one
 //! at a time:
 //!
-//! - **Restart when possible, Replace when not**, its hover help. Each session gets its own Restart when its
+//! - **Restart when possible, Replace when not**, its hover help. Each eligible session gets its own Restart when its
 //!   conversation can be resumed ([`super::restart::offered`]), and its own Replace otherwise ([`How::of`]), so a
 //!   session that can resume is never started over. Each is the request its row's action sends when it asks nothing:
 //!   Restart with the consent of a click that asked nothing, and Replace with the drawn row's Delete guard.
@@ -74,14 +74,15 @@
 //!   independently, each row held in the operation store until its turn, a refusal on its own row, and the batch's own
 //!   marks cleared once it finishes. A row shows "Restarting…" or "Replacing…" once its request has waited two seconds
 //!   ([`super::outcome::row_wait_line`]), and a Replace's YOLO question asks on its row ([`super::replace_yolo`]).
-//! - **What it leaves out.** A retired session, silently and keeping its mark, as Stop leaves it; a session whose
-//!   environment is being deleted, with that reason; one whose environment is suspended, stopped or changing, with
+//! - **What it leaves out.** A retired containerized session, silently and keeping its mark, as Stop leaves it.
+//!   A session that needs a launch edit keeps its mark too but gets a line pointing to Replace with. Other omissions
+//!   include a session whose environment is being deleted, with that reason; one suspended, stopped or changing, with
 //!   [`ENVIRONMENT_FROZEN`]'s line; one already starting (a second press), silently; and, at its turn, one whose
 //!   commands are refused ([`not_started`]), one that changed since the press ([`CHANGED_WHILE_WAITING`]), or any row
 //!   while a host change is in flight ([`super::menu::refuse_for_host_change`]). While a host change is in flight the
 //!   bar draws it busy with that reason ([`super::menu::launch_wait`]), and while no target could start it draws it
-//!   unavailable with [`NONE_CAN_START`]. A session on a host the helm cannot reach is still sent, as the open
-//!   session's header sends it, and the helm's refusal stays on its row.
+//!   unavailable with the reason ([`DrawnStart::unavailable`]). An eligible session on a host the helm cannot reach
+//!   is still sent, as the open session's header sends it, and the helm's refusal stays on its row.
 //! - **Focus and marks.** A press from the keyboard hands focus to "N marked", since the button goes once a restarted
 //!   session lists as running, and a Replace counts "moved on" from the press however late its turn comes. The batch clears its own
 //!   targets' marks when it finishes, as Stop's and Delete's do; a row it left out keeps its mark.
@@ -430,28 +431,42 @@ enum How {
     Replace(DeleteGuard),
 }
 
+/// Why this row needs an individual decision. Skipping confirmations can authorize ending a running program,
+/// but it can't choose a different launch for the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CannotStart {
+    WouldEnd,
+    NeedsEdit(&'static str),
+}
+
 impl How {
     /// The name a Replace's not-started line leads with, also for a row that gets no Replace ([`StartTarget::how`]).
     const REPLACE: &'static str = "Replace";
 
-    /// What `row` gets, with Skip session confirmations as `skipped`, or `None` for a row the batch must not Replace
+    /// What `row` gets, with Skip session confirmations as `skipped`, or the reason the batch must not Replace it
     /// unasked. Never a Replace of a session that can resume: R-3XDE5 makes Restart the one way a conversation
     /// survives. A Replace with confirmations skipped carries the drawn row's own guard, as the row's Replace does
     /// then. With confirmations on, the row's own Replace would ask, so the batch replaces only a row showing nothing
     /// alive, and with that guard. Anything else (a terminal tab still open, a live agent beside a missing terminal, or
-    /// a directly integrated agent's Error, whose agent may still run) gets `None`: the helm creates the replacement
+    /// a directly integrated agent's Error, whose agent may still run) gets `WouldEnd`: the helm creates the replacement
     /// before it removes the source, so a guard refusing that removal would leave two sessions rather than none, and
     /// the row's own Replace question is where ending what still runs is authorized.
-    fn of(row: &SessionRow, skipped: bool) -> Option<How> {
+    fn of(row: &SessionRow, skipped: bool) -> Result<How, CannotStart> {
+        // A legacy command can still resume its conversation even though Farhelm can't copy the launch.
         if restart::offered(row) {
-            return Some(How::Restart {
+            return Ok(How::Restart {
                 stop_if_running: restart::direct_consent(row, skipped),
             });
         }
-        if skipped {
-            return Some(How::Replace(delete::guard(row)));
+        if let Some(reason) = replace::unavailable(row) {
+            return Err(CannotStart::NeedsEdit(reason));
         }
-        delete::shows_nothing_alive(row).then_some(How::Replace(DeleteGuard::NothingAlive))
+        if skipped {
+            return Ok(How::Replace(delete::guard(row)));
+        }
+        delete::shows_nothing_alive(row)
+            .then_some(How::Replace(DeleteGuard::NothingAlive))
+            .ok_or(CannotStart::WouldEnd)
     }
 
     /// The work its row is held as and sends.
@@ -478,11 +493,10 @@ impl How {
 struct StartTarget {
     key: String,
     host: i64,
-    /// `None` for a row the batch must not Replace unasked ([`How::of`]), which keeps its mark and gets
-    /// [`REPLACE_WOULD_END`]'s line.
-    how: Option<How>,
+    /// Rows the batch can't replace keep their marks and show the reason alongside the row.
+    how: Result<How, CannotStart>,
     /// Whether its environment was frozen or being deleted when the bar drew ([`frozen_or_deleting`]), so that the bar
-    /// can tell whether any target can start at all ([`DrawnStart::none_can_start`]). The press reads it again.
+    /// can tell whether any target can start at all ([`DrawnStart::unavailable`]). The press reads it again.
     held_back: bool,
 }
 
@@ -523,10 +537,16 @@ pub(super) const CHANGED_WHILE_WAITING: &str =
     "not started, the session changed while it waited for its turn. Try again.";
 
 /// The marked bar's Restart/Replace's hover help while no marked session it would act on can start from the bar
-/// ([`DrawnStart::none_can_start`]), as Stop and Delete say why while they are drawn unavailable.
+/// ([`DrawnStart::unavailable`]), as Stop and Delete say why while they are drawn unavailable.
 pub(super) const NONE_CAN_START: &str = "None of the marked sessions can start from here: each may still have \
                                          something running that Replace would end, or its environment is \
                                          suspended, stopped, changing or being deleted";
+
+/// The disabled bar is the only place to explain a combination of refusals. The user can't press it to see
+/// which reason applies to each row.
+const MIXED_REFUSALS: &str = "None of the marked sessions can start from here. Use Replace with… for sessions \
+    created before launch kinds or agent types Farhelm no longer offers. Replace may also end something running, \
+    or a session's environment may be suspended, stopped, changing or being deleted";
 
 /// Why a bulk Restart/Replace left a row out whose environment is suspended, stopped or changing, where the supervisor's
 /// lifecycle verbs are withheld ([`super::environment::Environment::frozen`]). The app's own words, as for
@@ -584,14 +604,22 @@ impl DrawnStart {
         }
     }
 
-    /// Whether no target could start from the bar now: each would be left out at the press, as one whose Replace would
-    /// end something still running or one in an environment that withholds the request. The bar then draws the button
-    /// unavailable with [`NONE_CAN_START`] as its help, as the plan offers it only while at least one marked session can
-    /// be restarted or replaced.
-    pub(super) fn none_can_start(&self) -> bool {
-        self.targets
-            .iter()
-            .all(|target| target.how.is_none() || target.held_back)
+    /// One eligible row is enough to run the batch. If none can run, show the specific explanation when all
+    /// rows share it. The disabled control can't be pressed to see the per-row refusals.
+    pub(super) fn unavailable(&self) -> Option<&'static str> {
+        let mut reason = None;
+        for target in &self.targets {
+            let why = match (target.held_back, target.how) {
+                (false, Ok(_)) => return None,
+                (false, Err(CannotStart::NeedsEdit(why))) => why,
+                (true, _) | (false, Err(CannotStart::WouldEnd)) => NONE_CAN_START,
+            };
+            reason = Some(match reason {
+                Some(previous) if previous != why => MIXED_REFUSALS,
+                _ => why,
+            });
+        }
+        Some(reason.unwrap_or(NONE_CAN_START))
     }
 }
 
@@ -686,7 +714,7 @@ impl Queued {
             .read(cx)
             .collections()
             .get::<SessionRow>(&start.key)
-            .is_some_and(|row| !startable(row) || How::of(row, start.skipped) != Some(start.how))
+            .is_some_and(|row| !startable(row) || How::of(row, start.skipped) != Ok(start.how))
     }
 
     /// Refuse a start while a host change is in flight, leaving the row the reason ([`menu::refuse_for_host_change`]),
@@ -1149,8 +1177,8 @@ impl SessionList {
     /// asking nothing (the module docs' "Restart/Replace"). A reset invalidates the press, and a bulk question still
     /// open leaves it in charge, as for Stop and Delete. A row whose Restart or Replace is already held or in flight
     /// (an earlier press, a double click) is left alone without a line, since it is starting already. A row that
-    /// cannot start now keeps its mark and gets a line saying why: its environment being deleted or frozen, or a
-    /// Replace that would end something it may still run. The rest go to [`Self::run_batch`], whose admission refuses
+    /// cannot start now keeps its mark and gets a line naming its frozen or deleting environment, a needed launch edit,
+    /// or a Replace that would end something it may still run. The rest go to [`Self::run_batch`], whose admission refuses
     /// a busy row and whose turns refuse a changed row or a start while a host change is in flight.
     ///
     /// When the button itself holds focus (a press from the keyboard), focus moves to "N marked" before the batch runs,
@@ -1179,8 +1207,8 @@ impl SessionList {
                 continue;
             }
             let (work, label) = match target.how {
-                Some(how) => (how.work(), how.label()),
-                None => (Work::Replace, How::REPLACE),
+                Ok(how) => (how.work(), how.label()),
+                Err(_) => (Work::Replace, How::REPLACE),
             };
             // Read now rather than when the bar drew: an environment that began deleting, suspended or started
             // changing since would refuse the request anyway, and its line says why where the helm's would not.
@@ -1191,8 +1219,13 @@ impl SessionList {
             });
             match (refusal, target.how) {
                 (Some(reason), _) => leave_line(key, work, label, reason, cx),
-                (None, None) => leave_line(key, work, label, REPLACE_WOULD_END, cx),
-                (None, Some(how)) => queued.push(Queued::Start(QueuedStart {
+                (None, Err(CannotStart::WouldEnd)) => {
+                    leave_line(key, work, label, REPLACE_WOULD_END, cx)
+                }
+                (None, Err(CannotStart::NeedsEdit(reason))) => {
+                    leave_line(key, work, label, &format!("not started. {reason}."), cx)
+                }
+                (None, Ok(how)) => queued.push(Queued::Start(QueuedStart {
                     key: key.clone(),
                     host: target.host,
                     how,

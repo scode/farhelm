@@ -68,6 +68,29 @@ fn repo(owner: &str, name: &str) -> GithubRepo {
 
 // ---- Which setups, in what order -----------------------------------------------------------------------------------
 
+/// The newest Cursor launch can still supply New's folder. Neither the search nor the strip may
+/// offer its setup, even when it would be the most frequent one in that folder.
+#[test]
+fn a_retired_setup_keeps_its_folder_but_is_never_offered_again() {
+    let retired = launch("/work", selection(LaunchHarness::Cursor));
+    let history = history(vec![
+        retired.clone(),
+        retired,
+        launch("/other", selection(LaunchHarness::Muse)),
+        launch("/work", selection(LaunchHarness::Codex)),
+    ]);
+    assert_eq!(remembered_folder(&history), "/work");
+    let filter = RecentFilter::default();
+    assert_eq!(
+        harnesses(&ranked(&history, &filter, None)),
+        [LaunchHarness::Muse, LaunchHarness::Codex]
+    );
+    assert_eq!(
+        harnesses(&strip(&history, &filter, DraftDestination::Folder("/work"))),
+        [LaunchHarness::Codex]
+    );
+}
+
 /// A folder destination offers only the setups that launched there, one row per setup however often it launched.
 /// Why: the strip offers what to launch here again, not every launch ever (old
 /// `recents_are_unique_and_scoped_to_the_selected_folder`).
@@ -453,8 +476,8 @@ fn summaries_name_the_setup() {
     }
 }
 
-/// A recent setup omits a Guarded default and shows YOLO explicitly. An old
-/// Cursor setup without a recorded permission uses its current YOLO default.
+/// A setup omits a Guarded default and shows YOLO explicitly. Clone uses the same summary to
+/// show a saved Cursor launch whose omitted permission meant YOLO.
 #[test]
 fn the_guarded_default_goes_unsaid() {
     assert!(uses_guarded_default(&selection(LaunchHarness::Claude)));

@@ -47,9 +47,13 @@
 //!
 //! - **Naming the agents.** `farhelm-proto` declares both enums with a
 //!   generated `ALL`: `LaunchHarness` (what the user picked; `launch.rs`) and
-//!   `AgentKind` (the integration that runs; the crate root). Cursor, OpenCode,
-//!   and Bash and Zsh shell sessions run as `AgentKind::Generic`. Muse shares Claude's positional
-//!   capture and has its own screen reader for work, rest and workspace trust.
+//!   `AgentKind` (the integration that runs; the crate root). `LaunchHarness::ALL`
+//!   includes retired choices so saved launches remain readable. Use
+//!   `LaunchHarness::BUILT_INS` for the choices Farhelm offers and
+//!   `LaunchHarness::is_retired` to check new requests. Existing Cursor
+//!   sessions, OpenCode, Bash and Zsh all run as `AgentKind::Generic`.
+//!   Muse shares Claude's positional capture and has its own screen reader
+//!   for work, rest and workspace trust.
 //! - **When Restart becomes available.** `AgentKind::display_name` and
 //!   `AgentKind::restart_readiness` in the `farhelm-proto` crate root: the
 //!   agent's name for people and the moment it normally reports a
@@ -80,10 +84,9 @@
 //!   `docs/harness-marks.md`. The launcher's harness names and permission
 //!   names are `harness_label` and `permission_name` in
 //!   `crates/gui/farhelm-gui/src/launcher/draft.rs`; its harness chip order
-//!   (checked against `LaunchHarness::BUILT_INS`), Guarded's help before an agent
-//!   is chosen and the Cursor support notice are in
-//!   `crates/gui/farhelm-gui/src/launcher/words.rs`, the permission and effort
-//!   names and help every surface shares are in
+//!   (checked against `LaunchHarness::BUILT_INS`) and Guarded's help before
+//!   an agent is chosen are in `crates/gui/farhelm-gui/src/launcher/words.rs`.
+//!   The permission and effort names and help every surface shares are in
 //!   `crates/gui/farhelm-gui/src/permission/words.rs`,
 //!   and its conversation selector's label is `conversation_label` in
 //!   `launcher/view/more_options.rs`. The desktop and helm check one-time
@@ -116,7 +119,7 @@
 //! - **What an agent launch runs and resumes with.** The helm's compiler
 //!   (`farhelm-helm/src/launches.rs`): the start command from the choices,
 //!   and `resume_arguments`, the per-harness resume selector the resume
-//!   command adds (none for Cursor and OpenCode).
+//!   command adds (none for OpenCode).
 //! - **Directly integrated agents** (an agent driven over its own protocol,
 //!   such as Antigravity (ACP), rather than through a terminal). Whether a
 //!   kind is one is `AgentKind::stream_kind` in the `farhelm-proto` crate
@@ -161,12 +164,14 @@
 //!   determine which need a live prompt-delivery case.
 //!   Screen readers:
 //!   `screen_reader.rs`, including exhaustive launch-harness permission-footer
-//!   and workspace-trust readers (separate from activity kinds so Muse and
-//!   Cursor remain distinguishable). Its `test-seams` functions
+//!   and workspace-trust readers. These dispatch on the launch harness.
+//!   A saved Cursor session has a permission footer even though it shares
+//!   its activity kind with OpenCode. The `test-seams` functions
 //!   (`read_screen_for_test`, `has_screen_rules_for_test`,
 //!   `recognizes_trust_prompt_for_test`, and the footer ones) are how the live
-//!   drift tests read a real agent's screen the way the sampler does; a reader
-//!   that gains screen or trust rules is picked up there without a second list.
+//!   drift tests read a real agent's screen the way the sampler does. The
+//!   live tests cover offered agents. `status_line_fixtures.rs` also checks
+//!   the permission footers of retired agents.
 //! - **Stateful per-kind behavior in the supervisor** (report admission,
 //!   resume verification, launch provenance):
 //!   `service/core/vendor/<kind>.rs`, dispatched from `service/core.rs` by
@@ -4988,29 +4993,19 @@ mod tests {
         );
     }
 
-    /// Spec: launches shaped exactly as the helm's launch compiler composes
-    /// them get the Restart that compiler intends. A Cursor launch (the
-    /// generic kind, no resume command) has no integration, no resume
-    /// template and offers "no conversation reporting"; an older stored Muse
-    /// launch (no resume command) offers "no resume command" even with a
-    /// captured conversation; and an Antigravity launch behind a custom
-    /// permission set's `--` delimiter fills the captured conversation into
-    /// its `--conversation` option, before the delimiter.
+    /// The stored launch determines what Restart can do, even after the helm
+    /// stops composing that launch. An old Cursor launch has no conversation
+    /// reporting. A Muse launch from before tracking has no resume command
+    /// even with a captured conversation. With custom Antigravity permissions,
+    /// Restart must put the captured ID before the `--` delimiter so the
+    /// agent reads it as an option value.
     ///
-    /// Why: the helm's launch tests pin the composed start and resume
-    /// commands (`crates/farhelm-helm/src/launches.rs`), but the Restart those
-    /// commands lead to is decided here, and the helm no longer links this
-    /// crate to ask (R-8F135). What is copied from those tests is the harness,
-    /// the wrapper prefix, the start and resume argv and the absent custom
-    /// reporting choice, which is all the snapshot reads; the rest of each
-    /// selection is left empty here and differs from the helm's (Cursor's
-    /// YOLO, Antigravity's custom permission set), since the snapshot never
-    /// looks at it. Nothing but comments on both sides keeps the copies
-    /// paired, so a change to either side's argv must update the other. The
-    /// two halves together say that a Cursor session cannot be restarted, an
-    /// older Muse session says why not, and Antigravity's Restart selects the
-    /// conversation rather than passing it as a positional word after the
-    /// delimiter.
+    /// The helm doesn't link the supervisor (R-8F135). Keep the Muse and
+    /// Antigravity examples paired with `crates/farhelm-helm/src/launches.rs`'s
+    /// `older_muse_launches_keep_named_start_without_backfilling_resume` and
+    /// `antigravity_custom_delimiter_keeps_both_conversation_selectors_in_options`.
+    /// Cursor's argv is historical. All three examples omit the selection
+    /// fields the snapshot never reads, including permission options.
     #[test]
     fn helm_shaped_launches_get_the_restart_the_helm_composed_for() {
         fn agent_launch(

@@ -151,9 +151,9 @@ second clippy run on floating stable is needed.
   control socket cannot be created, frame retention on drive failure, and rollback and recovery after a partial pair
   swap, using stand-ins with zero vendor turns)
 - `python3 -B scripts/test-run-harness-drift.py` (runner stand-ins verify category selection, refusal of unmatched named
-  harnesses, one upgrade per harness, HTTPS installer downloads, timeouts, cancellation and verdict retention without
-  vendor turns, and each updater's transient user scope stopping detached workers; the upgrade tests need a systemd user
-  manager and print `SKIPPED` without one)
+  harnesses, upgrade recipes matching the live cases, one upgrade per harness, HTTPS installer downloads, timeouts,
+  cancellation and verdict retention without vendor turns, and each updater's transient user scope stopping detached
+  workers; the upgrade tests need a systemd user manager and print `SKIPPED` without one)
 - `deno test -A scripts/serve-page.ts` (legacy standalone server; agent pages use the `interactive-artifact` skill)
 - `deno test -A scripts/tensorlake/sandbox-tests.ts`, `deno test -A scripts/tensorlake/rust-tests.ts`,
   `deno check scripts/tensorlake/rust-tests.ts` and
@@ -199,10 +199,10 @@ second clippy run on floating stable is needed.
   review requests. The GUI unit tests cover the native highlight and resize calculations, and the render budget that
   fails a scene whose fixture redraws forever.)
 - `python3 -B scripts/gui-goldens.py --self-test` (fetching and publishing the golden references)
-- `python3 -B scripts/test-gui-agent.py` (including the startup dialog override, bounded automatic parking report and
-  retained rejection frames), and one end-to-end run of the GPUI app harness from `.agents/validation.md`
-  (`scripts/gui-agent.py <run dir> start`, a `snapshot` and a `screenshot`, then `stop`), which needs `mutter` and
-  lavapipe
+- `python3 -B scripts/test-gui-agent.py` (including the launch program wrappers, refusal of retired choices in staged
+  history, startup dialog override, bounded automatic parking report and retained rejection frames), and one end-to-end
+  run of the GPUI app harness from `.agents/validation.md` (`scripts/gui-agent.py <run dir> start`, a `snapshot` and a
+  `screenshot`, then `stop`), which needs `mutter` and lavapipe
 - `python3 -B scripts/test-gui-screenshot-batch.py` (the screenshot batch page)
 - `python3 -B scripts/test-docs-shots.py` (repeatable page and shot selection, draft output boundaries, frozen release
   shots and launcher recapture controls, crop geometry, and cleanup after a release shot's steps fail against a stand-in
@@ -287,14 +287,14 @@ rerunning the check.
 
 Run `python3 -B scripts/run-harness-drift.py --category all` on Linux as part of this explicitly requested flow, before
 the sweep. That selects every drift category, `model_selection` included; the bare command runs only `base`. The runner
-first upgrades every agent CLI to its vendor's latest release (`docs/harness-drift-tests.md`, "Upgrading the agents
-first"). Each tracked agent then spends two real vendor turns to verify that Restart preserves the conversation. Record
-PASSED, COULD NOT RUN and FAILED separately with the version each ran against and the recorder run IDs, and report any
-UPGRADE FAILED line. Missing credentials leave coverage unknown for that agent; never sign in to get past them, and
-never write an agent's real hook files (the cases set hooks up in a private copy of its configuration). A FAILED case is
-handled like any other failure under the ground rules: fixed when the fix is straightforward, otherwise recorded in
-`TODO.md` with its evidence (it is drift in a vendor's CLI, not a flake), and either way it does not hold back the sweep
-or the release gate. Keep going through the rest of this flow and preserve the evidence for any failures.
+first upgrades each CLI in the live cases to its vendor's latest release (`docs/harness-drift-tests.md`, "Upgrading the
+agents first"). Each tracked agent then spends two real vendor turns to verify that Restart preserves the conversation.
+Record PASSED, COULD NOT RUN and FAILED separately with the version each ran against and the recorder run IDs, and
+report any UPGRADE FAILED line. Missing credentials leave coverage unknown for that agent; never sign in to get past
+them, and never write an agent's real hook files (the cases set hooks up in a private copy of its configuration). A
+FAILED case is handled like any other failure under the ground rules: fixed when the fix is straightforward, otherwise
+recorded in `TODO.md` with its evidence (it is drift in a vendor's CLI, not a flake), and either way it does not hold
+back the sweep or the release gate. Keep going through the rest of this flow and preserve the evidence for any failures.
 
 ## 3. Deflake sweep
 

@@ -438,7 +438,7 @@ fn settings_search_narrows_sections_and_reports_their_match_counts(cx: &mut Test
         "displaying counts does not read their sections"
     );
     type_query(cx, "no settings");
-    for agent in [LaunchHarness::Cursor, LaunchHarness::Goose] {
+    for agent in [LaunchHarness::OpenCode, LaunchHarness::Goose] {
         let section = Section::Agent(agent);
         let id = format!("settings-result-{}-settings-agent-empty", section.key());
         assert_eq!(

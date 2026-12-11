@@ -92,7 +92,7 @@ pub(crate) fn template_host_row<'v>(views: &'v [HostView], identity: &str) -> Op
 fn flag_for(field: &str) -> &'static str {
     match field {
         "model" => "--model",
-        "custom agent" => "--agent",
+        "agent type" | "custom agent" => "--agent",
         "initial prompt" => "--prompt/--prompt-file",
         "effort" => "--effort",
         "permissions" => "--permissions",

@@ -38,6 +38,11 @@ It does not work for a custom command, a new managed checkout, or a spawn that r
 its `--prompt` message becomes its first prompt. A `--command` launch cannot declare `antigravity-acp` as its agent
 type; use `--agent antigravity-acp` without `--command`.
 
+Farhelm refuses `--agent cursor` before asking for approval, even from an agent started before you updated. An agent
+can't copy an [existing Cursor session](/docs/agents/cursor/) with `farhelm agent clone` or reuse its settings with
+`farhelm spawn --inherit-agent`. This includes commands that declared Cursor. Have it start a new session with an agent
+from `farhelm agent agents`, or use **Replace with…** yourself.
+
 ## The card
 
 When an agent asks to change something, a compact card appears near the top of the main area, below an open session's

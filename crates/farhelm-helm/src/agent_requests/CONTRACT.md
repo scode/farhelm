@@ -2,7 +2,7 @@
 summary = "The helm's top of the agent relay: every verb an agent may ask, confinement of session-owned origins, idempotency keys and their digests, created-reference validation, clone and Restart verbs routed through the same session functions as REST, listing caps, agent create/spawn resolution through templates, environment verbs, host add/edit/remove verbs, notify."
 depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service","crates/farhelm/src/agent"]
-implements = ["agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","destructive-consent","sessions-delete","sessions-restart","environments-sandbox-sessions","hosts-connection","templates","open-url-and-tunnels","session-creation","session-identity","launcher-flow","notifications-alerts","session-status-row"]
+implements = ["agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","destructive-consent","sessions-delete","sessions-restart","environments-sandbox-sessions","hosts-connection","templates","templates-quick-launch","open-url-and-tunnels","session-creation","session-identity","launcher-flow","launch-agent-options","notifications-alerts","session-status-row","harness-cursor","environments-containers"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/agent_launch.rs"

@@ -126,20 +126,6 @@ const CATALOG: &[CatalogModel] = &[
         efforts: ANTIGRAVITY_EFFORTS,
     },
     CatalogModel {
-        id: "auto",
-        family: "auto",
-        latest: true,
-        harness: LaunchHarness::Cursor,
-        efforts: &[],
-    },
-    CatalogModel {
-        id: "composer-2.5",
-        family: "composer",
-        latest: true,
-        harness: LaunchHarness::Cursor,
-        efforts: &[],
-    },
-    CatalogModel {
         id: "gpt-6-luna",
         family: "luna",
         latest: true,
@@ -534,10 +520,9 @@ pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, Strin
     if let Some(model) = &selection.model {
         match selection.harness {
             LaunchHarness::Codex => argv.extend(["-m".to_string(), model.clone()]),
-            LaunchHarness::Claude
-            | LaunchHarness::Muse
-            | LaunchHarness::Cursor
-            | LaunchHarness::Antigravity => argv.extend(["--model".to_string(), model.clone()]),
+            LaunchHarness::Claude | LaunchHarness::Muse | LaunchHarness::Antigravity => {
+                argv.extend(["--model".to_string(), model.clone()])
+            }
             LaunchHarness::OpenCode => argv.extend([
                 "--model".to_string(),
                 opencode_model_argument(model)?.to_string(),
@@ -553,7 +538,8 @@ pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, Strin
                 "--model".to_string(),
                 model.clone(),
             ]),
-            LaunchHarness::Grok
+            LaunchHarness::Cursor
+            | LaunchHarness::Grok
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom => {
@@ -579,12 +565,12 @@ pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, Strin
             ]),
             // `validate_selection` has already rejected this combination.
             LaunchHarness::OpenCode => unreachable!("OpenCode has no supported effort"),
-            LaunchHarness::Cursor => unreachable!("Cursor has no separate effort flag"),
             LaunchHarness::Goose => {}
             LaunchHarness::Pi | LaunchHarness::Omp => {
                 argv.extend(["--thinking".to_string(), effort.as_cli_arg().to_string()])
             }
-            LaunchHarness::Grok
+            LaunchHarness::Cursor
+            | LaunchHarness::Grok
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom => {
@@ -731,9 +717,9 @@ fn yolo_flag(harness: LaunchHarness) -> Option<&'static str> {
             Some("--dangerously-skip-permissions")
         }
         LaunchHarness::OpenCode => Some("--auto"),
-        LaunchHarness::Cursor => Some("--force"),
         LaunchHarness::Grok => Some("--always-approve"),
-        LaunchHarness::Goose
+        LaunchHarness::Cursor
+        | LaunchHarness::Goose
         | LaunchHarness::Pi
         | LaunchHarness::Omp
         | LaunchHarness::Bash
@@ -1098,7 +1084,7 @@ pub(crate) fn with_workspace_trust(
 
 /// What an agent type's resume command adds to its start command to select
 /// the captured conversation, or `None` for an agent type Farhelm cannot
-/// resume from the command line: Cursor, OpenCode, the plain shells, and a
+/// resume from the command line: OpenCode, the plain shells, and a
 /// directly integrated agent, which resumes through its protocol instead.
 ///
 /// These follow the start-command options. The compiler inserts them before
@@ -1124,8 +1110,8 @@ fn resume_arguments(harness: LaunchHarness) -> Option<&'static [&'static str]> {
 
 /// Resolve a one-time conversation start while leaving the ordinary launch unchanged.
 ///
-/// Reporting harnesses use their composed resume command directly. Cursor and
-/// OpenCode have a separate selector only for this start: adding them to
+/// Reporting harnesses use their composed resume command directly.
+/// OpenCode has a separate selector only for this start. Adding it to
 /// `resume_arguments` would incorrectly offer ordinary Restart afterwards.
 /// Older stored Muse launches also retain their missing resume command; named
 /// start still works without backfilling an ordinary Restart command.
@@ -1136,6 +1122,8 @@ pub(crate) fn named_start(
     let selection = launch
         .agent_selection()
         .ok_or_else(|| "a conversation selector is only offered for agent launches".to_string())?;
+    // A stored launch can predate this helm's admission check.
+    selection.harness.require_offered()?;
     if !selection.harness.offers_named_conversation() {
         return Err("this agent does not offer a named conversation start".into());
     }
@@ -1157,9 +1145,9 @@ pub(crate) fn named_start(
         let suffix: &[&str] = match selection.harness {
             // Existing launches are not migrated when Muse gains capture.
             LaunchHarness::Muse => &["resume"],
-            LaunchHarness::Cursor => &["--resume"],
             LaunchHarness::OpenCode => &["--session"],
-            LaunchHarness::Claude
+            LaunchHarness::Cursor
+            | LaunchHarness::Claude
             | LaunchHarness::Codex
             | LaunchHarness::Goose
             | LaunchHarness::Pi
@@ -1193,10 +1181,9 @@ pub(crate) fn named_start(
     })
 }
 
-/// An agent launch carrying exactly `selection`, for tests that need a
-/// session or reply holding one without going through the catalog (which
-/// would normalize or refuse the choices under test): the harness's bare
-/// program and `{farhelm_args}`, with no resume command.
+/// Give a test session an offered built-in's bare program and
+/// `{farhelm_args}`, with no resume command. Keep the selection exactly as
+/// given, even if the compiler would normalize or refuse its options.
 #[cfg(test)]
 pub(crate) fn test_agent_launch(selection: LaunchSelection) -> SessionLaunch {
     let start = vec![
@@ -1218,7 +1205,7 @@ fn program(harness: LaunchHarness) -> &'static str {
         LaunchHarness::Codex => "codex",
         LaunchHarness::Claude => "claude",
         LaunchHarness::Muse => "muse",
-        LaunchHarness::Cursor => "cursor-agent",
+        LaunchHarness::Cursor => unreachable!("retired harnesses cannot be compiled"),
         LaunchHarness::OpenCode => "opencode",
         LaunchHarness::Goose => "goose",
         LaunchHarness::Pi => "pi",
@@ -1233,9 +1220,11 @@ fn program(harness: LaunchHarness) -> &'static str {
 
 /// Reject unsupported explicit choices without inventing a required model.
 ///
-/// The catalog constrains an entered model and effort; an omitted model is
-/// valid for every harness and is resolved by that harness when it starts.
+/// Only offered built-ins reach argv composition. The catalog constrains
+/// an entered model and effort. An omitted model leaves the choice to the
+/// harness when it starts.
 fn validate_selection(selection: &LaunchSelection) -> Result<(), String> {
+    selection.harness.require_offered()?;
     if selection.harness.uses_custom_catalog() || selection.custom_agent.is_some() {
         return Err("a custom agent needs a helm catalog entry".into());
     }
@@ -1431,13 +1420,12 @@ mod tests {
                     .collect();
                 assert_eq!(named.argv, expected, "{harness:?}");
             } else {
-                let selector = match harness {
-                    LaunchHarness::Muse => "resume",
-                    LaunchHarness::Cursor => "--resume",
-                    LaunchHarness::OpenCode => "--session",
-                    _ => panic!("all reporting harnesses have an ordinary resume command"),
-                };
-                let index = named.argv.iter().position(|word| word == selector).unwrap();
+                assert_eq!(*harness, LaunchHarness::OpenCode);
+                let index = named
+                    .argv
+                    .iter()
+                    .position(|word| word == "--session")
+                    .unwrap();
                 assert_eq!(named.argv[index + 1], "named-target");
                 assert_eq!(
                     harness.named_conversation_capture(),
@@ -1525,21 +1513,12 @@ mod tests {
     #[test]
     fn custom_permission_words_replace_flags_on_every_supported_harness() {
         for (harness, prefix, suffix) in [
-            (LaunchHarness::Claude, vec!["claude"], Some("--resume")),
-            (LaunchHarness::Codex, vec!["codex"], Some("resume")),
-            (
-                LaunchHarness::Grok,
-                vec!["grok", "--no-leader"],
-                Some("--resume"),
-            ),
-            (LaunchHarness::Muse, vec!["muse"], Some("resume")),
-            (
-                LaunchHarness::Antigravity,
-                vec!["agy"],
-                Some("--conversation"),
-            ),
-            (LaunchHarness::Cursor, vec!["cursor-agent"], None),
-            (LaunchHarness::Omp, vec!["omp"], Some("--resume")),
+            (LaunchHarness::Claude, vec!["claude"], "--resume"),
+            (LaunchHarness::Codex, vec!["codex"], "resume"),
+            (LaunchHarness::Grok, vec!["grok", "--no-leader"], "--resume"),
+            (LaunchHarness::Muse, vec!["muse"], "resume"),
+            (LaunchHarness::Antigravity, vec!["agy"], "--conversation"),
+            (LaunchHarness::Omp, vec!["omp"], "--resume"),
         ] {
             let words = vec!["--mode".into(), "ask me".into(), "$HOME".into()];
             let mut input = selection(harness);
@@ -1556,15 +1535,12 @@ mod tests {
             let mut resumed = expected.clone();
             expected.push(FARHELM_ARGS_PLACEHOLDER.into());
             assert_eq!(*start, expected, "{harness:?} fresh");
-            let expected_resume = suffix.map(|suffix| {
-                resumed.extend([
-                    suffix.into(),
-                    CONVERSATION_PLACEHOLDER.into(),
-                    FARHELM_ARGS_PLACEHOLDER.into(),
-                ]);
-                resumed
-            });
-            assert_eq!(*resume, expected_resume, "{harness:?} resume");
+            resumed.extend([
+                suffix.into(),
+                CONVERSATION_PLACEHOLDER.into(),
+                FARHELM_ARGS_PLACEHOLDER.into(),
+            ]);
+            assert_eq!(*resume, Some(resumed), "{harness:?} resume");
             let restored: SessionLaunch =
                 serde_json::from_str(&serde_json::to_string(&launch).unwrap()).unwrap();
             assert_eq!(restored, launch);
@@ -1719,13 +1695,15 @@ mod tests {
         );
     }
 
-    /// A family lookup needs one current row per harness. Duplicate IDs would
-    /// otherwise make exact lookup and effort validation depend on table order.
+    /// A family lookup needs one current row per harness. Duplicate IDs make
+    /// effort validation depend on table order. Even an older row for a retired
+    /// harness would let an exact ID select it.
     #[test]
     fn each_catalog_family_has_one_latest_per_harness() {
         let mut ids = BTreeSet::new();
         let mut families = BTreeMap::new();
         for model in CATALOG {
+            assert!(!model.harness.is_retired(), "retired agent: {model:?}");
             assert!(
                 ids.insert((model.harness, model.id)),
                 "duplicate model: {model:?}"
@@ -1774,7 +1752,7 @@ mod tests {
     /// Registering an older name preserves the efforts 0.41.0 accepted on its
     /// original harness and preserves a deliberate custom selection on another one.
     #[test]
-    fn an_older_astra_keeps_its_efforts_and_custom_cursor_spelling() {
+    fn an_older_astra_keeps_its_efforts_and_custom_claude_spelling() {
         for effort in [LaunchEffort::Low, LaunchEffort::Medium, LaunchEffort::High] {
             let codex = compile(LaunchSelection {
                 model: Some("gpt-6-astra".into()),
@@ -1784,30 +1762,28 @@ mod tests {
             .unwrap();
             assert_eq!(codex.selection.effort, Some(effort.into()));
         }
-        let cursor = compile(LaunchSelection {
+        let claude = compile(LaunchSelection {
             model: Some("gpt-6-astra".into()),
-            ..selection(LaunchHarness::Cursor)
+            ..selection(LaunchHarness::Claude)
         })
         .unwrap();
         assert!(
-            shell_words::split(&cursor.invocation)
+            shell_words::split(&claude.invocation)
                 .unwrap()
                 .windows(2)
                 .any(|args| args == ["--model", "gpt-6-astra"])
         );
     }
 
-    /// A compiled agent launch, viewed the way these tests assert on it:
-    /// the start command as the text a session displays (Farhelm's
-    /// `{farhelm_args}` left out), the resume command likewise, and the
-    /// launch itself for the tests about its placeholders.
+    /// Compare the commands as the session displays them, with
+    /// `{farhelm_args}` left out. Tests about placeholders use the launch
+    /// from `super::compile` directly.
     #[derive(Debug)]
     struct Compiled {
         invocation: String,
         agent_kind: AgentKind,
         selection: LaunchSelection,
         resume_template: Option<Vec<String>>,
-        launch: SessionLaunch,
     }
 
     /// [`super::compile`], viewed as a [`Compiled`].
@@ -1833,15 +1809,14 @@ mod tests {
             agent_kind: launch.agent_kind(),
             selection: selection.clone(),
             resume_template: resume.as_deref().map(without_args),
-            launch,
         })
     }
 
     /// Spec: every agent type's composed start command ends in
     /// `{farhelm_args}`; an agent type with conversation reporting also gets
     /// a resume command, which is the start command, that type's resume
-    /// selector with `{conversation}`, then `{farhelm_args}`; Cursor and
-    /// OpenCode get none. Every composed launch passes the launch rules.
+    /// selector with `{conversation}`, then `{farhelm_args}`. OpenCode and the
+    /// shells get none. Every composed launch passes the launch rules.
     /// Directly integrated agent types are skipped: they take no
     /// `{farhelm_args}` and resume over their protocol
     /// (`antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data`).
@@ -1878,10 +1853,8 @@ mod tests {
                 LaunchHarness::Pi => Some(&["--session"]),
                 LaunchHarness::Omp | LaunchHarness::Grok => Some(&["--resume"]),
                 LaunchHarness::Antigravity => Some(&["--conversation"]),
-                LaunchHarness::Cursor
-                | LaunchHarness::OpenCode
-                | LaunchHarness::Bash
-                | LaunchHarness::Zsh => None,
+                LaunchHarness::Cursor => unreachable!("retired agent in the built-in choices"),
+                LaunchHarness::OpenCode | LaunchHarness::Bash | LaunchHarness::Zsh => None,
                 LaunchHarness::AntigravityAcp => unreachable!("direct agents are skipped above"),
                 LaunchHarness::Custom => unreachable!("only built-in choices are in this matrix"),
             };
@@ -2159,7 +2132,7 @@ mod tests {
     }
 
     /// Spec: `normalize_selection` is exactly the selection `compile`
-    /// records, including omitted Cursor and Pi permissions becoming YOLO.
+    /// records, including omitted permissions becoming YOLO on Pi, Goose and OpenCode.
     ///
     /// Why: a fresh-checkout create reconciled after a lost reply records
     /// its selection without compiling. If the two disagreed, the same
@@ -2167,7 +2140,11 @@ mod tests {
     /// depending on whether its first reply arrived.
     #[farhelm_testtrace::test]
     fn normalized_and_compiled_selections_agree() {
-        for harness in [LaunchHarness::Pi, LaunchHarness::Cursor] {
+        for harness in [
+            LaunchHarness::Pi,
+            LaunchHarness::Goose,
+            LaunchHarness::OpenCode,
+        ] {
             let draft = selection(harness);
             let normalized = normalize_selection(draft.clone());
             assert_eq!(normalized.permissions, Some(LaunchPermission::Yolo));
@@ -2175,21 +2152,25 @@ mod tests {
         }
     }
 
-    /// A saved template can reset Cursor's permission to the default. The
-    /// resulting command uses the same explicit flag as a fresh Cursor launch.
+    /// A saved null must clear a permission even when the compiler will
+    /// fill in the default again. OpenCode should then get its explicit YOLO flag.
     #[test]
-    fn a_saved_cursor_template_can_reset_to_explicit_yolo() {
+    fn a_saved_opencode_template_can_reset_to_explicit_yolo() {
         use farhelm_proto::launcher::{
             LaunchTemplate, LauncherState, TemplateContext, apply_template,
         };
 
         let template: LaunchTemplate = serde_json::from_str(
-            r#"{"name":"old-cursor","fields":{"agent":"cursor","permissions":null}}"#,
+            r#"{"name":"reset","fields":{"agent":"open_code","permissions":null}}"#,
         )
         .expect("read the saved template");
         assert_eq!(template.fields.permissions, Some(None));
         let draft = apply_template(
-            &LauncherState::default(),
+            &LauncherState {
+                harness: Some(LaunchHarness::OpenCode),
+                permissions: Some(LaunchPermission::Yolo),
+                ..LauncherState::default()
+            },
             &template,
             &TemplateContext {
                 catalog: &[],
@@ -2199,34 +2180,28 @@ mod tests {
                 host_fixed: false,
             },
         )
-        .expect("apply Cursor template");
-        assert_eq!(draft.harness, Some(LaunchHarness::Cursor));
+        .expect("apply OpenCode template");
+        assert_eq!(draft.harness, Some(LaunchHarness::OpenCode));
         assert_eq!(draft.permissions, None, "the template cleared the choice");
         let launch = compile(LaunchSelection {
             permissions: draft.permissions,
             ..selection(draft.harness.unwrap())
         })
-        .expect("compile Cursor from the saved template");
+        .expect("compile OpenCode from the saved template");
         assert_eq!(launch.selection.permissions, Some(LaunchPermission::Yolo));
-        assert_eq!(launch.invocation, "cursor-agent --force");
+        assert_eq!(launch.invocation, "opencode --auto");
     }
 
-    /// A retired model no longer implies a harness. An old template can still pass the literal model ID once it
-    /// names the harness explicitly.
+    /// Dropping one model or retiring a whole agent leaves the spelling
+    /// available as a literal ID. A model-only template still saves, but
+    /// applying it to an empty draft must ask for an agent.
     #[test]
     fn a_retired_catalog_model_requires_an_explicit_agent() {
         use farhelm_proto::launcher::{
             LaunchTemplate, LauncherState, TemplateContext, apply_template,
         };
 
-        let model = "gpt-5.6-terra";
         let catalog = super::launcher_catalog();
-        assert!(catalog.iter().all(|entry| !entry.id.ends_with(model)));
-        let mut template: LaunchTemplate = serde_json::from_value(serde_json::json!({
-            "name": "old-codex",
-            "fields": { "model": model },
-        }))
-        .expect("read the saved template");
         let context = TemplateContext {
             catalog: &catalog,
             known_hosts: &[],
@@ -2235,71 +2210,66 @@ mod tests {
             host_fixed: false,
         };
         let empty = LauncherState::default();
-        let refusal = apply_template(&empty, &template, &context)
-            .expect_err("the retired model no longer supplies the agent");
-        assert_eq!(refusal.field, "model");
-        assert_eq!(refusal.reason, "needs an agent type, and none is chosen");
+        for model in ["gpt-5.6-terra", "auto", "composer-2.5", "composer"] {
+            assert!(catalog.iter().all(|entry| !entry.id.ends_with(model)));
+            let mut template: LaunchTemplate = serde_json::from_value(serde_json::json!({
+                "name": "old-model",
+                "fields": { "model": model },
+            }))
+            .expect("read the saved template");
+            farhelm_proto::launcher::check_template_shape(&template).unwrap();
+            let refusal = apply_template(&empty, &template, &context)
+                .expect_err("the retired model no longer supplies the agent");
+            assert_eq!(refusal.field, "model");
+            assert_eq!(refusal.reason, "needs an agent type, and none is chosen");
 
-        template.fields.agent = Some(LaunchHarness::Codex);
-        let draft = apply_template(&empty, &template, &context)
-            .expect("apply a deliberately chosen retired model");
-        assert_eq!(draft.harness, Some(LaunchHarness::Codex));
-        assert_eq!(draft.model.as_deref(), Some(model));
-        let launch = compile(LaunchSelection {
-            model: draft.model,
-            ..selection(draft.harness.unwrap())
-        })
-        .expect("compile the model as a custom choice");
-        let argv = shell_words::split(&launch.invocation).unwrap();
-        assert!(argv.windows(2).any(|words| words == ["-m", model]));
+            template.fields.agent = Some(LaunchHarness::Codex);
+            let draft = apply_template(&empty, &template, &context)
+                .expect("apply a deliberately chosen retired model");
+            assert_eq!(draft.harness, Some(LaunchHarness::Codex));
+            assert_eq!(draft.model.as_deref(), Some(model));
+            let launch = compile(LaunchSelection {
+                model: draft.model,
+                ..selection(draft.harness.unwrap())
+            })
+            .expect("compile the model as a custom choice");
+            let argv = shell_words::split(&launch.invocation).unwrap();
+            assert!(argv.windows(2).any(|words| words == ["-m", model]));
+        }
     }
 
-    /// Cursor defaults to the same argv as an explicit YOLO choice. Its
-    /// permissions and model do not grant conversation reporting or Restart.
+    /// Another helm may have composed this launch before the upgrade. The
+    /// supervisor must still accept it with its original permissions and no
+    /// capture or resume. This helm must refuse both ways of making a new
+    /// start, including the named start that takes the stored launch directly.
     #[test]
-    fn cursor_launches_preserve_intent_without_conversation_integration() {
-        for model in [None, Some("composer-2.5"), Some("custom[effort=high]")] {
-            for permissions in [None, Some(LaunchPermission::Yolo)] {
-                let input = LaunchSelection {
-                    custom_agent: None,
-                    permission_flags: None,
-                    harness: LaunchHarness::Cursor,
-                    model: model.map(str::to_owned),
-                    effort: None,
-                    permissions,
-                    wrapper_prefix: None,
-                    container: None,
-                    workspace_trust: None,
-                };
-                let launch = compile(input.clone()).unwrap();
-                let mut expected = vec!["cursor-agent".to_string()];
-                if let Some(model) = model {
-                    expected.extend(["--model".into(), model.into()]);
-                }
-                expected.push("--force".into());
-                assert_eq!(shell_words::split(&launch.invocation).unwrap(), expected);
-                assert_eq!(
-                    launch.selection,
-                    LaunchSelection {
-                        permissions: Some(LaunchPermission::Yolo),
-                        ..input
-                    }
-                );
-                // The generic kind and no resume command are what the
-                // supervisor turns into "no conversation reporting" and no
-                // Restart (its
-                // `helm_shaped_launches_get_the_restart_the_helm_composed_for`).
-                assert_eq!(launch.agent_kind, AgentKind::Generic);
-                assert_eq!(launch.launch.resume_argv(), Ok(None));
-                assert_eq!(launch.launch.custom_reporting(), None);
-            }
+    fn saved_cursor_launches_stay_generic_but_cannot_be_compiled_or_named() {
+        let saved = serde_json::json!({
+            "kind": "agent",
+            "selection": {
+                "harness": "cursor", "model": "composer-2.5", "effort": null,
+                "permissions": "custom", "permission_flags": ["--ask"], "wrapper_prefix": ["wrap"]
+            },
+            "start": ["wrap", "cursor-agent", "--model", "composer-2.5", "--ask", "{farhelm_args}"],
+            "resume": null
+        });
+        let launch: SessionLaunch = serde_json::from_value(saved.clone()).unwrap();
+        launch.validate_new().expect("already composed by a peer");
+        assert_eq!(launch.agent_kind(), AgentKind::Generic);
+        assert_eq!(launch.yolo(), Some(true));
+        assert_eq!(launch.resume_argv(), Ok(None));
+        assert_eq!(launch.custom_reporting(), None);
+        for refusal in [
+            super::compile(selection(LaunchHarness::Cursor)).unwrap_err(),
+            super::compile(launch.agent_selection().unwrap().clone()).unwrap_err(),
+            super::named_start(&launch, "saved-id".into()).unwrap_err(),
+        ] {
+            assert!(
+                refusal.contains("Cursor") && refusal.contains("agent type"),
+                "{refusal}"
+            );
         }
-        let mut input = selection(LaunchHarness::Cursor);
-        input.effort = Some(LaunchEffort::High.into());
-        assert!(compile(input).is_err());
-        let mut input = selection(LaunchHarness::Cursor);
-        input.permissions = Some(LaunchPermission::Approve);
-        assert!(compile(input).is_err());
+        assert_eq!(serde_json::to_value(launch).unwrap(), saved);
     }
 
     /// New omissions select explicit guarded flags while model and effort
@@ -3487,9 +3457,8 @@ mod tests {
                 [expected.as_slice(), &["resume", CONVERSATION_PLACEHOLDER]].concat()
             );
         }
-        for harness in [LaunchHarness::Cursor, LaunchHarness::Goose] {
+        for harness in [LaunchHarness::OpenCode, LaunchHarness::Goose] {
             let mut choice = selection(harness);
-            choice.model = Some("z-ai/glm-5.3".into());
             choice.workspace_trust = Some(true);
             assert_eq!(
                 compile(choice).unwrap_err(),

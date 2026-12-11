@@ -71,6 +71,24 @@ fn presence_decides_and_adding_chooses_nothing_else() {
     );
 }
 
+/// A new Agent field must start on a real choice on either tab. The first serialized agent
+/// is still readable for old templates and can no longer supply that default.
+#[test]
+fn adding_an_agent_field_never_picks_a_retired_identity() {
+    for kind in [LauncherKind::Agent, LauncherKind::Command] {
+        let mut fields = TemplateFields {
+            kind: Some(kind),
+            ..TemplateFields::default()
+        };
+        Field::Agent.add(&mut fields);
+        let agent = fields.agent.unwrap();
+        assert!(LaunchHarness::BUILT_INS.contains(&agent));
+        assert!(!agent.is_retired());
+        assert!(kind != LauncherKind::Command || agent.declarable_by_command());
+        assert!(Field::Agent.refusal(&fields, None).is_none());
+    }
+}
+
 /// A session name owns its kind: adding it starts on base (no stored kind), and removing it takes a fixed kind with it,
 /// so adding it back cannot revive a kind the user no longer sees (R-2FT2A: "adding starts on base"; "Removing the name
 /// field removes its kind").

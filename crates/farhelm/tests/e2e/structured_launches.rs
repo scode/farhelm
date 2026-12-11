@@ -81,14 +81,14 @@ impl FakeHarness {
                     LaunchHarness::Codex => "codex",
                     LaunchHarness::Claude => "claude",
                     LaunchHarness::Muse => "muse",
-                    LaunchHarness::Cursor => "cursor-agent",
                     LaunchHarness::Goose => "goose",
                     LaunchHarness::Pi => "pi",
                     LaunchHarness::Omp => "omp",
                     LaunchHarness::OpenCode => "opencode",
                     LaunchHarness::Grok => "grok",
                     LaunchHarness::Antigravity => "agy",
-                    LaunchHarness::Bash
+                    LaunchHarness::Cursor
+                    | LaunchHarness::Bash
                     | LaunchHarness::Zsh
                     | LaunchHarness::Custom
                     | LaunchHarness::AntigravityAcp => {
@@ -115,7 +115,6 @@ impl FakeHarness {
             match selection.harness {
                 LaunchHarness::Codex => argv.extend(["-m".to_string(), model.clone()]),
                 LaunchHarness::Claude
-                | LaunchHarness::Cursor
                 | LaunchHarness::Muse
                 | LaunchHarness::Goose
                 | LaunchHarness::Pi
@@ -130,7 +129,8 @@ impl FakeHarness {
                     "--model".to_string(),
                     model.clone(),
                 ]),
-                LaunchHarness::Grok
+                LaunchHarness::Cursor
+                | LaunchHarness::Grok
                 | LaunchHarness::Bash
                 | LaunchHarness::Zsh
                 | LaunchHarness::Custom
@@ -176,9 +176,9 @@ impl FakeHarness {
                     Some("--dangerously-skip-permissions")
                 }
                 LaunchHarness::OpenCode => Some("--auto"),
-                LaunchHarness::Cursor => Some("--force"),
                 LaunchHarness::Grok => Some("--always-approve"),
-                LaunchHarness::Goose
+                LaunchHarness::Cursor
+                | LaunchHarness::Goose
                 | LaunchHarness::Pi
                 | LaunchHarness::Omp
                 | LaunchHarness::Bash
@@ -242,6 +242,8 @@ pub(crate) fn fake_harness_with_script(script: &str) -> FakeHarness {
         "claude",
         "muse",
         "opencode",
+        // The same-protocol payload below and ordinary user commands can
+        // still run this name. Keep both on the fixture's own executable.
         "cursor-agent",
         "grok",
         "agy",
@@ -628,14 +630,14 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
         let model_flag = match selection.harness {
             LaunchHarness::Codex => "-m",
             LaunchHarness::Claude
-            | LaunchHarness::Cursor
             | LaunchHarness::Muse
             | LaunchHarness::Goose
             | LaunchHarness::Pi
             | LaunchHarness::Omp
             | LaunchHarness::Antigravity
             | LaunchHarness::OpenCode => "--model",
-            LaunchHarness::Grok
+            LaunchHarness::Cursor
+            | LaunchHarness::Grok
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom
@@ -734,9 +736,9 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
             LaunchHarness::Codex | LaunchHarness::Muse => "--yolo",
             LaunchHarness::Claude | LaunchHarness::Antigravity => "--dangerously-skip-permissions",
             LaunchHarness::OpenCode => "--auto",
-            LaunchHarness::Cursor => "--force",
             LaunchHarness::Grok => "--always-approve",
-            LaunchHarness::Goose
+            LaunchHarness::Cursor
+            | LaunchHarness::Goose
             | LaunchHarness::Pi
             | LaunchHarness::Omp
             | LaunchHarness::Bash
@@ -751,15 +753,79 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
     }
 }
 
+/// Send the already compiled launch an older helm on this protocol could send.
+///
+/// The supervisor must still accept it. Only the executable path is private to
+/// this test. The named start and prompt must reach the process once and stay
+/// out of the reusable command, even when the saved selection omits permission.
+/// The caller restarts the supervisor on the resulting database.
+pub(crate) async fn launch_saved_cursor(h: &Harness, fixture: &FakeHarness) -> SessionInfo {
+    let program = fixture.bin.path().join("cursor-agent");
+    let launch: farhelm_proto::SessionLaunch = serde_json::from_value(serde_json::json!({
+        "kind": "agent",
+        "selection": {"harness": "cursor", "model": "composer-2.5", "wrapper_prefix": ["env"]},
+        "start": ["env", program, "--model", "composer-2.5", "--force", "{farhelm_args}"],
+        "resume": null
+    }))
+    .unwrap();
+    let named_start = farhelm_proto::NamedConversationStart {
+        conversation: "old-chat".into(),
+        argv: vec![
+            "env".into(),
+            program.to_str().unwrap().into(),
+            "--model".into(),
+            "composer-2.5".into(),
+            "--force".into(),
+            "--resume".into(),
+            "old-chat".into(),
+            "{farhelm_args}".into(),
+        ],
+    };
+    let created = h
+        .client
+        .create_session_with_extras(
+            fixture.work().to_str().unwrap(),
+            launch.clone(),
+            Some("saved agent".into()),
+            WIDE_COLS,
+            ROWS,
+            CreateExtras {
+                prompt: Some("--old prompt".into()),
+                named_start: Some(named_start),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("a supervisor still runs a compatible helm's compiled Cursor launch");
+    assert_eq!(created.launch, launch);
+    assert_eq!(created.launch.yolo(), Some(true));
+    let argv = observed_argv(h, &created.id, 1).await;
+    assert_eq!(
+        shell_words::split(&argv).unwrap(),
+        [
+            "--model",
+            "composer-2.5",
+            "--force",
+            "--resume",
+            "old-chat",
+            "--",
+            "--old prompt"
+        ],
+    );
+    assert_restart_refused(h, &created.id).await;
+    created
+}
+
 /// A structured choice remains one intent across process generations.
 ///
 /// Defaults prove omission at the real executable; explicit selections prove
 /// model, effort, and permission forwarding for every harness. The Codex
 /// custom ID is shell-sensitive on purpose: a quote, semicolon, and dollar
 /// sign distinguish argv preservation from a shell-interpolated command.
-/// OpenCode and Cursor share the generic integration. Only OpenCode's
-/// process gets `--standalone`, and its stored launch must keep the slot
-/// so another supervisor can expand it afresh.
+/// OpenCode gets `--standalone` only at execution. The stored command
+/// must keep the slot so another supervisor can expand it afresh.
+/// `launch_saved_cursor` checks that the same slot still expands to
+/// nothing for an older launch with the same generic integration.
 #[farhelm_testtrace::test]
 async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_generation() {
     let h = harness().await;
@@ -768,7 +834,6 @@ async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_gene
         LaunchHarness::Codex,
         LaunchHarness::Claude,
         LaunchHarness::Muse,
-        LaunchHarness::Cursor,
         LaunchHarness::Grok,
         LaunchHarness::Antigravity,
     ];
@@ -801,17 +866,6 @@ async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_gene
     }
 
     let explicit = [
-        LaunchSelection {
-            custom_agent: None,
-            permission_flags: None,
-            harness: LaunchHarness::Cursor,
-            model: Some("composer-2.5".to_string()),
-            effort: None,
-            permissions: Some(LaunchPermission::Yolo),
-            wrapper_prefix: None,
-            container: None,
-            workspace_trust: None,
-        },
         LaunchSelection {
             custom_agent: None,
             permission_flags: None,
@@ -907,21 +961,8 @@ async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_gene
             .expect("created session remains stored");
         assert_eq!(stored.launch.agent_selection(), Some(&selection.clone()));
 
-        // Cursor has no conversation reporting. The Grok and Antigravity
-        // fixtures have a resume command but have not reported an identity.
-        if selection.harness == LaunchHarness::Cursor {
-            assert!(
-                !shell_words::split(&argv)
-                    .unwrap()
-                    .iter()
-                    .any(|word| word == "--standalone")
-            );
-            assert_eq!(
-                live.restart_offer,
-                farhelm_proto::RestartOffer::NoConversationReporting
-            );
-            assert_restart_refused(&h, &created.id).await;
-        }
+        // The Grok and Antigravity fixtures have a resume command but
+        // have not reported an identity.
         if matches!(
             selection.harness,
             LaunchHarness::Grok | LaunchHarness::Antigravity

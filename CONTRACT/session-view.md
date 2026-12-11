@@ -23,7 +23,8 @@ filters in the session-list part, and the terminal's own behavior in the termina
 **Cards in place of the terminal**
 
 - R-ZW3YM: When a reachable host reports a session has no agent terminal, the pane shows its metadata and a recovery
-  card offering Restart (if resumable) and Replace, or Replace with for a legacy launch.
+  card explaining the missing terminal. It offers Restart if resumable and Replace. For a legacy launch or a session
+  that selected or declared Cursor it offers Replace with in place of Replace.
 - R-S4T8H: While the recovery card shows, the pane makes no attach attempt and hides the terminal tab strip.
 - R-2ASCV: An Interrupted session keeps its explanation about the reboot or update.
 - R-5Z5D9: Lifecycle operations on an unreachable host are refused with a clear error and never queued (environment
@@ -158,12 +159,10 @@ enforced_by: review
 
 ### R-ZW3YM: The recovery card
 
-The card explains the missing terminal. It offers Restart when the session can resume, plus Replace, or Replace with for
-a legacy launch.
-
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::missing_terminal_opens_on_recovery_until_the_host_reports_one,
-test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::a_legacy_sessions_card_offers_replace_with_in_place_of_replace
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::a_legacy_sessions_card_offers_replace_with_in_place_of_replace,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::cursor_recovery_requires_replace_with
 
 ### R-S4T8H: No attach behind the recovery card
 

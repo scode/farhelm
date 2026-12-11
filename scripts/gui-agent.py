@@ -231,7 +231,7 @@ ENSURE_HOSTS_ENV = "FARHELM_DESKTOP_AGENT_ENSURE_HOSTS"
 # Every program the app launches an agent harness as, by bare name (`program` in crates/farhelm-helm/src/launches.rs,
 # which test-gui-agent.py checks this against), each shadowed by a wrapper of the run's in a staged run. A launch the
 # launcher or a template composes names one of these, and a staged scenario's sessions do too.
-STAGED_AGENTS = ("codex", "claude", "muse", "cursor-agent", "opencode", "goose", "pi", "omp", "grok", "agy")
+STAGED_AGENTS = ("codex", "claude", "muse", "opencode", "goose", "pi", "omp", "grok", "agy")
 
 # The programs the helm launches for its shell choices (also in `program`), which get no wrapper: a shell is no
 # vendor's program, so a staged shell session runs the machine's own shell under the private HOME, which holds nothing
@@ -1174,8 +1174,9 @@ def plan_scenario(document, directory: Path, user: str | None, source: str) -> d
 # `LaunchPermission` in crates/farhelm-proto/src/launch.rs (snake_case, except a variant with its own serde rename, such
 # as `antigravity-acp`; scripts/test-gui-agent.py checks them against that source). `custom` is left out of the
 # permissions on purpose: it needs its own flags, which a scenario has no field for. The `custom` harness is left out
-# for the same reason: it needs a registered custom agent's ID.
-LAUNCH_HARNESSES = ("cursor", "codex", "claude", "muse", "goose", "pi", "omp", "open_code", "grok", "antigravity",
+# for the same reason: it needs a registered custom agent's ID. Retired agents still decode on the wire, but
+# their setups never appear in the launcher, so a scenario cannot stage them as recent choices.
+LAUNCH_HARNESSES = ("codex", "claude", "muse", "goose", "pi", "omp", "open_code", "grok", "antigravity",
                     "antigravity-acp", "bash", "zsh")
 LAUNCH_EFFORTS = ("off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 LAUNCH_PERMISSIONS = ("guarded", "yolo", "approve", "smart_approve", "chat")
