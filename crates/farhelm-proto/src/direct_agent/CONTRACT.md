@@ -1,7 +1,7 @@
 +++
 summary = "Direct-agent stream format: how a directly integrated agent's session reaches its viewer as protocol-neutral events and what the viewer sends back; 't'-tagged JSON in both directions, decode bounds, the prompt size bound, attachments as host paths."
 depends = ["crates/farhelm-proto/src/grid"]
-implements = ["direct-agents","security","session-view"]
+implements = ["checkouts","direct-agents","security","session-view"]
 
 [[owns]]
 path = "crates/farhelm-proto/src/direct_agent.rs"
@@ -22,14 +22,17 @@ than a grid is R-HJEGZ.
 
 - R-MG4R6: The stream is protocol-neutral: its events and the viewer's inputs name no agent protocol or vendor, and a
   protocol driver in the supervisor maps its protocol onto them. The stream also carries the phase of the agent's
-  protocol session (starting, ready, failed or lost) and each change of it (detail).
+  protocol session (starting, ready, failed or lost) and each change of it (detail). A Restart's line between runs is an
+  information notice with one shared text, which never changes, since checkpoints keep it.
 - R-119V8: A viewer's `new_conversation` input asks for a fresh conversation on the running agent; it carries nothing
   and names no way of starting one; whether the running agent can is the supervisor's driver's to decide.
 - R-W3HK1: Each message is one `t`-tagged JSON object in one data frame, in both directions; the format follows the
   protocol version, like the grid's (R-D8EV6).
 - R-6A50T: An attach's catch-up is one snapshot of the session's phase, state and most recent transcript, then live
   events with nothing replayed between; a snapshot never nests another or a phase change, which is live only; held
-  prompts appear in it until sent, and a prompt's `UserPrompt` comes only when it goes to the agent.
+  prompts appear in it until sent, a prompt's `UserPrompt` comes when it goes to the agent and is directly followed by
+  its turn's `TurnStarted`, a prompt the step that makes the agent ready sends comes with its `TurnStarted` before the
+  move to ready, and a load's replayed prompts come while starting with no turn (detail).
 
 **Decoding and bounds**
 
@@ -47,16 +50,23 @@ than a grid is R-HJEGZ.
 The vocabulary is what agent protocols share: text and thought deltas, tool calls with a coarse kind and a diff or text
 body, a plan, permission requests with option IDs and labels, turns with a stop reason, the session's advertised modes,
 configuration options (model, effort and others) and commands, whether the agent takes a prompt while a turn is open,
-notices (checkout preparation, information, warnings, errors), an output gap, the user's prompt as sent, the agent's
-exit, and the phase of its protocol session with each change of it. The experimental callout is the viewer's own, not an
-event. Whether the agent takes a prompt mid-turn is the supervisor's answer for that agent, not something its protocol
-reports, and the session metadata carries it as a neutral flag.
+notices (checkout preparation, information, warnings, errors), an output gap, the user's prompt as sent or as a load
+replays it, the agent's exit, and the phase of its protocol session with each change of it. The experimental callout is
+the viewer's own, not an event. Whether the agent takes a prompt mid-turn is the supervisor's answer for that agent, not
+something its protocol reports, and the session metadata carries it as a neutral flag.
 
 The phase is where the agent's protocol session stands, whatever protocol it speaks: starting (prompts are held until it
-is ready), ready, failed (the run failed before its conversation could take a prompt, and it takes none) or lost (it
-opened, then its protocol stream ended while the agent still ran). It is the session's state, not its activity: a
-turn, a permission request or a fresh conversation all happen while it is ready. It moves from starting to ready or
-failed, and from ready to lost or failed; which step of which protocol makes each move is the supervisor's (R-ZE9PQ).
+is ready, though any sent as it becomes ready are relayed before the move is told: R-6A50T), ready, failed (the run
+failed before its conversation could take a prompt, and it takes none) or lost (it opened, then its protocol stream
+ended while the agent still ran). It is the session's state, not its activity: a turn, a permission request or a fresh
+conversation all happen while it is ready. It moves from starting to ready or failed, and from ready to lost or failed;
+which step of which protocol makes each move is the supervisor's (R-ZE9PQ).
+
+A Restart's line between the carried transcript and the new run is an information notice whose text is the stream's
+shared constant (`RESTART_SEPARATOR`), not an event of its own, so a viewer finds where the current run starts by that
+text. The supervisor writes it, and reads it too, to keep the current run's checkout notices when a load's replay
+replaces the transcript (R-A6JEC); a viewer reads it from the same constant. It is kept in checkpoints, so changing the
+text would leave earlier runs' lines unrecognized.
 
 The inputs are what the user does in the direct surface: send a prompt, cancel the turn, answer a permission request,
 change the mode or a configuration option, and ask for a fresh conversation on the running agent (R-119V8).
@@ -65,6 +75,7 @@ enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_v
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_is_covered,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_mid_turn_flag_is_pinned_and_absent_when_clear,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_phase_is_pinned_and_required,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::the_restart_separator_text_is_pinned,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_input_variant_round_trips,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::json_shape_is_pinned, review
 
@@ -99,13 +110,26 @@ A phase change is live only. It tells a viewer that the phase changed since the 
 transcript, replayed after the snapshot's own phase, it would set a stale one. A snapshot whose transcript holds one is
 refused as one nesting a snapshot is.
 
-A prompt's `UserPrompt` comes when the prompt goes to the agent, followed by its turn's `TurnStarted`; until then a held
-prompt is visible only in a snapshot's held prompts. A viewer whose prompt's fate a reconnect cut off therefore finds it
-either in the transcript or among the held prompts, and calls it unsent only when it is in neither (R-PXT0D).
+A prompt's `UserPrompt` comes when the prompt goes to the agent, directly followed by its turn's `TurnStarted`, with no
+event between them; until then a held prompt is visible only in a snapshot's held prompts. A viewer whose prompt's fate
+a reconnect cut off therefore finds it either in the transcript or among the held prompts, and calls it unsent only when
+it is in neither (R-PXT0D).
+
+A `session/load` replay (R-TK73X) carries the conversation's earlier prompts as `UserPrompt` events too, with no
+`TurnStarted` after them, and runs only while the phase is starting. No prompt goes to the agent before it is ready
+(R-MG4R6), but the step that makes it ready can send some (a launch's initial prompt, and prompts held while it
+started), and the move to ready is told after that step's own events (R-ZE9PQ): each such prompt and its `TurnStarted`
+come while the phase still reads starting, and a prompt sent in any later step comes after the move to ready. A viewer
+therefore reads a `UserPrompt` that comes while the agent starts as history unless the very next event is its
+`TurnStarted`, and knows of the turn that runs by the time it reads ready.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_is_flat_and_bounded,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_phase_change,
-test:crates/farhelm-proto/src/direct_agent/tests.rs::the_phase_is_pinned_and_required
+test:crates/farhelm-proto/src/direct_agent/tests.rs::the_phase_is_pinned_and_required,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_replayed_prompt_while_starting_does_not_hold_the_queue,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_launch_turn_before_ready_holds_the_queue_until_it_ends,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ready_cue_shows_after_a_loads_replay
 
 ### R-77XBE: Hardened decode
 

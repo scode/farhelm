@@ -66,7 +66,7 @@ use agent_host::protocol::{ChildExit, Info, InputOutcome, StdinState, Stream};
 use farhelm_proto::SessionStatus;
 use farhelm_proto::direct_agent::{
     ActiveTurn, DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentInput, DirectAgentOutput,
-    DirectAgentPhase, DirectAgentSnapshot, NoticeKind,
+    DirectAgentPhase, DirectAgentSnapshot, NoticeKind, RESTART_SEPARATOR,
 };
 use tokio::sync::{Notify, broadcast, watch};
 
@@ -274,6 +274,35 @@ impl Lines {
     }
 }
 
+/// The checkout-preparation notices of the run `transcript` ends with: those
+/// after its last Restart separator, or all of them when it has none. An
+/// earlier run's are left behind, as a viewer hides them anyway.
+fn current_run_checkout_notices(transcript: &Transcript) -> Vec<DirectAgentOutput> {
+    let separator = |event: &DirectAgentOutput| {
+        matches!(
+            event,
+            DirectAgentOutput::Notice { kind: NoticeKind::Info, text } if text == RESTART_SEPARATOR
+        )
+    };
+    let mut notices: Vec<DirectAgentOutput> = transcript
+        .events()
+        .rev()
+        .take_while(|event| !separator(event))
+        .filter(|event| {
+            matches!(
+                event,
+                DirectAgentOutput::Notice {
+                    kind: NoticeKind::CheckoutPrep,
+                    ..
+                }
+            )
+        })
+        .cloned()
+        .collect();
+    notices.reverse();
+    notices
+}
+
 /// The runtime's whole state, as one agent run sees it.
 pub(crate) struct Core {
     plan: LaunchPlan,
@@ -281,7 +310,8 @@ pub(crate) struct Core {
     driver: Box<dyn DirectAgentDriver>,
     transcript: Transcript,
     /// The carried transcript, set aside while `session/load` replays the
-    /// conversation's history into `transcript`.
+    /// conversation's history into `transcript`, which starts with this
+    /// run's checkout notices.
     set_aside: Option<Transcript>,
     stdout: Lines,
     stderr: Lines,
@@ -908,7 +938,18 @@ impl Core {
         }
         match rehydrate {
             Some(Rehydrate::Begin) => {
-                self.set_aside = Some(std::mem::take(&mut self.transcript));
+                // The replay takes the transcript's place, but this run's
+                // checkout notices are no part of the conversation it
+                // replays: they say how this start is going, and a viewer
+                // shows them until the agent is ready, or for good if the
+                // start fails (R-20EX4). So they open the replacement, ahead
+                // of the replay. The set-aside transcript keeps them too, so
+                // a failed load puts back exactly what was there.
+                let carried = std::mem::take(&mut self.transcript);
+                for notice in current_run_checkout_notices(&carried) {
+                    self.transcript.push(notice);
+                }
+                self.set_aside = Some(carried);
             }
             Some(Rehydrate::Done) => {
                 self.set_aside = None;
@@ -935,14 +976,27 @@ impl Core {
             });
             self.next_intent_seq += 1;
         }
+        // The move to ready is told after the events of the step that made
+        // it ([`Self::emit`]); every later step's events follow it.
+        self.note_phase();
         self.dirty = true;
     }
 
     fn emit(&mut self, event: DirectAgentOutput) {
-        // A phase change comes before the events of the step that made it:
-        // the driver changed its phase before handing over the step's
-        // effects, so a ready session's first prompt follows its `Ready`.
-        self.note_phase();
+        // A phase change comes before the events of the step that made it,
+        // except the move to ready, which comes after them (R-ZE9PQ). The
+        // step that opens the session can also send a prompt (the launch's,
+        // or one held while the agent started), and a viewer must have that
+        // prompt's `UserPrompt` and `TurnStarted` by the time it reads
+        // `Ready`: the desktop app sends its own waiting prompts on `Ready`
+        // unless it knows of a running turn, and one sent then would only
+        // wait behind that turn here, out of the user's reach. A failure or
+        // a lost session still comes first, ahead of the notice saying why.
+        // [`Self::apply`] tells a deferred `Ready` once its events are out,
+        // so a prompt of any later step follows it.
+        if self.direct_agent_phase() != DirectAgentPhase::Ready {
+            self.note_phase();
+        }
         for part in fit_event(event) {
             self.transcript.push(part.clone());
             self.fresh.push(part);
@@ -957,10 +1011,11 @@ impl Core {
     /// built from it; a phase replayed from there would be a stale one,
     /// where the snapshot carries the current phase instead.
     ///
-    /// Called before every event and before the fresh events are taken, so
-    /// no change is published later than the events after it, and none is
-    /// missed by a step that emits nothing (a closed stdout settled by a
-    /// later timer, say).
+    /// Called before every event but those of a step that made the agent
+    /// ready ([`Self::emit`]), at the end of every driver step, and before
+    /// the fresh events are taken: no change is published later than the
+    /// events of a step after it, and none is missed by a step that emits
+    /// nothing (a closed stdout settled by a later timer, say).
     fn note_phase(&mut self) {
         let phase = self.direct_agent_phase();
         if phase != self.told_phase {
@@ -970,7 +1025,20 @@ impl Core {
     }
 
     fn notice(&mut self, kind: NoticeKind, text: String) {
-        self.emit(DirectAgentOutput::Notice { kind, text });
+        let event = DirectAgentOutput::Notice { kind, text };
+        // A checkout notice that comes while a `session/load` replays is this
+        // run's, like those that opened the replacement transcript at its
+        // start (`Rehydrate::Begin`): the set-aside transcript keeps a copy,
+        // so a load that fails puts the notice back with the carried history
+        // rather than losing it (R-20EX4). Viewers get the event once.
+        if kind == NoticeKind::CheckoutPrep
+            && let Some(set_aside) = self.set_aside.as_mut()
+        {
+            for part in fit_event(event.clone()) {
+                set_aside.push(part);
+            }
+        }
+        self.emit(event);
     }
 
     /// The events produced since the last call, for viewers, ending with a

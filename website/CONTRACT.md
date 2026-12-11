@@ -18,7 +18,7 @@ parts = ["launch-agent-options","session-creation","process-cleanup"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/antigravity.md"
-parts = ["harness-antigravity","direct-agents","sessions-restart","sessions-lifecycle"]
+parts = ["harness-antigravity","direct-agents","sessions-restart","sessions-lifecycle","checkouts"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/claude.md"
@@ -166,7 +166,7 @@ parts = ["install-local","app-updates"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/work-in-a-session.mdx"
-parts = ["session-view","terminal-core","terminal-tabs","terminal-links","file-links","open-url-and-tunnels","attachments","helm-connection","sessions-delete","destructive-consent","direct-agents"]
+parts = ["session-view","terminal-core","terminal-tabs","terminal-links","file-links","open-url-and-tunnels","attachments","helm-connection","sessions-delete","destructive-consent","direct-agents","checkouts"]
 
 [[bookkeeping]]
 path = "website/src/release-notes/"

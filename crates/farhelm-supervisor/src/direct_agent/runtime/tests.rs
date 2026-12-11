@@ -686,6 +686,319 @@ fn a_load_cut_short_keeps_the_carried_transcript() {
     }
 }
 
+/// Why: R-20EX4. A run's checkout notices say how its start is going, and
+/// a viewer shows them until the agent is ready, or for good if the start
+/// fails. A Restart that can only load the conversation replaces the
+/// transcript with the agent's replay while it still starts, so without
+/// care a viewer attaching then, or one looking at a start that fails
+/// after the load, would lose them: gate review of the
+/// `acp-agent-ready-cue` plan's PR 3.
+///
+/// Specified: a Restart's core carrying an earlier run's checkout notice, a
+/// prompt and the Restart separator, with a checkout notice of its own
+/// printed before the agent answered, holds only its own notice while the
+/// load replays (and the carried events set aside, notice included); the
+/// replay follows that notice. A load that completes keeps it ahead of the
+/// replay once ready; one whose Guarded setup then fails keeps it too, the
+/// run reading as failed.
+#[test]
+fn a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay() {
+    let notice = |text: &str| DirectAgentOutput::Notice {
+        kind: NoticeKind::CheckoutPrep,
+        text: text.to_string(),
+    };
+    let carried = vec![
+        notice("cloning the first time"),
+        DirectAgentOutput::UserPrompt {
+            text: "earlier prompt".to_string(),
+            attachments: Vec::new(),
+        },
+        DirectAgentOutput::Notice {
+            kind: NoticeKind::Info,
+            text: RESTART_SEPARATOR.to_string(),
+        },
+    ];
+    let loading = |guarded: bool| {
+        let (driver, protocol) = new_driver(AgentKind::AntigravityAcp).expect("direct");
+        let mut core = Core::fresh(
+            LaunchPlan {
+                initial_prompt: None,
+                model: None,
+                effort: None,
+                guarded,
+                conversation: Some("c-1".to_string()),
+                restart: true,
+                ..fixture_plan()
+            },
+            protocol,
+            driver,
+            carried.clone(),
+        );
+        core.begin(1);
+        let at = core.offset();
+        core.on_output(at, Stream::Stderr, b"updating the checkout\n", 2);
+        stdout(
+            &mut core,
+            b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}\n",
+            3,
+        );
+        assert_eq!(
+            core.transcript_events(),
+            vec![notice("updating the checkout")],
+            "while the load replays, only this run's notice"
+        );
+        let set_aside: Vec<DirectAgentOutput> = core
+            .set_aside
+            .as_ref()
+            .expect("the carried transcript is set aside")
+            .events()
+            .cloned()
+            .collect();
+        assert!(
+            set_aside.starts_with(&carried)
+                && set_aside.ends_with(&[notice("updating the checkout")]),
+            "the set-aside transcript is whole: {set_aside:?}"
+        );
+        stdout(
+            &mut core,
+            b"{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"c-1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"earlier reply\"}}}}\n",
+            4,
+        );
+        core
+    };
+    let replayed = vec![
+        notice("updating the checkout"),
+        DirectAgentOutput::AssistantTextDelta {
+            text: "earlier reply".to_string(),
+        },
+    ];
+
+    let mut loaded = loading(false);
+    stdout(
+        &mut loaded,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n",
+        5,
+    );
+    assert_eq!(loaded.status().phase, DriverPhase::Ready);
+    assert!(
+        loaded.transcript_events().starts_with(&replayed),
+        "{:?}",
+        loaded.transcript_events()
+    );
+
+    let mut failed = loading(true);
+    stdout(
+        &mut failed,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"modes\":{\"currentModeId\":\"yolo\",\"availableModes\":[{\"id\":\"yolo\",\"name\":\"Bypass permissions\"}]}}}\n",
+        5,
+    );
+    assert!(
+        matches!(failed.status().phase, DriverPhase::Failed(_)),
+        "the premise: Guarded could not be applied: {:?}",
+        failed.status().phase
+    );
+    assert!(
+        failed.transcript_events().starts_with(&replayed),
+        "{:?}",
+        failed.transcript_events()
+    );
+}
+
+/// Why: R-20EX4. Startup output can still come while a `session/load`
+/// replays, since the agent is starting until the load returns. Written only
+/// into the replacement transcript, it went with the replay when a failed
+/// load put the carried transcript back: a viewer that had seen the notice
+/// lost it on its next attach, and one attaching after the failure never saw
+/// it, though a failed start is when the notices matter most (round-2 review
+/// of the `acp-agent-ready-cue` plan's PR 3).
+///
+/// Specified: a Restart's core whose `session/load` is out (the carried
+/// transcript set aside) gets a checkout notice on stderr; viewers get that
+/// notice once, live; the load then fails, and the snapshot's transcript
+/// starts with the carried history followed by that notice, which it holds
+/// once.
+#[test]
+fn a_checkout_notice_during_a_load_survives_the_load_failing() {
+    let notice = DirectAgentOutput::Notice {
+        kind: NoticeKind::CheckoutPrep,
+        text: "post-clone command done".to_string(),
+    };
+    let carried = vec![
+        DirectAgentOutput::UserPrompt {
+            text: "earlier prompt".to_string(),
+            attachments: Vec::new(),
+        },
+        DirectAgentOutput::Notice {
+            kind: NoticeKind::Info,
+            text: RESTART_SEPARATOR.to_string(),
+        },
+    ];
+    let (driver, protocol) = new_driver(AgentKind::AntigravityAcp).expect("direct");
+    let mut core = Core::fresh(
+        LaunchPlan {
+            initial_prompt: None,
+            model: None,
+            effort: None,
+            guarded: false,
+            conversation: Some("c-1".to_string()),
+            restart: true,
+            ..fixture_plan()
+        },
+        protocol,
+        driver,
+        carried.clone(),
+    );
+    core.begin(1);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}\n",
+        2,
+    );
+    assert!(
+        core.set_aside.is_some(),
+        "the premise: the load is out, the carried transcript set aside"
+    );
+    core.take_fresh();
+    let at = core.offset();
+    core.on_output(at, Stream::Stderr, b"post-clone command done\n", 3);
+    assert_eq!(
+        core.take_fresh()
+            .into_iter()
+            .filter(|event| *event == notice)
+            .count(),
+        1,
+        "viewers get the notice once"
+    );
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32000,\"message\":\"no such conversation\"}}\n",
+        4,
+    );
+    assert!(core.set_aside.is_none(), "the premise: the load is over");
+    let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+        panic!("snapshot() makes a snapshot");
+    };
+    assert_eq!(snapshot.phase, DirectAgentPhase::Failed, "the premise");
+    let mut expected = carried;
+    expected.push(notice.clone());
+    assert!(
+        snapshot.transcript.starts_with(&expected),
+        "{:?}",
+        snapshot.transcript
+    );
+    assert_eq!(
+        snapshot
+            .transcript
+            .iter()
+            .filter(|event| **event == notice)
+            .count(),
+        1,
+        "the notice is there once"
+    );
+}
+
+/// Why: R-6A50T and R-ZE9PQ. A viewer tells a `session/load`'s replayed
+/// prompts from a prompt going to the agent by what follows: a replayed
+/// `UserPrompt` comes while the agent starts with no turn after it, and one
+/// that went to the agent is directly followed by its `TurnStarted`, which
+/// the desktop app checks on the very next event. The desktop app
+/// sends its own waiting prompts on `Ready` unless it knows of a running
+/// turn, so the launch prompt's turn must reach it before the move to ready
+/// does, or a prompt the user queued goes out only to wait behind the launch
+/// turn. The order is pinned here, at its producer.
+///
+/// Specified: a named start with an initial prompt, continued by
+/// `session/load`, relays the replayed `earlier` prompt as a `UserPrompt`
+/// while its snapshot reads starting, with no `PhaseChanged` and no
+/// `TurnStarted` with it; when the load returns, the viewers get the initial
+/// prompt's `UserPrompt`, then directly its `TurnStarted`, then `PhaseChanged { Ready
+/// }` as that step's last event.
+#[test]
+fn a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready() {
+    let (driver, protocol) = new_driver(AgentKind::AntigravityAcp).expect("direct");
+    let mut core = Core::fresh(
+        LaunchPlan {
+            initial_prompt: Some("go".to_string()),
+            model: None,
+            effort: None,
+            guarded: false,
+            conversation: Some("c-1".to_string()),
+            restart: false,
+            ..fixture_plan()
+        },
+        protocol,
+        driver,
+        Vec::new(),
+    );
+    core.begin(1);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}\n",
+        2,
+    );
+    core.take_fresh();
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"c-1\",\"update\":{\"sessionUpdate\":\"user_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"earlier\"}}}}\n",
+        3,
+    );
+    let replayed = core.take_fresh();
+    assert!(
+        replayed.contains(&DirectAgentOutput::UserPrompt {
+            text: "earlier".to_string(),
+            attachments: Vec::new(),
+        }),
+        "{replayed:?}"
+    );
+    assert!(
+        !replayed.iter().any(|event| matches!(
+            event,
+            DirectAgentOutput::PhaseChanged { .. } | DirectAgentOutput::TurnStarted { .. }
+        )),
+        "{replayed:?}"
+    );
+    let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+        panic!("snapshot() makes a snapshot");
+    };
+    assert_eq!(snapshot.phase, DirectAgentPhase::Starting);
+
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n",
+        4,
+    );
+    let after = core.take_fresh();
+    let ready = after
+        .iter()
+        .position(|event| {
+            *event
+                == DirectAgentOutput::PhaseChanged {
+                    phase: DirectAgentPhase::Ready,
+                }
+        })
+        .unwrap_or_else(|| panic!("no move to ready: {after:?}"));
+    let sent = after
+        .iter()
+        .position(|event| {
+            *event
+                == DirectAgentOutput::UserPrompt {
+                    text: "go".to_string(),
+                    attachments: Vec::new(),
+                }
+        })
+        .unwrap_or_else(|| panic!("the initial prompt was not sent: {after:?}"));
+    let started = after
+        .iter()
+        .position(|event| matches!(event, DirectAgentOutput::TurnStarted { .. }))
+        .unwrap_or_else(|| panic!("the launch turn did not start: {after:?}"));
+    assert_eq!(
+        started,
+        sent + 1,
+        "the turn starts directly after its prompt: {after:?}"
+    );
+    assert_eq!(ready, after.len() - 1, "ready comes last: {after:?}");
+}
+
 /// Why: the session list's badge for a direct agent comes from here
 /// (R-N0Z5E); each state must read as the status the plan specifies.
 ///
@@ -1386,8 +1699,8 @@ const OPENED: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabil
 ///
 /// Specified: a run's snapshot reads `Starting` before it begins and while
 /// the handshake is answered, and `Ready` once the session opened; that
-/// step tells every attached viewer `PhaseChanged { Ready }` once, before
-/// the initial prompt's `UserPrompt`; a viewer attached after it (through
+/// step tells every attached viewer `PhaseChanged { Ready }` once, after
+/// the initial prompt's `UserPrompt` and its `TurnStarted`; a viewer attached after it (through
 /// the handle's real `attach`, which publishes before it snapshots) gets a
 /// `Ready` snapshot, the first turn's finish and no phase change; and
 /// neither the snapshot's transcript nor the checkpoint holds a phase
@@ -1452,11 +1765,14 @@ fn the_phase_reaches_viewers_through_snapshots_and_live_changes_alone() {
             .iter()
             .position(|event| matches!(event, DirectAgentOutput::PhaseChanged { .. }))
             .expect("told");
-        let prompt = events
+        let started = events
             .iter()
-            .position(|event| matches!(event, DirectAgentOutput::UserPrompt { .. }))
-            .expect("the initial prompt went out");
-        assert!(ready < prompt, "ready before its first prompt: {events:?}");
+            .position(|event| matches!(event, DirectAgentOutput::TurnStarted { .. }))
+            .expect("the initial prompt's turn started");
+        assert!(
+            started < ready,
+            "the launch turn before the move to ready: {events:?}"
+        );
     }
     with_core(&handle, |core| {
         stdout(

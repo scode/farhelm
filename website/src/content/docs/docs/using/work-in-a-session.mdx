@@ -185,6 +185,16 @@ and searches fold to one line with a short summary at the right; the agent's thi
 row to open or fold it; it stays as you left it. A line pinned at the top shows the current turn, how long the agent has
 been working on it, and how far it is through its plan (`plan 2/5`).
 
+Before the first turn, that line shows how the agent's start is going: `connecting…` while Farhelm loads the
+transcript, `◐ starting…` in amber while the agent sets up, and `● ready` in green once it takes prompts. At that point
+the `›` in front of the prompt editor lights up, and an **Agent ready** line appears under the transcript until your
+first prompt, also when the agent picked up an earlier conversation, and again once `/clear` opened a fresh one.
+If the session cloned or updated a
+[managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout) first, that work shows as notices while
+the agent starts. They are hidden once it is ready, and stay if the start fails, so you can see what went wrong. After a
+[Restart](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session), the line goes back to `◐ starting…`
+and the earlier run's notices are hidden.
+
 Scroll with the wheel, the scrollbar, or Shift+PageUp and Shift+PageDown from the prompt editor. The transcript is also
 a stop of its own, named **Transcript**, that Shift+Tab from the editor reaches; there Up, Down, Page Up, Page Down,
 Space, Home and End scroll it. At the bottom, the transcript follows new output. Scrolling up, even a little, stops that:
@@ -205,7 +215,10 @@ has shown is refused, with the reason.
 
 The transcript is kept in memory on the host, up to a limit, so a very long session loses its oldest part. Output the
 host could not keep while nothing was reading it shows as a gap notice. Once the agent has ended, or after **Stop**, the
-transcript stays readable, with a line saying so where the prompt editor was.
+transcript stays readable, with a line saying so where the prompt editor was. The same happens, with a red `✕` at the
+top, when the agent could not be set up to take prompts (`✕ setup failed`), or when Farhelm lost its connection to an
+agent that is still running (`✕ agent connection lost`). The transcript's own stop then holds the keyboard focus, so
+the scroll keys work at once.
 
 ### Send prompts
 
@@ -214,31 +227,34 @@ so the [text editing keys](/docs/using/keyboard-shortcuts/#editing-text) work in
 through the prompts you sent, and Down on its last line brings you forward again, back to what you were typing. Your
 draft stays when you switch to another session and back.
 
-A prompt you send while the agent is working goes out at once: the turn the agent was on ends, the agent starts on your
-prompt, and a command it left running in the background, such as a dev server, keeps running. The prompt on its way
-shows `sending…`. One goes at a time, so a prompt you send before the previous one reached the agent waits in a queue,
-marked `◌ queued`, and goes out by itself, oldest first; so does one you send while the agent is asking you to approve
-something, once you answer. If Farhelm cannot deliver it, for example because it cannot reach the agent's host, a
-warning says so, and the prompt stays `sending…`, with your queue behind it, until the session reconnects and Farhelm
-can tell whether the agent got it. After a start that failed (a Guarded launch Farhelm could not guard, a start that
-named a conversation the agent could not continue, or a
-[Restart that could not continue the conversation](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session)),
-the agent takes no prompts: one you send gets a warning and stays `sending…` until you restart the session. Farhelm can
-also hold a prompt on the agent's host before giving it to the agent: one that arrives while the agent is still
-starting, opening the fresh conversation `/clear` asked for, asking for approval, or ending a turn you cancelled waits
-there instead, showing `sending…` until the agent
-takes it, or `queued at the agent` after the session reconnects. With the editor empty, Escape drops the last prompt in
-your queue, or, with nothing there, cancels the turn the agent is working on, which also stops the commands it left
-running; prompts already queued at the agent stay, and a prompt that already went out cannot be taken back. The Escape
-that closes a dialog does not also cancel the turn.
+A prompt you send while the agent is still starting waits in a queue, marked `◌ queued`, and goes out once the agent is
+ready, oldest first. A prompt you send while the agent is working goes out at once: the turn the agent was on ends, the
+agent starts on your prompt, and a command it left running in the background, such as a dev server, keeps running. The
+prompt on its way shows `sending…`. One goes at a time, so a prompt you send before the previous one reached the agent
+waits in a queue, marked `◌ queued`, and goes out by itself, oldest first; so does one you send while the agent is
+asking you to approve something, once you answer. If Farhelm cannot deliver it, for example because it cannot reach the
+agent's host, a warning says so, and the prompt stays `sending…`, with your queue behind it, until the session
+reconnects and Farhelm can tell whether the agent got it. After a start that failed (a Guarded launch Farhelm could not
+guard, a start that named a conversation the agent could not continue, or a [Restart that could not continue the
+conversation](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session)), the agent takes no prompts, and a
+line in place of the prompt editor says so until you restart the session. Farhelm can also hold a prompt on the agent's
+host before giving it to the agent: one that arrives while the agent is opening the fresh conversation `/clear` asked
+for, asking for approval, or ending a turn you cancelled waits there instead, showing `sending…` until the agent takes
+it, or `queued at the agent` after the session reconnects. With the editor empty, Escape drops the last prompt in your
+queue, or, with nothing there, cancels the turn the agent is working on, which also stops the commands it left running;
+prompts already queued at the agent stay, and a prompt that already went out cannot be taken back. The Escape that
+closes a dialog does not also cancel the turn.
 Ctrl+C clears what you have typed, which Up brings back; with the editor empty it cancels the turn too.
 
-If the agent ends before your queued prompts went out, they are dropped, and a note names the first one that was never
-sent. A prompt queued at the agent that it can never take is dropped with a warning in the transcript.
+If the agent ends, cannot be set up, or loses its connection to Farhelm before your queued prompts went out, they are
+dropped, and a note names the first one that was never sent. A prompt queued at the agent that it can never take is
+dropped with a warning in the transcript.
 
 If the session's connection drops while a prompt is on its way, and once it is back Farhelm cannot tell whether the
-agent got it, Farhelm does not send it again by itself. It puts the prompt back in the editor with a note, or names it
-in the note if you have typed something new, and you decide whether to send it. When the whole window shows
+agent got it, Farhelm does not send it again by itself. With the agent still taking prompts, it puts the prompt back in
+the editor with a note, or names it in the note if you have typed something new, and you decide whether to send it. If
+the agent has meanwhile ended, could not be set up or lost its connection to Farhelm, the prompt is dropped instead,
+and the note names it. When the whole window shows
 **Reconnecting to the helm…** instead, it starts over without your draft or the prompts you had not sent yet; the
 transcript shows what reached the agent.
 
@@ -251,9 +267,8 @@ editor keeps the keyboard throughout. Escape closes the menu and leaves your dra
 opens again when you next type.
 
 - `/clear` starts a new conversation with the agent and clears the transcript. Files and screenshots you attached stay
-  in the editor. Farhelm refuses it while the agent is working, while its question is waiting, while prompts are queued
-  or while the session is still starting. When the agent can continue a conversation, **Restart** then continues the
-  new one.
+  in the editor. Farhelm refuses it while the agent is working, while its question is waiting or while prompts are
+  queued. When the agent can continue a conversation, **Restart** then continues the new one.
 - `/model` and `/effort` list the models and efforts the agent offers, the current one marked, and Enter switches to the
   highlighted one. You can also type the choice's name after the command and press Enter. If the agent offers no such
   setting, or no choice by that name, a note under the editor says so and nothing is sent. The model or effort you
@@ -264,9 +279,9 @@ opens again when you next type.
   agent offers its own `/clear`, `/model` or `/effort`, the menu lists it after Farhelm's; pick it there to send it to
   the agent, because typing the name and pressing Enter runs Farhelm's command.
 
-`/clear`, `/model` and `/effort` are sent only while the agent is connected. While the session is reconnecting, a note
-says the command was not sent, and your draft stays so you can run it once the agent is back. The agent's own commands,
-and any other `/` command, wait in the queue like any prompt.
+`/clear`, `/model` and `/effort` are sent only while the agent is connected and ready. While the session is reconnecting
+or the agent is still starting, a note says the command was not sent, and your draft stays so you can run it once the
+agent is ready. The agent's own commands, and any other `/` command, wait in the queue like any prompt.
 
 ### Answer the agent's questions
 

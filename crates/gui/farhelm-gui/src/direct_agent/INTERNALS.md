@@ -9,10 +9,10 @@ copy holds, and how a row's links are found and followed.
 
 **Prompts**
 
-- R-89Q4W: The oldest queued prompt goes out only while the attachment is live, the surface usable, the agent not ended,
-  no prompt in flight and none held by the supervisor, and either, when the session's metadata says the agent takes a
-  prompt mid-turn, no permission request pending, or otherwise no turn running and no prompt relayed without its turn's
-  start.
+- R-89Q4W: The oldest queued prompt goes out only while the attachment is live, the surface usable, the agent ready and
+  not ended, no prompt in flight and none held by the supervisor, and either, when the session's metadata says the agent
+  takes a prompt mid-turn, no permission request pending, or otherwise no turn running and no prompt relayed to the
+  ready agent without its turn's start.
 - R-DBDAA: Escape in an empty editor drops the last queued prompt, then cancels the turn; Ctrl+C with nothing selected
   clears the draft, then cancels the turn.
 
@@ -22,16 +22,16 @@ copy holds, and how a row's links are found and followed.
 - R-Q76YA: The transcript follows its newest rows while following is set: reaching the bottom or being clamped onto it,
   End, the pill, sending a prompt or sending `/clear` sets it, and any upward scroll the user makes clears it; otherwise
   the rows appended since, and not rows a fold opened, are counted on the `↓ N new lines` pill (rows that arrive while
-  detached and come back in the snapshot go uncounted: accepted gap in detail), and a trim keeps the reader's rows in
-  place.
+  detached and come back in the snapshot go uncounted: accepted gap in detail), and rows leaving above the reader (a
+  trim, startup notices hidden) keep the reader's rows in place (accepted gaps: detail).
 - R-9AFFA: The model keeps at most 8192 items and 2 MiB of item text; past either it drops its oldest items to three
   quarters of both, with a marker. The view's rows, sentences and link targets are a cache, made again when the model's
   generation moves, in which an unchanged row keeps its sentence and link targets.
 
 **Focus**
 
-- R-40VYY: Focus that lands on the surface's own handle goes on to the prompt editor through the focus coordinator; an
-  inert or ended surface keeps none.
+- R-40VYY: Focus that lands on the surface's own handle goes on to the prompt editor through the focus coordinator, or,
+  once the agent is failed, lost or ended, to the transcript's scroll stop; an inert surface keeps none.
 - R-7Q1B1: The transcript is a named tab stop before the prompt editor, through the component layer's scroll stop, whose
   scroll keys scroll it; the surface's own handle is no stop. Shift+PageUp/PageDown scroll it from the editor. Its fold
   rows are clicked, not focused.
@@ -47,7 +47,11 @@ copy holds, and how a row's links are found and followed.
 - R-K1HWE: A permission request is answered by key only through the surface's capture-phase key listener and the
   editor's arrow and Enter hooks, past a 400 ms guard on the executor's clock, with the option IDs the bar first drew.
 - R-1S9PD: An uploaded attachment becomes a chip whose host path the next prompt carries in `SendPrompt.attachments`, at
-  most 32 to a prompt; nothing is typed into the editor, and carried notices reach it only through the set.
+  most 32 to a prompt (with a note naming the count, an offer to a full draft is refused before it uploads, one admitted
+  with room queues all its files and any that finishes past the limit makes no chip, and an over-full draft is refused
+  when sent; a known gap hides the note behind an unsent-prompt note); nothing is typed into the editor, and carried
+  notices reach it only through the set; a surface whose agent ended, failed or lost its session refuses an offered file
+  before it uploads, with the closed line's words.
 - R-F8PMQ: The editor's draft and chips are kept per UI session and session key, and a view made again opens on them.
 - R-NZ6AQ: A copy of selected rows is built from the same sentences the rows draw, through the tracked clipboard write.
 
@@ -60,19 +64,35 @@ copy holds, and how a row's links are found and followed.
 
 ### R-89Q4W: When a queued prompt goes out
 
-Beyond R-ATSYP (prompts typed while the agent works queue locally and go in order when the turn ends, or at once to an
-agent that takes a prompt mid-turn): the queue is checked after every batch of stream events, after a submit, and when
-the surface stops being inert. With one prompt in flight at a time, the supervisor never gets two prompts for one turn
-from this viewer.
+Beyond R-ATSYP (prompts typed while the agent starts or works queue locally and go in order once it is ready or the turn
+ends, or at once to a ready agent that takes a prompt mid-turn): the queue is checked after every batch of stream
+events, after a submit, and when the surface stops being inert. The batch that brings the agent's move to ready (a
+`PhaseChanged`, or a snapshot that says so) therefore sends the oldest waiting prompt, and the rest follow it one turn
+at a time. A prompt the supervisor sends in the step that makes the agent ready (the launch's initial prompt, say) is
+the exception: the supervisor tells the move to ready after that step's events (R-ZE9PQ), so the prompt's `UserPrompt`
+and `TurnStarted` come first, and its turn holds the queue as any other does. With one prompt in flight at a time, the
+supervisor never gets two prompts for one turn from this viewer.
+
+The gate reads the agent's phase from the transcript (`Transcript::phase`) and opens only while it is ready. A starting
+agent cannot take a prompt yet, so a prompt typed then waits in the editor's queue, where the user sees it and `Esc` can
+take it back, rather than at the supervisor; this holds whatever the session's metadata says about mid-turn prompts. A
+failed or lost agent never will, and its waiting prompts are dropped (R-A70GF). The supervisor still holds a prompt
+another client sends while the agent starts (its queue, R-D4659), which this viewer sees as held prompts.
 
 The gate reads the turn from the transcript, which learns of a turn from `TurnStarted`. The supervisor relays a prompt's
 `UserPrompt` as it sends it to the agent and that turn's `TurnStarted` right after, but the two can reach the view in
 different delivery batches. So a `UserPrompt` closes the gate itself (`turn_pending`) until the next `TurnStarted`,
-`TurnFinished`, `Exited` or snapshot, and the next queued prompt cannot slip out between them. Any `UserPrompt` closes
-it, not only one with this viewer's text: another viewer's prompt starts a turn just the same.
+`TurnFinished`, `Exited` or snapshot, and the next queued prompt cannot slip out between them. Any `UserPrompt` relayed
+while the agent is ready closes it, not only one with this viewer's text: another viewer's prompt starts a turn just the
+same. One relayed while the agent starts does not. By R-6A50T it is either a `session/load`'s replay of the
+conversation's earlier prompts, which begin no turn, so read as a prompt sent it would close the gate until a turn that
+never comes, or the launch prompt, whose `TurnStarted` comes before the move to ready opens the gate.
 
 The gate also stays closed while a snapshot shows prompts the supervisor holds for the agent's next turn
-(`DirectAgentSnapshot::queued_prompts`): they go first, and each leaves the held list when its `UserPrompt` comes.
+(`DirectAgentSnapshot::queued_prompts`): they go first, and each leaves the held list when its `UserPrompt` comes. While
+the agent starts, a `UserPrompt` settles a held prompt only once its `TurnStarted` follows: one without (a load's
+replay, R-6A50T) is history, and taking a held prompt with the same text off the list would let the gate open while the
+supervisor still holds it.
 
 When the session's metadata says the agent takes a prompt mid-turn (`SessionMeta::mid_turn_prompts`), the running turn
 and `turn_pending` do not close the gate, as the supervisor ends the open turn there (R-S4ME6); a pending permission
@@ -80,10 +100,16 @@ request does, turn or no turn, since the user answers it first. One prompt in fl
 
 enforced_by: test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
 test:tests.rs::a_queue_of_two_waits_for_each_turn_even_when_its_start_comes_late,
+test:tests.rs::a_replayed_prompt_while_starting_does_not_hold_the_queue,
+test:tests.rs::a_launch_turn_before_ready_holds_the_queue_until_it_ends,
+test:tests.rs::a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text,
+test:transcript.rs::a_starting_agents_prompt_settles_a_held_one_only_with_its_turn,
+test:tests.rs::a_ready_reattach_sends_the_queue_once_its_replay_ends,
 test:tests.rs::a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one,
 test:tests.rs::a_pending_permission_request_holds_a_mid_turn_prompt,
 test:tests.rs::a_pending_permission_request_holds_a_prompt_with_no_turn_running,
 test:tests.rs::a_prompt_the_supervisor_holds_shows_as_queued_at_the_agent,
+test:tests.rs::prompts_typed_while_the_agent_starts_wait_and_go_in_order_once_it_is_ready,
 test:transcript.rs::held_prompts_leave_when_they_are_sent_or_the_agent_ends
 
 ### R-DBDAA: What Escape and Ctrl+C take back
@@ -127,10 +153,24 @@ The pill counts the rows appended since the reader left the bottom: the model's 
 (`Transcript::trimmed_rows`), less the marker and less the net rows fold changes added (`Transcript::fold_rows`: a
 drawer the user opened or folded, with every drawer an agent gave the same tool call ID, and a call whose finish flipped
 its drawer's default as it arrived, never again when a snapshot's rebuild replays it), against that count when the
-bottom was last seen. A trim or a fold therefore never hides new rows by shrinking the total, and a drawer opened above
-the reader is never counted as new. When a trim drops rows above a reader who scrolled up, the offset moves by the
-height those rows had in the last layout (less the marker's, when the trim added it), so the rows under the reader stay
-where they were. After a snapshot's rebuild the last layout says nothing about the new rows, so nothing is moved.
+bottom was last seen. A phase change counts with the fold changes: the agent becoming ready hides its run's
+checkout-preparation notices (R-20EX4), and those rows leaving, like a fold closing, are not output. A trim or a fold
+therefore never hides new rows by shrinking the total, and a drawer opened above the reader is never counted as new.
+When rows leave above a reader who scrolled up (a trim drops them, or the agent becoming ready hides its run's startup
+notices), the offset moves by the height those rows had in the last layout (less the marker's, when a trim added it), so
+the rows under the reader stay where they were. The model records which rows of the last layout left, by their place in
+it (`Transcript::gone_since_draw`), for as long as every change since that layout only removed rows, appended them or
+changed rows in place; a change that moves rows otherwise (a fold, notices shown again, a call above the newest item
+changing how many rows it makes) loses the record, and the view then keeps the reader's place over a trim alone, by the
+count of rows it dropped. That count-based path also serves when the rows gone are exactly the ones trims dropped from
+the top, since it needs no walk over the last layout. The walk measures the gone rows above the first remaining row that
+reaches below the viewport's top, comparing in the layout's own terms (before the scroll offset), so a hidden row below
+a surviving one above the reader still counts. After a snapshot's rebuild the last layout says nothing about the new
+rows, so nothing is moved. Accepted gap: since a call that changes how many rows it makes loses the whole record, one
+that grows below the reader in the same frame as the move to ready also leaves the startup notices hidden above the
+reader unaccounted for, and the rows under the reader move up by their height. That takes a `session/load` replay's tool
+update to a call that is not the newest item, landing in that one frame. The same goes for a reattach whose snapshot is
+the first to say the agent is ready: its rebuild hides the notices with no record of the last layout to measure them by.
 
 A snapshot's rebuild counts its rows afresh, and a reattach's snapshot can bring back rows a trim dropped, which the
 trimmed count already holds. So the count is rebased as the snapshot is applied, not at the next draw: the rows counted
@@ -153,7 +193,10 @@ test:tests.rs::output_just_before_a_reattachs_snapshot_is_still_counted,
 test:tests.rs::an_ordinary_reattach_keeps_a_scrolled_up_reader_where_they_were,
 test:tests.rs::output_while_the_view_is_not_drawn_is_counted_across_a_reattach,
 test:tests.rs::opening_drawers_that_share_a_reused_id_is_not_new_output,
-test:transcript.rs::fold_changes_are_counted_apart_from_new_rows
+test:tests.rs::hiding_startup_notices_above_a_reader_keeps_their_place,
+test:tests.rs::ready_and_a_trim_in_one_frame_keep_a_scrolled_up_readers_rows,
+test:transcript.rs::fold_changes_are_counted_apart_from_new_rows,
+test:transcript.rs::a_phase_change_that_hides_startup_notices_is_no_new_output
 
 ### R-9AFFA: The bounded model and the row cache
 
@@ -179,9 +222,12 @@ test:tests.rs::a_selection_goes_when_the_rows_above_it_change, review
 
 The surface's own handle is what the session view makes home, as an attached terminal's is, and focus that lands on it
 is handed to the editor through `focus::focus_control`, which leaves focus alone while a dialog holds it. An inert
-surface tracks no handle and draws no editor, and an ended one draws no editor, so neither keeps focus.
+surface tracks no handle and draws no editor, so it keeps none. An ended, failed or lost one draws a status line in the
+editor's place, so focus goes to the transcript's scroll stop instead, the one stop it still draws: the scroll keys then
+read the transcript at once, rather than focus resting on an editor it does not draw (R-8GH0R).
 
-enforced_by: test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends, review
+enforced_by: test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
+test:tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts, review
 
 ### R-7Q1B1: Keyboard scrolling
 
@@ -210,8 +256,8 @@ Beyond R-QHC43: the menu is a never-focus popover (R-RWZ0K) of option rows, so t
 a click on a row leaves focus in the editor (R-1A6DV). It opens above one element holding the ask bar and the editor,
 capped to the room above it (R-JARBF), so it never covers a waiting request's details or options (R-N40W8), not even in
 the frame where a request's arrival raises the ask bar. Where not one row fits it is not drawn: Enter, Tab and the
-arrows then treat it as closed, and Escape closes it as it would a drawn menu. It closes when the editor goes (an inert
-or ended surface).
+arrows then treat it as closed, and Escape closes it as it would a drawn menu. It closes when the editor goes (an inert,
+failed, lost or ended surface).
 
 It opens only on the user's own edit that leaves a one-line draft starting with `/`, with that edit's mark (R-35JH4). A
 restored draft (R-F8PMQ), a prompt put back after a reattach and a history walk are not edits and never open it; the
@@ -234,10 +280,12 @@ idempotent. Escape records a dismissal that holds until the next edit; the draft
 queued prompt or cancels the turn (R-DBDAA).
 
 A built-in (`/clear`, `/model <choice>`, `/effort <choice>`) runs only while the surface is live and connected (not
-ended, not inert), and is never queued as a prompt is: while it is not, the draft stays and a note says why. A running
-turn does not hold a built-in back; the supervisor refuses a `/clear` mid-turn (R-BWGME). An agent's own command and any
-other `/` text are prompts, queued as any prompt is. `/clear` keeps the attachment chips for the next prompt and follows
-the newest rows, so the cleared conversation opens at its bottom; a snapshot alone never sets following (R-Q76YA).
+ended, failed, lost or inert) and the agent is ready, and is never queued as a prompt is: while it is not, the draft
+stays and a note says why. Each of them acts on the agent's protocol session, which a starting agent does not have yet,
+so while it starts the note asks the user to try again once it is ready. A running turn does not hold a built-in back;
+the supervisor refuses a `/clear` mid-turn (R-BWGME). An agent's own command and any other `/` text are prompts, queued
+as any prompt is. `/clear` keeps the attachment chips for the next prompt and follows the newest rows, so the cleared
+conversation opens at its bottom; a snapshot alone never sets following (R-Q76YA).
 
 enforced_by: test:tests.rs::typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type,
 test:tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
@@ -246,6 +294,8 @@ test:tests.rs::escape_closes_the_menu_and_keeps_the_draft_and_the_turn,
 test:tests.rs::the_menu_opens_above_the_editor_and_any_waiting_request,
 test:tests.rs::a_restored_draft_and_a_history_walk_do_not_open_the_menu,
 test:tests.rs::clear_asks_for_a_new_conversation_and_keeps_the_attachments,
+test:tests.rs::a_built_in_command_waits_for_a_ready_agent_with_a_note,
+test:tests.rs::a_value_command_waits_for_a_ready_agent_rather_than_being_refused,
 test:tests.rs::an_ordinary_reattach_keeps_a_scrolled_up_reader_where_they_were,
 test:tests.rs::typing_after_a_completion_goes_on_after_it,
 test:tests.rs::a_choice_typed_exactly_is_highlighted_over_a_longer_active_one,
@@ -279,9 +329,21 @@ events itself. Where a terminal types the shell-quoted path, the surface keeps t
 sends the chips' paths with the text and clears them, and a chip removed before then is never sent. A paste in the
 editor hands files and images to the pipeline before Kit pastes; text stays Kit's.
 
-One prompt carries at most `DIRECT_AGENT_MAX_ATTACHMENTS` (32) files, the stream codec's bound. A file offered past it
-is refused before it uploads, with a note that names the count, and `submit` refuses an over-full set the same way (a
-kept draft can predate the bound); neither ever says the prompt is too long.
+One prompt carries at most `DIRECT_AGENT_MAX_ATTACHMENTS` (32) files, the stream codec's bound. A file offered once the
+draft already holds that many is refused before it uploads, with a note that names the count. The check is made once per
+offer against the chips there are, so an offer admitted while the draft has room queues all its files for upload,
+whatever else is still uploading, with no trimming at the limit: one that finishes past the limit makes no chip and gets
+the same note, and its file stays on the host, as a removed chip's does. `submit` refuses an over-full set the same way
+(a kept draft can predate the bound). None of them ever says the prompt is too long.
+
+Known gap against R-EDBS2 (upload failures visible, no attachment disappearing silently): each of these notes takes the
+editor's one note line, which an unsent-prompt note (R-A70GF) holds while it shows, so a refusal made then goes unseen,
+and a file that finished past the limit stays on the host with no chip and no message. The fix would show both notes.
+
+A surface whose agent ended, failed or lost its session refuses any file offered, before it uploads, with the closed
+line's words: its attachment usually stays live, but the editor and its chips are gone, so an upload would make a chip
+the user can neither see nor remove. Its note gives way to an unsent-prompt note too, but the closed line in place of
+the editor says the same. A starting agent's surface still takes attachments, since its editor is there.
 
 Upload notices an old view left (carried lines) are the terminal set's to route, as for a terminal (R-6YTCT): the
 surface's `Attachments` does not take them itself, and the set hands them to whatever the pane shows once a remembered
@@ -289,6 +351,7 @@ tab's restore settles, the surface only when no tab is chosen.
 
 enforced_by: test:tests.rs::a_dropped_file_rides_the_next_prompt_as_a_removable_chip,
 test:tests.rs::a_file_past_the_bound_is_refused_by_the_count,
+test:tests.rs::a_file_dropped_on_a_closed_surface_is_refused,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agent_sessions_restored_tab_takes_the_carried_upload_notice
 
 ### R-F8PMQ: The draft outlives the view, not the UI session

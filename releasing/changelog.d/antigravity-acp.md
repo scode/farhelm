@@ -83,7 +83,16 @@ when false, with no protocol bump; a session started before the change keeps que
 
 The later plan `acp-agent-ready-cue` amends this entry. Its notice PR stops showing the agent's routine usage reports as
 an "unhandled usage_update" notice (the transcript showed one after the agent's first turn), and a notice for an update
-Farhelm does not handle no longer shows a second dot in front of its text.
+Farhelm does not handle no longer shows a second dot in front of its text. Its desktop PR shows how the agent's start is
+going: the line at the top of the transcript reads `◐ starting…` while the agent sets up and the `›` in front of the
+prompt editor lights up once it takes prompts. Once it does, if no turn has started yet the line reads `● ready`, and an
+"Agent ready" line shows below the transcript as long as no prompt is also queued or on its way; neither shows when the
+session's initial prompt already started a turn (caveat: both can show again on reopening a long-running session with no
+turn running whose turns have all aged out of the transcript Farhelm keeps). Prompts typed while the agent starts wait
+in the editor's queue and go out in order once it is ready. A managed checkout's clone or update notices show while the
+agent starts and hide once it is ready, staying if setup fails. When the agent could not be set up to take prompts, or
+Farhelm lost its connection to it, a calm line replaces the prompt editor and the transcript stays readable. Its review
+fixes also stop a Restart of an agent that had ended from opening on an "ended" line with no prompt editor.
 
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.

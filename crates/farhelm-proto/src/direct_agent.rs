@@ -74,6 +74,16 @@ pub const DIRECT_AGENT_MAX_LIST: usize = 512;
 /// The most transcript events one [`DirectAgentSnapshot`] carries.
 pub const DIRECT_AGENT_MAX_SNAPSHOT_EVENTS: usize = 4096;
 
+/// The text of the [`NoticeKind::Info`] notice a Restart puts below the transcript it carries into the new run: the line
+/// between the two runs (R-MG4R6).
+///
+/// It is shared because a viewer reads it, not only draws it: the notice is the one mark of where the current run's
+/// transcript begins, and the desktop app hides an earlier run's checkout-preparation notices by it (R-20EX4). The
+/// supervisor writes it into the carried transcript, which a checkpoint keeps, so changing the text would leave the
+/// separators of runs carried before the change unrecognized; an earlier run's notices would then read as the current
+/// run's while it starts.
+pub const RESTART_SEPARATOR: &str = "Restarted: the conversation continues below";
+
 /// Why a direct-agent message was refused. Callers never branch on the text.
 #[derive(Debug, thiserror::Error)]
 pub enum DirectAgentError {
