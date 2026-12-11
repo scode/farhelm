@@ -1,0 +1,208 @@
+{
+  "snapshot": {
+    "meta": {
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [
+            {
+              "id": "flash",
+              "name": "Flash"
+            }
+          ],
+          "current": "flash",
+          "id": "model",
+          "name": "Model"
+        }
+      ],
+      "current_mode": "auto",
+      "modes": [
+        {
+          "id": "default",
+          "name": "Default"
+        },
+        {
+          "id": "auto",
+          "name": "Auto"
+        }
+      ]
+    },
+    "pending_permissions": [
+      {
+        "options": [
+          {
+            "id": "o0",
+            "kind": "allow_once",
+            "label": "Allow"
+          },
+          {
+            "id": "o1",
+            "kind": "reject_once",
+            "label": "Reject"
+          }
+        ],
+        "request_id": "p0",
+        "title": "Edit lib.rs",
+        "tool_call": "call-1"
+      }
+    ],
+    "plan": [
+      {
+        "content": "Edit lib.rs",
+        "status": "in_progress"
+      },
+      {
+        "content": "Run tests",
+        "status": "pending"
+      }
+    ],
+    "queued_prompts": [
+      {
+        "text": "then run the tests"
+      }
+    ],
+    "t": "snapshot",
+    "transcript": [
+      {
+        "t": "assistant_text_delta",
+        "text": "carried from the previous run"
+      },
+      {
+        "kind": "checkout_prep",
+        "t": "notice",
+        "text": "Preparing checkout"
+      },
+      {
+        "config_options": [
+          {
+            "category": "model",
+            "choices": [
+              {
+                "id": "flash",
+                "name": "Flash"
+              }
+            ],
+            "current": "flash",
+            "id": "model",
+            "name": "Model"
+          }
+        ],
+        "current_mode": "default",
+        "modes": [
+          {
+            "id": "default",
+            "name": "Default"
+          },
+          {
+            "id": "auto",
+            "name": "Auto"
+          }
+        ],
+        "t": "session_meta_updated"
+      },
+      {
+        "config_options": [
+          {
+            "category": "model",
+            "choices": [
+              {
+                "id": "flash",
+                "name": "Flash"
+              }
+            ],
+            "current": "flash",
+            "id": "model",
+            "name": "Model"
+          }
+        ],
+        "current_mode": "auto",
+        "modes": [
+          {
+            "id": "default",
+            "name": "Default"
+          },
+          {
+            "id": "auto",
+            "name": "Auto"
+          }
+        ],
+        "t": "session_meta_updated"
+      },
+      {
+        "attachments": [
+          "/tmp/uploads/screenshot.png"
+        ],
+        "t": "user_prompt",
+        "text": "add a test"
+      },
+      {
+        "started_at_ms": 1004,
+        "t": "turn_started",
+        "turn": 1
+      },
+      {
+        "t": "thought_delta",
+        "text": "Looking"
+      },
+      {
+        "t": "assistant_text_delta",
+        "text": "I'll edit lib.rs."
+      },
+      {
+        "body": [
+          {
+            "new_text": "fn a() {}\nfn b() {}",
+            "old_text": "fn a() {}",
+            "path": "/home/user/project/lib.rs",
+            "t": "diff"
+          }
+        ],
+        "id": "call-1",
+        "kind": "edit",
+        "locations": [
+          {
+            "path": "/home/user/project/lib.rs"
+          }
+        ],
+        "t": "tool_call_started",
+        "title": "Edit lib.rs"
+      },
+      {
+        "entries": [
+          {
+            "content": "Edit lib.rs",
+            "status": "in_progress"
+          },
+          {
+            "content": "Run tests",
+            "status": "pending"
+          }
+        ],
+        "t": "plan_updated"
+      },
+      {
+        "options": [
+          {
+            "id": "o0",
+            "kind": "allow_once",
+            "label": "Allow"
+          },
+          {
+            "id": "o1",
+            "kind": "reject_once",
+            "label": "Reject"
+          }
+        ],
+        "request_id": "p0",
+        "t": "permission_requested",
+        "title": "Edit lib.rs",
+        "tool_call": "call-1"
+      }
+    ],
+    "turn": {
+      "started_at_ms": 1004,
+      "turn": 1
+    }
+  },
+  "status": "CoreStatus { phase: Ready, turn: Some(ActiveTurn { turn: 1, started_at_ms: 1004 }), waiting: true, exit: None, error: None, last_activity_ms: 1006, conversation: Some(\"conv-1\"), yolo_latched: false, ended_before_opening: false }"
+}

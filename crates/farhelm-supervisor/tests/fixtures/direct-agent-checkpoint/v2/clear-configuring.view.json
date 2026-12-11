@@ -1,0 +1,76 @@
+{
+  "snapshot": {
+    "meta": {
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [
+            {
+              "id": "flash",
+              "name": "Flash"
+            },
+            {
+              "id": "pro",
+              "name": "Pro"
+            }
+          ],
+          "current": "flash",
+          "id": "model",
+          "name": "Model"
+        }
+      ],
+      "current_mode": "default",
+      "modes": [
+        {
+          "id": "default",
+          "name": "Default"
+        },
+        {
+          "id": "auto",
+          "name": "Auto"
+        }
+      ]
+    },
+    "queued_prompts": [
+      {
+        "text": "after the clear"
+      }
+    ],
+    "t": "snapshot",
+    "transcript": [
+      {
+        "config_options": [
+          {
+            "category": "model",
+            "choices": [
+              {
+                "id": "flash",
+                "name": "Flash"
+              },
+              {
+                "id": "pro",
+                "name": "Pro"
+              }
+            ],
+            "current": "flash",
+            "id": "model",
+            "name": "Model"
+          }
+        ],
+        "current_mode": "default",
+        "modes": [
+          {
+            "id": "default",
+            "name": "Default"
+          },
+          {
+            "id": "auto",
+            "name": "Auto"
+          }
+        ],
+        "t": "session_meta_updated"
+      }
+    ]
+  },
+  "status": "CoreStatus { phase: Ready, turn: None, waiting: false, exit: None, error: None, last_activity_ms: 1011, conversation: Some(\"conv-2\"), yolo_latched: false, ended_before_opening: false }"
+}

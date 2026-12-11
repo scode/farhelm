@@ -49,7 +49,8 @@ use driver::{DirectAgentDriver, LaunchPlan};
 
 pub(crate) use runtime::{DirectAgentHandle, DirectStatus};
 
-/// The protocol name format 1 checkpoints record for the ACP driver.
+/// The protocol name checkpoints (formats 1 and 2) record for the ACP
+/// driver.
 pub(crate) const PROTOCOL_ACP: &str = "acp";
 
 /// Antigravity (ACP)'s adapter.
@@ -94,6 +95,21 @@ pub(crate) fn restore_driver(
     }
 }
 
+/// Refuse, for a checkpoint whose header says format 1, driver state that
+/// only format 2 can hold (`checkpoint`, R-AE47K). State this build cannot
+/// read at all is left for [`restore_driver`] to refuse, as is a protocol
+/// it does not know.
+pub(crate) fn driver_state_in_format_one(
+    protocol: &str,
+    saved: &serde_json::Value,
+) -> Result<(), String> {
+    if protocol == PROTOCOL_ACP {
+        acp::state_in_format_one(saved)
+    } else {
+        Ok(())
+    }
+}
+
 /// The initial checkpoint a direct agent's host is spawned with: the
 /// launch plan, and for a Restart the transcript it carries. Every agent
 /// host starts with one (`runtime`'s module docs, "Adoption"). `None` for a
@@ -105,5 +121,5 @@ pub(crate) fn initial_checkpoint(
 ) -> Option<Vec<u8>> {
     let (driver, protocol) = new_driver(kind)?;
     let mut core = runtime::Core::fresh(plan, protocol, driver, carried);
-    Some(checkpoint::encode_v1(core.checkpoint_body()))
+    Some(checkpoint::encode(core.checkpoint_body()))
 }

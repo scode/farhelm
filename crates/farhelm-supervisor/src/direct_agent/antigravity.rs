@@ -52,6 +52,11 @@ pub(crate) trait AcpAdapter: Send + Sync {
     /// Whether switching to this mode makes the agent run without asking,
     /// which latches observed YOLO (R-X3YRS/R-P951M).
     fn is_unrestricted_mode(&self, mode: &ModeInfo) -> bool;
+    /// Whether a conversation ID the agent names can be the session's
+    /// captured conversation: what a clear checks before it switches to a
+    /// new conversation, since one the capture refuses would leave Restart
+    /// resuming the conversation the user left (R-BWGME, R-K32D7).
+    fn accepts_conversation(&self, id: &str) -> bool;
 }
 
 /// Antigravity (ACP)'s adapter.
@@ -91,6 +96,13 @@ impl AcpAdapter for AntigravityAcp {
         ["yolo", "bypass", "skip", "dangerous"]
             .iter()
             .any(|word| words.contains(word))
+    }
+
+    fn accepts_conversation(&self, id: &str) -> bool {
+        crate::agent_kind::accepts_reported_conversation(
+            farhelm_proto::AgentKind::AntigravityAcp,
+            id,
+        )
     }
 }
 

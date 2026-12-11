@@ -155,7 +155,7 @@ fn a_replacement_learns_what_no_accepted_checkpoint_holds() {
 
     core.on_input(prompt("second"), 5)
         .expect("queued behind the turn");
-    let restored = checkpoint::decode(&checkpoint::encode_v1(body)).expect("decodes");
+    let restored = checkpoint::decode(&checkpoint::encode(body)).expect("decodes");
     let (driver, protocol) = crate::direct_agent::restore_driver(
         AgentKind::AntigravityAcp,
         &restored.protocol,
@@ -719,6 +719,530 @@ fn status_follows_the_session_state() {
     assert_eq!(exits, 1, "a replayed exit record is not shown twice");
 }
 
+// ---- A fresh conversation (`/clear`) ---------------------------------------------
+
+/// An idle core in conversation `s1` with one finished turn (the prompt
+/// `first`, answered `old reply`), every message written, restored from a
+/// checkpoint that marks earlier events omitted: what a `/clear` starts
+/// from. Its agent advertises `session/load`, so the conversation it is in
+/// is the one reported for capture (R-A6JEC). The next request id is 3.
+fn idle_with_history() -> Core {
+    let mut core = core();
+    core.begin(1);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"sessionId\":\"s1\"}}\n",
+        2,
+    );
+    core.on_input(
+        DirectAgentInput::SendPrompt {
+            text: "first".to_string(),
+            attachments: Vec::new(),
+        },
+        3,
+    )
+    .expect("prompt");
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"old reply\"}}}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"stopReason\":\"end_turn\"}}\n",
+        4,
+    );
+    core.assign(0);
+    while let Some((start, bytes)) = core.next_unsent() {
+        core.acknowledged(
+            start + bytes.len() as u64,
+            agent_host::protocol::InputOutcome::Written,
+        );
+    }
+    let mut body = core.checkpoint_body();
+    body.runtime.earlier_omitted = true;
+    let restored = checkpoint::decode(&checkpoint::encode(body)).expect("decodes");
+    let (driver, protocol) = crate::direct_agent::restore_driver(
+        AgentKind::AntigravityAcp,
+        &restored.protocol,
+        restored.driver.clone(),
+    )
+    .expect("a driver");
+    let mut core = Core::restore(restored, core.offset(), driver, protocol);
+    core.take_fresh();
+    core.take_urgent();
+    core
+}
+
+/// [`idle_with_history`] as the runtime's shared state, its viewers brought
+/// up to date.
+fn shared_with_history() -> SharedState {
+    let (viewers, _) = broadcast::channel(VIEWER_BACKLOG);
+    let mut state = SharedState {
+        core: Some(idle_with_history()),
+        viewers,
+        closed: false,
+        checkpoint_stored: false,
+    };
+    sync_viewers(&mut state);
+    state
+}
+
+/// The session status a core reads as, connected.
+fn listed(core: &Core) -> SessionStatus {
+    DirectStatus {
+        link: Link::Connected,
+        core: Some(core.status()),
+    }
+    .session_status()
+}
+
+/// Whether `viewer` was ended (its channel closed) once what it had queued
+/// is read; panics on anything else a viewer could see, so a test states
+/// which it expects.
+fn viewer_ended(viewer: &mut broadcast::Receiver<DirectAgentOutput>) -> bool {
+    loop {
+        match viewer.try_recv() {
+            Ok(_) => continue,
+            Err(broadcast::error::TryRecvError::Empty) => return false,
+            Err(broadcast::error::TryRecvError::Closed) => return true,
+            Err(other) => panic!("a viewer fell behind: {other:?}"),
+        }
+    }
+}
+
+/// Why: R-05KGH's mid-run clear: the old conversation's transcript is no
+/// longer what the agent has, and no live event can take it back from a
+/// viewer, so the viewers must attach again to an empty one; and a clear is
+/// a reset, not a launch, so the session must read Idle throughout (no
+/// Running flicker in the session list) and stderr meanwhile is the
+/// agent's logging, not a checkout's progress. The request is a user's
+/// message, so it is written ahead like a prompt (R-650Q4).
+///
+/// Specified: from an idle session with history and earlier events marked
+/// omitted, a clear asks for an urgent checkpoint and counts as an
+/// unrecorded user message of the new conversation kind; the session reads
+/// Idle before the agent answers, stderr then is no checkout notice, and
+/// the viewer attached before stays attached; once the agent names
+/// conversation `s2`, the session still reads Idle in `s2`, that viewer is
+/// ended, and the snapshot holds none of the old conversation's events and
+/// no omitted mark.
+#[test]
+fn a_clear_starts_an_empty_transcript_and_stays_idle() {
+    let mut state = shared_with_history();
+    let mut before = state.viewers.subscribe();
+    let core = state.core.as_mut().expect("core");
+    let DirectAgentOutput::Snapshot(old) = core.snapshot() else {
+        panic!("a snapshot");
+    };
+    assert!(old.earlier_omitted, "the premise: earlier events omitted");
+    assert!(said(&old.transcript).contains("old reply"), "the premise");
+    assert_eq!(listed(core), SessionStatus::Idle);
+
+    core.on_input(DirectAgentInput::NewConversation, 5)
+        .expect("an idle session clears");
+    assert!(core.take_urgent(), "checkpointed before it goes out");
+    assert_eq!(
+        core.unrecorded_user_messages(),
+        [OutboundKind::NewConversation]
+    );
+    assert_eq!(
+        listed(core),
+        SessionStatus::Idle,
+        "no Running while clearing"
+    );
+    let at = core.offset();
+    core.on_output(at, Stream::Stderr, b"opening a new session\n", 6);
+    sync_viewers(&mut state);
+    let core = state.core.as_mut().expect("core");
+    assert!(
+        !viewer_ended(&mut before),
+        "nothing changed for viewers before the agent answers"
+    );
+    assert!(
+        !transcript_of(&core.snapshot()).iter().any(|event| matches!(
+            event,
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::CheckoutPrep,
+                ..
+            }
+        )),
+        "stderr while clearing is the agent's logging"
+    );
+
+    stdout(
+        core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"sessionId\":\"s2\"}}\n",
+        7,
+    );
+    assert_eq!(listed(core), SessionStatus::Idle);
+    assert_eq!(core.status().conversation.as_deref(), Some("s2"));
+    assert!(!core.status().ended_before_opening);
+    sync_viewers(&mut state);
+    assert!(viewer_ended(&mut before), "the old conversation's viewer");
+    let core = state.core.as_mut().expect("core");
+    let DirectAgentOutput::Snapshot(new) = core.snapshot() else {
+        panic!("a snapshot");
+    };
+    assert!(!new.earlier_omitted);
+    assert!(
+        !new.transcript.iter().any(|event| matches!(
+            event,
+            DirectAgentOutput::UserPrompt { .. } | DirectAgentOutput::AssistantTextDelta { .. }
+        )),
+        "the old conversation is gone: {:?}",
+        new.transcript
+    );
+}
+
+/// Why: a clear refused, or one the agent does not complete, must leave
+/// the conversation exactly as it was: ending the viewers or dropping the
+/// transcript then would lose what the user still has with the agent.
+///
+/// Specified: a clear while a turn runs is refused with nothing sent; a
+/// clear the agent answers with an error leaves a warning that the
+/// conversation was not cleared, the conversation `s1`, its transcript and
+/// the viewer attached before all kept, and the session Idle.
+#[test]
+fn a_clear_that_does_not_happen_keeps_the_transcript_and_its_viewers() {
+    let mut state = shared_with_history();
+    let mut before = state.viewers.subscribe();
+    let core = state.core.as_mut().expect("core");
+
+    let mut busy = idle_with_history();
+    busy.on_input(
+        DirectAgentInput::SendPrompt {
+            text: "busy".to_string(),
+            attachments: Vec::new(),
+        },
+        5,
+    )
+    .expect("prompt");
+    let refusal = busy
+        .on_input(DirectAgentInput::NewConversation, 6)
+        .expect_err("a clear mid-turn is refused");
+    assert!(refusal.contains("working on a turn"), "{refusal}");
+    assert_eq!(busy.unrecorded_user_messages(), [OutboundKind::Prompt]);
+
+    core.on_input(DirectAgentInput::NewConversation, 5)
+        .expect("an idle session clears");
+    stdout(
+        core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32603,\"message\":\"no capacity\"}}\n",
+        6,
+    );
+    assert_eq!(listed(core), SessionStatus::Idle);
+    assert_eq!(core.status().conversation.as_deref(), Some("s1"));
+    let transcript = transcript_of(&core.snapshot());
+    assert!(said(&transcript).contains("old reply"), "{transcript:?}");
+    assert!(transcript.iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
+            if text.contains("not cleared") && text.contains("no capacity")
+    )));
+    sync_viewers(&mut state);
+    assert!(
+        !viewer_ended(&mut before),
+        "the viewer keeps its conversation"
+    );
+}
+
+/// Why: a clear is no launch, so an agent that ends while one is out ended
+/// after its session opened: the run must not read as one that never
+/// opened (R-A6JEC's early-end error), and the clear the agent never read
+/// is a user's message lost like any other (R-650Q4).
+///
+/// Specified: an agent exiting with code 0 while its unwritten clear is
+/// out leaves the session Exited with that code, not flagged as ended
+/// before opening, with a warning that the request to clear the
+/// conversation was not delivered.
+#[test]
+fn an_agent_ending_while_clearing_is_an_ordinary_exit() {
+    let mut core = idle_with_history();
+    core.on_input(DirectAgentInput::NewConversation, 5)
+        .expect("an idle session clears");
+    core.on_exited(ChildExit::Code(0), 6);
+    assert!(!core.status().ended_before_opening);
+    assert_eq!(listed(&core), SessionStatus::Exited { exit_code: Some(0) });
+    assert!(core.take_fresh().iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
+            if text == "A request to clear the conversation was not delivered: the agent ended"
+    )));
+}
+
+/// The warning notices among `events`, as text.
+fn warnings(events: &[DirectAgentOutput]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::Warning,
+                text,
+            } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Why: a clear whose `session/new` the host discards (the agent stopped
+/// reading its input) can never be answered; left waiting, the session
+/// would refuse every later clear as one already being started, for good,
+/// while it reads Idle (R-BWGME, R-650Q4). That holds whether the discard
+/// is seen live or an adoption finds it, and a prompt held for the fresh
+/// conversation can never be sent either.
+///
+/// Specified: with a clear out and a prompt held behind it, the clear's
+/// message discarded live, or found by an adoption on a host whose stdin
+/// is closed, leaves the warning that the request to clear the
+/// conversation was not delivered, one that the conversation was not
+/// cleared, and one that the queued prompt was not delivered; the session
+/// reads Idle in `s1` with no prompt queued, and a further clear is
+/// accepted rather than refused as already being started.
+#[test]
+fn a_clear_the_host_discards_ends_in_the_old_conversation() {
+    let clearing = || {
+        let mut core = idle_with_history();
+        core.on_input(DirectAgentInput::NewConversation, 5)
+            .expect("an idle session clears");
+        core.on_input(
+            DirectAgentInput::SendPrompt {
+                text: "after the clear".to_string(),
+                attachments: Vec::new(),
+            },
+            6,
+        )
+        .expect("held for the clear");
+        core.assign(1_000);
+        core.take_fresh();
+        core
+    };
+
+    let mut live = clearing();
+    let (start, bytes) = live.next_unsent().expect("the clear's session/new");
+    live.mark_sent(start);
+    live.acknowledged(
+        start + bytes.len() as u64,
+        agent_host::protocol::InputOutcome::Discarded,
+    );
+
+    let mut adopted = clearing();
+    let (start, bytes) = adopted.next_unsent().expect("the clear's session/new");
+    let end = start + bytes.len() as u64;
+    adopted.reconcile(&crate::direct_agent::checkpoint::tests::info(
+        end,
+        start,
+        agent_host::protocol::StdinState::Closed,
+    ));
+
+    for (what, mut core) in [("live", live), ("adopted", adopted)] {
+        let warnings = warnings(&core.take_fresh());
+        assert_eq!(
+            warnings,
+            [
+                "A request to clear the conversation was not delivered: the agent stopped \
+                 reading its input",
+                "The conversation was not cleared: the agent stopped reading its input",
+                "A queued prompt was not delivered: the agent stopped reading its input",
+            ],
+            "{what}"
+        );
+        assert_eq!(listed(&core), SessionStatus::Idle, "{what}");
+        assert_eq!(core.status().conversation.as_deref(), Some("s1"), "{what}");
+        assert!(core.driver.queued_prompts().is_empty(), "{what}");
+        core.on_input(DirectAgentInput::NewConversation, 7)
+            .expect("no clear is left running");
+    }
+}
+
+/// Why: output lost while a clear's `session/new` has not yet reached the
+/// agent cannot have held its answer; giving up on the clear then would
+/// let the request go out anyway and the agent open a conversation the
+/// session no longer expects, so the agent's context is cleared while the
+/// user's transcript is not (R-BWGME). Once the request was handed to the
+/// agent, its answer may have been in the gap, and the clear gives up.
+///
+/// Specified: a gap while the clear's message is unsent leaves no "not
+/// cleared" warning, and the agent's later answer naming `s2` switches the
+/// session to `s2`. A gap after the message was handed to the connection
+/// warns that the conversation was not cleared, and a later answer naming
+/// `s2` leaves the session in `s1`.
+#[test]
+fn a_gap_before_the_clear_reaches_the_agent_keeps_the_clear() {
+    let answer = b"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"sessionId\":\"s2\"}}\n";
+
+    let mut unsent = idle_with_history();
+    unsent
+        .on_input(DirectAgentInput::NewConversation, 5)
+        .expect("an idle session clears");
+    let at = unsent.offset();
+    unsent.on_gap(at, at + 10, 6);
+    // The gap skips the rest of the line it cut, up to its newline.
+    stdout(&mut unsent, b"cut off\n", 7);
+    stdout(&mut unsent, answer, 8);
+    assert!(
+        !warnings(&unsent.take_fresh())
+            .iter()
+            .any(|text| text.contains("not cleared")),
+        "still waiting"
+    );
+    assert_eq!(unsent.status().conversation.as_deref(), Some("s2"));
+
+    let mut sent = idle_with_history();
+    sent.on_input(DirectAgentInput::NewConversation, 5)
+        .expect("an idle session clears");
+    sent.assign(1_000);
+    let (start, _) = sent.next_unsent().expect("the clear's session/new");
+    sent.mark_sent(start);
+    let at = sent.offset();
+    sent.on_gap(at, at + 10, 6);
+    stdout(&mut sent, b"cut off\n", 7);
+    stdout(&mut sent, answer, 8);
+    assert!(
+        warnings(&sent.take_fresh())
+            .iter()
+            .any(|text| text.contains("not cleared")),
+        "given up"
+    );
+    assert_eq!(sent.status().conversation.as_deref(), Some("s1"));
+}
+
+/// Why: a gap need not cut a line: it can end between two of the agent's
+/// lines, or cover only stderr (the host's offsets span both pipes). A
+/// whole message that is the first line after it may be the answer a clear
+/// still waits for; dropping it as the rest of a cut line would leave the
+/// clear waiting for good while the session reads Idle (R-BWGME). The rest
+/// of a line the gap did cut must still never reach the driver.
+///
+/// Specified: with a clear unsent, a gap followed at once by the agent's
+/// whole answer naming `s2` switches the session to `s2`. After another
+/// gap, the cut end of a message (`"id":3,...}}`, not a JSON object of its
+/// own) is dropped, and the whole answer after it still switches.
+#[test]
+fn a_whole_message_right_after_a_gap_is_kept() {
+    let answer = b"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"sessionId\":\"s2\"}}\n";
+    let gapped = || {
+        let mut core = idle_with_history();
+        core.on_input(DirectAgentInput::NewConversation, 5)
+            .expect("an idle session clears");
+        let at = core.offset();
+        core.on_gap(at, at + 10, 6);
+        core
+    };
+
+    let mut first = gapped();
+    stdout(&mut first, answer, 7);
+    assert_eq!(first.status().conversation.as_deref(), Some("s2"));
+
+    let mut cut = gapped();
+    stdout(
+        &mut cut,
+        b"\"id\":3,\"result\":{\"sessionId\":\"s9\"}}\n",
+        7,
+    );
+    assert_eq!(
+        cut.status().conversation.as_deref(),
+        Some("s1"),
+        "the cut end is dropped"
+    );
+    stdout(&mut cut, answer, 8);
+    assert_eq!(cut.status().conversation.as_deref(), Some("s2"));
+}
+
+/// Why: a core rebuilt at a reconnect is the stored checkpoint's state
+/// until it has replayed the output after it, so the conversation it holds
+/// can be one a clear already left. Reported meanwhile, a tick could commit
+/// it over the new one, and Restart could resume the conversation the user
+/// cleared (R-K32D7, R-BWGME).
+///
+/// Specified: a core restored at the checkpoint's offset and told the
+/// host's output ends one line later reports no conversation and reads as
+/// replaying; once that line is processed it reports `s1` again and no
+/// longer replays.
+#[test]
+fn a_replaying_core_reports_no_conversation_until_it_catches_up() {
+    let mut core = idle_with_history();
+    let at = core.offset();
+    let restored =
+        checkpoint::decode(&checkpoint::encode(core.checkpoint_body())).expect("decodes");
+    let (driver, protocol) = crate::direct_agent::restore_driver(
+        AgentKind::AntigravityAcp,
+        &restored.protocol,
+        restored.driver.clone(),
+    )
+    .expect("a driver");
+    let mut adopted = Core::restore(restored, at, driver, protocol);
+    let line = b"{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"replayed\"}}}}\n";
+    adopted.replay_until(at + line.len() as u64);
+    assert!(adopted.replaying());
+    assert_eq!(adopted.status().conversation, None);
+    stdout(&mut adopted, line, 9);
+    assert!(!adopted.replaying());
+    assert_eq!(adopted.status().conversation.as_deref(), Some("s1"));
+}
+
+/// Why: a clear's setup step and the driver's answer to a request it does
+/// not serve are both protocol messages; told apart only by the clear's
+/// own kind, an unsent unrelated answer must not keep a clear waiting for a
+/// setup answer the gap may have taken, and a discarded unrelated answer
+/// must not end a clear whose own request was written (R-BWGME).
+///
+/// Specified: with a Guarded clear's mode switch out (its message handed to
+/// the connection) and the driver's answer to an unknown agent request
+/// unsent, a gap ends the setup with the warning that the new
+/// conversation's model or effort may differ. With the same answer
+/// discarded instead, the clear goes on: no warning that the new
+/// conversation was not set up, and once the switch is answered, the next
+/// setup step goes out as the clear's own kind.
+#[test]
+fn a_clears_setup_is_told_apart_from_other_protocol_messages() {
+    use crate::direct_agent::checkpoint::tests::clearing_core;
+    let unknown =
+        b"{\"jsonrpc\":\"2.0\",\"id\":\"q\",\"method\":\"fs/read_text_file\",\"params\":{}}\n";
+
+    let mut gapped = clearing_core(true);
+    let (start, _) = gapped.next_unsent().expect("the clear's mode switch");
+    gapped.mark_sent(start);
+    stdout(&mut gapped, unknown, 1_020);
+    assert!(
+        gapped
+            .intents
+            .iter()
+            .any(|intent| intent.kind == OutboundKind::Protocol && !intent.sent),
+        "premise: the method-not-found answer is unsent"
+    );
+    let at = gapped.offset();
+    gapped.on_gap(at, at + 10, 1_021);
+    assert!(
+        warnings(&gapped.take_fresh())
+            .iter()
+            .any(|text| text.contains("lost while the new conversation was set up")),
+        "the clear stops waiting"
+    );
+
+    let mut discarded = clearing_core(true);
+    stdout(&mut discarded, unknown, 1_020);
+    discarded.assign(16_384);
+    let end = discarded
+        .intents
+        .iter()
+        .find(|intent| intent.kind == OutboundKind::Protocol)
+        .and_then(Intent::end)
+        .expect("the method-not-found answer");
+    discarded.acknowledged(end, agent_host::protocol::InputOutcome::Discarded);
+    assert!(
+        !warnings(&discarded.take_fresh())
+            .iter()
+            .any(|text| text.contains("not fully set up")),
+        "the clear goes on"
+    );
+    stdout(
+        &mut discarded,
+        b"{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":{}}\n",
+        1_021,
+    );
+    assert_eq!(
+        discarded.intents.back().map(|intent| intent.kind),
+        Some(OutboundKind::ClearSetup),
+        "the carried model goes out"
+    );
+}
+
 // ---- Real hosts ---------------------------------------------------------------------
 
 /// A tiny ACP agent in POSIX sh: it answers the handshake and opening
@@ -1160,6 +1684,101 @@ done"#,
     );
     handle.close();
     drop(restart.dir);
+}
+
+/// Why: R-AE47K: format 2 is what this build writes, and a running host
+/// can hold any of its states when a later build adopts it, a clear in
+/// flight included; adopting must finish that clear, not lose it.
+///
+/// Specified: a host started with format 2's golden initial checkpoint
+/// runs its launch plan as format 1's does; one started with the golden
+/// clear still waiting for its `session/new` sends it again and settles in
+/// the conversation the agent names (`s1`), Idle, with none of the old
+/// conversation's transcript; one started with the golden clear setting up
+/// the new conversation `conv-2` finishes the setup, sends the prompt held
+/// meanwhile, and settles Idle in `conv-2` with that prompt as its
+/// transcript's and none of the old conversation's.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_two_golden_checkpoints_are_adopted() {
+    let golden = |name: &str| {
+        std::fs::read(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/direct-agent-checkpoint/v2")
+                .join(format!("{name}.blob")),
+        )
+        .expect("golden blob")
+    };
+    let conversation =
+        |handle: &DirectAgentHandle| handle.status().core.and_then(|core| core.conversation);
+    let old_reply = DirectAgentOutput::AssistantTextDelta {
+        text: "I fixed the build.".to_string(),
+    };
+
+    let initial = host(SH_AGENT, golden("initial")).await;
+    let handle = DirectAgentHandle::start(initial.config.clone());
+    until(&handle, "the golden plan's first turn", |status| {
+        session(status) == SessionStatus::Idle
+    })
+    .await;
+    let (snapshot, _) = handle.attach().expect("attach");
+    assert!(
+        transcript_of(&snapshot).contains(&DirectAgentOutput::UserPrompt {
+            text: "fix the build".to_string(),
+            attachments: Vec::new(),
+        })
+    );
+    assert_eq!(conversation(&handle).as_deref(), Some("s1"));
+    handle.close();
+    drop(initial.dir);
+
+    let opening = host(SH_AGENT, golden("clear-opening")).await;
+    let handle = DirectAgentHandle::start(opening.config.clone());
+    until(
+        &handle,
+        "the golden clear to open its conversation",
+        |status| {
+            session(status) == SessionStatus::Idle
+                && status
+                    .core
+                    .as_ref()
+                    .and_then(|core| core.conversation.as_deref())
+                    == Some("s1")
+        },
+    )
+    .await;
+    let (snapshot, _) = handle.attach().expect("attach");
+    let transcript = transcript_of(&snapshot);
+    assert!(!transcript.contains(&old_reply), "{transcript:?}");
+    handle.close();
+    drop(opening.dir);
+
+    let configuring = host(SH_AGENT, golden("clear-configuring")).await;
+    let handle = DirectAgentHandle::start(configuring.config.clone());
+    // A clear reads Idle throughout, so Idle alone says only that the
+    // checkpoint was adopted; the held prompt's turn ending, seen in the
+    // snapshot or live after it, is what says the setup finished.
+    until(&handle, "the golden clear's adoption", |status| {
+        status.link == Link::Connected && session(status) == SessionStatus::Idle
+    })
+    .await;
+    let (snapshot, mut live) = handle.attach().expect("attach");
+    let mut transcript = transcript_of(&snapshot);
+    let finished =
+        |event: &DirectAgentOutput| matches!(event, DirectAgentOutput::TurnFinished { .. });
+    if !transcript.iter().any(finished) {
+        transcript.extend(events_until(&mut live, finished).await);
+    }
+    assert_eq!(conversation(&handle).as_deref(), Some("conv-2"));
+    assert!(!transcript.contains(&old_reply), "{transcript:?}");
+    assert!(
+        transcript.contains(&DirectAgentOutput::UserPrompt {
+            text: "after the clear".to_string(),
+            attachments: Vec::new(),
+        }),
+        "{transcript:?}"
+    );
+    handle.close();
+    drop(configuring.dir);
 }
 
 /// Why: R-HADPJ: a checkpoint this build cannot read must leave the live

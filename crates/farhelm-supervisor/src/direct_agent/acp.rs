@@ -36,6 +36,25 @@
 //!    `session/request_permission` requests held until the user answers.
 //!    `session/cancel` answers every pending request as cancelled, as ACP
 //!    requires of a client.
+//! 5. **A fresh conversation** (`/clear`, [`DirectAgentInput::NewConversation`]):
+//!    while the session is idle (no turn, no permission request, no queued
+//!    prompt, no unanswered setting change), a `session/new` opens a new
+//!    conversation on the running agent ([`Phase::Clearing`]). It is not a
+//!    second startup: the session stays Idle, the initial prompt is never
+//!    sent again, and a refusal or an answer naming no new conversation
+//!    keeps the current conversation and its transcript, with a warning.
+//!    A permission request while it runs, or naming a conversation other
+//!    than the run's, is answered cancelled: it belongs to a conversation
+//!    the user left or does not have yet (R-BWGME). Once
+//!    the agent names the new conversation, the transcript, plan, open tool
+//!    calls and advertised commands start over, the conversation reported
+//!    for capture becomes the new one, and the launch's instructions (on
+//!    the `session/new` itself), Guarded's mode and the model and effort
+//!    the old conversation had are applied to it one at a time, as at
+//!    startup, each judged against the configuration when it comes due;
+//!    prompts sent meanwhile wait for that. Guarded failing here
+//!    fails the run, as at startup (R-3CZP5). The YOLO latch is the run's
+//!    and stays.
 //!
 //! A run that fails ([`Phase::Failed`], at any step) is over for
 //! good: the driver forgets every request it was still waiting on, so a
@@ -141,8 +160,10 @@ const METHOD_NOT_FOUND: i64 = -32601;
 // ---- State --------------------------------------------------------------------
 
 /// The ACP driver's whole state, as a checkpoint carries it. Part of
-/// checkpoint format 1: frozen, so a field is never changed or removed
-/// (`super::checkpoint`). Fields of the stream's own types (`meta`, `plan`)
+/// checkpoint formats 1 and 2: frozen, so a field is never changed or
+/// removed, and a new variant of one of its enums is a new format
+/// (`super::checkpoint`; format 2 added [`Phase::Clearing`] and
+/// [`Call::NewConversation`]). Fields of the stream's own types (`meta`, `plan`)
 /// are read tolerantly: a later stream format that cannot read an older one
 /// costs the advertised choices until the agent advertises them again,
 /// never the session.
@@ -200,6 +221,7 @@ where
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
+/// Where the protocol session stands. Frozen with [`AcpState`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case", deny_unknown_fields)]
 enum Phase {
@@ -208,7 +230,18 @@ enum Phase {
     Opening,
     Configuring,
     Ready,
-    Failed { detail: String },
+    Failed {
+        detail: String,
+    },
+    /// A fresh conversation the user asked for mid-run (`/clear`) is being
+    /// opened ([`Call::NewConversation`] out), or set up from
+    /// [`AcpState::startup`] once the agent named it. Status reads it as
+    /// [`DriverPhase::Ready`], so the session stays Idle; unlike `Ready`,
+    /// prompts are held until it ends, so none reaches the new conversation
+    /// before Guarded's mode, and none the old one after the user cleared
+    /// it. Never the launch's own opening, which is `Opening` and
+    /// `Configuring`. Added in checkpoint format 2.
+    Clearing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -223,7 +256,18 @@ struct PendingRpc {
 #[serde(tag = "t", rename_all = "snake_case", deny_unknown_fields)]
 enum Call {
     Initialize,
+    /// The launch's own `session/new`.
     NewSession,
+    /// The `session/new` of a fresh conversation the user asked for
+    /// mid-run (`/clear`), never the launch's own: its answer is handled by
+    /// [`AcpDriver::new_conversation_opened`], which keeps the current
+    /// conversation unless the agent names a new one, and never sends the
+    /// initial prompt. A variant of its own rather than `NewSession` read
+    /// by phase, so how its answer is handled never hangs on the phase
+    /// being right. Added in checkpoint format 2, whose number keeps a
+    /// supervisor that reads only format 1 from ever meeting it
+    /// (`super::checkpoint`).
+    NewConversation,
     LoadSession {
         /// Why the `session/resume` this load follows failed, if it
         /// follows one: a load that fails too names both, so a Restart's
@@ -254,9 +298,59 @@ enum Call {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case", deny_unknown_fields)]
 enum StartupStep {
-    SetMode { mode_id: String },
-    SetConfig { option_id: String, value: String },
-    Prompt { text: String },
+    SetMode {
+        mode_id: String,
+    },
+    SetConfig {
+        option_id: String,
+        value: String,
+    },
+    Prompt {
+        text: String,
+    },
+    /// Set `setting` to `value` on a fresh conversation a clear opened, as
+    /// the conversation it replaced had it (R-BWGME). Resolved to an option
+    /// and a choice only when the step is due, against the configuration
+    /// as the agent last reported it: an earlier step (the model) can
+    /// change the options a later one (the effort) picks from, or reset
+    /// its value. `unknown` says the agent's answer reported no options, so
+    /// the configuration this driver holds is the old conversation's, and
+    /// the value is sent even where it looks current; it is cleared once
+    /// the agent reports its options in full (`reported_config_options`). Added in checkpoint
+    /// format 2.
+    Carry {
+        setting: Carried,
+        value: String,
+        unknown: bool,
+    },
+}
+
+/// A setting a clear carries to the fresh conversation
+/// ([`StartupStep::Carry`]). The driver's own name for it, not the
+/// stream's [`ConfigCategory`], so the checkpoint's frozen state does not
+/// follow the stream's types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Carried {
+    Model,
+    Effort,
+}
+
+impl Carried {
+    fn category(self) -> ConfigCategory {
+        match self {
+            Carried::Model => ConfigCategory::Model,
+            Carried::Effort => ConfigCategory::Effort,
+        }
+    }
+
+    /// How a warning names it.
+    fn noun(self) -> &'static str {
+        match self {
+            Carried::Model => "model",
+            Carried::Effort => "effort",
+        }
+    }
 }
 
 /// A permission request waiting for the user, with what is needed to
@@ -575,10 +669,12 @@ impl AcpDriver {
     /// can answer it for an agent whose run is over.
     ///
     /// The requests still unanswered are forgotten too. A run fails only
-    /// while it starts, with no turn running, so they are all startup
-    /// requests, and a late answer to one would otherwise carry on where the
-    /// failure stopped: open the session, configure it and send the initial
-    /// prompt, or fail the run a second time. An answer to a forgotten
+    /// while it starts, or while a fresh conversation it cleared to is set
+    /// up ([`Phase::Clearing`]), with no turn running either way, so they
+    /// are all startup or set-up requests, and a late answer to one would
+    /// otherwise carry on where the failure stopped: open the session,
+    /// configure it and send the initial prompt, or fail the run a second
+    /// time. An answer to a forgotten
     /// request is ignored, like any answer to nothing this driver waits on.
     /// A `session/load` among them was replaying the conversation over the
     /// carried transcript, which goes back first ([`Self::abandon_load`]).
@@ -706,9 +802,16 @@ impl AcpDriver {
         if matches!(call, Call::LoadSession { .. }) {
             out.rehydrate = Some(Rehydrate::Begin);
         }
+        // A clear's request is the user's own message, written ahead and
+        // reported when lost like a prompt (R-650Q4, R-BWGME); the
+        // launch's opening is the runtime's.
+        let kind = match call {
+            Call::NewConversation => OutboundKind::NewConversation,
+            _ => OutboundKind::Protocol,
+        };
         let id = self.request(call);
         out.send(
-            OutboundKind::Protocol,
+            kind,
             &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
         );
     }
@@ -734,23 +837,9 @@ impl AcpDriver {
 
         let mut steps = VecDeque::new();
         if plan.guarded {
-            match self.adapter.guarded_mode(&self.state.meta.modes) {
-                Some(mode) if self.state.meta.current_mode.as_ref() != Some(&mode) => {
-                    steps.push_back(StartupStep::SetMode { mode_id: mode });
-                }
-                Some(_) => {}
-                // No mode Guarded can switch to (none advertised, or none
-                // that asks): Guarded holds only if the agent already runs
-                // in an asking mode, and otherwise the run fails here,
-                // before any setting or the initial prompt is sent
-                // ([`Self::guard_not_applied`]).
-                None => {
-                    if self
-                        .guard_not_applied("the agent offers no mode that asks before acting", out)
-                    {
-                        return;
-                    }
-                }
+            match self.guarded_step(out) {
+                Ok(step) => steps.extend(step),
+                Err(()) => return,
             }
         }
         for (wanted, category, what) in [
@@ -781,7 +870,46 @@ impl AcpDriver {
         }
         self.state.startup = steps;
         self.state.phase = Phase::Configuring;
-        self.next_startup_step(now_ms, out);
+        self.next_startup_step(plan, now_ms, out);
+    }
+
+    /// The step that puts a conversation just opened (the launch's, or a
+    /// fresh one after a clear) in Guarded's asking mode, if it is not in it
+    /// already; `Err` when the run failed instead.
+    ///
+    /// With no mode Guarded can switch to (none advertised, or none that
+    /// asks), Guarded holds only if the agent already runs in an asking
+    /// mode, and otherwise the run fails here, before any setting or prompt
+    /// is sent ([`Self::guard_not_applied`]).
+    fn guarded_step(&mut self, out: &mut Effects) -> Result<Option<StartupStep>, ()> {
+        match self.adapter.guarded_mode(&self.state.meta.modes) {
+            Some(mode) if self.state.meta.current_mode.as_ref() != Some(&mode) => {
+                Ok(Some(StartupStep::SetMode { mode_id: mode }))
+            }
+            Some(_) => Ok(None),
+            None => {
+                if self.guard_not_applied("the agent offers no mode that asks before acting", out) {
+                    Err(())
+                } else {
+                    Ok(None)
+                }
+            }
+        }
+    }
+
+    /// Whether the agent's current mode is one of its advertised modes and
+    /// runs without asking: `false` when it is unknown or not listed, since
+    /// only a definite sample says the agent runs unguarded.
+    fn current_mode_is_unrestricted(&self) -> bool {
+        let Some(current) = self.state.meta.current_mode.as_deref() else {
+            return false;
+        };
+        self.state
+            .meta
+            .modes
+            .iter()
+            .find(|mode| mode.id == current)
+            .is_some_and(|mode| self.adapter.is_unrestricted_mode(mode))
     }
 
     /// Whether the agent's current mode is one Guarded accepts, as far as
@@ -807,6 +935,11 @@ impl AcpDriver {
     /// mode the agent runs in, and that a YOLO launch is the one that runs it
     /// there, so the user can choose that knowingly. No YOLO latch is
     /// needed: the agent never works in this run.
+    ///
+    /// The same holds for the fresh conversation a mid-run clear opens
+    /// ([`Phase::Clearing`]): the run fails before that conversation's
+    /// first turn, and the error says so instead of claiming the session
+    /// never started.
     fn guard_not_applied(&mut self, why: &str, out: &mut Effects) -> bool {
         if self.current_mode_is_guarded() {
             return false;
@@ -815,38 +948,101 @@ impl AcpDriver {
             Some(mode) => format!("mode {}", clamp_label(mode)),
             None => "a mode it did not name".to_string(),
         };
-        self.fail(
+        let detail = if self.state.phase == Phase::Clearing {
+            format!(
+                "Guarded could not be applied to the new conversation ({why}), so it takes no \
+                 prompt: the agent runs in {mode}, and a YOLO launch runs it in that mode"
+            )
+        } else {
             format!(
                 "Guarded could not be applied ({why}), so the session did not start and no \
                  prompt was sent: the agent runs in {mode}, and a YOLO launch runs it in that mode"
-            ),
-            out,
-        );
+            )
+        };
+        self.fail(detail, out);
         true
     }
 
     /// Run the next configure step, or finish configuring. Nothing, once the
     /// run has failed ([`Self::fail`]): a failed run never becomes ready.
-    fn next_startup_step(&mut self, now_ms: u64, out: &mut Effects) {
+    ///
+    /// A carried setting ([`StartupStep::Carry`]) that needs nothing sent
+    /// (already current, or not offered, with a warning) is passed over for
+    /// the step after it.
+    ///
+    /// A Guarded clear's last step is followed by one more check before the
+    /// prompts held for it go out: the new conversation may have reported a
+    /// switch to a mode that runs without asking while its settings were
+    /// applied, after Guarded's own step was confirmed. It then fails as a
+    /// Guarded clear that cannot be guarded does (R-3CZP5), so no prompt
+    /// reaches it unguarded.
+    fn next_startup_step(&mut self, plan: &LaunchPlan, now_ms: u64, out: &mut Effects) {
         if let Phase::Failed { .. } = self.state.phase {
             return;
         }
-        let Some(step) = self.state.startup.pop_front() else {
-            self.state.phase = Phase::Ready;
-            self.send_queued(now_ms, out);
-            return;
-        };
-        match step {
-            StartupStep::SetMode { mode_id } => self.send_set_mode(mode_id, true, out),
-            StartupStep::SetConfig { option_id, value } => {
-                self.send_set_config(option_id, value, true, out);
-            }
-            StartupStep::Prompt { text } => {
-                // The initial prompt is the session's first turn: once it is
-                // sent, configuring is done.
+        loop {
+            let Some(step) = self.state.startup.pop_front() else {
+                if plan.guarded
+                    && self.state.phase == Phase::Clearing
+                    && self.current_mode_is_unrestricted()
+                    && self.guard_not_applied(
+                        "the agent switched the new conversation to a mode that does not ask",
+                        out,
+                    )
+                {
+                    return;
+                }
                 self.state.phase = Phase::Ready;
-                self.send_prompt(text, Vec::new(), now_ms, out);
+                self.send_queued(now_ms, out);
+                return;
+            };
+            match step {
+                StartupStep::SetMode { mode_id } => self.send_set_mode(mode_id, true, out),
+                StartupStep::SetConfig { option_id, value } => {
+                    self.send_set_config(option_id, value, true, out);
+                }
+                StartupStep::Prompt { text } => {
+                    // The initial prompt is the session's first turn: once it is
+                    // sent, configuring is done.
+                    self.state.phase = Phase::Ready;
+                    self.send_prompt(text, Vec::new(), now_ms, out);
+                }
+                StartupStep::Carry {
+                    setting,
+                    value,
+                    unknown,
+                } => match carried_choice(&self.state.meta, setting.category(), &value, unknown) {
+                    CarriedChoice::Current => continue,
+                    CarriedChoice::Set(option_id) => {
+                        self.send_set_config(option_id, value, true, out);
+                    }
+                    CarriedChoice::NotOffered => {
+                        out.notice(
+                            NoticeKind::Warning,
+                            format!(
+                                "the new conversation does not offer {} {}; it keeps the agent's own",
+                                setting.noun(),
+                                clamp_label(&value)
+                            ),
+                        );
+                        continue;
+                    }
+                },
             }
+            return;
+        }
+    }
+
+    /// The kind a mode or setting request goes out as: a clear's own setup
+    /// step is [`OutboundKind::ClearSetup`], so that a delivery decision
+    /// about it is never confused with one about other protocol traffic
+    /// (`on_gap`, `on_undelivered`); everything else is protocol
+    /// bookkeeping.
+    fn setting_kind(&self, startup: bool) -> OutboundKind {
+        if startup && self.state.phase == Phase::Clearing {
+            OutboundKind::ClearSetup
+        } else {
+            OutboundKind::Protocol
         }
     }
 
@@ -856,7 +1052,7 @@ impl AcpDriver {
             startup,
         });
         out.send(
-            OutboundKind::Protocol,
+            self.setting_kind(startup),
             &json!({ "jsonrpc": "2.0", "id": id, "method": "session/set_mode",
                      "params": { "sessionId": self.session_id(), "modeId": mode_id } }),
         );
@@ -875,7 +1071,7 @@ impl AcpDriver {
             startup,
         });
         out.send(
-            OutboundKind::Protocol,
+            self.setting_kind(startup),
             &json!({ "jsonrpc": "2.0", "id": id, "method": "session/set_config_option",
                      "params": { "sessionId": self.session_id(), "configId": option_id, "value": value } }),
         );
@@ -900,15 +1096,339 @@ impl AcpDriver {
         }
     }
 
-    /// The agent's mode is now `mode_id`: latch YOLO when the mode runs
-    /// without asking.
+    /// The agent reported its configuration options in full, after the
+    /// conversation opened (a setting's answer, or `config_option_update`).
+    ///
+    /// The values a clear still carries ([`StartupStep::Carry`]) are no
+    /// longer `unknown` once this happens: the configuration held is now
+    /// the new conversation's own, so a value it reports as current needs
+    /// nothing sent, even when the conversation's opening answer left the
+    /// options out.
+    fn reported_config_options(&mut self, options: Vec<ConfigOption>) {
+        self.state.meta.config_options = options;
+        for step in &mut self.state.startup {
+            if let StartupStep::Carry { unknown, .. } = step {
+                *unknown = false;
+            }
+        }
+    }
+
+    /// The agent's mode is now `mode_id`: latch YOLO when that is a switch
+    /// to a mode that runs without asking.
+    ///
+    /// A report of the mode already recorded is no switch, and latches
+    /// nothing: the run latches only on a switch, never on the mode a
+    /// conversation opened in (R-3CZP5), and an agent may repeat its
+    /// current mode in an update, as a fresh conversation (R-BWGME) opened
+    /// in an unrestricted default may.
     fn mode_changed(&mut self, mode_id: String) {
-        if let Some(mode) = self.state.meta.modes.iter().find(|mode| mode.id == mode_id)
+        if self.state.meta.current_mode.as_deref() != Some(mode_id.as_str())
+            && let Some(mode) = self.state.meta.modes.iter().find(|mode| mode.id == mode_id)
             && self.adapter.is_unrestricted_mode(mode)
         {
             self.state.yolo = true;
         }
         self.state.meta.current_mode = Some(mode_id);
+    }
+
+    // ---- A fresh conversation (`/clear`) -----------------------------------------
+    //
+    // R-BWGME: a viewer's `NewConversation` opens a new conversation in the
+    // running agent, on a path of its own: the phase is `Clearing`, never a
+    // startup phase, so status stays Idle and nothing of the launch (the
+    // handshake, the initial prompt) runs again.
+
+    /// Why a fresh conversation cannot be opened now, if it cannot: the
+    /// refusal the viewer is shown (R-HCKBW), with nothing sent.
+    ///
+    /// Only an idle, ready session clears. A turn, a permission request or
+    /// a queued prompt belongs to the conversation the user is looking at;
+    /// clearing under it would drop it or carry it into a conversation that
+    /// never saw what it refers to. An unanswered mode or setting change is
+    /// the old conversation's too, and its late answer would be applied to
+    /// the new one's settings.
+    fn new_conversation_refusal(&self) -> Option<&'static str> {
+        match &self.state.phase {
+            Phase::Ready => {}
+            Phase::Failed { .. } => return Some("the agent's session is not open"),
+            Phase::Clearing => return Some("a fresh conversation is already being started"),
+            Phase::NotStarted | Phase::Initializing | Phase::Opening | Phase::Configuring => {
+                return Some("the agent's session is not ready");
+            }
+        }
+        if self.state.turn.is_some() {
+            Some("the agent is working on a turn; cancel it or wait for it to end first")
+        } else if !self.state.permissions.is_empty() {
+            Some("the agent is waiting for a permission answer")
+        } else if !self.state.queued.is_empty() {
+            Some("prompts are waiting for the agent")
+        } else if !self.state.requests.is_empty() {
+            Some("the agent has not answered earlier changes yet")
+        } else {
+            None
+        }
+    }
+
+    /// Ask the agent for a fresh conversation: `session/new` with the
+    /// launch's working directory and instructions (`_meta`), as the launch
+    /// opened its own, but on its own path ([`Call::NewConversation`]), so
+    /// nothing of startup runs again.
+    fn start_new_conversation(&mut self, plan: &LaunchPlan, out: &mut Effects) {
+        self.state.phase = Phase::Clearing;
+        self.open_with(Call::NewConversation, plan, out);
+    }
+
+    /// The fresh conversation was not opened (`why`): the current one goes
+    /// on, its transcript and everything else untouched, and prompts held
+    /// meanwhile go to it. Never a failure of the run: the agent still
+    /// serves the conversation it had.
+    fn keep_conversation(&mut self, why: &str, now_ms: u64, out: &mut Effects) {
+        self.state.phase = Phase::Ready;
+        out.notice(
+            NoticeKind::Warning,
+            format!("The conversation was not cleared: {why}; it goes on as before"),
+        );
+        self.send_queued(now_ms, out);
+    }
+
+    /// The agent answered the fresh conversation's `session/new`.
+    ///
+    /// Only an answer naming a new conversation the session can capture
+    /// opens it; one that names none, an empty one, the current one, or one
+    /// the capture would refuse ([`AcpAdapter::accepts_conversation`])
+    /// keeps the current conversation ([`Self::keep_conversation`]): this
+    /// driver would have no ID to address the new one by, or Restart would
+    /// go on resuming the one being left. Unlike the launch's opening, the
+    /// launch's conversation is never a fallback: it is the one being left.
+    ///
+    /// Once opened, the new conversation replaces the old one in one step:
+    /// the session ID (so the conversation reported for capture, and with
+    /// it Restart, follows: R-K32D7), the plan, the open tool calls and the
+    /// advertised commands, and through [`Effects::fresh_transcript`] the
+    /// runtime's transcript and viewers. The modes and configuration
+    /// options are the agent's answer's; ones it leaves out are kept, but
+    /// the current mode is not, since the old conversation's need not be
+    /// the new one's. Then the new conversation is set up as the launch
+    /// was, one step at a time ([`Self::next_startup_step`]): Guarded's mode
+    /// when the launch is Guarded, then the model and the effort the old
+    /// conversation had last (read from its configuration before it is
+    /// replaced, so a change the user made during the run carries over),
+    /// each resolved only when it is due ([`StartupStep::Carry`]), since
+    /// the model's change can replace the effort's options. A choice the
+    /// agent reports as already current is not sent again; when the answer
+    /// reports no configuration options, the new conversation's values are
+    /// unknown and the old ones are sent anyway.
+    /// The initial prompt is never among the steps: it was the launch's
+    /// first turn, not this conversation's. The YOLO latch is the run's,
+    /// not the conversation's, and stays as it is.
+    fn new_conversation_opened(
+        &mut self,
+        result: SessionResult,
+        plan: &LaunchPlan,
+        now_ms: u64,
+        out: &mut Effects,
+    ) {
+        let Some(session_id) = result.session_id.filter(|id| !id.is_empty()) else {
+            self.keep_conversation("the agent named no new conversation", now_ms, out);
+            return;
+        };
+        // The conversation being left, named again: prompts would still go
+        // to it, so clearing the transcript would only hide what the agent
+        // still has in context.
+        if self.state.session_id.as_deref() == Some(session_id.as_str()) {
+            self.keep_conversation(
+                "the agent named the conversation it already had",
+                now_ms,
+                out,
+            );
+            return;
+        }
+        // An ID the session cannot capture (too long, or not a plain
+        // literal) would be the run's conversation without ever being the
+        // one Restart resumes, so Restart would go back to the one the user
+        // left; it is also echoed in every later request, which the host's
+        // input bound must hold.
+        if !self.adapter.accepts_conversation(&session_id) {
+            self.keep_conversation(
+                "the agent named a conversation Farhelm cannot record",
+                now_ms,
+                out,
+            );
+            return;
+        }
+        let carried = [Carried::Model, Carried::Effort].map(|setting| {
+            let current = self
+                .state
+                .meta
+                .config_options
+                .iter()
+                .find(|option| option.category == setting.category())
+                .map(|option| option.current.clone());
+            (setting, current)
+        });
+        self.state.session_id = Some(session_id);
+        self.state.plan.clear();
+        self.state.open_tools.clear();
+        self.state.meta.commands.clear();
+        self.state.meta.current_mode = None;
+        if let Some(modes) = result.modes {
+            self.set_modes(modes);
+        }
+        let options_reported = result.config_options.is_some();
+        if let Some(options) = result.config_options {
+            self.state.meta.config_options = config_options(&options);
+        }
+        out.fresh_transcript = true;
+        out.event(DirectAgentOutput::SessionMetaUpdated(
+            self.state.meta.clone(),
+        ));
+
+        let mut steps = VecDeque::new();
+        if plan.guarded {
+            match self.guarded_step(out) {
+                Ok(step) => steps.extend(step),
+                Err(()) => return,
+            }
+        }
+        for (setting, current) in carried {
+            if let Some(value) = current {
+                steps.push_back(StartupStep::Carry {
+                    setting,
+                    value,
+                    unknown: !options_reported,
+                });
+            }
+        }
+        self.state.startup = steps;
+        self.next_startup_step(plan, now_ms, out);
+    }
+
+    /// Output was lost while a fresh conversation was being opened or set
+    /// up: the answers it waited for may have gone with it, so it stops
+    /// waiting.
+    ///
+    /// Before the agent named the new conversation, the current one goes
+    /// on (the agent may have opened one this driver will never address).
+    /// After, the new one goes on with whatever of its settings was
+    /// confirmed, unless Guarded's switch was among what is unconfirmed: a
+    /// Guarded launch never goes on unguarded, so that fails the run as a
+    /// refused switch does (R-3CZP5), unless the new conversation already
+    /// runs in an asking mode. A Guarded clear whose switch was confirmed
+    /// but whose new conversation the agent since reported in a mode that
+    /// does not ask fails the same way, as when its setup ends normally
+    /// ([`Self::next_startup_step`]). Prompts held meanwhile are left for
+    /// the caller to send.
+    fn clear_cut_short(&mut self, plan: &LaunchPlan, out: &mut Effects) {
+        let opened = !self
+            .state
+            .requests
+            .iter()
+            .any(|request| request.call == Call::NewConversation);
+        let guard_unconfirmed = self
+            .state
+            .startup
+            .iter()
+            .any(|step| matches!(step, StartupStep::SetMode { .. }))
+            || self
+                .state
+                .requests
+                .iter()
+                .any(|request| matches!(request.call, Call::SetMode { startup: true, .. }));
+        self.state.requests.retain(|request| {
+            !matches!(
+                request.call,
+                Call::NewConversation
+                    | Call::SetMode { startup: true, .. }
+                    | Call::SetConfig { startup: true, .. }
+            )
+        });
+        self.state.startup.clear();
+        if guard_unconfirmed
+            && self.guard_not_applied(
+                "some of the agent's output was lost before it confirmed the switch",
+                out,
+            )
+        {
+            return;
+        }
+        if opened
+            && plan.guarded
+            && self.current_mode_is_unrestricted()
+            && self.guard_not_applied(
+                "the agent switched the new conversation to a mode that does not ask",
+                out,
+            )
+        {
+            return;
+        }
+        self.state.phase = Phase::Ready;
+        out.notice(
+            NoticeKind::Warning,
+            if opened {
+                "Some of the agent's output was lost while the new conversation was set up; its \
+                 model or effort may not be the ones the conversation had before"
+            } else {
+                "The conversation was not cleared: some of the agent's output was lost before it \
+                 answered; it goes on as before"
+            }
+            .to_string(),
+        );
+    }
+
+    /// Whether the request a running clear waits for is among the `unsent`
+    /// messages' kinds ([`DirectAgentDriver::on_gap`]): its `session/new`,
+    /// or the setup step in flight.
+    fn clear_request_unsent(&self, unsent: &[OutboundKind]) -> bool {
+        self.state.requests.iter().any(|request| {
+            let kind = match request.call {
+                Call::NewConversation => OutboundKind::NewConversation,
+                Call::SetMode { startup: true, .. } | Call::SetConfig { startup: true, .. } => {
+                    OutboundKind::ClearSetup
+                }
+                _ => return false,
+            };
+            unsent.contains(&kind)
+        })
+    }
+
+    /// A request the clear waited for was never delivered
+    /// ([`DirectAgentDriver::on_undelivered`]): its answer will never come,
+    /// so the clear ends here instead of leaving the session in `Clearing`,
+    /// refusing every later clear, for good.
+    ///
+    /// Before the agent named the new conversation, the current one goes
+    /// on, as with any clear that was not opened. After, the new one goes
+    /// on with whatever of its setup was confirmed; unlike
+    /// [`Self::clear_cut_short`], an unconfirmed Guarded switch does not
+    /// fail the run, since the agent's input is closed and no prompt can
+    /// reach it unguarded. For the same reason, prompts held for the clear
+    /// can never be sent and are dropped, each with a warning.
+    fn clear_undelivered(&mut self, out: &mut Effects) {
+        let opened = !self
+            .state
+            .requests
+            .iter()
+            .any(|request| request.call == Call::NewConversation);
+        self.state.requests.retain(|request| {
+            !matches!(
+                request.call,
+                Call::NewConversation
+                    | Call::SetMode { startup: true, .. }
+                    | Call::SetConfig { startup: true, .. }
+            )
+        });
+        self.state.startup.clear();
+        self.state.phase = Phase::Ready;
+        out.notice(
+            NoticeKind::Warning,
+            if opened {
+                "The new conversation was not fully set up: the agent stopped reading its input"
+            } else {
+                "The conversation was not cleared: the agent stopped reading its input"
+            }
+            .to_string(),
+        );
+        self.drop_queued("the agent stopped reading its input", out);
     }
 
     // ---- Turns ----------------------------------------------------------------
@@ -1037,6 +1557,17 @@ impl AcpDriver {
                     out,
                 );
             }
+            (Call::NewConversation, Ok(result)) => {
+                self.new_conversation_opened(parse(result), plan, now_ms, out);
+            }
+            (Call::NewConversation, Err(message)) => self.keep_conversation(
+                &format!(
+                    "the agent could not start a new one ({})",
+                    clamp_label(&message)
+                ),
+                now_ms,
+                out,
+            ),
             (Call::LoadSession { .. }, Ok(result)) => {
                 out.rehydrate = Some(Rehydrate::Done);
                 self.opened(parse(result), plan, now_ms, out);
@@ -1121,7 +1652,7 @@ impl AcpDriver {
                     }
                 }
                 if startup {
-                    self.next_startup_step(now_ms, out);
+                    self.next_startup_step(plan, now_ms, out);
                 }
             }
             (
@@ -1137,7 +1668,7 @@ impl AcpDriver {
                         let result: SessionResult = parse(result);
                         match result.config_options {
                             Some(options) => {
-                                self.state.meta.config_options = config_options(&options);
+                                self.reported_config_options(config_options(&options));
                             }
                             None => {
                                 if let Some(option) = self
@@ -1166,7 +1697,7 @@ impl AcpDriver {
                     ),
                 }
                 if startup {
-                    self.next_startup_step(now_ms, out);
+                    self.next_startup_step(plan, now_ms, out);
                 }
             }
         }
@@ -1208,8 +1739,23 @@ impl AcpDriver {
         let params: PermissionParams = parse(params);
         // A failed run takes no answer from anyone (`fail`), so a request
         // then could only wait for good.
+        //
+        // A request while a clear runs, or one naming a conversation other
+        // than the run's, belongs to a conversation the user has left or
+        // not yet got (R-BWGME): kept, it would show over the fresh
+        // conversation, and the user's answer would go to the old one. A
+        // request that names no conversation, or comes before the driver
+        // knows its own, is taken as the run's, as before any clear.
+        let other_conversation = matches!(
+            (params.session_id.as_deref(), self.state.session_id.as_deref()),
+            (Some(theirs), Some(ours)) if theirs != ours
+        );
         let refusal = if let Phase::Failed { .. } = self.state.phase {
             Some("after its session failed to start")
+        } else if self.state.phase == Phase::Clearing {
+            Some("while the conversation was being cleared")
+        } else if other_conversation {
+            Some("for a conversation that is no longer the session's")
         } else if self.state.permissions.len() >= MAX_PENDING_PERMISSIONS {
             Some("while too many requests were waiting")
         } else if params.options.is_empty() {
@@ -1349,7 +1895,7 @@ impl AcpDriver {
             }
             "config_option_update" => {
                 if let Some(options) = update.get("configOptions").and_then(Value::as_array) {
-                    self.state.meta.config_options = config_options(options);
+                    self.reported_config_options(config_options(options));
                     out.event(DirectAgentOutput::SessionMetaUpdated(
                         self.state.meta.clone(),
                     ));
@@ -1520,6 +2066,7 @@ impl DirectAgentDriver for AcpDriver {
     fn on_input(
         &mut self,
         input: DirectAgentInput,
+        plan: &LaunchPlan,
         now_ms: u64,
         out: &mut Effects,
     ) -> Result<(), String> {
@@ -1638,18 +2185,47 @@ impl DirectAgentDriver for AcpDriver {
                 self.send_set_mode(mode_id, false, out);
                 Ok(())
             }
-            // The driver has no way yet to start a fresh conversation in the
-            // middle of a run, so it refuses and the current one carries on.
             DirectAgentInput::NewConversation => {
-                Err("starting a fresh conversation is not supported yet".to_string())
+                if let Some(refusal) = self.new_conversation_refusal() {
+                    return Err(refusal.to_string());
+                }
+                self.start_new_conversation(plan, out);
+                Ok(())
             }
         }
     }
 
-    fn on_gap(&mut self, _now_ms: u64, out: &mut Effects) {
+    fn on_gap(
+        &mut self,
+        unsent: &[OutboundKind],
+        plan: &LaunchPlan,
+        now_ms: u64,
+        out: &mut Effects,
+    ) {
         match self.state.phase {
             Phase::Ready => {}
             Phase::Failed { .. } => return,
+            // A fresh conversation being opened is not a startup: the run
+            // already has a conversation to go on with (`clear_cut_short`).
+            // No turn runs while it is opened, so only the permission
+            // requests need settling, and the prompts held for it can go.
+            //
+            // Unless the request the clear waits for has not reached the
+            // agent yet: its answer cannot have been lost, and giving up
+            // on it would leave the agent to open, once it is sent, a
+            // conversation this driver no longer expects. A clear's
+            // requests go out under kinds of their own (`NewConversation`,
+            // `ClearSetup`), one at a time, so an unsent one of the waiting
+            // request's kind is that request; other protocol traffic (an
+            // answer to a request this client does not serve) never counts.
+            Phase::Clearing => {
+                self.withdraw_permissions(true, out);
+                if !self.clear_request_unsent(unsent) {
+                    self.clear_cut_short(plan, out);
+                    self.send_queued(now_ms, out);
+                }
+                return;
+            }
             _ => {
                 self.fail(
                     "the agent's output was lost while its session was starting".to_string(),
@@ -1688,10 +2264,37 @@ impl DirectAgentDriver for AcpDriver {
         // runtime does for a message it could not write.
         self.drop_queued("the agent ended", out);
         self.state.requests.clear();
-        if !matches!(self.state.phase, Phase::Ready | Phase::Failed { .. }) {
-            self.state.phase = Phase::Failed {
-                detail: super::runtime::ENDED_BEFORE_OPENING.to_string(),
-            };
+        match self.state.phase {
+            Phase::Ready | Phase::Failed { .. } => {}
+            // The run had opened a conversation before the user cleared it,
+            // so its end is an ordinary exit, never the early end a startup
+            // reports (R-BDDCN): the fresh conversation just never came.
+            Phase::Clearing => {
+                self.state.startup.clear();
+                self.state.phase = Phase::Ready;
+            }
+            Phase::NotStarted | Phase::Initializing | Phase::Opening | Phase::Configuring => {
+                self.state.phase = Phase::Failed {
+                    detail: super::runtime::ENDED_BEFORE_OPENING.to_string(),
+                };
+            }
+        }
+    }
+
+    /// Only a clear waits on a delivery: its requests go out under kinds
+    /// of their own (`session/new` as `NewConversation`, then one setup
+    /// step at a time as `ClearSetup`), so a lost one of those is the
+    /// request the clear waits for ([`Self::clear_undelivered`]). Anything
+    /// else lost is left as before, other protocol traffic included: a
+    /// turn or a permission answer is settled when the agent ends.
+    fn on_undelivered(&mut self, kind: OutboundKind, out: &mut Effects) {
+        if self.state.phase == Phase::Clearing
+            && matches!(
+                kind,
+                OutboundKind::NewConversation | OutboundKind::ClearSetup
+            )
+        {
+            self.clear_undelivered(out);
         }
     }
 
@@ -1699,7 +2302,9 @@ impl DirectAgentDriver for AcpDriver {
         match &self.state.phase {
             Phase::NotStarted => DriverPhase::NotStarted,
             Phase::Initializing | Phase::Opening | Phase::Configuring => DriverPhase::Starting,
-            Phase::Ready => DriverPhase::Ready,
+            // A mid-run clear is not a startup: the session stays Idle
+            // through it (`DriverPhase::Ready`'s docs).
+            Phase::Ready | Phase::Clearing => DriverPhase::Ready,
             Phase::Failed { detail } => DriverPhase::Failed(detail.clone()),
         }
     }
@@ -1796,6 +2401,33 @@ fn fits_rpc_id(id: &Value) -> bool {
         Value::Number(_) => true,
         Value::String(text) => fits_agent_id(text),
         Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => false,
+    }
+}
+
+/// Refuse driver state that only checkpoint format 2 can hold, for a
+/// checkpoint whose header says format 1 (R-AE47K): a clear's phase, its
+/// pending `session/new`, or a setting it carries. State that does not
+/// read at all is [`AcpDriver::restore`]'s to refuse.
+pub(crate) fn state_in_format_one(saved: &Value) -> Result<(), String> {
+    let Ok(state) = serde_json::from_value::<AcpState>(saved.clone()) else {
+        return Ok(());
+    };
+    if state.phase == Phase::Clearing {
+        Err("a fresh conversation is being opened".to_string())
+    } else if state
+        .requests
+        .iter()
+        .any(|request| request.call == Call::NewConversation)
+    {
+        Err("a fresh conversation's request is pending".to_string())
+    } else if state
+        .startup
+        .iter()
+        .any(|step| matches!(step, StartupStep::Carry { .. }))
+    {
+        Err("a setting is carried to a fresh conversation".to_string())
+    } else {
+        Ok(())
     }
 }
 
@@ -2014,6 +2646,45 @@ fn collect_choices(options: Option<&Value>, choices: &mut Vec<ConfigChoice>) {
 /// The option and value that set `category` to `wanted`, and whether it is
 /// already the current value. A value matches by ID, or by name ignoring
 /// case.
+/// How a carried setting ([`StartupStep::Carry`]) applies to the
+/// configuration the agent last reported.
+enum CarriedChoice {
+    /// An option of its category already has it as its current value.
+    Current,
+    /// The option with this ID offers it, and is set to it.
+    Set(String),
+    /// No option of its category offers it.
+    NotOffered,
+}
+
+/// Where carried `value` stands among the options of `category`. Matched
+/// by exact choice ID only: the value is the protocol ID the old
+/// conversation reported, unlike a launch's selector ([`find_choice`]),
+/// which a user typed and may name a choice by its label; a label match
+/// here could pick a different choice that happens to be called the same.
+/// A value an option reports as current needs nothing sent even when its
+/// choice list does not hold it, unless `unknown` says the configuration
+/// held is the old conversation's.
+fn carried_choice(
+    meta: &SessionMeta,
+    category: ConfigCategory,
+    value: &str,
+    unknown: bool,
+) -> CarriedChoice {
+    let mut options = meta
+        .config_options
+        .iter()
+        .filter(|option| option.category == category);
+    if !unknown && options.clone().any(|option| option.current == value) {
+        return CarriedChoice::Current;
+    }
+    options
+        .find(|option| option.choices.iter().any(|choice| choice.id == value))
+        .map_or(CarriedChoice::NotOffered, |option| {
+            CarriedChoice::Set(option.id.clone())
+        })
+}
+
 fn find_choice(
     meta: &SessionMeta,
     category: ConfigCategory,

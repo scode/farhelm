@@ -23,8 +23,8 @@ reclaim do with agent hosts.
 **Viewers**
 
 - R-05KGH: A viewer's snapshot and its receiver of later events are taken under one lock; a re-adoption replaces the
-  state and the event channel together, ending every receiver of the old one, and a transcript replay replaces the
-  channel.
+  state and the event channel together, ending every receiver of the old one, and a transcript replay or a conversation
+  clear replaces the channel.
 
 **The checkpoint body**
 
@@ -35,9 +35,11 @@ reclaim do with agent hosts.
 
 - R-1PMHJ: A supervisor that starts with an `agent_host` row, and owns the state directory, starts a runtime on the
   row's recorded socket; the runtime's evidence decides the row's liveness, never a guess.
-- R-BQ832: Restart first settles earlier launches' agent hosts (refused if one may still run; detail), then stops the
-  old agent's process tree, starts a fresh agent host whose initial checkpoint carries the old transcript and the
-  conversation to continue, publishes it, and ends the old host; shell tabs stay.
+- R-BQ832: Restart is refused while the run cannot be carried safely (an earlier launch's host that may still run, a
+  runtime unsure whether its agent runs, still connecting or replaying, or done retrying its host, an unnamed Restart
+  whose run is in another conversation; detail); else it settles earlier launches' agent hosts, stops the old agent's
+  process tree, starts a fresh agent host whose initial checkpoint carries the old transcript and the conversation to
+  continue, publishes it, and ends the old host; shell tabs stay.
 - R-BYFGV: Stop ends the agent's process tree and keeps its host, so the final transcript stays viewable; Delete closes
   the runtime, sweeps the processes, then ends every agent host the session's launch records name.
 - R-K32D7: The conversation the agent's protocol reports is committed as the session's captured identity, and the
@@ -91,8 +93,15 @@ failing replaces the transcript in place, which live events cannot carry to a vi
 is replaced then too. A replay that finishes only drops the transcript it set aside, which no snapshot shows, so viewers
 that attached during the replay keep their receivers.
 
+A conversation clear (R-BWGME) empties the transcript in the step that takes the agent's answer naming the new
+conversation, and replaces the channel in that step too, so the events the step adds (the new conversation's metadata)
+reach only viewers attached after it. Until that answer, and when the clear does not happen, viewers keep their
+receivers.
+
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_readoption_ends_its_viewers,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_transcript_replay_ends_the_viewers_attached_before_it,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_that_does_not_happen_keeps_the_transcript_and_its_viewers,
 review
 
 ### R-FTVTY: Frozen and tolerant parts
@@ -124,7 +133,14 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_
 The conversation is the one a named Restart with gives (R-RG0ME), else the captured one, or the runtime's own when the
 capture has not been committed yet; with none of these, Restart is refused (R-S249S). Refusals come before anything
 stops: a switch between a directly integrated agent and a terminal agent, and a runtime that cannot tell whether its
-agent runs. One still connecting or reconnecting is refused with "try again shortly", as Stop refuses it. One that has
+agent runs. One still connecting or reconnecting is refused with "try again shortly", as Stop refuses it, and so is one
+still replaying the output after its checkpoint (R-K32D7) while its host can still catch up; once the host is gone,
+nothing will finish that replay, so Restart goes ahead from the captured or named conversation and carries no transcript
+rather than part of one. A Restart that names no conversation is refused when the runtime's conversation is not the one
+it would resume, since the transcript it carries is the runtime's: one conversation would be resumed under another's
+transcript, and after a clear (R-BWGME) the one resumed would be the one the user left. For a conversation the capture
+would record (a clear that finished after the decision-time capture) the refusal says to try again shortly; for one it
+refuses, which can never be resumed, it says so and names the captured conversation as the one to name. One that has
 stopped retrying its host is refused with or without consent, sweeping nothing and leaving the host untouched (R-HADPJ),
 and the refusal names only what the user can do about the cause. Delete ends a recorded host only when its tag reads as
 this session's, so a refusal names Delete exactly then: for a checkpoint a newer Farhelm wrote, updating Farhelm on that
@@ -156,6 +172,8 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_named_restart_with_resumes_the
 test:crates/farhelm/tests/e2e/structured_launches.rs::a_stored_direct_agent_session_without_a_conversation_refuses_a_plain_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_refuses_a_host_the_runtime_stopped_retrying,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_refuses_a_runtime_that_cannot_tell_yet,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_never_carries_one_conversation_into_another,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restarts_carried_transcript_matches_what_it_resumes,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_generation,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refused_by_an_earlier_host_reopens_its_runtime_and_stops_nothing,
@@ -184,9 +202,13 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed
 
 The commit is generation-fenced and goes through the same capture claim and in-memory mirror an accepted hook report
 does (R-H4XZZ). Restart also commits at decision time, so a Restart right after the agent opened its conversation does
-not wait for the next tick. Each reported value is tried once per runtime, so a refused one warns once; one that failed
-on the store is tried again. A hook report for such a session is refused: the agent has no hook, and a report would be a
-second, unchecked source of identity.
+not wait for the next tick; a commit of the same value already under way (the tick's) is waited for under the claim, so
+Restart never decides on the capture from before it, which after a conversation clear (R-BWGME) would resume the
+conversation the user cleared. The conversation is read again once the claim is held, and a runtime rebuilt at a
+reconnect reports none until it has replayed the host's output up to where it stood at adoption: until then it holds the
+stored checkpoint's conversation, which can be one a clear already left. Each reported value is tried once per runtime,
+so a refused one warns once; one that failed on the store is tried again. A hook report for such a session is refused:
+the agent has no hook, and a report would be a second, unchecked source of identity.
 
 When the runtime's agent advertised no way to continue a conversation, it reports none, so nothing is committed and a
 capture an earlier run made is kept as it is: the commit never erases one. Restart is withdrawn for such a run without
@@ -197,6 +219,8 @@ conversation it names.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_commit_attempt_lost_to_the_store_is_tried_again,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restarts_capture_waits_for_a_commit_in_flight,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replaying_core_reports_no_conversation_until_it_catches_up,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_that_can_continue_nothing_withdraws_restart_and_keeps_the_capture,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_direct_agent_starts_streams_and_takes_prompts_from_viewers_and_agents

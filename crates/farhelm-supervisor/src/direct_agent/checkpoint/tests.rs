@@ -1,6 +1,6 @@
-//! Checkpoint format tests: the golden blobs every later build must read
-//! (R-AE47K), and blobs a hostile or broken host could hand back
-//! (R-HADPJ).
+//! Checkpoint format tests: the golden blobs of every format, which every
+//! later build must read (R-AE47K), the format this build writes, and
+//! blobs a hostile or broken host could hand back (R-HADPJ).
 
 use std::path::PathBuf;
 
@@ -176,13 +176,105 @@ pub(crate) fn mid_turn_core() -> Core {
     core
 }
 
-// ---- Golden fixtures ----------------------------------------------------------------
-
-fn golden_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/direct-agent-checkpoint/v1")
+/// A core whose user cleared the conversation (`/clear`) after its first
+/// turn, with the fresh conversation not yet ready: format 2's own state.
+///
+/// The launch is Guarded with model `pro` and an initial prompt, answered
+/// in conversation `conv-1` and done. With `configuring` false, the clear's
+/// `session/new` is out, given a position and not yet written (the
+/// driver's clearing phase and its `new_conversation` request, and an
+/// intent of the `new_conversation` kind). With `configuring` true, the
+/// agent has named the new conversation `conv-2` (transcript cleared), the
+/// switch to Guarded's `auto` is out and unwritten, the step carrying the
+/// model `pro` waits behind it (resolved only when due), and a prompt sent
+/// meanwhile is held.
+pub(crate) fn clearing_core(configuring: bool) -> Core {
+    let (driver, protocol) = new_driver(AgentKind::AntigravityAcp).expect("a direct kind");
+    let mut core = Core::fresh(
+        LaunchPlan {
+            conversation: None,
+            effort: None,
+            ..fixture_plan()
+        },
+        protocol,
+        driver,
+        Vec::new(),
+    );
+    core.begin(1_000);
+    // initialize (0), session/new (1), set_mode (2), the model (3), the
+    // initial prompt (4).
+    let modes = json!({ "currentModeId": "default", "availableModes": [
+        { "id": "default", "name": "Default" }, { "id": "auto", "name": "Auto" } ] });
+    let options = json!([ { "id": "model", "name": "Model", "category": "model",
+        "currentValue": "flash",
+        "options": [ { "value": "flash", "name": "Flash" }, { "value": "pro", "name": "Pro" } ] } ]);
+    for (message, at) in [
+        json!({ "jsonrpc": "2.0", "id": 0, "result": { "protocolVersion": 1,
+            "agentCapabilities": { "loadSession": true,
+                                   "sessionCapabilities": { "resume": {} } } } }),
+        json!({ "jsonrpc": "2.0", "id": 1, "result": { "sessionId": "conv-1",
+            "modes": modes, "configOptions": options } }),
+        json!({ "jsonrpc": "2.0", "id": 2, "result": {} }),
+        json!({ "jsonrpc": "2.0", "id": 3, "result": {} }),
+        json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "conv-1",
+            "update": { "sessionUpdate": "agent_message_chunk",
+                        "content": { "type": "text", "text": "I fixed the build." } } } }),
+        json!({ "jsonrpc": "2.0", "id": 4, "result": { "stopReason": "end_turn" } }),
+    ]
+    .into_iter()
+    .zip(1_001..)
+    {
+        stdout(&mut core, &line(message), at);
+    }
+    // Every launch message is written, so none is in the record: the
+    // initialize message carries this build's version, which must not
+    // decide the golden bytes.
+    core.assign(0);
+    while let Some((start, bytes)) = core.next_unsent() {
+        core.acknowledged(start + bytes.len() as u64, InputOutcome::Written);
+    }
+    core.on_input(DirectAgentInput::NewConversation, 1_010)
+        .expect("an idle session clears");
+    // A fixed host position, as `mid_turn_core` uses: what the record
+    // holds must not depend on the version-dependent bytes written before.
+    core.assign(4_096);
+    if configuring {
+        let (start, bytes) = core.next_unsent().expect("the clear's session/new");
+        core.acknowledged(start + bytes.len() as u64, InputOutcome::Written);
+        stdout(
+            &mut core,
+            &line(
+                json!({ "jsonrpc": "2.0", "id": 5, "result": { "sessionId": "conv-2",
+                "modes": modes, "configOptions": options } }),
+            ),
+            1_011,
+        );
+        core.on_input(
+            DirectAgentInput::SendPrompt {
+                text: "after the clear".to_string(),
+                attachments: Vec::new(),
+            },
+            1_012,
+        )
+        .expect("held for the new conversation");
+        core.assign(8_192);
+    }
+    core.take_fresh();
+    core
 }
 
-/// Format 1's fixtures: a name and the blob this build writes for it.
+// ---- Golden fixtures ----------------------------------------------------------------
+
+/// Where format `format`'s golden fixtures are (`v1`, `v2`): each format's
+/// own directory, which a later format never writes into.
+fn golden_dir(format: u16) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/direct-agent-checkpoint")
+        .join(format!("v{format}"))
+}
+
+/// The fixtures checked in when format 1 was written: a name and the blob
+/// this build writes for it (in format 2, whose body is format 1's).
 fn v1_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     vec![
         (
@@ -214,7 +306,7 @@ fn v1_fixtures() -> Vec<(&'static str, Vec<u8>)> {
             )
             .expect("a direct kind"),
         ),
-        ("mid-turn", encode_v1(mid_turn_core().checkpoint_body())),
+        ("mid-turn", encode(mid_turn_core().checkpoint_body())),
         // A Restart's initial checkpoint as the supervisor writes it: the
         // plan marked as a Restart (added to format 1 after the fixtures
         // above were checked in, which never change), so the field's
@@ -236,6 +328,22 @@ fn v1_fixtures() -> Vec<(&'static str, Vec<u8>)> {
             .expect("a direct kind"),
         ),
     ]
+}
+
+/// Format 2's fixtures: format 1's again, in the format this build writes,
+/// and the states only format 2 holds, a clear in flight
+/// ([`clearing_core`]).
+fn v2_fixtures() -> Vec<(&'static str, Vec<u8>)> {
+    let mut fixtures = v1_fixtures();
+    fixtures.push((
+        "clear-opening",
+        encode(clearing_core(false).checkpoint_body()),
+    ));
+    fixtures.push((
+        "clear-configuring",
+        encode(clearing_core(true).checkpoint_body()),
+    ));
+    fixtures
 }
 
 /// What a restored fixture shows: its snapshot and its status.
@@ -315,38 +423,44 @@ fn frozen_part(blob: &[u8]) -> (Vec<u8>, serde_json::Value) {
     (blob[..6].to_vec(), body)
 }
 
-/// Why: a running agent host keeps the last checkpoint a supervisor wrote
-/// across every later upgrade, so every later build must read format 1's
-/// blobs exactly as this one means them, and must keep writing its own
-/// fields as this one does (R-AE47K). A failure in the format's own fields
-/// means the format changed, which a shipped format never may: add format
-/// 2 instead. The stream's own events and session metadata are compared by
-/// meaning only, since R-FTVTY lets that encoding grow without a new
-/// checkpoint format.
-///
-/// Specified: each checked-in `<name>.blob` decodes and restores to the
+/// The header of a blob in format `format`.
+fn header(format: u16) -> Vec<u8> {
+    let mut header = MAGIC.to_vec();
+    header.extend_from_slice(&format.to_be_bytes());
+    header
+}
+
+/// Check format `format`'s checked-in goldens against `fixtures`: each
+/// `<name>.blob` has that format's header and decodes and restores to the
 /// snapshot and status in `<name>.view.json` (the snapshot compared as
 /// decoded values, so a field the stream adds with a default does not fail
 /// it; one that shows state the blob already held, as `queued_prompts`
 /// shows the held prompts, is added to the view by hand, and the blob
 /// stays as it is; likewise a field `CoreStatus` gains that is derived from
 /// the restored state is added to the view's `status` string by hand); the
-/// blob this build writes for each fixture has the checked-in blob's header
-/// and the same body outside [`STREAM_TYPED`]; the directory holds exactly
+/// blob this build writes for each fixture is in format 2 and has the same
+/// body as the golden outside [`STREAM_TYPED`]; the directory holds exactly
 /// the fixtures' files.
-#[test]
-fn format_one_blobs_match_the_golden_fixtures() {
+fn check_goldens(format: u16, fixtures: Vec<(&'static str, Vec<u8>)>) {
+    let dir = golden_dir(format);
     let mut expected_files = Vec::new();
-    for (name, blob) in v1_fixtures() {
-        let path = golden_dir().join(format!("{name}.blob"));
+    for (name, blob) in fixtures {
+        let path = dir.join(format!("{name}.blob"));
         let golden = std::fs::read(&path)
             .unwrap_or_else(|error| panic!("reading {}: {error}", path.display()));
+        let (written_header, written_body) = frozen_part(&blob);
+        let (golden_header, golden_body) = frozen_part(&golden);
+        assert_eq!(golden_header, header(format), "{name}'s golden format");
         assert_eq!(
-            frozen_part(&blob),
-            frozen_part(&golden),
+            written_header,
+            header(FORMAT_V2),
+            "this build writes format 2"
+        );
+        assert_eq!(
+            written_body, golden_body,
             "{name} changed the checkpoint format's own fields"
         );
-        let view_path = golden_dir().join(format!("{name}.view.json"));
+        let view_path = dir.join(format!("{name}.view.json"));
         let view: serde_json::Value = serde_json::from_slice(
             &std::fs::read(&view_path)
                 .unwrap_or_else(|error| panic!("reading {}: {error}", view_path.display())),
@@ -360,7 +474,7 @@ fn format_one_blobs_match_the_golden_fixtures() {
         expected_files.push(format!("{name}.blob"));
         expected_files.push(format!("{name}.view.json"));
     }
-    let mut files: Vec<String> = std::fs::read_dir(golden_dir())
+    let mut files: Vec<String> = std::fs::read_dir(&dir)
         .expect("fixture directory")
         .map(|entry| {
             entry
@@ -375,16 +489,48 @@ fn format_one_blobs_match_the_golden_fixtures() {
     assert_eq!(files, expected_files, "fixture files and fixtures");
 }
 
-/// Writes the golden fixtures that do not exist yet. Run by hand when
-/// adding a fixture or a format; never to make a failing comparison pass.
-/// It only creates files: an existing fixture is the record of bytes that
-/// running hosts hold.
+/// Why: a running agent host keeps the last checkpoint a supervisor wrote
+/// across every later upgrade, so every later build must read format 1's
+/// blobs exactly as the build that wrote them meant them (R-AE47K), though
+/// no build writes format 1 any more. Format 2 changed no field of the
+/// body, so what this build writes for the same states must still be
+/// format 1's body under format 2's header: a failure in the format's own
+/// fields means a shipped format changed, which it never may; a change is a
+/// new format instead. The stream's own events and session metadata are
+/// compared by meaning only, since R-FTVTY lets that encoding grow without
+/// a new checkpoint format.
+///
+/// Specified: [`check_goldens`] for format 1's fixtures in `v1/`.
+#[test]
+fn format_one_blobs_match_the_golden_fixtures() {
+    check_goldens(FORMAT_V1, v1_fixtures());
+}
+
+/// Why: as for format 1 (R-AE47K): format 2 is what this build writes, and
+/// every later build must read it as this one means it, a clear in flight
+/// included, whose state format 2 exists to carry.
+///
+/// Specified: [`check_goldens`] for format 2's fixtures in `v2/`: format
+/// 1's states written again, and a clear waiting for the agent's
+/// `session/new` answer and one setting up the new conversation.
+#[test]
+fn format_two_blobs_match_the_golden_fixtures() {
+    check_goldens(FORMAT_V2, v2_fixtures());
+}
+
+/// Writes format 2's golden fixtures that do not exist yet. Run by hand
+/// when adding a fixture or a format; never to make a failing comparison
+/// pass. It only creates files: an existing fixture is the record of bytes
+/// that running hosts hold. It never writes format 1's directory: this
+/// build cannot write format 1, so a missing format 1 fixture is lost, not
+/// regenerated.
 #[test]
 #[ignore = "writes tests/fixtures/direct-agent-checkpoint; run by hand only when adding fixtures"]
 fn write_golden_fixtures() {
     use std::io::Write as _;
-    std::fs::create_dir_all(golden_dir()).expect("fixture directory");
-    for (name, blob) in v1_fixtures() {
+    let dir = golden_dir(FORMAT_V2);
+    std::fs::create_dir_all(&dir).expect("fixture directory");
+    for (name, blob) in v2_fixtures() {
         let mut view = serde_json::to_vec_pretty(&restored_view(&blob)).expect("encodes");
         // dprint checks the views as JSON files, and it wants a final newline; the comparison parses them, so the
         // newline changes nothing there.
@@ -393,7 +539,7 @@ fn write_golden_fixtures() {
             (format!("{name}.blob"), blob),
             (format!("{name}.view.json"), view),
         ] {
-            let path = golden_dir().join(file);
+            let path = dir.join(file);
             match std::fs::File::create_new(&path) {
                 Ok(mut out) => out.write_all(&bytes).expect("writes"),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -414,7 +560,7 @@ fn write_golden_fixtures() {
 #[test]
 fn a_checkpoint_restores_to_the_same_checkpoint() {
     let mut core = mid_turn_core();
-    let blob = encode_v1(core.checkpoint_body());
+    let blob = encode(core.checkpoint_body());
     let restored = decode(&blob).expect("decodes");
     assert_eq!(
         restored.stdout_partial,
@@ -429,7 +575,7 @@ fn a_checkpoint_restores_to_the_same_checkpoint() {
     )
     .expect("driver");
     let mut again = Core::restore(restored, core.offset(), driver, protocol);
-    assert_eq!(encode_v1(again.checkpoint_body()), blob);
+    assert_eq!(encode(again.checkpoint_body()), blob);
     let status = again.status();
     assert!(status.waiting, "the permission request survived");
     assert_eq!(status.conversation.as_deref(), Some("conv-1"));
@@ -505,7 +651,7 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
         .push(DirectAgentOutput::ThoughtDelta {
             text: "newest".to_string(),
         });
-    let blob = encode_v1(body);
+    let blob = encode(body);
     assert!(blob.len() <= CHECKPOINT_BUDGET);
     let restored = decode(&blob).expect("decodes");
     assert!(restored.earlier_omitted);
@@ -515,6 +661,63 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
             text: "newest".to_string()
         })
     );
+}
+
+/// Why: format 2 exists so that a supervisor restart in the middle of a
+/// `/clear` resumes it instead of losing it (R-AE47K); a clear's own state
+/// must survive a checkpoint like any other. A header names the format its
+/// body was written in, so format 1's must not pass a clear, which no
+/// format-1 writer could have produced.
+///
+/// Specified: a core setting up a fresh conversation checkpoints in format
+/// 2, and that blob decodes and restores to a core whose own checkpoint is
+/// the same blob, still in the new conversation with the held prompt
+/// waiting. Under format 1's header, that body, the body of a clear whose
+/// `session/new` is still unwritten, and a body whose driver is idle but
+/// whose record still holds that `session/new` are each refused as an
+/// unreadable body, never as a newer format.
+#[test]
+fn a_clear_in_flight_restores_to_the_same_checkpoint() {
+    let mut core = clearing_core(true);
+    let blob = encode(core.checkpoint_body());
+    assert_eq!(blob[..6], header(FORMAT_V2)[..], "written in format 2");
+    let restored = decode(&blob).expect("decodes");
+    let (driver, protocol) = restore_driver(
+        AgentKind::AntigravityAcp,
+        &restored.protocol,
+        restored.driver.clone(),
+    )
+    .expect("driver");
+    let mut again = Core::restore(restored, core.offset(), driver, protocol);
+    assert_eq!(encode(again.checkpoint_body()), blob);
+    let status = again.status();
+    assert_eq!(status.conversation.as_deref(), Some("conv-2"));
+    let DirectAgentOutput::Snapshot(snapshot) = again.snapshot() else {
+        panic!("a snapshot")
+    };
+    assert_eq!(
+        snapshot.queued_prompts.len(),
+        1,
+        "the prompt held through the clear"
+    );
+
+    let opening = encode(clearing_core(false).checkpoint_body());
+    let mut idle_driver = body_of(&opening);
+    idle_driver["driver"] = body_of(&encode(mid_turn_core().checkpoint_body()))["driver"].clone();
+    for (what, v1) in [
+        ("a clear setting up", blob_of(&body_of(&blob))),
+        ("a clear opening", blob_of(&body_of(&opening))),
+        ("a clear's message alone", blob_of(&idle_driver)),
+    ] {
+        let Err(refusal) = decode(&v1) else {
+            panic!("{what}: format 1 holds no clear");
+        };
+        assert!(
+            matches!(refusal, Unreadable::Body(_)),
+            "{what}: {refusal:?}"
+        );
+        assert!(!refusal.is_newer_format(), "{what}");
+    }
 }
 
 // ---- Hostile blobs ----------------------------------------------------------------------
@@ -538,16 +741,27 @@ type Break = Box<dyn Fn(&mut serde_json::Value)>;
 /// never a panic.
 ///
 /// Specified: short, foreign, newer-format, non-object, unknown-field,
-/// over-bound, overlapping and non-base64 blobs are each `Unreadable`.
+/// over-bound, overlapping and non-base64 blobs are each `Unreadable`; only
+/// a format past 2 counts as a newer Farhelm's (format 0 is corruption).
 #[test]
 fn malformed_blobs_are_unreadable() {
-    let good = encode_v1(mid_turn_core().checkpoint_body());
+    let good = encode(mid_turn_core().checkpoint_body());
     let good_body = body_of(&good);
     assert!(matches!(decode(b"FHD"), Err(Unreadable::Short(3))));
     assert!(matches!(decode(b"FHTS\x00\x01{}"), Err(Unreadable::Magic)));
     let mut newer = good.clone();
-    newer[5] = 2;
-    assert!(matches!(decode(&newer), Err(Unreadable::Format(2))));
+    newer[5] = 3;
+    let Err(refusal) = decode(&newer) else {
+        panic!("format 3 is unknown");
+    };
+    assert_eq!(refusal, Unreadable::Format(3));
+    assert!(refusal.is_newer_format(), "format 3 is a newer writer's");
+    let mut ancient = good.clone();
+    ancient[5] = 0;
+    let Err(refusal) = decode(&ancient) else {
+        panic!("format 0 was never written");
+    };
+    assert!(!refusal.is_newer_format(), "format 0 is no newer writer's");
     assert!(matches!(
         decode(b"FHDA\x00\x01[]"),
         Err(Unreadable::Body(_))
@@ -638,7 +852,7 @@ fn malformed_blobs_are_unreadable() {
 /// an oversized text event is split to the event bound.
 #[test]
 fn unreadable_events_become_one_notice_and_the_rest_are_kept() {
-    let mut body = body_of(&encode_v1(mid_turn_core().checkpoint_body()));
+    let mut body = body_of(&encode(mid_turn_core().checkpoint_body()));
     body["runtime"]["transcript"] = json!([
         { "t": "assistant_text_delta", "text": "kept" },
         { "t": "from_the_future", "x": 1 },
@@ -682,7 +896,7 @@ fn unreadable_events_become_one_notice_and_the_rest_are_kept() {
 /// another protocol, or for a kind that runs in a terminal, is refused.
 #[test]
 fn a_hostile_driver_state_is_refused() {
-    let good = body_of(&encode_v1(mid_turn_core().checkpoint_body()));
+    let good = body_of(&encode(mid_turn_core().checkpoint_body()));
     let mut too_many = good["driver"].clone();
     too_many["queued"] = json!(vec![json!({ "text": "x", "attachments": [] }); 1000]);
     assert!(restore_driver(AgentKind::AntigravityAcp, "acp", too_many).is_err());
@@ -708,7 +922,7 @@ fn a_hostile_driver_state_is_refused() {
 /// blob decodes to `Ok` or `Err` (deterministic, no randomness).
 #[test]
 fn corrupted_and_truncated_blobs_never_panic() {
-    let good = encode_v1(mid_turn_core().checkpoint_body());
+    let good = encode(mid_turn_core().checkpoint_body());
     let step = (good.len() / 512).max(1);
     for at in (0..good.len()).step_by(step) {
         for value in [0u8, b'"', b'{', b'}', b'9', 0xff] {

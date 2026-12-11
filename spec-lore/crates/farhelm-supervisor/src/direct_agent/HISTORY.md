@@ -1,0 +1,38 @@
+# History: crates/farhelm-supervisor/src/direct_agent
+
+Format changes and reconciliations behind the rules of the direct-agent runtime. Read before changing or removing a
+cited rule; nothing here is a current rule.
+
+## Conversation clear
+
+- 2026-12-11 (R-BWGME, R-650Q4, R-N0Z5E, R-A6JEC, R-3CZP5, R-ZE9PQ, R-05KGH): a viewer's `NewConversation` input
+  (`/clear`) became a fresh conversation in the running agent; until then the runtime refused it as unsupported. Its
+  rule set the reset apart from startup (Idle throughout, no checkout notices, never an early-end error), made it a
+  written-ahead message, re-applied Guarded and the model and effort in use, and added a clear as a cause of the viewers
+  attaching again. Before it merged, review added that a permission request during a clear or from another conversation
+  is cancelled, that an answer naming the current conversation keeps it, that each carried setting is resolved against
+  the configuration when it comes due, that a clear lost to a broken stdin ends there, and that an output gap leaves a
+  clear whose request is still unsent waiting; source: plan acp-slash-commands, PR 2.
+- 2026-12-11 (R-AE47K): checkpoint format 2 added, with its own goldens beside format 1's. Its body is format 1's field
+  for field; the number changed because format 1 readers refuse a driver phase, a pending request kind and write-ahead
+  message kinds that a clear in progress saves. This build writes only format 2 and still reads and adopts format 1,
+  refusing a format 1 header over a body that holds any of those; source: plan acp-slash-commands, PR 2.
+- 2026-12-11 (R-K32D7): Restart's decision-time commit now waits, under the capture claim, for a commit of the same
+  conversation the tick already started, instead of returning as soon as it saw the value had been tried. Before,
+  Restart could decide on the capture from before a clear and resume the cleared conversation; source: plan
+  acp-slash-commands, PR 2 review.
+- 2026-12-11 (R-K32D7, R-BQ832): the commit reads the runtime's conversation again under the claim; a runtime rebuilt at
+  a reconnect reports no conversation until it has replayed to where the host's output stood at adoption; and Restart is
+  refused while that replay runs, or when the runtime's conversation is not the one it would resume. Before, a
+  reconnect's replay, or a clear finishing after the decision-time commit, could have Restart resume the cleared
+  conversation, or one conversation under another's transcript; source: plan acp-slash-commands, PR 2 review.
+- 2026-12-11 (R-BWGME, R-3CZP5, R-A6JEC): from the same review, a clear refuses a conversation ID the capture would
+  refuse; a Guarded clear whose new conversation turns unrestricted during its setup fails the run; a carried setting
+  matches choice IDs only; a report repeating the recorded mode latches no YOLO; and the first whole message after lost
+  output is read; source: plan acp-slash-commands, PR 2 review.
+- 2026-12-11 (R-3CZP5, R-BWGME, R-BQ832, R-A6JEC): from the final review round, lost output that cuts a Guarded clear's
+  setup short fails the run, as a finished setup does, when the agent reported the new conversation in a mode that does
+  not ask; Restart of a run still replaying goes ahead once its host is gone, carrying no transcript; the refusal of an
+  unnamed Restart tells a conversation not yet captured apart from one the capture refuses, naming the captured one for
+  the latter; and a carried setting is judged against options the agent reports after the clear opened; source: plan
+  acp-slash-commands, PR 2 review.

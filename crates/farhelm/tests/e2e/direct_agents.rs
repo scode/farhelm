@@ -23,7 +23,8 @@
 //! - The fixture: a launch of the fake agent, its log and a unique marker.
 //! - [`DirectViewer`]: one helm-like connection attached to a direct agent's
 //!   stream, filing every message by channel.
-//! - The tests, grouped by what they cover: streaming and prompts, permission
+//! - The tests, grouped by what they cover: streaming and prompts, a fresh
+//!   conversation on the running agent (`/clear`), permission
 //!   requests across a viewer and a supervisor going away, the launch chain's
 //!   isolation of the protocol (under bash, and zsh where it is installed),
 //!   output lost while no supervisor reads, Restart (a viewer attached
@@ -557,6 +558,131 @@ async fn a_direct_agent_starts_streams_and_takes_prompts_from_viewers_and_agents
     assert!(text.contains("[user] text from-another-agent"), "{text}");
     assert!(said(viewer.on(2)).contains("from-another-agent"), "{text}");
     wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+}
+
+// ---- A fresh conversation (`/clear`) -----------------------------------------------
+
+/// The model `event` shows as current: a snapshot's or a metadata update's
+/// `model` option, if it has one.
+fn model_shown(event: &DirectAgentOutput) -> Option<&str> {
+    let meta = match event {
+        DirectAgentOutput::Snapshot(snapshot) => &snapshot.meta,
+        DirectAgentOutput::SessionMetaUpdated(meta) => meta,
+        _ => return None,
+    };
+    meta.config_options
+        .iter()
+        .find(|option| option.id == "model")
+        .map(|option| option.current.as_str())
+}
+
+/// Spec (R-BWGME, R-05KGH, R-N0Z5E): a viewer's `NewConversation` on an
+/// idle direct agent opens a fresh conversation on the running agent: one
+/// more `session/new`, in the same agent process, with no second
+/// `initialize` and the initial prompt not sent again; Guarded is applied
+/// again and the model the user had picked is set on the new conversation;
+/// the viewer attached before is ended, and a viewer attaching afterwards
+/// sees none of the old conversation; the session lists Idle; the next
+/// prompt goes to the new conversation, and it is the one the session
+/// captured, so a Restart resumes it.
+///
+/// Why: this is `/clear` over the real wire: the viewer's input, the
+/// runtime's reset of transcript and viewers, the driver's setup of the new
+/// conversation, and the service's capture of its id all have to join up,
+/// or a cleared session would show the old conversation, run without
+/// Guarded, or come back as the old conversation after a Restart.
+#[farhelm_testtrace::test]
+async fn a_clear_opens_a_fresh_conversation_on_the_running_agent() {
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    let session = create(&h, &fake, fake.launch(&[]), "text first-answer").await;
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+    let agents = processes_naming(&fake.marker);
+    assert_eq!(agents.len(), 1, "{agents:?}");
+
+    let mut viewer = DirectViewer::connect(&h.sup).await;
+    viewer.attach(&session.id, 2).await;
+    viewer
+        .input(
+            2,
+            &DirectAgentInput::SetConfigOption {
+                option_id: "model".to_string(),
+                value: "pro".to_string(),
+            },
+        )
+        .await;
+    viewer
+        .until("the model change", |viewer| {
+            viewer
+                .on(2)
+                .iter()
+                .any(|event| model_shown(event) == Some("pro"))
+        })
+        .await;
+    let modes_before = fake.calls("session/set_mode");
+
+    viewer.input(2, &DirectAgentInput::NewConversation).await;
+    viewer
+        .until("the viewer to be told to attach again", |viewer| {
+            viewer.detached.contains_key(&2)
+        })
+        .await;
+    let mut fresh = DirectViewer::connect(&h.sup).await;
+    fresh.attach(&session.id, 3).await;
+    // The new conversation starts on the agent's default model; the clear
+    // sets the one picked before once the agent has named it.
+    fresh
+        .until("the picked model on the new conversation", |viewer| {
+            viewer
+                .on(3)
+                .iter()
+                .any(|event| model_shown(event) == Some("pro"))
+        })
+        .await;
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+    assert_eq!(fake.calls("initialize"), 1, "{}", fake.received());
+    assert_eq!(fake.calls("session/new"), 2, "{}", fake.received());
+    assert_eq!(fake.calls("session/prompt"), 1, "{}", fake.received());
+    assert!(
+        fake.calls("session/set_mode") > modes_before,
+        "Guarded again: {}",
+        fake.received()
+    );
+    assert_eq!(processes_naming(&fake.marker), agents, "the same agent");
+    let text = fresh.text(3);
+    assert!(!text.contains("first-answer"), "{text}");
+
+    fresh
+        .input(
+            3,
+            &DirectAgentInput::SendPrompt {
+                text: "text after-clear".to_string(),
+                attachments: Vec::new(),
+            },
+        )
+        .await;
+    fresh
+        .until("the new conversation's answer", |viewer| {
+            said(viewer.on(3)).contains("after-clear")
+        })
+        .await;
+    let cleared = format!("{}-2", fake.marker);
+    assert_eq!(
+        fake.session_ids("session/prompt").last(),
+        Some(&cleared),
+        "{}",
+        fake.received()
+    );
+
+    let restarted = restart_and_attach(&h, &session).await;
+    assert_eq!(
+        fake.session_ids("session/resume"),
+        [cleared],
+        "{}",
+        fake.received()
+    );
+    let text = restarted.text(5);
+    assert!(!text.contains("first-answer"), "{text}");
 }
 
 // ---- Permission requests ---------------------------------------------------------

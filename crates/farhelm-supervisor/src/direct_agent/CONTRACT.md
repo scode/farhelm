@@ -1,6 +1,6 @@
 +++
 summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity (ACP)), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
-depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host"]
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host"]
 implements = ["direct-agents","environments-credentials","agent-integration","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts"]
 
 [[owns]]
@@ -63,15 +63,75 @@ path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v1/rest
 tag = "permanent"
 reason = "checkpoint format 1 golden's expected view (never regenerated)"
 
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/initial.blob"
+tag = "permanent"
+reason = "checkpoint format 2 golden (permanent surface; never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/initial.view.json"
+tag = "permanent"
+reason = "checkpoint format 2 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/mid-turn.blob"
+tag = "permanent"
+reason = "checkpoint format 2 golden (permanent surface; never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/mid-turn.view.json"
+tag = "permanent"
+reason = "checkpoint format 2 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/restart-carried.blob"
+tag = "permanent"
+reason = "checkpoint format 2 golden (permanent surface; never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/restart-carried.view.json"
+tag = "permanent"
+reason = "checkpoint format 2 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/restart-plan.blob"
+tag = "permanent"
+reason = "checkpoint format 2 golden (permanent surface; never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/restart-plan.view.json"
+tag = "permanent"
+reason = "checkpoint format 2 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/clear-opening.blob"
+tag = "permanent"
+reason = "checkpoint format 2 golden (permanent surface; never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/clear-opening.view.json"
+tag = "permanent"
+reason = "checkpoint format 2 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/clear-configuring.blob"
+tag = "permanent"
+reason = "checkpoint format 2 golden (permanent surface; never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/clear-configuring.view.json"
+tag = "permanent"
+reason = "checkpoint format 2 golden's expected view (never regenerated)"
+
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "fourteen rule summaries come to 2.7 KB: R-A6JEC's must carry what its detail adds for R-3XDE5 (nothing new captured, an earlier capture kept, and no Restart of the launch offered while the run's agent can continue no conversation), which a reader of the summaries alone would otherwise miss"
+reason = "fifteen rule summaries come to 3.7 KB: R-A6JEC's must carry what its detail adds for R-3XDE5 (nothing new captured, an earlier capture kept, and no Restart of the launch offered while the run's agent can continue no conversation), which a reader of the summaries alone would otherwise miss"
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "fourteen rules for a runtime other modules consume, whose details state the bounds and exceptions they rely on: status precedence, checkpoint formats and slot, write-ahead delivery, refused requests, and the snapshot's prompt-queue and permission budgets"
+reason = "fifteen rules for a runtime other modules consume, whose details state the bounds and exceptions they rely on: status precedence, checkpoint formats and slot, write-ahead delivery, refused requests, the snapshot's prompt-queue and permission budgets, and what a conversation clear keeps and resets"
 +++
 
 # Directly integrated agents in the supervisor
@@ -89,9 +149,10 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 **Status**
 
 - R-N0Z5E: Status comes from the runtime: Waiting on a permission request, Running in a turn or startup, Idle between
-  turns, Exited on the agent's exit, Error once its protocol session could not be opened or kept (a failed start, or
-  R-8SQ2T's closed stdout), also after the exit (a user's Stop while it was still starting is Exited instead: detail);
-  Unknown until the host is adopted.
+  turns and while a conversation clear runs, Exited on the agent's exit, Error once its protocol session could not be
+  opened or kept (a failed start, R-8SQ2T's closed stdout, or a conversation clear that cannot be guarded, R-3CZP5),
+  also after the exit (a user's Stop while it was still starting is Exited instead: detail); Unknown until the host is
+  adopted.
 - R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
 - R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting the last stderr lines; stderr closing is
   not.
@@ -106,25 +167,30 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 **What the user does reaches the agent once**
 
-- R-650Q4: A prompt, permission answer or cancel is checkpointed with its input position before it is sent; a new
-  runtime sends again only what the host never accepted.
+- R-650Q4: A prompt, permission answer, cancel or conversation clear is checkpointed with its input position before it
+  is sent; a new runtime sends again only what the host never accepted.
 - R-2G0T3: A pending permission request survives viewers leaving and supervisor restarts, and is answered by the option
   shown (bounds in detail); one lost in an output gap (journal eviction included) is withdrawn.
 
 **The protocol**
 
-- R-A6JEC: Mode, model and effort apply before the first turn; a named conversation continues by resume or load, else
-  the named start or Restart fails and opens no new one; while the session's run advertises neither, it captures nothing
-  new, an earlier capture is kept, and no Restart of that launch is offered (detail).
+- R-A6JEC: Mode, model and effort apply before the first turn, and a conversation clear applies a Guarded launch's
+  asking mode and the model and effort in use to the new conversation (R-BWGME); a named conversation continues by
+  resume or load, else the named start or Restart fails and opens no new one; while the session's run advertises
+  neither, it captures nothing new, an earlier capture is kept, and no Restart of that launch is offered (detail).
 - R-GB1W8: An agent update this build does not handle shows once as a dim notice and is never fatal; an unhandled agent
   request is refused (detail).
-- R-3CZP5: An unrestricted mode latches YOLO for the run; a Guarded launch that cannot be guarded fails before its first
-  turn (detail).
+- R-3CZP5: An unrestricted mode latches YOLO for the run, which a conversation clear keeps; a Guarded launch that cannot
+  be guarded fails before its first turn, or before a cleared conversation's first (detail).
+- R-BWGME: A viewer's conversation clear (`/clear`) opens a fresh conversation in the running agent only while it is
+  idle and ready, else it is refused; the initial prompt is not sent again, the transcript and viewers reset only once
+  the agent names a new conversation, a prompt sent meanwhile waits for the conversation the clear leaves, and a
+  permission request meanwhile, or from another conversation, is cancelled (detail).
 
 **Viewers and other agents**
 
 - R-ZE9PQ: An attach is served by the runtime: one snapshot, `ReplayComplete`, then live events; one it cannot serve yet
-  is refused before it takes anything over.
+  is refused before it takes anything over; a viewer whose transcript is replaced (detail) is detached to attach again.
 - R-HCKBW: A viewer's input the runtime refuses is shown to that viewer as a warning (past a small backlog of waiting
   refusals, later ones are dropped: R-1RGP7) and keeps its attachment; a message that is not direct-agent input ends the
   attachment.
@@ -149,7 +215,14 @@ annotation (R-158VX, R-BDDCN). A run that had already failed keeps its Error aft
 A failed start stays failed: an answer the agent gives late to a request the start was waiting on changes nothing, and
 nothing more is sent to the agent.
 
+A conversation clear (R-BWGME) is no startup: the session stays Idle while it runs, with no Running in between, and the
+agent's stderr meanwhile is not shown as checkout notices (R-8SQ2T). A clear whose new conversation cannot be guarded
+fails the run (R-3CZP5): the session is Error, as for a failed start, but its session had opened, so the agent ending or
+a Stop afterwards does not read it as one that never opened. An agent that ends while a clear runs is an ordinary exit.
+
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::status_follows_the_session_state,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_agent_ending_while_clearing_is_an_ordinary_exit,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_failed_run_ignores_a_late_answer_to_its_startup_requests,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed,
 test:crates/farhelm-supervisor/src/service/status.rs::a_direct_agents_failure_report_ranks_below_a_launch_error_and_above_an_exit,
@@ -187,9 +260,17 @@ renamed, retyped or removed, and a change that cannot keep that is a new format 
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
+Format 2 is what this build writes. Its body is format 1's, field for field; it is a new number because the driver's
+state and the record's message kinds can hold values format 1's readers refuse, those of a conversation clear in
+progress (R-BWGME). Format 1 is still read and adopted; a blob under format 1's header that holds such a value is
+refused as unreadable (R-HADPJ), since no format-1 writer produced one.
+
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_one_blobs_match_the_golden_fixtures,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::golden_checkpoints_are_adopted
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_two_blobs_match_the_golden_fixtures,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_clear_in_flight_restores_to_the_same_checkpoint,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::golden_checkpoints_are_adopted,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_two_golden_checkpoints_are_adopted
 
 ### R-HADPJ: An unreadable checkpoint is left alone
 
@@ -229,9 +310,16 @@ Restart, drops it. A runtime replaced after a lost connection is rebuilt from th
 did that no accepted checkpoint holds yet (a message, or a prompt queued behind a turn) may be gone: each such one is a
 warning to send it again if the agent did not act on it.
 
+A conversation clear's request (R-BWGME) is one of these messages: it asks for a checkpoint at once, and lost (to a
+broken stdin, an agent that ended, or a replacement that never held it) it is a warning like a lost prompt's. A clear
+whose request, or setup step, is lost to a broken stdin, seen live or by an adoption, ends there (R-BWGME).
+
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::reconciliation_settles_each_message_against_the_hosts_positions,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_learns_what_no_accepted_checkpoint_holds
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_learns_what_no_accepted_checkpoint_holds,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_agent_ending_while_clearing_is_an_ordinary_exit,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_the_host_discards_ends_in_the_old_conversation
 
 ### R-2G0T3: Permission requests across reconnects
 
@@ -239,7 +327,9 @@ Replay feeds every byte the host kept after the checkpoint through the protocol 
 host's journal retained is pending again after a restart. When the journal evicted output the checkpoint had not yet
 covered, the runtime knows it has a gap: a request it held may have been answered or withdrawn inside it, so it is
 withdrawn with a notice. A gap also makes the turn in progress uncertain: a cancel then ends it locally rather than
-waiting on an agent whose turn may have ended inside the gap.
+waiting on an agent whose turn may have ended inside the gap. A whole message that is the first line after lost output
+is still read, whatever it is (an answer a conversation clear waits for, R-BWGME, included), so it is not lost with the
+partial line before it.
 
 Every snapshot lists the pending requests whole beside the queued prompts (R-D4659), within the stream's bound
 (R-7KWMV), so the runtime holds at most 8 requests and 256 KiB of them, measured as the snapshot encodes them; one past
@@ -252,7 +342,8 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart,
 test:crates/farhelm/tests/e2e/direct_agents.rs::an_output_gap_while_no_supervisor_reads_is_recovered,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::pending_permission_requests_have_a_byte_budget,
-test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_session_state_still_fits_a_snapshot
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_session_state_still_fits_a_snapshot,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_whole_message_right_after_a_gap_is_kept
 
 ### R-A6JEC: Launch settings and conversations
 
@@ -285,7 +376,20 @@ supervisor knows it again once it adopts the run's host. Until then the session 
 though a Restart is refused while the host cannot be read (`INTERNALS.md`, R-BQ832); once that host is gone, a Restart
 of the same launch runs and fails again as above.
 
+A conversation clear (R-BWGME) opens a new conversation within the run. Guarded goes first, as at launch; then the model
+and effort the cleared conversation had, which may be the user's later picks rather than the launch's, are set where the
+new conversation does not already have them, each judged against the configuration the agent reports when its turn
+comes, so an effort whose options the model's change replaced is set on the new ones; a value is sent although it looks
+current only while the agent has not yet reported the new conversation's options. A carried value is the choice ID the
+old conversation reported, matched by ID alone, never by a choice's label as a launch's selector may be. The launch's
+other modes are not set again: the new conversation starts in the agent's own. The runtime reports the new conversation
+for capture by the rule above, so Restart continues it, and a run whose agent can continue no conversation still
+captures nothing.
+
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_reapplies_guarded_and_the_model_and_effort_the_conversation_had,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_carried_effort_is_chosen_after_the_model_it_depends_on,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversation_on_the_running_agent,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::launch_settings_apply_one_at_a_time_before_the_initial_prompt,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::no_instructions_means_no_meta,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_named_start_continues_by_resume_or_load_and_fails_when_it_cannot,
@@ -337,21 +441,87 @@ Restart of a Guarded session is held to the same. No latch is set, since the age
 process stays, idle, with its host and transcript, until Stop, Restart, Replace or Delete ends it, as after any failed
 start.
 
+A conversation clear (R-BWGME) of a Guarded launch applies the asking mode to the new conversation before anything else
+is sent to it. When that fails the same way, the run fails the same way: nothing more reaches the agent, and the error
+names the mode the new conversation runs in. So does a Guarded clear whose new conversation the agent reports switched
+to a mode that does not ask while its model or effort were being set, whether that setup ends or lost output cuts it
+short: no prompt held for it is sent. The latch is the run's: a clear neither sets nor clears it, and a report that
+repeats the mode already recorded is no switch and latches nothing.
+
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_that_cannot_be_guarded_fails_the_run,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_keeps_the_runs_yolo_latch,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_repeated_report_of_the_mode_a_conversation_opened_in_latches_nothing,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::switching_to_an_unrestricted_mode_latches_yolo,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_supervisor_restart_can_only_clear_the_yolo_latch,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_yolo_latch_survives_a_lost_connection_and_a_supervisor_restart_clears_it,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_agent_s_yolo_latch_is_the_listing_s_yolo_marker
 
+### R-BWGME: A fresh conversation in the running agent
+
+A conversation clear is the viewer's `NewConversation` input (`crates/farhelm-proto/src/direct_agent`). It is refused,
+with nothing sent and a warning to that viewer (R-HCKBW), while a turn runs, a permission request is pending, prompts
+are queued, a mode or setting change is unanswered, another clear is under way, or the protocol session is not open
+(still starting, or failed). Otherwise the runtime asks the agent for a new conversation (Antigravity (ACP):
+`session/new`) within the same process and protocol session, carrying the Farhelm instructions the launch carried
+(R-A6JEC). It never sends the launch's initial prompt again (R-JE2Q9). The session stays Idle meanwhile (R-N0Z5E); a
+prompt sent meanwhile waits and goes to whichever conversation the clear leaves, unless the clear fails the run.
+
+Once the agent names the new conversation, the transcript starts empty with no earlier events marked omitted, the plan,
+open tool calls and advertised commands are dropped, every viewer is detached to attach again (R-ZE9PQ), and the new
+conversation is the run's: the one prompts go to and the one reported for capture (R-A6JEC). A Guarded launch's asking
+mode, then the model and effort, are applied to it (R-A6JEC); Guarded failing fails the run (R-3CZP5), and a model or
+effort the new conversation does not offer is a warning, leaving the agent's own. The YOLO latch stays as it was
+(R-3CZP5). A permission request that arrives while a clear runs, or names a conversation other than the run's, is
+answered cancelled at once with a warning, never shown: the user has left that conversation, or does not have the new
+one yet.
+
+When the agent refuses, or answers without naming a conversation, naming the one it already had, or naming one Farhelm
+cannot record as the captured conversation (R-K32D7), a warning says the conversation was not cleared, and everything
+stays as it was: the conversation, its transcript and viewers, its settings and the captured conversation. Output lost
+while a clear runs (R-2G0T3) ends it where it stood, unless the request the clear waits for had not yet been handed to
+the agent, whose answer the lost output cannot have held: before the agent named a conversation, the old one goes on,
+with a warning; after, the new one goes on with a warning that its model or effort may not be the old ones, unless
+Guarded was not yet confirmed and the new conversation is not already in an asking mode, or the agent reported it
+switched to a mode that does not ask, either of which fails the run (R-3CZP5). The answer the clear waits for, as the
+first whole line after lost output, is still read (R-2G0T3). A clear request or setup step lost to a broken stdin
+(R-650Q4) ends the clear the same way, without failing the run, since nothing can reach the agent any more, and drops
+the prompts held for it, each with a warning.
+
+The request is written ahead like a prompt (R-650Q4), and a clear in progress is saved in the checkpoint (format 2,
+R-AE47K), so a supervisor that adopts the host mid-clear finishes it.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_is_refused_unless_the_session_is_idle_and_ready,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_opens_a_fresh_conversation_without_a_second_startup,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_the_agent_does_not_complete_keeps_the_conversation,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_reapplies_guarded_and_the_model_and_effort_the_conversation_had,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::output_lost_while_clearing_never_leaves_it_half_done,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_agent_ending_while_clearing_is_an_ordinary_end,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_clear_finishes_where_the_saved_one_stood,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_that_does_not_happen_keeps_the_transcript_and_its_viewers,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_the_host_discards_ends_in_the_old_conversation,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_before_the_clear_reaches_the_agent_keeps_the_clear,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_whole_message_right_after_a_gap_is_kept,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clears_setup_is_told_apart_from_other_protocol_messages,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_to_a_conversation_farhelm_cannot_record_keeps_the_old_one,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_carried_setting_matches_choice_ids_only,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_permission_request_from_a_conversation_left_behind_is_cancelled,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_carried_effort_is_chosen_after_the_model_it_depends_on,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_two_golden_checkpoints_are_adopted,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversation_on_the_running_agent
+
 ### R-ZE9PQ: Serving viewers
 
 The snapshot and the live events after it are taken together, so nothing falls between them. A viewer that falls more
-than the runtime's backlog behind, whose runtime re-adopts its host, or whose transcript a `session/load` replay
-replaces, is detached and attaches again for a fresh snapshot. An attach to a session whose agent host has ended, or
-that no runtime here drives, is refused as not found, with the way out, like an attach to a missing terminal; one the
-runtime cannot serve yet is refused as unavailable, to retry. The agent exiting ends no attachment. Takeover, pause and
-stall work as for a terminal's attachment (R-CQ5K5).
+than the runtime's backlog behind, whose runtime re-adopts its host, or whose transcript a `session/load` replay or a
+conversation clear (R-BWGME) replaces, is detached and attaches again for a fresh snapshot. An attach to a session whose
+agent host has ended, or that no runtime here drives, is refused as not found, with the way out, like an attach to a
+missing terminal; one the runtime cannot serve yet is refused as unavailable, to retry. The agent exiting ends no
+attachment. Takeover, pause and stall work as for a terminal's attachment (R-CQ5K5).
 
 The snapshot (R-6A50T) must fit the stream's bound (R-7KWMV) with room for recent transcript. When the state would take
 more than half the output bound, the commands, configuration choices other than the current ones, the plan's tail, modes
@@ -364,6 +534,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_attac
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::closing_the_runtime_ends_its_viewers,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_transcript_replay_ends_the_viewers_attached_before_it,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_viewer_attached_before_a_load_replay_attaches_again,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversation_on_the_running_agent,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_session_state_still_fits_a_snapshot
 
 ### R-HCKBW: Viewer input

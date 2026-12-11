@@ -2190,6 +2190,21 @@ impl KeyedLocks {
         lock.is_some_and(|lock| lock.try_lock().is_err())
     }
 
+    /// How many claims of `key` have reached their wait so far: the
+    /// baseline a test adds to before awaiting
+    /// [`Self::claims_reached_for_test`], when earlier work on the key (a
+    /// supervisor's reload, say) has already claimed it an unknown number
+    /// of times.
+    #[cfg(test)]
+    pub(crate) fn claims_for_test(&self, key: &str) -> u64 {
+        self.reached
+            .lock()
+            .expect("keyed lock arrival map poisoned")
+            .get(key)
+            .copied()
+            .unwrap_or_default()
+    }
+
     /// Resolve once at least `count` claims of `key` have reached their
     /// wait on the per-key lock.
     ///

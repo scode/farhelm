@@ -31,8 +31,9 @@
 //! written ones are dropped, never-accepted ones are sent again (the host
 //! never saw them, so this is no duplicate), accepted ones still being
 //! written are watched until they are, and one lost to a broken stdin is
-//! shown to the user as a notice. Nothing is sent twice and nothing goes
-//! missing silently.
+//! shown to the user as a notice, and handed to the driver to settle what
+//! waited for its answer (a clear, R-BWGME). Nothing is sent twice and
+//! nothing goes missing silently.
 //!
 //! ## Adoption
 //!
@@ -48,7 +49,11 @@
 //! supervisor's runtime may clear that latch, on its adoptions until the
 //! host stores a checkpoint that runtime took
 //! (`RuntimeConfig::after_supervisor_start`, R-P951M), since a reconnect
-//! within one supervisor is otherwise the same run. A blob this build
+//! within one supervisor is otherwise the same run. Until the tail is
+//! replayed up to where the host's output stood at adoption, the rebuilt
+//! core is older than what the session already acted on, so it reports no
+//! conversation and Restart refuses it (`Core::replaying`, R-K32D7): its
+//! conversation can be one a clear already left. A blob this build
 //! cannot read leaves the host unavailable and intact (R-HADPJ): the task
 //! never sends it anything that changes it, and never stops it.
 
@@ -170,20 +175,57 @@ impl Intent {
 struct Lines {
     partial: Vec<u8>,
     /// The current line ran past the bound (or began before a gap) and is
-    /// being dropped up to its newline.
+    /// being dropped up to its newline. With `whole_json`, `partial` still
+    /// holds what of it fits the bound, to tell at its newline whether it
+    /// was whole after all.
     skipping: bool,
+}
+
+/// Whether `line` is one whole JSON object: on a stream whose every line
+/// is one, a line the agent wrote in full. No proper suffix of such a line
+/// is one (it would end in the outer object's closing brace with that
+/// object's opening one cut off, and a string's quotes inside it are
+/// escaped), so a line a gap or the bound cut never passes. A non-JSON line
+/// ending in an object could, but that is not protocol output, and the
+/// driver treats what it cannot place as it treats any stray message.
+fn is_whole_json_object(line: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(line).is_ok_and(|value| value.is_object())
 }
 
 impl Lines {
     /// Split `data` into the complete lines it ends, keeping the rest.
     /// Lines longer than `max` are dropped whole; `overlong` counts them.
-    fn feed(&mut self, data: &[u8], max: usize, overlong: &mut u32) -> Vec<Vec<u8>> {
+    ///
+    /// The line a gap cut is dropped up to its newline, but a gap need not
+    /// cut a line: one can end between two lines, or cover only the other
+    /// pipe (the host's offsets span both). With `whole_json` (the agent's
+    /// protocol stream, one JSON object per line), the first line after a
+    /// gap is kept when it is one whole JSON object
+    /// ([`is_whole_json_object`]), so an answer the driver still waits for
+    /// (a clear's `session/new`, R-BWGME) is not thrown away with it.
+    fn feed(
+        &mut self,
+        data: &[u8],
+        max: usize,
+        overlong: &mut u32,
+        whole_json: bool,
+    ) -> Vec<Vec<u8>> {
         let mut lines = Vec::new();
         let mut rest = data;
         while let Some(at) = rest.iter().position(|b| *b == b'\n') {
             let (head, tail) = rest.split_at(at);
             if self.skipping {
                 self.skipping = false;
+                let mut line = std::mem::take(&mut self.partial);
+                if whole_json && line.len() + head.len() <= max {
+                    line.extend_from_slice(head);
+                    if line.last() == Some(&b'\r') {
+                        line.pop();
+                    }
+                    if is_whole_json_object(&line) {
+                        lines.push(line);
+                    }
+                }
             } else if self.partial.len() + head.len() > max {
                 *overlong += 1;
                 self.partial.clear();
@@ -205,6 +247,10 @@ impl Lines {
             } else {
                 self.partial.extend_from_slice(rest);
             }
+        } else if whole_json && self.partial.len() + rest.len() <= max {
+            self.partial.extend_from_slice(rest);
+        } else {
+            self.partial.clear();
         }
         lines
     }
@@ -246,6 +292,13 @@ pub(crate) struct Core {
     /// The output offset processed through: where a checkpoint taken now
     /// stands.
     offset: u64,
+    /// Where the host's output ended when this core was adopted
+    /// ([`Core::replay_until`]); `0` for a core no adoption restored. Until
+    /// `offset` reaches it, the core is the stored checkpoint's state
+    /// replaying output its predecessor already processed, so what it says
+    /// about the run can be older than what the session already acted on.
+    /// Not checkpointed: it is this adoption's.
+    replay_end: u64,
     /// Events produced since the task last took them, for viewers.
     fresh: Vec<DirectAgentOutput>,
     /// Something a checkpoint carries changed since the last one.
@@ -255,9 +308,9 @@ pub(crate) struct Core {
     /// task checkpoints at once rather than on its interval.
     urgent: bool,
     /// The transcript was replaced since viewers were last brought up to
-    /// date (a `session/load` replay began or failed): what a
-    /// viewer holds may no longer match it, so every viewer must attach
-    /// again from a snapshot (`sync_viewers`).
+    /// date (a `session/load` replay began or failed, or the user cleared
+    /// the conversation): what a viewer holds may no longer match it, so
+    /// every viewer must attach again from a snapshot (`sync_viewers`).
     reset_viewers: bool,
     /// The sequence number the next intent gets ([`Intent::seq`]).
     next_intent_seq: u64,
@@ -320,6 +373,7 @@ impl Core {
             last_activity_ms: 0,
             error: None,
             offset: 0,
+            replay_end: 0,
             fresh: Vec::new(),
             dirty: false,
             urgent: false,
@@ -376,6 +430,7 @@ impl Core {
             last_activity_ms: restored.last_activity_ms,
             error: restored.error,
             offset,
+            replay_end: 0,
             fresh: Vec::new(),
             dirty: false,
             urgent: false,
@@ -387,6 +442,21 @@ impl Core {
     /// The output offset processed through.
     pub(crate) fn offset(&self) -> u64 {
         self.offset
+    }
+
+    /// This core was adopted on a host whose output ended at `end`: until
+    /// it has processed that far, it is replaying ([`Self::replaying`]).
+    pub(crate) fn replay_until(&mut self, end: u64) {
+        self.replay_end = end;
+    }
+
+    /// Whether this core is still replaying output an earlier core already
+    /// processed. Its conversation is then the stored checkpoint's, which
+    /// can be one a clear since left (R-BWGME): it is reported to no one
+    /// ([`Self::status`]), so neither capture nor Restart acts on it
+    /// (R-K32D7).
+    pub(crate) fn replaying(&self) -> bool {
+        self.offset < self.replay_end
     }
 
     /// The agent can no longer be told anything: its process ended, or its
@@ -419,7 +489,7 @@ impl Core {
         match stream {
             Stream::Stdout => {
                 let mut overlong = 0;
-                let lines = self.stdout.feed(data, MAX_PARTIAL, &mut overlong);
+                let lines = self.stdout.feed(data, MAX_PARTIAL, &mut overlong, true);
                 for _ in 0..overlong {
                     self.notice(
                         NoticeKind::Warning,
@@ -435,7 +505,10 @@ impl Core {
             }
             Stream::Stderr => {
                 let mut overlong = 0;
-                for line in self.stderr.feed(data, MAX_STDERR_LINE, &mut overlong) {
+                for line in self
+                    .stderr
+                    .feed(data, MAX_STDERR_LINE, &mut overlong, false)
+                {
                     self.on_stderr_line(&line);
                 }
             }
@@ -495,8 +568,14 @@ impl Core {
             skipping: true,
         };
         self.emit(DirectAgentOutput::OutputGap { omitted: None });
+        let unsent: Vec<OutboundKind> = self
+            .intents
+            .iter()
+            .filter(|intent| !intent.sent && !intent.inherited)
+            .map(|intent| intent.kind)
+            .collect();
         let mut out = Effects::default();
-        self.driver.on_gap(now_ms, &mut out);
+        self.driver.on_gap(&unsent, &self.plan, now_ms, &mut out);
         self.apply(out, now_ms);
     }
 
@@ -605,7 +684,7 @@ impl Core {
         self.apply(out, now_ms);
         // Nothing unwritten can reach the agent any more.
         for intent in std::mem::take(&mut self.intents) {
-            if intent.kind != OutboundKind::Protocol {
+            if intent.kind.is_users() {
                 self.notice(
                     NoticeKind::Warning,
                     format!(
@@ -664,7 +743,7 @@ impl Core {
             }
         }
         let mut out = Effects::default();
-        self.driver.on_input(input, now_ms, &mut out)?;
+        self.driver.on_input(input, &self.plan, now_ms, &mut out)?;
         self.apply(out, now_ms);
         self.urgent = true;
         Ok(())
@@ -683,7 +762,7 @@ impl Core {
     fn unrecorded_user_messages(&self) -> Vec<OutboundKind> {
         self.intents
             .iter()
-            .filter(|intent| !intent.recorded && intent.kind != OutboundKind::Protocol)
+            .filter(|intent| !intent.recorded && intent.kind.is_users())
             .map(|intent| intent.kind)
             .collect()
     }
@@ -784,7 +863,18 @@ impl Core {
             outbound,
             events,
             rehydrate,
+            fresh_transcript,
         } = out;
+        // A cleared conversation starts an empty transcript, with no mark
+        // of earlier events omitted, before this step's events: they are
+        // the new conversation's first. What viewers hold is the old
+        // conversation, which no live event can take back, so they attach
+        // again (R-05KGH), getting a snapshot of the new one alone.
+        if fresh_transcript {
+            self.transcript = Transcript::default();
+            self.set_aside = None;
+            self.reset_viewers = true;
+        }
         // Only a replay's start and a failed replay replace what viewers
         // hold; one that finishes keeps the transcript viewers re-attached
         // to at its start, and only drops what was set aside, which no
@@ -905,6 +995,9 @@ impl Core {
         }
     }
 
+    /// A message the host discarded: the user is warned, and the driver
+    /// settles what waited for its answer (a clear that would otherwise
+    /// wait in `Clearing` for good, R-BWGME).
     fn lost(&mut self, kind: OutboundKind) {
         self.dirty = true;
         self.notice(
@@ -914,6 +1007,9 @@ impl Core {
                 capitalized(kind.noun())
             ),
         );
+        let mut out = Effects::default();
+        self.driver.on_undelivered(kind, &mut out);
+        self.apply(out, 0);
     }
 
     pub(crate) fn has_inherited(&self) -> bool {
@@ -1010,7 +1106,9 @@ impl Core {
             exit: self.exit,
             error,
             last_activity_ms: self.last_activity_ms,
-            conversation: view.conversation,
+            // Withheld while replaying (`replaying`): the stored
+            // checkpoint's conversation can be one the run already left.
+            conversation: view.conversation.filter(|_| !self.replaying()),
             yolo_latched: view.yolo_latched,
             ended_before_opening: self.error.as_deref() == Some(ENDED_BEFORE_OPENING),
         }
@@ -1157,6 +1255,14 @@ impl Stopped {
             Self::NewerTag | Self::Foreign => false,
         }
     }
+}
+
+/// What a Restart carries from the run it replaces ([`DirectAgentHandle::carried_run`]).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CarriedRun {
+    pub(crate) transcript: Vec<DirectAgentOutput>,
+    pub(crate) conversation: Option<String>,
+    pub(crate) replaying: bool,
 }
 
 /// A direct agent's status, as the session list and its alerts read it.
@@ -1432,8 +1538,9 @@ impl DirectAgentHandle {
 
     /// A viewer's catch-up snapshot and the live events after it. The
     /// receiver closes when the runtime re-adopts its host, when the
-    /// transcript is replaced under it (a `session/load` replay; the viewer
-    /// attaches again in both cases) or when the runtime is closed.
+    /// transcript is replaced under it (a `session/load` replay, or the
+    /// user clearing the conversation; the viewer attaches again in each
+    /// case) or when the runtime is closed.
     pub(crate) fn attach(
         &self,
     ) -> Result<(DirectAgentOutput, broadcast::Receiver<DirectAgentOutput>), NotServing> {
@@ -1524,16 +1631,26 @@ impl DirectAgentHandle {
             .is_some_and(Core::continues_no_conversation)
     }
 
-    /// The transcript so far, for a Restart's carried transcript.
-    pub(crate) fn transcript(&self) -> Vec<DirectAgentOutput> {
-        self.shared
-            .state
-            .lock()
-            .expect("direct agent state lock")
-            .core
-            .as_ref()
-            .map(Core::transcript_events)
-            .unwrap_or_default()
+    /// What a Restart carries from this run, read together under the
+    /// state lock so the transcript is the conversation's it names: the
+    /// transcript (empty with no core), the conversation the core reports
+    /// (R-K32D7), and whether the core is still replaying, when what it
+    /// holds can be older than what the session already acted on
+    /// ([`Core::replaying`]).
+    pub(crate) fn carried_run(&self) -> CarriedRun {
+        let state = self.shared.state.lock().expect("direct agent state lock");
+        match state.core.as_ref() {
+            Some(core) => CarriedRun {
+                transcript: core.transcript_events(),
+                conversation: core.status().conversation,
+                replaying: core.replaying(),
+            },
+            None => CarriedRun {
+                transcript: Vec::new(),
+                conversation: None,
+                replaying: false,
+            },
+        }
     }
 }
 
@@ -1548,11 +1665,14 @@ fn publish(core: &mut Core, viewers: &broadcast::Sender<DirectAgentOutput>) {
 /// lock, so an attach pairs its snapshot with exactly the events after it.
 ///
 /// When the transcript was replaced since the last call (a `session/load`
-/// replay began or failed), the viewers are ended instead, as a
-/// re-adoption ends them: what they hold is the transcript before the
-/// replacement, and the fresh events alone cannot turn it into the one
-/// after (a failed replay restores the earlier transcript wholesale), so
-/// each attaches again from a snapshot.
+/// replay began or failed, or the user cleared the conversation), the
+/// viewers are ended instead, as a re-adoption ends them: what they hold is
+/// the transcript before the replacement, and the fresh events alone cannot
+/// turn it into the one after (a failed replay restores the earlier
+/// transcript wholesale, a clear empties it), so each attaches again from a
+/// snapshot. An attach calls this under the same hold of the state lock as
+/// it takes its snapshot, so no viewer pairs a snapshot of the replaced
+/// transcript with the receiver of the channel that served the old one.
 fn sync_viewers(state: &mut SharedState) {
     let Some(core) = state.core.as_mut() else {
         return;
@@ -1849,6 +1969,7 @@ async fn serve(
     if first_after_supervisor_start {
         core.after_supervisor_restart();
     }
+    core.replay_until(info.end);
     core.reconcile(&info);
     {
         let mut state = shared.state.lock().expect("direct agent state lock");
@@ -2142,7 +2263,7 @@ async fn publish_checkpoint(
     }) else {
         return Ok(0);
     };
-    let blob = tokio::task::spawn_blocking(move || checkpoint::encode_v1(body))
+    let blob = tokio::task::spawn_blocking(move || checkpoint::encode(body))
         .await
         .map_err(|join| Ended::Lost(format!("encoding a checkpoint failed: {join}")))?;
     let mut feed = Feed::new(shared, *last_seq);

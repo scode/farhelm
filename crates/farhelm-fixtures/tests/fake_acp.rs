@@ -219,6 +219,30 @@ fn directives_run_in_order_and_settings_echo() {
     assert_eq!(reply["result"]["configOptions"][0]["currentValue"], "pro");
 }
 
+/// Why: the `/clear` tests tell a fresh conversation from the old one by
+/// its id, and see whether the client set the launch's settings again only
+/// if the fresh conversation does not keep the old one's.
+///
+/// Specified: a second `session/new` answers `<session-id>-2`, with the
+/// model back at its default though the first conversation changed it.
+#[test]
+fn a_second_session_new_is_a_fresh_conversation() {
+    let mut agent = FakeAcp::start(&[]);
+    agent.open();
+    agent.send(
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "session/set_config_option",
+                       "params": { "configId": "model", "value": "pro" } }),
+    );
+    assert_eq!(
+        agent.message()["result"]["configOptions"][0]["currentValue"],
+        "pro"
+    );
+    agent.send(json!({ "jsonrpc": "2.0", "id": 3, "method": "session/new", "params": {} }));
+    let new = agent.message();
+    assert_eq!(new["result"]["sessionId"], "fake-session-1-2");
+    assert_eq!(new["result"]["configOptions"][0]["currentValue"], "flash");
+}
+
 /// Why: crash tests need the agent to die on cue with a chosen status.
 ///
 /// Specified: `crash <code>` exits with that code.
