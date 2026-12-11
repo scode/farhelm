@@ -1,7 +1,8 @@
 +++
 summary = "The multi-call farhelm binary: CLI conventions, the hidden internal namespace (incl. internal stdio), supervisor run, licenses; and the whole-system e2e tests (isolation, real hosts, opt-in drift tests)."
-depends = ["crates/farhelm-helm","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-terminal-emulator","crates/farhelm/src/hook","crates/agent-host","crates/terminal-host"]
-implements = ["agent-cli-core","install-local","durability-and-upgrades","hosts-connection","harness-custom","checkouts"]
+depends = ["crates/farhelm-common","crates/farhelm-helm","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-supervisor","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/farhelm-terminal-emulator","crates/farhelm/src/hook","crates/farhelm/src/uninstall","crates/agent-host","crates/terminal-host","vendor","website"]
+wire_depends = ["packaging/installer"]
+implements = ["agent-cli-core","install-local","durability-and-upgrades","hosts-connection","harness-custom","checkouts","direct-agents","hosts-supported-setup","environments-sandbox-sessions","environments-containers","agent-integration","hosts-provisioning","app-updates"]
 mixed = ["crates/farhelm/src","crates/farhelm/tests/cli_support","crates/farhelm/tests/terminal_host_support"]
 
 [[owns]]

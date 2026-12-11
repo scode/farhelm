@@ -224,17 +224,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   the agent starts. The argument comes from `opencode_model_argument` in `crates/farhelm-helm/src/launches.rs`. Plan:
   `plans/queue/opencode-model-choice.md`.
 
-- **Keep OpenCode 2.x's tool commands inside their session.** By default an OpenCode 2.x TUI attaches to one per-user
-  background service (`opencode serve --service`, started by whichever OpenCode needs it first and detached from it),
-  and that service's `opencode-pty daemon` runs the tool commands of every TUI attached to it. Checked by hand on v2.5.1
-  outside Farhelm (2026-12-09, no drift run): a second TUI's `sleep 45` ran as a child of the service the first TUI had
-  started. Under Farhelm, that puts one session's commands in another session's process tree and scope, out of reach of
-  its own Stop and Delete, the hazard Codex's `--no-daemon` closes (R-ZW5KV). With `--standalone`, the TUI starts a
-  private `opencode serve --stdio` child and the command ran under it, but that server and its pty daemon call `setsid`,
-  so check how Stop treats them before relying on it. Likely fix: pass `--standalone` for OpenCode where Codex gets
-  `--no-daemon` (`farhelm_args` in `crates/farhelm-supervisor/src/agent_kind/mod.rs`), plus a drift check that a tool
-  command stays in its session. Plan: `plans/queue/opencode-session-commands.md`.
-
 - **Claude sessions that ran a background subagent can stay Running while idle.** The `subagent_rejection` drift case
   `drift_claude` on Claude Code 2.1.341 fails because the session never comes to rest after a turn that used Claude's
   Agent tool (runs `4cda496f-041f-46c1-87ca-ce826df9db31`, `99a81e17-a4f3-423f-bcd1-1b118e3306b0`,

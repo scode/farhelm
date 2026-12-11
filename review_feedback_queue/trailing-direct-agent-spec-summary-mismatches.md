@@ -4,10 +4,10 @@ Reviewed commit: c077ca07355ee7dc386d6da49e49b9c09bb02aa8
 
 ## TLDR
 
-Spec text only; seven rules across the module spec tree have summary lines that omit or disagree with obligations in
-their detail sections (`R-M3TA9`, `R-B2T5W`, `R-77XBE`, `R-FKKYZ`, `R-HQJ57`, `R-E956A` and `R-89Q4W`). The `R-Z6HX9`
-part (its summary omitting the adjacent-escape link suppression) was fixed when the `acp-shift-click-tunnel` plan
-landed. Note: the manifest-omission part of `g15/f8` extends `trailing-module-manifests-under-declare.md`.
+Spec text only; six rules across the module spec tree have summary lines that omit or disagree with obligations in their
+detail sections (`R-M3TA9`, `R-B2T5W`, `R-77XBE`, `R-HQJ57`, `R-E956A` and `R-89Q4W`). The `R-Z6HX9` part (its summary
+omitting the adjacent-escape link suppression) was fixed when the `acp-shift-click-tunnel` plan landed. Note: the
+manifest-omission part of `g15/f8` extends `trailing-module-manifests-under-declare.md`.
 
 ## Details
 
@@ -83,40 +83,6 @@ and conservative on its own with no new obligation added only in detail. Fix: ad
 `crates/farhelm-proto/src/direct_agent/CONTRACT.md:33-34,75-78` and `crates/farhelm-proto/src/direct_agent.rs:552-554`.
 **possible_cover**: none **proposed_drop**: none
 
-### Spec-edit soundness: R-FKKYZ summary still requires a Farhelm argument slot and omits the direct-agent exact-start-argv obligation added to its detail
-
-Reviewer record `g15/f5` (finding); location: crates/farhelm-supervisor/src/service/core/CONTRACT.md:105-106,360-365
-(commit e527fe255).
-
-**Reviewed commit**: e527fe25521065371268a7bc79ed0d141f73fc15 **Suggested bucket**: other **Confidence**: confirmed
-**TLDR**: The summary of rule `R-FKKYZ` (validating named starts) contradicts its own updated detail text for directly
-integrated agents and omits a new requirement that only appears in the detail section, violating the spec tree's
-summary-soundness rule. **Details**: In `crates/farhelm-supervisor/src/service/core/CONTRACT.md`, commit `e527fe255`
-updated the detail of `R-FKKYZ` (lines 362-364) to add:
-
-> "A directly integrated agent's launch has no Farhelm argument slot and takes its conversation over its protocol, so
-> its named start must be the launch's own start command, unchanged (R-K2W85)."
-
-However, the summary line of `R-FKKYZ` (lines 105-106) was left unchanged:
-
-> "- R-FKKYZ: Before admission a named start's agent-only eligibility, raw selector and bounded executable argv are
-> validated, with one whole Farhelm argument slot, no unfilled conversation slot and no placeholder program."
-
-Per `.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Spec edits): "each summary line is true and
-conservative on its own: a reader who follows only the summary line never breaks the rule. A detail section may add
-nuance and exceptions but never a new obligation. An exception that would reverse a decision is named in the summary
-line itself, or the line explicitly points to its detail." Here a reader following only the summary would wrongly
-require `{farhelm_args}` on a direct agent's named start (reversing the decision) and would miss the obligation that
-`named.argv == launch.start_argv()`.
-
-(Minor similar drift in `crates/farhelm-supervisor/src/service/core/INTERNALS.md` R-G8JK3, whose detail adds that a
-direct agent's initial prompt is sent over the protocol rather than appended as CLI arguments, while its summary only
-describes appending literal arguments in the shim spec.)
-
-Fix: Update `R-FKKYZ`'s summary line to note that a directly integrated agent's named start has no Farhelm argument slot
-and must match the launch's own start command unchanged (and optionally qualify `R-G8JK3`'s summary line too).
-**possible_cover**: none **proposed_drop**: none
-
 ### Spec-edit soundness and manifest honesty: direct-agents omitted from implements in three module manifests, and R-HQJ57/R-E956A summaries disagree with edited details
 
 Reviewer record `g15/f8` (finding); location:
@@ -190,7 +156,6 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 
 - `g10/f1` (finding, verified), group `g10-agent-host-supervisor-and-provisioning`, findings log line 7
 - `g11/f1` (finding, verified), group `g11-acp-type-contracts-and-proto`, findings log line 1
-- `g15/f5` (finding, verified), group `g15-direct-agent-supervisor-core-and-hosts`, findings log line 9
 - `g15/f8` (finding, verified), group `g15-direct-agent-supervisor-core-and-hosts`, findings log line 13
 - `g19/f4` (finding, verified), group `g19-gui-helm-client-and-grid-model`, findings log line 5
 - `g20/l1` (finding, verified), group `g20-gui-direct-agent-view-and-links`, findings log line 14

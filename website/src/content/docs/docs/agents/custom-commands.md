@@ -63,7 +63,13 @@ has to pass them on. For [Codex](/docs/agents/codex/#gotchas-and-quirks), they i
 conversation tracking off and, on a host whose recipe sets a Codex
 [API endpoint](/docs/using/tensorlake-sandboxes/#agent-api-endpoints), that endpoint. The `--no-daemon` flag keeps
 Codex's commands in the session's own environment. [Agent wrappers](/docs/agents/agent-wrappers/) shows how to write a
-wrapper that keeps them. For a custom declaration, keep the placeholder in the command. It expands to zero arguments.
+wrapper that keeps them. For **Custom** or a registered custom agent, keep the placeholder in the command. It expands to
+zero arguments.
+
+With **Agent type** set to [OpenCode](/docs/agents/opencode/#commands-opencode-runs), `opencode {farhelm_args}` becomes
+`opencode --standalone` on an updated host. This keeps OpenCode's commands in your session even with hooks off. Put the
+placeholder before any `--` and leave out `--server`, which OpenCode refuses with `--standalone`. With **Agent type**
+set to **None**, Farhelm adds no flag, even if the command starts with `opencode`.
 
 Leave the placeholders unquoted and separate from other text: `{cwd}`, rather than `"{cwd}"` or `--dir={cwd}`. Farhelm
 quotes the value for you, so a directory or conversation containing spaces stays one argument and cannot turn into

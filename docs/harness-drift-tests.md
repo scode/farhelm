@@ -2,9 +2,8 @@
 
 Use this suite to check that the latest release of each agent CLI still accepts Farhelm's launch commands and that the
 agents with conversation tracking still report a conversation Farhelm can restart. Run it deliberately on Linux. The
-runner first upgrades each selected agent (see "Upgrading the agents first"). In the default category each tracked agent
-then sends two small prompts using your existing vendor login or provider credentials, and Cursor and OpenCode, whose
-conversations Farhelm does not track, send one.
+runner first upgrades each selected agent (see "Upgrading the agents first"). The default category then sends two
+prompts per agent (one for Cursor) using your existing vendor login or provider credentials.
 
 ```sh
 python3 -B scripts/run-harness-drift.py --list
@@ -38,16 +37,26 @@ base case asks the agent to remember a random code word and waits for its reply 
 then stops the session, records how many hook reports were accepted, and uses Restart with the saved resume arguments.
 The resumed agent must recall the code word in a second reply. Farhelm must also accept a new hook report that leaves
 the original resume arguments intact. The Codex, Antigravity and Grok checks require a committed report for the resumed
-generation and its conversation ID. Cursor's and OpenCode's base cases launch with their YOLO flags, answer a workspace
-trust question if one appears, send one short prompt and wait for its reply on screen, which shows that an interactive
-turn works under Farhelm's terminal host. OpenCode's cases run on OpenRouter's latest Luna
-(`openrouter/~openai/gpt-luna-latest`, set through `OPENCODE_CONFIG_CONTENT`) whatever OpenCode's own default model is,
-so they need OpenCode's OpenRouter login; a category that names a model still overrides it. Codex's base case then
-checks `--no-daemon` on its own, in a second supervisor with Farhelm's hooks off. It starts a real shared background
-server in a private `CODEX_HOME` (holding a dummy API key, so these checks need no login and spend no turn, and Codex
-never touches your real `~/.codex` during them) inside a transient user scope, with Codex's self-updater turned off.
-Farhelm's own Codex launch in that home, with no model, effort, permission or trust choice (so no `-c` override or
-hook-trust bypass, though it still carries the guarded permission mode Farhelm fills in), must run a small
+generation and its conversation ID.
+
+Cursor and OpenCode have no conversation tracking. Their base cases launch with their YOLO flags, answer a workspace
+trust question if one appears, send a short prompt and wait for its reply on screen. OpenCode's cases run on
+OpenRouter's latest Luna (`openrouter/~openai/gpt-luna-latest`, set through `OPENCODE_CONFIG_CONTENT`) whatever
+OpenCode's own default model is, so they need OpenCode's OpenRouter login. A category that names a model still overrides
+it.
+
+OpenCode's base case keeps that first session running and starts a second with the same launch (`--auto --standalone`)
+in a fresh directory. The second turn asks OpenCode to run a shell script that records its ancestry and stays alive for
+Stop. One session alone could pass even if it started a service shared by every later session. The script has to descend
+from the second terminal's own child and, on a scoped launch, run in that launch's systemd scope. A private server or
+pty daemon in between may lead its own Unix session. Stop has to end the command and those helpers while the first
+session keeps running. The test never starts a shared OpenCode service as a control.
+
+Codex's base case checks `--no-daemon` on its own, in a second supervisor with Farhelm's hooks off. It starts a real
+shared background server in a private `CODEX_HOME` (holding a dummy API key, so these checks need no login and spend no
+turn, and Codex never touches your real `~/.codex` during them) inside a transient user scope, with Codex's self-updater
+turned off. Farhelm's own Codex launch in that home, with no model, effort, permission or trust choice (so no `-c`
+override or hook-trust bypass, though it still carries the guarded permission mode Farhelm fills in), must run a small
 ancestry-recording script, through Codex's shell mode (`!`, no model turn), inside the session: the session's Codex
 process is among the recorded ancestors, reached through no process that leads its own session. The negative control
 then runs exactly that launch's command line with `--no-daemon` taken out, and the same script must reach the server:

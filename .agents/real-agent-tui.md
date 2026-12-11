@@ -39,10 +39,11 @@ Run it after changing the script.
 
 ## Doing it right
 
-- Start the agent the way Farhelm would. The command line Farhelm builds for each agent and choice is pinned in the
-  tests at the bottom of `crates/farhelm-helm/src/launches.rs` (`cursor-agent --force` for YOLO,
-  `env GOOSE_MODE=auto goose session`, `grok --no-leader`, `opencode --auto`, and so on). An agent started with
-  different flags can behave differently, and that is the whole point of looking.
+- Start the agent the way Farhelm would. The tests at the bottom of `crates/farhelm-helm/src/launches.rs` pin the helm's
+  choices (`cursor-agent --force` for YOLO, `env GOOSE_MODE=auto goose session`, `grok --no-leader`, and so on). Include
+  the arguments the supervisor adds at launch. For OpenCode use `opencode --auto --standalone` so a tool command stays
+  under the terminal you started instead of going to a shared service. An agent started with different flags can behave
+  differently, and that is the whole point of looking.
 - Use a fresh, empty scratch directory under your `/tmp/farhelm-tmp/<id>/` for every run that cares about first-run
   behavior. Agents remember per-directory decisions such as workspace trust, so a reused directory hides the prompt you
   were looking for.

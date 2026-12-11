@@ -137,16 +137,18 @@
 //!   and drives it through [`direct_driver`]'s driver; it asks only
 //!   `stream_kind`. A new direct harness answers each of those methods and
 //!   matches, and gets its `stream_kind` arm.
-//! - **Pure per-kind decisions in the supervisor.** This module: one
+//! - **Pure per-agent decisions in the supervisor.** This module: one
 //!   [`prompt_delivery`] strategy for supported running-agent prompts (today
 //!   bracketed paste plus a kind-specific submit key),
 //!   [`direct_driver`] for the protocol driver and adapter a directly
 //!   integrated agent runs with (`crate::direct_agent`, whose
 //!   `antigravity.rs` holds Antigravity (ACP)'s adapter),
 //!   [`AgentIntegration`] impl per kind (record parsing, hook argv,
-//!   [`AgentIntegration::farhelm_args`] for what a new launch's
+//!   [`AgentIntegration::farhelm_args`] for what an integrated launch's
 //!   `{farhelm_args}` expands to on start and on resume, and the legacy
-//!   [`AgentIntegration::inject_hooks`]), the exhaustive
+//!   [`AgentIntegration::inject_hooks`]), `FarhelmArgs::without_integration`
+//!   for launch arguments that distinguish harnesses sharing the generic
+//!   kind (OpenCode's `--standalone`), the exhaustive
 //!   per-kind functions below (workspace trust, ownership, locators, resume verification,
 //!   report vocabularies, stored-conversation acceptance, the Restart start-or-resume check,
 //!   executable names), and one file per kind
@@ -700,11 +702,9 @@ pub enum LaunchPhase {
     Resume,
 }
 
-/// One kind's expansion of `{farhelm_args}` for one spawn (see
-/// [`AgentIntegration::farhelm_args`]): the arguments placed at the
-/// placeholder, the environment the agent process gets on top of the shim's
-/// own, whether this launch is HOOKED (what the caller's tripwire records),
-/// and what to log.
+/// One spawn's expansion of `{farhelm_args}`. The arguments can include
+/// process ownership flags even when the launch gets no reporter. Only
+/// `hooked` tells the caller whether this expansion arms the hook tripwire.
 pub struct FarhelmArgs {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
@@ -713,8 +713,40 @@ pub struct FarhelmArgs {
 }
 
 impl FarhelmArgs {
-    /// Nothing to add and nothing to log: a kind with no integration
-    /// arguments.
+    /// Without an integration, the declaration alone decides what goes
+    /// in the slot. OpenCode 2.x defaults to a shared service that can run
+    /// a tool command under a different session. Keep it in this session
+    /// even when hooks are off.
+    ///
+    /// An active integration supplies its own arguments and never gets
+    /// here. A registered custom agent with reporting off does.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub(crate) fn without_integration(harness: Option<LaunchHarness>) -> Self {
+        let Some(harness) = harness else {
+            return Self::none();
+        };
+        match harness {
+            LaunchHarness::OpenCode => Self {
+                args: vec!["--standalone".into()],
+                ..Self::none()
+            },
+            LaunchHarness::Antigravity
+            | LaunchHarness::AntigravityAcp
+            | LaunchHarness::Bash
+            | LaunchHarness::Claude
+            | LaunchHarness::Codex
+            | LaunchHarness::Cursor
+            | LaunchHarness::Goose
+            | LaunchHarness::Grok
+            | LaunchHarness::Muse
+            | LaunchHarness::Omp
+            | LaunchHarness::Pi
+            | LaunchHarness::Zsh
+            | LaunchHarness::Custom => Self::none(),
+        }
+    }
+
+    /// An empty slot with no reporter settings or skip to log.
     pub(crate) fn none() -> Self {
         FarhelmArgs {
             args: Vec::new(),

@@ -5211,10 +5211,12 @@ pub(crate) async fn launch_scope_of(h: &Harness, session_id: &str) -> Option<Str
     stored_launch_scope(h.state.path(), session_id).await
 }
 
-/// [`launch_scope_of`] against a state directory rather than a live
-/// harness, for the tests that dismantle their harness to release the
-/// state dir before asking.
-async fn stored_launch_scope(state_dir: &std::path::Path, session_id: &str) -> Option<String> {
+/// [`launch_scope_of`] for tests that have already dropped their harness
+/// or run their own supervisor, as the real-agent drift tests do.
+pub(crate) async fn stored_launch_scope(
+    state_dir: &std::path::Path,
+    session_id: &str,
+) -> Option<String> {
     let store = SessionStore::open(&state_dir.join("supervisor.db"), false)
         .await
         .expect("opening the supervisor database read-only");

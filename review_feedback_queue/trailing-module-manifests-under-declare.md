@@ -903,12 +903,8 @@ possible_cover: none known
 Reviewer record `p04/f3` (finding); location: crates/farhelm-helm/src/manager/CONTRACT.md:5;
 crates/gui/farhelm-gui/src/hosts/CONTRACT.md:5; crates/gui/farhelm-gui/src/session_pane/CONTRACT.md:5;
 crates/gui/farhelm-gui/src/templates/CONTRACT.md:5; crates/farhelm-supervisor/src/service/CONTRACT.md:6;
-crates/farhelm/CONTRACT.md:4; crates/farhelm-helm/src/store/CONTRACT.md;
-crates/farhelm-helm/src/provisioning/CONTRACT.md:5; crates/farhelm-helm/src/sessions/CONTRACT.md;
-crates/farhelm-helm/src/agent_requests/CONTRACT.md:5.
-
-Revision (synthesis turn): re-checked each module's implements list and the cited tests at tip (all exist where stated);
-narrowed the crates/farhelm evidence, which wrongly counted whole-system e2e tests. Conclusion unchanged.
+crates/farhelm-helm/src/store/CONTRACT.md; crates/farhelm-helm/src/provisioning/CONTRACT.md:5;
+crates/farhelm-helm/src/sessions/CONTRACT.md; crates/farhelm-helm/src/agent_requests/CONTRACT.md:5.
 
 Title: Under-declared `implements` for the environment and Tensorlake parts
 
@@ -938,11 +934,6 @@ resolve to that module with `scripts/spec-for <path>`):
   R-43XN2, R-H5QV0 (templates/apply_tests.rs, fields_tests.rs, dispatch_tests.rs).
 - crates/farhelm-supervisor/src/service (lacks environments-sandbox-sessions): R-NE49M, R-GF2WF, R-TQ7SN, R-NZZMZ,
   R-3XMAB, R-DVKFK are pinned by service/handlers.rs tests; handlers.rs (~line 605) carries the seal in listings.
-- crates/farhelm (lacks environments-sandbox-sessions, environments-containers): R-G76VW's input-silence exit lives in
-  main.rs (stdin_idle_limit, ~line 3015) and is pinned by tests/stdio_exit.rs; R-J31KR by
-  main.rs::retired_container_helpers_have_no_cli_entry_point. (The e2e tests under crates/farhelm/tests/e2e exercise the
-  whole system and are not by themselves evidence that crates/farhelm implements environments-containers; the main.rs
-  entry-point check is.)
 - crates/farhelm-helm/src/store (lacks environments-sandbox-sessions): R-QNERE, R-708AY, R-TDR5H (store.rs tests, schema
   89 seal memory).
 - crates/farhelm-helm/src/provisioning (lacks environments-containers): R-778KG, R-RQ73C, R-0Z07M
@@ -954,13 +945,13 @@ resolve to that module with `scripts/spec-for <path>`):
   verify: compare each module's `implements` with
   `grep -n 'enforced_by' -A4 CONTRACT/environments-*.md CONTRACT/tensorlake-hosts.md` and
   `scripts/spec-for <test path>`. Fix: add the missing part names to those manifests (or move the misplaced tests and
-  record why the module cannot affect the promise). Checked against code for manager.rs, handlers.rs and main.rs; the
-  GUI rows are inferred from test files named in enforced_by.
+  record why the module cannot affect the promise). Checked against code for manager.rs and handlers.rs; the GUI rows
+  are inferred from test files named in enforced_by.
 
 Suggested bucket: other (routing and documentation; no direct user-visible consequence).
 
-Confidence: confirmed for manager, supervisor service and crates/farhelm; likely for the GUI modules (premise: the cited
-GUI tests exercise that module's own rendering, which their paths and names indicate).
+Confidence: confirmed for manager and supervisor service. The GUI findings assume the cited GUI tests exercise that
+module's own rendering, which their paths and names indicate.
 
 proposed_drop: none
 
@@ -1167,16 +1158,14 @@ justified.
 Reviewed commit for this section: c077ca07355ee7dc386d6da49e49b9c09bb02aa8
 
 In the trailing review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee7dc386d6da49e49b9c09bb02aa8` (run
-`ebd2ae9e-5860-45e6-ad25-7c84dc9f251c`), reviewers found seven more modules introduced or updated for directly
-integrated agents whose manifests under-declare `implements` (omitting `direct-agents`) or `depends`:
+`ebd2ae9e-5860-45e6-ad25-7c84dc9f251c`), six modules introduced or updated for directly integrated agents still omit
+`direct-agents` from `implements`.
 
 - Supervisor: `crates/farhelm-supervisor/src/launch/CONTRACT.md`,
   `crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, and
   `crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md` omit `direct-agents` from `implements`
   (`g15/f8`; the summary-vs-detail part of `g15/f8` is tracked separately in
   `trailing-direct-agent-spec-summary-mismatches.md`).
-- CLI crate: `crates/farhelm/CONTRACT.md` omits `crates/farhelm-supervisor/src/launch` and
-  `crates/farhelm-proto/src/direct_agent` from `depends` and `direct-agents` from `implements` (`g18/f3`).
 - Desktop GUI: `crates/gui/farhelm-gui/src/focus/CONTRACT.md`, `crates/gui/farhelm-gui/src/desktop/CONTRACT.md`, and
   `crates/gui/farhelm-gui/src/store/CONTRACT.md` omit `direct-agents` from `implements` (`g22/l2`, `g23/f5`).
 
@@ -1222,40 +1211,6 @@ beyond the verdicts" (Manifest honesty and Spec edits):
 
 Fix: Add `"direct-agents"` to `implements` in those three manifests, and update `R-HQJ57` (if kept, though see `f3`) and
 `R-E956A` summary lines to name the direct-agent exception. **possible_cover**: none **proposed_drop**: none
-
-### crates/farhelm/CONTRACT.md omits crates/farhelm-supervisor/src/launch, crates/farhelm-proto/src/direct_agent, and part direct-agents from its manifest
-
-Reviewer record `g18/f3` (finding); location: crates/farhelm/CONTRACT.md:3-4,
-crates/farhelm/src/main.rs:1564-1571,2210-2212 (commit e527fe255).
-
-- **Reviewed commit**: e527fe25521065371268a7bc79ed0d141f73fc15
-- **Suggested bucket**: other (spec-tree manifest honesty / routing gap; does not directly affect runtime behavior)
-- **Confidence**: confirmed (verified by running `python3 -B scripts/spec-for crates/farhelm/src/main.rs`)
-- **TLDR**: Editing `crates/farhelm/src/main.rs` (including the new `farhelm internal agent-stdio` entry point) or
-  `crates/farhelm/tests/e2e/direct_agents.rs` does not route the contracts that govern them
-  (`crates/farhelm-supervisor/src/launch/CONTRACT.md`, `CONTRACT/direct-agents.md`, and
-  `crates/farhelm-proto/src/direct_agent/CONTRACT.md`), weakening spec-compliance checks.
-- **Details**:
-  - Commit `e527fe255` added `InternalCmd::AgentStdio` (`crates/farhelm/src/main.rs:1564-1571, 1819, 2210-2212`), citing
-    `R-HRGEV` (`crates/farhelm-supervisor/src/launch/CONTRACT.md`) and calling
-    `farhelm_supervisor::launch::exec_protocol_stdio`, and added `crates/farhelm/tests/e2e/direct_agents.rs`, which
-    exercises `farhelm_proto::direct_agent` and `CONTRACT/direct-agents.md`.
-  - However, `crates/farhelm/CONTRACT.md:3-4` was not updated: its `depends` omits
-    `crates/farhelm-supervisor/src/launch` (which `main.rs` also calls for `Launch`, `LaunchWrapped`, and `TabShell`)
-    and `crates/farhelm-proto/src/direct_agent` (used by `tests/e2e/direct_agents.rs`), and its `implements` omits
-    `direct-agents` (even though `main.rs` owns the `farhelm internal agent-host` and `farhelm internal agent-stdio`
-    entry points and their version-lock policy).
-  - Verified by running `python3 -B scripts/spec-for crates/farhelm/src/main.rs` and `python3 -B scripts/spec-for` over
-    the g18 paths: none of `crates/farhelm-supervisor/src/launch/CONTRACT.md`, `CONTRACT/direct-agents.md`, or
-    `crates/farhelm-proto/src/direct_agent/CONTRACT.md` were routed.
-  - Per `.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Manifest honesty), under-declared `depends`
-    and `implements` entries quietly lighten a module's routing obligations.
-  - **How to verify**: run `python3 -B scripts/spec-for crates/farhelm/src/main.rs` and confirm
-    `crates/farhelm-supervisor/src/launch/CONTRACT.md` and `CONTRACT/direct-agents.md` do not appear.
-  - **Fix**: Add `crates/farhelm-supervisor/src/launch` and `crates/farhelm-proto/src/direct_agent` to `depends` (and
-    `direct-agents` to `implements`) in `crates/farhelm/CONTRACT.md`, then run `python3 -B scripts/spec-for check`.
-- **possible_cover**: none
-- **proposed_drop**: none
 
 ### Manifest honesty: focus/CONTRACT.md (and desktop/CONTRACT.md) omit direct-agents from implements
 
@@ -1334,6 +1289,5 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 `persistent-review`.
 
 - `g15/f8` (finding, verified), group `g15-direct-agent-supervisor-core-and-hosts`, findings log line 13
-- `g18/f3` (finding, verified), group `g18-direct-agent-fixtures-and-e2e`, findings log line 3
 - `g22/l2` (finding, verified), group `g22-gui-terminal-chrome-and-files`, findings log line 10
 - `g23/f5` (finding, duplicate), group `g23-gui-launcher-sessions-settings`, findings log line 10

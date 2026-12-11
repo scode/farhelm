@@ -1,6 +1,9 @@
-//! The original drift checks cover one ordinary launch per harness, each completing a real turn. The agents that
-//! report a conversation also have to resume it, recall a code word and accept a fresh hook report for the same
-//! identity; Cursor and OpenCode, which report none, stop after their one turn.
+//! Every harness completes a real turn. The agents that report a conversation also have to resume it, recall a code
+//! word and accept a fresh hook report for the same identity.
+//!
+//! OpenCode has to run a tool command under the session that asked for it, even with another OpenCode already
+//! running. The second session records its command's ancestry and Stop must end those processes and spare the first
+//! session. A shared service started by the first session would put the command in the wrong tree.
 //!
 //! Codex also has to keep the shell commands it runs inside the session's process tree (R-RA9ED): a command handed to
 //! Codex's shared background server would run outside the session, beyond Stop's and Delete's reach. What keeps it
@@ -12,30 +15,30 @@
 //! and this case's tracked turns require committed reports.
 
 use super::*;
+use anyhow::Context as _;
 use farhelm_proto::LaunchPermission;
 use farhelm_supervisor::hosts::ProcessRoot;
 use farhelm_supervisor::scope::ScopeManager;
 
-/// Drive Start and, for agents that report a conversation, Stop and Restart through the same supervisor; then, for
-/// Codex, the isolated `--no-daemon` probe in a second supervisor.
+/// OpenCode's second launch shares the base supervisor. Codex needs a separate supervisor with hooks off so the
+/// only thing keeping it off the shared server is `--no-daemon`.
 async fn execute(kind: LaunchHarness) -> DriftResult {
     let profile = profile(kind).expect("a drift case must name a supported agent");
     base_session(kind, &profile).await?;
-    if probes_command_tree(kind) {
-        command_tree_probe(kind).await?;
+    if let Some(CommandProbe::Codex) = command_probe(kind) {
+        codex_command_tree_probe(kind).await?;
     }
     Ok(())
 }
 
-/// The ordinary base launch, with the profile's model, effort and trust choice.
+/// Reuse the profile's model, effort and trust choices across both launches of a base case.
 async fn base_session(kind: LaunchHarness, profile: &Harness) -> DriftResult {
     let selection = LaunchSelection {
         custom_agent: None,
         harness: kind,
         model: profile.model.map(str::to_owned),
         effort: profile.effort.map(Into::into),
-        // Exercise the two untracked agents' actual permission flags. YOLO also keeps their one turn from stopping
-        // at a tool approval.
+        // Exercise the two untracked agents' actual permission flags. OpenCode's tool turn needs YOLO too.
         permissions: profile
             .hook_witness
             .is_none()
@@ -47,9 +50,11 @@ async fn base_session(kind: LaunchHarness, profile: &Harness) -> DriftResult {
         workspace_trust: profile.trust_at_launch.then_some(true),
     };
     with_drift_supervisor(profile, selection, None, async |env, launch| {
-        env.with_session(launch, farhelm_helm::CreateExtras::default(), async |id| {
-            check_base_session(&env, profile, id).await
-        })
+        env.with_session(
+            launch.clone(),
+            farhelm_helm::CreateExtras::default(),
+            async |id| check_base_session(&env, profile, id, launch).await,
+        )
         .await
     })
     .await
@@ -57,15 +62,29 @@ async fn base_session(kind: LaunchHarness, profile: &Harness) -> DriftResult {
 
 /// Every base case answers a workspace trust question in its empty directory, if one appears, and completes a real
 /// turn under Farhelm's terminal host. An agent that reports a conversation must then prove recall and fresh hook
-/// evidence on the new generation; one that reports none (Cursor, OpenCode) ends after its turn's reply is on screen.
-async fn check_base_session(env: &DriftEnv<'_>, profile: &Harness, id: &str) -> DriftResult {
+/// evidence on the new generation. Keep the original launch for the second OpenCode session so both use the same
+/// OpenRouter configuration and neither carries a model flag.
+async fn check_base_session(
+    env: &DriftEnv<'_>,
+    profile: &Harness,
+    id: &str,
+    launch: farhelm_proto::SessionLaunch,
+) -> DriftResult {
     let (sup, client, state) = (env.sup, env.client, env.state);
     let trust = TrustPolicy::AutoAnswer;
     let mut first = Terminal::attach(sup, client, id, false).await?;
     first.ready(profile, trust, false).await?;
     let Some(hook_witness) = profile.hook_witness else {
         // No turn has succeeded yet, so a login screen before the reply is still COULD NOT RUN.
-        return untracked_turn(&mut first, false).await;
+        untracked_turn(&mut first, false).await?;
+        // Only untracked agents take this path. If OpenCode gains tracking, move this probe to the
+        // tracked path before Stop. Both sessions must be running when the second issues its command.
+        if let Some(CommandProbe::OpenCode) = command_probe(env.harness) {
+            // Keeping a second with_session future inline in the shared base case overflows
+            // the test thread's stack in a debug build.
+            Box::pin(opencode_command_tree_probe(env, profile, &first, launch)).await?;
+        }
+        return Ok(());
     };
     let random = uuid::Uuid::new_v4().simple().to_string();
     let code_word = format!("FH{}", random[..8].to_ascii_uppercase());
@@ -141,25 +160,31 @@ async fn check_base_session(env: &DriftEnv<'_>, profile: &Harness, id: &str) -> 
     Ok(())
 }
 
-// ---- Codex's command process tree --------------------------------------------------------------------------------
+// ---- Tool command ancestry ----------------------------------------------------------------------------------------
 
-/// Whether the base case also proves that a shell command the agent runs stays inside the session's process tree.
-/// Only Codex needs it: it can hand commands to a shared background server outside the session, which Farhelm's
-/// launch keeps it from doing.
+/// Which shared-server behavior the base case needs to rule out. The two probes differ in what a session leader
+/// below the terminal means and whether we can safely start a real shared server as a control.
+enum CommandProbe {
+    Codex,
+    OpenCode,
+}
+
+/// Only harnesses that can hand work to a shared server have a second check after the ordinary reply.
 #[warn(clippy::wildcard_enum_match_arm)]
-fn probes_command_tree(kind: LaunchHarness) -> bool {
+fn command_probe(kind: LaunchHarness) -> Option<CommandProbe> {
     use LaunchHarness::*;
     match kind {
-        Codex => true,
-        Claude | Antigravity | Goose | Grok | Muse | Pi | Omp | Cursor | OpenCode | Bash | Zsh
-        | Custom | AntigravityAcp => false,
+        Codex => Some(CommandProbe::Codex),
+        OpenCode => Some(CommandProbe::OpenCode),
+        Claude | Antigravity | Goose | Grok | Muse | Pi | Omp | Cursor | Bash | Zsh | Custom
+        | AntigravityAcp => None,
     }
 }
 
 /// The script the agent is asked to run. It walks from its own shell up to pid 1, appending each process's raw
 /// `/proc/<pid>/stat` line and taking the parent from `/proc/<pid>/status` (no `ps` needed), and renames the file
 /// into place at the end so that the test never reads a half-written chain. A walk cut short (an ancestor that exited
-/// mid-walk) leaves a chain that does not reach pid 1, which `chain_verdict` refuses rather than misjudges.
+/// mid-walk) leaves a chain that does not reach pid 1, which `chain_entries` refuses.
 const RECORD_TREE: &str = r#"p=$$
 : > tree.txt.tmp
 while [ -n "$p" ] && [ "$p" -gt 0 ]; do
@@ -169,6 +194,111 @@ while [ -n "$p" ] && [ "$p" -gt 0 ]; do
 done
 mv tree.txt.tmp tree.txt
 "#;
+
+/// Both probes judge the recording against the live child the terminal host pinned at adoption. A replacement
+/// with the same pid but a different start time must fail the check too.
+fn probe_root(terminal: &Terminal<'_>) -> anyhow::Result<ProcessRoot> {
+    terminal
+        .host
+        .child_root()
+        .ok_or_else(|| anyhow::anyhow!("the agent process is not live\n{}", terminal.diagnostics()))
+}
+
+/// Check again after a wait so an early exit cannot look like successful cleanup.
+fn require_root(terminal: &Terminal<'_>, root: ProcessRoot) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        terminal.host.child_root() == Some(root),
+        "the agent process {root:?} changed or exited during the probe\n{}",
+        terminal.diagnostics()
+    );
+    Ok(())
+}
+
+// ---- OpenCode's command process tree ------------------------------------------------------------------------------
+
+/// If the first TUI started a shared service, its own tool command could look like an ordinary descendant.
+/// Keep that TUI live and ask a second one to run the command. Starting a shared service on purpose as a control
+/// could pull in unrelated OpenCode sessions on this account.
+async fn opencode_command_tree_probe(
+    env: &DriftEnv<'_>,
+    profile: &Harness,
+    first: &Terminal<'_>,
+    launch: farhelm_proto::SessionLaunch,
+) -> DriftResult {
+    let first_root = probe_root(first)?;
+    let work = env.work.join("second");
+    std::fs::create_dir(&work).map_err(anyhow::Error::from)?;
+    env.in_work(&work)
+        .with_session(launch, farhelm_helm::CreateExtras::default(), async |id| {
+            let mut second = Terminal::attach(env.sup, env.client, id, true).await?;
+            second.ready(profile, TrustPolicy::AutoAnswer, true).await?;
+            // The scope recorded at launch decides whether to require cgroup membership. Looking only at
+            // the command's cgroup could mistake an escaped command for an unscoped launch.
+            let unit = crate::session_lifecycle::stored_launch_scope(env.state, id).await;
+            let root = probe_root(&second)?;
+            require_root(first, first_root)?;
+            // Keep the recording process itself alive through Stop. The exec preserves its pid and start time.
+            // The limit also ends it if this probe fails and the command ran outside both sessions.
+            std::fs::write(work.join("record-tree.sh"), format!("{RECORD_TREE}exec sleep 120\n"))
+                .map_err(anyhow::Error::from)?;
+            send_prompt(&mut second, "Run `sh ./record-tree.sh` and wait. Then reply OK.", "OK", true).await?;
+            let chain = wait_for_chain(&mut second, &work.join("tree.txt"), root, TURN_LIMIT, true).await?;
+            let path = path_to_agent(&chain, root)?.ok_or_else(|| {
+                anyhow::anyhow!("OpenCode's tool command did not descend from the second session's {root:?}\n{chain}")
+            })?;
+            let require_live = |entry: &ChainEntry, before: &str| -> anyhow::Result<()> {
+                let live = entry.is_live()
+                    .with_context(|| format!("checking OpenCode's {entry:?} before {before}\n{chain}"))?;
+                anyhow::ensure!(live, "OpenCode's {entry:?} exited before {before}\n{chain}");
+                Ok(())
+            };
+            if let Some(unit) = &unit {
+                // The cgroup path names only a pid. Check its start time here and again with the
+                // rest of the command's ancestors before Stop, lest a reused pid pass the check.
+                let command = &path[0];
+                require_live(command, "the cgroup check")?;
+                let cgroup = std::fs::read(format!("/proc/{}/cgroup", command.pid))
+                    .with_context(|| format!("reading the cgroup of OpenCode's {command:?}\n{chain}"))?;
+                if !in_unit(&cgroup, unit) {
+                    return Err(anyhow::anyhow!("OpenCode's tool command ran outside {unit}\n{chain}").into());
+                }
+            }
+            require_root(first, first_root)?;
+            require_root(&second, root)?;
+            for entry in &path {
+                require_live(entry, "Stop")?;
+            }
+            // Leave the helpers' names in the private evidence, without relying on them for attribution.
+            println!("OpenCode command and ancestors below {root:?}, scope {unit:?}");
+            for line in chain.lines().take(path.len()) {
+                println!("{line}");
+            }
+            env.client.stop_session(id).await?;
+            wait_for_command_exit(&path).await?;
+            require_root(first, first_root)?;
+            println!("Stop ended the second OpenCode command and its helpers and spared the first session");
+            Ok(())
+        })
+        .await
+}
+
+/// Check the whole recorded path below the terminal, including any private server and pty daemon. Waiting only
+/// for the command to end would miss a surviving helper. Give all the processes one shared deadline.
+async fn wait_for_command_exit(path: &[ChainEntry]) -> anyhow::Result<()> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    for entry in path {
+        while entry.is_live()? {
+            anyhow::ensure!(
+                tokio::time::Instant::now() < deadline,
+                "{entry:?} survived Stop"
+            );
+            pace().await;
+        }
+    }
+    Ok(())
+}
+
+// ---- Codex's command process tree --------------------------------------------------------------------------------
 
 /// How long one `codex app-server daemon` command may take. A first start copies the CLI into the private home before
 /// the server answers, which took a few seconds with 0.172.0.
@@ -211,7 +341,7 @@ const PROBE_COMPOSER: &[&str] = &["ask codex to do anything"];
 /// The private home holds a dummy API key, so the probes need no vendor login and spend no turn, and the probes' Codex
 /// processes and the private server never read or write the real `~/.codex`, beyond what R-J8PDG requires: both
 /// sessions set `CODEX_HOME` to the private home, overriding whatever the supervisor's environment would give them.
-async fn command_tree_probe(kind: LaunchHarness) -> DriftResult {
+async fn codex_command_tree_probe(kind: LaunchHarness) -> DriftResult {
     let profile = profile(kind).expect("the probe runs only for a supported agent");
     // The home must outlive the server, which runs from a copy of the CLI inside it.
     let home = farhelm_teststate::tempdir().map_err(anyhow::Error::from)?;
@@ -374,19 +504,13 @@ async fn probe_shell_tree(
     terminal: &mut Terminal<'_>,
     work: &Path,
 ) -> Result<ShellTree, DriftError> {
-    let root = terminal
-        .host
-        .child_root()
-        .ok_or_else(|| anyhow::anyhow!("the agent process is not live"))?;
+    let root = probe_root(terminal)?;
     std::fs::write(work.join("record-tree.sh"), RECORD_TREE).map_err(anyhow::Error::from)?;
     // `exec`, so that the recording shell is the very process Codex spawned (`chain_verdict` relies on it): Codex
     // starts a `!` command in a login shell that leads its own session, and a shell that did not replace itself would
     // leave that session leader between the script and the agent.
     run_in_codex_shell_mode(terminal, "exec sh ./record-tree.sh", false).await?;
-    let chain = wait_for_chain(terminal, &work.join("tree.txt")).await?;
-    if terminal.host.child_root() != Some(root) {
-        return Err(anyhow::anyhow!("the agent process changed during the probe").into());
-    }
+    let chain = wait_for_chain(terminal, &work.join("tree.txt"), root, CHAIN_LIMIT, false).await?;
     let inside = chain_verdict(&chain, root)?;
     Ok(ShellTree { chain, inside })
 }
@@ -473,12 +597,9 @@ impl PrivateDaemon {
     fn ran(&self, chain: &str) -> anyhow::Result<bool> {
         let suffix = format!("/{}", self.unit);
         Ok(chain_entries(chain)?.iter().skip(1).any(|entry| {
-            let same = std::fs::read_to_string(format!("/proc/{}/stat", entry.pid))
-                .ok()
-                .and_then(|stat| parse_stat_line(&stat))
-                .is_some_and(|now| now.start == entry.start);
-            same && std::fs::read_to_string(format!("/proc/{}/cgroup", entry.pid))
-                .is_ok_and(|cgroup| cgroup.lines().any(|line| line.ends_with(&suffix)))
+            entry.is_live().unwrap_or(false)
+                && std::fs::read_to_string(format!("/proc/{}/cgroup", entry.pid))
+                    .is_ok_and(|cgroup| cgroup.lines().any(|line| line.ends_with(&suffix)))
         }))
     }
 }
@@ -580,24 +701,35 @@ async fn scope_gone(scopes: &ScopeManager, unit: &str) -> anyhow::Result<bool> {
     }
 }
 
+// ---- Reading the command's evidence -------------------------------------------------------------------------------
+
 /// How long Codex may take to run the recording script once its shell-mode command is submitted. No model turn is
 /// involved, so this is far below `TURN_LIMIT`: the script runs in well under a second, and anything near this long
 /// means Codex never ran it.
 const CHAIN_LIMIT: Duration = Duration::from_secs(30);
 
-/// Wait up to `CHAIN_LIMIT` for Codex to write the recorded chain, checking the screen for refusals and an ended
-/// agent on every pass.
-async fn wait_for_chain(terminal: &mut Terminal<'_>, path: &Path) -> Result<String, DriftError> {
-    let waited = tokio::time::timeout(CHAIN_LIMIT, async {
+/// Wait for the recording in this probe's fresh workspace. OpenCode needs a model turn, while Codex's shell
+/// mode has a shorter deadline. A chain only counts while the original agent is still running.
+async fn wait_for_chain(
+    terminal: &mut Terminal<'_>,
+    path: &Path,
+    root: ProcessRoot,
+    limit: Duration,
+    turned: bool,
+) -> Result<String, DriftError> {
+    let waited = tokio::time::timeout(limit, async {
         loop {
             terminal
                 .check(
                     &terminal.host.screen_tail(SCREEN_BYTES).to_lowercase(),
-                    false,
+                    turned,
                 )
                 .await?;
             match std::fs::read_to_string(path) {
-                Ok(chain) => return Ok(chain),
+                Ok(chain) => {
+                    require_root(terminal, root)?;
+                    return Ok(chain);
+                }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(anyhow::Error::from(error).into()),
             }
@@ -607,21 +739,44 @@ async fn wait_for_chain(terminal: &mut Terminal<'_>, path: &Path) -> Result<Stri
     .await;
     waited.unwrap_or_else(|_| {
         Err(anyhow::anyhow!(
-            "the agent did not record its command's process tree\n{}",
+            "the agent did not record its command's process tree (expected {root:?}, now {:?})\n{}",
+            terminal.host.child_root(),
             terminal.diagnostics()
         )
         .into())
     })
 }
 
-/// One process in a recorded chain: its pid, parent, session and kernel start time (`/proc/<pid>/stat` fields 1, 4,
-/// 6 and 22). Pid and start time are the pair a `ProcessRoot` pins.
+/// One process in a recorded chain, from `/proc/<pid>/stat` fields 1, 3, 4, 6 and 22.
+/// Pid and start time are the pair a `ProcessRoot` pins.
 #[derive(Debug, PartialEq, Eq)]
 struct ChainEntry {
     pid: u32,
+    state: char,
     ppid: u32,
     session: u32,
     start: u64,
+}
+
+impl ChainEntry {
+    /// A zombie has exited even if its new parent has yet to reap it. A recycled pid also means this process
+    /// exited. A read or parse failure must not pass as successful cleanup.
+    fn is_live(&self) -> anyhow::Result<bool> {
+        let stat = match std::fs::read_to_string(format!("/proc/{}/stat", self.pid)) {
+            Ok(stat) => stat,
+            // Linux can return ESRCH if the process exits between opening and reading the file.
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    || error.raw_os_error() == Some(libc::ESRCH) =>
+            {
+                return Ok(false);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let now = parse_stat_line(&stat)
+            .ok_or_else(|| anyhow::anyhow!("could not read the current identity of {self:?}"))?;
+        Ok(now.start == self.start && now.state != 'Z')
+    }
 }
 
 /// Parse one raw `/proc/<pid>/stat` line. The process name sits in parentheses and may itself hold spaces or `)`,
@@ -633,6 +788,7 @@ fn parse_stat_line(line: &str) -> Option<ChainEntry> {
     let fields: Vec<&str> = rest.split_whitespace().collect();
     Some(ChainEntry {
         pid,
+        state: fields.first()?.parse().ok()?,
         ppid: fields.get(1)?.parse().ok()?,
         session: fields.get(3)?.parse().ok()?,
         start: fields.get(19)?.parse().ok()?,
@@ -641,8 +797,7 @@ fn parse_stat_line(line: &str) -> Option<ChainEntry> {
 
 /// Parse a recorded chain into its processes, command's shell first, refusing one that cannot be trusted: a line that
 /// does not parse (it could have been the one that mattered), or a walk that does not link each process to the next as
-/// its parent and end at pid 1 (an ancestor exited mid-walk). Both verdicts, inside the session and under the private
-/// server, read the chain through this, so neither can rest on a partial walk.
+/// its parent and end at pid 1 (an ancestor exited mid-walk). This applies to the Codex negative control too.
 fn chain_entries(chain: &str) -> anyhow::Result<Vec<ChainEntry>> {
     let entries = chain
         .lines()
@@ -661,28 +816,30 @@ fn chain_entries(chain: &str) -> anyhow::Result<Vec<ChainEntry>> {
     Ok(entries)
 }
 
-/// Whether the recorded chain shows the command inside the session: it reaches `root` (by pid and start time), and
-/// no process strictly between the command's shell and `root` leads its own session. Codex starts its shared server
-/// with `setsid()`, so a server it started itself would still descend from the agent; the session leader in between
-/// is what tells it apart. The shell itself may lead a session, since Codex starts its commands that way.
-///
-/// A chain that cannot be trusted gives no verdict: a line that does not parse (it could have been the root's), or a
-/// walk that does not link each process to the next as its parent and end at pid 1 is an error, never "outside".
-fn chain_verdict(chain: &str, root: ProcessRoot) -> anyhow::Result<bool> {
-    let entries = chain_entries(chain)?;
+/// The nonempty path from the command up to but excluding the pinned root, or `None` for a different tree.
+/// OpenCode's private server and pty daemon can each lead a Unix session. That changes neither parentage nor
+/// scope membership. A partial chain is an error even for the negative control.
+fn path_to_agent(chain: &str, root: ProcessRoot) -> anyhow::Result<Option<Vec<ChainEntry>>> {
+    let mut entries = chain_entries(chain)?;
     let Some(at) = entries
         .iter()
         .position(|entry| entry.pid == root.pid && entry.start == root.start)
     else {
-        return Ok(false);
+        return Ok(None);
     };
     anyhow::ensure!(
         at > 0,
         "the recorded chain starts at the agent process, not at a command it ran"
     );
-    Ok(entries[1..at]
-        .iter()
-        .all(|entry| entry.session != entry.pid))
+    entries.truncate(at);
+    Ok(Some(entries))
+}
+
+/// Codex starts its shared server with `setsid()`. Even if the server descends from this agent, that session
+/// leader in between must fail the positive check. The shell itself may lead a session, as Codex starts it that way.
+fn chain_verdict(chain: &str, root: ProcessRoot) -> anyhow::Result<bool> {
+    Ok(path_to_agent(chain, root)?
+        .is_some_and(|path| path[1..].iter().all(|entry| entry.session != entry.pid)))
 }
 
 drift_cases! {
@@ -725,13 +882,14 @@ fn stat_line(pid: u32, comm: &str, ppid: u32, session: u32, start: u64) -> Strin
 
 /// The probe's verdict rests on reading the agent's pinned process, its parent links and session leaders from the
 /// recorded ancestry, whatever the process names hold. Specified: a name with spaces and `)` parses to its pid,
-/// parent, session and field 22; a line with too few fields or a non-numeric pid does not parse.
+/// state, parent, session and field 22. A line with too few fields or a non-numeric pid does not parse.
 #[farhelm_testtrace::test]
 fn a_stat_line_parses_to_its_pid_parent_session_and_start_time_whatever_the_name() {
     assert_eq!(
         parse_stat_line(&stat_line(4242, "codex) (x y", 1, 4200, 987_654)),
         Some(ChainEntry {
             pid: 4242,
+            state: 'S',
             ppid: 1,
             session: 4200,
             start: 987_654
@@ -742,7 +900,7 @@ fn a_stat_line_parses_to_its_pid_parent_session_and_start_time_whatever_the_name
     assert_eq!(parse_stat_line(&line.replacen("4242", "pid", 1)), None);
 }
 
-/// A command counts as inside the session only when its ancestry holds the agent's process itself, directly rather
+/// A Codex command counts as inside the session only when its ancestry holds the agent's process itself, directly rather
 /// than through a server that detached into its own session, and a chain that cannot be trusted gives no verdict.
 /// Premise these chains share with the probe: the first line is the process Codex spawned for the command (the probe
 /// `exec`s the script so it is), which may lead its own session.
@@ -790,6 +948,37 @@ fn a_command_is_inside_only_through_the_root_and_no_session_leader() {
     let short = [shell, agent.clone()].join("\n");
     assert!(chain_verdict(&short, root).is_err());
     assert!(chain_verdict(&chain(&[], &agent), root).is_err());
+}
+
+/// OpenCode's private helpers can each lead a Unix session, a shape Codex must reject to detect its shared server.
+/// The path must reach the asking TUI and include every process below it that Stop has to end. A different TUI
+/// cannot claim the command.
+#[farhelm_testtrace::test]
+fn opencode_requires_its_own_root_but_allows_nested_session_leaders() {
+    let second = ProcessRoot {
+        pid: 300,
+        start: 500,
+    };
+    let first = ProcessRoot {
+        pid: 200,
+        start: 400,
+    };
+    let chain = [
+        stat_line(330, "sh", 320, 330, 530),
+        stat_line(320, "opencode-pty", 310, 320, 520),
+        stat_line(310, "opencode serve", 300, 310, 510),
+        stat_line(300, "opencode", 100, 300, 500),
+        stat_line(100, "farhelm", 1, 100, 300),
+        stat_line(1, "systemd", 0, 1, 1),
+    ]
+    .join("\n");
+    let path = path_to_agent(&chain, second).unwrap().unwrap();
+    assert_eq!(
+        path.iter().map(|entry| entry.pid).collect::<Vec<_>>(),
+        [330, 320, 310]
+    );
+    assert!(path_to_agent(&chain, first).unwrap().is_none());
+    assert!(!chain_verdict(&chain, second).unwrap());
 }
 
 /// The probes count Codex as ready only after its trust dialog, and then on the composer hint instead of the profile's
