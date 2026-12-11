@@ -43,15 +43,15 @@ conversation (the failed Restart's error gives its ID), continues it. A new sess
 agent cannot open fails the same way, with an error naming it, opens no new conversation and does not send its initial
 prompt; Replace starts it over.
 
-The desktop view draws the session as a transcript with a prompt editor: prompts typed while the agent works wait in a
-local queue; a permission question shows the whole command or diff and is answered with its buttons, with `y`, `a`,
-`n` or a digit while the editor is empty, or with Option and a digit while a draft is typed; files and images pasted or
-dropped in upload to the host and ride the next prompt as removable chips; Up and Down recall earlier prompts; a drag
-across rows copies them as shown; web addresses open on click (in the Mac app, a remote session's `localhost` address
-says whose port it is on hover, and Cmd-click opens it through a tunnel, as in a terminal); file paths offer the same
-checked download
-and copy as a path printed in a terminal. The transcript and the editor follow the terminal text size, and the
-transcript is a tab stop you can scroll with the keyboard.
+The desktop view draws the session as a transcript with a prompt editor: a prompt typed while the agent works goes at
+once and ends the turn it was on, while one typed before the previous prompt reached the agent, or while a permission
+question waits, waits in a local queue; a permission question shows the whole command or diff and is answered with its
+buttons, with `y`, `a`, `n` or a digit while the editor is empty, or with Option and a digit while a draft is typed;
+files and images pasted or dropped in upload to the host and ride the next prompt as removable chips; Up and Down recall
+earlier prompts; a drag across rows copies them as shown; web addresses open on click (in the Mac app, a remote
+session's `localhost` address says whose port it is on hover, and Cmd-click opens it through a tunnel, as in a
+terminal); file paths offer the same checked download and copy as a path printed in a terminal. The transcript and the
+editor follow the terminal text size, and the transcript is a tab stop you can scroll with the keyboard.
 
 Typing `/` at the start of a prompt opens a menu of commands above the editor: `/clear` starts a new conversation,
 `/model` and `/effort` list the agent's models and efforts and switch to the one you pick, and the commands the agent
@@ -73,12 +73,13 @@ this release keeps its sessions, saved templates and launcher entry and can stil
 both; register it again under another ID to reach it from the agent CLI.
 
 The later plan `antigravity-acp-mid-turn-prompts` amends this entry: Antigravity (ACP) takes a prompt while a turn is
-still open (one held open by a command the agent left running in the background, say), so its supervisor PR sends such
-a prompt at once instead of queueing it until the turn ends. The open turn then ends as finished, and the commands the
-agent left running keep running into the new turn. Nothing goes at once while a permission question waits or after a
-cancel. Prompts that arrive while the session is still starting now follow the initial prompt right away, oldest first.
-The session's metadata on the stream gains an optional flag for this, absent when false, with no protocol bump; a
-session started before the change keeps queueing until its next start or Restart.
+still open (one held open by a command the agent left running in the background, say), so its supervisor PR sends such a
+prompt at once instead of queueing it until the turn ends, and its desktop PR sends a prompt typed then at once rather
+than holding it in the editor's queue (the desktop sentence above already describes this). The open turn then ends as
+finished, and the commands the agent left running keep running into the new turn. Nothing goes at once while a
+permission question waits or after a cancel. Prompts that arrive while the session is still starting now follow the
+initial prompt right away, oldest first. The session's metadata on the stream gains an optional flag for this, absent
+when false, with no protocol bump; a session started before the change keeps queueing until its next start or Restart.
 
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.

@@ -9,8 +9,10 @@ copy holds, and how a row's links are found and followed.
 
 **Prompts**
 
-- R-89Q4W: The oldest queued prompt goes out only while the attachment is live, the surface usable, no turn running, the
-  agent not ended, no prompt in flight, none of ours relayed without its turn's start and none held by the supervisor.
+- R-89Q4W: The oldest queued prompt goes out only while the attachment is live, the surface usable, the agent not ended,
+  no prompt in flight and none held by the supervisor, and either, when the session's metadata says the agent takes a
+  prompt mid-turn, no permission request pending, or otherwise no turn running and no prompt relayed without its turn's
+  start.
 - R-DBDAA: Escape in an empty editor drops the last queued prompt, then cancels the turn; Ctrl+C with nothing selected
   clears the draft, then cancels the turn.
 
@@ -58,9 +60,10 @@ copy holds, and how a row's links are found and followed.
 
 ### R-89Q4W: When a queued prompt goes out
 
-Beyond R-ATSYP (prompts typed while the agent works queue locally and go in order when the turn ends): the queue is
-checked after every batch of stream events, after a submit, and when the surface stops being inert. With one prompt in
-flight at a time, the supervisor never gets two prompts for one turn from this viewer.
+Beyond R-ATSYP (prompts typed while the agent works queue locally and go in order when the turn ends, or at once to an
+agent that takes a prompt mid-turn): the queue is checked after every batch of stream events, after a submit, and when
+the surface stops being inert. With one prompt in flight at a time, the supervisor never gets two prompts for one turn
+from this viewer.
 
 The gate reads the turn from the transcript, which learns of a turn from `TurnStarted`. The supervisor relays a prompt's
 `UserPrompt` as it sends it to the agent and that turn's `TurnStarted` right after, but the two can reach the view in
@@ -71,8 +74,15 @@ it, not only one with this viewer's text: another viewer's prompt starts a turn 
 The gate also stays closed while a snapshot shows prompts the supervisor holds for the agent's next turn
 (`DirectAgentSnapshot::queued_prompts`): they go first, and each leaves the held list when its `UserPrompt` comes.
 
+When the session's metadata says the agent takes a prompt mid-turn (`SessionMeta::mid_turn_prompts`), the running turn
+and `turn_pending` do not close the gate, as the supervisor ends the open turn there (R-S4ME6); a pending permission
+request does, turn or no turn, since the user answers it first. One prompt in flight still keeps the order.
+
 enforced_by: test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
 test:tests.rs::a_queue_of_two_waits_for_each_turn_even_when_its_start_comes_late,
+test:tests.rs::a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one,
+test:tests.rs::a_pending_permission_request_holds_a_mid_turn_prompt,
+test:tests.rs::a_pending_permission_request_holds_a_prompt_with_no_turn_running,
 test:tests.rs::a_prompt_the_supervisor_holds_shows_as_queued_at_the_agent,
 test:transcript.rs::held_prompts_leave_when_they_are_sent_or_the_agent_ends
 

@@ -529,6 +529,136 @@ fn a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends(cx: &mut TestA
     assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
 }
 
+/// `snapshot`'s session metadata saying the agent takes a prompt while a turn is open.
+fn taking_prompts_mid_turn(snapshot: DirectAgentOutput) -> DirectAgentOutput {
+    let DirectAgentOutput::Snapshot(mut snapshot) = snapshot else {
+        panic!("taking_prompts_mid_turn() takes a snapshot");
+    };
+    snapshot.meta.mid_turn_prompts = true;
+    DirectAgentOutput::Snapshot(snapshot)
+}
+
+/// Why: an agent that takes a prompt mid-turn (Antigravity (ACP)) can hold its turn open for as long as a background
+/// command lives, so a prompt queued behind that turn might never go. The view sends it at once instead (R-ATSYP), and
+/// keeps one prompt in flight at a time so the agent still gets them in order.
+///
+/// Spec: with turn 1 running, no request pending, the metadata flag set and the editor focused, a submitted prompt is
+/// sent at once and shows `sending…`, never queued; a second one submitted before the first comes back waits queued.
+/// Played in the order the supervisor relays a prompt that supersedes a turn (R-S4ME6), turn 1's end alone sends
+/// nothing; the first's `UserPrompt` sends the second at once, before turn 2 starts; and the second's own
+/// `UserPrompt` clears the `sending…` slot.
+#[gpui::test]
+fn a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(taking_prompts_mid_turn(snapshot(
+        Vec::new(),
+        turn_one(),
+        Vec::new(),
+    )));
+    h.choose();
+    assert_mid_turn_premise(&mut h, Some(1), false);
+    h.submit("first");
+    assert_eq!(h.sent(), [send_prompt("first")]);
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    assert_eq!(
+        h.read(|view, _| view.sending().map(str::to_owned)),
+        Some("first".into())
+    );
+    h.submit("second");
+    assert_eq!(h.read(|view, _| view.queued()), ["second"]);
+    assert!(h.sent().is_empty(), "one prompt in flight at a time");
+    h.send(turn_one_done());
+    assert!(
+        h.sent().is_empty(),
+        "the second waits for the first to come back, not for the turn"
+    );
+    h.send(user_prompt("first"));
+    assert_eq!(
+        h.sent(),
+        [send_prompt("second")],
+        "the second goes once the first is back, before its turn starts"
+    );
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    h.send(DirectAgentOutput::TurnStarted {
+        turn: 2,
+        started_at_ms: 0,
+    });
+    h.send(DirectAgentOutput::TurnFinished {
+        turn: 2,
+        stop_reason: StopReason::EndTurn,
+        finished_at_ms: 1,
+    });
+    h.send(user_prompt("second"));
+    assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
+}
+
+/// Why: a permission request waits on the user's answer, and the supervisor holds any prompt sent meanwhile even to an
+/// agent that takes prompts mid-turn (R-S4ME6); the view keeps it local instead, where Escape can still take it back.
+///
+/// Spec: with turn 1 running, the metadata flag set, a permission request pending and the editor focused, a submitted
+/// prompt is queued and nothing is sent; once the request is resolved the prompt goes at once, with turn 1 still
+/// running.
+#[gpui::test]
+fn a_pending_permission_request_holds_a_mid_turn_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(taking_prompts_mid_turn(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    )));
+    h.choose();
+    assert_mid_turn_premise(&mut h, Some(1), true);
+    h.submit("after the answer");
+    assert_eq!(h.read(|view, _| view.queued()), ["after the answer"]);
+    assert!(h.sent().is_empty(), "nothing goes while the request waits");
+    h.send(resolved("r1", "o-once"));
+    assert_eq!(h.sent(), [send_prompt("after the answer")]);
+}
+
+/// Why: the supervisor keeps a permission request through the end of its turn, and for an agent with no turn open it
+/// would forward a prompt rather than hold it; the user still answers the request first, so the view's own gate must
+/// hold the prompt whether a turn runs or not.
+///
+/// Spec: with no turn running, the metadata flag set, a permission request pending and the editor focused, a submitted
+/// prompt is queued and nothing is sent; once the request is resolved the prompt goes.
+#[gpui::test]
+fn a_pending_permission_request_holds_a_prompt_with_no_turn_running(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(taking_prompts_mid_turn(snapshot(
+        Vec::new(),
+        None,
+        vec![three_way_ask("r1", None)],
+    )));
+    h.choose();
+    assert_mid_turn_premise(&mut h, None, true);
+    h.submit("after the answer");
+    assert_eq!(h.read(|view, _| view.queued()), ["after the answer"]);
+    assert!(h.sent().is_empty(), "nothing goes while the request waits");
+    h.send(resolved("r1", "o-once"));
+    assert_eq!(h.sent(), [send_prompt("after the answer")]);
+}
+
+/// The state the mid-turn tests start from, asserted before they type: a live attachment whose metadata says the agent
+/// takes a prompt mid-turn, `turn` running (by number), a permission request pending or not, and the editor focused.
+/// Without it a fixture change could leave a test passing through the ordinary between-turns path instead.
+fn assert_mid_turn_premise(h: &mut Harness<'_>, turn: Option<u64>, asking: bool) {
+    assert!(h.read(|view, _| view.is_live()), "the attachment is live");
+    assert!(
+        h.read(|view, _| view.transcript().meta().mid_turn_prompts),
+        "the metadata says the agent takes a prompt mid-turn"
+    );
+    assert_eq!(
+        h.read(|view, _| view.transcript().turn().map(|active| active.turn)),
+        turn
+    );
+    assert_eq!(h.read(|view, _| view.transcript().ask().is_some()), asking);
+    let editor = h.read(|view, cx| view.composer_focus(cx)).unwrap();
+    assert!(
+        h.cx.update(|window, _| editor.is_focused(window)),
+        "the editor has focus"
+    );
+}
+
 /// Why: Escape in an empty editor is the user taking something back; the most recent thing they asked for is the last
 /// queued prompt, and only with none left does Escape stop the agent's turn (R-ATSYP).
 ///

@@ -1,8 +1,8 @@
 +++
 summary = "A directly integrated agent's surface: the transcript view a session's terminal set shows in place of its main terminal, its own direct-agent stream, the prompt editor and local queue, the ask bar, and the escaping of everything the agent wrote."
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-input-mapping"]
-wire_depends = ["crates/farhelm-helm/src/sessions"]
-implements = ["direct-agents","security","session-view","attachments","keyboard-focus","desktop-chrome-and-ui","file-links","terminal-links","open-url-and-tunnels","helm-connection","notifications-alerts","terminal-core","templates-quick-launch"]
+wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/direct_agent"]
+implements = ["direct-agents","security","session-view","attachments","keyboard-focus","desktop-chrome-and-ui","file-links","terminal-links","open-url-and-tunnels","helm-connection","notifications-alerts","terminal-core","templates-quick-launch","harness-antigravity"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/direct_agent.rs"
@@ -12,7 +12,7 @@ reason = "module file beside its directory"
 [[allowance]]
 file = "INTERNALS.md"
 kind = "size"
-reason = "13 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links; the slash menu's lifecycle (R-51AQN), its mechanism moved to slash.rs, still takes it past 20 KB"
+reason = "13 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links; the slash menu's lifecycle (R-51AQN), its mechanism moved to slash.rs, the two link paths (web addresses with their tunnel gesture, and checked file paths), and a prompt gate whose rules differ for agents that take a prompt mid-turn each need their own reasoning, which takes it past 20 KB; splitting the file would separate the gate from the queue and transcript state it reads"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -138,13 +138,15 @@ enforced_by: test:tests.rs::an_agent_that_exited_leaves_its_transcript_and_a_cal
 ### R-P8XKC: Enter sends, Shift+Enter breaks the line
 
 The prompt editor is a text field, not a terminal: R-869QJ's ESC CR applies to the session's shell tabs, and here
-Shift+Enter inserts a line break while Enter sends the editor's text as one prompt (or queues it, while a turn runs).
-The hint under the editor says so. Enter has three other meanings, each where the user cannot mean a prompt: while the
-slash-command menu is open it runs the highlighted command or choice (R-QHC43); with the menu closed, a one-line draft
-that starts with its slash and is exactly `/clear`, or `/model` or `/effort` with or without a value (trailing spaces
-aside), runs that built-in command, while any other `/something`, and a built-in's name with a line break (U+2028 and
-U+2029 included) or with spaces before its slash, is sent as a prompt as typed; and in an empty editor it answers a
-waiting permission request with the option Up and Down picked (R-N40W8).
+Shift+Enter inserts a line break while Enter sends the editor's text as one prompt (or queues it, while a turn runs and
+the agent takes no prompt mid-turn, while the agent takes one mid-turn and a permission request is pending, or while an
+earlier prompt is still on its way). The hint under the editor says Enter sends, which holds either way. Enter has three
+other meanings, each where the user cannot mean a prompt: while the slash-command menu is open it runs the highlighted
+command or choice (R-QHC43); with the menu closed, a one-line draft that starts with its slash and is exactly `/clear`,
+or `/model` or `/effort` with or without a value (trailing spaces aside), runs that built-in command, while any other
+`/something`, and a built-in's name with a line break (U+2028 and U+2029 included) or with spaces before its slash, is
+sent as a prompt as typed; and in an empty editor it answers a waiting permission request with the option Up and Down
+picked (R-N40W8).
 
 enforced_by: test:tests.rs::enter_sends_and_shift_enter_breaks_the_line,
 test:tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
@@ -198,9 +200,12 @@ a finished read, search, fetch or think call folds to its header and stats, sinc
 material; any other finished call (an edit, a command) stays open. An agent's thought starts folded, from its first
 chunk, to a dim first-line preview with its line count, until the user opens it. An open drawer shows at most 12 lines
 of its body, then a dim count of the rest. A fold the user changes keeps that state (R-W4Y0S). Once the user answers a
-permission request, the ask bar goes and the transcript keeps one line recording the answer. A prompt typed while a turn
-runs shows as queued, apart from the prompts already sent, until it goes.
+permission request, the ask bar goes and the transcript keeps one line recording the answer. A prompt typed while it
+cannot go yet shows as queued, apart from the prompts already sent, until it goes, and one on its way shows `sending…`
+until it comes back. It cannot go while an earlier prompt is on its way, nor while a turn runs, except to an agent that
+takes a prompt mid-turn, which gets it at once unless a permission request waits.
 
 enforced_by: test:transcript.rs::an_answered_ask_leaves_one_record_line,
 test:transcript.rs::an_open_drawer_is_capped_and_says_what_it_hides,
-test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends, review
+test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
+test:tests.rs::a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one, review
