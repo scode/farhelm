@@ -192,3 +192,89 @@ stack after the rebase, in two parts, for three rounds:
 - **Round two** asked for the same pointer on R-ATSYP and a summary clause for the refusal, both added.
 - **Round three** was clean; its notes needed no change, and those worth your attention are above. Nothing needed your
   approval.
+
+### Landing
+
+#### What landed with it
+
+This was the only plan in the round. Since its PRs were based, main gained the `acp-slash-commands` plan: the
+slash-command menu, `/clear` opening a fresh conversation on the running agent, and `/model` and `/effort`. Both plans
+changed the same parts of the supervisor's ACP driver, its adapter, its tests, the end-to-end suite and the rule text,
+so the rebase conflicted in both PRs. Every conflict was additive, and I resolved each by keeping both sides. Where the
+two plans had each added a test helper under the same name, I renamed main's. Neither plan bumped the protocol again
+(main's is 98), and neither changed a saved-state format the other relies on.
+
+I checked the interactions that produce no conflict on purpose, and a fresh-context cross-plan review did the same
+independently. Both found them sound:
+
+- A prompt sent while `/clear` opens the new conversation still waits, also for an agent that takes prompts mid-turn,
+  and goes once the clear has applied Guarded and the carried model and effort.
+- The session's "takes a prompt mid-turn" flag survives `/clear`, which resets only the advertised commands and mode.
+- `/clear` is still refused while a turn runs, and a turn ended by a mid-turn prompt cannot keep it refused.
+- Agent commands picked from the slash menu are sent as prompts, so they now go at once mid-turn like typed ones.
+
+A new driver test pins the first two.
+
+#### Fixes made at landing
+
+- A desktop-app test fixture that came with `acp-slash-commands` listed every field of the session metadata and so did
+  not compile once this plan added the mid-turn flag. The rebase reported no conflict there because the two sides
+  touched different lines. The fixture now leaves the flag at its default, which is what those tests were written for.
+- Rule text only, from the spec-compliance review and the cross-plan review: the plan's rewritten lists of when a prompt
+  waits (R-D4659's summary and detail, R-S4ME6's detail and R-E4NJS's detail) now name a clear in progress (R-BWGME),
+  and R-S4ME6 says the flag survives a clear and cites the new test. R-PS4ZX's reason for the 64-message headroom on
+  unsent messages now covers every step that releases held prompts (a turn's end, an output gap or a finished clear as
+  well as a permission answer), and so does the matching code comment. The bound itself was already enough. The
+  supervisor contract's size notes now count sixteen rules.
+- The docs page on working in a session lists a `/clear` in progress among the places a prompt waits on the agent's
+  host, as its wording before this plan implied.
+
+#### Review
+
+Two spec-compliance reviewers, one per part of the routed rules, checked the rebased stack with what main gained in
+view. Neither found a violation or anything that needs you. One asked for the rule-text fixes above; the other's outcome
+was clean. The product rules this plan adds or changes, R-7SXR6 and R-ATSYP, match their approved wording except for an
+added "(exception in detail)" pointer. That pointer keeps the meaning, and the history file records it.
+
+#### Possible follow-ups
+
+- `/clear` is refused while a turn runs, and an Antigravity turn stays open while a command it left running (a dev
+  server, say) runs. So in such a session `/clear` works only after a cancel, which also stops the command. This was
+  already true before this plan, and the plan does not make it worse. The plan's existing follow-up, showing such a turn
+  as idle, would remove it. Until then, a sentence in the Antigravity docs' gotchas could say so.
+- A later rewrite of the desktop app's queue rule (R-ATSYP), such as a planned agent-ready cue, must keep this plan's
+  mid-turn exception.
+
+The report's open questions and follow-ups stand.
+
+#### Checks
+
+The stack changes the supervisor's ACP driver and runtime, the protocol's session metadata, the fake ACP agent, the
+end-to-end suite, the desktop app's prompt sending and the docs website. The rebase onto `acp-slash-commands` voided the
+executor's runs, so the Rust checks ran again on the merged tree. Main after the merge is the tested tree plus plan
+bookkeeping. The landing's last fixes, made after the Rust runs below, change only rule text, one docs paragraph, one
+code comment and one test's doc comment.
+
+Run now, on the maintainer's SSH test worker, an arm64 (aarch64) Ubuntu machine:
+
+- the workspace tests through the recorder (`cargo nextest run --workspace --exclude farhelm-desktop`, with
+  `CARGO_BUILD_JOBS=4`), after the test-fixture fix: run 9cfe32b3, 9744 passed, 167 skipped; one runtime skip, the check
+  that an agent's protocol survives a login zsh (the worker has no zsh; the stack does not change that launch path). The
+  run before the fix, 7672c46d, did not compile the desktop app's tests, which is how the fixture problem showed;
+- `cargo clippy --all-targets`, after the fixture fix: only the unused `save_ntfy_config` warning in the helm that main
+  already has;
+- the docs website build (`bun install --frozen-lockfile`, then `bun run build` in `website/`), at the final tree:
+  passed.
+
+Run now, locally:
+
+- the supervisor's direct-agent unit tests (`cargo test -p farhelm-supervisor --lib direct_agent::`) right after
+  resolving the rebase, before the worker runs: passed, including the new clear test;
+- `python3 -B scripts/spec-for check` at the final tree: 0 errors;
+- `dprint check` on every Markdown, MDX, JSON and TOML file the change touches (the changelog fragments are excluded
+  from dprint), `python3 releasing/check-changelog.py format`, `cargo fmt --all -- --check` and the test-sleep check
+  (`python -B scripts/check-test-sleeps.py`): passed.
+
+Skipped: the GPUI screenshot goldens and the GUI smoke, since the desktop change alters when a prompt is sent, not what
+is drawn in any captured scene; the doctests, since no documented example changed; the desktop app crate's own tests and
+lints, since nothing in `crates/farhelm-desktop` changed.
