@@ -3963,10 +3963,9 @@ fn the_prefix_in_a_launcher_field_begins_a_sequence_only_with_nothing_selected(
 
 /// Run `test` on a test app whose text system is the real one, knowing only the bundled fonts, with the checks and the
 /// teardown `#[gpui::test]` and `gpui::run_test` give the app they make: the entity leak check once the tasks are
-/// drained, and the scheduler's end-of-test check. GPUI's test text system gives every face the same widths, so only a
-/// real one can tell the interface face from the monospace one; a test app built over one, rather than the headless
-/// app the sidebar's font tests draw in, keeps the shared harness's simulated typing and per-step checks.
-fn with_real_text_system(test: impl FnOnce(&mut TestAppContext)) {
+/// drained, and the scheduler's end-of-test check. The launcher's font tests and the direct-agent prompt's wrapping
+/// test need real glyph widths along with the test app's simulated typing and per-step checks.
+pub(crate) fn with_real_text_system(test: impl FnOnce(&mut TestAppContext)) {
     let dispatcher = gpui::TestDispatcher::new(0);
     let scheduler = dispatcher.scheduler().clone();
     let text_system = std::sync::Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(

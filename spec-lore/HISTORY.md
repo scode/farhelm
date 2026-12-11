@@ -1124,6 +1124,9 @@ retired: R-EPPK8
   configuration; running sessions and saved commands keep their old flags, and on a host that asks before YOLO launches
   an agent's clone or inherited spawn of an older Guarded Codex launch is refused because its commands differ from what
   Farhelm now composes; source: maintainer decision, on the planning questions page of the `codex-guarded-review` plan
+- 2026-12-11 (R-P2FZ3): the summary now also says a fold the user changes stays as they left it, an obligation only the
+  detail had stated; no change of meaning; source: the landing spec-compliance review of the `acp-prompt-alignment`
+  plan, fixed by the landing monitor
 
 ## Agent CLI
 

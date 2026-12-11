@@ -215,12 +215,12 @@ proposed_drop: none.
 
 possible_cover: the spec-for check warnings already print this; nothing else known.
 
-### Five m01 module manifests under-declare `depends`. This is the same defect class as known finding m03/f1, but in different modules (m01's), so it is not a restatement.
+### Four m01 module manifests still under-declare `depends`
 
 Reviewer record `m01/f3` (finding); location: crates/gui/farhelm-gui/src/hosts/CONTRACT.md:3.
 
-Title: Five m01 module manifests under-declare `depends`. This is the same defect class as known finding m03/f1, but in
-different modules (m01's), so it is not a restatement. Reviewed commit: 0707b8918569d7e6cbfe7be26310413179fc1784
+Title: Four m01 module manifests still under-declare `depends`. This is the same defect class as known finding m03/f1,
+but in different modules (m01's), so it is not a restatement. Reviewed commit: 0707b8918569d7e6cbfe7be26310413179fc1784
 (resulting manifests; the lists were set in 90ee3215ad). TLDR: The spec routing tool gives a module's reviewer the
 summaries of the modules it declares it depends on. Several GUI modules call into modules they do not declare. A
 reviewer of a change there is never shown the contract their code relies on. The most consequential case: the hosts
@@ -237,8 +237,6 @@ imports at the tip, owners as reported by `spec-for --json <path>`):
   module); actions.rs:501 `crate::settings::SEARCH_CONTEXT` (actions.rs is owned by focus; settings module).
 - desktop (desktop/CONTRACT.md:3, lacks session_list): help_menu.rs:64
   `use crate::session_list::host_rail::expansion::Expansion`.
-- components (components/CONTRACT.md:3, lacks desktop): components/dialog.rs:414
-  `crate::desktop::linux_title_bar::content_area(window)`.
 - approvals (approvals/CONTRACT.md:3, lacks settings): approvals/model.rs:30
   `use crate::environment_ui::{AgentLaunchPlace, ProviderUi}` (environment_ui.rs is owned by the settings module). These
   are code references, not doc links; the doc-only links I found are excluded (host_text.rs:329 to prompt,

@@ -65,7 +65,8 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   the line in place of a closed editor says whether the agent ended, failed to set up or lost its connection, without
   blame or a promised way back (detail).
 - R-XJGTX: The transcript and the prompt editor draw at the shared terminal text size and step with it, and while the
-  surface is open the text size shortcut works, with or without a shell tab (R-Q52B9).
+  surface is open the text size shortcut works, with or without a shell tab, and never reaches the prompt editor
+  (R-Q52B9).
 - R-99F5K: In the Mac app, a loopback address in a remote session's transcript shows the terminal's tunnel hover naming
   its host and port, an open hover taking new words when the tunnels are read again; once that hover has been visible,
   Cmd-click opens it through a localhost tunnel and any other click opens it on this Mac as printed; a failed tunnel
