@@ -38,8 +38,8 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
   command field, Restart with on Cancel.
 - R-169ME: Refusals, destructive warnings and the YOLO question stay next to the actions in a bounded scroll region so
   long content cannot displace them (the save-as-template panel, its Escape order and hover help in detail).
-- R-QXVGM: In the launcher, input refusals and request errors use yellow warning colors; loading messages and typing
-  hints use ordinary text; permission danger stays red.
+- R-QXVGM: In the launcher, input refusals, request errors, and experimental-agent badges and callouts use yellow
+  warning colors; loading messages and typing hints use ordinary text; permission danger stays red.
 
 **The host picker**
 
@@ -213,6 +213,7 @@ enforced_by: review
 ### R-QXVGM: Message colors
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::empty_results_say_why_and_warn_only_on_a_miss,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::an_experimental_agent_is_badged_and_warned_right_under_the_agent_choices,
 review
 
 ### R-YYJ0Y: What the host picker lists

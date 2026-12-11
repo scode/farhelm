@@ -192,6 +192,10 @@ linux/launcher-custom-yolo-question--dark.png 7c339827aae04712701628be242345343d
 linux/launcher-custom-yolo-question--light.png 36cd39f8b6168b4b635205732bd3be1b06d1bc3c
 linux/launcher-deleted-custom-quick-launch--dark.png 33f48d5abc4b05951c243af28a5502240d30695b
 linux/launcher-deleted-custom-quick-launch--light.png 4dc92e4325bbc3122c05447ca04d9ffc89de483e
+linux/launcher-experimental-agent--dark.png ae533fd78d5266deaf9efea17b322c7839b9ec6a
+linux/launcher-experimental-agent--light.png 73b50b13309ea190dffe0e15e3178415eb8d4f33
+linux/launcher-experimental-agent-narrow--dark.png 7258da4eb460c9d0b55fd117a6c6b45dc27ed121
+linux/launcher-experimental-agent-narrow--light.png 0ce90db5d85db02ab843f0b9b20f4ce2d201357c
 linux/launcher-held-host-help--dark.png 097f5b560a99fcf67386ec892d757e07c6713e06
 linux/launcher-held-host-help--light.png 19ce524f9b9ed6139de961cdd2b2e626a7a0ec9a
 linux/launcher-hook-setup--dark.png 8b260e546deee8607c30bb6d588c2fb63a2c4fee

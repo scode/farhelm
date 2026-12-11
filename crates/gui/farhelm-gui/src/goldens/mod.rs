@@ -1574,6 +1574,18 @@ static SCENES: &[Scene] = &[
         setup: |state, window, cx| launcher_recent_flags_setup(state, true, window, cx),
     },
     Scene {
+        name: "launcher-experimental-agent",
+        size: (1080., 1160.),
+        draw: session_lists_then,
+        setup: |state, window, cx| launcher_experimental_setup(state, false, window, cx),
+    },
+    Scene {
+        name: "launcher-experimental-agent-narrow",
+        size: (720., 900.),
+        draw: session_lists_then,
+        setup: |state, window, cx| launcher_experimental_setup(state, true, window, cx),
+    },
+    Scene {
         name: "launcher-shell-wrapper",
         size: (1080., 1040.),
         draw: session_lists_then,

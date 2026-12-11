@@ -883,3 +883,152 @@ fn a_recent_model_fills_escaped_and_launches_verbatim(cx: &mut TestAppContext) {
         HIDDEN_MODEL
     );
 }
+
+/// The id of the first row a fresh frame draws as `prefix` plus an index whose accessible name contains `words`. Only
+/// the row itself matches, not ids its parts derive from it (`launcher-recent-0-...`).
+fn row_naming(cx: &mut VisualTestContext, prefix: &str, words: &str) -> Option<String> {
+    test_support::frame(cx).into_iter().find_map(|node| {
+        let id = node.element_id?;
+        let label = node.label?;
+        let index = id.strip_prefix(prefix)?;
+        (index.chars().all(|c| c.is_ascii_digit()) && label.contains(words)).then(|| id.to_string())
+    })
+}
+
+/// A recent setup that ran an experimental integration carries the amber Experimental badge in the start column and
+/// in narrow search results alike, and says so in its accessible name and hover help (R-X7A0R, R-NJES0, R-4J7VJ). Why
+/// this matters: a recent setup relaunches the whole choice in one press, so it is the one place a user could pick the
+/// experimental agent again without passing its chip or its callout.
+///
+/// Specified, with a Codex and an Antigravity (ACP) setup in `/tmp` and another Antigravity (ACP) setup in a folder
+/// too deep for any line: in the wide start column, which lists the `/tmp` setups, the ACP setup's row is named with
+/// "Antigravity (ACP) · Experimental", paints the word Experimental, and its hover help opens with the sentence
+/// explaining the badge, ahead of the setup whose folder may be long, and says "Antigravity (ACP) · Experimental"; the
+/// Codex row paints no badge. In the narrow popover, `recent:antigravity` lists an ACP setup named the same way and
+/// painting the badge, and the deep folder's setup paints its badge and "Antigravity (ACP)" whole while the folder
+/// gives way.
+#[gpui::test]
+fn an_experimental_agents_recent_setup_is_badged_wide_and_narrow(cx: &mut TestAppContext) {
+    let setups = history(vec![
+        launched("/tmp", &chosen(LaunchHarness::Codex, None, None, None)),
+        launched(
+            "/tmp",
+            &chosen(LaunchHarness::AntigravityAcp, None, None, None),
+        ),
+        launched(
+            DEEP_FOLDER,
+            &chosen(LaunchHarness::AntigravityAcp, None, None, None),
+        ),
+    ]);
+    let marked = "Antigravity (ACP) · Experimental";
+    let (_helm, cx) = new_in_tmp(cx, &setups);
+    assert!(
+        test_support::drawn(cx, "launcher-command-pane"),
+        "the premise: the wide layout"
+    );
+    let acp = row_naming(cx, "launcher-recent-", marked)
+        .expect("the ACP setup is named with its badge's word");
+    assert!(
+        super::view_tests::shows_badge(cx, &acp),
+        "the ACP setup paints its badge: {:?}",
+        super::view_tests::painted_under(cx, &acp)
+    );
+    let codex_row = row_naming(cx, "launcher-recent-", "Codex").expect("the Codex setup is listed");
+    assert!(
+        !super::view_tests::painted_under(cx, &codex_row)
+            .iter()
+            .any(|text| text.contains("Experimental")),
+        "the Codex setup paints no badge"
+    );
+    // The hover helper takes a static id, and the start column lists only these two setups.
+    let acp = ["launcher-recent-0", "launcher-recent-1"]
+        .into_iter()
+        .find(|id| *id == acp)
+        .expect("one of the two setups");
+    let help = recent_help(cx, acp);
+    assert!(
+        help.as_deref().is_some_and(
+            |help| help.starts_with(super::words::EXPERIMENTAL_HINT) && help.contains(marked)
+        ),
+        "the ACP setup's hover help explains the badge first and names the agent with it: {help:?}"
+    );
+
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    settle(cx);
+    assert!(
+        !test_support::drawn(cx, "launcher-command-pane"),
+        "the premise: the narrow layout"
+    );
+    assert!(
+        search_focused(cx),
+        "the premise: the narrow layout's search field has focus"
+    );
+    super::search_view_tests::type_in(cx, "recent:antigravity");
+    let result = row_naming(cx, "launcher-search-option-", marked)
+        .expect("the narrow result is named with the badge's word");
+    assert!(
+        super::view_tests::shows_badge(cx, &result),
+        "the narrow result paints its badge: {:?}",
+        super::view_tests::painted_under(cx, &result)
+    );
+    let deep = row_naming(cx, "launcher-search-option-", "recorded-sessions")
+        .expect("the deep folder's setup is listed");
+    assert!(
+        super::view_tests::shows_badge(cx, &deep)
+            && super::view_tests::paints_words_whole(cx, &deep, "Antigravity (ACP)"),
+        "the deep folder's result paints its badge and the agent's name whole: {:?}",
+        super::view_tests::painted_under(cx, &deep)
+    );
+}
+
+/// In narrow search results, an experimental recent setup's folder and host take a line of their own under the agent's
+/// name and badge (R-X7A0R). Why this matters: the name and badge must stay whole, and on a shared line they would
+/// leave the folder half the row, so two setups whose folders differ only in their last name would end at the same
+/// ellipsis and look alike to someone choosing between them by sight.
+///
+/// Specified, at the minimum window size with two Antigravity (ACP) setups in folders that differ only in their last
+/// name: `recent:antigravity` lists both, each painting the badge, "Antigravity (ACP)" and its whole folder.
+#[gpui::test]
+fn an_experimental_recent_setups_folder_has_its_own_line_when_narrow(cx: &mut TestAppContext) {
+    let setups = history(
+        SIBLING_FOLDERS
+            .iter()
+            .map(|folder| {
+                launched(
+                    folder,
+                    &chosen(LaunchHarness::AntigravityAcp, None, None, None),
+                )
+            })
+            .collect(),
+    );
+    let (_helm, cx) = new_in_tmp(cx, &setups);
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    settle(cx);
+    assert!(
+        !test_support::drawn(cx, "launcher-command-pane") && search_focused(cx),
+        "the premise: the narrow layout, with its search field focused"
+    );
+    super::search_view_tests::type_in(cx, "recent:antigravity");
+    for folder in SIBLING_FOLDERS {
+        let row = row_naming(cx, "launcher-search-option-", folder)
+            .unwrap_or_else(|| panic!("the setup in {folder} is listed"));
+        assert!(
+            super::view_tests::shows_badge(cx, &row)
+                && super::view_tests::paints_words_whole(cx, &row, "Antigravity (ACP)")
+                && super::view_tests::paints_words_whole(cx, &row, folder),
+            "the setup in {folder} paints its badge, the agent's name and the whole folder: {:?}",
+            super::view_tests::painted_under(cx, &row)
+        );
+    }
+}
+
+/// Two folders that differ only in their last name, each short enough for a line of its own in a narrow result but
+/// not for what the agent's name and badge would leave of a line they shared.
+const SIBLING_FOLDERS: [&str; 2] = [
+    "/home/user/src/workspaces/farhelm/integration/api",
+    "/home/user/src/workspaces/farhelm/integration/web",
+];
+
+/// A folder deep enough that a narrow result's first line cannot hold it, so the experimental recent setup test shows
+/// the agent's name and badge are not what gives way.
+const DEEP_FOLDER: &str = "/tmp/a-checkout-with-a-long-name/services/billing-gateway/integration-tests/fixtures/recorded-sessions";

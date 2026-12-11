@@ -91,9 +91,10 @@ and answering the agent's questions.
 
 ### Start an Antigravity (ACP) session
 
-Choose **Antigravity (ACP) · experimental** on the session launcher's **Agent** tab; a note under its choices says what
-that means. Install the Antigravity CLI and sign in on the host, as for **Antigravity**. An agent can start one for you
-with `farhelm agent create --agent antigravity-acp` ([Approve what agents do](/docs/using/approve-agent-requests/)).
+Choose **Antigravity (ACP)**, the chip with the amber **Experimental** badge, on the session launcher's **Agent** tab;
+an amber warning right under the agent chips says what experimental means here. Install the Antigravity CLI and sign in
+on the host, as for **Antigravity**. An agent can start one for you with `farhelm agent create --agent antigravity-acp`
+([Approve what agents do](/docs/using/approve-agent-requests/)).
 
 It offers Antigravity's Gemini models and efforts. Farhelm sets them through the protocol once the agent has started,
 not as flags. When the agent does not offer the model or effort you chose, it keeps its own. Typing a Gemini model in

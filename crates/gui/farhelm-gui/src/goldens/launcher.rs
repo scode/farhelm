@@ -516,7 +516,9 @@ enum LauncherScene {
     IncompleteCustomQuickLaunch,
     CustomRecents,
     NarrowCustomRecents,
-    RecentFlags { narrow: bool },
+    RecentFlags {
+        narrow: bool,
+    },
     ShellWrapper,
     ShellWrapperNote,
     StaleChoice,
@@ -534,6 +536,10 @@ enum LauncherScene {
     YoloSettingSaved,
     CustomYolo,
     HookSetup,
+    /// Antigravity (ACP) chosen in New, with a recent setup of it in the wide pane, or (narrow) its search result.
+    Experimental {
+        narrow: bool,
+    },
 }
 
 /// A saved ID can be missing for three distinct reasons. The screenshot uses the same draft in every state.
@@ -818,6 +824,19 @@ pub(super) fn launcher_custom_restart_menu(
 /// Keep the source warning and held host visible beside the same form and command pane used by New.
 pub(super) fn launcher_replace_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
     setup(state, LauncherScene::Replace, window, cx);
+}
+
+/// An experimental integration chosen in New, marked the way R-X7A0R asks: the amber badge on its chip and on its
+/// recent setup in the wide pane, or on its search result in the narrow popover, and the amber warning callout right
+/// under the agent choices. No other scene chooses such an agent, so without these nothing pins how the callout and the
+/// badges on those rows look.
+pub(super) fn launcher_experimental_setup(
+    state: &SceneState,
+    narrow: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    setup(state, LauncherScene::Experimental { narrow }, window, cx);
 }
 
 /// Open a template query at the minimum width so the screenshot proves the popover fallback is reachable.
@@ -1211,6 +1230,8 @@ fn open_new_with_claude(
         LauncherScene::ShellWrapper | LauncherScene::ShellWrapperNote
     ) {
         draft.choose_harness(LaunchHarness::Bash, None, None);
+    } else if matches!(scene, LauncherScene::Experimental { .. }) {
+        draft.choose_harness(LaunchHarness::AntigravityAcp, None, None);
     } else if !remembered && !scene.custom_recents() {
         draft.choose_harness(LaunchHarness::Claude, None, None);
     }
@@ -1414,6 +1435,8 @@ fn answer_new_reads(
                 crate::launcher::custom_flag_setups()
             } else if scene.custom_recents() {
                 custom_recents_history()
+            } else if matches!(scene, LauncherScene::Experimental { .. }) {
+                experimental_history()
             } else {
                 launcher_history(scene)
             })
@@ -1561,6 +1584,10 @@ fn answer_new_reads(
     }
     if scene.custom_recents() {
         show_custom_recents(state, scene, window, cx);
+        return;
+    }
+    if let LauncherScene::Experimental { narrow } = scene {
+        show_experimental(state, narrow, window, cx);
         return;
     }
     if let LauncherScene::RecentFlags { narrow } = scene {
@@ -1956,6 +1983,71 @@ fn custom_recents_history() -> serde_json::Value {
         "folders": [], "checkout_config_revision": 1,
     })
 }
+
+/// One earlier Antigravity (ACP) setup in the scene's folder, which the wide pane lists as the draft's matching recent
+/// setup, and one Claude setup the chosen agent filters out.
+fn experimental_history() -> serde_json::Value {
+    let entry = |selection| {
+        json!({
+            "host": 1, "cwd": "/home/user/src/api", "canonical_cwd": "/home/user/src/api", "github_repo": null,
+            "selection": selection, "created_at": 1, "creation_seq": null,
+        })
+    };
+    json!({
+        "launches": [
+            entry(json!({"harness": "antigravity-acp", "permissions": "guarded"})),
+            entry(json!({"harness": "claude", "permissions": "guarded"})),
+        ],
+        "folders": [], "checkout_config_revision": 1,
+    })
+}
+
+/// Capture once the callout and the row's badge both paint. The narrow scene types `antigravity` first, so the
+/// popover lists the agent type's result; the wide scene's row is the recent setup the pane lists first.
+fn show_experimental(state: &SceneState, narrow: bool, window: &mut Window, cx: &mut App) {
+    const RESULT: &str = "Harness: Antigravity (ACP) · Experimental";
+    if narrow {
+        let launcher =
+            entry::open_launcher(window, cx).expect("the launcher is ready for the agent query");
+        let field = launcher.read(cx).search_for_golden();
+        if field.focus_handle(cx).is_focused(window) && field.text(cx).as_ref() != "antigravity" {
+            field.edit_for_golden("antigravity", window, cx);
+        }
+    }
+    let nodes = window.driver_nodes();
+    let row = if narrow {
+        nodes
+            .iter()
+            .find(|node| {
+                node.label.as_deref() == Some(RESULT)
+                    && node
+                        .element_id
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with("launcher-search-option-"))
+            })
+            .and_then(|node| node.element_id.as_deref().map(str::to_owned))
+    } else {
+        Some("launcher-recent-0".to_owned())
+    };
+    let badged = row.is_some_and(|row| {
+        nodes
+            .iter()
+            .any(|node| node.element_id.as_deref() == Some(row.as_str()))
+            && texts_within(nodes, &row).iter().any(|line| {
+                line.text.as_ref() == EXPERIMENTAL_WORD && !line.visible_bounds.is_empty()
+            })
+    });
+    let warned = nodes.iter().any(|node| {
+        node.element_id.as_deref() == Some("launcher-experimental-note")
+            && !node.visible_bounds.is_empty()
+    });
+    if !(badged && warned) {
+        state.after.set(Some(answer_new_reads));
+    }
+}
+
+/// The badge's word, as the launcher draws it.
+const EXPERIMENTAL_WORD: &str = "Experimental";
 
 /// Wait for the saved agent name to paint. The narrow popup gets the same entry by querying its ID.
 fn show_custom_recents(

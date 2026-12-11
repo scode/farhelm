@@ -59,7 +59,7 @@ use super::recents::{RecentRefusal, RecentSurface, recent_hover, wrapper_tail};
 use crate::assets::{Icon, TERMINAL_FONT};
 use crate::components::{
     HoverHelp, OptionRow, Role, ScrollBox, Vertical, chips_and_words, command_field,
-    command_heading, command_icon_tile, key_chip, scroll_detail_page,
+    command_heading, command_icon_tile, key_chip, scroll_detail_page, warn_badge,
 };
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
@@ -67,11 +67,12 @@ use crate::hosts::identity::short_name;
 use crate::launcher::custom_registration::CustomRegistration;
 use crate::launcher::draft::{Field, Install, Mode, Tab};
 use crate::launcher::recents::{
-    SetupKey, destination_label, permission_presentation, setup_key, summary_before_permissions,
-    summary_without_wrapper, wrapper_summary,
+    SetupKey, destination_label, experimental_setup, permission_presentation, setup_key,
+    summary_before_permissions, summary_without_wrapper, wrapper_summary,
 };
 use crate::launcher::request::capitalized;
 use crate::launcher::search::{Inputs, Results, Row, Scope, scoped, search};
+use crate::launcher::words::EXPERIMENTAL_BADGE;
 use crate::prompt::ActionFrame;
 use crate::theme::{self, metrics};
 
@@ -1071,7 +1072,7 @@ fn draw_search_rows(
             }
             let id = format!("launcher-search-option-{index}");
             let words = row.words(SharedString::from(format!("{id}-words")), collections);
-            let label = words.accessible_name();
+            let label = row.label(&words, collections);
             let help = row.help(
                 harness,
                 SharedString::from(format!("{id}-help")),
@@ -1080,10 +1081,20 @@ fn draw_search_rows(
             let refusal = launcher.row_disabled(row, cx);
             let disabled = refusal.is_some();
             let help = match row {
-                Row::Recent { entry, .. } => {
-                    recent_hover(help, entry.selection.wrapper_prefix.is_some(), refusal)
-                }
-                _ => HoverHelp::sentence(refusal.unwrap_or(help)),
+                Row::Recent { entry, .. } => recent_hover(
+                    help,
+                    entry.selection.wrapper_prefix.is_some(),
+                    experimental_setup(&entry.selection),
+                    refusal,
+                ),
+                // A refused experimental row says why first and keeps the sentence that explains its badge after it,
+                // as a refused recent setup keeps its summary (R-4J7VJ).
+                _ => match refusal {
+                    Some(reason) if row.experimental(collections) => {
+                        HoverHelp::paragraphs([reason, help])
+                    }
+                    refusal => HoverHelp::sentence(refusal.unwrap_or(help)),
+                },
             };
             let weak = weak.clone();
             let taken = SearchChoice::new(row, launcher, cx);
@@ -1094,6 +1105,7 @@ fn draw_search_rows(
                     words,
                     query,
                     selected && !disabled,
+                    selected,
                     palette,
                     cx,
                 )
@@ -1102,8 +1114,18 @@ fn draw_search_rows(
                     Row::Recent { entry, placement } => {
                         recent_lines(&id, entry, placement, selected, query, palette, collections)
                     }
-                    Row::Template(_) => words.underline_template_matches(query).into_any_element(),
-                    _ => words.underline_matches(query).into_any_element(),
+                    Row::Template(_) => badged(
+                        words.underline_template_matches(query),
+                        row.experimental(collections),
+                        selected,
+                        palette,
+                    ),
+                    _ => badged(
+                        words.underline_matches(query),
+                        row.experimental(collections),
+                        selected,
+                        palette,
+                    ),
                 }
             };
             children.push(
@@ -1194,6 +1216,30 @@ impl Launcher {
     }
 }
 
+/// A result's words followed by the amber Experimental badge when the row stands for an experimental integration
+/// (R-X7A0R), or the words alone, drawn as before, when it does not. Beside a badge the words truncate and the badge
+/// never shrinks, so a long line gives up its own words to the ellipsis before it hides the warning; on the selected
+/// row's accent fill the badge takes its inverted look. The row's accessible name says the badge's word separately
+/// ([`Row::label`]).
+pub(super) fn badged(
+    words: impl IntoElement,
+    experimental: bool,
+    selected: bool,
+    palette: &theme::Palette,
+) -> AnyElement {
+    if !experimental {
+        return words.into_any_element();
+    }
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .min_w_0()
+        .child(div().min_w_0().truncate().child(words))
+        .child(warn_badge(EXPERIMENTAL_BADGE, selected, palette))
+        .into_any_element()
+}
+
 /// Show the current name of the saved registration. When search matched its ID alone, show that ID beside the name
 /// so a match has visible text to underline. A deleted registration still has its saved ID.
 pub(super) fn recent_agent_words(
@@ -1220,7 +1266,8 @@ pub(super) fn recent_agent_words(
 }
 
 /// Keep a registration's name ahead of the destination in narrow results, where a deep path could otherwise
-/// hide the match. The quieter second line names the saved model, effort and permissions.
+/// hide the match, and an experimental agent's name with its badge ahead of it for the same reason (R-X7A0R). The
+/// quieter second line names the saved model, effort and permissions.
 fn recent_lines(
     id: &str,
     entry: &LaunchHistoryEntry,
@@ -1234,7 +1281,17 @@ fn recent_lines(
     let selection = &entry.selection;
     let (permission, yolo) = permission_presentation(selection);
     let destination = HostText::from_host(destination_label(entry));
-    let first = HostSentence::new(part("destination")).text("Recent setup: ");
+    // An experimental agent's name leads, with its badge right after it, and the destination and host take a line of
+    // their own under both. At the end of one truncating sentence, a deep path would push the name out of view and
+    // leave the badge warning about an agent nobody can read; after the name and badge on the same line, the path
+    // would get half the row, and two setups whose folders differ only at the end would read alike. Only built-in
+    // agent types are experimental, so such a setup is never a registered agent's, whose name already leads.
+    let experimental = experimental_setup(selection);
+    let first = HostSentence::new(part("destination")).text(if experimental {
+        ""
+    } else {
+        "Recent setup: "
+    });
     let registered = selection.custom_agent.is_some();
     let first = if registered {
         recent_agent_words(first, selection, query, collections).text(" · ")
@@ -1247,12 +1304,40 @@ fn recent_lines(
         first.host(&destination)
     };
     let first = first.text(" · ").host(placement);
-    let first = if registered {
-        first
-    } else {
-        recent_agent_words(first.text(" · "), selection, query, collections)
-    };
     let shell = selection.harness.is_shell();
+    let first = if experimental {
+        let agent = recent_agent_words(
+            HostSentence::new(part("agent")).text("Recent setup: "),
+            selection,
+            query,
+            collections,
+        );
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .min_w_0()
+                    .child(div().flex_none().child(agent))
+                    .child(warn_badge(EXPERIMENTAL_BADGE, selected, palette)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(first.underline_matches(query)),
+            )
+            .into_any_element()
+    } else if registered {
+        div().min_w_0().truncate().child(first).into_any_element()
+    } else {
+        let first = recent_agent_words(first.text(" · "), selection, query, collections);
+        div().min_w_0().truncate().child(first).into_any_element()
+    };
     // The old second line's `--fg-1`, and `--on-accent-dim` on the selected row's fill.
     let quiet = if selected {
         palette.on_accent_dim
@@ -1263,7 +1348,7 @@ fn recent_lines(
         .flex()
         .flex_col()
         .min_w_0()
-        .child(div().min_w_0().truncate().child(first))
+        .child(first)
         .child(
             div()
                 .flex()

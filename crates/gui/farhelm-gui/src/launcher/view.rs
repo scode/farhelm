@@ -72,11 +72,11 @@ use super::draft::{
 use super::launch::{self, Request, YoloTarget};
 use super::read_model_catalog;
 use super::request::{Account, Recipes, Refusal, SELECT_REPOSITORY, Target};
-use super::words::{EXPERIMENTAL_NOTE, agent_note};
+use super::words::{EXPERIMENTAL_BADGE, EXPERIMENTAL_NOTE, agent_note};
 use crate::components::{
     Button, Checkbox, DialogFrame, HoverHelp, RadioGroup, RadioOption, Role, Select, SelectOption,
     TabOption, TabStrip, TextInput, TextInputEvent, TextInputState, Tier, return_key_content,
-    scroll_from_controls, scroll_handle,
+    scroll_from_controls, scroll_handle, warn_badge,
 };
 use crate::focus::{self, Mark, ReturnTo};
 use crate::host_text::{self, HostSentence, HostText};
@@ -1873,17 +1873,25 @@ fn section_label(text: &'static str, palette: &theme::Palette) -> Div {
         .child(text)
 }
 
-/// Restart holds its launch kind. Keep the name and mark in the form without offering another editable choice.
+/// Restart holds its launch kind. Keep the name and mark in the form without offering another editable choice. An
+/// experimental integration keeps its amber badge here too, and its name says so (R-X7A0R): Restart with is where a
+/// user re-reads what they are about to run again.
 fn held_harness(
     harness: LaunchHarness,
     name: crate::host_text::Line,
     palette: &theme::Palette,
 ) -> AnyElement {
     let mark = crate::harness::glyph(harness);
+    let experimental = harness.is_experimental();
+    let label = if experimental {
+        format!("Agent: {} · {EXPERIMENTAL_BADGE}", name.accessible_text())
+    } else {
+        format!("Agent: {}", name.accessible_text())
+    };
     div()
         .id("launcher-held-harness")
         .role(Role::Label)
-        .aria_label(format!("Agent: {}", name.accessible_text()))
+        .aria_label(label)
         .flex()
         .items_center()
         .gap(px(6.))
@@ -1897,6 +1905,49 @@ fn held_harness(
                 )),
         )
         .child(name)
+        .when(experimental, |row| {
+            row.child(warn_badge(EXPERIMENTAL_BADGE, false, palette))
+        })
+        .into_any_element()
+}
+
+/// The amber callout an experimental integration draws right under the agent choices (R-X7A0R), shaped like Settings'
+/// Claude trust caution: a 3 px amber bar, an amber edge on the other sides and a dim amber ground, in the theme's
+/// warning tokens rather than red, which the launcher keeps for permission danger (R-QXVGM).
+///
+/// It is a note, not an alert: it is there from the moment the agent is chosen and says nothing new later, so a live
+/// region would only repeat it. It takes no Tab stop (R-E3V4R); its words are its accessible name, and the `⚠` is
+/// decoration the name leaves out.
+fn experimental_callout(palette: &theme::Palette) -> AnyElement {
+    div()
+        .id("launcher-experimental-note")
+        .role(Role::Note)
+        .aria_label(EXPERIMENTAL_NOTE)
+        .flex()
+        .border_t_1()
+        .border_r_1()
+        .border_b_1()
+        .border_color(theme::color(palette.warn_border))
+        .bg(theme::color(palette.warn_bg_dim))
+        .child(div().w(px(3.)).flex_none().bg(theme::color(palette.warn)))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(8.))
+                .text_size(metrics::TEXT_SM)
+                .text_color(theme::color(palette.warn_bright))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(theme::color(palette.warn))
+                        .child("⚠"),
+                )
+                .child(div().flex_1().min_w_0().child(EXPERIMENTAL_NOTE)),
+        )
         .into_any_element()
 }
 
@@ -2044,6 +2095,11 @@ impl Launcher {
         } else {
             fields.push(self.harness_choices(palette, window, cx).into_any_element());
         }
+        // Right under the agent choices, before anything else is decided for the session, so the warning reads as
+        // part of choosing this agent rather than as a footnote under the prompt (R-X7A0R).
+        if harness.is_some_and(LaunchHarness::is_experimental) {
+            fields.push(experimental_callout(palette));
+        }
         let custom = harness.is_some_and(LaunchHarness::uses_custom_catalog);
         if !custom && let Some(error) = &self.catalog_error {
             fields.push(self.catalog_error_line(error, palette, cx));
@@ -2112,9 +2168,6 @@ impl Launcher {
         }
         if let Some(note) = harness.and_then(agent_note) {
             fields.push(help_line(note, palette).into_any_element());
-        }
-        if harness.is_some_and(LaunchHarness::is_experimental) {
-            fields.push(help_line(EXPERIMENTAL_NOTE, palette).into_any_element());
         }
         fields.extend(self.more_options(harness, palette, cx));
         fields

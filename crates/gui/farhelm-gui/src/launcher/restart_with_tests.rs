@@ -1330,3 +1330,90 @@ fn a_held_enter_in_the_model_field_does_nothing(cx: &mut TestAppContext) {
         "a fresh Enter applies the typed id"
     );
 }
+
+/// Restart with of a directly integrated agent's session holds the harness rather than offering chips, and the held
+/// harness is marked as prominently as a chip would be (R-X7A0R: "wherever the harness appears"): it carries the amber
+/// Experimental badge and is named with it, and the amber callout sits right under it, before the model field. Why
+/// this matters: Restart with is how a user relaunches such a session, often days after first choosing it, so without
+/// the marking here they could relaunch it without seeing that it is experimental.
+///
+/// Specified: `a` is an Antigravity (ACP) session offered `resume`. Restart with draws `launcher-held-harness`, named
+/// "Agent: Antigravity (ACP) · Experimental" and painting the badge's word, and `launcher-experimental-note` below it
+/// and above `launcher-model`.
+#[gpui::test]
+fn a_direct_agents_held_harness_is_badged_and_warned(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    a_runs_a_direct_agent(&mut helm, cx, "resume");
+    assert!(restart_with(cx, "a"));
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::AntigravityAcp));
+    let held = "launcher-held-harness";
+    assert_eq!(
+        name_of(cx, held).as_deref(),
+        Some("Agent: Antigravity (ACP) · Experimental")
+    );
+    assert!(
+        super::view_tests::shows_badge(cx, held),
+        "the held harness paints its badge: {:?}",
+        super::view_tests::painted_under(cx, held)
+    );
+    let held = super::view_tests::node_of(cx, held)
+        .expect("the held harness is drawn")
+        .bounds;
+    let callout = super::view_tests::node_of(cx, "launcher-experimental-note")
+        .expect("the callout is drawn")
+        .bounds;
+    let model = super::view_tests::node_of(cx, "launcher-model")
+        .expect("the model field is drawn")
+        .bounds;
+    assert!(
+        callout.top() >= held.bottom() && callout.bottom() <= model.top(),
+        "the callout sits between the held harness and the model field: {held:?} {callout:?} {model:?}"
+    );
+}
+
+/// Clone and Replace with of a directly integrated agent's session open with that agent chosen, so they draw the
+/// amber callout right under the agent choice, before the model field, as New does once it is chosen (R-X7A0R). Why
+/// this matters: both reopen an existing session's setup, where a user may never touch the agent chips at all, so
+/// the warning has to be in place from the moment the launcher opens.
+///
+/// Specified, for Clone and for Replace with of `a`, an Antigravity (ACP) session: the draft's agent is Antigravity
+/// (ACP), and `launcher-experimental-note` sits below the agent choice (its chip, or the held agent where the mode
+/// holds it) and above `launcher-model`.
+#[gpui::test]
+fn a_direct_agents_clone_and_replace_with_warn_right_under_the_agent_choice(
+    cx: &mut TestAppContext,
+) {
+    use super::entry::{open_clone, open_replace_with};
+    type Open = fn(&str, &mut gpui::Window, &mut gpui::App) -> bool;
+    for (mode, open) in [
+        ("Clone", open_clone as Open),
+        ("Replace with", open_replace_with),
+    ] {
+        let (mut helm, cx) = window_with(cx, Some("a"));
+        a_runs_a_direct_agent(&mut helm, cx, "resume");
+        assert!(
+            cx.update(|window, cx| open("a", window, cx)),
+            "{mode} opens"
+        );
+        settle(cx);
+        assert_eq!(
+            draft(cx).agent.harness,
+            Some(LaunchHarness::AntigravityAcp),
+            "{mode}: the premise: the session's agent is chosen"
+        );
+        let node = |cx: &mut VisualTestContext, id| {
+            super::view_tests::node_of(cx, id).map(|node| node.bounds)
+        };
+        let choice = node(cx, "launcher-harness-Antigravity (ACP)")
+            .or_else(|| node(cx, "launcher-held-harness"))
+            .unwrap_or_else(|| panic!("{mode}: the agent choice is drawn"));
+        let callout = node(cx, "launcher-experimental-note")
+            .unwrap_or_else(|| panic!("{mode}: the callout is drawn"));
+        let model = node(cx, "launcher-model")
+            .unwrap_or_else(|| panic!("{mode}: the model field is drawn"));
+        assert!(
+            callout.top() >= choice.bottom() && callout.bottom() <= model.top(),
+            "{mode}: the callout sits between the agent choice and the model field: {choice:?} {callout:?} {model:?}"
+        );
+    }
+}

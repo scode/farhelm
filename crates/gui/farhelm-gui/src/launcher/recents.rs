@@ -34,6 +34,7 @@ use farhelm_proto::{
 };
 
 use super::draft::{checkout_label, harness_label, joined};
+use super::words::EXPERIMENTAL_BADGE;
 use crate::host_text::HostText;
 use crate::permission::words::{launch_effort_label, permission_display};
 
@@ -354,7 +355,18 @@ pub fn selection_summary(selection: &LaunchSelection, collections: &Collections)
     words
 }
 
+/// Whether a recent setup ran an experimental integration, which its row marks with the amber badge (R-X7A0R). A
+/// registered agent's setup never is: only a built-in agent type carries the mark, and only through
+/// `LaunchHarness::is_experimental` (R-48XTJ).
+pub(super) fn experimental_setup(selection: &LaunchSelection) -> bool {
+    selection.custom_agent.is_none() && selection.harness.is_experimental()
+}
+
 /// The choices before the wrapper, or just the harness for a shell. The search row draws the wrapper in its own space.
+///
+/// An experimental integration's name is followed by " · Experimental" here. These words are a recent setup's
+/// accessible name and hover help in both the start column and the search results, and no row draws them, so this is
+/// how a screen reader and the tooltip say what the row's amber badge shows (R-X7A0R, R-4J7VJ).
 pub(super) fn summary_without_wrapper(
     selection: &LaunchSelection,
     collections: &Collections,
@@ -363,7 +375,14 @@ pub(super) fn summary_without_wrapper(
         return format!("{} shell", harness_label(selection.harness));
     }
     let agent = selection.custom_agent.as_deref().map_or_else(
-        || harness_label(selection.harness).to_owned(),
+        || {
+            let label = harness_label(selection.harness);
+            if experimental_setup(selection) {
+                format!("{label} · {EXPERIMENTAL_BADGE}")
+            } else {
+                label.to_owned()
+            }
+        },
         |id| {
             let name = crate::harness::custom_name(id, collections);
             if name.raw() == id {
