@@ -1013,6 +1013,15 @@ retired: R-EPPK8
   above). The TODO entry asked for Shift-click; the maintainer chose Cmd-click, the terminals' gesture, since
   Shift-click has other meanings in the app; source: maintainer decision 2026-12-10, on the planning questions page of
   the `acp-shift-click-tunnel` plan
+- 2026-12-10 (R-X7A0R, R-QXVGM): the maintainer decided that the launcher marks a directly integrated agent prominently
+  rather than quietly, superseding the quiet launcher marking of the 2026-12-08 approval of the `direct-agents` part: an
+  amber Experimental badge wherever the agent appears in the launcher (its chip, search results, recent setups and
+  Restart with's held agent) and an amber warning callout right under the agent chips once it is chosen, while open
+  sessions keep their quiet marking. R-QXVGM now lists the badges and callouts among the launcher's yellow warning
+  colors, so red stays reserved for permission danger. R-X7A0R's summary also gained the agent CLI listing's lack of a
+  field (R-WF3TF), which its detail already said. The trigger was a TODO entry saying nothing in the launcher made
+  Antigravity (ACP)'s experimental state obvious; source: maintainer decision 2026-12-10, at planning of the
+  `acp-launcher-experimental-badge` plan
 
 ## Agent CLI
 

@@ -65,36 +65,25 @@ pub(super) const fn agent_note(harness: LaunchHarness) -> Option<&'static str> {
     }
 }
 
-/// What an experimental integration's harness chip and search row say after its name (R-X7A0R: "the launcher"
-/// marks it). Only the drawn words change: the chip keeps its plain label as its identity, so focus, tests and the
-/// docs' captures that find it by `launcher-harness-<label>` are unaffected.
-pub(crate) const EXPERIMENTAL_SUFFIX: &str = " · experimental";
-
-/// The word of the amber badge an experimental integration's chip, search rows and recent setups draw after its name
-/// (R-X7A0R: "an amber Experimental badge wherever the harness appears"), and which their accessible names add after
-/// the name, " · Experimental", so a screen reader hears the warning the badge shows.
+/// The word of the amber badge an experimental integration's chip, search rows, recent setups and Restart with's held
+/// agent draw after its name (R-X7A0R: "an amber Experimental badge wherever the harness appears"). Their accessible
+/// names add it after the name, " · Experimental", so a screen reader hears the warning the badge shows; the chip keeps
+/// its plain label as its identity, so focus, tests and the docs' captures that find it by `launcher-harness-<label>`
+/// are unaffected.
 pub(crate) const EXPERIMENTAL_BADGE: &str = "Experimental";
 
-/// The sentence an experimental integration's chip and harness search row add to their hover help (R-4J7VJ): what the
-/// badge means for the user, without naming the integration, since only `LaunchHarness::is_experimental` decides it.
-pub(crate) const EXPERIMENTAL_HINT: &str = "It is experimental: not yet expected to give a good experience, and it may change or break between releases.";
+/// The sentence every badged choice adds to its hover help (R-4J7VJ): what the badge means for the user, without
+/// naming the integration, since only `LaunchHarness::is_experimental` decides it. It says "agent integration" rather
+/// than "it" because it also follows a sentence about a model or a template, and a model an experimental integration
+/// borrows is not itself experimental under its ordinary agent.
+pub(crate) const EXPERIMENTAL_HINT: &str = "This agent integration is experimental: not yet expected to give a good experience, and it may change or break between releases.";
 
-/// The note under an experimental integration's choices once it is chosen (R-X7A0R's selection notice), drawn where
-/// [`agent_note`] draws Cursor's. It is decided by `LaunchHarness::is_experimental`, the one place an integration is
-/// marked experimental, never by naming the harness.
-pub(super) const EXPERIMENTAL_NOTE: &str = "Experimental: Farhelm runs this agent through its protocol and draws \
-     the session itself instead of showing the agent's own terminal. It may still change.";
-
-/// A harness's name as its chip and search row draw it: [`harness_label`](super::draft::harness_label), with
-/// [`EXPERIMENTAL_SUFFIX`] for an experimental integration.
-pub(crate) fn choice_label(harness: LaunchHarness) -> String {
-    let label = super::draft::harness_label(harness);
-    if harness.is_experimental() {
-        format!("{label}{EXPERIMENTAL_SUFFIX}")
-    } else {
-        label.to_owned()
-    }
-}
+/// The amber callout under the agent choices once an experimental integration is chosen (R-X7A0R). It names no agent:
+/// `LaunchHarness::is_experimental` is the one place an integration is marked experimental (R-48XTJ), so the words must
+/// fit whichever integration carries the mark.
+pub(super) const EXPERIMENTAL_NOTE: &str = "Experimental: Farhelm drives this agent directly and draws the session \
+     itself instead of showing the agent's own terminal. It is early, not yet expected to give a good experience, and \
+     may change or break between releases. For everyday work, use an agent in terminal mode.";
 
 /// The order the launcher lists agent types in its searches and its model list (the old `HARNESS_SEARCH_ORDER`).
 /// It differs from [`HARNESS_PICKER_ORDER`] only in where Grok sits; both orders predate the GPUI app and are kept.

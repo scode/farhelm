@@ -22,16 +22,17 @@ use super::{
 use crate::assets::{Icon, TERMINAL_FONT};
 use crate::components::{
     HoverHelp, OptionRow, Role, Vertical, chips_and_words, command_glyph, command_row_content,
-    key_chip, scroll_handle,
+    key_chip, scroll_handle, warn_badge,
 };
 use crate::focus::{self, Mark};
 use crate::harness;
 use crate::host_text::{HostSentence, HostText};
 use crate::launcher::draft::harness_label;
 use crate::launcher::recents::{
-    ALL_DEFAULTS, destination_label, explicit_before_permissions, permission_presentation,
-    selection_summary, uses_guarded_default, wrapper_summary,
+    ALL_DEFAULTS, destination_label, experimental_setup, explicit_before_permissions,
+    permission_presentation, selection_summary, uses_guarded_default, wrapper_summary,
 };
+use crate::launcher::words::{EXPERIMENTAL_BADGE, EXPERIMENTAL_HINT};
 use crate::templates::{rows, summary};
 use crate::theme::{self, Palette, metrics};
 
@@ -309,6 +310,7 @@ impl Launcher {
                     let help = super::recent_hover(
                         whole,
                         entry.selection.wrapper_prefix.is_some(),
+                        crate::launcher::recents::experimental_setup(&entry.selection),
                         refusal,
                     );
                     (
@@ -330,14 +332,31 @@ impl Launcher {
                 }
                 StartRow::Template(template) => {
                     let mark = template.mark.appearance(selected, palette);
-                    let (id, label, help, contents) =
-                        template_choice(template, mark, active && !disabled, selected, palette);
-                    (
-                        id,
-                        label,
-                        refusal.map_or(help, HoverHelp::sentence),
-                        contents,
-                    )
+                    let experimental = crate::launcher::search::experimental_template(
+                        &template.name,
+                        self.store.read(cx).collections(),
+                    );
+                    let (id, label, help, contents) = template_choice(
+                        template,
+                        mark,
+                        experimental,
+                        active && !disabled,
+                        selected,
+                        palette,
+                    );
+                    // A refusal comes first, then, for an experimental template, the sentence explaining its badge
+                    // (R-4J7VJ), then the summary. The explanation is a paragraph of its own and comes before the
+                    // summary because the summary's length is the template's to choose: a long wrapper prefix or
+                    // prompt could fill a one-sentence tooltip's line limit, or even a paragraph tooltip's window-high
+                    // card (R-AVV1M, R-VVCRW), before a sentence placed after it.
+                    let help = if experimental {
+                        let hint =
+                            HostSentence::new("launcher-template-hint").text(EXPERIMENTAL_HINT);
+                        HoverHelp::paragraphs(refusal.into_iter().chain([hint, help]))
+                    } else {
+                        HoverHelp::sentence(refusal.unwrap_or(help))
+                    };
+                    (id, label, help, contents)
                 }
             };
             let action = weak.clone();
@@ -499,8 +518,11 @@ fn recent_choice(
     let details = HostSentence::new("launcher-recent-details")
         .host(&HostText::from_host(words))
         .underline_matches(query);
+    // The title wraps rather than clips, so in a narrow pane an experimental agent's badge and a YOLO chip move to a
+    // second line instead of being cut off (R-X7A0R: the badge shows wherever the harness appears).
     let title = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(6.))
         .child(super::recent_agent_words(
@@ -509,6 +531,9 @@ fn recent_choice(
             query,
             collections,
         ))
+        .when(experimental_setup(selection), |line| {
+            line.child(warn_badge(EXPERIMENTAL_BADGE, selected, palette))
+        })
         .when(yolo, |line| {
             // Give red its own background on the accent fill so the selected row keeps the warning.
             line.child(
@@ -546,12 +571,21 @@ fn recent_choice(
 
 /// Explain a result's effect where the group and name alone leave it unclear. The row keeps the same full accessible
 /// name as the narrow popover. Host values pass through HostSentence even when a match is underlined.
+///
+/// `selected` is the highlighted row that Enter would take, which draws the selected inks and the Enter keycap; a
+/// refused row is never that. `filled` is whether the row draws the accent fill, which a highlighted refused row
+/// still does: the experimental badge follows it, so it never shows its resting look on the fill.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the row, how it is highlighted, and the launcher state its words come from, passed through once"
+)]
 pub(super) fn typed_choice(
     launcher: &Launcher,
     row: &Row,
     words: HostSentence,
     query: &str,
     selected: bool,
+    filled: bool,
     palette: &Palette,
     cx: &App,
 ) -> AnyElement {
@@ -562,7 +596,7 @@ pub(super) fn typed_choice(
             launcher.chosen_host(cx),
             query,
             selected,
-            selected,
+            filled,
             format!("{RETURN_KEY} Fill").into(),
             palette,
             launcher.store.read(cx).collections(),
@@ -669,18 +703,35 @@ pub(super) fn typed_choice(
         _ => title.underline_matches(query),
     };
     let title = div().truncate().text_ellipsis_middle().child(title);
+    // A result standing for an experimental integration (its agent type, a model of it, a template or past launch
+    // that chooses it) carries the amber badge after its words, the same badge the narrow results draw
+    // (`super::badged`), so wide and narrow agree (R-X7A0R, R-W091R). The pane is narrow, and a highlighted row also
+    // gives room to the Enter cap, so the badge wraps under the words rather than squeezing them: an ellipsis there
+    // would cut the agent's own name and leave the badge warning about a name nobody can read.
+    let title = if row.experimental(launcher.store.read(cx).collections()) {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .min_w_0()
+            .child(title.min_w_0())
+            .child(warn_badge(EXPERIMENTAL_BADGE, filled, palette))
+            .into_any_element()
+    } else {
+        title.into_any_element()
+    };
     let detail = detail.map(|detail| {
         div()
             .text_size(metrics::TEXT_SM)
             .text_color(theme::color(quiet))
             .child(detail)
+            .into_any_element()
     });
     command_row_content(
         mark.map(|(icon, ink)| launcher_row_mark(icon, ink)),
         None,
-        std::iter::once(title)
-            .chain(detail)
-            .map(IntoElement::into_any_element),
+        std::iter::once(title).chain(detail),
     )
     .when(selected, |row| {
         row.child(key_chip(RETURN_KEY, ink, palette))
@@ -692,10 +743,11 @@ pub(super) fn typed_choice(
 fn template_choice(
     template: &rows::Row,
     (icon, mark): (Icon, theme::Token),
+    experimental: bool,
     active: bool,
     selected: bool,
     palette: &Palette,
-) -> (String, SharedString, HoverHelp, AnyElement) {
+) -> (String, SharedString, HostSentence, AnyElement) {
     let id = format!("launcher-template-{}", template.name);
     let name = HostText::from_host(template.name.as_str());
     let title = HostSentence::new("launcher-template-title").host(&name);
@@ -711,11 +763,24 @@ fn template_choice(
             summary::Part::Host(value) => sentence.host(&HostText::from_host(value.as_str())),
             summary::Part::Mono(value) => sentence.mono(&HostText::from_host(value.as_str())),
         });
+    // A template whose summary names an experimental integration as its agent carries the amber badge beside its
+    // name and says so in its accessible name, as a recent setup of that agent does (R-X7A0R, R-4J7VJ); the caller
+    // adds the hover sentence explaining it. The summary itself is the template editor's, shared with the Templates
+    // list, and stays as it is.
+    let label = if experimental {
+        label.text(format!(" · {EXPERIMENTAL_BADGE}"))
+    } else {
+        label
+    };
     let contents = command_row_content(
         Some(launcher_row_mark(icon, mark)),
         None,
         [
-            div().truncate().child(title).into_any_element(),
+            if experimental {
+                super::badged(title, true, selected, palette)
+            } else {
+                div().truncate().child(title).into_any_element()
+            },
             summary::line("launcher-template-summary", &template.summary)
                 .text_size(metrics::TEXT_SM)
                 .text_color(theme::color(quiet))
@@ -735,7 +800,7 @@ fn template_choice(
     (
         id,
         label.accessible_name(),
-        HoverHelp::sentence(help),
+        help,
         contents.into_any_element(),
     )
 }

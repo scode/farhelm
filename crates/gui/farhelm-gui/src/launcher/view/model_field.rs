@@ -45,6 +45,7 @@ use crate::launcher::model::{
     ModelEnterTarget, ModelOption, NEEDS_HARNESS, OLDER_MODELS, family_target, model_enter_target,
     model_options, owned_elsewhere_message,
 };
+use crate::launcher::words::{EXPERIMENTAL_BADGE, EXPERIMENTAL_HINT};
 use crate::theme;
 
 /// What the model field and its first row say for the agent type's own configured model.
@@ -391,19 +392,40 @@ fn draw_model_rows(
             ModelOption::ShowAll => "launcher-model-show-all".to_owned(),
         };
         let words = row_words(&id, &option, show_all, chosen);
-        let label = words.accessible_name();
+        // A row that names an experimental integration as its agent carries the amber badge after that name, says so
+        // in its accessible name and explains it on hover, as a search result for the same model does (R-X7A0R,
+        // R-4J7VJ). A row without the name (only the chosen agent's models listed) has nothing to mark.
+        let experimental = matches!(&option, ModelOption::Model { harness, .. } if harness.is_experimental())
+            && names_harness(show_all, chosen);
+        let label = if experimental {
+            words
+                .clone()
+                .text(format!(" · {EXPERIMENTAL_BADGE}"))
+                .accessible_name()
+        } else {
+            words.accessible_name()
+        };
         let help = match option {
-            ModelOption::ShowAll => "Switch which agents' models the list shows",
+            ModelOption::ShowAll => "Switch which agents' models the list shows".to_owned(),
+            ModelOption::Model { .. } if experimental => {
+                format!("Use this model for the session. {EXPERIMENTAL_HINT}")
+            }
             ModelOption::HarnessDefault | ModelOption::Model { .. } => {
-                "Use this model for the session"
+                "Use this model for the session".to_owned()
             }
         };
+        let selected = active == Some(index);
         let weak = weak.clone();
         children.push(
             OptionRow::new(id, label, HoverHelp::tooltip(help), Role::ListBoxOption)
                 .in_popover()
-                .selected(active == Some(index))
-                .child(words)
+                .selected(selected)
+                .child(super::search::badged(
+                    words,
+                    experimental,
+                    selected,
+                    palette,
+                ))
                 .on_click(move |_, window, cx| {
                     let option = option.clone();
                     let _ = weak.update(cx, |launcher, cx| launcher.pick_model(option, window, cx));
@@ -417,6 +439,11 @@ fn draw_model_rows(
         highlighted: active_child,
         footer: None,
     }
+}
+
+/// Whether the model rows name each model's agent: when the list shows every agent's models, or no agent is chosen yet.
+fn names_harness(show_all: bool, chosen: Option<LaunchHarness>) -> bool {
+    show_all || chosen.is_none()
 }
 
 /// Row `row`'s words, drawn and named the same way: the default, a model id (host text, escaped) with its agent's name
@@ -433,7 +460,7 @@ fn row_words(
         ModelOption::HarnessDefault => words.text(HARNESS_DEFAULT),
         ModelOption::Model { id, harness, .. } => {
             let words = words.host(&HostText::from_host(id.as_str()));
-            if show_all || chosen.is_none() {
+            if names_harness(show_all, chosen) {
                 words.text(format!(" ({})", harness_label(*harness)))
             } else {
                 words

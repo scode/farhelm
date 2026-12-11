@@ -2202,3 +2202,305 @@ fn an_unchanged_command_template_keeps_the_yolo_question(cx: &mut TestAppContext
         "cmd-other",
     );
 }
+
+/// The id of the search result a fresh frame names `name`, if one is drawn.
+fn result_named(cx: &mut VisualTestContext, name: &str) -> Option<String> {
+    test_support::frame(cx)
+        .into_iter()
+        .find(|node| {
+            node.label.as_deref() == Some(name)
+                && node
+                    .element_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with("launcher-search-option-"))
+        })
+        .and_then(|node| node.element_id.map(|id| id.to_string()))
+}
+
+/// An experimental integration's search result carries the amber Experimental badge in the wide command pane and in
+/// the narrow popover alike (R-X7A0R: "wherever the harness appears"; R-W091R, R-KJ5VF: the two layouts agree), and
+/// its accessible name says so. Why this matters: search is the keyboard way to choose an agent, and a result that
+/// looked like its terminal-mode sibling would let a user pick the experimental one without ever seeing the warning
+/// the chip shows.
+///
+/// Specified, at 1080 by 900 (the command pane) and at the minimum window size (the popover): typing `antigravity`
+/// lists a result named "Harness: Antigravity (ACP) · Experimental" that paints the word Experimental after its
+/// words, and a result named "Harness: Antigravity" that paints no badge. Highlighted with Down, where the wide row
+/// also makes room for its Enter cap, the ACP result still paints its badge and "Antigravity (ACP)" whole, so the
+/// badge never stands beside a name the row cut away.
+#[gpui::test]
+fn an_experimental_agents_result_is_badged_wide_and_narrow(cx: &mut TestAppContext) {
+    for (layout, size) in [
+        ("wide", gpui::size(gpui::px(1080.), gpui::px(900.))),
+        ("narrow", crate::bootstrap::MIN_WINDOW_SIZE),
+    ] {
+        let (_helm, cx) = new_launcher(cx);
+        cx.simulate_resize(size);
+        settle(cx);
+        assert_eq!(
+            test_support::drawn(cx, "launcher-command-pane"),
+            layout == "wide",
+            "the premise: the {layout} layout"
+        );
+        assert!(
+            search_focused(cx),
+            "{layout}: the premise: the command field has focus"
+        );
+        type_in(cx, "antigravity");
+        let acp = result_named(cx, "Harness: Antigravity (ACP) · Experimental")
+            .unwrap_or_else(|| panic!("{layout}: the ACP result is named with its badge"));
+        assert!(
+            super::view_tests::shows_badge(cx, &acp),
+            "{layout}: the ACP result paints its badge: {:?}",
+            super::view_tests::painted_under(cx, &acp)
+        );
+        let plain = result_named(cx, "Harness: Antigravity")
+            .unwrap_or_else(|| panic!("{layout}: the terminal-mode result is listed"));
+        assert!(
+            !super::view_tests::painted_under(cx, &plain)
+                .iter()
+                .any(|text| text.contains("Experimental")),
+            "{layout}: the terminal-mode result paints no badge"
+        );
+        keys(cx, "down");
+        assert_eq!(
+            selected_state(cx, &acp),
+            Some(true),
+            "{layout}: the premise: Down highlighted the ACP result"
+        );
+        assert!(
+            super::view_tests::shows_badge(cx, &acp)
+                && super::view_tests::paints_words_whole(cx, &acp, "Antigravity (ACP)"),
+            "{layout}: the highlighted ACP result paints its name and badge whole: {:?}",
+            super::view_tests::painted_under(cx, &acp)
+        );
+    }
+}
+
+/// The id and accessible name of the first search result a fresh frame names with `start`.
+fn result_starting(cx: &mut VisualTestContext, start: &str) -> Option<(String, String)> {
+    test_support::frame(cx).into_iter().find_map(|node| {
+        let id = node.element_id?;
+        let label = node.label?;
+        (id.starts_with("launcher-search-option-") && label.starts_with(start))
+            .then(|| (id.to_string(), label.to_string()))
+    })
+}
+
+/// Answer the launcher's opening reads in one pass: its history read (`GET /api/launch-history`) with `history`, its
+/// catalog read (`GET /api/launch-catalog`) with `catalog`, and everything else with plain success. The launcher sends
+/// both reads as it opens, so answering them one helper at a time does not work: whichever helper runs first answers
+/// the other read with an empty body as one of the "everything else" commands, and the second helper then finds
+/// nothing to answer.
+fn answer_history_and_catalog(
+    helm: &mut farhelm_helm_client::fake::FakeHelm,
+    cx: &mut VisualTestContext,
+    history: &serde_json::Value,
+    catalog: &serde_json::Value,
+) {
+    cx.run_until_parked();
+    let (mut history_read, mut catalog_read) = (false, false);
+    for command in helm.commands() {
+        if command.path.starts_with("/api/launch-history") {
+            history_read = true;
+            helm.reply(command.id, 200, Some(history.clone()));
+        } else if command.path.ends_with("launch-catalog") {
+            catalog_read = true;
+            helm.reply(command.id, 200, Some(catalog.clone()));
+        } else {
+            helm.reply(command.id, 200, None);
+        }
+    }
+    assert!(
+        history_read && catalog_read,
+        "the premise: the launcher read its history ({history_read}) and the catalog ({catalog_read})"
+    );
+    settle(cx);
+}
+
+/// With an experimental integration chosen, its model results carry the amber badge too, in the wide command pane
+/// and in the narrow popover alike: a catalog model it borrows and a model only a past launch of it used (R-X7A0R,
+/// R-W091R, R-KJ5VF). Why this matters: picking a model row chooses its agent type, so an unmarked model row would be a
+/// way to pick the experimental agent past every badge, and the two rows are drawn by separate code in each layout.
+///
+/// Specified, with Antigravity (ACP) chosen in `/tmp`, a catalog offering the Antigravity model `gemini-4-neon` and a
+/// past Antigravity (ACP) launch with `gemini-old`, at 1080 by 900 and at the minimum window size: typing `gemini`
+/// lists a result for each model whose name ends with " · Experimental" and which paints the whole badge, and the
+/// hover help of each ends with the sentence that explains the badge.
+#[gpui::test]
+fn an_experimental_agents_models_are_badged_wide_and_narrow(cx: &mut TestAppContext) {
+    use super::recents_view_tests::{chosen, history, launched};
+    use super::view_tests::{fixture_hosts, launcher_with_hosts};
+
+    let acp = LaunchHarness::AntigravityAcp;
+    let catalog = serde_json::json!([
+        {"id": "gemini-4-neon", "family": "neon", "harness": "antigravity", "efforts": ["low", "high"]},
+    ]);
+    for (layout, size) in [
+        ("wide", gpui::size(gpui::px(1080.), gpui::px(900.))),
+        ("narrow", crate::bootstrap::MIN_WINDOW_SIZE),
+    ] {
+        let mut draft = LaunchDraft::new(Some(1), "/tmp".into(), None);
+        draft.choose_harness(acp, None, None);
+        let (mut helm, cx) = launcher_with_hosts(cx, draft, fixture_hosts(&[0]));
+        answer_history_and_catalog(
+            &mut helm,
+            cx,
+            &history(vec![launched(
+                "/tmp",
+                &chosen(acp, Some("gemini-old"), None, None),
+            )]),
+            &catalog,
+        );
+        cx.simulate_resize(size);
+        settle(cx);
+        assert_eq!(
+            test_support::drawn(cx, "launcher-command-pane"),
+            layout == "wide",
+            "the premise: the {layout} layout"
+        );
+        assert!(
+            search_focused(cx),
+            "{layout}: the premise: the command field has focus"
+        );
+        type_in(cx, "gemini");
+        for model in ["Model: gemini-4-neon", "Model: gemini-old"] {
+            let (id, label) =
+                result_starting(cx, model).unwrap_or_else(|| panic!("{layout}: {model} is listed"));
+            assert!(
+                label.ends_with(" · Experimental"),
+                "{layout}: {model} is named with its badge: {label}"
+            );
+            assert!(
+                super::view_tests::shows_badge(cx, &id),
+                "{layout}: {model} paints its whole badge: {:?}",
+                super::view_tests::painted_under(cx, &id)
+            );
+            let id: &'static str = [
+                "launcher-search-option-0",
+                "launcher-search-option-1",
+                "launcher-search-option-2",
+                "launcher-search-option-3",
+            ]
+            .into_iter()
+            .find(|known| *known == id)
+            .expect("one of the first four results");
+            let help = super::recents_view_tests::recent_help(cx, id);
+            assert!(
+                help.as_deref()
+                    .is_some_and(|help| help.ends_with(super::words::EXPERIMENTAL_HINT)),
+                "{layout}: {model}'s hover help explains the badge: {help:?}"
+            );
+        }
+    }
+}
+
+/// A templates collection holding `acp-review`, which chooses Antigravity (ACP), and `codex-review`, which chooses
+/// Codex, for the experimental template test.
+fn experimental_templates() -> farhelm_proto::ui_channel::CollectionState {
+    use farhelm_proto::launcher::{LaunchTemplate, TemplateFields};
+    use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry};
+    let all = [
+        ("acp-review", LaunchHarness::AntigravityAcp),
+        ("codex-review", LaunchHarness::Codex),
+    ]
+    .map(|(name, agent)| LaunchTemplate {
+        name: name.into(),
+        fields: TemplateFields {
+            agent: Some(agent),
+            ..TemplateFields::default()
+        },
+    });
+    CollectionState {
+        collection: Collection::Templates,
+        meta: test_support::meta(&["acp-review", "codex-review"]),
+        entries: all
+            .iter()
+            .map(|template| KeyedEntry {
+                key: template.name.clone(),
+                value: serde_json::to_value(template).unwrap(),
+            })
+            .collect(),
+    }
+}
+
+/// A template that chooses an experimental integration is marked wherever the launcher lists it: in the start column
+/// and in `tl:` results, wide and narrow (R-X7A0R; R-W091R, R-KJ5VF: the two layouts agree). Why this matters: applying
+/// the template chooses its agent type, and the start column's summary names the agent, so an unmarked row would
+/// name the experimental agent without its badge and offer a way to pick it past every warning.
+///
+/// Specified, with templates `acp-review` (Antigravity (ACP)) and `codex-review` (Codex): in the wide start column,
+/// `launcher-template-acp-review` is named "Template: acp-review · Experimental", paints the whole badge, and its hover
+/// help opens with the sentence explaining it, ahead of the summary whose length the template decides, while `launcher-template-codex-review` is named plainly and paints no
+/// badge. At 1080 by 900 and at the minimum window size, `tl:review` lists "Template: acp-review · Experimental"
+/// painting the whole badge and "Template: codex-review" without one.
+#[gpui::test]
+fn an_experimental_template_is_badged_in_the_start_column_and_results(cx: &mut TestAppContext) {
+    for (layout, size) in [
+        ("wide", gpui::size(gpui::px(1080.), gpui::px(900.))),
+        ("narrow", crate::bootstrap::MIN_WINDOW_SIZE),
+    ] {
+        let (mut helm, cx) = launcher_with_these_templates(
+            cx,
+            experimental_templates(),
+            LaunchDraft::new(Some(1), "~".into(), None),
+        );
+        answer_catalog(&mut helm, cx, Some(serde_json::json!([])));
+        cx.simulate_resize(size);
+        settle(cx);
+        assert_eq!(
+            test_support::drawn(cx, "launcher-command-pane"),
+            layout == "wide",
+            "the premise: the {layout} layout"
+        );
+        if layout == "wide" {
+            let acp = "launcher-template-acp-review";
+            assert_eq!(
+                name_of(cx, acp).as_deref(),
+                Some("Template: acp-review · Experimental")
+            );
+            assert!(
+                super::view_tests::shows_badge(cx, acp),
+                "the start column's template paints its whole badge: {:?}",
+                super::view_tests::painted_under(cx, acp)
+            );
+            let help = super::recents_view_tests::recent_help(cx, acp);
+            assert!(
+                help.as_deref()
+                    .is_some_and(|help| help.starts_with(super::words::EXPERIMENTAL_HINT)),
+                "the template's hover help explains the badge ahead of its summary: {help:?}"
+            );
+            let codex = "launcher-template-codex-review";
+            assert_eq!(
+                name_of(cx, codex).as_deref(),
+                Some("Template: codex-review")
+            );
+            assert!(
+                !super::view_tests::painted_under(cx, codex)
+                    .iter()
+                    .any(|text| text.contains("Experimental")),
+                "a terminal-mode agent's template paints no badge"
+            );
+        }
+        assert!(
+            search_focused(cx),
+            "{layout}: the premise: the command field has focus"
+        );
+        type_in(cx, "tl:review");
+        let acp = result_named(cx, "Template: acp-review · Experimental")
+            .unwrap_or_else(|| panic!("{layout}: the ACP template is named with its badge"));
+        assert!(
+            super::view_tests::shows_badge(cx, &acp),
+            "{layout}: the ACP template result paints its whole badge: {:?}",
+            super::view_tests::painted_under(cx, &acp)
+        );
+        let codex = result_named(cx, "Template: codex-review")
+            .unwrap_or_else(|| panic!("{layout}: the Codex template is listed plainly"));
+        assert!(
+            !super::view_tests::painted_under(cx, &codex)
+                .iter()
+                .any(|text| text.contains("Experimental")),
+            "{layout}: the Codex template result paints no badge"
+        );
+    }
+}

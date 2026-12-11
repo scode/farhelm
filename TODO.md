@@ -187,10 +187,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
-- **Mark Antigravity (ACP) clearly as experimental in the launcher.** There is no visual indication that Antigravity
-  (ACP) is currently experimental when selecting or using it in the launcher. Make it obvious that it is experimental
-  and not yet expected to provide a good experience. Plan: `plans/queue/acp-launcher-experimental-badge.md`.
-
 - **Add initial slash commands and a slash-command menu to experimental ACP sessions.** With the new experimental ACP
   support, there do not seem to be any slash commands at all, or nothing intercepts `/` to show a menu of commands, so
   the interface feels dead. Add the first few slash commands to begin with, such as clearing, setting effort, and

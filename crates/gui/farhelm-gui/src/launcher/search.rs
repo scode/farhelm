@@ -43,13 +43,15 @@ use farhelm_proto::launcher::{
 use farhelm_proto::session_requests::{LaunchHistoryEntry, LaunchHistoryReply};
 use farhelm_proto::ui_channel::HostView;
 use farhelm_proto::{GithubRepo, LaunchEffort, LaunchHarness, LaunchPermission};
-use gpui::ElementId;
+use gpui::{ElementId, SharedString};
 
 use super::draft::{Tab, harness_label, repo_identifier};
 use super::model::OLDER_MODELS;
 use super::recents::{RecentFilter, destination_label, placement, ranked, selection_summary};
 use super::view::host_name_with_phase;
-use super::words::{HARNESS_SEARCH_ORDER, guarded_permission_help};
+use super::words::{
+    EXPERIMENTAL_BADGE, EXPERIMENTAL_HINT, HARNESS_SEARCH_ORDER, guarded_permission_help,
+};
 use crate::host_text::{HostSentence, HostText};
 use crate::permission::words::{
     DEFAULT_EFFORT_HELP, DEFAULT_EFFORT_WORD, effort_label, effort_word, permission_tooltip,
@@ -247,6 +249,21 @@ pub enum Row {
     Github(GithubRepo),
 }
 
+/// Whether the stored template named `name` runs an experimental integration: it sets a built-in agent type that
+/// `LaunchHarness::is_experimental` marks, and no registered agent, whose name its summary shows instead
+/// (`crate::templates::summary::parts`). A name the store no longer holds is not marked.
+pub(super) fn experimental_template(name: &str, collections: &Collections) -> bool {
+    collections
+        .get::<farhelm_proto::launcher::LaunchTemplate>(name)
+        .is_some_and(|template| {
+            !matches!(template.fields.custom_agent, Some(Some(_)))
+                && template
+                    .fields
+                    .agent
+                    .is_some_and(LaunchHarness::is_experimental)
+        })
+}
+
 /// The groups rows are shown in, in this order; an empty group is left out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
@@ -323,7 +340,7 @@ impl Row {
                 } else {
                     "Harness"
                 };
-                sentence.text(format!("{label}: {}", super::words::choice_label(*harness)))
+                sentence.text(format!("{label}: {}", harness_label(*harness)))
             }
             Row::CustomAgent { id, label } => sentence
                 .host(label)
@@ -372,6 +389,36 @@ impl Row {
         }
     }
 
+    /// Whether the row stands for an experimental integration, which its view marks with the amber badge after its
+    /// words (R-X7A0R): an agent type row, a model row or a template row (choosing either chooses its agent type), or
+    /// a recent setup that ran one. A recent setup or template of a registered agent never is: only built-in agent
+    /// types are marked, by `LaunchHarness::is_experimental` alone (R-48XTJ). A template row is looked up by name in
+    /// `collections`, as its view looks up its mark.
+    pub fn experimental(&self, collections: &Collections) -> bool {
+        match self {
+            Row::Harness(harness)
+            | Row::Model { harness, .. }
+            | Row::HistoryModel { harness, .. } => harness.is_experimental(),
+            Row::Recent { entry, .. } => super::recents::experimental_setup(&entry.selection),
+            Row::Template(name) => experimental_template(name, collections),
+            _ => false,
+        }
+    }
+
+    /// The row's accessible name: its [`words`](Self::words), then " · Experimental" for a row whose view draws the
+    /// badge, so a screen reader hears what the badge shows. A recent setup's words already say it, through the agent
+    /// word of its summary (`super::recents::summary_without_wrapper`), so they are left as they are.
+    pub fn label(&self, words: &HostSentence, collections: &Collections) -> SharedString {
+        if self.experimental(collections) && !matches!(self, Row::Recent { .. }) {
+            words
+                .clone()
+                .text(format!(" · {EXPERIMENTAL_BADGE}"))
+                .accessible_name()
+        } else {
+            words.accessible_name()
+        }
+    }
+
     /// The row's hover help, the old app's (`search_result_tooltip`). A Guarded row explains the chosen agent's guarded
     /// mode, or says to choose an agent first; a name row repeats the name, escaped like the row itself.
     pub fn help(
@@ -392,9 +439,21 @@ impl Row {
             Row::Harness(harness) if harness.is_shell() => {
                 format!("Start a {} shell", harness_label(*harness))
             }
+            // An experimental integration's row explains its badge, as its chip does (R-4J7VJ).
+            Row::Harness(harness) if harness.is_experimental() => {
+                format!("Use this agent for the session. {EXPERIMENTAL_HINT}")
+            }
             Row::Harness(_) => "Use this agent for the session".to_owned(),
             Row::CustomAgent { .. } => "Use this registered agent for the session".to_owned(),
+            // A template or model of an experimental integration explains the badge its row carries, as the agent
+            // type's row does.
+            Row::Template(_) if self.experimental(collections) => {
+                format!("Apply this template's settings to the draft. {EXPERIMENTAL_HINT}")
+            }
             Row::Template(_) => "Apply this template's settings to the draft".to_owned(),
+            Row::Model { .. } | Row::HistoryModel { .. } if self.experimental(collections) => {
+                format!("Use this model for the session. {EXPERIMENTAL_HINT}")
+            }
             Row::Model { .. } | Row::HistoryModel { .. } => {
                 "Use this model for the session".to_owned()
             }

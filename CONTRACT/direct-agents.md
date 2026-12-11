@@ -1,6 +1,6 @@
 +++
 kind = "area"
-scope = "Experimental directly integrated agents (Antigravity (ACP) first): quiet experimental callouts, the terminal-styled direct-agent surface and its ask bar, prompt queue and copy, escaping, host-side durability, the bounded journal and its gap notice, the transcript after exit, shell tabs beside it"
+scope = "Experimental directly integrated agents (Antigravity (ACP) first): experimental marking (prominent in the launcher, quiet in open sessions), the terminal-styled direct-agent surface and its ask bar, prompt queue and copy, escaping, host-side durability, the bounded journal and its gap notice, the transcript after exit, shell tabs beside it"
 +++
 
 # Directly integrated agents
@@ -15,9 +15,10 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 
 **Experimental, and marked as such**
 
-- R-X7A0R: Directly integrated agents are experimental and quietly marked so: the launcher, the session's `Agent` tab
-  (an `exp` chip), a dim first-line notice in the session, the status line (`· exp`) and their own Settings → Agents
-  page.
+- R-X7A0R: Directly integrated agents are experimental and marked so: prominently in the launcher (an amber Experimental
+  badge wherever the harness appears and an amber warning callout below the agent chips when selected), quietly in open
+  sessions (the Agent tab's exp chip, a dim first-line notice, and · exp on the status line), and on their own Settings
+  → Agents page; the agent CLI listing gains no field (R-WF3TF).
 - R-GB343: A directly integrated session's main surface is the direct-agent surface, not a terminal; its shell tabs are
   ordinary terminals in the session's directory.
 
@@ -47,14 +48,36 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 
 ## Rules
 
-### R-X7A0R: Experimental callouts
+### R-X7A0R: Experimental marking
 
-The callouts are quiet: they cost no steady-state height in the session view (R-HD5JQ) and keep its top row's fit
-(R-57121). The empty-fleet Welcome pane leaves experimental agents out (R-TSY1J). The agent CLI says so only through the
-agent's display name (`Antigravity (ACP)`); its listing gains no field (R-WF3TF).
+The launcher is where a user chooses the agent, so its marking is prominent. "Wherever the harness appears" covers the
+agent's chip, its search results in the wide and narrow layouts (the agent type, its catalog and past-launch models, and
+templates that choose it), the model list's rows that name it, recent setups that ran it, and the held agent of Restart
+with: the places where the user chooses it. Text that names the agent once it is chosen (the initial prompt's
+placeholder and note, the model field's hint, More options, the YOLO question, the main action's name) carries no badge,
+since the badge on the chip (or on the held agent) and the callout are on screen beside it. Since the badge is a
+warning, each badged place also says "Experimental" in its accessible name (R-R6TZG). In Restart with the held agent
+stands where the agent chips stand, so the callout sits below it. The callout says the integration is early, not yet
+expected to give a good experience and may change or break between releases, and points to an agent in terminal mode for
+everyday work; it is a note rather than an alert, since it says nothing new after it appears, and takes no Tab stop
+(R-E3V4R). Its words name no agent, since what is experimental comes from the agent type alone (R-48XTJ).
+
+In an open session the marking stays quiet: it costs no steady-state height in the session view (R-HD5JQ) and keeps its
+top row's fit (R-57121). The empty-fleet Welcome pane leaves experimental agents out (R-TSY1J). The agent CLI says so
+only through the agent's display name (`Antigravity (ACP)`); its listing gains no field (R-WF3TF).
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::antigravity_acp_borrows_antigravity_models_and_is_experimental,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agents_main_surface_is_its_transcript_and_its_tabs_stay_terminals,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::an_experimental_agent_is_badged_and_warned_right_under_the_agent_choices,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::an_experimental_agents_result_is_badged_wide_and_narrow,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::an_experimental_agents_models_are_badged_wide_and_narrow,
+test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::an_experimental_agents_recent_setup_is_badged_wide_and_narrow,
+test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::an_experimental_recent_setups_folder_has_its_own_line_when_narrow,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_held_harness_is_badged_and_warned,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::experimental_rows_are_flagged_named_and_explained,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::an_experimental_template_is_badged_in_the_start_column_and_results,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::an_experimental_agents_model_list_rows_are_badged,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_clone_and_replace_with_warn_right_under_the_agent_choice,
 review
 
 ### R-GB343: The main surface and its shell tabs

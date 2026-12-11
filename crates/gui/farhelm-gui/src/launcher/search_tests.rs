@@ -1419,3 +1419,74 @@ fn unavailable_templates_are_the_reason_under_tl() {
     );
     assert_eq!(draft.search("codex").reason, None, "only under tl:");
 }
+
+/// Which search rows draw the Experimental badge, and what they then say to a screen reader and on hover (R-X7A0R,
+/// R-4J7VJ). Why: the views draw the badge wherever [`Row::experimental`] holds and name the row through
+/// [`Row::label`], so a row that lost the flag would drop the badge and its spoken word together, and only a built-in
+/// agent type carries the mark (`super::recents::experimental_setup`).
+///
+/// Specified: the Antigravity (ACP) agent type, a catalog model of it and a past launch's model of it are
+/// experimental, and so is a recent setup that ran it; the terminal Antigravity's rows are not, and neither is a recent
+/// setup of a registered custom agent, whatever agent type its selection carries. An experimental non-recent row's
+/// name ends with " · Experimental" after its words; a recent setup's name is its words unchanged. The Antigravity
+/// (ACP) row's hover help ends with the sentence that explains the badge.
+#[test]
+fn experimental_rows_are_flagged_named_and_explained() {
+    use super::words::{EXPERIMENTAL_BADGE, EXPERIMENTAL_HINT};
+    use farhelm_helm_client::Collections;
+
+    let collections = Collections::default();
+    let acp = LaunchHarness::AntigravityAcp;
+    let model = |harness| Row::Model {
+        id: "gemini-4-neon".into(),
+        harness,
+        latest: true,
+    };
+    for row in [
+        Row::Harness(acp),
+        model(acp),
+        history_model("gemini-3-pro", acp),
+    ] {
+        assert!(row.experimental(&collections), "{row:?}");
+        let words = row.words("row", &collections);
+        assert_eq!(
+            row.label(&words, &collections),
+            format!("{} · {EXPERIMENTAL_BADGE}", words.accessible_name()),
+            "{row:?}"
+        );
+    }
+    let terminal = LaunchHarness::Antigravity;
+    for row in [
+        Row::Harness(terminal),
+        model(terminal),
+        history_model("gemini-3-pro", terminal),
+    ] {
+        assert!(!row.experimental(&collections), "{row:?}");
+        let words = row.words("row", &collections);
+        assert_eq!(
+            row.label(&words, &collections),
+            words.accessible_name(),
+            "{row:?}"
+        );
+    }
+
+    let ran_acp = recent(launch("/tmp", acp, None));
+    assert!(ran_acp.experimental(&collections));
+    let words = ran_acp.words("row", &collections);
+    assert_eq!(ran_acp.label(&words, &collections), words.accessible_name());
+    let mut custom = launch("/tmp", acp, None);
+    custom.selection.custom_agent = Some("my-agent".into());
+    assert!(
+        !recent(custom).experimental(&collections),
+        "a custom agent's setup is not badged"
+    );
+
+    let help = Row::Harness(acp)
+        .help(Some(acp), "help", &collections)
+        .accessible_name();
+    assert!(help.ends_with(EXPERIMENTAL_HINT), "{help}");
+    let plain = Row::Harness(terminal)
+        .help(Some(terminal), "help", &collections)
+        .accessible_name();
+    assert!(!plain.contains(EXPERIMENTAL_HINT), "{plain}");
+}

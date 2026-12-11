@@ -4116,3 +4116,210 @@ fn the_launchers_paths_and_command_are_monospace_beside_words_in_the_interface_f
         }
     });
 }
+
+/// The node a fresh frame drew as `id`, for checks of where it sits and what it reports.
+pub(super) fn node_of(cx: &mut VisualTestContext, id: &str) -> Option<gpui::DriverNode> {
+    test_support::frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some(id))
+}
+
+/// Every string a fresh frame painted under the element drawn as `id` (itself included), in paint order. A badge drawn
+/// beside an element's words shows up here as its own text.
+pub(super) fn painted_under(cx: &mut VisualTestContext, id: &str) -> Vec<String> {
+    texts_under(cx, id)
+        .into_iter()
+        .map(|text| text.text.to_string())
+        .collect()
+}
+
+/// Whether the element drawn as `id` paints the Experimental badge's word whole: the exact word, so not cut to an
+/// ellipsis, and not clipped ([`painted_whole`]).
+pub(super) fn shows_badge(cx: &mut VisualTestContext, id: &str) -> bool {
+    texts_under(cx, id)
+        .iter()
+        .any(|text| text.text.as_ref() == super::words::EXPERIMENTAL_BADGE && painted_whole(text))
+}
+
+/// Whether the element drawn as `id` paints a text line holding `words` whole. A badge must never stand beside an
+/// agent name the row cut away, so the badge tests also check the name this way. A line cut to an ellipsis no longer
+/// holds the words it lost, and a clipped one fails [`painted_whole`].
+pub(super) fn paints_words_whole(cx: &mut VisualTestContext, id: &str, words: &str) -> bool {
+    texts_under(cx, id)
+        .iter()
+        .any(|text| text.text.contains(words) && painted_whole(text))
+}
+
+/// Whether a painted text line shows all of itself: its visible bounds as large as its bounds, so no row too narrow
+/// for it clipped it. A line clipped away entirely would still be in the driver's list, which is why the bounds are
+/// compared. The two sizes come out of separate float sums (79.19999 against 79.20001 was observed), so they are
+/// compared to half a pixel.
+fn painted_whole(text: &gpui::DriverText) -> bool {
+    let whole =
+        |visible: gpui::Pixels, drawn: gpui::Pixels| visible.as_f32() >= drawn.as_f32() - 0.5;
+    whole(text.visible_bounds.size.width, text.bounds.size.width)
+        && whole(text.visible_bounds.size.height, text.bounds.size.height)
+}
+
+/// Every text line a fresh frame painted under the element drawn as `id` (itself included), in paint order.
+fn texts_under(cx: &mut VisualTestContext, id: &str) -> Vec<gpui::DriverText> {
+    let nodes = test_support::frame(cx);
+    let Some(root) = nodes
+        .iter()
+        .position(|node| node.element_id.as_deref() == Some(id))
+    else {
+        return Vec::new();
+    };
+    let under = |mut index: usize| loop {
+        if index == root {
+            return true;
+        }
+        match nodes[index].parent {
+            Some(parent) => index = parent,
+            None => return false,
+        }
+    };
+    (0..nodes.len())
+        .filter(|&index| under(index))
+        .flat_map(|index| nodes[index].texts.iter().cloned())
+        .collect()
+}
+
+/// An experimental integration is marked where it is chosen (R-X7A0R, R-QXVGM): its chip carries the amber
+/// Experimental badge from the start, and choosing it puts the amber callout right under the agent choices, before the
+/// model and prompt, rather than as a quiet line under the prompt that a user had already scrolled past. Why this
+/// matters: the TODO this answers is that nothing in the launcher made Antigravity (ACP)'s experimental state obvious
+/// when choosing it; a badge or callout that dropped out, moved below the prompt, or turned into an alert or a Tab stop
+/// would undo that or break R-E3V4R's Tab path.
+///
+/// Specified, on New: the Antigravity (ACP) chip is named "Antigravity (ACP) · Experimental" and paints the badge's
+/// word, while the Antigravity chip is named and painted plainly; no callout is drawn before an agent is chosen. After
+/// a click on the Antigravity (ACP) chip, `launcher-experimental-note` is drawn as a note (never an alert), named by
+/// the callout's words, which name no agent; it is not focusable; it sits below the chip and above the model field
+/// and the prompt row. Choosing Antigravity takes the callout away, and the Antigravity (ACP) chip's hover help ends
+/// with the sentence that explains its badge.
+#[gpui::test]
+fn an_experimental_agent_is_badged_and_warned_right_under_the_agent_choices(
+    cx: &mut TestAppContext,
+) {
+    let note = super::words::EXPERIMENTAL_NOTE;
+    let acp = "launcher-harness-Antigravity (ACP)";
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
+    answer_catalog(
+        &mut helm,
+        cx,
+        Some(serde_json::json!([
+            {"id":"gemini-4-neon", "family":"neon", "harness":"antigravity", "efforts":["low", "high"]},
+        ])),
+    );
+    assert_eq!(
+        name_of(cx, acp).as_deref(),
+        Some("Antigravity (ACP) · Experimental")
+    );
+    assert!(
+        shows_badge(cx, acp),
+        "the chip paints its badge: {:?}",
+        painted_under(cx, acp)
+    );
+    assert_eq!(
+        name_of(cx, "launcher-harness-Antigravity").as_deref(),
+        Some("Antigravity")
+    );
+    assert!(
+        !painted_under(cx, "launcher-harness-Antigravity")
+            .iter()
+            .any(|text| text.contains("Experimental")),
+        "the terminal-mode chip carries no badge"
+    );
+    assert!(
+        !has_node(cx, "launcher-experimental-note"),
+        "no callout before an experimental agent is chosen"
+    );
+
+    test_support::click(cx, acp);
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::AntigravityAcp));
+    let callout = node_of(cx, "launcher-experimental-note").expect("the callout is drawn");
+    assert_eq!(callout.role, Some(Role::Note), "a note, not an alert");
+    assert_eq!(callout.label.as_deref(), Some(note));
+    assert!(
+        !note.contains("Antigravity"),
+        "the words name no agent (R-48XTJ)"
+    );
+    assert!(!callout.flags.focusable, "the callout takes no Tab stop");
+    let chip = node_of(cx, acp).expect("the chip is drawn").bounds;
+    let model = node_of(cx, "launcher-model")
+        .expect("the model field is drawn")
+        .bounds;
+    let prompt = node_of(cx, "launcher-prompt-row")
+        .expect("the prompt row is drawn")
+        .bounds;
+    assert!(
+        callout.bounds.top() >= chip.bottom(),
+        "the callout is below the chips: {callout:?} {chip:?}",
+        callout = callout.bounds
+    );
+    assert!(
+        callout.bounds.bottom() <= model.top() && callout.bounds.bottom() <= prompt.top(),
+        "the callout is above the model and the prompt: {:?} {model:?} {prompt:?}",
+        callout.bounds
+    );
+
+    test_support::click(cx, "launcher-harness-Antigravity");
+    assert!(
+        !has_node(cx, "launcher-experimental-note"),
+        "a terminal-mode agent draws no callout"
+    );
+    assert_eq!(
+        super::recents_view_tests::recent_help(cx, acp),
+        Some(format!(
+            "Use Antigravity (ACP) for the session. {}",
+            super::words::EXPERIMENTAL_HINT
+        )),
+        "the chip's hover help explains the badge (R-4J7VJ)"
+    );
+}
+
+/// With an experimental integration chosen and the model list showing every agent's models, each row names its agent
+/// as the chosen experimental one, so it carries the amber badge after that name, says so in its accessible name and
+/// explains it on hover (R-X7A0R, R-4J7VJ). Why this matters: the model list is the one launcher list that spells the
+/// experimental agent's name on rows of its own, and a row there without the badge would contradict the chip right
+/// above it.
+///
+/// Specified: with Antigravity (ACP) chosen and a catalog offering the Antigravity model `gemini-4-neon`, opening the
+/// model list and choosing "Show every harness's models" draws `launcher-model-option-Antigravity
+/// (ACP)-gemini-4-neon`, named with " · Experimental" at the end, painting the whole badge, and with hover help that
+/// ends with the sentence explaining it.
+#[gpui::test]
+fn an_experimental_agents_model_list_rows_are_badged(cx: &mut TestAppContext) {
+    let mut launch = LaunchDraft::new(Some(1), "~".into(), None);
+    launch.choose_harness(LaunchHarness::AntigravityAcp, None, None);
+    let (mut helm, cx) = launcher_on(cx, launch);
+    answer_catalog(
+        &mut helm,
+        cx,
+        Some(serde_json::json!([
+            {"id": "gemini-4-neon", "family": "neon", "harness": "antigravity", "efforts": ["low", "high"]},
+        ])),
+    );
+    click_in_body(cx, "launcher-model");
+    test_support::click(cx, "launcher-model-show-all");
+    let row = "launcher-model-option-Antigravity (ACP)-gemini-4-neon";
+    let name = name_of(cx, row);
+    assert!(
+        name.as_deref().is_some_and(
+            |name| name.contains("Antigravity (ACP)") && name.ends_with(" · Experimental")
+        ),
+        "the row names its agent and the badge: {name:?}"
+    );
+    assert!(
+        shows_badge(cx, row),
+        "the row paints its whole badge: {:?}",
+        painted_under(cx, row)
+    );
+    let help = super::recents_view_tests::recent_help(cx, row);
+    assert!(
+        help.as_deref()
+            .is_some_and(|help| help.ends_with(super::words::EXPERIMENTAL_HINT)),
+        "the row's hover help explains the badge: {help:?}"
+    );
+}

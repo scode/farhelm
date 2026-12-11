@@ -142,12 +142,21 @@ pub(super) fn wrapper_tail(wrapper: HostSentence) -> impl IntoElement {
 
 /// Read why a row is disabled first, with the full setup beneath it. Wrapper details can run past the compact
 /// tooltip's line limit even on an enabled row, so give those the same unclamped form.
+///
+/// A setup that ran an experimental integration (`experimental`) explains its badge in a paragraph of its own, after
+/// any refusal and before the setup (R-X7A0R, R-4J7VJ): the setup's folder and wrapper are the user's and can be long
+/// enough to fill the tooltip before a sentence placed after them.
 pub(super) fn recent_hover(
     summary: HostSentence,
     has_wrapper: bool,
+    experimental: bool,
     refusal: Option<HostSentence>,
 ) -> HoverHelp {
-    if let Some(reason) = refusal {
+    if experimental {
+        let hint = HostSentence::new("launcher-recent-hint")
+            .text(crate::launcher::words::EXPERIMENTAL_HINT);
+        HoverHelp::paragraphs(refusal.into_iter().chain([hint, summary]))
+    } else if let Some(reason) = refusal {
         HoverHelp::paragraphs([reason, summary])
     } else if has_wrapper {
         HoverHelp::paragraphs([summary])
