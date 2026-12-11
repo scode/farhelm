@@ -585,3 +585,52 @@ the maintainer"), is a block (step 10).
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-11 (claim 0730f8).
+
+### How long should a `/model` or `/effort` choice last in an Antigravity (ACP) session?
+
+This plan adds a slash-command menu to Antigravity (ACP) sessions in the desktop app: `/clear` starts a fresh
+conversation in the running agent, and `/model` and `/effort` change the agent's model and reasoning effort while it
+runs. All three PRs are built, reviewed and pushed as drafts. They wait on one question the product rules do not answer.
+
+Until now nothing in the desktop app could change a direct agent's model or effort after launch, so the question never
+came up. As built, a choice made with `/model` or `/effort` lasts for the agent's run, and a `/clear` keeps it. A
+Restart starts the agent again with the model and effort the session was launched with, and Restart with opens on those
+launch settings rather than on the last `/model` or `/effort` choice.
+
+Part of this was already settled in the plan you approved: a line in its spec-compliance section keeps the session row's
+hovers, its agent mark's full launch command and the details bar on the launch's model, effort and mode, and shows the
+live model and effort only in the session's status line. What no rule says yet is how long a choice lasts, and what
+Restart does with it. The approved slash-command rule (R-QHC43, in the direct-agents part of the spec) says only that
+`/model` and `/effort` "change the session's advertised configuration options". The spec review counts that as a missing
+product rule, which needs your decision.
+
+Options:
+
+- **A. Keep it as built, and state it.** Add to R-QHC43's detail: "A `/model` or `/effort` choice lasts for the agent's
+  run and survives `/clear`; Restart starts again from the launch's model and effort." The row's permission hovers and
+  the details bar (R-X68AF) and the agent mark's full launch command (R-SEM24), which both name "the model, effort and
+  mode its protocol applies", would instead say "the model, effort and mode Farhelm applied at launch", which is what
+  the plan already keeps them showing. Only rule text and a test that Restart returns to the launch's model and effort
+  change; the behavior stays as built and the plan then delivers. A user who wants a different model after a Restart
+  picks it in Restart with, which already offers the launch settings to change. The cost: a user who switched models
+  with `/model` and then restarts may be surprised to be back on the launch's model.
+- **B. Carry the choice across Restart.** Restart would start the agent with the model and effort last chosen, and the
+  row's hovers and the details bar would show those instead of the launch's. That is probably what a user who switched
+  models expects. It reverses part of what the plan settled, and needs new work: the session's recorded launch settings
+  would change during a run, and it raises follow-on questions (what Restart with offers as its default, and what
+  happens when the agent no longer offers the chosen model). It is better as a follow-up plan than squeezed into this
+  one.
+
+A middle way, where Restart goes back to the launch's settings but the row and details bar show the live model, is not
+offered: it would reverse the same settled part as B while still surprising the user on Restart.
+
+The desktop app's documentation page on working in a session already describes the behavior as built; under B it would
+change along with the code.
+
+Recommendation: A now, with B as a follow-up TODO if you want choices to stick. A matches how a session's other launch
+settings behave today and what the plan already settled, keeps this plan's scope, and the rule text can change later
+with B.
