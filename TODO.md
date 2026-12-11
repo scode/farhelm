@@ -187,6 +187,25 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
+- **Mark Antigravity (ACP) clearly as experimental in the launcher.** There is no visual indication that Antigravity
+  (ACP) is currently experimental when selecting or using it in the launcher. Make it obvious that it is experimental
+  and not yet expected to provide a good experience.
+
+- **Add initial slash commands and a slash-command menu to experimental ACP sessions.** With the new experimental ACP
+  support, there do not seem to be any slash commands at all, or nothing intercepts `/` to show a menu of commands, so
+  the interface feels dead. Add the first few slash commands to begin with, such as clearing, setting effort, and
+  choosing a model.
+
+- **Give a clear visual signal when an ACP agent has started.** With the new experimental ACP support, there is no good
+  signal that the agent has actually started: the transcript shows only the muted pre-start and protocol log lines (the
+  experimental notice, shell startup stderr such as `bash: cannot set terminal process group (-1)` /
+  `bash: no job control in this shell`, and `unhandled usage_update`), and then the agent is just running with no clear
+  "we're running" / ready cue or meaningful visual change in the UI before the first prompt.
+
+- **Fix the misaligned prompt input area in experimental ACP sessions.** In the new experimental ACP session view, the
+  line editing area is misaligned: the `>` prompt indicator sits at the left on one line while the cursor sits on the
+  next line and indented, above the `mode Default` footer, so the input area looks broken.
+
 - **Make Guarded mode for Codex use "approve for you".** Guarded mode for Codex does not seem to use "approve for you"
   today, or at least it is not working, so sessions keep ending up in manual approval mode.
 
