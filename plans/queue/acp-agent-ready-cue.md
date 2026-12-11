@@ -499,3 +499,57 @@ the maintainer"), is a block (step 10).
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked while landing on 2026-12-11 (claim 8178f0).
+
+### Blocked at landing: an unapproved exception in the new ready-cue rule
+
+The landing monitor blocked this plan after its spec-compliance review at landing. None of the plan's three PRs (#5285,
+#5286, #5287) has merged, and main holds nothing of the plan. The stack itself rebased cleanly onto main, and the checks
+run so far passed.
+
+#### What this is about
+
+At planning you approved, word for word, a new product rule for direct-agent sessions such as Antigravity (R-0STE1): the
+session's header shows whether the agent is connecting, starting, ready or failed, and an `Agent ready` row stands below
+the transcript "until the first turn begins".
+
+During execution the plan added an accepted gap to that rule's detail. When you reconnect to a running session whose
+turns have all aged out of the transcript Farhelm keeps for it, the `Agent ready` row comes back, although the agent has
+long since run turns. That happens because the desktop app judges "no turn yet" from the transcript it holds. Telling
+the cases apart would need the supervisor to send a "this run has had a turn" flag in the state the desktop app receives
+when it reconnects.
+
+The rule's own summary still says the row clears once the first turn begins, so the gap makes that summary untrue in
+this one case. The plan's history entry calls the gap "no change of the approved meaning". The landing review judged it
+a change to a product rule's meaning, which only you can approve.
+
+#### The question
+
+Should the `Agent ready` row be allowed to come back after a reconnect to a long-running session whose turns have aged
+out of the kept transcript?
+
+- **A. Accept the gap as written.** The row can come back in that case. It is cosmetic: the agent still takes prompts
+  and nothing is lost. The rule keeps the gap in its detail, its summary gains a pointer to that exception (as R-ATSYP's
+  does), and the history entry says you accepted it rather than calling it no change. This needs only spec and history
+  wording, so the plan can land in the next round.
+- **B. Close the gap.** The state sent on reconnect gains a "this run has had a turn" flag in the same protocol bump
+  (99) the plan already makes, and the app uses it. This means a supervisor change, a desktop change, tests and another
+  review round before landing.
+
+Recommendation: A. The case needs a long-running session reconnected after its turns have aged out, the effect is one
+extra row, and B delays the plan for a cosmetic fix that a follow-up can still make.
+
+#### Also to fix before the plan comes back
+
+The same review found three wording fixes, none of which needs a decision:
+
+- R-0HQSX (`CONTRACT/direct-agents.md`): the detail adds wording duties for the failure line (say which of the three
+  cases happened, without blame, without promising a way back) that the approved summary lacks. Move that wording into
+  the desktop app's direct-agent module contract (R-F20D9 or R-A70GF) and keep only the pointer in the product rule.
+- R-1S9PD (`crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`): the summary should say that a surface whose agent
+  ended, failed or lost its connection refuses dropped files before uploading, as its detail does.
+- R-MG4R6 (`crates/farhelm-proto/src/direct_agent/CONTRACT.md`): the summary should point at the agent's startup phase
+  (starting, ready, failed, lost) and the moves between them, which the detail now carries.
