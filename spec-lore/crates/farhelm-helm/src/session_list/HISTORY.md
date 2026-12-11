@@ -44,3 +44,8 @@ nothing here is a current rule.
   and a mode or setting change as not; this reconciles the same day's decision above (tag and mouse fields) with the new
   stream rather than reopening it; source: maintainer decision 2026-12-08, on the planning questions page of the
   `directly-integrated-harnesses-acp` plan
+- 2026-12-11 (R-X79PX, R-QFDQ8, R-4DGJ9): reconciled both rules with the maintainer's approval of the same day's R-KAMR0
+  and R-8XZ82 change (root history): on a direct-agent stream, `new_conversation` (a viewer's request for a fresh
+  conversation, the `/clear` command) counts as the user's own input beside a sent prompt, a permission answer and a
+  cancelled turn, and a mode or setting change still does not; source: maintainer decision at planning of the
+  `acp-slash-commands` plan

@@ -20,8 +20,10 @@ than a grid is R-HJEGZ.
 
 **What the stream carries**
 
-- R-MG4R6: The stream is protocol-neutral: its events name no agent protocol or vendor, and a protocol driver in the
-  supervisor maps its protocol onto them.
+- R-MG4R6: The stream is protocol-neutral: its events and the viewer's inputs name no agent protocol or vendor, and a
+  protocol driver in the supervisor maps its protocol onto them.
+- R-119V8: A viewer's `new_conversation` input asks for a fresh conversation on the running agent; it carries nothing
+  and names no way of starting one; whether the running agent can is the supervisor's driver's to decide.
 - R-W3HK1: Each message is one `t`-tagged JSON object in one data frame, in both directions; the format follows the
   protocol version, like the grid's (R-D8EV6).
 - R-6A50T: An attach's catch-up is one snapshot of the session's state and most recent transcript, then live events with
@@ -47,8 +49,23 @@ configuration options (model, effort and others) and commands, notices (checkout
 errors), an output gap, the user's prompt as sent, and the agent's exit. The experimental callout is the viewer's own,
 not an event.
 
+The inputs are what the user does in the direct surface: send a prompt, cancel the turn, answer a permission request,
+change the mode or a configuration option, and ask for a fresh conversation on the running agent (R-119V8).
+
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
-test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_is_covered, review
+test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_is_covered,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::every_input_variant_round_trips,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::json_shape_is_pinned, review
+
+### R-119V8: A fresh conversation
+
+`new_conversation` is the user's `/clear`: the viewer asks for the running agent to drop its conversation and start a
+new one. The message carries no field. It says nothing about how a conversation is started, so each protocol driver in
+the supervisor decides whether and how its agent can, and refuses it as it refuses any input it cannot act on (R-HCKBW)
+when it cannot.
+
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_input_variant_round_trips,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::json_shape_is_pinned
 
 ### R-W3HK1: Framing
 

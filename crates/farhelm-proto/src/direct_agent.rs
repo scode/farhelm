@@ -653,6 +653,10 @@ pub enum DirectAgentInput {
     SetConfigOption { option_id: String, value: String },
     /// Switch the agent's mode.
     SetMode { mode_id: String },
+    /// Replace the conversation with a fresh one on the agent that is already running: the user's `/clear`. It
+    /// carries nothing and names no way of doing it (R-119V8): the supervisor's driver decides whether and how its
+    /// agent can start a fresh conversation now, and refuses it as it refuses any input it cannot act on (R-HCKBW).
+    NewConversation,
 }
 
 impl DirectAgentInput {
@@ -678,7 +682,8 @@ impl DirectAgentInput {
             DirectAgentInput::CancelTurn
             | DirectAgentInput::RespondPermission { .. }
             | DirectAgentInput::SetConfigOption { .. }
-            | DirectAgentInput::SetMode { .. } => DIRECT_AGENT_MAX_INPUT_MESSAGE,
+            | DirectAgentInput::SetMode { .. }
+            | DirectAgentInput::NewConversation => DIRECT_AGENT_MAX_INPUT_MESSAGE,
         };
         check_len(bytes.len(), max)?;
         Ok(bytes)
@@ -688,7 +693,7 @@ impl DirectAgentInput {
     pub fn validate(&self) -> Result<(), DirectAgentError> {
         match self {
             DirectAgentInput::SendPrompt { attachments, .. } => validate_attachments(attachments),
-            DirectAgentInput::CancelTurn => Ok(()),
+            DirectAgentInput::CancelTurn | DirectAgentInput::NewConversation => Ok(()),
             DirectAgentInput::RespondPermission {
                 request_id,
                 option_id,

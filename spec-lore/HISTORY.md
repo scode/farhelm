@@ -647,6 +647,11 @@ retired: R-ZP6WB
   the cause and kept after the process ends; before it, both rules defined Error only as a process that could not start,
   so such a session would have read as Idle and then Exited; source: answered on the maintainer's behalf 2026-12-10 by
   the plans landing monitor, on a block raised while landing the `directly-integrated-harnesses-acp` plan
+- 2026-12-11 (R-KAMR0, R-8XZ82): the maintainer approved that clearing a directly integrated agent's conversation (the
+  `/clear` slash command) counts as the user's attention the way a prompt, a permission answer or a cancel does: it
+  clears the session's blocked mark and withdraws its held alerts, while changing the agent's mode, model or effort
+  still does not. Both rules name it beside the other three; source: maintainer decision at planning of the
+  `acp-slash-commands` plan
 
 ## Deleting sessions
 

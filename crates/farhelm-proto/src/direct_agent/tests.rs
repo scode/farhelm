@@ -217,6 +217,7 @@ fn every_input() -> Vec<DirectAgentInput> {
         DirectAgentInput::SetMode {
             mode_id: "auto".into(),
         },
+        DirectAgentInput::NewConversation,
     ];
     for input in &all {
         match input {
@@ -224,7 +225,8 @@ fn every_input() -> Vec<DirectAgentInput> {
             | DirectAgentInput::CancelTurn
             | DirectAgentInput::RespondPermission { .. }
             | DirectAgentInput::SetConfigOption { .. }
-            | DirectAgentInput::SetMode { .. } => {}
+            | DirectAgentInput::SetMode { .. }
+            | DirectAgentInput::NewConversation => {}
         }
     }
     all
@@ -295,7 +297,8 @@ fn every_output_variant_is_covered() {
     );
 }
 
-/// The `t` tag and field names are pinned for a representative input and output message.
+/// The `t` tag and field names are pinned for representative input and output messages, and the input tags the helm
+/// counts as the user's attention are all among them.
 ///
 /// Why: the helm reads the input `t` tag without decoding the rest (R-QFDQ8), and the desktop app's renderer is
 /// written against these names; a serde attribute change would silently rename them on the wire.
@@ -320,6 +323,10 @@ fn json_shape_is_pinned() {
     assert_eq!(
         String::from_utf8(respond.encode().unwrap()).unwrap(),
         r#"{"t":"respond_permission","request_id":"r","option_id":"o"}"#
+    );
+    assert_eq!(
+        String::from_utf8(DirectAgentInput::NewConversation.encode().unwrap()).unwrap(),
+        r#"{"t":"new_conversation"}"#
     );
     let finished = DirectAgentOutput::TurnFinished {
         turn: 2,
