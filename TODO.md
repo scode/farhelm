@@ -31,6 +31,15 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Plan decisions to revisit
 
+- **Revisit letting the `Agent ready` row come back after a reconnect.** On 2026-12-11 the landing monitor answered the
+  `acp-agent-ready-cue` plan's block on your behalf. The plan adds an `Agent ready` row that stands in a direct-agent
+  session (Antigravity) until the first turn begins, a rule you approved word for word (R-0STE1). The executor added an
+  accepted gap you had not approved: reconnecting to a running session whose turns have all aged out of the transcript
+  Farhelm keeps shows the row again, because the desktop app counts turns from what it holds. The monitor accepted the
+  gap as written, with the history saying so. The alternative was closing it now with a "this run has had a turn" flag
+  in the attach catch-up, in the same protocol bump the plan already makes, at the cost of another build and review
+  round. Plan: `plans/queue/acp-agent-ready-cue.md`.
+
 - **Revisit closing the stale SSH credential delivery race before `ssh-host-credentials` lands.** On 2026-12-10 the
   landing monitor answered the plan's block on your behalf. The plan delivers saved credentials to ordinary SSH hosts,
   and its executor found that a delivery stuck unread on a dropped connection could be applied after a newer save, so a
