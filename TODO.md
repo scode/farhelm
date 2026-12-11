@@ -258,6 +258,34 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   The reader already departs from its rule here: R-SGKRV (`crates/farhelm-supervisor/src/agent_kind/INTERNALS.md`)
   counts the announcement as working only directly above the input box, in the spinner's position.
 
+- **Make `/clear` in ACP sessions clear queued prompts.** Follow up on `acp-slash-commands` (#5279, #5280, #5281) so
+  `/clear` clears queued prompts instead of refusing or letting them slip into the new conversation. Why it was not done
+  in that plan: the plan itself explicitly specified refusing `/clear` on the supervisor while prompts are queued
+  (`R-BWGME`, `crates/farhelm-supervisor/src/direct_agent/acp.rs::new_conversation_refusal`), on the rationale that a
+  queued prompt belongs to the conversation the user is looking at and clearing under it would drop it or send it into a
+  fresh conversation that lacks its context. Separately, the desktop app holds its own local prompt queue
+  (`DirectAgentView::queued` in `crates/gui/farhelm-gui/src/direct_agent/view.rs`) apart from the supervisor's queue
+  (`AcpState::queued`), and `run_slash` sends `DirectAgentInput::NewConversation` without checking or clearing
+  `self.queued`, so if a turn ends right as `/clear` goes out, a locally queued prompt can flush straight into the new
+  conversation. Handle both queues coherently (and settle whether a refused or failed `/clear` preserves or drops queued
+  prompts).
+
+- **Close the brief Escape / Ctrl+C dead window in ACP sessions.** Between the supervisor relaying a prompt and the
+  turn-start event reaching the desktop app, `DirectAgentView::cancel_turn` sees `self.transcript.turn().is_none()` and
+  drops Escape or Ctrl+C in an empty editor (a second press works once the turn starts). This window predates
+  `antigravity-acp-mid-turn-prompts` (#5283, #5284), which opens it more often because prompts go out immediately
+  mid-turn. Fix it so cancelling while a prompt is in flight before its turn-start event arrives cancels that prompt's
+  turn rather than doing nothing.
+
+- **Fix the ACP 32-attachment limit uploading excess files and hiding refusal notes.** Surfaced by `acp-agent-ready-cue`
+  (#5285, #5286, #5287): in `DirectAgentView` (`R-1S9PD` in `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`), the
+  32-attachment cap (`DIRECT_AGENT_MAX_ATTACHMENTS`) is checked once per drop against existing chips only, so a drop
+  that crosses the limit (or runs alongside in-flight uploads) still uploads the excess files to the host even though
+  they get no chip. In addition, the prompt editor has only one note line, so while an unsent or handed-back prompt note
+  is shown, the attachment refusal note is masked and the extra uploads disappear silently, violating `R-EDBS2` (upload
+  failures visible, no attachment disappears silently). Enforce or trim at the limit before uploading and show both
+  notes so refusal notices are never hidden.
+
 ## Plan follow-ups
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
@@ -318,6 +346,12 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   lifecycle and background work once harnesses ship it").
 
 ## Near term
+
+- **Decide the testing bar for `agent-host` wire compatibility.** Running `agent-host` processes outlive Farhelm
+  upgrades just like `terminal-host` (`R-1JM4B` in `crates/agent-host/INTERNALS.md`). Decide whether `agent-host` should
+  adopt `terminal-host`'s full bar (at least 95% line coverage, mutation testing, and running in the focused macOS CI
+  job), a protocol-only bar (recommended in the `directly-integrated-harnesses-acp` report), or stay at its current
+  unit, binary, property, and golden wire-fixture tests.
 
 - **Make the main agent tab closeable like any other terminal tab.** Allow closing the main agent tab on its own while
   keeping the session and any open shell tabs alive, with Restart/Replace recreating the agent tab and its only special
