@@ -1113,6 +1113,12 @@ retired: R-EPPK8
   and shows the row; the approved summary (the cue clears once the first turn begins) already covers it, so no change of
   the approved meaning; source: the landing spec-compliance review of the acp-agent-ready-cue plan, fixed by the landing
   monitor
+- 2026-12-11 (R-14Z7Z, R-6D18Q): widened R-14Z7Z to name tunnel open failures alongside read and close failures
+  (matching existing terminal and direct-agent transcript behavior), narrowed R-6D18Q to link approval cards and
+  tunneled loopback clicks so it no longer contradicts plain clicks on links in terminals and transcripts opening
+  directly from the desktop app, and cited the direct-agent transcript tests under R-Z0J91, R-6D18Q, R-RN9SB and
+  R-14Z7Z; no behavior changed; source: maintainer decision 2026-12-11, during review of the `acp-shift-click-tunnel`
+  plan
 
 ## Agent CLI
 
