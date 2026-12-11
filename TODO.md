@@ -257,6 +257,19 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   The reader already departs from its rule here: R-SGKRV (`crates/farhelm-supervisor/src/agent_kind/INTERNALS.md`)
   counts the announcement as working only directly above the input box, in the spinner's position.
 
+- **Stop queueing prompts behind Antigravity (ACP)'s background commands.** A prompt typed in an Antigravity (ACP)
+  session can sit `queued` indefinitely after the agent has replied and gone quiet; Escape only drops it. Seen
+  2026-12-10 when the agent had started a long-running server and a blocking wait in the background. Cause: `agy acp`
+  (1.5.28) answers `session/prompt` only once every background command it started has exited, and Farhelm treats the
+  turn as running until that answer, so the local queue never drains. Probed by hand outside Farhelm: with a background
+  `sleep 40`, the agent replied at 12s but the prompt was answered at 50s; a second `session/prompt` sent while the
+  first was held open (agent idle, or still generating) made agy answer the first with `end_turn` at once and carry on
+  under the second, leaving the background command running. ACP v1 does not define a prompt sent mid-turn, so this is
+  Antigravity's own behavior (T3 Code gates the same thing on agy 1.5.0 or later; 1.4 queued instead) and needs a
+  per-harness capability rather than a change for every ACP agent. Points to settle: what the turn header shows while
+  only background work holds the turn; replies and permission requests agy sends with no prompt open (a finished
+  background command wakes the agent); and Escape, since `session/cancel` also ends the agent's running commands.
+
 ## Plan follow-ups
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
@@ -425,6 +438,14 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   specifically proving conversation capture and Restart survive `exec`-based wrappers on Grok and OMP and resident
   wrappers on Claude, Codex, Muse, and Antigravity.
 
+- **Drift tests for directly integrated (ACP) agents.** A drift-test-style system, runnable at any time, that checks
+  each supported ACP harness against the real agent: whether the per-harness protocol capabilities Farhelm relies on
+  still work. Different ACP harnesses support different things, and this keeps coming up. The first such capability is
+  Antigravity accepting a `session/prompt` while one is still open (see "Stop queueing prompts behind Antigravity
+  (ACP)'s background commands"); a check would hold a turn open with a background command, send a second prompt, and
+  expect the first to end `end_turn` while the command keeps running. Today the drift categories under
+  `crates/farhelm/tests/e2e/real_agent_capture/drift/` skip `AntigravityAcp` and nothing exercises ACP.
+
 - **Drift tests: remote `BROWSER` opener integration.** Verify how real agent CLIs on Linux — especially Codex and
   Claude Code, which differ in whether they accept a command template or only a single executable path — invoke
   Farhelm's remote `BROWSER` opener.
@@ -577,6 +598,22 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   that ownership problem. Ordinary Clone starts a fresh sandbox from the recipe instead.
 
 ## Mid term
+
+- **Adopt ACP v2's prompt lifecycle and background work once harnesses ship it.** ACP v1, which Farhelm and every
+  integrated agent speak today, ends a turn only when the agent answers `session/prompt` and leaves a prompt sent
+  mid-turn undefined, which is why the Antigravity fix ("Stop queueing prompts behind Antigravity (ACP)'s background
+  commands") is per harness. ACP v2 fixes this in the protocol. Its prompt lifecycle
+  (https://agentclientprotocol.com/rfds/v2/prompt.md) lets a client send `session/prompt` while the agent works, answers
+  it once the message is inserted rather than when the turn ends, and reports `running` / `requires_action` / `idle`
+  (with the stop reason) as a `state_update`. Its background work
+  (https://agentclientprotocol.com/rfds/v2/background-work.md) says `idle` means ready for a new prompt even while
+  background terminals, tool calls and subagents run, listed in a `background` field. Both moved to Preview on
+  2026-11-20, behind the `unstable_protocol_v2` feature, and can only stabilize in protocol version 2; explicit queueing
+  and steering are left to a later RFD. As of 2026-11-18, `claude-agent-acp` and `codex-acp` implemented the prompt
+  lifecycle and `claude-agent-acp` and Zed the background list. To check a harness: send `initialize` with
+  `protocolVersion: 2` and see which version it answers (`agy acp` 1.5.28 answered 1 on 2026-12-10), then look for
+  `state_update` and `background` in its session updates. Once an integrated harness speaks v2, implement v2 in
+  Farhelm's ACP client and drop that harness's v1 per-harness workaround.
 
 - **Configure `gh` Git credential helper on ordinary SSH hosts.** Support opting into configuring `gh` as the Git
   credential helper on ordinary SSH hosts (beyond `ssh-host-credentials`'s `GH_TOKEN`-only delivery), taking care not to
