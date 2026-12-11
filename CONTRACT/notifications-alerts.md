@@ -250,9 +250,9 @@ enforced_by: review
 Every alert, waiting or blocked, waits out the grace period before it is sent. It is not sent if the user shows
 meanwhile that they are attending to that session: switching to it in an active window; typing into or clicking in its
 terminal; or pressing a key, clicking or scrolling inside it while it is open in an active window and shows as waiting.
-For a directly integrated agent, sending a prompt, answering a permission question or cancelling the turn counts as
-typing into its terminal, and a key, click or scroll inside its waiting direct-agent surface counts the same way;
-changing its mode or a setting such as its model does not.
+For a directly integrated agent, sending a prompt, answering a permission question, cancelling the turn or clearing the
+conversation counts as typing into its terminal, and a key, click or scroll inside its waiting direct-agent surface
+counts the same way; changing its mode or a setting such as its model does not.
 
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::an_alert_is_held_until_its_grace_period_ends,
 test:crates/farhelm-helm/src/ntfy_tests.rs::a_zero_grace_period_sends_at_once,

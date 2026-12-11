@@ -63,6 +63,11 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   Behind to an order at or below the slot's last tried order. Until then the supervisor ordered deliveries by the order
   it read them in, which left that case open; source: resolved on the maintainer's behalf by the plans landing monitor
   2026-12-10 (a decision to revisit), ssh-host-credentials
+- 2026-12-11 (R-119V8, R-BHMV9, R-MG4R6): protocol 98 added the `new_conversation` direct-agent input, a viewer's
+  request for a fresh conversation on the running agent (the `/clear` slash command), stated in the new R-119V8, and
+  R-MG4R6 now describes the viewer's inputs as well as the agent's events. A supervisor at 97 cannot decode the new tag,
+  so the bump is an ordinary incompatible change. The change stops at the helm-supervisor protocol: the agent host and
+  its own protocol are unchanged; source: PR 1 of the `acp-slash-commands` plan
 
 ## Recipe schema changes
 

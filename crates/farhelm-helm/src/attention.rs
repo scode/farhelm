@@ -151,23 +151,35 @@ enum DirectInputTag {
     RespondPermission,
     SetConfigOption,
     SetMode,
+    NewConversation,
 }
 
 /// Whether one direct-agent input frame is evidence that the user is attending to its session.
 ///
-/// Sending a prompt, answering a permission request and cancelling a turn count: each is the user acting on the
-/// agent from the direct surface, the way typing is in a terminal, and answering a permission request is exactly the
-/// "user answered it" a blocked mark waits for. Changing a configuration option or mode does not:
-/// R-8XZ82's detail names only those three direct-agent inputs, and a mode or model change answers nothing the
+/// Sending a prompt, answering a permission request, cancelling a turn and clearing the conversation count: each is the
+/// user acting on the agent from the direct surface, the way typing is in a terminal, and answering a permission
+/// request is exactly the "user answered it" a blocked mark waits for. Changing a configuration option or mode does
+/// not: R-KAMR0 and R-8XZ82 name only those four direct-agent inputs, and a mode or model change answers nothing the
 /// agent is waiting for.
 fn direct_input_counts_as_attention(frame: &[u8]) -> bool {
+    // Serde reads a one-field struct from a one-element array too, so `["send_prompt"]` would decode here. The
+    // supervisor refuses anything but an object (R-W3HK1, R-77XBE), so such a frame is not input the user sent the
+    // agent and must not count (R-QFDQ8: undecodable input counts for nothing).
+    let starts_an_object = frame
+        .iter()
+        .find(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+        .is_some_and(|b| *b == b'{');
+    if !starts_an_object {
+        return false;
+    }
     let Ok(shape) = serde_json::from_slice::<DirectInputShape>(frame) else {
         return false;
     };
     match shape.t {
         DirectInputTag::SendPrompt
         | DirectInputTag::RespondPermission
-        | DirectInputTag::CancelTurn => true,
+        | DirectInputTag::CancelTurn
+        | DirectInputTag::NewConversation => true,
         DirectInputTag::SetConfigOption | DirectInputTag::SetMode => false,
     }
 }
@@ -623,9 +635,9 @@ mod tests {
     }
 
     /// On a direct-agent stream, only what the user does to the agent may count as attention, and the helm may read
-    /// only the message's tag (R-QFDQ8). Specified: sending a prompt, answering a permission request and cancelling a
-    /// turn count; setting a configuration option or mode, an unknown tag, a grid message and a frame that is not JSON
-    /// do not.
+    /// only the message's tag (R-QFDQ8). Specified: sending a prompt, answering a permission request, cancelling a
+    /// turn and asking for a fresh conversation count; setting a configuration option or mode, an unknown tag, a grid
+    /// message, a JSON array holding a counted tag and a frame that is not JSON do not.
     #[farhelm_testtrace::test]
     fn only_acting_on_the_agent_counts_as_direct_attention() {
         use farhelm_proto::direct_agent::DirectAgentInput;
@@ -640,6 +652,7 @@ mod tests {
                 option_id: "o".into(),
             },
             DirectAgentInput::CancelTurn,
+            DirectAgentInput::NewConversation,
         ] {
             assert!(
                 direct_input_counts_as_attention(&frame(counted.clone())),
@@ -662,6 +675,10 @@ mod tests {
         }
         assert!(!direct_input_counts_as_attention(br#"{"t":"teleport"}"#));
         assert!(!direct_input_counts_as_attention(
+            br#"["new_conversation"]"#
+        ));
+        assert!(!direct_input_counts_as_attention(br#" ["send_prompt"]"#));
+        assert!(!direct_input_counts_as_attention(
             &GridInput::Text { data: "y".into() }.encode().unwrap()
         ));
         assert!(!direct_input_counts_as_attention(b"not json"));
@@ -680,6 +697,7 @@ mod tests {
                 DirectAgentInput::RespondPermission { .. } => DirectInputTag::RespondPermission,
                 DirectAgentInput::SetConfigOption { .. } => DirectInputTag::SetConfigOption,
                 DirectAgentInput::SetMode { .. } => DirectInputTag::SetMode,
+                DirectAgentInput::NewConversation => DirectInputTag::NewConversation,
             }
         }
         for sample in [
@@ -699,6 +717,7 @@ mod tests {
             DirectAgentInput::SetMode {
                 mode_id: "m".into(),
             },
+            DirectAgentInput::NewConversation,
         ] {
             let shape: DirectInputShape = serde_json::from_slice(&sample.encode().unwrap())
                 .unwrap_or_else(|error| panic!("{sample:?} does not decode: {error}"));

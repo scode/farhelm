@@ -48,8 +48,8 @@ side of the UI channel is the helm's.
   phase (retrying or probing) and the next delay.
 - R-MSPRF: A 5xx answer to a terminal or direct-agent attach's upgrade is retried on the ladder; any other refusal stops
   and waits for the user.
-- R-NVPBC: The desktop app reattaches after a `replaced` or `taken_over` detach and stops on a stall or a closed tab, on
-  terminal and direct-agent streams alike.
+- R-NVPBC: The desktop app reattaches after a `replaced`, `taken_over` or `other` detach (a `tab_unavailable` one waits
+  for Reconnect: R-2VD3M) and stops on a stall or a closed tab, on terminal and direct-agent streams alike.
 
 ## Rules
 

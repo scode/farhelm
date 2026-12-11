@@ -1638,6 +1638,11 @@ impl DirectAgentDriver for AcpDriver {
                 self.send_set_mode(mode_id, false, out);
                 Ok(())
             }
+            // The driver has no way yet to start a fresh conversation in the
+            // middle of a run, so it refuses and the current one carries on.
+            DirectAgentInput::NewConversation => {
+                Err("starting a fresh conversation is not supported yet".to_string())
+            }
         }
     }
 
