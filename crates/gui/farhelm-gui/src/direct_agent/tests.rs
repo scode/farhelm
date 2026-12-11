@@ -184,6 +184,7 @@ fn snapshot(
     asks: Vec<PermissionRequest>,
 ) -> DirectAgentOutput {
     DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        phase: farhelm_proto::direct_agent::DirectAgentPhase::Ready,
         meta: SessionMeta::default(),
         plan: Vec::new(),
         turn,

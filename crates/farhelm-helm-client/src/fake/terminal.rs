@@ -1056,13 +1056,14 @@ mod tests {
     #[test]
     fn the_direct_agent_fake_carries_its_codec_on_the_same_states() {
         use crate::terminal::{DirectAgentAttach, DirectAgentEvent};
-        use farhelm_proto::direct_agent::DirectAgentSnapshot;
+        use farhelm_proto::direct_agent::{DirectAgentPhase, DirectAgentSnapshot};
         let attach = DirectAgentAttach {
             session: "s1".into(),
             lease: AttachmentLease::new(),
         };
         let (mut fake, handle, mut events) = FakeDirectAgent::open(&attach);
         let snapshot = DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+            phase: DirectAgentPhase::Ready,
             meta: Default::default(),
             plan: Vec::new(),
             turn: None,

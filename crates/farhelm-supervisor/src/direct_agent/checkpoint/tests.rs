@@ -435,12 +435,13 @@ fn header(format: u16) -> Vec<u8> {
 /// snapshot and status in `<name>.view.json` (the snapshot compared as
 /// decoded values, so a field the stream adds with a default does not fail
 /// it; one that shows state the blob already held, as `queued_prompts`
-/// shows the held prompts, is added to the view by hand, and the blob
-/// stays as it is; likewise a field `CoreStatus` gains that is derived from
-/// the restored state is added to the view's `status` string by hand); the
-/// blob this build writes for each fixture is in format 2 and has the same
-/// body as the golden outside [`STREAM_TYPED`]; the directory holds exactly
-/// the fixtures' files.
+/// shows the held prompts and `phase` (protocol 99) the driver's phase and
+/// the run's error, is added to the view by hand, and the blob stays as it
+/// is; likewise a field `CoreStatus` gains that is derived from the restored
+/// state is added to the view's `status` string by hand); the blob this
+/// build writes for each fixture is in format 2 and has the same body as the
+/// golden outside [`STREAM_TYPED`]; the directory holds exactly the
+/// fixtures' files.
 fn check_goldens(format: u16, fixtures: Vec<(&'static str, Vec<u8>)>) {
     let dir = golden_dir(format);
     let mut expected_files = Vec::new();
@@ -853,11 +854,19 @@ fn malformed_blobs_are_unreadable() {
 #[test]
 fn unreadable_events_become_one_notice_and_the_rest_are_kept() {
     let mut body = body_of(&encode(mid_turn_core().checkpoint_body()));
+    // A snapshot that is valid on its own, so that it is the transcript's
+    // rule against snapshots that turns it into a notice, not a decode error.
+    let snapshot = json!({ "t": "snapshot", "phase": "starting", "meta": {} });
+    let decoded: DirectAgentOutput =
+        serde_json::from_value(snapshot.clone()).expect("the snapshot decodes on its own");
+    decoded
+        .validate()
+        .expect("the snapshot is valid on its own");
     body["runtime"]["transcript"] = json!([
         { "t": "assistant_text_delta", "text": "kept" },
         { "t": "from_the_future", "x": 1 },
         { "t": "tool_call_started", "id": "", "kind": "edit", "title": "empty id is invalid" },
-        { "t": "snapshot", "meta": {} },
+        snapshot,
         { "t": "thought_delta", "text": "also kept" },
         { "t": "assistant_text_delta", "text": "y".repeat(3 * MAX_EVENT_BYTES) },
     ]);

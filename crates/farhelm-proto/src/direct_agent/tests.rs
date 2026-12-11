@@ -75,8 +75,9 @@ fn meta() -> SessionMeta {
     }
 }
 
-/// One of every non-snapshot output event, so a test that walks them misses no variant. The match in
-/// [`every_output_variant_is_covered`] fails to compile when a variant is added without a case here.
+/// One of every output event a snapshot's transcript may hold (all but the snapshot and the [`live_only_events`]), so
+/// a test that walks them misses no variant. The match in [`every_output_variant_is_covered`] fails to compile when a
+/// variant is added without a case, and the tag check fails until it has a fixture here or in [`live_only_events`].
 fn every_event() -> Vec<DirectAgentOutput> {
     vec![
         DirectAgentOutput::UserPrompt {
@@ -149,9 +150,18 @@ fn every_event() -> Vec<DirectAgentOutput> {
     ]
 }
 
-/// A snapshot holding every other event in its transcript and a pending permission.
+/// One of every live-only output event: those that describe the session's state as it changes and never sit in a
+/// snapshot's transcript, so [`snapshot`] cannot carry them the way it carries [`every_event`].
+fn live_only_events() -> Vec<DirectAgentOutput> {
+    vec![DirectAgentOutput::PhaseChanged {
+        phase: DirectAgentPhase::SessionLost,
+    }]
+}
+
+/// A snapshot holding every transcript event in its transcript and a pending permission.
 fn snapshot() -> DirectAgentOutput {
     DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        phase: DirectAgentPhase::Ready,
         meta: meta(),
         plan: vec![PlanEntry {
             content: "Fix the build".into(),
@@ -173,7 +183,8 @@ fn snapshot() -> DirectAgentOutput {
 
 // ---- Wire shape --------------------------------------------------------------------------------------------------------
 
-/// Every output variant survives encode then decode unchanged, including a snapshot that nests all of them.
+/// Every output variant survives encode then decode unchanged, including a snapshot that nests all the transcript
+/// events and the live-only events outside one.
 ///
 /// Why: the viewer and the supervisor are separate builds sharing these types, and a variant that does not round-trip
 /// (a `skip_serializing_if` without a matching `default`, say) would break the stream for that event only, in a way
@@ -181,6 +192,7 @@ fn snapshot() -> DirectAgentOutput {
 #[test]
 fn every_output_variant_round_trips() {
     let mut events = every_event();
+    events.extend(live_only_events());
     events.push(snapshot());
     for event in events {
         let bytes = event.encode().expect("encode");
@@ -236,7 +248,7 @@ fn every_input() -> Vec<DirectAgentInput> {
 /// Every output variant's wire tag, one per variant. The exhaustive match in [`every_output_variant_is_covered`] maps
 /// each variant to its tag, so a new variant fails to compile there until it has one, and its tag must then be listed
 /// here for the fixture check to pass.
-const OUTPUT_TAGS: [&str; 16] = [
+const OUTPUT_TAGS: [&str; 17] = [
     "snapshot",
     "user_prompt",
     "assistant_text_delta",
@@ -253,6 +265,7 @@ const OUTPUT_TAGS: [&str; 16] = [
     "notice",
     "output_gap",
     "exited",
+    "phase_changed",
 ];
 
 /// The fixtures cover exactly the output variants in [`OUTPUT_TAGS`], and each fixture's `t` on the wire is its
@@ -265,6 +278,7 @@ const OUTPUT_TAGS: [&str; 16] = [
 fn every_output_variant_is_covered() {
     let mut seen = std::collections::BTreeSet::new();
     let mut events = every_event();
+    events.extend(live_only_events());
     events.push(snapshot());
     for event in &events {
         let tag = match event {
@@ -284,6 +298,7 @@ fn every_output_variant_is_covered() {
             DirectAgentOutput::Notice { .. } => "notice",
             DirectAgentOutput::OutputGap { .. } => "output_gap",
             DirectAgentOutput::Exited { .. } => "exited",
+            DirectAgentOutput::PhaseChanged { .. } => "phase_changed",
         };
         let wire: serde_json::Value = serde_json::from_slice(&event.encode().unwrap()).unwrap();
         assert_eq!(wire["t"], tag, "{event:?}");
@@ -375,6 +390,44 @@ fn the_mid_turn_flag_is_pinned_and_absent_when_clear() {
     assert!(!older.mid_turn_prompts);
 }
 
+/// Why: the phase joined the stream with protocol 99 as a required snapshot field and a new tagged event (R-6A50T,
+/// R-MG4R6), and the desktop app matches on these exact strings. A serde attribute change would rename them on the
+/// wire without any other test noticing, and a snapshot that decoded without a phase would leave a viewer guessing
+/// whether the agent can take a prompt.
+///
+/// Specified: each phase encodes as its snake_case name in a `phase_changed` event; a snapshot carries its phase as a
+/// `phase` field; a snapshot without one is refused at decode.
+#[test]
+fn the_phase_is_pinned_and_required() {
+    for (phase, name) in [
+        (DirectAgentPhase::Starting, "starting"),
+        (DirectAgentPhase::Ready, "ready"),
+        (DirectAgentPhase::Failed, "failed"),
+        (DirectAgentPhase::SessionLost, "session_lost"),
+    ] {
+        let event = DirectAgentOutput::PhaseChanged { phase };
+        assert_eq!(
+            String::from_utf8(event.encode().unwrap()).unwrap(),
+            format!(r#"{{"t":"phase_changed","phase":"{name}"}}"#)
+        );
+    }
+    let snapshot = DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        phase: DirectAgentPhase::Starting,
+        meta: SessionMeta::default(),
+        plan: vec![],
+        turn: None,
+        pending_permissions: vec![],
+        queued_prompts: vec![],
+        transcript: vec![],
+        earlier_omitted: false,
+    });
+    assert_eq!(
+        String::from_utf8(snapshot.encode().unwrap()).unwrap(),
+        r#"{"t":"snapshot","phase":"starting","meta":{}}"#
+    );
+    assert!(DirectAgentOutput::decode(br#"{"t":"snapshot","meta":{}}"#).is_err());
+}
+
 /// An unknown field is tolerated, as the grid stream tolerates one.
 ///
 /// Why: within one protocol version both sides are the same build, but a tolerated field keeps an additive change
@@ -463,6 +516,29 @@ fn snapshot_transcript_is_flat_and_bounded() {
         .transcript
         .push(DirectAgentOutput::OutputGap { omitted: None });
     assert!(DirectAgentOutput::Snapshot(inner).validate().is_err());
+}
+
+/// Why: a phase change is live-only (R-6A50T). A viewer reads the phase from the snapshot and then from live changes;
+/// one replayed from a transcript would set a stale phase over the snapshot's current one, so a viewer attaching to a
+/// ready agent could show it as still starting.
+///
+/// Specified: a snapshot whose transcript holds a phase change is refused by `validate`, by `encode` and by `decode`,
+/// while the same event outside a snapshot is valid.
+#[test]
+fn snapshot_transcript_refuses_a_phase_change() {
+    let DirectAgentOutput::Snapshot(mut inner) = snapshot() else {
+        unreachable!()
+    };
+    let change = DirectAgentOutput::PhaseChanged {
+        phase: DirectAgentPhase::Ready,
+    };
+    assert!(change.validate().is_ok());
+    inner.transcript.push(change);
+    let nested = DirectAgentOutput::Snapshot(inner);
+    assert!(nested.validate().is_err());
+    assert!(nested.encode().is_err());
+    let bytes = serde_json::to_vec(&nested).unwrap();
+    assert!(DirectAgentOutput::decode(&bytes).is_err());
 }
 
 /// A permission request with no option, or more options than the list bound, is refused.

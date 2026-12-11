@@ -285,10 +285,16 @@ impl Transcript {
         transcript
     }
 
-    /// Keep one event (already fitted with [`fit_event`]). A snapshot is
-    /// never kept: it is not an event of the conversation.
+    /// Keep one event (already fitted with [`fit_event`]). A snapshot or a
+    /// phase change is never kept: neither is an event of the conversation,
+    /// and a snapshot's transcript may hold neither (R-6A50T). The runtime
+    /// never pushes either; this also drops one a restored checkpoint holds,
+    /// which would otherwise make every later snapshot one a viewer refuses.
     pub(crate) fn push(&mut self, event: DirectAgentOutput) {
-        if matches!(event, DirectAgentOutput::Snapshot(_)) {
+        if matches!(
+            event,
+            DirectAgentOutput::Snapshot(_) | DirectAgentOutput::PhaseChanged { .. }
+        ) {
             return;
         }
         let len = encoded_len(&event);
@@ -446,10 +452,11 @@ pub(crate) fn snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use farhelm_proto::direct_agent::{NoticeKind, SessionMeta};
+    use farhelm_proto::direct_agent::{DirectAgentPhase, NoticeKind, SessionMeta};
 
     fn snapshot_state() -> DirectAgentSnapshot {
         DirectAgentSnapshot {
+            phase: DirectAgentPhase::Ready,
             meta: SessionMeta::default(),
             plan: Vec::new(),
             turn: None,
@@ -694,6 +701,7 @@ mod tests {
         );
 
         let state = DirectAgentSnapshot {
+            phase: DirectAgentPhase::Ready,
             meta: SessionMeta {
                 modes,
                 current_mode: Some(current_mode.clone()),

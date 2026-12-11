@@ -46,6 +46,7 @@
         "tool_call": "call-1"
       }
     ],
+    "phase": "ready",
     "plan": [
       {
         "content": "Edit lib.rs",
