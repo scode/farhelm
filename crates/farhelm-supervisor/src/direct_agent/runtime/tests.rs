@@ -5,7 +5,9 @@
 use std::time::Duration;
 
 use agent_host::protocol::{ChildExit, Stream};
-use farhelm_proto::direct_agent::{DirectAgentInput, DirectAgentOutput, NoticeKind};
+use farhelm_proto::direct_agent::{
+    DirectAgentInput, DirectAgentOutput, DirectAgentPhase, NoticeKind,
+};
 use farhelm_proto::{AgentKind, SessionStatus};
 use tokio::sync::broadcast;
 
@@ -1318,6 +1320,345 @@ fn a_clears_setup_is_told_apart_from_other_protocol_messages() {
         discarded.intents.back().map(|intent| intent.kind),
         Some(OutboundKind::ClearSetup),
         "the carried model goes out"
+    );
+}
+
+// ---- The phase (R-ZE9PQ) ------------------------------------------------------------
+
+/// The phase a snapshot carries; panics on anything but a snapshot.
+fn phase_of(snapshot: &DirectAgentOutput) -> DirectAgentPhase {
+    match snapshot {
+        DirectAgentOutput::Snapshot(snapshot) => snapshot.phase,
+        other => panic!("not a snapshot: {other:?}"),
+    }
+}
+
+/// The phase changes among `events`, in order.
+fn phase_changes(events: &[DirectAgentOutput]) -> Vec<DirectAgentPhase> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::PhaseChanged { phase } => Some(*phase),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Everything `viewer` has queued, without waiting; panics if it was ended
+/// or fell behind, so a test reads only a viewer that stayed attached.
+fn drain(viewer: &mut broadcast::Receiver<DirectAgentOutput>) -> Vec<DirectAgentOutput> {
+    let mut events = Vec::new();
+    loop {
+        match viewer.try_recv() {
+            Ok(event) => events.push(event),
+            Err(broadcast::error::TryRecvError::Empty) => return events,
+            Err(other) => panic!("the viewer did not stay attached: {other:?}"),
+        }
+    }
+}
+
+/// Run `step` on the core `handle` serves, under its state lock, as the
+/// runtime's task does when the host's output arrives (without publishing:
+/// the next `attach` or [`publish`] hands the events out).
+fn with_core<R>(handle: &DirectAgentHandle, step: impl FnOnce(&mut Core) -> R) -> R {
+    let mut state = handle.shared.state.lock().expect("direct agent state lock");
+    step(state.core.as_mut().expect("core"))
+}
+
+/// Hand the events `handle`'s core made since the last publication to the
+/// viewers attached so far, as the runtime's task does after each step.
+fn publish(handle: &DirectAgentHandle) {
+    let mut state = handle.shared.state.lock().expect("direct agent state lock");
+    sync_viewers(&mut state);
+}
+
+/// The handshake's answer, then the opening's answer naming conversation `s1`: a
+/// session that opened with no initial prompt.
+const OPENED: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{}}}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"sessionId\":\"s1\"}}\n";
+
+/// Why: a viewer must be able to tell an agent that cannot take a prompt
+/// yet from one that can (the desktop app's ready cue), whenever it
+/// attaches. The phase is the session's state, not its conversation, so it
+/// must reach a viewer only through the snapshot and live changes: one in
+/// the transcript would be checkpointed, carried into a Restart and
+/// replayed in a later snapshot as a stale phase over the current one
+/// (R-6A50T, which has a viewer refuse such a snapshot outright).
+///
+/// Specified: a run's snapshot reads `Starting` before it begins and while
+/// the handshake is answered, and `Ready` once the session opened; that
+/// step tells every attached viewer `PhaseChanged { Ready }` once, before
+/// the initial prompt's `UserPrompt`; a viewer attached after it (through
+/// the handle's real `attach`, which publishes before it snapshots) gets a
+/// `Ready` snapshot, the first turn's finish and no phase change; and
+/// neither the snapshot's transcript nor the checkpoint holds a phase
+/// change.
+#[test]
+fn the_phase_reaches_viewers_through_snapshots_and_live_changes_alone() {
+    let (driver, protocol) = new_driver(AgentKind::AntigravityAcp).expect("direct");
+    let core = Core::fresh(
+        LaunchPlan {
+            initial_prompt: Some("go".to_string()),
+            model: None,
+            effort: None,
+            guarded: false,
+            conversation: None,
+            ..fixture_plan()
+        },
+        protocol,
+        driver,
+        Vec::new(),
+    );
+    // The production attach path, seeded with this core: what it does under
+    // the state lock (publishing before it snapshots) is part of what is
+    // checked here.
+    let handle = DirectAgentHandle::reporting(DirectStatus {
+        link: Link::Connected,
+        core: None,
+    });
+    handle
+        .shared
+        .state
+        .lock()
+        .expect("direct agent state lock")
+        .core = Some(core);
+    let (snapshot, mut early) = handle.attach().expect("attaches");
+    assert_eq!(phase_of(&snapshot), DirectAgentPhase::Starting);
+
+    with_core(&handle, |core| {
+        core.begin(1);
+        stdout(
+            core,
+            b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{}}}\n",
+            2,
+        );
+    });
+    let (snapshot, mut handshaken) = handle.attach().expect("attaches");
+    assert_eq!(phase_of(&snapshot), DirectAgentPhase::Starting);
+    assert_eq!(phase_changes(&drain(&mut early)), []);
+
+    with_core(&handle, |core| {
+        stdout(
+            core,
+            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"sessionId\":\"s1\"}}\n",
+            3,
+        );
+    });
+    let (snapshot, mut late) = handle.attach().expect("attaches");
+    assert_eq!(phase_of(&snapshot), DirectAgentPhase::Ready);
+    for viewer in [&mut early, &mut handshaken] {
+        let events = drain(viewer);
+        assert_eq!(phase_changes(&events), [DirectAgentPhase::Ready]);
+        let ready = events
+            .iter()
+            .position(|event| matches!(event, DirectAgentOutput::PhaseChanged { .. }))
+            .expect("told");
+        let prompt = events
+            .iter()
+            .position(|event| matches!(event, DirectAgentOutput::UserPrompt { .. }))
+            .expect("the initial prompt went out");
+        assert!(ready < prompt, "ready before its first prompt: {events:?}");
+    }
+    with_core(&handle, |core| {
+        stdout(
+            core,
+            b"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"stopReason\":\"end_turn\"}}\n",
+            4,
+        );
+    });
+    publish(&handle);
+    let events = drain(&mut late);
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, DirectAgentOutput::TurnFinished { .. })),
+        "the late viewer gets the first turn's finish: {events:?}"
+    );
+    assert_eq!(phase_changes(&events), [], "nothing changed since");
+
+    let mut state = handle.shared.state.lock().expect("direct agent state lock");
+    let core = state.core.as_mut().expect("core");
+    assert_eq!(phase_changes(&transcript_of(&core.snapshot())), []);
+    let body = core.checkpoint_body();
+    assert_eq!(phase_changes(&body.runtime.transcript), []);
+    let blob = checkpoint::encode(body);
+    assert!(
+        !blob
+            .windows(b"phase_changed".len())
+            .any(|window| window == b"phase_changed"),
+        "the checkpoint holds no phase change"
+    );
+}
+
+/// Why: R-8SQ2T's closed protocol stream is the one way a session that
+/// opened stops taking prompts while its agent still runs. A viewer must
+/// not call that a failed start, which would claim the session never
+/// opened, and must read the same after a re-adoption, so the phase is
+/// derived from checkpointed state rather than remembered.
+///
+/// Specified: a ready session whose stdout closes reads `Ready` while the
+/// exit's grace runs; once it passes with no exit, viewers are told
+/// `SessionLost` before the error notice, the snapshot reads
+/// `SessionLost`, and a core restored from its checkpoint reads the same.
+#[test]
+fn a_closed_stdout_after_ready_reads_session_lost() {
+    let mut core = core();
+    core.begin(1);
+    stdout(&mut core, OPENED, 2);
+    assert_eq!(phase_of(&core.snapshot()), DirectAgentPhase::Ready);
+    core.take_fresh();
+
+    core.on_stream_closed(Stream::Stdout, 10);
+    assert_eq!(phase_changes(&core.take_fresh()), []);
+    assert_eq!(phase_of(&core.snapshot()), DirectAgentPhase::Ready);
+
+    core.settle_closed_output(10 + CLOSED_OUTPUT_GRACE_MS);
+    let events = core.take_fresh();
+    assert_eq!(phase_changes(&events), [DirectAgentPhase::SessionLost]);
+    let lost = events
+        .iter()
+        .position(|event| matches!(event, DirectAgentOutput::PhaseChanged { .. }))
+        .expect("told");
+    let error = events
+        .iter()
+        .position(|event| {
+            matches!(
+                event,
+                DirectAgentOutput::Notice {
+                    kind: NoticeKind::Error,
+                    ..
+                }
+            )
+        })
+        .expect("the error is shown");
+    assert!(lost < error, "{events:?}");
+    assert_eq!(phase_of(&core.snapshot()), DirectAgentPhase::SessionLost);
+    assert!(matches!(listed(&core), SessionStatus::Error { .. }));
+
+    let restored =
+        checkpoint::decode(&checkpoint::encode(core.checkpoint_body())).expect("decodes");
+    let (driver, protocol) = crate::direct_agent::restore_driver(
+        AgentKind::AntigravityAcp,
+        &restored.protocol,
+        restored.driver.clone(),
+    )
+    .expect("a driver");
+    let restored = Core::restore(restored, core.offset(), driver, protocol);
+    assert_eq!(
+        phase_of(&restored.snapshot()),
+        DirectAgentPhase::SessionLost
+    );
+}
+
+/// Why: a start that fails leaves an agent that will take no prompt, and a
+/// viewer must stop offering it one; an agent that dies before its session
+/// opens is the same failure seen from the process side.
+///
+/// Specified: a handshake the agent answers with an error moves the phase
+/// from `Starting` to `Failed`, told live once and read in the snapshot; an
+/// agent exiting while it starts reads `Failed` too.
+#[test]
+fn a_failed_start_reads_failed() {
+    let mut refused = core();
+    refused.begin(1);
+    assert_eq!(phase_changes(&refused.take_fresh()), []);
+    stdout(
+        &mut refused,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"error\":{\"code\":-32603,\"message\":\"not signed in\"}}\n",
+        2,
+    );
+    assert_eq!(
+        phase_changes(&refused.take_fresh()),
+        [DirectAgentPhase::Failed]
+    );
+    assert_eq!(phase_of(&refused.snapshot()), DirectAgentPhase::Failed);
+
+    let mut died = core();
+    died.begin(1);
+    died.take_fresh();
+    died.on_exited(ChildExit::Code(1), 2);
+    assert_eq!(
+        phase_changes(&died.take_fresh()),
+        [DirectAgentPhase::Failed]
+    );
+    assert_eq!(phase_of(&died.snapshot()), DirectAgentPhase::Failed);
+}
+
+/// Why: a conversation clear (`/clear`, R-BWGME) is a reset of a running
+/// agent, not a second startup: a viewer must not flash it back to
+/// starting. But a Guarded clear that cannot guard its new conversation
+/// fails the run (R-3CZP5), and the new conversation, the only one the
+/// viewer then holds, never took a prompt: that reads as a failed start of
+/// it, not as a lost session.
+///
+/// Specified: from an idle, ready session, a clear the agent completes
+/// tells no phase change and leaves every snapshot `Ready`; on a Guarded
+/// run, a clear whose new conversation offers no asking mode reads
+/// `Failed`, in a snapshot whose transcript shows the error naming the new
+/// conversation.
+#[test]
+fn a_clear_stays_ready_unless_it_fails_the_run() {
+    let mut state = shared_with_history();
+    let mut before = state.viewers.subscribe();
+    let core = state.core.as_mut().expect("core");
+    assert_eq!(phase_of(&core.snapshot()), DirectAgentPhase::Ready);
+    core.on_input(DirectAgentInput::NewConversation, 5)
+        .expect("an idle session clears");
+    assert_eq!(phase_of(&core.snapshot()), DirectAgentPhase::Ready);
+    sync_viewers(&mut state);
+    assert_eq!(phase_changes(&drain(&mut before)), []);
+    let core = state.core.as_mut().expect("core");
+    stdout(
+        core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"sessionId\":\"s2\"}}\n",
+        6,
+    );
+    assert_eq!(phase_changes(&core.take_fresh()), []);
+    assert_eq!(phase_of(&core.snapshot()), DirectAgentPhase::Ready);
+
+    let (driver, protocol) = new_driver(AgentKind::AntigravityAcp).expect("direct");
+    let mut guarded = Core::fresh(
+        LaunchPlan {
+            initial_prompt: None,
+            model: None,
+            effort: None,
+            guarded: true,
+            conversation: None,
+            ..fixture_plan()
+        },
+        protocol,
+        driver,
+        Vec::new(),
+    );
+    guarded.begin(1);
+    stdout(
+        &mut guarded,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{}}}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"sessionId\":\"s1\",\"modes\":{\"currentModeId\":\"auto\",\"availableModes\":[{\"id\":\"auto\",\"name\":\"Auto\"}]}}}\n",
+        2,
+    );
+    assert_eq!(phase_of(&guarded.snapshot()), DirectAgentPhase::Ready);
+    guarded.take_fresh();
+    guarded
+        .on_input(DirectAgentInput::NewConversation, 3)
+        .expect("an idle session clears");
+    stdout(
+        &mut guarded,
+        b"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s2\",\"modes\":{\"currentModeId\":\"yolo\",\"availableModes\":[{\"id\":\"yolo\",\"name\":\"Bypass permissions\"}]}}}\n",
+        4,
+    );
+    assert!(
+        matches!(guarded.status().phase, DriverPhase::Failed(ref detail) if detail.contains("new conversation")),
+        "the premise: the clear failed the run: {:?}",
+        guarded.status().phase
+    );
+    let snapshot = guarded.snapshot();
+    assert_eq!(phase_of(&snapshot), DirectAgentPhase::Failed);
+    assert!(
+        transcript_of(&snapshot).iter().any(|event| matches!(
+            event,
+            DirectAgentOutput::Notice { kind: NoticeKind::Error, text }
+                if text.contains("new conversation")
+        )),
+        "the error names the new conversation: {snapshot:?}"
     );
 }
 

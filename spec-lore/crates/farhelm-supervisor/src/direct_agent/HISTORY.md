@@ -36,3 +36,11 @@ cited rule; nothing here is a current rule.
   unnamed Restart tells a conversation not yet captured apart from one the capture refuses, naming the captured one for
   the latter; and a carried setting is judged against options the agent reports after the clear opened; source: plan
   acp-slash-commands, PR 2 review.
+
+## The agent's phase
+
+- 2026-12-11 (R-ZE9PQ, R-8SQ2T): viewers are served the agent's phase, in the snapshot and as live changes that never
+  enter the transcript. A conversation clear in progress stays ready rather than starting again; a clear that fails the
+  run reads failed, since the new conversation its viewers hold never took a prompt; a session that opened and then lost
+  its protocol stream reads lost, not failed. R-8SQ2T's summary gained the checkout-preparation notices its detail
+  already stated; source: PR 1 of the `acp-agent-ready-cue` plan

@@ -66,7 +66,7 @@ use agent_host::protocol::{ChildExit, Info, InputOutcome, StdinState, Stream};
 use farhelm_proto::SessionStatus;
 use farhelm_proto::direct_agent::{
     ActiveTurn, DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentInput, DirectAgentOutput,
-    DirectAgentSnapshot, NoticeKind,
+    DirectAgentPhase, DirectAgentSnapshot, NoticeKind,
 };
 use tokio::sync::{Notify, broadcast, watch};
 
@@ -312,6 +312,11 @@ pub(crate) struct Core {
     replay_end: u64,
     /// Events produced since the task last took them, for viewers.
     fresh: Vec<DirectAgentOutput>,
+    /// The phase viewers were last told, by a snapshot or a `PhaseChanged`
+    /// ([`Self::note_phase`]). Not checkpointed: the phase is derived from
+    /// the driver and `error`, which are, and every core a checkpoint
+    /// rebuilds starts its viewers over from a snapshot.
+    told_phase: DirectAgentPhase,
     /// Something a checkpoint carries changed since the last one.
     dirty: bool,
     /// The user changed something the next checkpoint must carry before
@@ -366,7 +371,7 @@ impl Core {
         driver: Box<dyn DirectAgentDriver>,
         carried: Vec<DirectAgentOutput>,
     ) -> Self {
-        Core {
+        let mut core = Core {
             plan,
             protocol,
             driver,
@@ -386,11 +391,14 @@ impl Core {
             offset: 0,
             replay_end: 0,
             fresh: Vec::new(),
+            told_phase: DirectAgentPhase::Starting,
             dirty: false,
             urgent: false,
             reset_viewers: false,
             next_intent_seq: 0,
-        }
+        };
+        core.told_phase = core.direct_agent_phase();
+        core
     }
 
     /// A core rebuilt from a decoded checkpoint at output `offset`.
@@ -415,7 +423,7 @@ impl Core {
             })
             .collect();
         let next_intent_seq = intents.len() as u64;
-        Core {
+        let mut core = Core {
             plan: restored.plan,
             protocol,
             driver,
@@ -443,11 +451,14 @@ impl Core {
             offset,
             replay_end: 0,
             fresh: Vec::new(),
+            told_phase: DirectAgentPhase::Starting,
             dirty: false,
             urgent: false,
             reset_viewers: false,
             next_intent_seq,
-        }
+        };
+        core.told_phase = core.direct_agent_phase();
+        core
     }
 
     /// The output offset processed through.
@@ -928,6 +939,10 @@ impl Core {
     }
 
     fn emit(&mut self, event: DirectAgentOutput) {
+        // A phase change comes before the events of the step that made it:
+        // the driver changed its phase before handing over the step's
+        // effects, so a ready session's first prompt follows its `Ready`.
+        self.note_phase();
         for part in fit_event(event) {
             self.transcript.push(part.clone());
             self.fresh.push(part);
@@ -935,12 +950,36 @@ impl Core {
         self.dirty = true;
     }
 
+    /// Tell viewers the phase changed, when it has since they were last
+    /// told: a `PhaseChanged` for the live channel alone, never in the
+    /// transcript (R-ZE9PQ). The transcript is the conversation, and a
+    /// checkpoint, a Restart's carried transcript and every snapshot are
+    /// built from it; a phase replayed from there would be a stale one,
+    /// where the snapshot carries the current phase instead.
+    ///
+    /// Called before every event and before the fresh events are taken, so
+    /// no change is published later than the events after it, and none is
+    /// missed by a step that emits nothing (a closed stdout settled by a
+    /// later timer, say).
+    fn note_phase(&mut self) {
+        let phase = self.direct_agent_phase();
+        if phase != self.told_phase {
+            self.told_phase = phase;
+            self.fresh.push(DirectAgentOutput::PhaseChanged { phase });
+        }
+    }
+
     fn notice(&mut self, kind: NoticeKind, text: String) {
         self.emit(DirectAgentOutput::Notice { kind, text });
     }
 
-    /// The events produced since the last call, for viewers.
+    /// The events produced since the last call, for viewers, ending with a
+    /// phase change not yet told ([`Self::note_phase`]). Every caller either
+    /// publishes them or replaces the viewers' channel, so from here on the
+    /// viewers know the current phase, through these events or through the
+    /// snapshot they attach with.
     pub(crate) fn take_fresh(&mut self) -> Vec<DirectAgentOutput> {
+        self.note_phase();
         std::mem::take(&mut self.fresh)
     }
 
@@ -1127,13 +1166,39 @@ impl Core {
         }
     }
 
+    /// Where the agent's protocol session stands, as viewers are told it
+    /// (`CONTRACT.md`, R-ZE9PQ).
+    ///
+    /// A run that failed to start is `Failed`, which a failed fresh
+    /// conversation (`/clear`) also reads: it fails only after the agent
+    /// named the new conversation, whose empty transcript is what viewers
+    /// then hold, and that conversation never took a prompt. A session
+    /// that opened and then lost its protocol stream while the agent kept
+    /// running (R-8SQ2T, the one error a ready run gets) is `SessionLost`,
+    /// so a viewer never calls it a failed start. A clear in progress stays
+    /// `Ready`, as the driver's phase does: the agent is not starting again.
+    /// An agent's exit is told by its own `Exited` event and changes no
+    /// phase but an unopened run's, which its driver ends as `Failed`.
+    pub(crate) fn direct_agent_phase(&self) -> DirectAgentPhase {
+        match self.driver.phase() {
+            DriverPhase::NotStarted | DriverPhase::Starting => DirectAgentPhase::Starting,
+            DriverPhase::Failed(_) => DirectAgentPhase::Failed,
+            DriverPhase::Ready if self.error.is_some() => DirectAgentPhase::SessionLost,
+            DriverPhase::Ready => DirectAgentPhase::Ready,
+        }
+    }
+
     /// A viewer's catch-up snapshot, listing the prompts the driver holds
     /// for the agent (R-6A50T): the driver is the one place an accepted
-    /// prompt waits, whether a viewer or another agent sent it.
+    /// prompt waits, whether a viewer or another agent sent it. Its phase is
+    /// the current one; the attach takes it after bringing the viewers up
+    /// to date (`sync_viewers`), so the told phase is the same and only a
+    /// later change comes as a `PhaseChanged`.
     pub(crate) fn snapshot(&self) -> DirectAgentOutput {
         let view = self.driver.view();
         snapshot(
             DirectAgentSnapshot {
+                phase: self.direct_agent_phase(),
                 meta: view.meta,
                 plan: view.plan,
                 turn: view.turn,

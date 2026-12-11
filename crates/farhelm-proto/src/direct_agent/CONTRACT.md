@@ -21,14 +21,15 @@ than a grid is R-HJEGZ.
 **What the stream carries**
 
 - R-MG4R6: The stream is protocol-neutral: its events and the viewer's inputs name no agent protocol or vendor, and a
-  protocol driver in the supervisor maps its protocol onto them.
+  protocol driver in the supervisor maps its protocol onto them. The stream also carries the phase of the agent's
+  protocol session (starting, ready, failed or lost) and each change of it (detail).
 - R-119V8: A viewer's `new_conversation` input asks for a fresh conversation on the running agent; it carries nothing
   and names no way of starting one; whether the running agent can is the supervisor's driver's to decide.
 - R-W3HK1: Each message is one `t`-tagged JSON object in one data frame, in both directions; the format follows the
   protocol version, like the grid's (R-D8EV6).
-- R-6A50T: An attach's catch-up is one snapshot of the session's state and most recent transcript, then live events with
-  nothing replayed between; a snapshot never nests another; held prompts appear in it until sent, and a prompt's
-  `UserPrompt` comes only when it goes to the agent.
+- R-6A50T: An attach's catch-up is one snapshot of the session's phase, state and most recent transcript, then live
+  events with nothing replayed between; a snapshot never nests another or a phase change, which is live only; held
+  prompts appear in it until sent, and a prompt's `UserPrompt` comes only when it goes to the agent.
 
 **Decoding and bounds**
 
@@ -46,10 +47,16 @@ than a grid is R-HJEGZ.
 The vocabulary is what agent protocols share: text and thought deltas, tool calls with a coarse kind and a diff or text
 body, a plan, permission requests with option IDs and labels, turns with a stop reason, the session's advertised modes,
 configuration options (model, effort and others) and commands, whether the agent takes a prompt while a turn is open,
-notices (checkout preparation, information, warnings, errors), an output gap, the user's prompt as sent, and the agent's
-exit. The experimental callout is the viewer's own, not an event. Whether the agent takes a prompt mid-turn is the
-supervisor's answer for that agent, not something its protocol reports, and the session metadata carries it as a neutral
-flag.
+notices (checkout preparation, information, warnings, errors), an output gap, the user's prompt as sent, the agent's
+exit, and the phase of its protocol session with each change of it. The experimental callout is the viewer's own, not an
+event. Whether the agent takes a prompt mid-turn is the supervisor's answer for that agent, not something its protocol
+reports, and the session metadata carries it as a neutral flag.
+
+The phase is where the agent's protocol session stands, whatever protocol it speaks: starting (prompts are held until it
+is ready), ready, failed (the run failed before its conversation could take a prompt, and it takes none) or lost (it
+opened, then its protocol stream ended while the agent still ran). It is the session's state, not its activity: a
+turn, a permission request or a fresh conversation all happen while it is ready. It moves from starting to ready or
+failed, and from ready to lost or failed; which step of which protocol makes each move is the supervisor's (R-ZE9PQ).
 
 The inputs are what the user does in the direct surface: send a prompt, cancel the turn, answer a permission request,
 change the mode or a configuration option, and ask for a fresh conversation on the running agent (R-119V8).
@@ -57,6 +64,7 @@ change the mode or a configuration option, and ask for a fresh conversation on t
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_is_covered,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_mid_turn_flag_is_pinned_and_absent_when_clear,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::the_phase_is_pinned_and_required,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_input_variant_round_trips,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::json_shape_is_pinned, review
 
@@ -80,17 +88,24 @@ test:crates/farhelm-proto/src/direct_agent/tests.rs::unknown_fields_are_tolerate
 
 ### R-6A50T: The catch-up snapshot
 
-The snapshot holds the advertised modes and choices, the plan, the turn in progress, every pending permission request,
-the prompts the supervisor accepted and holds until the agent is free, and the most recent transcript that fits, with a
-flag when earlier events were dropped. It holds these within the output bound (R-7KWMV); what gives way first is the
-supervisor's (R-ZE9PQ). Every other event can appear in its transcript, so a viewer renders replayed and live events
+The snapshot holds the session's phase (R-MG4R6), the advertised modes and choices, the plan, the turn in progress,
+every pending permission request, the prompts the supervisor accepted and holds until the agent is free, and the most
+recent transcript that fits, with a flag when earlier events were dropped. It holds these within the output bound
+(R-7KWMV); what gives way first is the supervisor's (R-ZE9PQ). The phase is required: a viewer has no safe default for
+it. Every other event but a phase change can appear in its transcript, so a viewer renders replayed and live events
 alike.
+
+A phase change is live only. It tells a viewer that the phase changed since the snapshot or the change before it; in a
+transcript, replayed after the snapshot's own phase, it would set a stale one. A snapshot whose transcript holds one is
+refused as one nesting a snapshot is.
 
 A prompt's `UserPrompt` comes when the prompt goes to the agent, followed by its turn's `TurnStarted`; until then a held
 prompt is visible only in a snapshot's held prompts. A viewer whose prompt's fate a reconnect cut off therefore finds it
 either in the transcript or among the held prompts, and calls it unsent only when it is in neither (R-PXT0D).
 
-enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_is_flat_and_bounded
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_is_flat_and_bounded,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_phase_change,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::the_phase_is_pinned_and_required
 
 ### R-77XBE: Hardened decode
 

@@ -9,7 +9,7 @@
 
 use super::*;
 use farhelm_proto::direct_agent::{
-    DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentSnapshot, SessionMeta,
+    DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentPhase, DirectAgentSnapshot, SessionMeta,
 };
 use std::sync::{Arc, Mutex};
 
@@ -27,6 +27,7 @@ fn agent_attach(session: &str) -> DirectAgentAttach {
 /// one attachment's snapshot from another's.
 fn snapshot(reply: &str) -> DirectAgentOutput {
     DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        phase: DirectAgentPhase::Ready,
         meta: SessionMeta::default(),
         plan: Vec::new(),
         turn: None,

@@ -68,6 +68,11 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   R-MG4R6 now describes the viewer's inputs as well as the agent's events. A supervisor at 97 cannot decode the new tag,
   so the bump is an ordinary incompatible change. The change stops at the helm-supervisor protocol: the agent host and
   its own protocol are unchanged; source: PR 1 of the `acp-slash-commands` plan
+- 2026-12-11 (R-6A50T, R-MG4R6, R-BHMV9): protocol 99 added the direct-agent phase (starting, ready, failed, lost): a
+  required `phase` on the catch-up snapshot and the live-only `phase_changed` event, which a snapshot's transcript may
+  not hold. A viewer at 98 cannot decode the new tag and lacks the field, so the bump is an ordinary incompatible
+  change. The agent host's protocol and the supervisor's checkpoint formats are unchanged: the phase is derived from
+  state the checkpoint already held; source: PR 1 of the `acp-agent-ready-cue` plan
 
 ## Recipe schema changes
 

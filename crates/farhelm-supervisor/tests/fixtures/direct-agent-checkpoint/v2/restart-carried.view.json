@@ -1,6 +1,7 @@
 {
   "snapshot": {
     "meta": {},
+    "phase": "starting",
     "t": "snapshot",
     "transcript": [
       {

@@ -101,8 +101,9 @@ macro_rules! bound {
 ///
 /// An attach's catch-up is one [`DirectAgentOutput::Snapshot`], then the ordinary `ReplayComplete` marker, then live
 /// events: nothing is replayed after the snapshot, so whatever happened before the attach is in it. Every event other
-/// than the snapshot can also appear inside a snapshot's transcript, so a viewer renders replayed and live events with
-/// the same code.
+/// than the snapshot and [`DirectAgentOutput::PhaseChanged`] can also appear inside a snapshot's transcript, so a
+/// viewer renders replayed and live events with the same code. Those two describe the session's state rather than its
+/// conversation: the snapshot's own `phase` carries what a replayed phase change would have said.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum DirectAgentOutput {
@@ -189,11 +190,39 @@ pub enum DirectAgentOutput {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         signal: Option<i32>,
     },
+    /// The session's [`DirectAgentPhase`] changed; the new value replaces the one the snapshot or an earlier change
+    /// gave. Live only: it is never part of a transcript, so [`DirectAgentOutput::validate`] refuses it inside a
+    /// snapshot's, and a viewer that attaches later reads the phase from the snapshot instead.
+    PhaseChanged { phase: DirectAgentPhase },
+}
+
+/// Where the agent's protocol session stands, so a viewer can tell an agent that cannot take work yet from one that
+/// can, and either from one that never will.
+///
+/// It is the session's protocol state, not its activity: a turn in progress, a permission request or a conversation
+/// clear all happen while the phase stays [`DirectAgentPhase::Ready`]. The supervisor's direct-agent runtime decides
+/// it and says when it changes (R-ZE9PQ, `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DirectAgentPhase {
+    /// The agent process or its protocol session is still being set up: prompts are held until it is ready.
+    Starting,
+    /// The protocol session is open and takes prompts.
+    Ready,
+    /// The run failed before the conversation the viewer holds could take a prompt, and the agent will take none.
+    /// Which failures read this way is the supervisor's (R-ZE9PQ).
+    Failed,
+    /// The protocol session opened and was then lost (the agent's output ended, say): the agent will take no further
+    /// prompt, though the transcript up to that point stays.
+    SessionLost,
 }
 
 /// The state a fresh attach starts from: what the session looks like now, and the transcript that led here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DirectAgentSnapshot {
+    /// Where the agent's protocol session stands as of this snapshot. Required: a viewer has no safe default to
+    /// assume, since `Ready` would offer a prompt box an agent cannot take and `Starting` would never end.
+    pub phase: DirectAgentPhase,
     /// The session's advertised modes, configuration options and commands.
     pub meta: SessionMeta,
     /// The agent's current plan, empty when it has none.
@@ -210,7 +239,7 @@ pub struct DirectAgentSnapshot {
     /// viewer whose prompt's fate a reconnect cut off finds it here rather than calling it unsent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queued_prompts: Vec<QueuedPrompt>,
-    /// The most recent transcript events that fit, oldest first. Never holds a snapshot.
+    /// The most recent transcript events that fit, oldest first. Never holds a snapshot or a phase change.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub transcript: Vec<DirectAgentOutput>,
     /// Events before `transcript` exist but are not here: the supervisor's transcript bound or this message's size
@@ -486,10 +515,17 @@ impl DirectAgentOutput {
                     ));
                 }
                 for event in &snapshot.transcript {
-                    if matches!(event, DirectAgentOutput::Snapshot(_)) {
-                        return Err(bound!("a snapshot's transcript holds another snapshot"));
+                    match event {
+                        DirectAgentOutput::Snapshot(_) => {
+                            return Err(bound!("a snapshot's transcript holds another snapshot"));
+                        }
+                        // A phase change is live-only state, not conversation: in a transcript it would replay a
+                        // stale phase over the snapshot's own.
+                        DirectAgentOutput::PhaseChanged { .. } => {
+                            return Err(bound!("a snapshot's transcript holds a phase change"));
+                        }
+                        _ => event.validate()?,
                     }
-                    event.validate()?;
                 }
             }
             DirectAgentOutput::UserPrompt { attachments, .. } => validate_attachments(attachments)?,
@@ -499,7 +535,8 @@ impl DirectAgentOutput {
             | DirectAgentOutput::TurnStarted { .. }
             | DirectAgentOutput::TurnFinished { .. }
             | DirectAgentOutput::OutputGap { .. }
-            | DirectAgentOutput::Exited { .. } => {}
+            | DirectAgentOutput::Exited { .. }
+            | DirectAgentOutput::PhaseChanged { .. } => {}
             DirectAgentOutput::ToolCallStarted {
                 id,
                 title,

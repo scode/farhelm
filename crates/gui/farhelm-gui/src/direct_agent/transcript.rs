@@ -266,10 +266,13 @@ impl Transcript {
     }
 
     /// Add one non-snapshot event. A snapshot inside a snapshot's transcript is refused by the codec, and is ignored
-    /// here.
+    /// here, as is a phase change, which is no transcript row.
     fn add(&mut self, event: DirectAgentOutput) {
         match event {
             DirectAgentOutput::Snapshot(_) => {}
+            // The session's phase (protocol 99) is carried on the wire before the view shows it; until it does, a
+            // change of it adds nothing.
+            DirectAgentOutput::PhaseChanged { .. } => {}
             DirectAgentOutput::UserPrompt { text, attachments } => {
                 // The supervisor sends what it holds in order, so this prompt is the first held one with its text.
                 if let Some(held) = self.held.iter().position(|held| held.text == text) {
@@ -1265,6 +1268,7 @@ mod tests {
 
     fn snapshot(transcript: Vec<DirectAgentOutput>) -> DirectAgentOutput {
         DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+            phase: farhelm_proto::direct_agent::DirectAgentPhase::Ready,
             meta: SessionMeta::default(),
             plan: Vec::new(),
             turn: None,

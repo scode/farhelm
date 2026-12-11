@@ -155,7 +155,7 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   adopted.
 - R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
 - R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting the last stderr lines; stderr closing is
-  not.
+  not; while the protocol starts, stderr lines also show as checkout-preparation notices.
 
 **Checkpoints**
 
@@ -191,7 +191,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 **Viewers and other agents**
 
 - R-ZE9PQ: An attach is served by the runtime: one snapshot, `ReplayComplete`, then live events; one it cannot serve yet
-  is refused before it takes anything over; a viewer whose transcript is replaced (detail) is detached to attach again.
+  is refused before it takes anything over; a viewer whose transcript is replaced (detail) is detached to attach again;
+  the snapshot carries the agent's phase, whose changes are live events never checkpointed (detail).
 - R-HCKBW: A viewer's input the runtime refuses is shown to that viewer as a warning (past a small backlog of waiting
   refusals, later ones are dropped: R-1RGP7) and keeps its attachment; a message that is not direct-agent input ends the
   attachment.
@@ -538,6 +539,18 @@ agent host has ended, or that no runtime here drives, is refused as not found, w
 missing terminal; one the runtime cannot serve yet is refused as unavailable, to retry. The agent exiting ends no
 attachment. Takeover, pause and stall work as for a terminal's attachment (R-CQ5K5).
 
+The snapshot carries where the agent's protocol session stands (R-MG4R6's phase): starting until the session opens and
+its startup configuration steps finish (a model or effort the agent refuses or does not offer is a warning, not a
+failure, so it does not hold the phase back), ready from then on, failed when the run fails, and lost when a session
+that opened loses its protocol stream while the agent still runs (R-8SQ2T's Error). A conversation clear in progress stays ready, since the agent is not starting
+again. A clear that fails the run (R-3CZP5) reads failed: it fails only once the agent named the new conversation, whose
+transcript is the only one its viewers then hold, and that conversation never took a prompt. The agent's exit is an
+event of its own and changes the phase only of a run whose session never opened, which then failed. Each change reaches
+the viewers attached at the time as a live phase change, ahead of the events of the step that made it; a step that
+detaches them (see above) leaves it to the snapshot they attach again with. It never enters
+the transcript, so no checkpoint, Restart or later snapshot holds one; the phase is derived from what a checkpoint
+already holds, so a runtime that re-adopts the host serves the same phase.
+
 The snapshot (R-6A50T) must fit the stream's bound (R-7KWMV) with room for recent transcript. When the state would take
 more than half the output bound, the commands, configuration choices other than the current ones, the plan's tail, modes
 other than the current one and the configuration options' tail give way, in that order; pending requests and held
@@ -551,7 +564,11 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_transcript_r
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_viewer_attached_before_a_load_replay_attaches_again,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversation_on_the_running_agent,
-test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_session_state_still_fits_a_snapshot
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_session_state_still_fits_a_snapshot,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_phase_reaches_viewers_through_snapshots_and_live_changes_alone,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_closed_stdout_after_ready_reads_session_lost,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_start_reads_failed,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_stays_ready_unless_it_fails_the_run
 
 ### R-HCKBW: Viewer input
 
