@@ -47,6 +47,11 @@
 //! history on `session/load`, and logs every message it receives, one per
 //! line, to `--log` when given, so a test can assert on exactly what the
 //! client sent (the `_meta`, the order of the launch's settings).
+//!
+//! A second `session/new` in the same process is a `/clear`: it answers a
+//! new id, `<session-id>-2` (then `-3`, ...), and the new conversation
+//! starts in the default mode, model and thought level, as a real agent's
+//! fresh session does, so a test sees whether the client set them again.
 
 use std::io::{BufRead as _, Write as _};
 use std::sync::mpsc;
@@ -120,6 +125,9 @@ struct Agent {
     mode: String,
     model: String,
     thought: String,
+    /// How many `session/new` requests were answered: the first names the
+    /// conversation `--session-id`, each later one (a `/clear`) a fresh one.
+    sessions_opened: u32,
     next_request: u64,
     /// The client's stdin ended.
     ended: bool,
@@ -167,6 +175,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
         mode: "default".to_string(),
         model: "flash".to_string(),
         thought: "low".to_string(),
+        sessions_opened: 0,
         next_request: 0,
         ended: false,
     };
@@ -273,7 +282,16 @@ impl Agent {
                 )
             }
             "session/new" => {
-                self.session = Some(self.options.session_id.clone());
+                self.sessions_opened += 1;
+                self.session = Some(match self.sessions_opened {
+                    1 => self.options.session_id.clone(),
+                    n => format!("{}-{n}", self.options.session_id),
+                });
+                // A fresh conversation keeps none of the last one's
+                // settings (module docs).
+                self.mode = "default".to_string();
+                self.model = "flash".to_string();
+                self.thought = "low".to_string();
                 self.reply(
                     &id,
                     json!({ "sessionId": self.session, "modes": self.modes(),

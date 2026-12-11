@@ -1,0 +1,154 @@
+{
+  "snapshot": {
+    "meta": {
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [
+            {
+              "id": "flash",
+              "name": "Flash"
+            },
+            {
+              "id": "pro",
+              "name": "Pro"
+            }
+          ],
+          "current": "pro",
+          "id": "model",
+          "name": "Model"
+        }
+      ],
+      "current_mode": "auto",
+      "modes": [
+        {
+          "id": "default",
+          "name": "Default"
+        },
+        {
+          "id": "auto",
+          "name": "Auto"
+        }
+      ]
+    },
+    "t": "snapshot",
+    "transcript": [
+      {
+        "config_options": [
+          {
+            "category": "model",
+            "choices": [
+              {
+                "id": "flash",
+                "name": "Flash"
+              },
+              {
+                "id": "pro",
+                "name": "Pro"
+              }
+            ],
+            "current": "flash",
+            "id": "model",
+            "name": "Model"
+          }
+        ],
+        "current_mode": "default",
+        "modes": [
+          {
+            "id": "default",
+            "name": "Default"
+          },
+          {
+            "id": "auto",
+            "name": "Auto"
+          }
+        ],
+        "t": "session_meta_updated"
+      },
+      {
+        "config_options": [
+          {
+            "category": "model",
+            "choices": [
+              {
+                "id": "flash",
+                "name": "Flash"
+              },
+              {
+                "id": "pro",
+                "name": "Pro"
+              }
+            ],
+            "current": "flash",
+            "id": "model",
+            "name": "Model"
+          }
+        ],
+        "current_mode": "auto",
+        "modes": [
+          {
+            "id": "default",
+            "name": "Default"
+          },
+          {
+            "id": "auto",
+            "name": "Auto"
+          }
+        ],
+        "t": "session_meta_updated"
+      },
+      {
+        "config_options": [
+          {
+            "category": "model",
+            "choices": [
+              {
+                "id": "flash",
+                "name": "Flash"
+              },
+              {
+                "id": "pro",
+                "name": "Pro"
+              }
+            ],
+            "current": "pro",
+            "id": "model",
+            "name": "Model"
+          }
+        ],
+        "current_mode": "auto",
+        "modes": [
+          {
+            "id": "default",
+            "name": "Default"
+          },
+          {
+            "id": "auto",
+            "name": "Auto"
+          }
+        ],
+        "t": "session_meta_updated"
+      },
+      {
+        "t": "user_prompt",
+        "text": "fix the build"
+      },
+      {
+        "started_at_ms": 1004,
+        "t": "turn_started",
+        "turn": 1
+      },
+      {
+        "t": "assistant_text_delta",
+        "text": "I fixed the build."
+      },
+      {
+        "finished_at_ms": 1006,
+        "stop_reason": "end_turn",
+        "t": "turn_finished",
+        "turn": 1
+      }
+    ]
+  },
+  "status": "CoreStatus { phase: Ready, turn: None, waiting: false, exit: None, error: None, last_activity_ms: 1006, conversation: Some(\"conv-1\"), yolo_latched: false, ended_before_opening: false }"
+}

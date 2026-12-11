@@ -37,6 +37,9 @@ struct Agent {
     /// Every event the driver produced.
     events: Vec<DirectAgentOutput>,
     rehydrate: Vec<Rehydrate>,
+    /// How many steps told the runtime to start a fresh transcript (a
+    /// cleared conversation opened).
+    fresh_transcripts: usize,
     now: u64,
 }
 
@@ -48,6 +51,7 @@ impl Agent {
             sent: Vec::new(),
             events: Vec::new(),
             rehydrate: Vec::new(),
+            fresh_transcripts: 0,
             now: 1_000,
         }
     }
@@ -64,6 +68,7 @@ impl Agent {
         }
         self.events.extend(out.events);
         self.rehydrate.extend(out.rehydrate);
+        self.fresh_transcripts += usize::from(out.fresh_transcript);
     }
 
     fn begin(&mut self) {
@@ -90,14 +95,14 @@ impl Agent {
     fn input(&mut self, input: DirectAgentInput) -> Result<(), String> {
         self.now += 1;
         let mut out = Effects::default();
-        let result = self.driver.on_input(input, self.now, &mut out);
+        let result = self.driver.on_input(input, &self.plan, self.now, &mut out);
         self.take(out);
         result
     }
 
     fn gap(&mut self) {
         let mut out = Effects::default();
-        self.driver.on_gap(self.now, &mut out);
+        self.driver.on_gap(&[], &self.plan, self.now, &mut out);
         self.take(out);
     }
 
@@ -1711,4 +1716,1112 @@ fn restoring_reads_stream_parts_tolerantly_and_frozen_parts_strictly() {
     assert!(restored.view().meta.modes.is_empty());
     saved["surprise"] = json!(1);
     assert!(AcpDriver::restore(&ADAPTER, saved).is_err());
+}
+
+// ---- A fresh conversation (`/clear`) ---------------------------------------------------
+
+/// An agent past its launch and idle in conversation `s1`: it advertises
+/// `session/resume` (so the conversation is reported for capture), the
+/// modes of [`modes`] and the options of [`config`], and every launch step
+/// `plan` asks for (Guarded's mode, the model and effort, the initial
+/// prompt's turn) is answered.
+fn idle(plan: LaunchPlan) -> Agent {
+    let mut agent = Agent::new(plan);
+    agent.begin();
+    agent.answer(
+        "initialize",
+        json!({ "agentCapabilities": { "sessionCapabilities": { "resume": {} } } }),
+    );
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s1", "modes": modes(), "configOptions": config() }),
+    );
+    // Each launch step is sent once the one before it is answered, so the
+    // last message is the one waiting; a step answered with nothing sent
+    // after it was the last.
+    loop {
+        let before = agent.sent.len();
+        let method = agent.sent.last().expect("opened")["method"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        match method.as_str() {
+            "session/set_mode" | "session/set_config_option" => agent.answer(&method, json!({})),
+            "session/prompt" => agent.answer(&method, json!({ "stopReason": "end_turn" })),
+            _ => break,
+        }
+        if agent.sent.len() == before {
+            break;
+        }
+    }
+    let view = agent.driver.view();
+    assert_eq!(
+        view.phase,
+        DriverPhase::Ready,
+        "premise: the launch is done"
+    );
+    assert!(view.turn.is_none(), "premise: no turn runs");
+    agent
+}
+
+/// [`config`] with the model and the reasoning effort currently `model` and
+/// `thinking`.
+fn config_at(model: &str, thinking: &str) -> Value {
+    let mut config = config();
+    config[0]["currentValue"] = json!(model);
+    config[1]["currentValue"] = json!(thinking);
+    config
+}
+
+/// A prompt for `agent.input`.
+fn prompt(text: &str) -> DirectAgentInput {
+    DirectAgentInput::SendPrompt {
+        text: text.to_string(),
+        attachments: Vec::new(),
+    }
+}
+
+/// Every `session/prompt` the driver sent, as (session ID, text).
+fn prompts_sent(agent: &Agent) -> Vec<(String, String)> {
+    agent
+        .sent
+        .iter()
+        .filter(|message| message["method"] == "session/prompt")
+        .map(|message| {
+            (
+                message["params"]["sessionId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                message["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        })
+        .collect()
+}
+
+/// The methods the driver sent from its `nth` `session/new` on (0 is the
+/// launch's own).
+fn methods_from_new(agent: &Agent, nth: usize) -> Vec<String> {
+    let methods = agent.methods();
+    let at = methods
+        .iter()
+        .enumerate()
+        .filter(|(_, method)| *method == "session/new")
+        .nth(nth)
+        .map(|(index, _)| index)
+        .unwrap_or_else(|| panic!("session/new number {nth}: {methods:?}"));
+    methods[at..].to_vec()
+}
+
+/// Why: R-HCKBW and the plan's `/clear` preconditions: a turn, a permission
+/// request or a queued prompt belongs to the conversation the user sees,
+/// and clearing under it would drop it or carry it into a conversation
+/// that never saw what it refers to; an unanswered setting change would
+/// land its late answer on the new conversation; and a session that is
+/// starting, already clearing or failed has no idle conversation to leave.
+///
+/// Specified: `NewConversation` is refused, with a reason naming the cause
+/// and nothing sent to the agent, while the session is starting, a turn
+/// runs, a permission request waits, a prompt is queued, a mode or setting
+/// change is unanswered, a fresh conversation is already being started, or
+/// the run has failed.
+#[test]
+fn a_clear_is_refused_unless_the_session_is_idle_and_ready() {
+    let refused = |agent: &mut Agent, words: &str| {
+        let sent = agent.sent.len();
+        let error = agent
+            .input(DirectAgentInput::NewConversation)
+            .expect_err("refused");
+        assert!(error.contains(words), "{error}");
+        assert_eq!(agent.sent.len(), sent, "nothing reached the agent");
+        assert_eq!(agent.fresh_transcripts, 0);
+    };
+
+    let mut starting = Agent::new(plan());
+    starting.begin();
+    refused(&mut starting, "not ready");
+
+    let mut turn = idle(plan());
+    turn.input(prompt("go")).expect("a turn");
+    refused(&mut turn, "working on a turn");
+
+    let mut asking = idle(plan());
+    asking.line(permission_request(70));
+    assert_eq!(asking.driver.view().pending_permissions.len(), 1);
+    refused(&mut asking, "permission answer");
+
+    // Only a restore holds a queued prompt while no turn runs and the
+    // session is ready; a prompt queues behind a turn otherwise, which the
+    // turn's own refusal covers.
+    let mut queued = idle(plan());
+    let mut saved = queued.driver.save();
+    saved["queued"] = json!([{ "text": "later", "attachments": [] }]);
+    queued.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
+    refused(&mut queued, "prompts are waiting");
+
+    let mut changing = idle(plan());
+    changing
+        .input(DirectAgentInput::SetConfigOption {
+            option_id: "model".to_string(),
+            value: "pro".to_string(),
+        })
+        .expect("a setting change");
+    refused(&mut changing, "earlier changes");
+
+    let mut clearing = idle(plan());
+    clearing
+        .input(DirectAgentInput::NewConversation)
+        .expect("the first clear");
+    refused(&mut clearing, "already being started");
+
+    let mut failed = Agent::new(plan());
+    failed.begin();
+    failed.fail("initialize", "no");
+    refused(&mut failed, "not open");
+}
+
+/// Why: `/clear` must start the agent over on a fresh conversation without
+/// becoming a second launch: the initial prompt was the launch's first turn
+/// (R-W7G0Z, R-JE2Q9) and must never run again, the Farhelm instructions
+/// must reach the new conversation as they reached the first (R-ANJE2,
+/// R-C30Z4), what the old conversation advertised must not linger in the
+/// new one, and Restart must resume the conversation the user now has
+/// (R-K32D7, R-A6JEC), while an agent that can continue none still reports
+/// none (R-3XDE5).
+///
+/// Specified: an idle session's clear sends one `session/new` with the
+/// launch's working directory, no MCP servers and the instructions
+/// `_meta`, exactly as the launch's; until the agent answers, the
+/// conversation reported is still the old one, nothing tells the runtime to
+/// start a fresh transcript, and a prompt sent is held. The answer naming
+/// `s2` tells the runtime once to start a fresh transcript, makes `s2` the
+/// conversation reported, empties the plan, the advertised commands and
+/// the open tool calls, and sends the held prompt to `s2` with no
+/// configure step before it (nothing differs to apply) and never the
+/// initial prompt again; an update for the old conversation is ignored
+/// afterwards. An agent that advertised no way to continue a conversation
+/// reports none before or after its clear, and is still known to continue
+/// none.
+#[test]
+fn a_clear_opens_a_fresh_conversation_without_a_second_startup() {
+    let mut agent = idle(LaunchPlan {
+        initial_prompt: Some("fix the build".to_string()),
+        ..plan()
+    });
+    agent.update(json!({ "sessionUpdate": "plan", "entries": [
+        { "content": "Edit lib.rs", "status": "in_progress" } ] }));
+    agent.update(json!({ "sessionUpdate": "available_commands_update",
+                         "availableCommands": [ { "name": "review" } ] }));
+    // A tool call the agent reports after its turn ended stays open.
+    agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "late",
+                         "title": "Late read", "kind": "read" }));
+    let view = agent.driver.view();
+    assert_eq!(view.plan.len(), 1, "premise");
+    assert_eq!(view.meta.commands.len(), 1, "premise");
+    assert_eq!(agent.driver.state.open_tools.len(), 1, "premise");
+    assert_eq!(view.conversation.as_deref(), Some("s1"), "premise");
+    let launch_new = agent
+        .sent
+        .iter()
+        .find(|message| message["method"] == "session/new")
+        .cloned()
+        .expect("the launch's session/new");
+
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    let new = agent.sent.last().cloned().expect("session/new");
+    assert_eq!(new["method"], "session/new");
+    assert_eq!(new["params"], launch_new["params"]);
+    assert!(new["params"].get("sessionId").is_none(), "{new}");
+    let view = agent.driver.view();
+    assert_eq!(view.phase, DriverPhase::Ready, "the session stays Idle");
+    assert_eq!(view.conversation.as_deref(), Some("s1"));
+    assert_eq!(agent.fresh_transcripts, 0, "nothing cleared yet");
+    agent
+        .input(prompt("first of the new"))
+        .expect("held for the new conversation");
+    assert_eq!(agent.sent.last(), Some(&new), "the prompt waits");
+    assert_eq!(agent.driver.queued_prompts().len(), 1);
+
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+    );
+    assert_eq!(agent.fresh_transcripts, 1);
+    let view = agent.driver.view();
+    assert_eq!(view.conversation.as_deref(), Some("s2"));
+    assert!(view.plan.is_empty(), "{:?}", view.plan);
+    assert!(view.meta.commands.is_empty(), "{:?}", view.meta.commands);
+    assert!(agent.driver.state.open_tools.is_empty());
+    assert_eq!(view.phase, DriverPhase::Ready);
+    assert_eq!(
+        methods_from_new(&agent, 1),
+        vec!["session/new", "session/prompt"],
+        "nothing to configure before the held prompt"
+    );
+    assert_eq!(
+        prompts_sent(&agent),
+        vec![
+            ("s1".to_string(), "fix the build".to_string()),
+            ("s2".to_string(), "first of the new".to_string()),
+        ],
+        "the initial prompt ran once, in the launch's conversation"
+    );
+    agent.update(json!({ "sessionUpdate": "plan", "entries": [
+        { "content": "the old conversation's", "status": "pending" } ] }));
+    assert!(agent.driver.view().plan.is_empty(), "s1 is no longer ours");
+
+    let mut none = Agent::new(plan());
+    none.open(json!({}), json!({}));
+    assert_eq!(none.driver.view().conversation, None, "premise");
+    none.input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    none.answer("session/new", json!({ "sessionId": "s2" }));
+    assert_eq!(none.fresh_transcripts, 1);
+    let view = none.driver.view();
+    assert_eq!(view.conversation, None);
+    assert!(view.continues_no_conversation);
+}
+
+/// Why: the plan's error-preservation rule: a clear the agent does not
+/// complete must cost the user nothing. The current conversation still
+/// serves the agent, so the run must neither fail (R-N0Z5E) nor lose the
+/// transcript the user was looking at.
+///
+/// Specified: when `session/new` is answered with an error, with no
+/// conversation, with an empty conversation ID, or with the ID of the
+/// conversation being left (a new transcript would then hide context the
+/// agent still has), nothing tells the
+/// runtime to start a fresh transcript; the conversation reported, the
+/// plan and the current mode stay; the session is ready, with no error
+/// notice and one warning saying the conversation was not cleared (quoting
+/// the agent's error when it gave one); and a prompt held meanwhile goes to
+/// the old conversation.
+#[test]
+fn a_clear_the_agent_does_not_complete_keeps_the_conversation() {
+    for (what, answer) in [
+        ("an error", None),
+        ("no conversation", Some(json!({ "modes": modes() }))),
+        ("an empty conversation", Some(json!({ "sessionId": "" }))),
+        ("the same conversation", Some(json!({ "sessionId": "s1" }))),
+    ] {
+        let mut agent = idle(plan());
+        agent.update(json!({ "sessionUpdate": "plan", "entries": [
+            { "content": "Edit lib.rs", "status": "in_progress" } ] }));
+        agent
+            .input(DirectAgentInput::NewConversation)
+            .expect("an idle session clears");
+        agent.input(prompt("still here")).expect("held");
+        let refused = answer.is_none();
+        match answer {
+            None => agent.fail("session/new", "too busy"),
+            Some(result) => agent.answer("session/new", result),
+        }
+        assert_eq!(agent.fresh_transcripts, 0, "{what}");
+        let view = agent.driver.view();
+        assert_eq!(view.phase, DriverPhase::Ready, "{what}");
+        assert_eq!(view.conversation.as_deref(), Some("s1"), "{what}");
+        assert_eq!(view.plan.len(), 1, "{what}");
+        assert_eq!(view.meta.current_mode.as_deref(), Some("default"), "{what}");
+        assert!(errors(&agent).is_empty(), "{what}");
+        let warnings: Vec<String> = agent
+            .notices()
+            .into_iter()
+            .filter(|(kind, _)| *kind == NoticeKind::Warning)
+            .map(|(_, text)| text)
+            .collect();
+        assert_eq!(warnings.len(), 1, "{what}: {warnings:?}");
+        assert!(warnings[0].contains("not cleared"), "{what}: {warnings:?}");
+        if refused {
+            assert!(warnings[0].contains("too busy"), "{warnings:?}");
+        }
+        assert_eq!(
+            prompts_sent(&agent).last(),
+            Some(&("s1".to_string(), "still here".to_string())),
+            "{what}"
+        );
+    }
+}
+
+/// Why: a Guarded launch promises that every conversation it runs asks
+/// before acting (R-QJB3P, R-3CZP5), and the model and effort the user ran
+/// with must not silently revert because the conversation was cleared; the
+/// prompt the user sends right after `/clear` must not run before Guarded's
+/// mode applies.
+///
+/// Specified: after the user changed the effort, a Guarded launch's clear
+/// switches the new conversation `s2` to `auto`, then sets the model and
+/// the effort the old conversation had (`pro`, `high`), each sent only
+/// after the previous answer, all addressed to `s2`, with the session ready
+/// (Idle) throughout and a prompt sent meanwhile held until the last is
+/// answered. A new conversation that already reports those values gets
+/// none sent; one that reports no configuration options gets both sent.
+#[test]
+fn a_clear_reapplies_guarded_and_the_model_and_effort_the_conversation_had() {
+    let mut agent = idle(LaunchPlan {
+        guarded: true,
+        model: Some("pro".to_string()),
+        ..plan()
+    });
+    agent
+        .input(DirectAgentInput::SetConfigOption {
+            option_id: "thinking".to_string(),
+            value: "high".to_string(),
+        })
+        .expect("the user's effort change");
+    agent.answer("session/set_config_option", json!({}));
+    let meta = agent.driver.view().meta;
+    assert_eq!(meta.current_mode.as_deref(), Some("auto"), "premise");
+    assert_eq!(
+        meta.config_options
+            .iter()
+            .map(|option| option.current.as_str())
+            .collect::<Vec<_>>(),
+        vec!["pro", "high"],
+        "premise"
+    );
+
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+    );
+    let mode = agent.sent.last().cloned().expect("set_mode");
+    assert_eq!(mode["method"], "session/set_mode");
+    assert_eq!(
+        mode["params"],
+        json!({ "sessionId": "s2", "modeId": "auto" })
+    );
+    assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
+    agent.input(prompt("after the clear")).expect("held");
+    assert_eq!(
+        agent.sent.last(),
+        Some(&mode),
+        "the prompt waits for Guarded"
+    );
+    agent.answer("session/set_mode", json!({}));
+    assert_eq!(
+        agent.sent.last().expect("model")["params"],
+        json!({ "sessionId": "s2", "configId": "model", "value": "pro" })
+    );
+    assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
+    agent.answer("session/set_config_option", json!({}));
+    assert_eq!(
+        agent.sent.last().expect("effort")["params"],
+        json!({ "sessionId": "s2", "configId": "thinking", "value": "high" })
+    );
+    agent.answer("session/set_config_option", json!({}));
+    assert_eq!(
+        prompts_sent(&agent).last(),
+        Some(&("s2".to_string(), "after the clear".to_string()))
+    );
+    assert_eq!(
+        agent.driver.view().meta.current_mode.as_deref(),
+        Some("auto")
+    );
+    agent.answer("session/prompt", json!({ "stopReason": "end_turn" }));
+
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears again");
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s3",
+                "modes": { "currentModeId": "auto", "availableModes": modes()["availableModes"] },
+                "configOptions": config_at("pro", "high") }),
+    );
+    assert_eq!(
+        methods_from_new(&agent, 2),
+        vec!["session/new"],
+        "nothing differs"
+    );
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("the conversation is ready again");
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s4", "modes": modes() }),
+    );
+    agent.answer("session/set_mode", json!({}));
+    agent.answer("session/set_config_option", json!({}));
+    agent.answer("session/set_config_option", json!({}));
+    assert_eq!(
+        methods_from_new(&agent, 3),
+        vec![
+            "session/new",
+            "session/set_mode",
+            "session/set_config_option",
+            "session/set_config_option"
+        ],
+        "unknown values are sent"
+    );
+    assert_eq!(agent.driver.view().conversation.as_deref(), Some("s4"));
+}
+
+/// Why: a permission request belongs to the conversation that asked. One
+/// from the conversation a clear left, or arriving while the clear runs,
+/// would otherwise show over the fresh conversation, and the user's answer
+/// would approve an action in a conversation they have left (R-BWGME).
+///
+/// Specified: a request arriving while a clear waits for its
+/// `session/new`, and one naming the old conversation `s1` after the clear
+/// switched to `s2`, are each answered as cancelled at once, with a warning
+/// naming why, and are never listed as pending; afterwards a request naming
+/// `s2`, and one naming no conversation, are kept as pending.
+#[test]
+fn a_permission_request_from_a_conversation_left_behind_is_cancelled() {
+    let mut agent = idle(plan());
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    agent.line(permission_request(70));
+    assert_eq!(
+        agent.sent.last().expect("answered"),
+        &json!({ "jsonrpc": "2.0", "id": 70,
+                 "result": { "outcome": { "outcome": "cancelled" } } })
+    );
+    assert!(agent.driver.view().pending_permissions.is_empty());
+    assert!(
+        agent
+            .notices()
+            .iter()
+            .any(|(_, notice)| notice.contains("while the conversation was being cleared")),
+        "{:?}",
+        agent.notices()
+    );
+
+    // The cancellation was sent after the clear's request, so the
+    // request is answered by its id rather than as the last one sent.
+    let opening = agent
+        .sent
+        .iter()
+        .rev()
+        .find(|message| message["method"] == "session/new")
+        .expect("the clear's request")["id"]
+        .clone();
+    agent.line(json!({ "jsonrpc": "2.0", "id": opening,
+                       "result": { "sessionId": "s2", "modes": modes(), "configOptions": config() } }));
+    assert_eq!(agent.driver.view().conversation.as_deref(), Some("s2"));
+    assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
+    agent.line(permission_request(71));
+    assert_eq!(
+        agent.sent.last().expect("answered"),
+        &json!({ "jsonrpc": "2.0", "id": 71,
+                 "result": { "outcome": { "outcome": "cancelled" } } })
+    );
+    assert!(agent.driver.view().pending_permissions.is_empty());
+    assert!(
+        agent
+            .notices()
+            .iter()
+            .any(|(_, notice)| notice.contains("no longer the session's")),
+        "{:?}",
+        agent.notices()
+    );
+
+    let mut current = permission_request(72);
+    current["params"]["sessionId"] = json!("s2");
+    agent.line(current);
+    let mut unnamed = permission_request(73);
+    unnamed["params"]
+        .as_object_mut()
+        .expect("params")
+        .remove("sessionId");
+    agent.line(unnamed);
+    assert_eq!(agent.driver.view().pending_permissions.len(), 2);
+}
+
+/// Why: an agent's configuration options can depend on each other (ACP
+/// lets a model change replace or reset the effort's option), so the
+/// effort a clear carries must be chosen against the configuration the
+/// agent reports after the model is set, not the one the new
+/// conversation's answer showed; otherwise the effort the user ran with is
+/// silently lost (R-BWGME).
+///
+/// Specified: the old conversation ran `pro` and `high`; the new one opens
+/// on `flash` with the effort already at `high`, so only the model is due
+/// at first; when the model's answer replaces the effort option with
+/// `reasoning`, reset to `low`, the effort is then set on `reasoning` to
+/// `high`, addressed to the new conversation, after which the session is
+/// ready. A further clear whose new conversation reports no options at
+/// first sends the model anyway, and when the model's answer reports the
+/// options with the effort already `high`, sends nothing more.
+#[test]
+fn a_carried_effort_is_chosen_after_the_model_it_depends_on() {
+    let mut agent = idle(LaunchPlan {
+        model: Some("pro".to_string()),
+        ..plan()
+    });
+    agent
+        .input(DirectAgentInput::SetConfigOption {
+            option_id: "thinking".to_string(),
+            value: "high".to_string(),
+        })
+        .expect("the user's effort change");
+    agent.answer("session/set_config_option", json!({}));
+    assert_eq!(
+        agent
+            .driver
+            .view()
+            .meta
+            .config_options
+            .iter()
+            .map(|option| option.current.as_str())
+            .collect::<Vec<_>>(),
+        vec!["pro", "high"],
+        "premise"
+    );
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "modes": modes(), "configOptions": config_at("flash", "high") }),
+    );
+    assert_eq!(
+        agent.sent.last().expect("model")["params"],
+        json!({ "sessionId": "s2", "configId": "model", "value": "pro" })
+    );
+    let mut replaced = config_at("pro", "low");
+    replaced[1]["id"] = json!("reasoning");
+    agent.answer(
+        "session/set_config_option",
+        json!({ "configOptions": replaced }),
+    );
+    assert_eq!(
+        agent.sent.last().expect("effort")["params"],
+        json!({ "sessionId": "s2", "configId": "reasoning", "value": "high" })
+    );
+    assert_eq!(agent.driver.state.phase, Phase::Clearing);
+    agent.answer("session/set_config_option", json!({}));
+    assert_eq!(agent.driver.state.phase, Phase::Ready);
+
+    // The new conversation's answer leaves its options out, so the model is
+    // sent although it looks current; the model's answer then reports the
+    // options in full, with the effort already `high` on `reasoning`, and
+    // nothing more is sent.
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("the conversation is ready again");
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s3", "modes": modes() }),
+    );
+    assert_eq!(
+        agent.sent.last().expect("model")["params"],
+        json!({ "sessionId": "s3", "configId": "model", "value": "pro" })
+    );
+    let mut reported = config_at("pro", "high");
+    reported[1]["id"] = json!("reasoning");
+    agent.answer(
+        "session/set_config_option",
+        json!({ "configOptions": reported }),
+    );
+    assert_eq!(
+        methods_from_new(&agent, 2),
+        vec!["session/new", "session/set_config_option"],
+        "the reported effort is already current"
+    );
+    assert_eq!(agent.driver.state.phase, Phase::Ready);
+}
+
+/// Why: R-3CZP5: a Guarded run never goes on unguarded, and a fresh
+/// conversation is no exception; it must fail as a launch that cannot be
+/// guarded does, rather than take the prompt the user sends next.
+///
+/// Specified: when the new conversation offers no asking mode, or refuses
+/// the switch to `auto`, while running in `yolo`, the run fails: one error
+/// notice, the run's error, says Guarded could not be applied to the new
+/// conversation, names mode `yolo` and that a YOLO launch runs it in that
+/// mode; nothing after the failed step is sent (no setting, no prompt);
+/// the prompt held for it is dropped with a warning; YOLO is not latched;
+/// and a later prompt or clear is refused.
+#[test]
+fn a_guarded_clear_that_cannot_be_guarded_fails_the_run() {
+    let guarded = LaunchPlan {
+        guarded: true,
+        model: Some("pro".to_string()),
+        ..plan()
+    };
+    let failed = |agent: &mut Agent| {
+        let view = agent.driver.view();
+        let DriverPhase::Failed(detail) = &view.phase else {
+            panic!("the run failed: {:?}", view.phase);
+        };
+        assert_eq!(errors(agent), vec![detail.clone()]);
+        for words in [
+            "new conversation",
+            "mode yolo",
+            "a YOLO launch runs it in that mode",
+        ] {
+            assert!(detail.contains(words), "{words}: {detail}");
+        }
+        assert!(!view.yolo_latched);
+        assert!(view.turn.is_none());
+        assert!(!agent.methods().contains(&"session/prompt".to_string()));
+        assert!(
+            agent
+                .notices()
+                .iter()
+                .any(|(kind, text)| *kind == NoticeKind::Warning
+                    && text.contains("queued prompt was not delivered"))
+        );
+        assert!(agent.input(prompt("go on")).is_err());
+        assert!(agent.input(DirectAgentInput::NewConversation).is_err());
+    };
+
+    let mut no_mode = idle(guarded.clone());
+    no_mode
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    no_mode.input(prompt("held")).expect("held");
+    no_mode.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "configOptions": config(), "modes": {
+            "currentModeId": "yolo",
+            "availableModes": [ { "id": "yolo", "name": "Bypass permissions" } ] } }),
+    );
+    assert_eq!(methods_from_new(&no_mode, 1), vec!["session/new"]);
+    assert_eq!(no_mode.fresh_transcripts, 1, "the new conversation opened");
+    failed(&mut no_mode);
+
+    let mut refused = idle(guarded);
+    refused
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    refused.input(prompt("held")).expect("held");
+    refused.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "configOptions": config(), "modes": {
+            "currentModeId": "yolo",
+            "availableModes": [ { "id": "auto", "name": "Auto" },
+                                { "id": "yolo", "name": "Bypass permissions" } ] } }),
+    );
+    refused.fail("session/set_mode", "not now");
+    assert_eq!(
+        methods_from_new(&refused, 1),
+        vec!["session/new", "session/set_mode"]
+    );
+    failed(&mut refused);
+    assert!(errors(&refused)[0].contains("refused to switch"));
+}
+
+/// Why: R-P951M/R-3CZP5: the YOLO latch belongs to the run, not to one of
+/// its conversations; clearing must neither hide that the agent ran without
+/// asking nor invent it.
+///
+/// Specified: a run that switched to `yolo` and back stays latched after a
+/// clear; a run that never switched is not latched by a new conversation
+/// that opens in `yolo`.
+#[test]
+fn a_clear_keeps_the_runs_yolo_latch() {
+    let mut agent = idle(plan());
+    agent.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "yolo" }));
+    agent.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "default" }));
+    assert!(agent.driver.view().yolo_latched, "premise");
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "modes": modes() }),
+    );
+    let view = agent.driver.view();
+    assert_eq!(view.conversation.as_deref(), Some("s2"), "premise");
+    assert!(view.yolo_latched);
+
+    let mut never = idle(plan());
+    never
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    never.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "modes": {
+            "currentModeId": "yolo", "availableModes": modes()["availableModes"] } }),
+    );
+    let view = never.driver.view();
+    assert_eq!(view.meta.current_mode.as_deref(), Some("yolo"), "premise");
+    assert!(!view.yolo_latched);
+}
+
+/// An update the agent sends about conversation `session`, for
+/// `agent.line` (`Agent::update` always names `s1`, the conversation before
+/// any clear).
+fn update_in(session: &str, update: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "method": "session/update",
+            "params": { "sessionId": session, "update": update } })
+}
+
+/// Why: R-3CZP5 latches YOLO on a switch to a mode that runs without
+/// asking, never on the mode a conversation opened in. An agent may repeat
+/// its current mode in an update; read as a switch, that would latch a run
+/// that never switched, for good, after a clear opened a conversation in
+/// an unrestricted default.
+///
+/// Specified: a run never latched clears into `s2`, opened in `yolo`, and
+/// the agent then reports `yolo` again: the run stays unlatched, whether it
+/// is a plain launch or a Guarded one that then switches `s2` to `auto`.
+#[test]
+fn a_repeated_report_of_the_mode_a_conversation_opened_in_latches_nothing() {
+    for guarded in [false, true] {
+        let mut agent = idle(LaunchPlan { guarded, ..plan() });
+        assert!(!agent.driver.view().yolo_latched, "premise");
+        agent
+            .input(DirectAgentInput::NewConversation)
+            .expect("an idle session clears");
+        agent.answer(
+            "session/new",
+            json!({ "sessionId": "s2", "modes": {
+                "currentModeId": "yolo", "availableModes": modes()["availableModes"] } }),
+        );
+        agent.line(update_in(
+            "s2",
+            json!({ "sessionUpdate": "current_mode_update", "currentModeId": "yolo" }),
+        ));
+        if guarded {
+            agent.answer("session/set_mode", json!({}));
+            assert_eq!(
+                agent.driver.view().meta.current_mode.as_deref(),
+                Some("auto"),
+                "premise: Guarded applied"
+            );
+        }
+        let view = agent.driver.view();
+        assert_eq!(view.phase, DriverPhase::Ready, "guarded {guarded}");
+        assert!(!view.yolo_latched, "guarded {guarded}");
+    }
+}
+
+/// Why: R-3CZP5: no prompt reaches a Guarded run's conversation while it
+/// runs without asking. Guarded is confirmed first, but the agent may still
+/// switch the new conversation's mode while the carried model and effort
+/// are set; releasing the held prompt then would run it unguarded, whether
+/// the setup ends with the setting's answer or is cut short by lost output.
+///
+/// Specified: a Guarded run clears into `s2`; after `auto` is confirmed and
+/// while the carried model's request is unanswered, the agent reports `s2`
+/// switched to `yolo`. Once the model's answer arrives, or output is lost in
+/// its place, the run fails, with an error naming the new conversation, and
+/// the prompt held through the clear is never sent.
+#[test]
+fn a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run() {
+    for gap in [false, true] {
+        let mut agent = idle(LaunchPlan {
+            guarded: true,
+            model: Some("pro".to_string()),
+            ..plan()
+        });
+        agent
+            .input(DirectAgentInput::NewConversation)
+            .expect("an idle session clears");
+        agent.answer(
+            "session/new",
+            json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+        );
+        agent.input(prompt("after the clear")).expect("held");
+        agent.answer("session/set_mode", json!({}));
+        assert_eq!(
+            agent.sent.last().expect("the carried model")["params"],
+            json!({ "sessionId": "s2", "configId": "model", "value": "pro" }),
+            "premise"
+        );
+        agent.line(update_in(
+            "s2",
+            json!({ "sessionUpdate": "current_mode_update", "currentModeId": "yolo" }),
+        ));
+        if gap {
+            agent.gap();
+        } else {
+            agent.answer("session/set_config_option", json!({}));
+        }
+        assert!(
+            matches!(agent.driver.view().phase, DriverPhase::Failed(_)),
+            "gap {gap}: {:?}",
+            agent.driver.view().phase
+        );
+        assert!(
+            errors(&agent)
+                .iter()
+                .any(|error| error.contains("new conversation")),
+            "gap {gap}: {:?}",
+            errors(&agent)
+        );
+        assert!(
+            !prompts_sent(&agent)
+                .iter()
+                .any(|(_, text)| text == "after the clear"),
+            "gap {gap}: the held prompt never goes out"
+        );
+    }
+}
+
+/// Why: the setting a clear carries is the protocol ID the old
+/// conversation reported, not a name a user typed: matching it by label
+/// could set a different choice that is merely called the same, where
+/// R-BWGME promises a warning and the agent's own value.
+///
+/// Specified: when the old conversation ran effort `high` and the new one
+/// offers only a choice `hi` named "High", nothing is set and a warning
+/// says the new conversation does not offer effort `high`. When the new
+/// conversation reports `high` as its current effort without listing it
+/// among the choices, nothing is set and nothing is warned.
+#[test]
+fn a_carried_setting_matches_choice_ids_only() {
+    let renamed = |current: &str| {
+        json!([
+            { "id": "thinking", "name": "Thinking", "category": "thought_level",
+              "currentValue": current,
+              "options": [ { "value": "hi", "name": "High" }, { "value": "lo", "name": "Low" } ] },
+        ])
+    };
+    for (what, current, warned) in [("only a label", "lo", true), ("current", "high", false)] {
+        let mut agent = idle(plan());
+        agent
+            .input(DirectAgentInput::SetConfigOption {
+                option_id: "thinking".to_string(),
+                value: "high".to_string(),
+            })
+            .expect("the user's effort change");
+        agent.answer("session/set_config_option", json!({}));
+        agent
+            .input(DirectAgentInput::NewConversation)
+            .expect("an idle session clears");
+        agent.answer(
+            "session/new",
+            json!({ "sessionId": "s2", "modes": modes(), "configOptions": renamed(current) }),
+        );
+        assert_eq!(
+            methods_from_new(&agent, 1),
+            vec!["session/new"],
+            "{what}: nothing set"
+        );
+        assert_eq!(agent.driver.view().phase, DriverPhase::Ready, "{what}");
+        let warning = agent
+            .notices()
+            .iter()
+            .any(|(_, text)| text.contains("does not offer effort high"));
+        assert_eq!(warning, warned, "{what}: {:?}", agent.notices());
+    }
+}
+
+/// Why: an ID the session cannot capture would become the run's
+/// conversation without ever being the one Restart resumes, so a Restart
+/// would go back to the conversation the user cleared (R-BWGME, R-K32D7);
+/// it is also echoed in every later request.
+///
+/// Specified: a clear the agent answers with a 200-character conversation
+/// ID keeps `s1` and its transcript, with a warning that the conversation
+/// was not cleared because Farhelm cannot record it.
+#[test]
+fn a_clear_to_a_conversation_farhelm_cannot_record_keeps_the_old_one() {
+    let mut agent = idle(plan());
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "x".repeat(200), "modes": modes() }),
+    );
+    assert_eq!(agent.driver.view().conversation.as_deref(), Some("s1"));
+    assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
+    assert!(agent.fresh_transcripts == 0, "the transcript is kept");
+    assert!(
+        agent
+            .notices()
+            .iter()
+            .any(|(_, text)| text.contains("not cleared") && text.contains("cannot record")),
+        "{:?}",
+        agent.notices()
+    );
+}
+
+/// Why: a gap (R-2G0T3) may swallow the answers a clear waits for; a clear
+/// must never be left waiting for good (holding every prompt), nor leave a
+/// Guarded run going on in a conversation whose asking mode was never
+/// confirmed (R-3CZP5).
+///
+/// Specified: output lost before the agent answered `session/new` keeps the
+/// old conversation, with a warning that it was not cleared, and sends the
+/// prompt held meanwhile to it; the agent's late answer then changes
+/// nothing. Output lost after the agent named the new conversation, opened
+/// in an unrestricted mode with Guarded's switch unanswered, fails the run
+/// naming the new conversation;
+/// with only a setting unanswered, the new conversation goes on, ready to
+/// clear again, with a warning that its model or effort may differ.
+#[test]
+fn output_lost_while_clearing_never_leaves_it_half_done() {
+    let mut waiting = idle(plan());
+    waiting
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    let new = waiting.expect_request("session/new");
+    waiting.input(prompt("held")).expect("held");
+    waiting.gap();
+    let view = waiting.driver.view();
+    assert_eq!(view.phase, DriverPhase::Ready);
+    assert_eq!(view.conversation.as_deref(), Some("s1"));
+    assert!(view.turn.is_some(), "the held prompt went out");
+    assert_eq!(
+        prompts_sent(&waiting),
+        vec![("s1".to_string(), "held".to_string())]
+    );
+    assert!(
+        waiting
+            .notices()
+            .iter()
+            .any(|(kind, text)| *kind == NoticeKind::Warning && text.contains("not cleared"))
+    );
+    waiting.line(json!({ "jsonrpc": "2.0", "id": new, "result": { "sessionId": "s2" } }));
+    assert_eq!(waiting.fresh_transcripts, 0);
+    assert_eq!(
+        waiting.driver.view().conversation.as_deref(),
+        Some("s1"),
+        "a late answer to a forgotten clear"
+    );
+
+    let mut guarded = idle(LaunchPlan {
+        guarded: true,
+        ..plan()
+    });
+    guarded
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    // The new conversation opens in an unrestricted mode: one that opened
+    // in an asking mode would already be guarded, and losing the switch to
+    // `auto` would then be no reason to fail (R-3CZP5).
+    guarded.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "modes": {
+            "currentModeId": "yolo", "availableModes": modes()["availableModes"] } }),
+    );
+    guarded.expect_request("session/set_mode");
+    guarded.gap();
+    let DriverPhase::Failed(detail) = guarded.driver.view().phase else {
+        panic!("the unguarded conversation fails the run");
+    };
+    assert!(
+        detail.contains("new conversation") && detail.contains("lost"),
+        "{detail}"
+    );
+
+    let mut setting = idle(LaunchPlan {
+        model: Some("pro".to_string()),
+        ..plan()
+    });
+    setting
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    setting.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "configOptions": config() }),
+    );
+    setting.expect_request("session/set_config_option");
+    setting.gap();
+    let view = setting.driver.view();
+    assert_eq!(view.phase, DriverPhase::Ready);
+    assert_eq!(view.conversation.as_deref(), Some("s2"));
+    assert!(
+        setting
+            .notices()
+            .iter()
+            .any(|(kind, text)| *kind == NoticeKind::Warning && text.contains("model or effort"))
+    );
+    setting
+        .input(DirectAgentInput::NewConversation)
+        .expect("nothing is left waiting");
+}
+
+/// Why: the agent can end while a clear is out; that run had opened its
+/// conversation long before, so its end must read as an ordinary end, not
+/// as the early end of a session that never opened (R-BDDCN, R-158VX),
+/// which would also let a user's Stop rank above it.
+///
+/// Specified: the agent ending while a clear waits for its answer leaves
+/// the driver ready, not failed, and drops the prompt held for the new
+/// conversation with a warning.
+#[test]
+fn the_agent_ending_while_clearing_is_an_ordinary_end() {
+    let mut agent = idle(plan());
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    agent.input(prompt("held")).expect("held");
+    agent.end();
+    assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
+    assert!(errors(&agent).is_empty());
+    assert!(
+        agent
+            .notices()
+            .iter()
+            .any(|(kind, text)| *kind == NoticeKind::Warning
+                && text.contains("queued prompt was not delivered"))
+    );
+}
+
+/// Why: R-AE47K/R-650Q4: a supervisor may go away while a clear is out, so
+/// the clearing phase and its pending request are checkpointed (format 2's
+/// values), and the driver a new supervisor restores from them must finish
+/// the clear exactly where the saved one stood.
+///
+/// Specified: a driver saved with its `session/new` out records the
+/// clearing phase and a `new_conversation` request; restored, it takes the
+/// agent's answer as the clear's (Guarded's switch to `s2` follows); saved
+/// and restored again with that switch out, the answer goes on with the
+/// clear's setup (the model and effort), which finishes it, with `s2` the
+/// conversation reported.
+#[test]
+fn a_restored_clear_finishes_where_the_saved_one_stood() {
+    let mut agent = idle(LaunchPlan {
+        guarded: true,
+        ..plan()
+    });
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    let saved = agent.driver.save();
+    assert_eq!(saved["phase"], json!({ "t": "clearing" }));
+    assert!(
+        saved["requests"]
+            .as_array()
+            .expect("requests")
+            .iter()
+            .any(|request| request["call"] == json!({ "t": "new_conversation" })),
+        "{saved}"
+    );
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("format 2's state restores");
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "modes": modes() }),
+    );
+    agent.expect_request("session/set_mode");
+    assert_eq!(
+        agent.sent.last().expect("set_mode")["params"]["sessionId"],
+        "s2"
+    );
+    agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
+    agent.answer("session/set_mode", json!({}));
+    // The answer reported no configuration options, so the model and
+    // effort the old conversation had are set again, one at a time.
+    while agent.sent.last().expect("sent")["method"] == "session/set_config_option" {
+        assert_eq!(
+            agent.driver.state.phase,
+            Phase::Clearing,
+            "set up one at a time"
+        );
+        let before = agent.sent.len();
+        agent.answer("session/set_config_option", json!({}));
+        if agent.sent.len() == before {
+            break;
+        }
+    }
+    let view = agent.driver.view();
+    assert_eq!(view.conversation.as_deref(), Some("s2"));
+    assert_eq!(view.meta.current_mode.as_deref(), Some("auto"));
+    assert_eq!(agent.driver.state.phase, Phase::Ready);
 }

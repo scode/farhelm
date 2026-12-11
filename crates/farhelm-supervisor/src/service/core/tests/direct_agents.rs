@@ -448,7 +448,7 @@ async fn a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed() {
         .expect("a request error");
     assert_eq!(refused.kind, ErrorKind::Conflict);
     assert!(refused.message.contains("waiting"), "{}", refused.message);
-    assert!(handle.transcript().iter().any(|event| matches!(
+    assert!(handle.carried_run().transcript.iter().any(|event| matches!(
         event,
         DirectAgentOutput::UserPrompt { text, .. } if text == "ask"
     )));
@@ -799,6 +799,216 @@ async fn published_runtime(sup: &Supervisor, id: &str) -> DirectAgentHandle {
         .direct
         .clone()
         .expect("the session has a runtime")
+}
+
+/// Why: Restart resumes the conversation in the store, and its
+/// decision-time capture is what puts the runtime's latest report there.
+/// A tick that has taken the report up but not yet written it must not let
+/// that capture return early: after a conversation clear (R-BWGME) the
+/// store still names the conversation the user left, and the Restart would
+/// resume it (R-H4XZZ).
+///
+/// Specified: with the session's capture claim held, a tick's commit of
+/// the runtime's `s1` over the captured `c-1` waits on the claim, and a
+/// second commit (Restart's decision-time one) started after it waits too
+/// rather than returning; once the claim is let go, the second commit
+/// returns with `s1` in the store.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restarts_capture_waits_for_a_commit_in_flight() {
+    let state = StateDir::new();
+    let stored = stored_direct_session(&state, launch(None), Some("c-1")).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the agent to report its conversation", |status| {
+        status
+            .core
+            .as_ref()
+            .and_then(|core| core.conversation.as_deref())
+            == Some("s1")
+    })
+    .await;
+    let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+    let locks = Arc::clone(&stored.sup.capture_locks);
+    let before = locks.claims_for_test(&stored.id);
+    let holder = locks.claim(&stored.id).await;
+    let commit = || {
+        let sup = Arc::clone(&stored.sup);
+        let entry = Arc::clone(&entry);
+        tokio::spawn(async move { sup.commit_direct_conversation(&entry).await })
+    };
+
+    let tick = commit();
+    tokio::time::timeout(WAIT, locks.claims_reached_for_test(&stored.id, before + 2))
+        .await
+        .expect("the tick's commit never reached the capture claim");
+    let restart = commit();
+    let waited =
+        tokio::time::timeout(WAIT, locks.claims_reached_for_test(&stored.id, before + 3)).await;
+    assert!(
+        waited.is_ok() && !restart.is_finished(),
+        "Restart's capture returned while the tick's commit was in flight"
+    );
+
+    drop(holder);
+    restart.await.expect("Restart's commit");
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.captured_conversation.as_deref(), Some("s1"));
+    tick.await.expect("the tick's commit");
+    runtime.close();
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the host");
+}
+
+/// Why: Restart resumes the conversation in the store and carries the
+/// transcript the runtime holds; when the two are different conversations
+/// (a clear that finished after the decision-time capture, or a
+/// conversation the capture refused), the restarted agent would resume one
+/// conversation under another's transcript, and after a clear that is the
+/// conversation the user left (R-K32D7, R-BWGME). Refusing stops nothing.
+///
+/// Specified: a reloaded session captured as `c-1` whose agent reports a
+/// conversation ID the capture refuses (200 characters) is refused by a
+/// consented Restart with a `Conflict` saying that conversation cannot be
+/// recorded or resumed and naming `c-1`, the one recorded before it, as
+/// the conversation to name; no scope is signalled, the row keeps `c-1` and its
+/// generation, and the runtime is not replaced.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_never_carries_one_conversation_into_another() {
+    let long = "x".repeat(200);
+    let script = SH_AGENT.replacen(
+        "'{\"sessionId\":\"s1\",\"modes\"",
+        &format!("'{{\"sessionId\":\"{long}\",\"modes\""),
+        1,
+    );
+    assert_ne!(script, SH_AGENT, "premise: the agent names the long ID");
+    let state = StateDir::new();
+    let stored = stored_direct_session_running(&state, &script, launch(None), Some("c-1")).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the agent to report its conversation", |status| {
+        status
+            .core
+            .as_ref()
+            .and_then(|core| core.conversation.as_deref())
+            == Some(long.as_str())
+    })
+    .await;
+
+    let error = stored
+        .sup
+        .restart_session(&stored.id, true, None, None)
+        .await
+        .expect_err("the run's conversation is not the stored one");
+    let refused = error
+        .downcast_ref::<RequestError>()
+        .unwrap_or_else(|| panic!("a request error: {error:#}"));
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(
+        refused.message.contains("cannot record")
+            && refused.message.contains("cannot be resumed")
+            && refused.message.contains("naming c-1"),
+        "{}",
+        refused.message
+    );
+    assert!(!any_kill(&stored.scope_ops), "nothing was stopped");
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.captured_conversation.as_deref(), Some("c-1"));
+    assert_eq!(row.generation, 1);
+    assert_eq!(
+        published_runtime(&stored.sup, &stored.id).await,
+        runtime,
+        "the runtime was not replaced"
+    );
+    runtime.close();
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the host");
+}
+
+/// Why: what a Restart carries must match what it resumes (R-BQ832), but
+/// a refusal must never outlive what it waits for, and must name a way out
+/// that works. A runtime still replaying after a reconnect may hold a
+/// conversation a clear left, yet once its host is gone nothing will ever
+/// finish that replay; and a conversation the capture refuses can never be
+/// resumed, so "try again" would refuse forever.
+///
+/// Specified: with no runtime, Restart carries nothing. A replaying run is
+/// refused with "try again shortly" while its link is connected or still
+/// connecting, and with its link gone carries no transcript, named or not.
+/// An unnamed Restart of a run in another conversation than `c-1` is
+/// refused: for one the capture would record, with "try again shortly";
+/// for one it refuses, saying it cannot be resumed and naming `c-1`. A
+/// named Restart, or a run in `c-1`, carries the run's transcript.
+#[farhelm_testtrace::test]
+fn a_restarts_carried_transcript_matches_what_it_resumes() {
+    use crate::direct_agent::runtime::{CarriedRun, Link};
+    use crate::service::core::direct_agents::restart_carry;
+
+    let transcript = vec![DirectAgentOutput::Notice {
+        kind: NoticeKind::Info,
+        text: "the run".to_string(),
+    }];
+    let run = |conversation: Option<&str>, replaying: bool| CarriedRun {
+        transcript: transcript.clone(),
+        conversation: conversation.map(str::to_string),
+        replaying,
+    };
+    let recordable = |id: &str| id.len() <= 8;
+    let carry = |run: Option<CarriedRun>, link: Link, named: bool| {
+        restart_carry(run, Some(&link), named, "c-1", recordable)
+    };
+
+    assert_eq!(
+        restart_carry(None, None, false, "c-1", recordable).expect("no runtime"),
+        Vec::new()
+    );
+    for link in [Link::Connected, Link::Connecting] {
+        let refused = carry(Some(run(None, true)), link.clone(), false).expect_err("replaying");
+        assert_eq!(refused.kind, ErrorKind::Conflict);
+        assert!(refused.message.contains("try again shortly"), "{link:?}");
+    }
+    for named in [false, true] {
+        assert_eq!(
+            carry(Some(run(None, true)), Link::Gone, named).expect("the host is gone"),
+            Vec::new(),
+            "named {named}"
+        );
+    }
+
+    let moved = carry(Some(run(Some("s2"), false)), Link::Connected, false).expect_err("moved");
+    assert_eq!(moved.kind, ErrorKind::Conflict);
+    assert!(
+        moved.message.contains("not recorded yet") && moved.message.contains("try again"),
+        "{}",
+        moved.message
+    );
+    let refused = carry(
+        Some(run(Some("far-too-long"), false)),
+        Link::Connected,
+        false,
+    )
+    .expect_err("unrecordable");
+    assert!(
+        refused.message.contains("cannot be resumed")
+            && refused.message.contains("naming c-1")
+            && !refused.message.contains("try again"),
+        "{}",
+        refused.message
+    );
+
+    assert_eq!(
+        carry(Some(run(Some("s2"), false)), Link::Connected, true).expect("named"),
+        transcript
+    );
+    assert_eq!(
+        carry(Some(run(Some("c-1"), false)), Link::Connected, false).expect("the same"),
+        transcript
+    );
 }
 
 /// Whether `ops` signalled any scope: what a sweep that stops an agent

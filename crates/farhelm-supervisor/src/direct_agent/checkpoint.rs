@@ -13,10 +13,26 @@
 //! ## Layout
 //!
 //! `FHDA`, then the format version as a big-endian u16, then the format's
-//! body. Format 1's body is one JSON object ([`CheckpointV1`]): the launch
-//! plan, the protocol driver's state, and the runtime's. The parts the
-//! format owns are decoded strictly (`deny_unknown_fields`), so a blob that
-//! does not match the format exactly is refused rather than half-read. The
+//! body. Format 1's body is one JSON object ([`CheckpointV1Out`]): the
+//! launch plan, the protocol driver's state, and the runtime's. The parts
+//! the format owns are decoded strictly (`deny_unknown_fields`), so a blob
+//! that does not match the format exactly is refused rather than half-read.
+//!
+//! Format 2, the one this build writes, has format 1's body exactly, and
+//! adds only values its parts may hold: a fresh conversation being opened
+//! mid-run (`/clear`) is a driver phase and a pending request of kinds
+//! format 1 never had, and its `session/new` and setup steps write-ahead
+//! messages of new kinds ([`OutboundKind::NewConversation`],
+//! [`OutboundKind::ClearSetup`]). Every format-1 reader
+//! refuses those strictly, as it must, and a supervisor that read them as
+//! format 1 would refuse the host as unusable rather than newer; the new
+//! number makes such a supervisor say a newer Farhelm wrote the checkpoint
+//! (`Unreadable::is_newer_format`) and leave the host alone. For the same
+//! reason a body under format 1's header that holds one of those values
+//! is refused as corrupt: no format-1 writer produced it. Format 2 is
+//! written whether or not a clear is in flight, so a checkpoint's format
+//! never depends on what the session happens to be doing. Both formats
+//! decode through the same reader. The
 //! parts that hold the stream's own types (transcript events, the driver's
 //! session meta and plan) are kept as JSON values and decoded tolerantly:
 //! the stream's types change with the helm protocol, and an event a later
@@ -47,8 +63,13 @@ use super::transcript::{MAX_EVENT_BYTES, TRANSCRIPT_EVENTS, encoded_len, fit_eve
 /// The blob's first four bytes.
 pub(crate) const MAGIC: [u8; 4] = *b"FHDA";
 
-/// The format version this build writes.
+/// Checkpoint format 1, which every later build reads (R-AE47K), and no
+/// longer writes.
 pub(crate) const FORMAT_V1: u16 = 1;
+
+/// Checkpoint format 2, the format this build writes: format 1's body,
+/// whose parts may also hold the mid-run clear's values (module docs).
+pub(crate) const FORMAT_V2: u16 = 2;
 
 /// The most a checkpoint this build writes may hold. Well under the agent
 /// host's `MAX_CHECKPOINT` (16 MiB): the budgets below keep a checkpoint
@@ -75,12 +96,13 @@ pub(crate) const MAX_INTENT_BYTES: usize = 2 * 1024 * 1024;
 /// The most stderr lines kept for an error excerpt.
 pub(crate) const MAX_STDERR_TAIL: usize = 5;
 
-// ---- Format 1 ------------------------------------------------------------------
+// ---- Formats 1 and 2 ---------------------------------------------------------------
 //
 // Frozen: R-AE47K. Fields are never renamed, retyped or removed, and none
-// is added; a change is format 2.
+// is added; a change is format 3. The types keep format 1's names: format
+// 2's body is the same.
 
-/// Format 1's body, as this build writes it.
+/// The body of formats 1 and 2, as this build writes it (in format 2).
 #[derive(Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CheckpointV1Out {
@@ -90,7 +112,7 @@ pub(crate) struct CheckpointV1Out {
     pub(crate) runtime: RuntimeV1Out,
 }
 
-/// Format 1's body, as any build reads it.
+/// The body of formats 1 and 2, as any build reads it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CheckpointV1In {
@@ -100,7 +122,7 @@ struct CheckpointV1In {
     runtime: RuntimeV1In,
 }
 
-/// The runtime's part of format 1, written. The transcript is written in
+/// The runtime's part of the body, written. The transcript is written in
 /// the stream's own encoding, the one [`RuntimeV1In`] reads back as values.
 #[derive(Debug, Serialize)]
 pub(crate) struct RuntimeV1Out {
@@ -227,20 +249,21 @@ impl Unreadable {
     /// newer build that writes a format this one knows keeps its frozen
     /// fields as they were (R-AE47K), so this build still reads it.
     pub(crate) fn is_newer_format(&self) -> bool {
-        matches!(self, Self::Format(format) if *format > FORMAT_V1)
+        matches!(self, Self::Format(format) if *format > FORMAT_V2)
     }
 }
 
-/// Encode a format-1 body. A body over [`CHECKPOINT_BUDGET`] is shed from
-/// the oldest transcript until it fits, with the drop marked; the set-aside
-/// transcript of an interrupted history load goes first.
+/// Encode a body as a checkpoint of the format this build writes,
+/// [`FORMAT_V2`]. A body over [`CHECKPOINT_BUDGET`] is shed from the oldest
+/// transcript until it fits, with the drop marked; the set-aside transcript
+/// of an interrupted history load goes first.
 ///
 /// Runs on the blocking pool (`super::runtime`): the body can be megabytes.
-pub(crate) fn encode_v1(mut body: CheckpointV1Out) -> Vec<u8> {
+pub(crate) fn encode(mut body: CheckpointV1Out) -> Vec<u8> {
     loop {
         let mut blob = Vec::with_capacity(64 * 1024);
         blob.extend_from_slice(&MAGIC);
-        blob.extend_from_slice(&FORMAT_V1.to_be_bytes());
+        blob.extend_from_slice(&FORMAT_V2.to_be_bytes());
         serde_json::to_writer(&mut blob, &body).expect("a checkpoint body always encodes");
         if blob.len() <= CHECKPOINT_BUDGET {
             return blob;
@@ -284,12 +307,39 @@ pub(crate) fn decode(blob: &[u8]) -> Result<Restored, Unreadable> {
     }
     let version = u16::from_be_bytes([blob[4], blob[5]]);
     match version {
-        FORMAT_V1 => decode_v1(&blob[6..]),
+        // One body for both: format 2 changed no field, only what values
+        // the driver's state and the intents' kinds may hold, which their
+        // own readers take (module docs).
+        FORMAT_V1 => decode_body(&blob[6..]).and_then(only_format_one),
+        FORMAT_V2 => decode_body(&blob[6..]),
         other => Err(Unreadable::Format(other)),
     }
 }
 
-fn decode_v1(body: &[u8]) -> Result<Restored, Unreadable> {
+/// Refuse a body under format 1's header that holds a value only format 2
+/// can (R-AE47K): a clear's write-ahead messages, or a clear in the
+/// driver's state. No format-1 writer produced one, so such a blob is
+/// corrupt or forged, and reading it as format 1 would let a header claim
+/// a format its body breaks.
+fn only_format_one(restored: Restored) -> Result<Restored, Unreadable> {
+    if restored.intents.iter().any(|intent| {
+        matches!(
+            intent.kind,
+            OutboundKind::NewConversation | OutboundKind::ClearSetup
+        )
+    }) {
+        return Err(Unreadable::Body(
+            "a format 1 checkpoint holds a clear's message, which only format 2 can".into(),
+        ));
+    }
+    super::driver_state_in_format_one(&restored.protocol, &restored.driver).map_err(|detail| {
+        Unreadable::Body(format!("a format 1 checkpoint's driver state: {detail}"))
+    })?;
+    Ok(restored)
+}
+
+/// Decode and check the body of a format 1 or format 2 checkpoint.
+fn decode_body(body: &[u8]) -> Result<Restored, Unreadable> {
     // The body must be an object: serde reads a struct from an array too,
     // which no writer of this format produced.
     if body.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
@@ -399,7 +449,7 @@ fn unbase64(what: &str, text: &str) -> Result<Vec<u8>, Unreadable> {
         .map_err(|error| Unreadable::Body(format!("the {what} is not base64: {error}")))
 }
 
-/// Base64 for a format-1 byte field.
+/// Base64 for a byte field of the body.
 pub(crate) fn base64(bytes: &[u8]) -> String {
     BASE64.encode(bytes)
 }

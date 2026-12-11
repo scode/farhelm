@@ -1,0 +1,7 @@
+{
+  "snapshot": {
+    "meta": {},
+    "t": "snapshot"
+  },
+  "status": "CoreStatus { phase: NotStarted, turn: None, waiting: false, exit: None, error: None, last_activity_ms: 0, conversation: None, yolo_latched: false, ended_before_opening: false }"
+}

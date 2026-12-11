@@ -21,8 +21,8 @@ use serde::{Deserialize, Serialize};
 ///
 /// Stored in every checkpoint, the host's initial one included, so a
 /// supervisor that adopts the host learns what it runs from the host alone.
-/// Part of checkpoint format 1, so frozen like it: a field is never
-/// changed or removed (`CONTRACT.md`, R-AE47K).
+/// Part of checkpoint formats 1 and 2, so frozen like them: a field is
+/// never changed or removed (`CONTRACT.md`, R-AE47K).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LaunchPlan {
@@ -71,6 +71,12 @@ pub(crate) fn is_false(value: &bool) -> bool {
 
 /// What a message written to the agent's stdin is, for what the user is
 /// told if it is lost and for whether its loss matters at all.
+///
+/// Recorded in every write-ahead intent of a checkpoint, so frozen like the
+/// checkpoint formats: a variant is never renamed or removed, and a new one
+/// is a new format, since an older supervisor refuses a kind it does not
+/// know ([`OutboundKind::NewConversation`] and
+/// [`OutboundKind::ClearSetup`] are format 2's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum OutboundKind {
@@ -83,6 +89,18 @@ pub(crate) enum OutboundKind {
     PermissionAnswer,
     /// The user's cancel of a turn.
     Cancel,
+    /// The user's request for a fresh conversation (`/clear`): the
+    /// mid-run `session/new`. Not [`OutboundKind::Protocol`], although it
+    /// is protocol bookkeeping, because the user asked for it and must hear
+    /// when it is lost (R-650Q4). Written from checkpoint format 2 on.
+    NewConversation,
+    /// A step setting up the fresh conversation a clear opened (Guarded's
+    /// mode, a carried model or effort). Protocol bookkeeping, but its own
+    /// kind so the driver can tell its delivery apart from other protocol
+    /// messages, such as answers to requests this client does not serve:
+    /// the clear waits on exactly this one. Written from checkpoint format
+    /// 2 on.
+    ClearSetup,
 }
 
 impl OutboundKind {
@@ -93,6 +111,23 @@ impl OutboundKind {
             OutboundKind::Prompt => "a prompt",
             OutboundKind::PermissionAnswer => "a permission answer",
             OutboundKind::Cancel => "a cancel",
+            OutboundKind::NewConversation => "a request to clear the conversation",
+            OutboundKind::ClearSetup => "a setting for the new conversation",
+        }
+    }
+
+    /// Whether the user (or another agent) asked for this message, so its
+    /// loss is theirs to hear about: a message lost to an ended agent or a
+    /// replaced runtime is a warning only then (R-650Q4). Protocol
+    /// bookkeeping is not, a clear's setup included: the clear itself is
+    /// the user's.
+    pub(crate) fn is_users(self) -> bool {
+        match self {
+            OutboundKind::Prompt
+            | OutboundKind::PermissionAnswer
+            | OutboundKind::Cancel
+            | OutboundKind::NewConversation => true,
+            OutboundKind::Protocol | OutboundKind::ClearSetup => false,
         }
     }
 }
@@ -115,6 +150,13 @@ pub(crate) struct Effects {
     /// A session/load began replaying history: the runtime sets the
     /// carried transcript aside so the replay does not duplicate it.
     pub(crate) rehydrate: Option<Rehydrate>,
+    /// The agent opened the fresh conversation the user asked for mid-run
+    /// (`/clear`): the runtime drops the transcript, its omitted mark
+    /// included, before this step's events, so they are the first of the
+    /// new conversation's, and every viewer attaches again for a snapshot
+    /// of it (`CONTRACT.md`, R-ZE9PQ). Set only once the agent named the
+    /// new conversation: a clear the agent refused leaves everything shown.
+    pub(crate) fresh_transcript: bool,
 }
 
 /// The two ends of replaying a conversation's history into the transcript
@@ -153,7 +195,11 @@ pub(crate) enum DriverPhase {
     NotStarted,
     /// Handshake, opening the session and applying the launch's settings.
     Starting,
-    /// The session is open and takes prompts.
+    /// The session is open and takes prompts. Also while a fresh
+    /// conversation the user asked for mid-run (`/clear`) is being opened
+    /// and set up: the session stays Idle through it (no Running flicker,
+    /// no checkout-preparation notices, never an early end), though the
+    /// driver holds prompts until the new conversation is ready.
     Ready,
     /// The run failed to start, for good: the handshake or the session could
     /// not be opened, a named start or a Restart could not continue its
@@ -205,19 +251,40 @@ pub(crate) trait DirectAgentDriver: Send {
     fn on_line(&mut self, line: &[u8], plan: &LaunchPlan, now_ms: u64, out: &mut Effects);
     /// What the user did in the direct surface (or a prompt delivered for
     /// another agent). An `Err` is a refusal the viewer is told about, with
-    /// nothing sent.
+    /// nothing sent. `plan` is the run's launch plan, which a fresh
+    /// conversation (`/clear`) opens and sets up from again.
     fn on_input(
         &mut self,
         input: DirectAgentInput,
+        plan: &LaunchPlan,
         now_ms: u64,
         out: &mut Effects,
     ) -> Result<(), String>;
     /// Output was lost (`OutputGap`): whatever the driver was waiting for
-    /// may have gone with it.
-    fn on_gap(&mut self, now_ms: u64, out: &mut Effects);
+    /// may have gone with it, unless the request it waits for has not
+    /// reached the agent yet. `unsent` lists the kinds of the messages that
+    /// wait to be handed to this connection, oldest first: the agent never
+    /// saw those, so no answer to them can have been in the lost output.
+    /// `plan` is the run's launch plan, as for [`Self::on_input`]: a gap
+    /// that cuts a Guarded clear's setup short must still hold the new
+    /// conversation to Guarded (R-3CZP5).
+    fn on_gap(
+        &mut self,
+        unsent: &[OutboundKind],
+        plan: &LaunchPlan,
+        now_ms: u64,
+        out: &mut Effects,
+    );
     /// The agent's process ended, or its protocol stream did: nothing it
     /// was asked will be answered.
     fn on_end(&mut self, now_ms: u64, out: &mut Effects);
+    /// A message of `kind` this driver sent was never delivered: the host
+    /// discarded it because the agent stopped reading its input, live or
+    /// as an adoption found it (R-650Q4). The runtime has already warned
+    /// that it was not delivered; the driver settles whatever waited for
+    /// that message's answer, which will never come. Nothing sent after it
+    /// can be delivered either, since the agent's input stays closed.
+    fn on_undelivered(&mut self, kind: OutboundKind, out: &mut Effects);
     /// Where the protocol session stands: [`DriverView::phase`] without
     /// building the rest of the view, for the runtime's per-line checks.
     fn phase(&self) -> DriverPhase;

@@ -123,6 +123,10 @@ The agent runs in a small Farhelm process on the host that keeps it and its tran
   help: updating Farhelm on the host when a newer Farhelm started the process or wrote its state, and deleting the
   session where Delete would end the process.
 - When the agent of an earlier **Restart** that failed may still be running, **Restart** says to try again.
+- For an Antigravity (ACP) session, while Farhelm is still catching up on the agent's output after reconnecting, or
+  while the agent is in a conversation Farhelm has not recorded yet (just after a `/clear`), **Restart** says to try
+  again shortly. When the agent is in a conversation Farhelm cannot record at all, **Restart** names the conversation
+  recorded before it, which **Restart with** can continue.
 
 ## Stop or delete
 

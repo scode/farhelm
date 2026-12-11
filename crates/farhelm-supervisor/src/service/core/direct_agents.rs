@@ -69,7 +69,7 @@ use super::{
 };
 use crate::agent_kind::IntegrationSnapshot;
 use crate::direct_agent::driver::LaunchPlan;
-use crate::direct_agent::runtime::{Link, RuntimeConfig, Stopped};
+use crate::direct_agent::runtime::{CarriedRun, Link, RuntimeConfig, Stopped};
 use crate::direct_agent::{DirectAgentHandle, DirectStatus};
 use crate::hosts::agent_client::AgentConnection;
 use crate::hosts::{
@@ -337,6 +337,75 @@ pub(super) fn direct_restart_may_stop(
             )),
         },
     }
+}
+
+/// The transcript a Restart carries from the run it replaces (`run`, read
+/// in one piece by `DirectAgentHandle::carried_run`), or why it is refused
+/// before anything stops (R-BQ832). `link` is the runtime's link as Restart
+/// last read it, `named` whether the user named the conversation, and
+/// `conversation` the one Restart resumes; `recordable` says whether an ID
+/// can be the session's captured conversation.
+///
+/// The run Restart replaces must be the one the store describes: the
+/// transcript carried is that run's conversation, and the conversation
+/// resumed is the store's (or the one named).
+///
+/// - A runtime still replaying after a reconnect may hold a conversation a
+///   clear already left (R-BWGME, R-K32D7): it is refused while its host
+///   can still catch up. Once the host is gone nothing will advance it, so
+///   Restart goes ahead from the durable or named conversation and carries
+///   no transcript rather than a part of one.
+/// - When Restart names no conversation and the run is in another one than
+///   it would resume, carrying the run's transcript would put one
+///   conversation's transcript under another. A conversation the capture
+///   refuses can never be resumed, so the refusal says so and names the
+///   recorded one as the explicit choice; any other is one the capture has
+///   not caught up with yet (a clear that just finished), and a retry
+///   settles it.
+pub(super) fn restart_carry(
+    run: Option<CarriedRun>,
+    link: Option<&Link>,
+    named: bool,
+    conversation: &str,
+    recordable: impl Fn(&str) -> bool,
+) -> Result<Vec<DirectAgentOutput>, super::RequestError> {
+    use super::{ErrorKind, RequestError};
+    let Some(run) = run else {
+        return Ok(Vec::new());
+    };
+    if run.replaying {
+        return match link {
+            Some(Link::Gone) => Ok(Vec::new()),
+            Some(Link::Connecting | Link::Connected | Link::Unavailable { .. } | Link::Closed)
+            | None => Err(RequestError::new(
+                ErrorKind::Conflict,
+                "this session's agent host is still being read, so nothing was restarted; try \
+                 again shortly",
+            )),
+        };
+    }
+    if !named
+        && let Some(current) = &run.conversation
+        && current != conversation
+    {
+        return Err(if recordable(current) {
+            RequestError::new(
+                ErrorKind::Conflict,
+                "this session's agent moved to a conversation Farhelm has not recorded yet, so \
+                 nothing was restarted; try again shortly",
+            )
+        } else {
+            RequestError::new(
+                ErrorKind::Conflict,
+                format!(
+                    "this session's agent is in a conversation Farhelm cannot record, so it \
+                     cannot be resumed and nothing was restarted; to go back to the \
+                     conversation recorded before it, restart it naming {conversation}"
+                ),
+            )
+        });
+    }
+    Ok(run.transcript)
 }
 
 /// The refusal of a Restart that would run the same launch again while
@@ -1461,24 +1530,53 @@ impl Supervisor {
     /// while that run lasts (`status::continues_no_conversation`), and a
     /// Restart with a launch that can continue still resumes the capture
     /// (or, named, the conversation the user gives).
+    ///
+    /// The check against what is committed, the attempt mark and the write
+    /// all happen under the session's capture claim. A caller that finds a
+    /// value it has to commit therefore waits for any attempt in flight
+    /// before it decides, and Restart's decision-time call returns only
+    /// once the value the runtime reports is in the store or settled
+    /// otherwise. With the mark taken outside the claim, a tick could mark
+    /// the value and then wait on the claim, and a Restart in between would
+    /// find the value tried, return at once, and read the previous capture
+    /// from the store. A conversation clear (`crate::direct_agent`,
+    /// R-BWGME) makes that previous capture a conversation the user left,
+    /// so the Restart would resume it. For the same reason the value is read
+    /// again once the claim is held, and a runtime still replaying the
+    /// output after a reconnect reports nothing to commit: what it holds is
+    /// the stored checkpoint's, which can predate the clear.
     pub(crate) async fn commit_direct_conversation(&self, entry: &Arc<SessionEntry>) {
         let Some(direct) = entry.direct.as_ref() else {
             return;
         };
-        let Some(conversation) = direct.status().core.and_then(|core| core.conversation) else {
+        let reported = || direct.status().core.and_then(|core| core.conversation);
+        let Some(conversation) = reported() else {
             return;
         };
-        let committed = entry
-            .run
-            .capture
-            .lock()
-            .expect("capture mutex poisoned")
-            .committed_conversation()
-            .map(str::to_owned);
+        let committed = || {
+            entry
+                .run
+                .capture
+                .lock()
+                .expect("capture mutex poisoned")
+                .committed_conversation()
+                .map(str::to_owned)
+        };
         // A supervisor that may not record yet keeps the value untried, so
-        // it is committed once recording is allowed.
-        if committed.as_deref() != Some(conversation.as_str())
-            && self.may_record()
+        // it is committed once recording is allowed. The unclaimed check
+        // only spares a tick the claim when nothing changed.
+        if committed().as_deref() == Some(conversation.as_str()) || !self.may_record() {
+            return;
+        }
+        let _capture_claim = self.claim_capture_for_report(&entry.info.id).await;
+        // Sampled again under the claim: while this waited, a clear may have
+        // moved the run on, and a reconnect may have put a replaying core in
+        // place, which reports none (`Core::replaying`). The value read
+        // before the wait would then commit a conversation the run left.
+        let Some(conversation) = reported() else {
+            return;
+        };
+        if committed().as_deref() != Some(conversation.as_str())
             && direct.first_commit_attempt(&conversation)
             && self.record_direct_conversation(entry, &conversation).await == Committed::StoreFailed
         {
@@ -1489,11 +1587,12 @@ impl Supervisor {
     /// Commit `conversation`, the identity session `entry`'s direct agent
     /// reported over its protocol, as the session's captured conversation:
     /// what Restart resumes (R-H4XZZ). The same generation-fenced write and
-    /// in-memory mirror an accepted hook report gets, under the same capture
-    /// claim; a value the kind does not accept is dropped with a warning.
-    /// Says whether the attempt ended on a store error, which is worth
-    /// trying again, or anything else, which is not.
-    pub(crate) async fn record_direct_conversation(
+    /// in-memory mirror an accepted hook report gets; the caller holds the
+    /// session's capture claim ([`Self::commit_direct_conversation`]). A
+    /// value the kind does not accept is dropped with a warning. Says
+    /// whether the attempt ended on a store error, which is worth trying
+    /// again, or anything else, which is not.
+    async fn record_direct_conversation(
         &self,
         entry: &Arc<SessionEntry>,
         conversation: &str,
@@ -1507,7 +1606,6 @@ impl Supervisor {
                 "the agent reported a conversation identity Farhelm does not accept; not recording it");
             return Committed::Settled;
         }
-        let _capture_claim = self.claim_capture_for_report(id).await;
         let row = match self.store.session(id).await {
             Ok(Some(row)) if row.generation == entry.generation => row,
             Ok(_) => return Committed::Settled,
@@ -1612,6 +1710,7 @@ impl Supervisor {
         }
         let old = entry.direct.clone();
         let old_status = old.as_ref().map(DirectAgentHandle::status);
+        let named_given = named.is_some();
         let conversation = named
             .map(|named| named.conversation)
             .or_else(|| snapshot.captured_conversation.clone())
@@ -1650,10 +1749,14 @@ impl Supervisor {
         // runtime closes before the agent is stopped, so the observer never
         // reads the stop as the session's exit; the listing shows the
         // session as unknown until the new generation is published.
-        let mut carried = old
-            .as_ref()
-            .map(DirectAgentHandle::transcript)
-            .unwrap_or_default();
+        // What the run carries, checked against the conversation resumed
+        // before anything stops (`restart_carry`).
+        let run = old.as_ref().map(DirectAgentHandle::carried_run);
+        let link = old.as_ref().map(|old| old.status().link);
+        let kind = entry.snapshot.kind;
+        let mut carried = restart_carry(run, link.as_ref(), named_given, &conversation, |id| {
+            crate::agent_kind::accepts_reported_conversation(kind, id)
+        })?;
         // Viewers are told the session is restarting before the runtime
         // they watch closes: closing ends their streams too, and its reason
         // ("attach again") would win. A Restart that fails from here on
