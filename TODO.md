@@ -269,7 +269,8 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   Antigravity's own behavior (T3 Code gates the same thing on agy 1.5.0 or later; 1.4 queued instead) and needs a
   per-harness capability rather than a change for every ACP agent. Points to settle: what the turn header shows while
   only background work holds the turn; replies and permission requests agy sends with no prompt open (a finished
-  background command wakes the agent); and Escape, since `session/cancel` also ends the agent's running commands.
+  background command wakes the agent); and Escape, since `session/cancel` also ends the agent's running commands. Plan:
+  `plans/queue/antigravity-acp-mid-turn-prompts.md`.
 
 ## Plan follow-ups
 
@@ -321,6 +322,14 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   agent CLI's Delete guard and the uninstall check rest on, so a change to it alone can break R-9BG71
   (`destructive-consent`) and R-SJSYW (`hosts-provisioning`). Add both parts to `crates/farhelm-proto/CONTRACT.md`'s
   `implements` so such a change routes those rules to its review. Found by the landing's spec review (2026-12-10).
+
+- **Show an Antigravity (ACP) turn held only by background commands as idle.** Once the
+  `antigravity-acp-mid-turn-prompts` plan lands, prompts reach Antigravity while a background command holds its turn
+  open, but the session still shows the turn as working and Running, and no turn-finished sound or alert fires, until
+  every such command exits. The maintainer accepted that gap for the plan and asked for this entry (2026-12-10). Ideas,
+  none checked: treat the agent's `usage_update` as the end of a reply (T3 Code does), use a command's `IsDaemon` to
+  tell which commands outlive the prompt, or wait for ACP v2's idle state (see the Mid term entry "Adopt ACP v2's prompt
+  lifecycle and background work once harnesses ship it").
 
 ## Near term
 
