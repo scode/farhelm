@@ -7,7 +7,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 0c5c55] `remove-cursor.md` — Retire Cursor for new launches and preserve existing sessions
 - [pending] `grok-build.md` — Offer Grok Build 2.x as a separate agent and keep existing Grok sessions (after `remove-cursor.md`)
 - [pending] `opencode-model-choice.md` — Fix OpenCode 2.x startup with a chosen model (after `opencode-session-commands.md`)
-- [pending] `opencode-session-commands.md` — Keep OpenCode tool commands in the session that started them
+- [in-flight 452ddf] `opencode-session-commands.md` — Keep OpenCode tool commands in the session that started them
 - [pending] `claude-stale-background-wait.md` — Show Claude as Idle after a background subagent finishes and Claude replies
 - [pending] `acp-clear-queue.md` — Discard waiting ACP prompts when you run `/clear`
 - [pending] `acp-early-cancel.md` — Honor Escape and Ctrl+C before the app shows the ACP turn starting
