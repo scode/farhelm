@@ -44,6 +44,11 @@ inert under `chrome::inert_scrim` and holds no focus or interactive controls (co
    `place_disclosure` on `!self.inert` (closing any open disclosure when going inert), and clear `self.selection` and
    `self.links` hover/press state in `set_inert(true)`. **possible_cover**: none **proposed_drop**: none
 
+Narrowed: a link press pending when the view goes inert is now dropped, and a press while inert is ignored, since the
+transcript's Cmd-click tunnel gave that press a tunnel action (test
+`a_cmd_press_pending_when_the_view_goes_inert_opens_nothing`). The hover, the disclosure, the selection, the pill and
+the key context remain.
+
 ### Provenance
 
 Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee7dc386d6da49e49b9c09bb02aa8` (run

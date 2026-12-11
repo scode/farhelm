@@ -2656,14 +2656,7 @@ impl AttachedTerminal {
         // Cmd and nothing else, on a link the display offered a tunnel for: through the tunnel, with the link as
         // printed (the helm rewrites it to the tunnel's local address). Anything else opens the link as it is, on this
         // Mac, which the hint says too.
-        let modifiers = event.modifiers;
-        let tunnel_gesture = self.platform == Platform::Mac
-            && modifiers.platform
-            && !modifiers.control
-            && !modifiers.alt
-            && !modifiers.shift
-            && !modifiers.function;
-        if tunnel_gesture && press.hinted {
+        if tunnels::is_open_gesture(event.modifiers, self.platform) && press.hinted {
             let mark = Mark::take(cx);
             let uri = press.link.uri.clone();
             self.tunnels

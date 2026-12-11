@@ -30,9 +30,10 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   only while the editor is empty, after a 400 ms guard, and `Alt+1/2/3` answer it with a draft typed.
 - R-ATSYP: Prompts typed while the agent works queue locally and are sent in order when the turn ends; `Esc` in an empty
   editor cancels the running turn or drops the last queued prompt.
-- R-Z6HX9: The agent's replies render as styled monospace markdown with clickable web links and file paths, a web link
-  opening on click, subject to hover disclosure (R-99F5K), whatever the terminals' web link choice, and copying copies
-  what the surface shows.
+- R-Z6HX9: The agent's replies render as styled monospace markdown with clickable web links and file paths (none that
+  contains or touches a visible escape, R-TVR0D), a web link opening on click (or through a tunnel on Cmd-click for a
+  remote loopback link in the Mac app, per R-EAST9), subject to hover disclosure (R-99F5K), whatever the terminals' web
+  link choice, and copying copies what the surface shows.
 - R-TVR0D: Every piece of host or agent text in the surface, controls and transcript alike, is escaped (R-07RYQ).
 - R-Q52B9: A directly integrated agent's transcript and prompt editor draw at the terminal text size and step with it,
   and its surface counts as an open terminal for the text size shortcut.
@@ -99,11 +100,13 @@ Headings, emphasis and code blocks are styled within the monospace grid, and web
 folded row copies its visible summary, an open one its content; the gutter is never copied.
 
 Links are found by the terminal's own rules for printed web addresses and paths (`CONTRACT/terminal-links.md`,
-`CONTRACT/file-links.md`). A web address opens on click with no confirmation, subject to hover disclosure (R-99F5K),
-whatever Settings' web link choice, which is about PTY terminals (R-VSRPH): there is no program here to pass a click to.
-A file path is checked on the session's host and disclosed, clicked, refused, saved and copied exactly as a printed path
-in a terminal is. Only text drawn as the agent wrote it links: an address or path that contains or touches a visible
-escape (R-TVR0D) stays plain text.
+`CONTRACT/file-links.md`). A web address opens on this machine on a plain click with no confirmation, subject to hover
+disclosure (R-99F5K), whatever Settings' web link choice, which is about PTY terminals (R-VSRPH): there is no program
+here to pass a click to. In the Mac app, a Cmd-click on a remote session's loopback address opens it through a localhost
+tunnel instead, as in a terminal (R-EAST9), asking R-Z0J91's first-tunnel consent. A file path is checked on the
+session's host and disclosed, clicked, refused, saved and copied exactly as a printed path in a terminal is. Only text
+drawn as the agent wrote it links: an address or path that contains or touches a visible escape (R-TVR0D) stays plain
+text.
 
 A copy of what the surface shows holds the escaped text it drew (R-07RYQ).
 
@@ -114,6 +117,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_printed_web_address_ope
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_hovered_path_shows_the_file_display_once_the_host_vouches_for_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_click_on_a_checked_path_saves_the_disclosed_file,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_link_inside_escaped_text_stays_escaped_and_plain,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cmd_press_dragged_off_the_rows_and_back_opens_nothing,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_replys_markdown_loses_its_markers_and_keeps_its_text,
 review
 

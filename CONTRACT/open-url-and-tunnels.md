@@ -51,8 +51,9 @@ terminal is in the terminal-links part.
 
 **Tunnels: the offer and consent**
 
-- R-EAST9: In the Mac app, a loopback link in a remote session's terminal offers Cmd-click to tunnel and open it; the
-  hover names host and port, says a plain click opens on the Mac, and keeps any mismatch warning.
+- R-EAST9: In the Mac app, a loopback link in a remote session's terminal or directly integrated agent's transcript
+  offers Cmd-click to tunnel and open it; the hover names host and port, says a plain click opens on the Mac, and keeps
+  any mismatch warning.
 - R-RN9SB: The tunnel offer covers `localhost` and its subdomains, `127.0.0.0/8`, `::1`, `0.0.0.0` and `::`, not LAN
   addresses or other single-label names; sessions on the local host get no offer.
 - R-34JY5: In the Mac app, a link card for a remote session's loopback URL offers Tunnel and open first, naming host and
@@ -235,7 +236,9 @@ The hover explains that a plain click still opens the link on the Mac, and prese
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_loopback_address_in_a_remote_session_offers_a_tunnel_on_a_mac,
-test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_lookalike_loopback_hyperlink_keeps_its_warning_and_adds_the_hint
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_lookalike_loopback_hyperlink_keeps_its_warning_and_adds_the_hint,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm
 
 ### R-RN9SB: Which addresses get the offer
 

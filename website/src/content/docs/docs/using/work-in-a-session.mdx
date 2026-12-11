@@ -198,11 +198,10 @@ folded row's summary, an open row's content, and none of the marks in the narrow
 Web links and file paths in the transcript are clickable. A click on a web link opens the address as printed in your
 browser, whatever the link choices under **Terminal** in settings say, since those apply to terminals. A file path shows
 its card on hover once the host confirms it, and downloads, opens or copies
-[as it does in a terminal](#copy-paste-and-links). In the Mac app, hovering a `localhost` address in a remote session
-names the host and port and says that a click opens it on your Mac; a click before that hover has shown is refused,
-with the reason. The transcript offers no
-[tunnel](#open-a-remote-localhost-link) to the host: a Cmd-click opens the address on your Mac too. To tunnel to the
-service, Cmd-click its address in one of the session's shell tabs.
+[as it does in a terminal](#copy-paste-and-links). In the Mac app, a `localhost` address in a remote session works as
+it does in a shell tab: hovering it names the host and port, Cmd-click opens it through a
+[tunnel](#open-a-remote-localhost-link) to the host, and a plain click opens it on your Mac. A click before that hover
+has shown is refused, with the reason.
 
 The transcript is kept in memory on the host, up to a limit, so a very long session loses its oldest part. Output the
 host could not keep while nothing was reading it shows as a gap notice. Once the agent has ended, or after **Stop**, the

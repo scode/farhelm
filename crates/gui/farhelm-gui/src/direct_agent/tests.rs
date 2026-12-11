@@ -106,6 +106,19 @@ fn direct_sessions() -> CollectionState {
     sessions
 }
 
+/// An empty preferences row, as a fresh helm pushes it. A test changes a preference (the tunnel consent) by pushing to
+/// it, and the client ignores changes to a collection it has no snapshot of, as the terminal's harness notes.
+fn empty_preferences() -> CollectionState {
+    CollectionState {
+        collection: farhelm_proto::ui_channel::Collection::Preferences,
+        meta: test_support::meta(&[farhelm_proto::ui_channel::PREFERENCES_KEY]),
+        entries: vec![farhelm_proto::ui_channel::KeyedEntry {
+            key: farhelm_proto::ui_channel::PREFERENCES_KEY.into(),
+            value: serde_json::json!({}),
+        }],
+    }
+}
+
 /// The view in its window, the helm behind its UI session, and the fake stream it opened. The connection is held only
 /// so the UI session the view was made for stays current for the whole test; the helm also answers the reads a test
 /// drives (the session's tunnels).
@@ -130,7 +143,7 @@ fn harness(cx: &mut TestAppContext) -> Harness<'_> {
     let (mut helm, connection) = test_support::started(cx);
     let (transfers, served) = FakeTransfers::new();
     cx.update(|cx| connection.update(cx, |connection, _| connection.serve_transfers(served)));
-    helm.connect(vec![direct_sessions()]);
+    helm.connect(vec![direct_sessions(), empty_preferences()]);
     cx.run_until_parked();
     let session = test_support::current(&connection, cx).expect("the snapshot opened a session");
     let opened = Opened::default();
@@ -2576,27 +2589,61 @@ fn a_file_past_the_bound_is_refused_by_the_count(cx: &mut TestAppContext) {
 /// A reply printing a loopback address, as a dev server's output does.
 const LOOPBACK_URL: &str = "http://localhost:5173/app?x=1";
 
-/// The transcript's hover words for [`LOOPBACK_URL`] on the host the fake helm names (R-99F5K): the terminal's naming
-/// of host and port, then that a click opens it on this Mac. Not the terminal's "plain click" with its ⌘-click
-/// sentence: the transcript offers no tunnel, so every click opens the address.
-const LOOPBACK_HINT: &str =
-    "This is port 5173 on build-box, not on this Mac. A click opens it on this Mac.";
+/// The transcript's hover words for [`LOOPBACK_URL`] on the host the fake helm names: the terminal's tunnel hint, word
+/// for word (R-EAST9, R-99F5K), since the transcript offers the same tunnel a terminal does.
+const LOOPBACK_HINT: &str = "This is port 5173 on build-box, not on this Mac. ⌘-click to open it through a tunnel. \
+                             A plain click opens it on this Mac.";
+
+/// Cmd and no other modifier: the tunnel gesture on a Mac.
+fn cmd() -> Modifiers {
+    Modifiers {
+        platform: true,
+        ..Modifiers::none()
+    }
+}
 
 impl Harness<'_> {
-    /// Decide the loopback hover as the Mac app does, whatever machine runs the test.
+    /// Decide the loopback hover and the tunnel gesture as the Mac app does, whatever machine runs the test.
     fn on_a_mac(&mut self) {
+        self.on(farhelm_input_mapping::Platform::Mac);
+    }
+
+    /// Decide the loopback hover and the tunnel gesture for `platform`, whatever machine runs the test.
+    fn on(&mut self, platform: farhelm_input_mapping::Platform) {
         let view = self.view.clone();
-        self.cx.update(|_, cx| {
-            view.update(cx, |view, _| {
-                view.links
-                    .set_platform(farhelm_input_mapping::Platform::Mac)
-            })
-        });
+        self.cx
+            .update(|_, cx| view.update(cx, |view, _| view.links.set_platform(platform)));
+    }
+
+    /// A reply printing [`LOOPBACK_URL`], attached and live; the point on its address.
+    fn loopback_reply(&mut self) -> gpui::Point<gpui::Pixels> {
+        self.reply_printing(&[LOOPBACK_URL]).remove(0)
+    }
+
+    /// A reply printing each of `urls`, space apart in one row, attached and live; the point on each address, in order.
+    /// The test platform keeps only the last address opened, so a test that clicks several times gives each click an
+    /// address of its own, and a click that opened nothing cannot pass on an earlier click's address.
+    fn reply_printing(&mut self, urls: &[&str]) -> Vec<gpui::Point<gpui::Pixels>> {
+        self.attach(snapshot(
+            vec![DirectAgentOutput::AssistantTextDelta {
+                text: format!("serving {}", urls.join(" ")),
+            }],
+            None,
+            Vec::new(),
+        ));
+        (0..urls.len())
+            .map(|link| self.link_point(0, link))
+            .collect()
     }
 
     /// Answer the one command the view has sent, which must be its tunnel read, as a helm whose session runs on the
     /// host `build-box`, remote when `available`.
     fn answer_tunnel_read(&mut self, available: bool) {
+        self.answer_tunnel_read_naming(available, "build-box");
+    }
+
+    /// [`Harness::answer_tunnel_read`], with the session's host named `host`.
+    fn answer_tunnel_read_naming(&mut self, available: bool, host: &str) {
         let commands = self.helm.commands();
         assert_eq!(
             commands
@@ -2611,11 +2658,50 @@ impl Harness<'_> {
             200,
             Some(serde_json::json!({
                 "available": available,
-                "host_name": "build-box",
+                "host_name": host,
                 "consent": false,
                 "tunnels": [],
             })),
         );
+        settle(self.cx);
+        test_support::redraw(self.cx);
+    }
+
+    /// On a Mac, the loopback reply hovered and its tunnels read as a remote host's, with the display drawn naming
+    /// that host; the point on the address.
+    fn tunnel_offered(&mut self) -> gpui::Point<gpui::Pixels> {
+        self.on_a_mac();
+        let on = self.loopback_reply();
+        self.rest_on(on);
+        self.answer_tunnel_read(true);
+        assert_eq!(
+            self.hint().as_deref(),
+            Some(LOOPBACK_HINT),
+            "the premise: the display offers the tunnel"
+        );
+        on
+    }
+
+    /// Push the helm's shared tunnel consent preference as `given`, as Settings or another app would save it.
+    fn tunnel_consent(&mut self, given: bool) {
+        self.helm
+            .push(farhelm_proto::ui_channel::CollectionChanges {
+                collection: farhelm_proto::ui_channel::Collection::Preferences,
+                meta: test_support::meta(&[farhelm_proto::ui_channel::PREFERENCES_KEY]),
+                upsert: vec![farhelm_proto::ui_channel::KeyedEntry {
+                    key: farhelm_proto::ui_channel::PREFERENCES_KEY.into(),
+                    value: serde_json::json!({ "tunnel_consent": given }),
+                }],
+                remove: Vec::new(),
+            });
+        settle(self.cx);
+    }
+
+    /// A press and release at `at` with `modifiers` held, the pointer at rest there already, and what it did.
+    fn click_with(&mut self, at: gpui::Point<gpui::Pixels>, modifiers: Modifiers) {
+        self.cx
+            .simulate_mouse_down(at, MouseButton::Left, modifiers);
+        self.cx.simulate_mouse_up(at, MouseButton::Left, modifiers);
         settle(self.cx);
         test_support::redraw(self.cx);
     }
@@ -2627,30 +2713,70 @@ impl Harness<'_> {
             .find(|node| node.element_id.as_deref() == Some(crate::terminal::tunnels::HINT_ID))
             .and_then(|node| node.label.map(|label| label.to_string()))
     }
+
+    /// The session's tunnel notice lines, as the shared tunnel state holds them, joined; `None` when there are none.
+    fn tunnel_notice(&mut self) -> Option<String> {
+        self.read(|view, cx| {
+            let lines: Vec<String> = view
+                .tunnels()
+                .read(cx)
+                .notice()
+                .iter()
+                .map(|line| line.raw().to_string())
+                .collect();
+            (!lines.is_empty()).then(|| lines.join("\n"))
+        })
+    }
+
+    /// Whether the session's tunnel notice is drawn over the transcript.
+    fn notice_drawn(&mut self) -> bool {
+        test_support::drawn(self.cx, crate::terminal::tunnels::NOTICE_ID)
+    }
+
+    /// The drawn tunnel notice's accessible name, its failure lines joined, when it is drawn: what the user is told,
+    /// as opposed to what the shared tunnel state holds ([`Harness::tunnel_notice`]).
+    fn notice_label(&mut self) -> Option<String> {
+        test_support::frame(self.cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(crate::terminal::tunnels::NOTICE_ID))
+            .and_then(|node| node.label.map(|label| label.to_string()))
+    }
+
+    /// With consent pushed, a Cmd-click on the offered address and the helm's refusal of the open, so the session's
+    /// tunnel notice holds the refusal; the re-read that follows is answered, so nothing is left outstanding.
+    fn refused_tunnel(&mut self, on: gpui::Point<gpui::Pixels>) {
+        self.click_with(on, cmd());
+        let open = self.helm.commands();
+        assert_eq!(
+            open.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
+            ["/api/sessions/s1/tunnels/open"],
+            "the premise: the Cmd-click asked for a tunnel"
+        );
+        self.helm.reply(
+            open[0].id,
+            409,
+            Some(serde_json::json!("the helm is shutting down")),
+        );
+        settle(self.cx);
+        self.answer_tunnel_read(true);
+    }
 }
 
-/// Why: R-99F5K. A directly integrated agent prints the same dev-server addresses a terminal does, and approval 17 has
-/// them open on click subject to hover disclosure: a remote session's `localhost` is not this Mac's, so the hover must
-/// say whose port it is, and that a click still opens it here, before the click does exactly that.
+/// Why: R-EAST9 and R-Z6HX9 (the maintainer's decision superseding approval 17): a remote session's `localhost` in a
+/// directly integrated agent's reply is not this Mac's, so the hover must say whose port it is and offer the tunnel a
+/// terminal offers, while a plain click keeps opening the address here, as the hover says.
 ///
 /// Spec: on a Mac, hovering the reply's loopback address reads the session's tunnels once; once the helm says the
-/// host is remote, the destination display shows the host and port and that a click opens it on this Mac, with no
-/// ⌘-click text; a plain click opens the address unchanged and asks the helm nothing.
+/// host is remote, the destination display shows the terminal's tunnel hint; a plain click opens the address unchanged
+/// and asks the helm nothing.
 #[gpui::test]
-fn a_remote_loopback_address_names_its_host_and_a_plain_click_opens_it_here(
+fn a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here(
     cx: &mut TestAppContext,
 ) {
     let mut h = harness(cx);
     h.on_a_mac();
-    h.attach(snapshot(
-        vec![DirectAgentOutput::AssistantTextDelta {
-            text: format!("serving {LOOPBACK_URL}"),
-        }],
-        None,
-        Vec::new(),
-    ));
+    let on = h.loopback_reply();
     assert_eq!(h.helm.commands(), [], "nothing is read before a hover");
-    let on = h.link_point(0, 0);
     h.rest_on(on);
     h.answer_tunnel_read(true);
     assert!(
@@ -2663,102 +2789,605 @@ fn a_remote_loopback_address_names_its_host_and_a_plain_click_opens_it_here(
     assert_eq!(h.helm.commands(), [], "a plain click asks the helm nothing");
 }
 
-/// Why: R-99F5K. Cmd-click is the terminal's tunnel gesture (R-EAST9), and the transcript offers no tunnel, so a user
-/// who reaches for it out of habit must get what the hover promised rather than a tunnel warning or a rewritten
-/// address. (A test of its own: the test platform keeps the last opened address for the whole app, so a plain click
-/// earlier would mask this one.)
+/// Why: R-EAST9 and R-Z0J91: the first tunnel waits for the user to accept R-NM54E's warning, the consent being the
+/// helm's shared preference, and the helm, not the app, opens the browser at the tunnel's own address. The transcript's
+/// Cmd-click must go through exactly that path, as a terminal's does (R-KJ5VF), not around it.
 ///
-/// Spec: on a Mac, once the hover's tunnel read says the host is remote and the display is drawn, a Cmd-click opens
-/// the address as printed, asks no tunnel warning and sends the helm nothing.
+/// Spec: on a Mac, with no consent, a Cmd-click on an address offered a tunnel asks the warning, its box above the
+/// approval cards, and sends nothing; Allow saves `tunnel_consent: true`; the helm's push of the saved preference opens
+/// nothing, and once the save is answered the address goes to the helm's open route; nothing opens in the app, and the
+/// tunnels are read again once the open answers.
 #[gpui::test]
-fn a_cmd_click_on_a_remote_loopback_address_opens_it_as_printed(cx: &mut TestAppContext) {
+fn a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    h.on_a_mac();
-    h.attach(snapshot(
-        vec![DirectAgentOutput::AssistantTextDelta {
-            text: format!("serving {LOOPBACK_URL}"),
-        }],
-        None,
-        Vec::new(),
-    ));
-    let on = h.link_point(0, 0);
-    h.rest_on(on);
-    h.answer_tunnel_read(true);
+    let on = h.tunnel_offered();
+    h.click_with(on, cmd());
     assert!(
-        test_support::drawn(h.cx, "terminal-link-disclosure"),
-        "the premise: the display is drawn"
+        h.cx.debug_bounds("prompt").is_some(),
+        "the warning asks first"
     );
-    let cmd = Modifiers {
-        platform: true,
-        ..Modifiers::none()
-    };
-    h.cx.simulate_mouse_down(on, MouseButton::Left, cmd);
-    h.cx.simulate_mouse_up(on, MouseButton::Left, cmd);
+    let raised =
+        h.cx.update(|window, cx| crate::layers::top_is_above_approval_region(window, cx));
+    assert!(raised, "with its box drawn above the approval cards");
+    assert_eq!(
+        h.helm.commands(),
+        [],
+        "and nothing is sent before it is answered"
+    );
+    click(h.cx, "prompt-confirm");
+    let save = h.helm.commands();
+    assert_eq!(
+        save.iter()
+            .map(|c| (c.method, c.path.as_str(), c.body.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            farhelm_helm_client::Method::Put,
+            "/api/preferences",
+            Some(serde_json::json!({ "tunnel_consent": true }))
+        )],
+        "Allow saves consent"
+    );
+    // The helm pushes the saved preference before it answers the save (R-6XCCZ). The push alone opens nothing: the
+    // open waits for the save's answer.
+    h.tunnel_consent(true);
+    let pushed = h.helm.commands();
+    assert_eq!(
+        pushed
+            .iter()
+            .map(|c| (c.method, c.path.as_str()))
+            .collect::<Vec<_>>(),
+        [(farhelm_helm_client::Method::Get, "/api/sessions/s1/tunnels")],
+        "the pushed consent makes the listing stale, so it is read again; it opens nothing"
+    );
+    h.helm.reply(save[0].id, 204, None);
     settle(h.cx);
-    assert_eq!(h.cx.opened_url().as_deref(), Some(LOOPBACK_URL));
+    let open = h.helm.commands();
+    // Any tunnel read the push started is answered in its lane's order (after the save, ahead of the open), so the
+    // read counted at the end is the one the open itself brings. `commands` hands each command out once, so the push's
+    // reads are the ones taken above.
+    for read in pushed
+        .iter()
+        .filter(|c| c.method == farhelm_helm_client::Method::Get)
+    {
+        h.helm.reply(
+            read.id,
+            200,
+            Some(serde_json::json!({
+                "available": true,
+                "host_name": "build-box",
+                "consent": true,
+                "tunnels": [],
+            })),
+        );
+    }
+    settle(h.cx);
+    assert_eq!(
+        open.iter()
+            .map(|c| (c.method, c.path.as_str(), c.body.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            farhelm_helm_client::Method::Post,
+            "/api/sessions/s1/tunnels/open",
+            Some(serde_json::json!({ "url": LOOPBACK_URL }))
+        )],
+        "then the address goes to the helm"
+    );
+    h.helm.reply(
+        open[0].id,
+        200,
+        Some(serde_json::json!({
+            "tunnel": { "id": "t1", "local_port": 54321, "remote_port": 5173 },
+            "url": "http://127.0.0.1:54321/app?x=1",
+        })),
+    );
+    settle(h.cx);
+    assert_eq!(
+        h.cx.opened_url(),
+        None,
+        "the helm opened the browser, not the app"
+    );
+    assert_eq!(
+        h.helm
+            .commands()
+            .iter()
+            .map(|c| (c.method, c.path.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            farhelm_helm_client::Method::Get,
+            "/api/sessions/s1/tunnels".to_string()
+        )],
+        "and the tunnels are read again"
+    );
+    assert!(!h.notice_drawn(), "nothing failed");
+}
+
+/// Why: R-Z0J91 makes consent one shared preference, so once given anywhere a Cmd-click needs no second warning; and
+/// R-0GZCQ and R-14Z7Z want a failed open shown in a notice that a later read does not put away, which the transcript
+/// lacked until now (R-CZFGC shares the terminal's tunnels, so it must show their notice too).
+///
+/// Spec: on a Mac, with consent pushed, a Cmd-click on an address offered a tunnel sends the open with no warning; the
+/// helm's refusal shows in the tunnel notice over the transcript, in the helm's words, and stays after the re-read
+/// succeeds; Dismiss puts it away.
+#[gpui::test]
+fn with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.tunnel_consent(true);
+    let on = h.tunnel_offered();
+    h.click_with(on, cmd());
     assert!(
         h.cx.debug_bounds("prompt").is_none(),
-        "no tunnel warning is asked"
+        "no warning once consent is given"
     );
-    assert_eq!(h.helm.commands(), [], "and the helm is asked nothing");
+    let open = h.helm.commands();
+    assert_eq!(
+        open.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
+        ["/api/sessions/s1/tunnels/open"]
+    );
+    h.helm.reply(
+        open[0].id,
+        409,
+        Some(serde_json::json!("the helm is shutting down")),
+    );
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert!(h.notice_drawn(), "the refusal shows over the transcript");
+    assert_eq!(
+        h.notice_label().as_deref(),
+        Some("the helm is shutting down"),
+        "in the helm's words"
+    );
+    h.answer_tunnel_read(true);
+    assert!(h.notice_drawn(), "a successful read after it leaves it up");
+    let dismiss = test_support::center(h.cx, "terminal-tunnel-notice-dismiss");
+    h.rest_on(dismiss);
+    click(h.cx, "terminal-tunnel-notice-dismiss");
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert!(!h.notice_drawn(), "Dismiss puts it away");
+    assert_eq!(h.tunnel_notice(), None);
 }
 
-/// Why: R-99F5K, after R-RN9SB: a local session's loopback address is this Mac's own, so a plain click is already right
-/// and a hover saying otherwise would be wrong.
+/// Why: R-EAST9's gesture is Cmd alone (the maintainer chose ⌘-click over the TODO's Shift-click, matching terminals):
+/// Cmd with Shift, Control, Option or fn means something else or nothing, and the hint says any other click opens the
+/// address on this Mac. A transcript that tunneled on those would disagree with a terminal (R-KJ5VF).
 ///
-/// Spec: on a Mac, when the helm answers the hover's tunnel read with `available: false`, the address gets no display
-/// and no hover words, and a plain click opens it.
+/// Spec: on a Mac, with consent pushed, Cmd+Shift, Cmd+Control, Cmd+Option and Cmd+fn clicks, each on an address of
+/// its own offered a tunnel, each open that address as printed, ask no warning and send the helm nothing.
 #[gpui::test]
-fn a_local_sessions_loopback_address_gets_no_hover(cx: &mut TestAppContext) {
+fn cmd_with_another_modifier_opens_the_address_as_printed(cx: &mut TestAppContext) {
     let mut h = harness(cx);
+    h.tunnel_consent(true);
     h.on_a_mac();
-    h.attach(snapshot(
-        vec![DirectAgentOutput::AssistantTextDelta {
-            text: format!("serving {LOOPBACK_URL}"),
-        }],
-        None,
-        Vec::new(),
-    ));
-    let on = h.link_point(0, 0);
-    h.rest_on(on);
-    h.answer_tunnel_read(false);
-    assert!(!test_support::drawn(h.cx, "terminal-link-disclosure"));
-    assert_eq!(h.hint(), None);
-    h.click_at(on);
-    assert_eq!(h.cx.opened_url().as_deref(), Some(LOOPBACK_URL));
+    let urls: Vec<String> = (1..=4)
+        .map(|n| format!("http://localhost:5173/{n}"))
+        .collect();
+    let points = h.reply_printing(&urls.iter().map(String::as_str).collect::<Vec<_>>());
+    h.rest_on(points[0]);
+    h.answer_tunnel_read(true);
+    for (index, (name, modifiers)) in [
+        (
+            "Cmd+Shift",
+            Modifiers {
+                shift: true,
+                ..cmd()
+            },
+        ),
+        (
+            "Cmd+Control",
+            Modifiers {
+                control: true,
+                ..cmd()
+            },
+        ),
+        ("Cmd+Option", Modifiers { alt: true, ..cmd() }),
+        (
+            "Cmd+fn",
+            Modifiers {
+                function: true,
+                ..cmd()
+            },
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let on = points[index];
+        h.rest_on(on);
+        assert_eq!(
+            h.hint().as_deref(),
+            Some(LOOPBACK_HINT),
+            "the premise: {name}'s address is offered a tunnel"
+        );
+        h.click_with(on, modifiers);
+        assert_eq!(
+            h.cx.opened_url().as_deref(),
+            Some(urls[index].as_str()),
+            "{name} opens its address as printed"
+        );
+        assert!(h.cx.debug_bounds("prompt").is_none(), "{name} asks nothing");
+        assert_eq!(h.helm.commands(), [], "{name} sends the helm nothing");
+    }
 }
 
-/// Why: R-99F5K: the hover is what tells the user that a remote session's `localhost` opens on this Mac rather than on
-/// the host the agent runs on, so, as in a terminal, a click on such an address counts only once that display could be
-/// read; a click while it was cut off by the window's edge would open a page the user was never told about.
+impl Harness<'_> {
+    /// On a Mac, with consent pushed, the offered address's display drawn and then pushed past the window's edge, so the
+    /// next click on it meets a display the user could not read; the point on the address.
+    ///
+    /// Nothing may draw a frame between the push and the click: a frame repaints the display where it really is, in
+    /// full view, and the click would then open. So the premise is checked before the push.
+    fn offered_but_hidden(&mut self) -> gpui::Point<gpui::Pixels> {
+        self.tunnel_consent(true);
+        let on = self.tunnel_offered();
+        assert_eq!(self.refusal(), None, "the premise: no refusal is up yet");
+        let view = self.view.clone();
+        self.cx
+            .update(|_, cx| view.read(cx).links.push_display_off_screen());
+        on
+    }
+
+    /// The words of the refused click's explanation drawn over the transcript, when one is.
+    fn refusal(&mut self) -> Option<String> {
+        test_support::frame(self.cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(super::links::REFUSAL_ID))
+            .and_then(|node| node.label.map(|label| label.to_string()))
+    }
+}
+
+/// The explanation a click on a link whose display ran past the window's edge gets, the terminal's own words.
+const NOT_VISIBLE: &str = crate::terminal::disclosure::Hidden::NotVisible.link_words();
+
+/// Why: R-7RPY1: the hover is what tells the user that a remote session's `localhost` is someone else's port, so, as
+/// in a terminal, a click on such an address counts only once that display could be read; a click while it was cut
+/// off would open a page the user was never told about.
 ///
-/// Spec: on a Mac, once the hover's tunnel read says the host is remote and the display is drawn, a plain click while
-/// the display sits past the window's edge opens nothing and draws the refusal's explanation over the transcript.
+/// Spec: on a Mac, with consent pushed, once the display is drawn, a plain click while it sits past the window's edge
+/// opens nothing and draws the terminal's "not visible" explanation over the transcript.
 #[gpui::test]
 fn a_remote_loopback_click_is_refused_while_its_display_is_not_visible(cx: &mut TestAppContext) {
     let mut h = harness(cx);
+    let on = h.offered_but_hidden();
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url(), None, "the click opens nothing");
+    assert_eq!(h.refusal().as_deref(), Some(NOT_VISIBLE), "and says why");
+}
+
+/// Why: R-7RPY1, as for a plain click: a Cmd-click on an address whose display was cut off would open a tunnel to a
+/// port the user was never told about. Its own harness, because a refusal's line stays up until the next press, so a
+/// Cmd-click after a plain click's refusal could pass on the earlier line.
+///
+/// Spec: on a Mac, with consent pushed, once the display is drawn, a Cmd-click while it sits past the window's edge
+/// asks no warning, sends the helm nothing, opens nothing, and draws the terminal's "not visible" explanation.
+#[gpui::test]
+fn a_remote_loopback_cmd_click_is_refused_while_its_display_is_not_visible(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    let on = h.offered_but_hidden();
+    h.click_with(on, cmd());
+    assert!(
+        h.cx.debug_bounds("prompt").is_none(),
+        "a Cmd-click asks nothing"
+    );
+    assert_eq!(h.helm.commands(), [], "and sends nothing");
+    assert_eq!(h.cx.opened_url(), None, "and opens nothing");
+    assert_eq!(
+        h.refusal().as_deref(),
+        Some(NOT_VISIBLE),
+        "and is refused, saying why"
+    );
+}
+
+/// Why: R-14Z7Z and R-99F5K: a refused link click's explanation and the session's tunnel notice report different
+/// things, and a terminal stacks them so neither hides the other; an overlay that drew only one of them would hide a
+/// tunnel failure, or the reason a click did nothing, whenever both are up.
+///
+/// Spec: on a Mac, with consent pushed and the tunnel notice holding a refused open, a plain click on a second loopback
+/// address whose display sits past the window's edge draws its refusal; both are drawn in the same frame, the notice
+/// below the refusal, each with its own words.
+#[gpui::test]
+fn a_link_refusal_and_the_tunnel_notice_are_drawn_together(cx: &mut TestAppContext) {
+    const OTHER: &str = "http://127.0.0.1:8080/";
+    let mut h = harness(cx);
+    h.tunnel_consent(true);
     h.on_a_mac();
+    // The second address sits rows below the first: the notice covers the transcript's top rows, and nothing under it
+    // takes a hover.
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
-            text: format!("serving {LOOPBACK_URL}"),
+            text: format!("serving {LOOPBACK_URL}\n\n1\n\n2\n\n3\n\n4\n\n5\n\n6\n\nand {OTHER}"),
         }],
         None,
         Vec::new(),
     ));
-    let on = h.link_point(0, 0);
+    let first = h.link_point(0, 0);
+    let second = (1..64)
+        .find_map(|row| h.read(|view, _| view.links.link_point(row, 0)))
+        .expect("the premise: the second address is on a later row");
+    h.rest_on(first);
+    h.answer_tunnel_read(true);
+    h.refused_tunnel(first);
+    assert_eq!(
+        h.notice_label().as_deref(),
+        Some("the helm is shutting down"),
+        "the premise: the notice is up"
+    );
+    let notice =
+        h.cx.debug_bounds(crate::terminal::tunnels::NOTICE_ID)
+            .expect("the notice has bounds");
+    assert!(
+        second.y > notice.bottom(),
+        "the premise: the second address is clear of the notice: {second:?}, notice {notice:?}"
+    );
+    h.rest_on(second);
+    assert!(
+        h.hint().is_some(),
+        "the premise: the second display is open"
+    );
+    let view = h.view.clone();
+    // No frame between the push and the click: a frame would repaint the display where it really is, in full view.
+    h.cx.update(|_, cx| view.read(cx).links.push_display_off_screen());
+    h.click_at(second);
+    assert_eq!(
+        h.cx.opened_url(),
+        None,
+        "the premise: the click was refused"
+    );
+    assert_eq!(
+        h.refusal().as_deref(),
+        Some(NOT_VISIBLE),
+        "the refusal is drawn"
+    );
+    assert_eq!(
+        h.notice_label().as_deref(),
+        Some("the helm is shutting down"),
+        "and so is the notice"
+    );
+    let refusal =
+        h.cx.debug_bounds(super::links::REFUSAL_ID)
+            .expect("the refusal has bounds");
+    let notice =
+        h.cx.debug_bounds(crate::terminal::tunnels::NOTICE_ID)
+            .expect("the notice has bounds");
+    assert!(
+        notice.top() >= refusal.bottom(),
+        "the notice sits below the refusal: refusal {refusal:?}, notice {notice:?}"
+    );
+}
+
+/// Why: R-EAST9's hint names the session's host as the helm last reported it; a display left open while a fresh read
+/// says something else (the host renamed, say) would keep describing a stale host, as a terminal's display never does.
+///
+/// Spec: on a Mac, with the display open naming `build-box`, a fresh read of the session's tunnels naming `devbox`
+/// redraws the open display with the new host's words.
+#[gpui::test]
+fn an_open_display_takes_the_new_hint_when_the_tunnels_are_read_again(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.tunnel_offered();
+    let view = h.view.clone();
+    h.cx.update(|_, cx| {
+        let tunnels = view.read(cx).tunnels().clone();
+        tunnels.update(cx, |tunnels, cx| tunnels.refresh(cx));
+    });
+    settle(h.cx);
+    h.answer_tunnel_read_naming(true, "devbox");
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert_eq!(
+        h.hint().as_deref(),
+        Some(
+            "This is port 5173 on devbox, not on this Mac. ⌘-click to open it through a tunnel. A plain click \
+             opens it on this Mac."
+        )
+    );
+}
+
+/// Why: R-CZFGC and R-WHJ9X: an inert surface (under the unreachable host's card) draws no link or tunnel overlay,
+/// since its controls are not to be used there; the tunnel notice's Dismiss is such a control.
+///
+/// Spec: on a Mac, with the session's tunnel notice holding a refused open, the notice is drawn over the transcript;
+/// made inert, the view draws it no more, while the notice itself is kept; made live again, it is drawn again.
+#[gpui::test]
+fn the_tunnel_notice_is_not_drawn_while_the_view_is_inert(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.tunnel_consent(true);
+    let on = h.tunnel_offered();
+    h.refused_tunnel(on);
+    assert!(h.notice_drawn(), "the premise: the notice is drawn");
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert!(!h.notice_drawn(), "not drawn while inert");
+    assert!(h.tunnel_notice().is_some(), "but kept");
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert!(h.notice_drawn(), "drawn again once live");
+}
+
+/// Why: R-CZFGC and R-WHJ9X: an inert surface takes no input, as a terminal under the unreachable host's card takes
+/// none, and a terminal drops a link press still pending when it goes inert. A transcript that kept the press would let
+/// a release that lands before the scrim is drawn ask the tunnel warning, or open a tunnel, on a session the user was
+/// just told is unreachable.
+///
+/// Spec: on a Mac, with consent pushed and an address offered a tunnel, a Cmd press on it, the view made inert, and the
+/// release on the same spot ask nothing, send the helm nothing and open nothing.
+///
+/// The release is dispatched in the same update that makes the view inert, so the last frame drawn before the scrim
+/// takes it ([`test_support::click_before_redraw`] does the same for a whole click): under test every update ends by
+/// drawing the window, so a release simulated afterwards would meet the scrim and pass whether or not the press was
+/// dropped.
+#[gpui::test]
+fn a_cmd_press_pending_when_the_view_goes_inert_opens_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.tunnel_consent(true);
+    let on = h.tunnel_offered();
+    let view = h.view.clone();
+    h.cx.simulate_mouse_down(on, MouseButton::Left, cmd());
+    assert!(
+        h.read(|view, _| view.links.pressing()),
+        "the premise: the press is on the link"
+    );
+    h.cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.set_inert(true, cx));
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position: on,
+                modifiers: cmd(),
+                button: MouseButton::Left,
+                click_count: 1,
+            }),
+            cx,
+        );
+    });
+    settle(h.cx);
+    assert!(
+        h.cx.debug_bounds("prompt").is_none(),
+        "the release asks nothing"
+    );
+    assert_eq!(h.helm.commands(), [], "sends nothing");
+    assert_eq!(h.cx.opened_url(), None, "and opens nothing");
+}
+
+/// Why: R-Y6G4A: dragging never opens a link, in a terminal or (R-Z6HX9's "as in a terminal") a transcript, and a
+/// terminal counts any move past the click jitter as a drag wherever the pointer goes. The transcript's rows only hear
+/// moves over themselves, so a press dragged off every row and back to where it started used to count as a click,
+/// which with Cmd held asks the tunnel warning or opens a tunnel.
+///
+/// Spec: on a Mac, with consent pushed and an address offered a tunnel, a Cmd press on it, a move with the button down
+/// to the blank foot of the pane, a move back onto the press point and the release there ask nothing, send the helm
+/// nothing and open nothing.
+#[gpui::test]
+fn a_cmd_press_dragged_off_the_rows_and_back_opens_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.tunnel_consent(true);
+    let on = h.tunnel_offered();
+    let away = gpui::point(px(PANE.0 / 2.), px(PANE.1 - 4.));
+    // `away` must be on no row: a row's own selection handler drops a press dragged over it, and the test would then
+    // pass without the window-level listener it exists for.
+    let rows: Vec<_> = test_support::frame(h.cx)
+        .into_iter()
+        .filter(|node| {
+            node.element_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with(super::view::SELECTION_ID))
+        })
+        .map(|node| node.bounds)
+        .collect();
+    assert!(
+        !rows.is_empty(),
+        "the premise: the transcript's rows are found"
+    );
+    assert!(
+        rows.iter().all(|row| !row.contains(&away)),
+        "the premise: {away:?} is on no row: {rows:?}"
+    );
+    let travel = away - on;
+    assert!(
+        f32::from(travel.x).hypot(f32::from(travel.y)) > crate::terminal::attached::CLICK_JITTER,
+        "the premise: {away:?} is past the click jitter"
+    );
+    h.cx.simulate_mouse_down(on, MouseButton::Left, cmd());
+    assert!(
+        h.read(|view, _| view.links.pressing()),
+        "the premise: the press is on the link"
+    );
+    h.cx.simulate_mouse_move(away, Some(MouseButton::Left), cmd());
+    assert!(
+        !h.read(|view, _| view.links.pressing()),
+        "the move away, over no row, drops the press"
+    );
+    h.cx.simulate_mouse_move(on, Some(MouseButton::Left), cmd());
+    h.cx.simulate_mouse_up(on, MouseButton::Left, cmd());
+    settle(h.cx);
+    assert!(
+        h.cx.debug_bounds("prompt").is_none(),
+        "the release asks nothing"
+    );
+    assert_eq!(h.helm.commands(), [], "sends nothing");
+    assert_eq!(h.cx.opened_url(), None, "and opens nothing");
+}
+
+/// Why: R-RN9SB: a local session's loopback address is this Mac's own, so a plain click is already right, and a hover
+/// or a tunnel would be wrong; Cmd-click there is just a click.
+///
+/// Spec: on a Mac, when the helm answers the hover's tunnel read with `available: false`, the address gets no display
+/// and no hover words; a plain click opens it, and a Cmd-click on another such address opens that one as printed,
+/// asks no warning and sends the helm nothing.
+#[gpui::test]
+fn a_local_sessions_loopback_address_gets_no_hover_and_no_tunnel(cx: &mut TestAppContext) {
+    const OTHER: &str = "http://127.0.0.1:8080/";
+    let mut h = harness(cx);
+    h.on_a_mac();
+    let points = h.reply_printing(&[LOOPBACK_URL, OTHER]);
+    h.rest_on(points[0]);
+    h.answer_tunnel_read(false);
+    assert!(!test_support::drawn(h.cx, "terminal-link-disclosure"));
+    assert_eq!(h.hint(), None);
+    h.click_at(points[0]);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(LOOPBACK_URL));
+    h.rest_on(points[1]);
+    h.click_with(points[1], cmd());
+    assert_eq!(
+        h.cx.opened_url().as_deref(),
+        Some(OTHER),
+        "a Cmd-click opens its address as printed"
+    );
+    assert!(
+        h.cx.debug_bounds("prompt").is_none(),
+        "a Cmd-click asks nothing"
+    );
+    assert_eq!(h.helm.commands(), [], "and sends the helm nothing");
+}
+
+/// Why: R-RN9SB: the tunnel offer is the Mac app's only, so off a Mac a hover over the transcript must not even ask the
+/// helm about tunnels, and its loopback addresses stay ordinary links.
+///
+/// Spec: with the platform decided as Linux, hovering a loopback address sends nothing and shows no display, and a
+/// click with Super held (GPUI's `platform` modifier there) opens the address as printed and asks nothing.
+#[gpui::test]
+fn off_a_mac_a_loopback_address_reads_nothing_and_opens_as_printed(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on(farhelm_input_mapping::Platform::Linux);
+    let on = h.loopback_reply();
     h.rest_on(on);
+    assert_eq!(h.helm.commands(), [], "nothing is read");
+    assert!(!test_support::drawn(h.cx, "terminal-link-disclosure"));
+    h.click_with(on, cmd());
+    assert_eq!(h.cx.opened_url().as_deref(), Some(LOOPBACK_URL));
+    assert!(h.cx.debug_bounds("prompt").is_none());
+    assert_eq!(h.helm.commands(), []);
+}
+
+/// Why: R-RN9SB, past the hover: the session's tunnels can be read for other reasons than a hover (the store pushing a
+/// remote host, a shell tab of the same session), so the platform check must hold even when a remote snapshot is
+/// already there; with only the cold hover covered, a hint that ignored the platform would pass.
+///
+/// Spec: with a remote snapshot read while the platform was decided as the Mac, then the platform decided as Linux, a
+/// fresh hover over another loopback address shows no display, and a click with Super held opens it as printed, asks
+/// nothing and sends the helm nothing.
+#[gpui::test]
+fn off_a_mac_a_remote_snapshot_still_offers_no_tunnel(cx: &mut TestAppContext) {
+    const OTHER: &str = "http://127.0.0.1:8080/";
+    let mut h = harness(cx);
+    h.on_a_mac();
+    let points = h.reply_printing(&[LOOPBACK_URL, OTHER]);
+    h.rest_on(points[0]);
     h.answer_tunnel_read(true);
     assert_eq!(
         h.hint().as_deref(),
         Some(LOOPBACK_HINT),
-        "the premise: the display is drawn"
+        "the premise: the snapshot is a remote host's"
     );
-    let view = h.view.clone();
-    h.cx.update(|_, cx| view.read(cx).links.push_display_off_screen());
-    h.click_at(on);
-    assert_eq!(h.cx.opened_url(), None, "the click opens nothing");
-    assert!(
-        test_support::drawn(h.cx, super::links::REFUSAL_ID),
-        "and says why"
-    );
+    h.on(farhelm_input_mapping::Platform::Linux);
+    h.rest_on(points[1]);
+    assert!(!test_support::drawn(h.cx, "terminal-link-disclosure"));
+    assert_eq!(h.hint(), None);
+    h.click_with(points[1], cmd());
+    assert_eq!(h.cx.opened_url().as_deref(), Some(OTHER));
+    assert!(h.cx.debug_bounds("prompt").is_none());
+    assert_eq!(h.helm.commands(), [], "and sends the helm nothing");
 }

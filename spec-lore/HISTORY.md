@@ -1006,6 +1006,13 @@ retired: R-EPPK8
   of its own for a warning to describe. Rejected for now: showing the failure as a Credentials not delivered warning on
   the local host, which would change the attention list rule R-JPHQX and the code; source: resolved on the maintainer's
   behalf by the plans landing monitor 2026-12-10 (a decision to revisit), ssh-host-credentials
+- 2026-12-10 (R-EAST9, R-Z6HX9, R-99F5K): a remote session's loopback address in a directly integrated agent's
+  transcript now offers the terminal's Cmd-click tunnel in the Mac app, with the terminal's hover, consent and failure
+  notice, while a plain click still opens it on the Mac. This supersedes approval 17 of the
+  `directly-integrated-harnesses-acp` plan as far as it had the transcript offer no tunnel (the 2026-12-09 R-Z6HX9 entry
+  above). The TODO entry asked for Shift-click; the maintainer chose Cmd-click, the terminals' gesture, since
+  Shift-click has other meanings in the app; source: maintainer decision 2026-12-10, on the planning questions page of
+  the `acp-shift-click-tunnel` plan
 
 ## Agent CLI
 

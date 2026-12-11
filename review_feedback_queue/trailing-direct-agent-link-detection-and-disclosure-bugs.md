@@ -5,10 +5,9 @@ Reviewed commit: 25e286d63a03e492e3a73b84ca6c84f641a47c22
 ## TLDR
 
 Five bugs in direct-agent transcript links: link detection scans arbitrarily long lines without bounding URL matching or
-UTF-16 counting; a refused remote loopback disclosure can reopen and ignores hint changes; late file-download/copy
-status updates are hidden behind a click refusal; disclosure refusal behavior diverges from terminals
-(clamped-over-pointer and approval-card layering); and scrolling or tail-following leaves disclosures pinned over
-scrolled-past rows.
+UTF-16 counting; a refused remote loopback disclosure can reopen; late file-download/copy status updates are hidden
+behind a click refusal; disclosure refusal behavior diverges from terminals (clamped-over-pointer and approval-card
+layering); and scrolling or tail-following leaves disclosures pinned over scrolled-past rows.
 
 ## Details
 
@@ -56,7 +55,7 @@ redraw and every streaming delta instead of bounding linkification like the term
   `RowCache` misses on every streaming delta to a growing unwrapped line, causing quadratic O(N^2) scanning across
   deltas.
 
-### TranscriptLinks::place_disclosure reopens a refused remote loopback disclosure and ignores hint changes
+### TranscriptLinks::place_disclosure reopens a refused remote loopback disclosure
 
 Reviewer record `g20/f1` (finding); location: crates/gui/farhelm-gui/src/direct_agent/links.rs:334-366 (commit
 25e286d63).
@@ -64,8 +63,7 @@ Reviewer record `g20/f1` (finding); location: crates/gui/farhelm-gui/src/direct_
 **Reviewed commit**: 25e286d63a03e492e3a73b84ca6c84f641a47c22 **Suggested bucket**: other **Confidence**: confirmed
 **TLDR**: After a click on a remote loopback link in a direct-agent transcript is refused because its destination
 display was clipped or covered, the display immediately pops back open instead of staying suppressed until the pointer
-moves to another link. Also, if the host's display name changes while hovering a remote loopback link, the open display
-is not refreshed with the updated hint. **Details**: In `crates/gui/farhelm-gui/src/direct_agent/links.rs` lines 339-349
+moves to another link. **Details**: In `crates/gui/farhelm-gui/src/direct_agent/links.rs` lines 339-349
 (`TranscriptLinks::place_disclosure`), `wanted` is computed as:
 
 - `LinkTarget::File(link)` guarded by `self.file_ready(link, cx)` (which checks `self.refused.is_none()` at line 305)
@@ -76,15 +74,15 @@ is not refreshed with the updated hint. **Details**: In `crates/gui/farhelm-gui/
   and the terminal counterpart in `crates/gui/farhelm-gui/src/terminal/attached.rs:2941-2943` (which filters `wanted` by
   `!self.refusal_waits_for_hover` for both file and web links), `place_disclosure` immediately computes
   `wanted = Some(...)` on the next draw because `self.press` was taken, sees the old disclosure layer closed by the
-  press (`current == false`), and opens a brand new disclosure popover over the refused link. Additionally, `current` at
-  lines 358-365 only compares `wanted.as_ref().map(|(link, _, _)| link) == Some(&shown.link)` and ignores `hint`, unlike
-  `attached.rs:2960` which compares `(link, hint)` so a host-name change updates the open disclosure. **How to verify**:
-  Inspect `links.rs:339-366` and `links.rs:714-720`, or add a test that triggers a refused click on a remote loopback
-  link and renders a frame while the pointer stays on the link — a new disclosure layer opens immediately. **Fix**:
-  Filter `self.hover.as_ref()` by `self.refused.is_none()` before matching on `hover.target` in `place_disclosure`, and
-  include `hint` in the `current` equality check
-  (`wanted.as_ref().map(|(link, _, hint)| (link, hint)) == Some((&shown.link, &shown.hint))`). **possible_cover**: none
-  **proposed_drop**: none
+  press (`current == false`), and opens a brand new disclosure popover over the refused link. **How to verify**: Inspect
+  `links.rs:339-366` and `links.rs:714-720`, or add a test that triggers a refused click on a remote loopback link and
+  renders a frame while the pointer stays on the link — a new disclosure layer opens immediately. **Fix**: Filter
+  `self.hover.as_ref()` by `self.refused.is_none()` before matching on `hover.target` in `place_disclosure`.
+  **possible_cover**: none **proposed_drop**: none
+
+Narrowed: the record's second half, that the open display ignored hint changes because `current` compared only the link,
+was fixed when the transcript gained the Cmd-click tunnel (`place_disclosure` now compares the hint too, test
+`an_open_display_takes_the_new_hint_when_the_tunnels_are_read_again`).
 
 ### TranscriptLinks does not subscribe to FileLinks StatusShown, hiding late download/copy results behind a click refusal
 

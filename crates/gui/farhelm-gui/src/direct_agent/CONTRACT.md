@@ -37,9 +37,10 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   until it is sent.
 - R-XJGTX: The transcript and the prompt editor draw at the shared terminal text size and step with it, and while the
   surface is open the text size shortcut works, with or without a shell tab (R-Q52B9).
-- R-99F5K: In the Mac app, a loopback address in a remote session's transcript shows a hover naming its host and port
-  and saying a click opens it on this Mac; a click, Cmd-click included, opens the address as printed, once that hover
-  has been visible.
+- R-99F5K: In the Mac app, a loopback address in a remote session's transcript shows the terminal's tunnel hover naming
+  its host and port, an open hover taking new words when the tunnels are read again; once that hover has been visible,
+  Cmd-click opens it through a localhost tunnel and any other click opens it on this Mac as printed; a failed tunnel
+  read, open or close shows in the terminal's tunnel notice, not drawn while the surface is inert.
 
 ## Rules
 
@@ -55,7 +56,8 @@ it when the session retires; nothing else opens a stream for it.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agents_main_surface_is_its_transcript_and_its_tabs_stay_terminals,
-test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends, review
+test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
+test:tests.rs::a_cmd_press_pending_when_the_view_goes_inert_opens_nothing, review
 
 ### R-A70GF: A prompt is never resent
 
@@ -127,22 +129,32 @@ steps the size, the chord never reaching the prompt editor.
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_text_size_shortcut_steps_a_direct_agent_session_with_no_shell_tab
 
-### R-99F5K: A remote loopback address's hover
+### R-99F5K: A remote loopback address's hover and tunnel
 
-The maintainer's approval 17 (planning questions page of the `directly-integrated-harnesses-acp` plan) has the
-transcript's web addresses open their target on click (R-Z6HX9), subject to hover disclosure. For a loopback address
-(R-RN9SB's set) the disclosure is the terminal's tunnel hint (R-2VP7A, R-EAST9's hover) without its tunnel sentence: in
-the Mac app, the hover reads the session's tunnels and, once the helm says the session's host is remote, shows a
-destination display naming the host and port and saying a click opens the address on this Mac (where a terminal's says
-"a plain click", since there Cmd-click tunnels). A click opens the address as printed, and only once that display was
-visible to read; a click while it was not is refused with the terminal's explanation. A Cmd-click is no tunnel gesture
-here and opens the address the same way. A local session's loopback address gets no such hover, as R-RN9SB gives it no
-offer, and neither does any address outside the Mac app.
+The transcript's web addresses open on click (R-Z6HX9), subject to hover disclosure, and a remote session's loopback
+address (R-RN9SB's set) offers the terminal's tunnel (R-EAST9). In the Mac app, the hover reads the session's tunnels
+(shared with its shell tabs, R-CZFGC) and, once the helm says the session's host is remote, shows the terminal's
+destination display with its tunnel hint (R-2VP7A): the host and port, Cmd-click to open it through a tunnel, and that a
+plain click opens it on this Mac. A display already open takes the hint's new words when the tunnels are read again. Cmd
+with no other modifier opens the address through the session's tunnel, asking R-Z0J91's first-tunnel consent; any other
+click opens it as printed, on this Mac. Either happens only once that display was visible to read; a click while it was
+not is refused with the terminal's explanation. A failed tunnel read, open or close shows in the terminal's tunnel
+notice over the top of the transcript (R-14Z7Z), not drawn while the surface is inert. A local session's loopback
+address gets no such hover and no tunnel, as R-RN9SB gives it no offer, and neither does any address outside the Mac
+app.
 
-enforced_by: test:tests.rs::a_remote_loopback_address_names_its_host_and_a_plain_click_opens_it_here,
-test:tests.rs::a_cmd_click_on_a_remote_loopback_address_opens_it_as_printed,
+enforced_by: test:tests.rs::a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here,
+test:tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm,
+test:tests.rs::with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed,
+test:tests.rs::cmd_with_another_modifier_opens_the_address_as_printed,
 test:tests.rs::a_remote_loopback_click_is_refused_while_its_display_is_not_visible,
-test:tests.rs::a_local_sessions_loopback_address_gets_no_hover
+test:tests.rs::a_remote_loopback_cmd_click_is_refused_while_its_display_is_not_visible,
+test:tests.rs::a_link_refusal_and_the_tunnel_notice_are_drawn_together,
+test:tests.rs::an_open_display_takes_the_new_hint_when_the_tunnels_are_read_again,
+test:tests.rs::the_tunnel_notice_is_not_drawn_while_the_view_is_inert,
+test:tests.rs::a_local_sessions_loopback_address_gets_no_hover_and_no_tunnel,
+test:tests.rs::off_a_mac_a_loopback_address_reads_nothing_and_opens_as_printed,
+test:tests.rs::off_a_mac_a_remote_snapshot_still_offers_no_tunnel
 
 ### R-F20D9: What the transcript shows by default
 

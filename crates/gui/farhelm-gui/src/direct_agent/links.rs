@@ -14,13 +14,16 @@
 //!   click does. The Terminal settings' link-click choice is about which of Farhelm and a terminal program gets a
 //!   click (R-VSRPH, R-MMYJW), and there is no program here to give it to. The transcript has no program hyperlinks, so
 //!   no label can differ from its target and no mismatch warning arises.
-//! - **A loopback address in a remote session says whose port it is, on a Mac.** The session's tunnels are read as a
-//!   terminal reads them ([`tunnels::follow_loopback_hover`]), and the hover shows the terminal's destination display
-//!   ([`DisclosureView`]) naming the host and port and saying a click opens it on this Mac ([`Tunnels::port_hint`]).
-//!   A click, Cmd-click included, opens the address as printed, on this Mac: the transcript offers no tunnel (R-EAST9's
-//!   offer is a terminal's). As for any hover disclosure (R-2VP7A), a click on such an address is judged on that
-//!   display, and refused with the terminal's explanation while it was not in full view; a local session's address
-//!   gets no display, since the helm says its host is not remote.
+//! - **A loopback address in a remote session offers a tunnel, on a Mac, as in a terminal** (R-EAST9, R-Z6HX9,
+//!   R-99F5K). The session's tunnels, which its terminals share ([`Tunnels`]), are read as a terminal reads them
+//!   ([`tunnels::follow_loopback_hover`]), and the hover shows the terminal's destination display ([`DisclosureView`])
+//!   with the terminal's tunnel hint ([`Tunnels::hint`]): the host and port, ⌘-click to open it through a tunnel, and
+//!   that a plain click opens it on this Mac. The terminal's tunnel gesture ([`tunnels::is_open_gesture`], Cmd alone)
+//!   opens it through [`Tunnels::open`], with its first-tunnel warning; any other click opens the address as printed,
+//!   on this Mac. As for any hover disclosure (R-2VP7A), either click is judged on that display, and refused with the
+//!   terminal's explanation while it was not in full view; a local session's address gets no display, since the helm
+//!   says its host is not remote. A failed tunnel action shows in the terminal's notice
+//!   ([`tunnels::notice_line`]), which the view stacks under this module's message line.
 //! - **A file path is a terminal's file link.** Hovering one checks it on the session's host; only a downloadable
 //!   file gets the underline, the pointing hand and the disclosure, drawn by the pointer through the same popover as a
 //!   terminal's; a click is judged on that painted disclosure; the status line and a refused click's explanation sit
@@ -36,8 +39,9 @@ use farhelm_grid_model::{LinkDisclosure, LinkKind, text_links, tunnel_port, web_
 use farhelm_helm_client::Transfers;
 use farhelm_input_mapping::Platform;
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, Modifiers,
-    MouseButton, ParentElement, Pixels, Point, SharedString, Styled, Subscription, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, DispatchPhase, Entity, IntoElement,
+    Modifiers, MouseButton, MouseMoveEvent, ParentElement, Pixels, Point, SharedString, Styled,
+    Subscription, WeakEntity, Window, div, px,
 };
 
 use super::view::DirectAgentView;
@@ -245,11 +249,11 @@ impl TranscriptLinks {
         self.platform = platform;
     }
 
-    /// The hover line a printed address `url` gets in its display, naming the host and port, if the session's tunnels
-    /// say it is a remote host's loopback port (on a Mac). No program can own a click here, so the link-click choice
-    /// never withholds it.
+    /// The tunnel hint a printed address `url` gets in its display, naming the host and port and offering ⌘-click, if
+    /// the session's tunnels say it is a remote host's loopback port (on a Mac). No program can own a click here, so
+    /// the link-click choice never withholds it (R-XVKZJ).
     fn hint(&self, url: &str, cx: &App) -> Option<HostSentence> {
-        self.tunnels.read(cx).port_hint(url, self.platform)
+        self.tunnels.read(cx).hint(url, self.platform, false)
     }
 
     // ---- Drawing --------------------------------------------------------------------------------------------------
@@ -357,8 +361,11 @@ impl TranscriptLinks {
         {
             shown.dismissed = true;
         }
+        // The hint counts too, as in a terminal: a display drawn before the session's tunnels were read again (a tunnel
+        // opened, the host renamed) opens again with the new words rather than keeping the old ones.
         let current = self.disclosure.as_ref().is_some_and(|shown| {
-            wanted.as_ref().map(|(link, _, _)| link) == Some(&shown.link)
+            wanted.as_ref().map(|(link, _, hint)| (link, hint.as_ref()))
+                == Some((&shown.link, shown.hint.as_ref()))
                 && (pressing
                     || shown.dismissed
                     || shown
@@ -676,6 +683,45 @@ impl TranscriptLinks {
         });
     }
 
+    /// The pointer moved, anywhere in the window, during a press on a link: once it is farther than
+    /// [`CLICK_JITTER`] from the press, the press is a drag and opens nothing at its release (R-Y6G4A), as a
+    /// terminal's is. The rows hear only moves over themselves, so a drag off every row and back to the press point
+    /// would otherwise end as a click.
+    pub(super) fn press_moved(&mut self, position: Point<Pixels>) {
+        let Some(press) = &self.press else {
+            return;
+        };
+        let moved = position - press.at;
+        if f32::from(moved.x).hypot(f32::from(moved.y)) > CLICK_JITTER {
+            self.press = None;
+        }
+    }
+
+    /// A canvas that, each frame, has the window report every pointer move to [`TranscriptLinks::press_moved`],
+    /// wherever the pointer is: GPUI hands an element's move listeners only the moves over its own hitbox, and a
+    /// drag can leave the transcript altogether. Registered at paint, as the terminal registers its own.
+    pub(super) fn press_follower(view: WeakEntity<DirectAgentView>) -> impl IntoElement {
+        gpui::canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                let view = view.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        let _ = view.update(cx, |view, _| view.links.press_moved(event.position));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    /// Whether a press on a link is pending, for tests.
+    #[cfg(test)]
+    pub(super) fn pressing(&self) -> bool {
+        self.press.is_some()
+    }
+
     /// The press became a drag (a row selection), or its release landed off every row: it opens nothing. A press left
     /// standing would keep a closed file display counted as pressed, so it would not come back until the next press.
     pub(super) fn dropped(&mut self) {
@@ -683,9 +729,9 @@ impl TranscriptLinks {
     }
 
     /// The primary button came up over row `row`. A release on the pressed link, near the press, is a click: a web
-    /// address opens as printed, whatever the modifiers (a remote loopback address once its display was in full view at
-    /// the press), and a path goes to the file links' judgement ([`FileLinks::clicked`]); either refusal shows over the
-    /// transcript.
+    /// address opens as printed, except that the tunnel gesture on a remote loopback address offered a tunnel opens it
+    /// through one (either only once its display was in full view at the press), and a path goes to the file links'
+    /// judgement ([`FileLinks::clicked`]); either refusal shows over the transcript.
     pub(super) fn released(
         &mut self,
         row: usize,
@@ -707,14 +753,22 @@ impl TranscriptLinks {
         }
         match press.target {
             LinkTarget::Web(url) => {
-                // A remote loopback address opens on this Mac, as its display says, and only once the user could read
-                // that display. A Cmd-click is no tunnel gesture here: the transcript offers none.
+                // A remote loopback address acts only once the user could read its display, whichever way it opens.
                 if press.hinted
                     && let Err(hidden) = press.visibility
                 {
                     self.refusal = Some(hidden.link_words().into());
                     self.refused = Some((press.row, press.link));
                     cx.notify();
+                    return;
+                }
+                // Cmd and nothing else, on an address the display offered a tunnel for: through the session's tunnel,
+                // as a terminal does (R-EAST9). The address is the one `web_target` accepted, which the helm parses the
+                // same way it would the printed text. Anything else opens it as it is, on this Mac, as the hint says.
+                if press.hinted && tunnels::is_open_gesture(modifiers, self.platform) {
+                    let mark = Mark::take(cx);
+                    self.tunnels
+                        .update(cx, |tunnels, cx| tunnels.open(url, &mark, window, cx));
                     return;
                 }
                 cx.open_url(&url);

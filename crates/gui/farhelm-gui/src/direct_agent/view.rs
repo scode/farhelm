@@ -658,6 +658,9 @@ impl DirectAgentView {
         if inert {
             // An inert surface takes no paste, as an inert terminal takes none: a read still in flight goes nowhere.
             self.paste = None;
+            // Nor a link press still pending, as a terminal drops its own: GPUI dispatches input against the last
+            // frame drawn, so a release can land before the scrim is, and would open a page or a tunnel.
+            self.links.dropped();
         } else {
             self.flush();
             if self.is_live() {
@@ -2004,7 +2007,10 @@ impl DirectAgentView {
                 MouseButton::Left,
                 cx.listener(move |view, event: &MouseDownEvent, _, cx| {
                     view.select_start(index, event, cx);
-                    view.links.pressed(index, event.position, cx);
+                    // The last frame drawn before the scrim can still take a press; an inert surface's links do not.
+                    if !view.inert {
+                        view.links.pressed(index, event.position, cx);
+                    }
                 }),
             )
             .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
@@ -2733,18 +2739,24 @@ impl Render for DirectAgentView {
         self.links.follow_hover(cx);
         let pressing = self.selection.is_some_and(|selection| selection.dragging);
         let disclosure_anchor = self.links.place_disclosure(pressing, window, cx);
-        // A refused link click's explanation or the file links' status line, over the top of the transcript, as a
-        // terminal shows them over the top of its grid; neither takes the pointer nor any room.
-        let link_message = (!self.inert)
-            .then(|| self.links.message(cx))
-            .flatten()
-            .map(|message| {
+        // A refused link click's explanation or the file links' status line, and under it the session's tunnel notice
+        // (a failed tunnel read, open or close, R-14Z7Z), over the top of the transcript, stacked as a terminal
+        // stacks them over the top of its grid so neither hides the other; they take no room. Neither is drawn under
+        // the inert veil (R-CZFGC), where the notice's Dismiss would be a control nobody may use.
+        let link_message = self.links.message(cx);
+        let tunnel_notice = tunnels::notice_line(&self.tunnels, window, cx);
+        let link_message = (!self.inert && (link_message.is_some() || tunnel_notice.is_some()))
+            .then(|| {
                 div()
                     .absolute()
                     .top(px(4.))
                     .left(px(PANE_PADDING + 4.))
                     .right(px(PANE_PADDING + 4.))
-                    .child(message)
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .children(link_message)
+                    .children(tunnel_notice)
             });
         let local = self.local_rows();
         let scroller = div()
@@ -2950,6 +2962,9 @@ impl Render for DirectAgentView {
                     .child(transcript)
                     .child(offset_recorder)
                     .child(self.links.origin_recorder())
+                    .child(super::links::TranscriptLinks::press_follower(
+                        cx.weak_entity(),
+                    ))
                     .children(disclosure_anchor)
                     .children(link_message)
                     .children(pill)

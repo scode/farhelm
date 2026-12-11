@@ -2405,9 +2405,9 @@ fn show_terminal<'a>(
     (helm, cx)
 }
 
-/// Only the Mac opens tunnels (R-EAST9: "In the Mac app, a loopback link in a remote session's terminal offers
-/// Cmd-click to tunnel"), and the switch, its help and its warning all speak of this Mac, so elsewhere the switch would
-/// be a control for nothing with words about another machine. Specified: decided for Linux, Terminal draws the link
+/// Only the Mac opens tunnels (R-EAST9 makes the Cmd-click tunnel offer in the Mac app alone), and the switch, its
+/// help and its warning all speak of this Mac, so elsewhere the switch would be a control for nothing with words
+/// about another machine. Specified: decided for Linux, Terminal draws the link
 /// choices and no tunnel switch, and no word of its help; decided for the Mac, it draws the switch.
 #[gpui::test]
 fn the_tunnel_switch_is_drawn_only_on_the_mac(cx: &mut TestAppContext) {
