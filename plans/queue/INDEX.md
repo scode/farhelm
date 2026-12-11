@@ -4,7 +4,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight da6e92] `acp-prompt-alignment.md` — Align the cursor and text with the ACP prompt mark
 - [in-flight 3c4970] `codex-guarded-review.md` — Ask Codex to review eligible actions in Guarded mode
-- [pending] `remove-cursor.md` — Retire Cursor for new launches and preserve existing sessions
+- [in-flight 0c5c55] `remove-cursor.md` — Retire Cursor for new launches and preserve existing sessions
 - [pending] `grok-build.md` — Offer Grok Build 2.x as a separate agent and keep existing Grok sessions (after `remove-cursor.md`)
 - [pending] `opencode-model-choice.md` — Fix OpenCode 2.x startup with a chosen model (after `opencode-session-commands.md`)
 - [pending] `opencode-session-commands.md` — Keep OpenCode tool commands in the session that started them
