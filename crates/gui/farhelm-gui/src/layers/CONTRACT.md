@@ -599,8 +599,8 @@ test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_real_approval_card
 ### R-4PRNS: The raised tunnel warning
 
 One layer's box is drawn above the approval region: the product's tunnel warning, whose opener raises it as it opens
-(`layers::above_approval_region`), however it was asked (a terminal Cmd-click, Settings' switch, a card's Tunnel and
-open), so the card that asked cannot cover it.
+(`layers::above_approval_region`), however it was asked (a Cmd-click in a terminal or a directly integrated agent's
+transcript, Settings' switch, a card's Tunnel and open), so the card that asked cannot cover it.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_raised_layers_box_is_drawn_above_the_cards_and_an_ordinary_dialog_under_them

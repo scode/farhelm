@@ -181,7 +181,8 @@ The merged list and the viewer marks are the session list module's.
   bind.
 - R-GR4N4: An agent's tunnel approval carries its requesting host and connection; the manager requires them to match the
   listener's exact owner and client snapshot.
-- R-VZT7S: The native terminal route (Cmd-click) is the user's direct selection and has no agent-origin restriction.
+- R-VZT7S: The native route (a Cmd-click in a terminal or a directly integrated agent's transcript) is the user's direct
+  selection and has no agent-origin restriction.
 
 ## Rules
 

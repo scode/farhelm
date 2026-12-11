@@ -4,10 +4,10 @@ Reviewed commit: c077ca07355ee7dc386d6da49e49b9c09bb02aa8
 
 ## TLDR
 
-Spec text only; six rules across the module spec tree have summary lines that omit or disagree with obligations in their
-detail sections (`R-M3TA9`, `R-B2T5W`, `R-77XBE`, `R-FKKYZ`, `R-HQJ57`, `R-E956A`, `R-Z6HX9`, and `R-89Q4W`), including
-`R-Z6HX9` omitting its adjacent-escape link-suppression security rule from its summary. Note: the manifest-omission part
-of `g15/f8` extends `trailing-module-manifests-under-declare.md`.
+Spec text only; seven rules across the module spec tree have summary lines that omit or disagree with obligations in
+their detail sections (`R-M3TA9`, `R-B2T5W`, `R-77XBE`, `R-FKKYZ`, `R-HQJ57`, `R-E956A` and `R-89Q4W`). The `R-Z6HX9`
+part (its summary omitting the adjacent-escape link suppression) was fixed when the `acp-shift-click-tunnel` plan
+landed. Note: the manifest-omission part of `g15/f8` extends `trailing-module-manifests-under-declare.md`.
 
 ## Details
 
@@ -155,32 +155,6 @@ beyond the verdicts" (Manifest honesty and Spec edits):
 
 Fix: Add `"direct-agents"` to `implements` in those three manifests, and update `R-HQJ57` (if kept, though see `f3`) and
 `R-E956A` summary lines to name the direct-agent exception. **possible_cover**: none **proposed_drop**: none
-
-### CONTRACT/direct-agents.md R-Z6HX9 summary omits detail's security rule that links containing or touching a visible escape stay plain text
-
-Reviewer record `g19/f4` (finding); location: CONTRACT/direct-agents.md:33-35,105-106 (commit 25e286d63).
-
-**Reviewed commit**: 25e286d63a03e492e3a73b84ca6c84f641a47c22 **Suggested bucket**: other (spec summary/detail soundness
-defect; shipped code already enforces the rule via `HostText::plain_stretches`) **Confidence**: confirmed (established
-directly from source) **TLDR**: The summary of the direct-agent markdown/link rule in the product spec omits the
-detail's security restriction that web links and file paths containing or touching an escaped character must stay plain
-text rather than becoming clickable. **Details**:
-
-- In `CONTRACT/direct-agents.md:33-35`, `R-Z6HX9`'s summary reads: "The agent's replies render as styled monospace
-  markdown with clickable web links and file paths, a web link opening on click, subject to hover disclosure (R-99F5K),
-  whatever the terminals' web link choice, and copying copies what the surface shows."
-- In commit `25e286d63`, `R-Z6HX9`'s detail (`CONTRACT/direct-agents.md:105-106`) added a new security-relevant
-  restriction: "Only text drawn as the agent wrote it links: an address or path that contains or touches a visible
-  escape (R-TVR0D) stays plain text."
-- Per `.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Spec edits): "each summary line is true and
-  conservative on its own: a reader who follows only the summary line never breaks the rule. A detail section may add
-  nuance and exceptions but never a new obligation. An exception that would reverse a decision is named in the summary
-  line itself, or the line explicitly points to its detail".
-- A reader following only `R-Z6HX9`'s summary (plus `R-TVR0D`, which requires escaping text) could linkify raw text or
-  escaped text adjacent to a `<U+202E>` escape without knowing that touching a visible escape must suppress linking.
-- **How to verify**: Compare `CONTRACT/direct-agents.md:33-35` against lines 105-106.
-- **Fix**: Mention in `R-Z6HX9`'s summary that links containing or touching a visible escape stay plain text (or point
-  explicitly to detail for link exclusions). **possible_cover**: none **proposed_drop**: none
 
 ### R-89Q4W summary in direct_agent/INTERNALS.md is narrower than its detail and implementation
 

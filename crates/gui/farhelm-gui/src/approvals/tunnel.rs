@@ -19,7 +19,7 @@
 //! Focus alone could not say so on macOS, where a press on the card leaves focus in the dialog.
 //!
 //! A press while a tunnel warning is already up, whoever asked it (this card, another card, Settings' switch, a
-//! terminal's Cmd-click), asks nothing, since a second, identical warning would stack over the first, and the card
+//! Cmd-click in a terminal or a transcript), asks nothing, since a second, identical warning would stack over the first, and the card
 //! says why in the old app's words ([`Pressed::AnotherTunnelAction`]). The press asks the layer manager whether a layer
 //! raised above the approval region is open ([`layers::above_approval_region_open`]), which assumes the tunnel warning
 //! is the only layer any opener raises there, as the layer manager's docs say today: a second kind of raised layer

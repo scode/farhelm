@@ -2,7 +2,7 @@
 summary = "A session terminal: the uncached renderer owning its grid model, the attached stream and its local fault restart, the tab strip, file and web link displays and clicks, file copy and download, attachments (uploads), tunnels, text size and frame color."
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-input-mapping"]
 wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
-implements = ["terminal-core","terminal-links","file-links","attachments","open-url-and-tunnels","session-view","keyboard-focus","desktop-chrome-and-ui","destructive-consent","sessions-delete","sessions-lifecycle","helm-connection","terminal-tabs","direct-agents"]
+implements = ["terminal-core","terminal-links","file-links","attachments","open-url-and-tunnels","session-view","keyboard-focus","desktop-chrome-and-ui","destructive-consent","sessions-delete","sessions-lifecycle","helm-connection","terminal-tabs","direct-agents","security"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/terminal.rs"

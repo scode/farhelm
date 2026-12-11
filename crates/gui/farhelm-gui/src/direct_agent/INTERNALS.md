@@ -249,18 +249,26 @@ A path is a `LinkRange::Span` (the row, the byte range of the row's shown text, 
 terminal's `FileLinks`, so the check, the display, the click's judgement and refusals, the save, the copy and the status
 line are the terminal's code. The display opens by the pointer as a terminal's does; a display drawn over the pointer
 keeps the hover rather than closing and reopening, and a click then lands on the display, never on the link under it. A
-press on a link still starts a row selection: a drag past the threshold drops the press, so it opens nothing.
+press on a link still starts a row selection: a drag past the threshold drops the press, so it opens nothing. So does a
+move past the click jitter anywhere in the window (a row hears only moves over itself, so `press_follower` listens at
+window level), or going inert.
 
 A web address opens on click as printed. Beyond R-99F5K: on hover, a loopback address (R-RN9SB's set) has the session's
 tunnels read through the terminal's code (`tunnels::follow_loopback_hover`), and in the Mac app, when the session is
-remote, the destination display opens with `Tunnels::port_hint`: the terminal's naming of host and port, saying a click
-opens it on this Mac (R-99F5K). A click on such an address waits for that display to have been visible, as a terminal's
-does; no modifier changes what it opens, and nothing here calls `Tunnels::open`. Any other web address has no display.
+remote, the destination display opens with the terminal's own hint, `Tunnels::hint` with `program_owns_clicks` false (no
+program owns a transcript's clicks, R-XVKZJ). `place_disclosure` compares the hint as well as the link, so a display
+opened before a fresh tunnel read opens again with the new words. A click on such an address waits for that display to
+have been visible at the press, as a terminal's does; then the terminal's gesture test, `tunnels::is_open_gesture`
+(shared with `AttachedTerminal`), sends a Cmd-click to `Tunnels::open` with the address `web_target` accepted, and any
+other click opens it with `cx.open_url`. The view stacks `tunnels::notice_line` under the links' message line in the
+transcript's top overlay, which is not drawn while the surface is inert. Any other web address has no display.
 
 enforced_by: test:tests.rs::a_printed_web_address_opens_on_click,
-test:tests.rs::a_remote_loopback_address_names_its_host_and_a_plain_click_opens_it_here,
-test:tests.rs::a_cmd_click_on_a_remote_loopback_address_opens_it_as_printed,
-test:tests.rs::a_local_sessions_loopback_address_gets_no_hover,
+test:tests.rs::a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here,
+test:tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm,
+test:tests.rs::an_open_display_takes_the_new_hint_when_the_tunnels_are_read_again,
+test:tests.rs::the_tunnel_notice_is_not_drawn_while_the_view_is_inert,
+test:tests.rs::a_local_sessions_loopback_address_gets_no_hover_and_no_tunnel,
 test:tests.rs::a_hovered_path_shows_the_file_display_once_the_host_vouches_for_it,
 test:tests.rs::a_click_on_a_checked_path_saves_the_disclosed_file,
 test:tests.rs::a_link_inside_escaped_text_stays_escaped_and_plain

@@ -110,7 +110,8 @@ The warning's Allow closes it before the consent save comes back, and the claim 
 that save finishes, whether or not the view that asked is still there. Today that claim is the consent save itself,
 under the preferences' operation key: a card's Tunnel and open asks no second warning while any preferences save is out
 (`crates/gui/farhelm-gui/src/approvals/tunnel.rs`). When the save finishes, the opening runs only if its source is still
-current: a card sends its answer only while its request still waits, and a terminal's Cmd-click opens only while that
-terminal's tunnels view still exists (`crates/gui/farhelm-gui/src/terminal/tunnels.rs`).
+current: a card sends its answer only while its request still waits, and a Cmd-click in a terminal or a directly
+integrated agent's transcript opens only while the session's tunnels view still exists
+(`crates/gui/farhelm-gui/src/terminal/tunnels.rs`).
 
 enforced_by: test:tunnel_tests.rs::a_press_while_the_consent_is_being_saved_asks_nothing, review

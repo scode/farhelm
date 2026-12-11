@@ -263,10 +263,6 @@ consequences.
   — The direct-agent ask bar's scrollable tool-call details box has no keyboard scroll stop, so keyboard-only users
   cannot read commands or diffs longer than 12 lines before approving.
 
-- [`trailing-direct-agent-hides-tunnel-notices.md`](trailing-direct-agent-hides-tunnel-notices.md) — The direct-agent
-  view never renders the tunnel notice line, silently hiding tunnel read and close failures whenever the tunnel popover
-  is closed.
-
 - [`trailing-direct-agent-inert-surface-leaks-focus-and-links.md`](trailing-direct-agent-inert-surface-leaks-focus-and-links.md)
   — An inert direct-agent view leaves the new-lines pill focusable beneath the scrim, keeps its key context and capture
   active, and fails to clear floating link disclosures or selection.
@@ -642,8 +638,8 @@ consequences.
   `direct_agents.rs`, untested fd handoff wrappers, and `FakeDirectAgent` divergence.
 
 - [`trailing-direct-agent-spec-summary-mismatches.md`](trailing-direct-agent-spec-summary-mismatches.md) — Spec text:
-  summary lines of eight direct-agent/ACP rules (`R-M3TA9`, `R-B2T5W`, `R-77XBE`, `R-FKKYZ`, `R-HQJ57`, `R-E956A`,
-  `R-Z6HX9`, `R-89Q4W`) omit or contradict obligations in their detail sections.
+  summary lines of seven direct-agent/ACP rules (`R-M3TA9`, `R-B2T5W`, `R-77XBE`, `R-FKKYZ`, `R-HQJ57`, `R-E956A`,
+  `R-89Q4W`) omit or contradict obligations in their detail sections.
 
 - [`trailing-ssh-creds-replacement-stale-host-alias.md`](trailing-ssh-creds-replacement-stale-host-alias.md) — When a
   credential replacement fails to deliver to an SSH host whose alias was just edited, the failure notice reports the

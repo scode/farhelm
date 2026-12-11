@@ -1,9 +1,10 @@
-//! A remote session's localhost tunnels: what the Mac app's terminal offers for a loopback link, and how a Cmd-click
-//! opens one.
+//! A remote session's localhost tunnels: what the Mac app offers for a loopback link, in a terminal or a directly
+//! integrated agent's transcript, and how a Cmd-click opens one.
 //!
-//! R-EAST9 ("In the Mac app, a loopback link in a remote session's terminal offers Cmd-click to tunnel and open it")
-//! and R-NM54E's tunnel warning. Ported from the old app's `tunnels.rs` and `terminal-links.js` (`tunnelTarget`,
-//! `shouldTunnel`, the hint in `showLinkTarget`) at reference commit `24bc0580`. Here's the TLDR of the mechanics:
+//! R-EAST9 (in the Mac app, a remote session's loopback link offers Cmd-click to tunnel and open it, in a terminal or
+//! a transcript) and R-NM54E's tunnel warning. Ported from the old app's `tunnels.rs` and `terminal-links.js`
+//! (`tunnelTarget`, `shouldTunnel`, the hint in `showLinkTarget`) at reference commit `24bc0580`. Here's the TLDR of
+//! the mechanics:
 //!
 //! - **What the helm says.** [`Tunnels`] holds the session's tunnel snapshot, `GET /api/sessions/{id}/tunnels`: whether
 //!   the session's host is remote (`available`), the host's name, and the open listeners. It is not pushed state, so it
@@ -16,9 +17,10 @@
 //!   again [`ELSEWHERE_SETTLE`] later: the helm answers the card before it has opened the tunnel.
 //! - **The offer.** On a Mac, a link whose host is the remote host's own loopback ([`tunnel_port`]) shows a hint in the
 //!   destination display beside the pointer, naming the port and host and saying that a plain click still opens it on
-//!   this Mac ([`Tunnels::hint`]). Cmd with no other modifier on a click opens it through a tunnel instead. Sessions on
-//!   the local host get neither, since the helm answers `available: false` for them. The platform is a value
-//!   ([`Platform`]) rather than a `cfg`, so the rule is tested on Linux too.
+//!   this Mac ([`Tunnels::hint`]). Cmd with no other modifier on a click opens it through a tunnel instead
+//!   ([`is_open_gesture`]). A terminal and a directly integrated agent's transcript make the same offer through these
+//!   two (R-EAST9). Sessions on the local host get neither, since the helm answers `available: false` for them. The
+//!   platform is a value ([`Platform`]) rather than a `cfg`, so the rule is tested on Linux too.
 //! - **Consent.** The first tunnel asks the security warning ([`consent_question`]); Allow saves the shared
 //!   `tunnel_consent` preference, and only then is the tunnel opened. Whether to ask is read from the pushed
 //!   preference at the click, so a consent given or withdrawn in Settings counts at once.
@@ -52,9 +54,9 @@ use std::collections::{HashMap, VecDeque};
 use farhelm_proto::ui_channel::{HostView, SessionRow};
 use gpui::{
     AnyElement, App, AppContext as _, BorrowAppContext as _, Context, Entity, FocusHandle,
-    FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
-    Role, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px, svg,
+    FontWeight, Global, InteractiveElement as _, IntoElement, Modifiers, ParentElement as _,
+    Pixels, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
+    Window, div, prelude::FluentBuilder as _, px, svg,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -176,12 +178,28 @@ pub(crate) fn opened_elsewhere(session: &str, cx: &mut App) {
     cx.set_global(OpenedElsewhere(session.to_owned()));
 }
 
+/// Whether a click with `modifiers` held, on `platform`, is the tunnel gesture: Cmd and no other modifier, on a Mac
+/// (R-EAST9). Anything else on a link that offers a tunnel opens it as printed, on this Mac, as [`Tunnels::hint`]
+/// says a plain click does; Cmd with Shift, Control, Option or fn has other meanings or none.
+///
+/// The one rule for every surface that offers a tunnel, a terminal and a directly integrated agent's transcript, so
+/// the gesture cannot drift from the hint's "⌘-click" words on one of them. It says nothing about whether the link was
+/// offered a tunnel, or whether its display was in view at the press: each caller checks those first.
+pub(crate) fn is_open_gesture(modifiers: Modifiers, platform: Platform) -> bool {
+    platform == Platform::Mac
+        && modifiers.platform
+        && !modifiers.control
+        && !modifiers.alt
+        && !modifiers.shift
+        && !modifiers.function
+}
+
 /// Keep the session's tunnel read in step with the pointer, for a surface whose loopback links' hover depends on it (a
-/// terminal's tunnel hint, a direct agent's transcript's host-and-port hover): the first time the pointer rests on a
-/// loopback link (`loopback`) on a Mac, ask for the tunnels, which is when the hover first depends on them
-/// ([`Tunnels::request`]); once it rests on none, re-arm a read that failed, so the next such hover tries again
-/// ([`Tunnels::rearm`]) rather than every frame of this one. Either goes out after this frame, since the caller is
-/// drawing. Off a Mac nothing is read: neither hover is drawn there.
+/// terminal's or a direct agent's transcript's tunnel hint): the first time the pointer rests on a loopback link
+/// (`loopback`) on a Mac, ask for the tunnels, which is when the hover first depends on them ([`Tunnels::request`]);
+/// once it rests on none, re-arm a read that failed, so the next such hover tries again ([`Tunnels::rearm`]) rather
+/// than every frame of this one. Either goes out after this frame, since the caller is drawing. Off a Mac nothing is
+/// read: no hint is drawn there.
 pub(crate) fn follow_loopback_hover(
     tunnels: &Entity<Tunnels>,
     loopback: bool,
@@ -342,47 +360,21 @@ impl Tunnels {
         );
     }
 
-    /// The tunnel hint for a link to `uri`, for the destination display beside the pointer: on a Mac, for a remote
-    /// session, for a loopback link, unless the user's link choice leaves clicks to the program (`program_owns_clicks`),
-    /// in which case a click does nothing of Farhelm's and there is nothing to offer. The old app's words, the host
-    /// drawn as host text.
+    /// The tunnel hint for a link to `uri`, for the destination display beside the pointer: on a Mac, for a session the
+    /// helm said is remote, for a link [`tunnel_port`] takes as the host's own loopback, unless the user's link choice
+    /// leaves clicks to the program (`program_owns_clicks`), in which case a click does nothing of Farhelm's and there
+    /// is nothing to offer. The old app's words, the host drawn as host text.
+    ///
+    /// Every surface that offers the tunnel asks here, a terminal and a directly integrated agent's transcript alike
+    /// (R-EAST9), so the hovers cannot disagree about which links are someone else's port or what a click does with
+    /// them. A transcript has no program to own its clicks, so it passes `false`.
     pub(crate) fn hint(
         &self,
         uri: &str,
         platform: Platform,
         program_owns_clicks: bool,
     ) -> Option<HostSentence> {
-        if program_owns_clicks {
-            return None;
-        }
-        self.remote_port_hint(
-            uri,
-            platform,
-            ", not on this Mac. ⌘-click to open it through a tunnel. A plain click opens it on this Mac.",
-        )
-    }
-
-    /// The hover for a link to `uri` on a surface that offers no tunnel, a directly integrated agent's transcript,
-    /// whose wording R-99F5K (in the GUI `direct_agent` module's contract) sets: the same check and the same naming of
-    /// port and host as [`Tunnels::hint`], so the two hovers cannot disagree about whose port a link is.
-    pub(crate) fn port_hint(&self, uri: &str, platform: Platform) -> Option<HostSentence> {
-        self.remote_port_hint(
-            uri,
-            platform,
-            ", not on this Mac. A click opens it on this Mac.",
-        )
-    }
-
-    /// The sentence naming a loopback link's port and the session's remote host, then `rest`: only on a Mac, for a
-    /// session the helm said is remote, for a link [`tunnel_port`] takes as the host's own loopback. The one place both
-    /// hovers decide whether they apply, so they cannot disagree about which links are someone else's port.
-    fn remote_port_hint(
-        &self,
-        uri: &str,
-        platform: Platform,
-        rest: &'static str,
-    ) -> Option<HostSentence> {
-        if platform != Platform::Mac {
+        if program_owns_clicks || platform != Platform::Mac {
             return None;
         }
         let snapshot = self
@@ -394,7 +386,9 @@ impl Tunnels {
             HostSentence::new(HINT_ID)
                 .text(format!("This is port {port} on "))
                 .host(&HostText::from_host(snapshot.host_name.as_str()))
-                .text(rest),
+                .text(
+                    ", not on this Mac. ⌘-click to open it through a tunnel. A plain click opens it on this Mac.",
+                ),
         )
     }
 
@@ -415,7 +409,7 @@ impl Tunnels {
             return;
         }
         let tunnels = cx.weak_entity();
-        // The warning is about this terminal's tunnels: it closes, unanswered, if the terminal goes away.
+        // The warning is about the session's tunnels: it closes, unanswered, if their view goes away.
         let subject = Subject::of(&cx.entity());
         let warning = prompt::ask(
             consent_question(url),

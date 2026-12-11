@@ -187,9 +187,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
-- **Restore Shift-click to open with Tunnel in ACP sessions.** When using ACP, it looks like Shift-click to open with
-  Tunnel is no longer available as an option. Plan: `plans/queue/acp-shift-click-tunnel.md`.
-
 - **Mark Antigravity (ACP) clearly as experimental in the launcher.** There is no visual indication that Antigravity
   (ACP) is currently experimental when selecting or using it in the launcher. Make it obvious that it is experimental
   and not yet expected to provide a good experience. Plan: `plans/queue/acp-launcher-experimental-badge.md`.
