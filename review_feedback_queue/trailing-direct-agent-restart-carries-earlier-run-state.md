@@ -1,12 +1,13 @@
-# Restarting an exited or stopped direct-agent session leaves the composer permanently locked as ended
+# A Restart's carried transcript keeps the earlier run's exit, plan and metadata updates and open tool calls
 
 Reviewed commit: c077ca07355ee7dc386d6da49e49b9c09bb02aa8
 
 ## TLDR
 
-When you stop (or let exit) a directly integrated agent session and then click Restart (or Restart with), the restarted
-session opens in the desktop app showing 'The agent has ended. Its transcript stays here.' with no prompt editor and
-refuses all input, even though the restarted agent is alive and ready.
+On Restart the supervisor copies the earlier run's transcript into the new run verbatim, so the new run's snapshot
+replays that run's `Exited`, `SessionMetaUpdated` and `PlanUpdated` events and its tool calls that never finished, as if
+they were the new run's state. The desktop app no longer locks its prompt editor over the carried exit, but the stream
+still carries the stale state, and an interrupted run's tool calls still read as running above the separator.
 
 ## Details
 
@@ -15,6 +16,13 @@ Bucket: `high`. From the trailing review of
 `ebd2ae9e-5860-45e6-ad25-7c84dc9f251c`, Antigravity CLI `agy -p`, `gemini-4-neon` at high reasoning effort under
 `persistent-review`) (records span commits `e527fe255`, `25e286d63`; line numbers in each section are against that
 record's reviewed commit). The reviewer record below is copied from the run's findings logs.
+
+Narrowed 2026-12-11 by the acp-agent-ready-cue plan's desktop change: the desktop app's transcript model now treats a
+Restart separator as the start of a new run's lifecycle (no exit, no running turn, no turn count carried across it) and
+lets the snapshot's plan and metadata stand over whatever its replay left, so the editor lockout record `g21/f5`
+described (route 1 below) and the overwritten plan and metadata in that app (route 2) are fixed there. What remains is
+the supervisor half: the carried events themselves, which any viewer has to know to discount, and route 3's tool calls
+left open by a live Restart, which still draw as running.
 
 ### DirectAgentHandle::transcript carries prior-run Exited, SessionMetaUpdated, and PlanUpdated events verbatim into a Restart's snapshot.transcript, poisoning the new run's viewer state
 
@@ -70,54 +78,6 @@ Because viewers replay `snapshot.transcript` to build session state, the restart
   all since `DirectAgentSnapshot` already carries authoritative `meta` and `plan` fields (coordinating with `g21 f5` to
   also reset `self.exited` / restore `snapshot.meta` and `snapshot.plan` in `Transcript::rebuild`). **possible_cover**:
   none (cooperates with `g21 f5`) **proposed_drop**: none
-
-### Restarting an exited/stopped direct-agent session leaves it permanently stuck as ended with no prompt editor
-
-Reviewer record `g21/f5` (finding); location: crates/gui/farhelm-gui/src/direct_agent/transcript.rs:199-232,386-392
-(commit 25e286d63).
-
-Revised in Turn 2 with exact line numbers and verified end-to-end supervisor Restart trace.
-
-- **Reviewed commit**: 25e286d63a03e492e3a73b84ca6c84f641a47c22
-- **Suggested bucket**: high
-- **Confidence**: confirmed
-- **TLDR**: When the user stops (or lets exit) a directly integrated agent session and then clicks Restart (or Restart
-  with), the restarted session opens in the desktop app showing "The agent has ended. Its transcript stays here." with
-  no prompt editor and refuses all input, even though the restarted agent is alive and ready.
-- **Details**: End-to-end route verified across supervisor and GUI source:
-  1. When Run #1 exits or is stopped, `Core::on_exited` (`crates/farhelm-supervisor/src/direct_agent/runtime.rs:536`)
-     emits `DirectAgentOutput::Exited` into `self.transcript`.
-  2. On Restart (`crates/farhelm-supervisor/src/service/core/direct_agents.rs:1653-1673`), the supervisor copies the
-     previous run's transcript via `DirectAgentHandle::transcript()` -> `Core::transcript_events()` (retaining
-     `Exited`), appends `DirectAgentOutput::Notice { kind: Info, text: RESTART_SEPARATOR }` (`"── restarted ──"`), and
-     seeds Run #2's `Core::fresh` (`runtime.rs:309`) with `Transcript::from_events(carried, false)`. See also
-     `crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v1/restart-carried.view.json`, whose
-     `snapshot.transcript` ends with `{"code":0,"t":"exited"}` while `CoreStatus.exit` is `None`.
-  3. When the agent resumes via `session/resume` (the primary path in
-     `crates/farhelm-supervisor/src/direct_agent/acp.rs:16-19,695-709`), `out.rehydrate` is `None` (`Rehydrate::Begin`
-     is only set for `Call::LoadSession` at `acp.rs:706-708`), so `runtime.rs:795-808` never sets aside or replaces
-     `self.transcript`; Run #1's `Exited` event remains in `Core::snapshot()` (`runtime.rs:1022-1035`) for the entire
-     restarted run. Even under `session/load`, any attach before `Call::LoadSession` starts receives the carried
-     `Exited`.
-  4. `DirectAgentSnapshot` (`crates/farhelm-proto/src/direct_agent.rs:196-220`) has no `exited` field. When the desktop
-     app attaches and runs `Transcript::rebuild(snapshot)`
-     (`crates/gui/farhelm-gui/src/direct_agent/transcript.rs:199-232`), replaying `snapshot.transcript` hits Run #1's
-     `DirectAgentOutput::Exited` (`transcript.rs:386-392`), setting `self.exited = true`. Because `Transcript` never
-     clears `self.exited` on subsequent events or after replay, `transcript.exited()` remains `true` permanently.
-  5. In `view.rs`, `composer()` returns `None` (`view.rs:2336`), `turn_header()` displays `"ended"` (`view.rs:2100`),
-     `render()` draws `ENDED_TEXT` (`view.rs:2842`), `can_send()` returns `false` (`view.rs:1142`), and
-     `drop_unsendable()` drops any queued prompts (`view.rs:966`).
-  - **How to verify**: Feed a `DirectAgentSnapshot` whose `transcript` contains
-    `[UserPrompt, AssistantTextDelta, Exited { code: Some(0), signal: None }, Notice { kind: Info, text: "── restarted ──" }, SessionMetaUpdated(..)]`
-    into `Transcript::apply` (or `DirectAgentView` in `tests.rs`). Observe `transcript.exited() == true`,
-    `!h.has_element(COMPOSER_ID)`, and `test_support::drawn(h.cx, ENDED_ID)`.
-  - **Fix**: Add an explicit `exited: bool` field (`#[serde(default, skip_serializing_if = "std::ops::Not::not")]`,
-    wire-additive per `R-GHG95`) to `DirectAgentSnapshot` populated from `self.exit.is_some()` in
-    `runtime.rs:1022-1035`, and assign `self.exited = snapshot.exited` at the end of `Transcript::rebuild` (after
-    replaying `snapshot.transcript`), matching `turn`, `held`, and `asks`. Add a test in `transcript.rs`/`tests.rs`
-    covering a snapshot with a carried `Exited` followed by a restart separator.
-- **possible_cover**: none
-- **proposed_drop**: none
 
 ### Provenance
 

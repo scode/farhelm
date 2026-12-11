@@ -44,3 +44,21 @@ cited rule; nothing here is a current rule.
   run reads failed, since the new conversation its viewers hold never took a prompt; a session that opened and then lost
   its protocol stream reads lost, not failed. R-8SQ2T's summary gained the checkout-preparation notices its detail
   already stated; source: PR 1 of the `acp-agent-ready-cue` plan
+- 2026-12-11 (R-A6JEC, R-20EX4): a `session/load` that replaces a Restart's carried transcript with its replay keeps the
+  current run's checkout-preparation notices ahead of it, where it had dropped them with the rest of the carried
+  transcript, so a load that then failed had lost the notices saying how the start went; the carried transcript set
+  aside for a failed load is kept whole. No checkpoint format change: the notices are ordinary transcript events;
+  source: the review of PR 3 of the `acp-agent-ready-cue` plan
+- 2026-12-11 (R-A6JEC, R-20EX4): a checkout notice written while a `session/load` replays also goes into the set-aside
+  carried transcript, so a load that fails puts it back with the carried history rather than dropping it with the
+  replay; viewers still get it once; source: the round-2 review of PR 3 of the `acp-agent-ready-cue` plan
+- 2026-12-11 (R-ZE9PQ): the move to ready is told after the events of the step that made it, where every phase change
+  had come ahead of its step's events. That step can send a prompt (a launch's initial prompt, or one held while the
+  agent started), and the desktop app sends its own waiting prompts on `Ready` unless it knows of a running turn: told
+  first, `Ready` could release a prompt the user queued, which then only waited behind that turn at the supervisor, out
+  of the user's reach. Other changes still come ahead of their step's events, and a later step's events after them;
+  source: the round-3 review of PR 3 of the `acp-agent-ready-cue` plan
+- 2026-12-11 (R-ZE9PQ): the summary now says each phase change is told ahead of its step's events except the move to
+  ready, told after its own step's events and before any later step's, and that a step that detaches the viewers leaves
+  its change to their next snapshot, which only the detail had said; no change of meaning; source: the
+  post-landing-block reviews of the `acp-agent-ready-cue` plan

@@ -23,8 +23,9 @@ use farhelm_helm_client::fake::transfers::{FakeTransfer, FakeTransfers};
 use farhelm_helm_client::terminal::AttachmentLease;
 use farhelm_proto::direct_agent::{
     ActiveTurn, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DirectAgentInput,
-    DirectAgentOutput, DirectAgentSnapshot, ModeInfo, PermissionOption, PermissionOptionKind,
-    PermissionOutcome, PermissionRequest, SessionMeta, StopReason, ToolBody, ToolKind, ToolOutcome,
+    DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, ModeInfo, NoticeKind,
+    PermissionOption, PermissionOptionKind, PermissionOutcome, PermissionRequest,
+    RESTART_SEPARATOR, SessionMeta, StopReason, ToolBody, ToolKind, ToolOutcome,
 };
 use farhelm_proto::ui_channel::CollectionState;
 use gpui::{
@@ -32,9 +33,11 @@ use gpui::{
     MouseButton, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window, div, px,
 };
 
+use super::transcript::Tone;
 use super::view::{
-    ASK_BAR_ID, ASK_DETAILS_ID, ASK_GUARD, COMPOSER_ID, ENDED_ID, EXP_ID, NOTE_ID, UNSENT_TEXT,
-    VIEW_ID, elapsed,
+    ASK_BAR_ID, ASK_DETAILS_ID, ASK_GUARD, CLOSED_UNSENT_TEXT, COMPOSER_ID, ENDED_ID, EXP_ID,
+    FAILED_TEXT, HEADER_CONNECTING, HEADER_FAILED, HEADER_LOST, HEADER_READY, HEADER_STARTING,
+    LOST_TEXT, NOT_READY_TEXT, NOTE_ID, READY_TEXT, UNSENT_TEXT, VIEW_ID, elapsed,
 };
 use super::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
 use crate::session::Connection;
@@ -184,7 +187,7 @@ fn snapshot(
     asks: Vec<PermissionRequest>,
 ) -> DirectAgentOutput {
     DirectAgentOutput::Snapshot(DirectAgentSnapshot {
-        phase: farhelm_proto::direct_agent::DirectAgentPhase::Ready,
+        phase: DirectAgentPhase::Ready,
         meta: SessionMeta::default(),
         plan: Vec::new(),
         turn,
@@ -2680,6 +2683,35 @@ impl Harness<'_> {
     }
 }
 
+/// Why: a run that failed (or lost its session, or ended) takes no prompt, yet its attachment usually stays live, so a
+/// review found that a file dropped on the transcript still uploaded to the session's host and became a chip on a
+/// draft the user could no longer see or clear. The surface refuses it instead, in the closed line's words.
+///
+/// Spec: with the attachment live and the agent's start failed (the editor replaced by the failed line), a dropped file
+/// uploads nothing, makes no chip, and the failed line's words show a second time, as the refusal.
+#[gpui::test]
+fn a_file_dropped_on_a_closed_surface_is_refused(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Failed,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    assert!(h.read(|view, _| view.is_live()), "the premise: still live");
+    let shown = |h: &mut Harness| {
+        h.painted()
+            .0
+            .iter()
+            .filter(|text| *text == FAILED_TEXT)
+            .count()
+    };
+    assert_eq!(shown(&mut h), 1, "the premise: the failed line");
+    h.drop_file(&real_file());
+    assert!(h.transfers.take().is_empty(), "nothing was uploaded");
+    assert!(h.read(|view, _| view.chips().is_empty()));
+    assert_eq!(shown(&mut h), 2, "the refusal says why");
+}
+
 /// Why: one prompt carries at most `DIRECT_AGENT_MAX_ATTACHMENTS` files, which the stream's codec enforces; a file
 /// past that must be refused when it is offered and say why by the count (R-0GZCQ), never as a prompt that is too
 /// long, which would send the user shortening text that was never the problem.
@@ -4778,5 +4810,903 @@ fn an_agent_command_named_as_a_built_in_is_listed_and_sent_to_the_agent(cx: &mut
         h.sent(),
         [(DirectAgentInput::NewConversation, true)],
         "with the menu closed the typed name runs the built-in"
+    );
+}
+
+// ---- Startup, the ready cue and a closed agent ---------------------------------------------------------------------
+
+/// `snapshot` with the agent in `phase`, as a snapshot taken while it starts, failed or lost its stream says.
+fn in_phase(phase: DirectAgentPhase, snapshot: DirectAgentOutput) -> DirectAgentOutput {
+    let DirectAgentOutput::Snapshot(mut snapshot) = snapshot else {
+        panic!("in_phase() takes a snapshot");
+    };
+    snapshot.phase = phase;
+    DirectAgentOutput::Snapshot(snapshot)
+}
+
+/// A live move of the agent to `phase`.
+fn phase_changed(phase: DirectAgentPhase) -> DirectAgentOutput {
+    DirectAgentOutput::PhaseChanged { phase }
+}
+
+/// A checkout-preparation notice: what a clone or a spare's update printed before the agent took over its pipes.
+fn checkout_prep(text: &str) -> DirectAgentOutput {
+    DirectAgentOutput::Notice {
+        kind: NoticeKind::CheckoutPrep,
+        text: text.into(),
+    }
+}
+
+impl Harness<'_> {
+    /// Whether a fresh frame paints `text` as one of its strings.
+    fn paints(&mut self, text: &str) -> bool {
+        self.painted().0.iter().any(|painted| painted == text)
+    }
+
+    /// The first reply row (`line N`) a fresh frame draws wholly inside the transcript, by its name, and its top.
+    fn first_line_seen(&mut self) -> (String, gpui::Pixels) {
+        let nodes = test_support::frame(self.cx);
+        let region = nodes
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(super::view::TRANSCRIPT_ID))
+            .expect("the transcript is drawn")
+            .bounds;
+        nodes
+            .into_iter()
+            .filter_map(|node| Some((node.label?.to_string(), node.bounds)))
+            .find(|(label, bounds)| label.starts_with("line ") && bounds.top() >= region.top())
+            .map(|(label, bounds)| (label, bounds.top()))
+            .expect("a reply row is in view")
+    }
+
+    /// Whether a fresh frame draws the `Agent ready` row, by its painted words or its accessible name.
+    fn shows_ready_cue(&mut self) -> bool {
+        let (texts, labels) = self.painted();
+        texts.iter().chain(&labels).any(|text| text == READY_TEXT)
+    }
+}
+
+/// Why: R-0STE1. Before this, nothing told a user whether an agent had started: the transcript showed only dim
+/// notices, and a prompt typed too early went nowhere visible. The header and the editor's `›` are where the user's
+/// eyes already are, so they carry the startup phase, and the move to ready has to be a change the user can see.
+///
+/// Spec: before any snapshot the header reads `connecting…` and the `›` is dim; a snapshot taken while the agent
+/// starts makes it `◐ starting…`, the `›` still dim and no `Agent ready` row; the agent becoming ready makes it
+/// `● ready`, the `›` takes the prompt tone, and the `Agent ready` row is drawn.
+#[gpui::test]
+fn the_header_and_gutter_show_the_agent_starting_then_ready(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    settle(h.cx);
+    assert!(h.paints(HEADER_CONNECTING), "{:?}", h.painted().0);
+    assert_eq!(h.read(|view, _| view.prompt_gutter_tone()), Tone::Dim);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    assert!(h.paints(HEADER_STARTING), "{:?}", h.painted().0);
+    assert!(!h.paints(HEADER_CONNECTING));
+    assert_eq!(h.read(|view, _| view.prompt_gutter_tone()), Tone::Dim);
+    assert!(!h.shows_ready_cue(), "no ready cue while starting");
+    assert!(
+        h.has_element(COMPOSER_ID),
+        "the editor takes a draft already"
+    );
+    h.send(phase_changed(DirectAgentPhase::Ready));
+    assert!(h.paints(HEADER_READY), "{:?}", h.painted().0);
+    assert!(!h.paints(HEADER_STARTING));
+    assert_eq!(h.read(|view, _| view.prompt_gutter_tone()), Tone::Prompt);
+    assert!(h.shows_ready_cue());
+}
+
+/// Why: R-0STE1's ready cue marks the moment the agent can take its first prompt; left in place afterwards it would
+/// sit under a conversation that is long under way, and the header would keep saying `ready` over a running turn.
+///
+/// Spec: with a ready agent and an empty transcript the `Agent ready` row is drawn; submitting a prompt removes it at
+/// once (the prompt is on its way); the prompt's `UserPrompt` and turn 1's start make the header read turn 1's work,
+/// and turn 1's end makes it `turn 1 done`, with the row still gone throughout.
+#[gpui::test]
+fn the_ready_cue_shows_before_the_first_turn_and_clears_when_it_begins(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    assert!(h.shows_ready_cue(), "the premise: a fresh ready agent");
+    assert!(h.paints(HEADER_READY));
+    h.submit("hello");
+    assert_eq!(h.sent(), [send_prompt("hello")]);
+    assert!(!h.shows_ready_cue(), "a prompt on its way ends the cue");
+    h.send(user_prompt("hello"));
+    h.send(turn_one_started());
+    assert!(!h.shows_ready_cue());
+    let (texts, _) = h.painted();
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.starts_with("turn 1 · working")),
+        "{texts:?}"
+    );
+    h.send(turn_one_done());
+    assert!(!h.shows_ready_cue(), "the cue never comes back in this run");
+    assert!(h.paints("turn 1 done"), "{:?}", h.painted().0);
+    assert!(!h.paints(HEADER_READY));
+}
+
+/// Why: R-ATSYP and R-89Q4W. A prompt typed while the agent starts cannot reach it yet; before this it went to the
+/// supervisor and showed `sending…` with no way to take it back. It waits in the editor's queue, where Escape can drop
+/// it, and the queue goes in order once the agent is ready. The mid-turn flag must not send it early: it says what a
+/// ready agent does with a prompt during a turn, and a starting agent has no turn to end.
+///
+/// Spec: with the agent starting and its metadata saying it takes prompts mid-turn, `first`, `second` and `third`
+/// submitted queue and nothing is sent; Escape drops `third` and sends nothing (no turn runs); the agent becoming
+/// ready sends `first`, and `first`'s `UserPrompt` sends `second`, leaving the queue empty.
+#[gpui::test]
+fn prompts_typed_while_the_agent_starts_wait_and_go_in_order_once_it_is_ready(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(taking_prompts_mid_turn(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    )));
+    h.choose();
+    h.submit("first");
+    h.submit("second");
+    h.submit("third");
+    assert_eq!(
+        h.read(|view, _| view.queued()),
+        ["first", "second", "third"]
+    );
+    assert!(h.sent().is_empty(), "nothing goes to a starting agent");
+    keys(h.cx, "escape");
+    assert_eq!(h.read(|view, _| view.queued()), ["first", "second"]);
+    assert!(
+        h.sent().is_empty(),
+        "Escape dropped a prompt and cancelled nothing"
+    );
+    h.send(phase_changed(DirectAgentPhase::Ready));
+    assert_eq!(h.sent(), [send_prompt("first")]);
+    assert_eq!(h.read(|view, _| view.queued()), ["second"]);
+    h.send(user_prompt("first"));
+    assert_eq!(h.sent(), [send_prompt("second")]);
+    assert!(h.read(|view, _| view.queued().is_empty()));
+}
+
+/// Why: R-QHC43's built-ins act on the agent's protocol session, which a starting agent does not have yet, and they
+/// never queue (R-51AQN): a `/clear` held until the agent is ready could wipe a conversation the user has since
+/// started. Refusing with a note, the draft kept, lets the user run it once the agent is ready. The note says the agent
+/// is still starting, so a review found it contradicting the green header once the agent was ready; it goes then.
+///
+/// Spec: with the agent starting, `/clear` and Enter send nothing, keep `/clear` in the editor and show the
+/// not-ready note; once the agent is ready, the note is gone and `/clear` still in the editor, and Enter sends
+/// `NewConversation`.
+#[gpui::test]
+fn a_built_in_command_waits_for_a_ready_agent_with_a_note(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    h.type_in("/clear");
+    keys(h.cx, "escape");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/clear".into()));
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == NOT_READY_TEXT),
+        "{labels:?}"
+    );
+    h.send(phase_changed(DirectAgentPhase::Ready));
+    let (_, labels) = h.painted();
+    assert!(
+        !labels.iter().any(|label| label == NOT_READY_TEXT),
+        "{labels:?}"
+    );
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/clear".into()));
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+}
+
+/// Why: a review found a failed setup leaving the not-ready note ("still starting", "try again once it is ready") up
+/// beside the failure line, and the status line still offering "Enter sends" once the editor was gone. Both describe a
+/// start that is over and an editor the closed pane no longer draws.
+///
+/// Spec: with the agent starting and no queued prompt, `/clear` and Enter show the not-ready note; the setup failing
+/// then paints the failed line with neither the not-ready note nor any `Enter sends` hint.
+#[gpui::test]
+fn a_failed_setup_clears_the_not_ready_note_and_the_editor_hints(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    h.type_in("/clear");
+    keys(h.cx, "escape");
+    keys(h.cx, "enter");
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == NOT_READY_TEXT),
+        "the premise: the note is up while starting: {labels:?}"
+    );
+    h.send(phase_changed(DirectAgentPhase::Failed));
+    let (texts, labels) = h.painted();
+    assert!(texts.iter().any(|text| text == FAILED_TEXT), "{texts:?}");
+    assert!(
+        !labels.iter().any(|label| label == NOT_READY_TEXT),
+        "{labels:?}"
+    );
+    assert!(
+        !labels.iter().any(|label| label.starts_with("Enter sends")),
+        "{labels:?}"
+    );
+}
+
+/// Why: R-20EX4 and R-0STE1. A Restart carries the earlier run's transcript, checkout notices included, and starts
+/// the agent again. The earlier run's notices describe a start that is over, so they stay hidden; the new run's say
+/// how this start is going until the agent is ready. The header, the ready cue and the editor start over with the new
+/// run, though the transcript holds earlier turns and the earlier run's exit: carried over, that exit closed the new
+/// run's editor for good and its turn count named the new run's first turn after the earlier run's last.
+///
+/// Spec: a starting snapshot holding run 1's checkout notice, its prompt, turns 1 and 8, its exit, the Restart
+/// separator and run 2's checkout notice paints run 2's notice and the separator but not run 1's notice, with the
+/// header `◐ starting…`; the agent becoming ready hides run 2's notice too, reads `● ready` and draws the
+/// `Agent ready` row and the editor; a prompt submitted then is sent, and once run 2's turn 1 ends the header reads
+/// `turn 1 done`.
+#[gpui::test]
+fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(
+            vec![
+                checkout_prep("Cloning into 'app'..."),
+                user_prompt("hello"),
+                turn_one_started(),
+                turn_one_done(),
+                DirectAgentOutput::TurnStarted {
+                    turn: 8,
+                    started_at_ms: 2,
+                },
+                DirectAgentOutput::TurnFinished {
+                    turn: 8,
+                    stop_reason: StopReason::EndTurn,
+                    finished_at_ms: 3,
+                },
+                DirectAgentOutput::Exited {
+                    code: Some(0),
+                    signal: None,
+                },
+                DirectAgentOutput::Notice {
+                    kind: NoticeKind::Info,
+                    text: RESTART_SEPARATOR.into(),
+                },
+                checkout_prep("Updating an earlier checkout"),
+            ],
+            None,
+            Vec::new(),
+        ),
+    ));
+    let (texts, _) = h.painted();
+    let paints = |needle: &str| texts.iter().any(|text| text.contains(needle));
+    assert!(paints("Updating an earlier checkout"), "{texts:?}");
+    assert!(paints(RESTART_SEPARATOR), "{texts:?}");
+    assert!(!paints("Cloning into"), "{texts:?}");
+    assert!(h.paints(HEADER_STARTING));
+    assert!(!h.shows_ready_cue());
+    h.send(phase_changed(DirectAgentPhase::Ready));
+    let (texts, _) = h.painted();
+    assert!(
+        !texts
+            .iter()
+            .any(|text| text.contains("Updating an earlier")),
+        "{texts:?}"
+    );
+    assert!(h.paints(HEADER_READY), "{texts:?}");
+    assert!(h.shows_ready_cue());
+    assert!(
+        h.has_element(COMPOSER_ID),
+        "the earlier run's exit does not close this run's editor"
+    );
+    h.choose();
+    h.submit("again");
+    assert_eq!(h.sent(), [send_prompt("again")]);
+    h.send(user_prompt("again"));
+    h.send(turn_one_started());
+    h.send(turn_one_done());
+    assert!(h.paints("turn 1 done"), "{:?}", h.painted().0);
+}
+
+/// Why: R-0HQSX and R-A70GF. An agent whose protocol session could not be set up takes no prompts. Before this, a
+/// prompt typed then went to the supervisor, came back as a warning and stayed `sending…` for good. The editor gives
+/// way to a calm line, prompts that were waiting are dropped and the first is named, and focus, which was in the
+/// editor, must not stay on an editor that is no longer drawn (R-8GH0R; the harness checks that after every step). It
+/// goes to the transcript's scroll stop, the one stop left (R-A06TZ), so the scroll keys read the transcript at once
+/// rather than reaching nothing.
+///
+/// Spec: with the agent starting, the editor focused and `first` and `second` queued, the agent failing draws the
+/// failed line where the editor was, the header `✕ setup failed`, empties the queue, sends nothing and names `first`
+/// in the note; focus is then on the transcript's stop, and stays there when the session is chosen again; with a
+/// 100-line transcript, Home there scrolls it to the top.
+#[gpui::test]
+fn a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(vec![long_reply(100)], None, Vec::new()),
+    ));
+    h.choose();
+    let editor = h.read(|view, cx| view.composer_focus(cx)).unwrap();
+    assert!(
+        test_support::focused(h.cx, &editor),
+        "the premise: the editor has focus"
+    );
+    h.submit("first");
+    h.submit("second");
+    assert_eq!(h.read(|view, _| view.queued()), ["first", "second"]);
+    h.send(phase_changed(DirectAgentPhase::Failed));
+    assert!(!h.has_element(COMPOSER_ID));
+    let (texts, labels) = h.painted();
+    assert!(texts.iter().any(|text| text == FAILED_TEXT), "{texts:?}");
+    assert!(texts.iter().any(|text| text == HEADER_FAILED), "{texts:?}");
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == &format!("{CLOSED_UNSENT_TEXT}first")),
+        "{labels:?}"
+    );
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    assert!(h.sent().is_empty());
+    assert!(!h.shows_ready_cue());
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(super::view::TRANSCRIPT_STOP_ID),
+        "focus left the editor for the transcript's stop"
+    );
+    h.choose();
+    assert!(!test_support::focused(h.cx, &editor));
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(super::view::TRANSCRIPT_STOP_ID),
+        "choosing the session again lands on the transcript's stop"
+    );
+    let (offset, max) = h.scroll();
+    assert!(max > px(0.), "the premise: the transcript overflows");
+    assert_eq!(offset, -max, "the premise: it is at its bottom");
+    keys(h.cx, "home");
+    assert_eq!(h.scroll().0, px(0.), "Home scrolled the transcript");
+}
+
+/// Why: R-A70GF. A prompt cut off by a reattach is normally handed back to the editor for the user to send again; when
+/// the reattach finds that Farhelm lost its connection to the agent, there is no editor to hand it to and nothing could
+/// take it, so it is dropped and named instead, and never resent (R-PXT0D).
+///
+/// Spec: a prompt sent to a ready agent, then a reattach whose snapshot lacks it and says the connection was lost,
+/// leaves no `sending…` slot and no draft, names the prompt in the note, draws the lost line and the header
+/// `✕ agent connection lost` with no editor, and sends nothing.
+#[gpui::test]
+fn a_lost_connection_drops_a_prompt_on_its_way_instead_of_handing_it_back(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("deploy it");
+    assert_eq!(h.sent(), [send_prompt("deploy it")]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(in_phase(
+        DirectAgentPhase::SessionLost,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
+    assert!(!h.has_element(COMPOSER_ID));
+    let (texts, labels) = h.painted();
+    assert!(texts.iter().any(|text| text == LOST_TEXT), "{texts:?}");
+    assert!(texts.iter().any(|text| text == HEADER_LOST), "{texts:?}");
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == &format!("{CLOSED_UNSENT_TEXT}deploy it")),
+        "{labels:?}"
+    );
+    assert!(
+        !labels.iter().any(|label| label == UNSENT_TEXT),
+        "not put back"
+    );
+    assert!(h.sent().is_empty(), "nothing is resent");
+}
+
+/// Why: R-A70GF. A reattach that finds the agent ready settles a prompt cut off on its way as unknown, and the next
+/// draw puts it back into the editor. When Farhelm loses its connection to the agent before that draw, there is no
+/// editor any more: the prompt was put back into an editor nobody could see (and kept as its draft), while the note
+/// named a newer prompt that was only waiting. The prompt on its way is the oldest the user typed, so it is the one
+/// named, and nothing is put back.
+///
+/// Spec: with a ready agent, `deploy it` sent and `then test` queued behind it, the link drops; the reattach's ready
+/// snapshot lacks `deploy it` and has turn 1 running (so `then test` keeps waiting), and the connection is lost before
+/// the view draws a frame (it is not shown meanwhile, as when another session is in front). Shown again: no editor, no
+/// draft, an empty queue, the note naming `deploy it`, no put-back note, and nothing sent.
+#[gpui::test]
+fn a_connection_lost_before_the_next_draw_drops_the_prompt_waiting_to_be_put_back(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("deploy it");
+    h.submit("then test");
+    assert_eq!(h.sent(), [send_prompt("deploy it")]);
+    assert_eq!(h.read(|view, _| view.queued()), ["then test"]);
+    h.show(false);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.cx.update(|_, cx| crate::render_count::reset(cx));
+    h.fake().attach();
+    h.fake()
+        .output(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.fake().replay_complete();
+    h.fake()
+        .output(phase_changed(DirectAgentPhase::SessionLost));
+    settle(h.cx);
+    assert_eq!(
+        h.cx.update(|_, cx| crate::render_count::count("direct-agent", cx)),
+        0,
+        "the premise: no frame came between the reattach and the loss"
+    );
+    assert!(
+        h.read(|view, _| view.is_live()),
+        "the premise: the reattach went live"
+    );
+    h.show(true);
+    assert!(!h.has_element(COMPOSER_ID));
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).unwrap_or_default(),
+        "",
+        "nothing put back"
+    );
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == &format!("{CLOSED_UNSENT_TEXT}deploy it")),
+        "{labels:?}"
+    );
+    assert!(
+        !labels.iter().any(|label| label == UNSENT_TEXT),
+        "{labels:?}"
+    );
+    assert!(h.sent().is_empty(), "nothing is resent");
+}
+
+/// Why: R-0STE1. The ready cue marks an agent that has had no turn in this run. A `session/load` replays the
+/// conversation's earlier prompts and replies into the transcript while the agent starts; they are history, not a
+/// turn of this run, so the cue still shows once the load is done.
+///
+/// Spec: a starting snapshot whose transcript holds a replayed prompt and reply (no turn events), then the agent
+/// becoming ready, reads `● ready` and draws the `Agent ready` row.
+#[gpui::test]
+fn the_ready_cue_shows_after_a_loads_replay(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(
+            vec![
+                user_prompt("an earlier prompt"),
+                DirectAgentOutput::AssistantTextDelta {
+                    text: "an earlier reply".into(),
+                },
+            ],
+            None,
+            Vec::new(),
+        ),
+    ));
+    assert!(!h.shows_ready_cue(), "no cue while starting");
+    h.send(phase_changed(DirectAgentPhase::Ready));
+    assert!(h.paints(HEADER_READY), "{:?}", h.painted().0);
+    assert!(
+        h.shows_ready_cue(),
+        "a load's replay is no turn of this run"
+    );
+}
+
+/// Why: R-0STE1. The ready cue marks an agent that has had no turn in this run. A finished turn whose start the
+/// transcript bound cut away is still a turn of this run, so it ends the cue as a whole turn does, and the header
+/// names it.
+///
+/// Spec: a ready snapshot holding only turn 3's end draws no `Agent ready` row and reads `turn 3 done`.
+#[gpui::test]
+fn a_finished_turn_whose_start_was_cut_away_ends_the_ready_cue(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::TurnFinished {
+            turn: 3,
+            stop_reason: StopReason::EndTurn,
+            finished_at_ms: 1,
+        }],
+        None,
+        Vec::new(),
+    ));
+    assert!(!h.shows_ready_cue(), "a turn whose start was cut away");
+    assert!(h.paints("turn 3 done"), "{:?}", h.painted().0);
+    assert!(!h.paints(HEADER_READY));
+}
+
+/// Why: R-89Q4W. A prompt's `UserPrompt` shuts the queue until its turn starts or ends, so a prompt queued behind it
+/// is not sent into a turn the agent has not begun yet. A `session/load` replays earlier prompts as `UserPrompt` while
+/// the agent starts; they begin no turn, so read as acknowledgements they shut the queue for good, and a prompt typed
+/// during the start never went once the agent was ready.
+///
+/// Spec: with the agent starting (and taking no prompts mid-turn), `first` queues; a replayed `earlier` arrives;
+/// the agent becoming ready sends `first`. `second`, queued behind it, is not sent on `first`'s `UserPrompt`, nor on
+/// turn 1's start; turn 1's end sends it.
+#[gpui::test]
+fn a_replayed_prompt_while_starting_does_not_hold_the_queue(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    h.submit("first");
+    assert_eq!(h.read(|view, _| view.queued()), ["first"]);
+    h.send(user_prompt("earlier"));
+    assert!(
+        h.sent().is_empty(),
+        "the premise: nothing goes while starting"
+    );
+    h.send(phase_changed(DirectAgentPhase::Ready));
+    assert_eq!(h.sent(), [send_prompt("first")]);
+    h.submit("second");
+    assert_eq!(h.read(|view, _| view.queued()), ["second"]);
+    h.send(user_prompt("first"));
+    assert!(h.sent().is_empty(), "the acknowledgement holds the queue");
+    h.send(turn_one_started());
+    assert!(h.sent().is_empty(), "a running turn holds it too");
+    h.send(turn_one_done());
+    assert_eq!(h.sent(), [send_prompt("second")]);
+}
+
+/// Why: R-89Q4W and R-6A50T. While the agent starts, a `UserPrompt` is either a `session/load` replaying history or a
+/// prompt sent as the agent becomes ready, followed at once by its `TurnStarted`. A review found that a replayed prompt
+/// whose text matched one the supervisor still held took it off the held list, so once the first held prompt's turn
+/// ended the view read the supervisor's queue as empty and sent the user's own prompt, which the supervisor then held
+/// behind the second, out of Escape's reach.
+///
+/// Spec: with the agent starting, the supervisor holding `held one` and `held two`, and `mine` queued, a replayed
+/// `held two` and its reply leave both held; `held one` sent with turn 1's start, then the move to ready, send
+/// nothing; turn 1's end, delivered on its own, sends nothing and keeps `mine` queued; `held two` sent with turn 2's
+/// start sends nothing; turn 2's end sends `mine`.
+#[gpui::test]
+fn a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(holding(
+        in_phase(
+            DirectAgentPhase::Starting,
+            snapshot(Vec::new(), None, Vec::new()),
+        ),
+        &["held one", "held two"],
+    ));
+    h.choose();
+    h.submit("mine");
+    let held = |h: &mut Harness| -> Vec<String> {
+        h.read(|view, _| {
+            view.transcript()
+                .held()
+                .iter()
+                .map(|held| held.text.clone())
+                .collect()
+        })
+    };
+    h.send(user_prompt("held two"));
+    h.send(DirectAgentOutput::AssistantTextDelta {
+        text: "an earlier reply".into(),
+    });
+    assert_eq!(
+        held(&mut h),
+        ["held one", "held two"],
+        "a replay settles nothing"
+    );
+    h.send(user_prompt("held one"));
+    h.send(turn_one_started());
+    assert_eq!(held(&mut h), ["held two"], "a sent prompt settles its own");
+    h.send(phase_changed(DirectAgentPhase::Ready));
+    assert!(h.sent().is_empty());
+    h.send(turn_one_done());
+    assert!(h.sent().is_empty(), "the supervisor still holds `held two`");
+    assert_eq!(h.read(|view, _| view.queued()), ["mine"]);
+    h.send(user_prompt("held two"));
+    h.send(DirectAgentOutput::TurnStarted {
+        turn: 2,
+        started_at_ms: 2,
+    });
+    assert!(h.sent().is_empty(), "turn 2 runs");
+    h.send(DirectAgentOutput::TurnFinished {
+        turn: 2,
+        stop_reason: StopReason::EndTurn,
+        finished_at_ms: 3,
+    });
+    assert_eq!(h.sent(), [send_prompt("mine")]);
+}
+
+/// Why: R-89Q4W and R-6A50T. The step that opens the session also sends the launch prompt and starts its turn, and the
+/// supervisor tells the move to ready after that step's events, so the launch prompt and its `TurnStarted` come while
+/// the phase still reads starting. A review found that with `Ready` told first, a delivery could end at `Ready` with
+/// no turn known, the view's flush sent a prompt the user had queued, and the supervisor only held it behind the launch
+/// turn, where Escape could no longer take it back. The launch turn must count although it starts before the move to
+/// ready, so the queue (on an agent that takes prompts only between turns) waits for its end and the ready cue never
+/// shows for it.
+///
+/// Spec: with the agent starting, `mine` queues; the launch prompt's `UserPrompt` and turn 1's start, delivered while
+/// starting, send nothing and draw no ready cue; a separate `Ready` sends nothing, keeps `mine` queued and draws no
+/// cue; turn 1's end sends `mine`.
+#[gpui::test]
+fn a_launch_turn_before_ready_holds_the_queue_until_it_ends(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    h.submit("mine");
+    h.send(user_prompt("launch"));
+    h.send(turn_one_started());
+    assert!(h.sent().is_empty(), "nothing goes while starting");
+    assert!(!h.shows_ready_cue());
+    h.send(phase_changed(DirectAgentPhase::Ready));
+    assert!(h.sent().is_empty(), "the launch turn holds the queue");
+    assert_eq!(h.read(|view, _| view.queued()), ["mine"]);
+    assert!(
+        !h.shows_ready_cue(),
+        "the launch turn is a turn of this run"
+    );
+    h.send(turn_one_done());
+    assert_eq!(h.sent(), [send_prompt("mine")]);
+}
+
+/// Why: a run that fails or loses its session takes no more prompts, and the supervisor drops the prompts it held with
+/// a warning while the agent process lives on. A review found the pane went on drawing them as `queued at the agent`
+/// next to that warning, possibly for the rest of the run, since only an exit cleared them.
+///
+/// Spec: with turn 1 running and the snapshot holding `held one`, the row `held one  queued at the agent` is drawn; a
+/// live `SessionLost` removes it and leaves the model holding none.
+#[gpui::test]
+fn held_prompts_leave_the_pane_when_the_session_is_lost(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(holding(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        &["held one"],
+    ));
+    let held_row = format!("held one{}", super::view::HELD_SUFFIX);
+    let (_, labels) = h.painted();
+    assert!(labels.contains(&held_row), "the premise: {labels:?}");
+    h.send(phase_changed(DirectAgentPhase::SessionLost));
+    let (_, labels) = h.painted();
+    assert!(!labels.contains(&held_row), "{labels:?}");
+    assert!(h.read(|view, _| view.transcript().held().is_empty()));
+}
+
+/// Why: R-Q76YA. The agent becoming ready hides the current run's checkout notices. For a reader scrolled up below
+/// them, the rows they are reading must not move: the hidden rows sat above, so the offset has to move by their height.
+/// They are no new output either, so the pill's count does not change. A row that stays (a warning) can sit between
+/// the notices; a review found that the walk then stopped at it, comparing it with the viewport in the wrong terms,
+/// and missed the notice below it.
+///
+/// Spec: with the agent starting, a checkout notice, a warning, two more checkout notices and a 100-line reply, and
+/// the reader scrolled up a few lines from the bottom (everything above the reply out of sight), the agent becoming
+/// ready leaves the first row the reader saw at the same height on screen, and draws no pill before or after.
+#[gpui::test]
+fn hiding_startup_notices_above_a_reader_keeps_their_place(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(
+            vec![
+                checkout_prep("Cloning into 'app'..."),
+                DirectAgentOutput::Notice {
+                    kind: NoticeKind::Warning,
+                    text: "a warning that stays".into(),
+                },
+                checkout_prep("Resolving deltas"),
+                checkout_prep("Updating files"),
+                long_reply(100),
+            ],
+            None,
+            Vec::new(),
+        ),
+    ));
+    h.wheel(200.);
+    settle(h.cx);
+    let (offset, max) = h.scroll();
+    assert!(
+        offset > -max && offset < px(0.),
+        "the premise: in the middle"
+    );
+    let (line, top) = h.first_line_seen();
+    assert_ne!(
+        line, "line 1",
+        "the premise: the reader is below every notice"
+    );
+    assert_eq!(h.pill(), None, "the premise: nothing new");
+    h.send(phase_changed(DirectAgentPhase::Ready));
+    let (texts, _) = h.painted();
+    assert!(
+        !texts.iter().any(|text| text.contains("Resolving deltas")),
+        "the premise: the notices are hidden"
+    );
+    assert_eq!(h.row_bounds(&line).top(), top, "{line} stayed put");
+    assert_eq!(h.pill(), None);
+}
+
+/// Why: R-89Q4W and R-ATSYP. A prompt queued in the editor goes once the agent is ready, through the current
+/// attachment. A reattach's catch-up can deliver a snapshot that says ready in one delivery and the end of its replay
+/// in another; sending between them would send under an attachment whose catch-up is not over, where the prompt can
+/// be lost or, settled later as unknown, sent twice.
+///
+/// Spec: with `first` and `second` queued while the agent starts, the link drops; the reattach's ready snapshot alone
+/// (applied, its replay not ended) sends nothing and leaves both queued; the end of its replay sends `first`, delivered, once; nothing else is sent
+/// after a further frame.
+#[gpui::test]
+fn a_ready_reattach_sends_the_queue_once_its_replay_ends(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    h.submit("first");
+    h.submit("second");
+    assert_eq!(h.read(|view, _| view.queued()), ["first", "second"]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.fake().attach();
+    h.fake().output(snapshot(Vec::new(), None, Vec::new()));
+    settle(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.transcript().phase()),
+        Some(DirectAgentPhase::Ready),
+        "the premise: the ready snapshot was applied"
+    );
+    assert!(
+        !h.read(|view, _| view.is_live()),
+        "the premise: its replay has not ended"
+    );
+    assert!(h.sent().is_empty(), "nothing goes before the replay ends");
+    assert_eq!(h.read(|view, _| view.queued()), ["first", "second"]);
+    h.fake().replay_complete();
+    settle(h.cx);
+    assert_eq!(h.sent(), [send_prompt("first")]);
+    test_support::redraw(h.cx);
+    assert!(h.sent().is_empty(), "sent once");
+    assert_eq!(h.read(|view, _| view.queued()), ["second"]);
+}
+
+/// Why: R-Q76YA. The agent becoming ready and a trim can land before the same frame: a load's replay is long, and a
+/// trim can come with the event after the move to ready. The rows each removes must count once, the marker the trim
+/// adds must be taken off, and the hidden notices, sitting among rows that stay, must still count.
+///
+/// Spec: with the agent starting, a checkout notice, a warning and another notice above six heavy thoughts with their
+/// ten-line replies, just under the byte bound, scrolled up a page; while the view is not drawn the agent becomes
+/// ready and a seventh thought trims the model, with no frame between them. Drawn again, `a4 line 5` is where it was,
+/// give or take a pixel, and the pill reads `↓ 1 new line`, the new thought's row.
+#[gpui::test]
+fn ready_and_a_trim_in_one_frame_keep_a_scrolled_up_readers_rows(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut transcript = vec![
+        checkout_prep("Cloning into 'app'..."),
+        DirectAgentOutput::Notice {
+            kind: NoticeKind::Warning,
+            text: "a warning that stays".into(),
+        },
+        checkout_prep("Updating files"),
+    ];
+    transcript.extend((0..6).flat_map(|n| [heavy_thought(n), tagged_reply(n)]));
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(transcript, None, Vec::new()),
+    ));
+    h.choose();
+    keys(h.cx, "shift-pageup");
+    let (up, max) = h.scroll();
+    assert!(up > -max, "the premise: scrolled up");
+    let before = h.row_bounds("a4 line 5").top();
+    assert_eq!(h.pill(), None, "the premise: nothing new");
+    h.show(false);
+    h.cx.update(|_, cx| crate::render_count::reset(cx));
+    h.fake().output(phase_changed(DirectAgentPhase::Ready));
+    h.fake().output(heavy_thought(6));
+    settle(h.cx);
+    assert_eq!(
+        h.cx.update(|_, cx| crate::render_count::count("direct-agent", cx)),
+        0,
+        "the premise: no frame between the move to ready and the trim"
+    );
+    assert!(
+        h.read(|view, _| view.transcript().earlier_omitted()),
+        "the premise: the seventh thought trimmed the model"
+    );
+    h.show(true);
+    let after = h.row_bounds("a4 line 5").top();
+    assert!(
+        (after - before).abs() <= px(1.),
+        "the reader's row stayed put: {before:?} then {after:?}"
+    );
+    assert_eq!(h.pill().as_deref(), Some("↓ 1 new line"));
+}
+
+/// Why: R-0STE1. The `Agent ready` row marks an agent that has had no turn in this run. Read from the rows the model
+/// keeps, it came back once the transcript bound dropped the run's turn records, over a conversation long under way.
+///
+/// Spec: a ready snapshot holding a prompt, turn 1's start and end, and six heavy thoughts with their replies, just
+/// under the byte bound, draws no `Agent ready` row and reads `turn 1 done`; a seventh thought trims the model past
+/// both turn records, and the row still does not show and the header still reads `turn 1 done`.
+#[gpui::test]
+fn a_trim_past_the_runs_turns_does_not_bring_the_ready_cue_back(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut transcript = vec![user_prompt("hello"), turn_one_started(), turn_one_done()];
+    transcript.extend((0..6).flat_map(|n| [heavy_thought(n), tagged_reply(n)]));
+    h.attach(snapshot(transcript, None, Vec::new()));
+    assert!(!h.shows_ready_cue(), "the premise: the run has had a turn");
+    assert!(h.paints("turn 1 done"), "{:?}", h.painted().0);
+    h.send(heavy_thought(6));
+    assert!(
+        !h.read(
+            |view, _| view.transcript().items().iter().any(|item| matches!(
+                item,
+                super::transcript::Item::TurnStarted { .. }
+                    | super::transcript::Item::TurnFinished { .. }
+            ))
+        ),
+        "the premise: the trim dropped both turn records"
+    );
+    assert!(!h.shows_ready_cue(), "the cue stays gone");
+    assert!(h.paints("turn 1 done"), "{:?}", h.painted().0);
+    assert!(!h.paints(HEADER_READY));
+}
+
+/// Why: R-51AQN and R-0STE1. A starting agent may not have advertised its settings yet, so `/model` or `/effort` with
+/// a value cannot be judged against them: a review found that it was refused as a setting the agent does not offer,
+/// though the same draft would run once the agent is ready. It waits as a `/clear` does, with the not-ready note and
+/// the draft kept.
+///
+/// Spec: with the agent starting and advertising nothing, `/model carbon` and Enter (the menu closed) send nothing,
+/// keep the draft and show the not-ready note, not the no-setting refusal; once the agent advertises a model choice
+/// `carbon` and is ready, Enter sets it.
+#[gpui::test]
+fn a_value_command_waits_for_a_ready_agent_rather_than_being_refused(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    h.type_in("/model carbon");
+    keys(h.cx, "escape");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)),
+        Some("/model carbon".into())
+    );
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == NOT_READY_TEXT),
+        "{labels:?}"
+    );
+    assert!(
+        !labels.iter().any(|label| label.contains("offers no model")),
+        "{labels:?}"
+    );
+    h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
+    h.send(phase_changed(DirectAgentPhase::Ready));
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [(
+            DirectAgentInput::SetConfigOption {
+                option_id: "model".into(),
+                value: "carbon".into(),
+            },
+            true
+        )]
     );
 }

@@ -79,8 +79,10 @@ use crate::hosts::{
 use crate::launch::LaunchArtifacts;
 
 /// The notice a Restart puts below the transcript it carries into the new
-/// agent host, which a viewer shows as the line between the two runs.
-pub(crate) const RESTART_SEPARATOR: &str = "Restarted: the conversation continues below";
+/// agent host, which a viewer shows as the line between the two runs. The
+/// text lives in the stream's crate, since the desktop app also reads it as
+/// the start of the current run.
+pub(crate) use farhelm_proto::direct_agent::RESTART_SEPARATOR;
 
 // ---- The launch record -----------------------------------------------------------
 

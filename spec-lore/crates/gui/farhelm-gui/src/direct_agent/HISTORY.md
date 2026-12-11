@@ -68,3 +68,57 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   raw; R-67S0N's summary names the editor's escaped spelling, and R-51AQN's detail says a built-in waits only for a
   live, connected surface, not for the turn to end, as the code always did; source: the landing monitor's fixes for the
   `acp-slash-commands` plan's landing spec-compliance review.
+- 2026-12-11 (R-F20D9, R-A70GF, R-89Q4W, R-Q76YA, R-40VYY): from the review of PR 3 of the `acp-agent-ready-cue` plan.
+  The ready cue and the `● ready` header read a turn of the current run (a turn's start or end, or a prompt this viewer
+  sent, queued or saw relayed while the agent was ready), not a prompt row, since a `session/load` replays earlier
+  prompts as the agent starts; only a `UserPrompt` relayed while the agent is ready holds the queue for its turn. A
+  Restart separator starts the run's lifecycle over (no exit, running turn or turn count carried), and a snapshot's plan
+  and metadata stand over its replay. R-A70GF's summary now names every way the agent closes rather than "closes", and a
+  prompt waiting to be put back when the agent closes before the next draw is the one named and dropped. Focus on a
+  failed, lost or ended surface goes to the transcript's scroll stop, where it had rested on an editor no longer drawn.
+  Startup notices hidden above a scrolled-up reader keep the reader's rows in place, as a trim's did.
+- 2026-12-11 (R-F20D9, R-Q76YA, R-51AQN): from the round-2 review of PR 3 of the `acp-agent-ready-cue` plan. The ready
+  cue reads the run's turn count, which a trim cannot undo, rather than the retained rows, which had brought the cue
+  back once the transcript bound dropped the run's turns; decided as true behavior that a reattach whose retained
+  transcript holds no turn of the run, and a `/clear`'s new conversation, show the cue again (the protocol version is
+  fixed in this stack, so the snapshot gained no turn count). Keeping a scrolled-up reader's place over hidden notices
+  compares row bounds with the viewport in the layout's own terms, which had missed a notice below a row that stays,
+  keeps its record across tool-call updates that do not change a call's row count, and leaves trims alone to the
+  count-based path. A `/model` or `/effort` value the agent's settings refuse gets the not-ready note while the agent
+  starts, as it may not have advertised its settings yet.
+- 2026-12-11 (R-89Q4W, R-Q76YA): from the round-3 review of PR 3 of the `acp-agent-ready-cue` plan. A launch prompt and
+  its turn's start now come before the move to ready (R-ZE9PQ), so that turn holds the queue as any other does, where
+  `Ready` arriving first had let the queue send a prompt into it. Prompts the supervisor held are no longer drawn once
+  the run fails or loses its session, as on an exit. Decided as an accepted gap: a tool call below a scrolled-up reader
+  that changes its row count in the very frame the move to ready hides the startup notices above them loses the record
+  of what left, and the reader's rows move up by the notices' height.
+- 2026-12-11 (R-89Q4W, R-1S9PD, R-51AQN, R-Q76YA): from the round-4 review of PR 3 of the `acp-agent-ready-cue` plan.
+  While the agent starts, a `UserPrompt` settles a held prompt only once its `TurnStarted` follows, since a load's
+  replayed prompt with the same text had taken a still-held prompt off the list and let the queue send early. A surface
+  whose agent ended, failed or lost its session refuses an offered file before it uploads, where a drop had uploaded
+  files to chips nobody could see. The still-starting refusal of a built-in goes once the agent is ready. Decided as an
+  accepted gap: a reattach whose snapshot is the first to say ready moves a scrolled-up reader's rows by the height of
+  the startup notices it hides, as a rebuild keeps no record of the last layout.
+- 2026-12-11 (R-F20D9, R-1S9PD): R-F20D9 now carries the closed surface's wording duties, which had sat in the detail of
+  the product rule R-0HQSX: the line that replaces a closed editor says whether the agent ended, failed to set up or
+  lost its connection, without blame and without promising a way back. R-1S9PD's summary now names the closed surface's
+  refusal of an offered file, in the closed line's words, which only its detail had said. Both as directed by the
+  landing monitor's answer on the maintainer's behalf, 2026-12-11. The reviews that followed it in the
+  `acp-agent-ready-cue` plan also had R-F20D9's summary name what its detail already carried (the thought preview's line
+  count, the drawer's count of hidden lines, `sending…`, the gutter, which run's checkout notices hide), had its summary
+  and detail spell out when `● ready` and the `Agent ready` row show (the row also needs a live attachment, a running
+  agent and no prompt waiting, on its way or awaiting its turn, so neither shows when a launch prompt's turn starts
+  first, and both can show again after a reattach whose snapshot holds no turn of the run, or a `/clear`), and had its
+  detail say the header reads `connecting…` while an attachment catches up rather than until the first snapshot, then
+  `ended` once the agent exits, and otherwise follows the phase, a ready agent's turns giving the turn's own header.
+  R-1S9PD's summary and detail now say how the 32-attachment limit is kept: an offer to a full draft is refused before
+  it uploads, but the check is once per offer, so an offer admitted with room queues all its files and one that finishes
+  past the limit makes no chip, where the detail had said every file past the limit was refused before it uploads. They
+  also record a known gap against R-EDBS2 that main already had: a refusal's note goes unseen while an unsent-prompt
+  note holds the editor's one note line. No change of behavior.
+- 2026-12-11 (R-F20D9, R-Q76YA): R-F20D9's summary now ties `● ready` to the conversation on screen having had no turn,
+  with a `/clear` and a reattach pointed at the detail, where it had said the run, which after a `/clear` has had turns;
+  R-Q76YA's summary now says its detail holds accepted gaps, two separately decided ones, where it had said one; the
+  manifest now implements `sessions-restart`, since the surface reads the Restart separator and hides an earlier run's
+  startup notices. No change of behavior; source: the landing spec-compliance review of the `acp-agent-ready-cue` plan,
+  fixed by the landing monitor

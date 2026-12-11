@@ -15,14 +15,36 @@
 //! as a protocol fault (the restart ladder). A catch-up that went quiet before its snapshot is not a fault; the view
 //! waits for the snapshot and goes live when it comes.
 //!
+//! ## Startup
+//!
+//! The stream says where the agent's protocol session stands (its phase: starting, ready, failed or lost), in every
+//! snapshot and in a live change after it, and the transcript model keeps it. The surface shows the way from launch to
+//! the first prompt in three places at once (R-0STE1): the turn header reads `connecting…` until the attachment is
+//! live, then an amber `◐ starting…`, then a green `● ready`; the editor's `›` gutter is dim until the agent is ready;
+//! and an `Agent ready` row under the transcript marks the moment, gone again once the current run's first prompt
+//! exists. A run that opened its conversation by loading it gets the conversation's earlier prompts replayed while it
+//! starts; they are history, not this run's, so neither the cue nor the header reads them as turns. Output from
+//! preparing the session (a clone, the post-clone command, the shell's startup messages) shows as notices while the
+//! agent starts and stays if the start fails, and the transcript model leaves it out once the agent is ready, so a
+//! ready session opens on a clean transcript (R-20EX4).
+//!
+//! A run that failed (its start, or a `/clear` it could not set up) or whose protocol stream ended while the agent
+//! still ran takes no more prompts, as an ended agent takes none: the header says so in red, a calm line replaces the
+//! editor, and what was waiting to go is dropped with a note ([`Closed`]). None of these words name a remedy: whether
+//! Restart can help depends on why the run failed.
+//!
 //! ## Prompts and the queue
 //!
 //! A prompt the user submits joins a local queue (`◌ queued`, R-ATSYP) and is sent once the agent can take it: the
-//! stream is live, no turn runs, the supervisor holds no prompt of its own for the agent, and no earlier prompt is
-//! still on its way. The one in flight shows as `sending…` until the supervisor's `UserPrompt` with the same text comes
-//! back. The supervisor sends `TurnStarted` right after a `UserPrompt`, but the two can reach the view in different
-//! deliveries, so after a `UserPrompt` the queue stays shut until a turn starts or ends or the agent exits: otherwise
-//! the next queued prompt would go out in the gap and arrive during the turn.
+//! stream is live, the agent is ready (so prompts typed while it starts wait here, where Escape can still take them
+//! back, and go in order once it is ready), no turn runs, the supervisor holds no prompt of its own for the agent, and
+//! no earlier prompt is still on its way. The one in flight shows as `sending…` until the supervisor's `UserPrompt`
+//! with the same text comes back. The supervisor sends `TurnStarted` right after a `UserPrompt`, but the two can reach
+//! the view in different deliveries, so after a `UserPrompt` the queue stays shut until a turn starts or ends or the
+//! agent exits: otherwise the next queued prompt would go out in the gap and arrive during the turn. Only a
+//! `UserPrompt` that comes while the agent is ready does that. One that comes while it starts is either a load's
+//! replay, with no turn to follow, or a prompt sent as the agent became ready (the launch's, say), whose `TurnStarted`
+//! comes before the move to ready is told (R-6A50T): the queue is still shut then, and that turn holds it from there.
 //!
 //! An agent whose session metadata says it takes a prompt mid-turn (`SessionMeta::mid_turn_prompts`) is the exception:
 //! there the running turn does not hold the queue shut, so a prompt goes at once (`sending…`) rather than waiting
@@ -32,12 +54,14 @@
 //! longer the view's, so Escape cannot take it back.
 //!
 //! Nothing is ever resent (R-PXT0D). A reattach's catch-up is a snapshot and then live events, with no replayed tail,
-//! so a prompt in flight across a reattach is settled once the new attachment is live, from the snapshot alone: it
-//! was delivered if it is the rebuilt transcript's last prompt; the supervisor holds it if the snapshot's queued
-//! prompts do (every prompt the supervisor holds is drawn as `queued at the agent`); and otherwise its fate is
-//! unknown, so the view puts its text back in an empty editor (or names it, if the editor holds a new draft) and
-//! leaves the choice to the user. Once the agent has exited nothing can reach it, so the local queue and the prompt in
-//! flight are dropped, and a note names the first of them.
+//! so a prompt in flight across a reattach is settled once the new attachment is live, from the snapshot alone: it was
+//! delivered if it is the rebuilt transcript's last prompt; the supervisor holds it if the snapshot's queued prompts do
+//! (every prompt the supervisor holds is drawn as `queued at the agent`); and otherwise its fate is unknown, so the
+//! view puts its text back in an empty editor (or names it, if the editor holds a new draft) and leaves the choice to
+//! the user. Once the agent takes no more prompts (it exited, or its run failed or lost its session) nothing can reach
+//! it, so the local queue and the prompt in flight are dropped, and a note names the first of them; a prompt cut off by
+//! a reattach is settled against the snapshot first, and is dropped rather than put back in an editor that is no longer
+//! drawn.
 //!
 //! NOTE: a prompt the supervisor refuses (the agent's host is not connected, say) comes back only as a warning notice
 //! to this viewer, which does not say which input it refused, so the prompt stays `sending…`, and the queue behind it
@@ -85,7 +109,8 @@
 //! pipeline a terminal uses (R-PGWZB, R-E2PP7), with its strip at the transcript's bottom right. Where a terminal types
 //! an uploaded file's host path at the cursor, this surface shows it as a chip above the editor, removable until the
 //! prompt goes, and the prompt carries the chips' paths in `SendPrompt.attachments`. Offered while the surface cannot
-//! send, it is refused visibly, as a terminal refuses it (R-ZQQ17).
+//! send, it is refused visibly, as a terminal refuses it (R-ZQQ17); so it is once the agent takes no more prompts,
+//! though the attachment stays live, since no editor is left to carry a chip.
 //!
 //! ## Selection and copy
 //!
@@ -115,12 +140,13 @@
 //!
 //! ## Layout
 //!
-//! Top to bottom: the stream's red band when it has one, the pinned turn header (`turn n · working m:ss · plan n/m`),
-//! the scrolling transcript (the experimental notice first, then the model's rows, the prompts the supervisor holds,
-//! the `sending…` slot and the local queue), the ask bar while a permission request waits (R-N40W8), the prompt
-//! editor, or once the agent ended a calm line in its place, and the status line (the agent's mode, model and effort,
-//! the queue's length) with `· exp` at its right for an experimental integration (R-X7A0R). The ask bar and the editor
-//! share one wrapper, the slash menu's anchor, so the menu opens above both and closes when the editor is not drawn.
+//! Top to bottom: the stream's red band when it has one, the pinned turn header (where the agent stands, or `turn n ·
+//! working m:ss`, then `· plan n/m`), the scrolling transcript (the experimental notice first, then the model's rows,
+//! the `Agent ready` cue, the prompts the supervisor holds, the `sending…` slot and the local queue), the ask bar while
+//! a permission request waits (R-N40W8), the prompt editor, or once the agent takes no more prompts a calm line in its
+//! place, and the status line (the agent's mode, model and effort, the queue's length) with `· exp` at its right for an
+//! experimental integration (R-X7A0R). The ask bar and the editor share one wrapper, the slash menu's anchor, so the
+//! menu opens above both and closes when the editor is not drawn.
 //!
 //! ## Following the newest rows
 //!
@@ -137,14 +163,17 @@
 //!
 //! The pill counts appended rows, not the change in total rows, since the total also moves when nothing arrived. The
 //! model trims its oldest items now and then (see the transcript model's "Bounds and the view's cache"), and a fold
-//! adds or removes a drawer's body (the user's, or a read folding as it finishes); the count adds back the rows trims
-//! dropped and takes out the rows fold changes added, so neither hides what arrived nor passes for it. For a reader
-//! scrolled up, a trim also moves the offset by the height the dropped rows had in the last layout, so the text under
-//! them stays put. A snapshot's rebuild replaces every row, and a reattach's snapshot can bring back rows a trim had
-//! dropped, so the count is rebased as the snapshot is applied: the rows counted as new just before it are still
-//! counted after it, whether or not a frame was drawn in between (the view goes on receiving output while a shell tab
-//! or another session is in front). Rows that arrived while detached and come back in the snapshot cannot be told from
-//! the rest of it, so they go uncounted.
+//! adds or removes a drawer's body (the user's, or a read folding as it finishes), as a phase change does the startup
+//! notices it hides or shows again; the count adds back the rows trims dropped and takes out the rows fold changes
+//! added, so neither hides what arrived nor passes for it. For a reader scrolled up, rows that leave above them (a
+//! trim's, or startup notices the agent becoming ready hides) also move the offset by the height they had in the last
+//! layout, so the text under the reader stays put. The model says which rows of the last layout left, by their place
+//! in it, as long as every change since only removed rows or appended them; after any other (a fold, a call above the
+//! newest item changing), it cannot, and only a trim is measured, by its count. A snapshot's rebuild replaces
+//! every row, and a reattach's snapshot can bring back rows a trim had dropped, so the count is rebased as the snapshot
+//! is applied: the rows counted as new just before it are still counted after it, whether or not a frame was drawn in
+//! between (the view goes on receiving output while a shell tab or another session is in front). Rows that arrived
+//! while detached and come back in the snapshot cannot be told from the rest of it, so they go uncounted.
 //!
 //! ## The row cache
 //!
@@ -161,11 +190,13 @@
 //!
 //! ## Focus
 //!
-//! The view's own focus handle is what the session view makes home. Focus that lands on it goes on to the prompt
-//! editor through the focus coordinator, so choosing the session puts the caret where the user types. With no editor
-//! drawn (the agent ended, or the view is inert) the transcript keeps the focus, or, inert, holds none, as an inert
-//! terminal holds none. The handle is no tab stop: it is only ever focused by code, and as a stop drawn before the
-//! editor it would take Shift+Tab from the editor and hand it straight back, trapping the user there.
+//! The view's own focus handle is what the session view makes home. Focus that lands on it goes on to the prompt editor
+//! through the focus coordinator, so choosing the session puts the caret where the user types. Once the agent takes no
+//! more prompts (it ended, or its run failed or lost its session) no editor is drawn, and that focus goes on to the
+//! transcript's scroll stop instead, whose handle the view owns for this, so the scroll keys read the transcript at
+//! once, as after Shift+Tab. An inert surface draws neither and holds none, as an inert terminal holds none. The handle
+//! is no tab stop: it is only ever focused by code, and as a stop drawn before the editor it would take Shift+Tab from
+//! the editor and hand it straight back, trapping the user there.
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -179,7 +210,7 @@ use farhelm_helm_client::terminal::{
 use farhelm_input_mapping::Platform;
 use farhelm_proto::direct_agent::{
     ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS, DirectAgentInput, DirectAgentOutput,
-    PermissionOptionKind,
+    DirectAgentPhase, PermissionOptionKind,
 };
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::launch::LaunchHarness;
@@ -201,7 +232,7 @@ use crate::actions::{self, THIS_PLATFORM};
 use crate::assets::TERMINAL_FONT;
 use crate::components::{
     Button, HoverHelp, Ring, Role, Spinner, TextInput, TextInputEvent, TextInputState, Tier,
-    Vertical, activate_on_click, scroll_stop, with_hover_help, write_clipboard,
+    Vertical, activate_on_click, scroll_stop_on, with_hover_help, write_clipboard,
 };
 use crate::drafts::{self, PromptDraft};
 use crate::focus::{self, OnPress};
@@ -226,6 +257,34 @@ pub(crate) const CONNECTING_TEXT: &str = "Connecting — catching up on this age
 /// The calm line in the editor's place once the agent ended (R-0HQSX: the transcript stays).
 pub(crate) const ENDED_TEXT: &str = "The agent has ended. Its transcript stays here.";
 
+/// The calm line in the editor's place once the run failed (`DirectAgentPhase::Failed`), its process still running.
+/// True of a start that failed and of a `/clear` whose new conversation could not be set up, which reads the same; it
+/// names no remedy, since whether Restart or Restart with can help depends on why it failed (R-0HQSX).
+pub(crate) const FAILED_TEXT: &str =
+    "The agent could not be set up to take prompts. Its transcript stays here.";
+
+/// The calm line in the editor's place once the agent's protocol stream ended while its process still ran
+/// (`DirectAgentPhase::SessionLost`). It says what Farhelm knows, not why: an agent that hangs with its stream open
+/// stays ready, so this is never "stopped responding" (R-0HQSX).
+pub(crate) const LOST_TEXT: &str =
+    "Farhelm lost its connection to the agent. Its transcript stays here.";
+
+/// The turn header's words for each state that is no turn (see [`DirectAgentView::turn_header`]): each glyph is paired
+/// with words, so the state never rests on its color or its glyph alone (R-R6TZG).
+pub(crate) const HEADER_CONNECTING: &str = "connecting…";
+pub(crate) const HEADER_STARTING: &str = "◐ starting…";
+pub(crate) const HEADER_READY: &str = "● ready";
+pub(crate) const HEADER_FAILED: &str = "✕ setup failed";
+pub(crate) const HEADER_LOST: &str = "✕ agent connection lost";
+pub(crate) const HEADER_ENDED: &str = "ended";
+
+/// The ready cue row's gutter glyph, the one `● ready` in the header leads with.
+const HEADER_READY_GLYPH: &str = "●";
+
+/// The row under the transcript once the agent is ready and before the current run's first prompt (see "Startup" in
+/// the module docs).
+pub(crate) const READY_TEXT: &str = "Agent ready";
+
 /// A prompt the editor refuses, because the stream's codec would refuse it.
 pub(crate) const TOO_LONG_TEXT: &str = "This prompt is too long to send. Shorten it and try again.";
 
@@ -244,6 +303,16 @@ pub(crate) const UNSENT_NAMED_TEXT: &str =
 
 /// The note naming the first prompt the agent's exit left unsent (see "Prompts and the queue").
 pub(crate) const ENDED_UNSENT_TEXT: &str = "The agent ended before this prompt was sent: ";
+
+/// The note naming the first prompt a failed or lost session left unsent: the agent still runs, so it did not end, but
+/// it takes no prompt (see "Prompts and the queue").
+pub(crate) const CLOSED_UNSENT_TEXT: &str =
+    "The agent cannot take prompts, so this one was not sent: ";
+
+/// A command refused while the agent is still starting: like a prompt it needs a ready agent, but unlike one it is not
+/// queued (R-51AQN), since a setting or a new conversation asked for before the agent was up may no longer be wanted.
+pub(crate) const NOT_READY_TEXT: &str =
+    "The agent is still starting, so the command was not sent. Try again once it is ready.";
 
 /// What a prompt is refused with when it would carry more files than one prompt may (R-0GZCQ): the count, never the
 /// length, since a prompt within its length is not too long.
@@ -286,6 +355,7 @@ pub(crate) const STATUS_ID: &str = "direct-agent-status";
 pub(crate) const EXP_ID: &str = "direct-agent-exp";
 pub(crate) const NEW_LINES_ID: &str = "direct-agent-new-lines";
 pub(crate) const ENDED_ID: &str = "direct-agent-ended";
+pub(crate) const READY_ID: &str = "direct-agent-ready";
 pub(crate) const CONNECTING_ID: &str = "direct-agent-connecting";
 pub(crate) const ASK_DETAILS_ID: &str = "direct-agent-ask-details";
 pub(crate) const ASK_KEYS_ID: &str = "direct-agent-ask-keys";
@@ -339,8 +409,41 @@ enum Unsent {
     Restored,
     /// A prompt of unknown fate, named because the editor already held a new draft.
     Named(String),
-    /// The first prompt the agent's exit left unsent; the rest of the local queue went with it.
-    Ended(String),
+    /// The first prompt that the agent's exit, or its failed or lost session, left unsent; the rest of the local queue
+    /// went with it.
+    Dropped(Closed, String),
+}
+
+/// Why the agent will take no more prompts in this run, so the editor gives way to a calm line (R-0HQSX). Every place
+/// that asks whether a prompt can still reach the agent asks [`DirectAgentView::closed`], so the three cases drop the
+/// queue, settle a cut-off prompt, hide the editor and keep focus off it alike.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Closed {
+    /// The agent process ended (or was stopped).
+    Ended,
+    /// The run failed: its start, or a `/clear` it could not set up (`DirectAgentPhase::Failed`).
+    Failed,
+    /// The protocol stream ended while the process still ran (`DirectAgentPhase::SessionLost`).
+    Lost,
+}
+
+impl Closed {
+    /// The calm line drawn where the editor was.
+    pub(crate) fn line(self) -> &'static str {
+        match self {
+            Closed::Ended => ENDED_TEXT,
+            Closed::Failed => FAILED_TEXT,
+            Closed::Lost => LOST_TEXT,
+        }
+    }
+
+    /// The note's words before the first prompt this left unsent.
+    fn unsent(self) -> &'static str {
+        match self {
+            Closed::Ended => ENDED_UNSENT_TEXT,
+            Closed::Failed | Closed::Lost => CLOSED_UNSENT_TEXT,
+        }
+    }
 }
 
 /// The transcript's rows as last laid out, with each row's sentence and link targets, valid while the model's
@@ -508,7 +611,10 @@ pub struct DirectAgentView {
     jump: bool,
     retired: bool,
     focus: FocusHandle,
-    /// Forwards focus from the view's handle to the editor.
+    /// The transcript's scroll stop's handle (see "Keyboard scrolling" and "Focus" in the module docs): where focus
+    /// that lands on the view's own handle goes while no editor is drawn, so the scroll keys work there at once.
+    transcript_stop: FocusHandle,
+    /// Forwards focus from the view's handle to the editor, or to the transcript's stop once no editor is drawn.
     focus_in: Option<Subscription>,
     inert: bool,
     spinner: Option<Spinner>,
@@ -625,6 +731,7 @@ impl DirectAgentView {
             retired,
             // No tab stop: see "Focus" in the module docs.
             focus: cx.focus_handle(),
+            transcript_stop: cx.focus_handle().tab_stop(true),
             focus_in: None,
             inert: false,
             spinner: None,
@@ -947,7 +1054,13 @@ impl DirectAgentView {
                 {
                     self.sending = None;
                 }
-                self.turn_pending = true;
+                // Only a ready agent's prompt shuts the queue. One that comes while the agent starts is either the
+                // history a loaded conversation replays, whose turn never comes, so the queue must not wait on it, or
+                // a prompt sent as the agent became ready (the launch's, say), whose `TurnStarted` comes before the
+                // move to ready opens the queue (R-6A50T).
+                if self.ready() {
+                    self.turn_pending = true;
+                }
             }
             DirectAgentOutput::TurnStarted { .. }
             | DirectAgentOutput::TurnFinished { .. }
@@ -963,6 +1076,14 @@ impl DirectAgentView {
                 .saturating_sub(self.seen_end)
         });
         self.transcript.apply(output);
+        // The still-starting refusal is stale once the agent is ready or the pane has closed (it exited, or its setup
+        // failed or lost its session), by a live change or a reattach's snapshot: left up, it would contradict the
+        // header and the failure line beside it. Every other refusal still says what is wrong.
+        if (self.ready() || self.closed().is_some())
+            && self.refusal.as_ref() == Some(&note(NOT_READY_TEXT))
+        {
+            self.refusal = None;
+        }
         if let Some(pending) = pending {
             self.seen_end = self
                 .appended(self.transcript.rows().len())
@@ -982,8 +1103,10 @@ impl DirectAgentView {
 
     /// The attachment went live: settle a prompt sent under an earlier one from the snapshot, the only evidence there
     /// is, since the catch-up replays nothing after it (see "Prompts and the queue" in the module docs). Delivered, or
-    /// held by the supervisor (drawn among its held prompts), it is done; after the agent exited it is left to
-    /// [`DirectAgentView::drop_unsendable`]; otherwise its fate is unknown and it goes back to the editor.
+    /// held by the supervisor (drawn among its held prompts), it is done; once the agent takes no more prompts (it
+    /// exited, or its run failed or lost its session: [`DirectAgentView::closed`]) it is left to
+    /// [`DirectAgentView::drop_unsendable`], since an editor put back would not be drawn; otherwise its fate is unknown
+    /// and it goes back to the editor.
     fn settle_stale(&mut self) {
         let Some(sending) = self.sending.take_if(|sending| sending.stale) else {
             return;
@@ -997,31 +1120,35 @@ impl DirectAgentView {
         if delivered || held {
             return;
         }
-        if self.transcript.exited() {
+        if self.closed().is_some() {
             self.sending = Some(sending);
             return;
         }
         self.restore = Some(sending.text);
     }
 
-    /// The agent exited, so nothing can reach it: drop the local queue and the prompt on its way, and name the first
-    /// of them in the note, so nothing typed vanishes unremarked (see "Prompts and the queue").
+    /// The agent takes no more prompts (it exited, or its run failed or lost its session: [`DirectAgentView::closed`]),
+    /// so nothing can reach it: drop the local queue, the prompt on its way and one waiting to be put back in the
+    /// editor, and name the first of them in the note, so nothing typed vanishes unremarked (see "Prompts and the
+    /// queue").
     ///
     /// Only once the attachment is live: until then a prompt sent under an earlier attachment is not settled yet, and
     /// a catch-up whose snapshot and end come in different deliveries would otherwise name a prompt the snapshot shows
     /// delivered as one the agent's exit left unsent.
     fn drop_unsendable(&mut self) {
-        if !self.transcript.exited() || !self.live {
+        let Some(closed) = self.closed().filter(|_| self.live) else {
             return;
-        }
-        let first = self
-            .sending
-            .take()
-            .map(|sending| sending.text)
+        };
+        // A prompt settled as unknown but not yet put back (the next draw does that) is the oldest of them: the agent
+        // closing before that draw leaves no editor to put it in.
+        let restore = self.restore.take();
+        let sending = self.sending.take().map(|sending| sending.text);
+        let first = restore
+            .or(sending)
             .or_else(|| self.queued.front().map(|queued| queued.text.clone()));
         self.queued.clear();
         if let Some(text) = first {
-            self.unsent = Some(Unsent::Ended(text));
+            self.unsent = Some(Unsent::Dropped(closed, text));
         }
     }
 
@@ -1177,16 +1304,41 @@ impl DirectAgentView {
 
     // ---- Prompts ---------------------------------------------------------------------------------------------------
 
-    /// Whether a prompt may go out now: live, usable, the agent still running, nothing else on its way, nothing held
-    /// by the supervisor ahead of it, and the agent able to take it ([`DirectAgentView::agent_takes_prompt`]).
+    /// Whether a prompt may go out now: live, usable, the agent ready and still running, nothing else on its way,
+    /// nothing held by the supervisor ahead of it, and the agent able to take it
+    /// ([`DirectAgentView::agent_takes_prompt`]).
+    ///
+    /// Readiness comes first: while the agent starts, every prompt waits in the local queue, whatever the metadata says
+    /// about prompts mid-turn, and the queue goes in order once a `Ready` phase arrives (the delivery's flush), so the
+    /// user can still take one back with Escape (R-ATSYP, R-89Q4W).
     fn can_send(&self) -> bool {
         self.is_live()
             && !self.inert
             && self.attachment.is_some()
+            && self.ready()
             && self.sending.is_none()
             && self.transcript.held().is_empty()
             && !self.transcript.exited()
             && self.agent_takes_prompt()
+    }
+
+    /// Whether the agent's protocol session is ready for prompts, by the phase the stream last gave.
+    fn ready(&self) -> bool {
+        self.transcript.phase() == Some(DirectAgentPhase::Ready)
+    }
+
+    /// Why the agent will take no more prompts in this run, if it will not (see [`Closed`]). An exit wins over the
+    /// phase: an agent that ended after it was ready keeps `Ready`, and a Stop during startup reads as ended, not as a
+    /// failed start.
+    pub(crate) fn closed(&self) -> Option<Closed> {
+        if self.transcript.exited() {
+            return Some(Closed::Ended);
+        }
+        match self.transcript.phase() {
+            Some(DirectAgentPhase::Failed) => Some(Closed::Failed),
+            Some(DirectAgentPhase::SessionLost) => Some(Closed::Lost),
+            Some(DirectAgentPhase::Starting | DirectAgentPhase::Ready) | None => None,
+        }
     }
 
     /// Whether the agent can take a prompt now, by what the session's metadata says it does with one mid-turn
@@ -1281,8 +1433,8 @@ impl DirectAgentView {
         if text.trim().is_empty() && attachments.is_empty() {
             return;
         }
-        if self.transcript.exited() {
-            self.refusal = Some(note(ENDED_TEXT));
+        if let Some(closed) = self.closed() {
+            self.refusal = Some(note(closed.line()));
             cx.notify();
             return;
         }
@@ -1704,10 +1856,14 @@ impl DirectAgentView {
     }
 
     /// Run a command that is not a prompt (see [`slash`]'s "What a command does"). A command reaches the agent only
-    /// while the surface is live and connected (not ended, not inert); a running turn does not hold it back, since the
-    /// supervisor itself refuses a `/clear` mid-turn (R-BWGME). It is never queued as a prompt is. One that ran clears
-    /// the draft but keeps the attachment chips, which belong to the next prompt; one refused keeps the draft and says
-    /// why.
+    /// while the surface is live and connected (not ended, failed or lost, not inert) and the agent is ready; a running
+    /// turn does not hold it back, since the supervisor itself refuses a `/clear` mid-turn (R-BWGME). It is never
+    /// queued as a prompt is. One that ran clears the draft but keeps the attachment chips, which belong to the next
+    /// prompt; one refused keeps the draft and says why.
+    ///
+    /// A `/model` or `/effort` the agent's advertised settings refuse is refused for that reason only once the agent is
+    /// ready and its run open: a starting agent may not have advertised its settings yet, so it gets the not-ready note
+    /// a `/clear` gets, and the same draft can run once the agent is ready.
     fn run_slash(
         &mut self,
         run: Run,
@@ -1717,6 +1873,14 @@ impl DirectAgentView {
     ) {
         let input = match run {
             Run::Prompt(text) => return self.send_prompt(text, state, window, cx),
+            Run::Refuse(refusal) if self.closed().is_none() && self.ready() => {
+                self.refusal = Some(refusal.sentence(NOTE_ID));
+                self.unsent = None;
+                cx.notify();
+                return;
+            }
+            // Not ready, or closed: the checks below say why nothing can run now.
+            Run::Refuse(_) => None,
             Run::Fill(text) => {
                 state.set_text_at_end(text, window, cx);
                 self.keep_draft(cx);
@@ -1724,19 +1888,13 @@ impl DirectAgentView {
                 self.follow_slash(false, window, cx);
                 return;
             }
-            Run::Refuse(refusal) => {
-                self.refusal = Some(refusal.sentence(NOTE_ID));
-                self.unsent = None;
-                cx.notify();
-                return;
-            }
-            Run::NewConversation => DirectAgentInput::NewConversation,
+            Run::NewConversation => Some(DirectAgentInput::NewConversation),
             Run::SetConfig { option_id, value } => {
-                DirectAgentInput::SetConfigOption { option_id, value }
+                Some(DirectAgentInput::SetConfigOption { option_id, value })
             }
         };
-        if self.transcript.exited() {
-            self.refusal = Some(note(ENDED_TEXT));
+        if let Some(closed) = self.closed() {
+            self.refusal = Some(note(closed.line()));
             cx.notify();
             return;
         }
@@ -1745,6 +1903,16 @@ impl DirectAgentView {
         else {
             self.refusal = Some(note(NOT_CONNECTED_TEXT));
             cx.notify();
+            return;
+        };
+        // A built-in needs the agent's protocol session ready, as a prompt does (`can_send`), but is never queued.
+        if !self.ready() {
+            self.refusal = Some(note(NOT_READY_TEXT));
+            cx.notify();
+            return;
+        }
+        // A refusal on a ready, open agent was said above.
+        let Some(input) = input else {
             return;
         };
         // A new conversation is the user asking to see what comes next: the next draw follows the newest rows, and
@@ -1820,7 +1988,17 @@ impl DirectAgentView {
 
     /// Upload what a paste or a drop offered, or refuse it visibly where the surface cannot send (R-ZQQ17), or by the
     /// count when the next prompt already carries as many files as it may (no upload that could only be refused).
+    ///
+    /// An agent that ended, failed or lost its session takes no prompt, though its attachment can stay live: the
+    /// editor and its chips are gone, so an upload would put a file on the host for a chip nobody can see or remove.
+    /// It is refused with the closed line's words instead. A starting agent still takes attachments, since the editor
+    /// is there and the prompt waits for it.
     fn offer(&mut self, offered: Vec<Offered>, cx: &mut Context<Self>) {
+        if let Some(closed) = self.closed() {
+            self.refusal = Some(note(closed.line()));
+            cx.notify();
+            return;
+        }
         if self.chips.len() >= DIRECT_AGENT_MAX_ATTACHMENTS {
             self.refusal = Some(note(too_many_files_text()));
             cx.notify();
@@ -2032,15 +2210,24 @@ impl DirectAgentView {
 
     // ---- Focus and the pushed state --------------------------------------------------------------------------------
 
-    /// Focus landed on the view's own handle: hand it on to the editor, through the coordinator, which leaves it
-    /// where it is while a dialog holds focus.
+    /// Focus landed on the view's own handle: hand it on, through the coordinator, which leaves it where it is while a
+    /// dialog holds focus. To the editor while one is drawn; once the agent takes no more prompts, to the transcript's
+    /// scroll stop, the one stop left, so the scroll keys read the transcript at once. An inert surface keeps none.
     fn forward_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.inert || self.transcript.exited() {
+        // Focus must never go to an element that is not drawn (R-8GH0R): an inert surface draws neither the editor nor
+        // the stop, and a closed one no editor (`composer`).
+        if self.inert {
             return;
         }
-        if let Some(composer) = &self.composer {
-            let handle = composer.state.focus_handle(cx);
-            focus::focus_control(&handle, &focus::Mark::take(cx), window, cx);
+        let target = if self.closed().is_some() {
+            Some(self.transcript_stop.clone())
+        } else {
+            self.composer
+                .as_ref()
+                .map(|composer| composer.state.focus_handle(cx))
+        };
+        if let Some(target) = target {
+            focus::focus_control(&target, &focus::Mark::take(cx), window, cx);
         }
     }
 
@@ -2374,42 +2561,96 @@ impl DirectAgentView {
             .children(stat.map(|stat| div().flex_none().pl(gutter).text_color(dim).child(stat)))
     }
 
-    /// The pinned turn header: the running turn and its elapsed time, or where the session stands between turns,
-    /// with the plan's progress (R-P2FZ3). The app's own words only.
+    /// The pinned turn header: where the agent stands, or the running turn and its elapsed time, with the plan's
+    /// progress (R-P2FZ3). The app's own words only. Its state words take their tone
+    /// ([`DirectAgentView::header_state`]), the plan's progress stays dim.
     fn turn_header(&self, cx: &App) -> AnyElement {
-        let mut words = if self.transcript.exited() {
-            "ended".to_owned()
-        } else {
-            match self.transcript.turn() {
-                Some(turn) => {
-                    let doing = if self.transcript.ask().is_some() {
-                        "waiting for your answer"
-                    } else {
-                        "working"
-                    };
-                    format!(
-                        "turn {} · {doing} {}",
-                        turn.turn,
-                        elapsed(turn.started_at_ms, ticker::wall_now(cx))
-                    )
-                }
-                None => match self.transcript.last_turn() {
-                    Some(last) => format!("turn {last} done"),
-                    None => "ready".to_owned(),
-                },
-            }
-        };
-        if let Some((done, total)) = self.transcript.plan_progress() {
-            words.push_str(&format!(" · plan {done}/{total}"));
-        }
+        let (words, tone) = self.header_state(cx);
+        let plan = self
+            .transcript
+            .plan_progress()
+            .map(|(done, total)| format!(" · plan {done}/{total}"));
         div()
             .id(TURN_HEADER_ID)
             .debug_selector(|| TURN_HEADER_ID.into())
             .flex_none()
+            .flex()
+            .flex_row()
             .px(px(PANE_PADDING))
             .text_color(tone_color(Tone::Dim))
-            .child(words)
+            .child(div().text_color(tone_color(tone)).child(words))
+            .children(plan)
             .into_any_element()
+    }
+
+    /// The turn header's state words and their tone, the first that applies (see "Startup" in the module docs):
+    /// `connecting…` until the attachment is live (or before any snapshot said a phase), `ended` once the agent ended
+    /// (ahead of the phase, so a Stop during startup reads as ended), then the phase's own words while it is not ready,
+    /// the running turn, `● ready` while the current run has had no turn, and `turn N done` between turns. The phase
+    /// comes ahead of the turns, so a Restart starting with a carried transcript says it is starting, not that its last
+    /// turn is done. The starting glyph is static, so it needs no ticker and no reduced-motion rule.
+    fn header_state(&self, cx: &App) -> (String, Tone) {
+        let connecting = !self.live && !self.retired && self.status_line().is_none();
+        let Some(phase) = self.transcript.phase().filter(|_| !connecting) else {
+            return (HEADER_CONNECTING.to_owned(), Tone::Dim);
+        };
+        if self.transcript.exited() {
+            return (HEADER_ENDED.to_owned(), Tone::Dim);
+        }
+        match phase {
+            DirectAgentPhase::Starting => return (HEADER_STARTING.to_owned(), Tone::Warning),
+            DirectAgentPhase::Failed => return (HEADER_FAILED.to_owned(), Tone::Error),
+            DirectAgentPhase::SessionLost => return (HEADER_LOST.to_owned(), Tone::Error),
+            DirectAgentPhase::Ready => {}
+        }
+        if let Some(turn) = self.transcript.turn() {
+            let doing = if self.transcript.ask().is_some() {
+                "waiting for your answer"
+            } else {
+                "working"
+            };
+            let words = format!(
+                "turn {} · {doing} {}",
+                turn.turn,
+                elapsed(turn.started_at_ms, ticker::wall_now(cx))
+            );
+            return (words, Tone::Dim);
+        }
+        match self.transcript.last_turn() {
+            Some(last) if !self.transcript.fresh_run() => (format!("turn {last} done"), Tone::Dim),
+            _ => (HEADER_READY.to_owned(), Tone::Added),
+        }
+    }
+
+    /// The `›` gutter's tone: dim until the agent is ready, then the prompt's.
+    fn gutter_tone(&self) -> Tone {
+        if self.ready() {
+            Tone::Prompt
+        } else {
+            Tone::Dim
+        }
+    }
+
+    /// Whether the `Agent ready` row shows under the transcript: the attachment is live, the agent ready and running,
+    /// and nothing has happened in its current run yet (no turn, no prompt on its way, waiting or relayed without its
+    /// turn yet; a load's replayed prompts are none of these: [`Transcript::fresh_run`]), so the row marks the moment
+    /// the agent can take the first prompt and goes as soon as one exists. Drawn among the local rows,
+    /// never as a transcript row, so it is no output the new-lines count or a copy could see.
+    fn shows_ready_cue(&self) -> bool {
+        self.live
+            && self.ready()
+            && !self.transcript.exited()
+            && self.transcript.fresh_run()
+            && !self.turn_pending
+            && self.sending.is_none()
+            && self.queued.is_empty()
+            && self.transcript.held().is_empty()
+    }
+
+    /// The `›` gutter's tone, for tests.
+    #[cfg(test)]
+    pub(crate) fn prompt_gutter_tone(&self) -> Tone {
+        self.gutter_tone()
     }
 
     /// The ask bar for the oldest waiting permission request, pinned above the editor (R-N40W8): the request's title
@@ -2575,7 +2816,10 @@ impl DirectAgentView {
         )
     }
 
-    /// The prompt editor, made at the first draw, or `None` where none is drawn: once the agent ended, or while inert.
+    /// The prompt editor, made at the first draw, or `None` where none is drawn: once the agent takes no more prompts
+    /// (ended, failed or lost: [`DirectAgentView::closed`]), or while inert. Its `›` gutter is dim until the agent is
+    /// ready and takes the prompt tone then, the editor's own part of the startup cue (see "Startup" in the module
+    /// docs).
     fn composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.composer.is_none() {
             let state = TextInputState::new_composer(1, window, cx);
@@ -2601,6 +2845,11 @@ impl DirectAgentView {
                 cx.defer_in(window, Self::forward_focus);
             }
         }
+        // No editor is drawn while the surface is inert or the agent takes no prompts, so nothing is put back into it
+        // then: an inert surface keeps the prompt for its next draw, and a closed one drops it (`drop_unsendable`).
+        if self.inert || self.closed().is_some() {
+            return None;
+        }
         let state = self.composer.as_ref()?.state.clone();
         if let Some(text) = self.restore.take() {
             if state.text(cx).is_empty() {
@@ -2614,9 +2863,7 @@ impl DirectAgentView {
             }
         }
         let composer = self.composer.as_ref()?;
-        if self.inert || self.transcript.exited() {
-            return None;
-        }
+        let gutter_tone = self.gutter_tone();
         let (escape, interrupt, vertical, paste) = (
             cx.weak_entity(),
             cx.weak_entity(),
@@ -2699,6 +2946,7 @@ impl DirectAgentView {
                             div()
                                 .flex_none()
                                 .w(self.gutter())
+                                .text_color(tone_color(gutter_tone))
                                 .child(Mark::Prompt.glyph()),
                         )
                         .child(div().flex_1().min_w_0().child(input)),
@@ -2739,7 +2987,8 @@ impl DirectAgentView {
             });
             said = true;
         }
-        if !said {
+        // The key hints describe the editor, so a closed pane, which draws none, shows none.
+        if !said && self.closed().is_none() {
             // Escape cancels only a running turn, so the hint offers it only then.
             sentence = sentence.text(if self.transcript.turn().is_some() {
                 "Enter sends · Shift+Enter new line · Esc cancels the turn"
@@ -2793,11 +3042,24 @@ impl DirectAgentView {
         Some(HostText::from_host(name))
     }
 
-    /// The rows after the transcript's own: the prompts the supervisor holds, the prompt in flight, the local queue,
-    /// and the note about a prompt that did not go as the user may think.
+    /// The rows after the transcript's own: the `Agent ready` cue ([`DirectAgentView::shows_ready_cue`]), the prompts
+    /// the supervisor holds, the prompt in flight, the local queue, and the note about a prompt that did not go as the
+    /// user may think.
     fn local_rows(&self) -> Vec<AnyElement> {
         let dim = tone_color(Tone::Dim);
         let mut rows = Vec::new();
+        if self.shows_ready_cue() {
+            rows.push(
+                self.line(
+                    HEADER_READY_GLYPH,
+                    false,
+                    tone_color(Tone::Added),
+                    HostSentence::new(READY_ID).text(READY_TEXT),
+                    None,
+                )
+                .into_any_element(),
+            );
+        }
         for (index, held) in self.transcript.held().iter().enumerate() {
             rows.push(
                 self.line(
@@ -2847,9 +3109,9 @@ impl DirectAgentView {
                     .text(UNSENT_NAMED_TEXT)
                     .host(&HostText::from_host(first_line(text))),
             ),
-            Some(Unsent::Ended(text)) => Some(
+            Some(Unsent::Dropped(closed, text)) => Some(
                 HostSentence::new(NOTE_ID)
-                    .text(ENDED_UNSENT_TEXT)
+                    .text(closed.unsent())
                     .host(&HostText::from_host(first_line(text))),
             ),
             None => self.refusal.clone(),
@@ -2901,10 +3163,28 @@ impl DirectAgentView {
         }
         let trimmed = self.transcript.trimmed_rows();
         let marker = self.transcript.earlier_omitted();
+        // After a rebuild the last layout says nothing about the new rows, so nothing is moved. That includes a
+        // reattach whose snapshot first says the agent is ready, hiding startup notices above a scrolled-up reader:
+        // the rows under the reader move up by the notices' height, an accepted gap (R-Q76YA).
         let rebuilt = std::mem::take(&mut self.rebuilt);
         if !rebuilt && !self.following {
-            self.keep_place(trimmed, marker);
+            // Rows gone from the top alone, as many as the trims since the last draw dropped, are what the count-based
+            // `keep_place` handles in constant time; only rows hidden among others need the walk over the last layout.
+            // `gone` is ascending and unique, so it is that prefix exactly when its last entry is its length less one.
+            let dropped = trimmed.saturating_sub(self.drawn.trimmed);
+            match self.transcript.gone_since_draw() {
+                Some(gone)
+                    if !(gone.len() == dropped
+                        && gone.last().is_none_or(|&last| last + 1 == gone.len())) =>
+                {
+                    let gone = gone.to_vec();
+                    self.keep_place_over(&gone, marker);
+                }
+                _ => self.keep_place(trimmed, marker),
+            }
         }
+        // From here on, rows that leave are told by their place in this frame's rows.
+        self.transcript.mark_drawn(rows - usize::from(marker));
         self.drawn = Drawn {
             trimmed,
             marker,
@@ -2931,7 +3211,46 @@ impl DirectAgentView {
             .cast_unsigned()
     }
 
-    /// A trim dropped rows above a reader who scrolled up: move the offset by the height those rows had in the last
+    /// Rows of the last layout left (`gone`, by their index among its rows, the marker left out): a trim dropped them,
+    /// or the agent becoming ready hid its startup notices. Keep a scrolled-up reader's place: the first row the reader
+    /// still sees, the topmost one of the last layout that stays and reached below the viewport's top, keeps its place
+    /// on screen, so the offset moves by the height the gone rows above it had in the last layout, less the marker's
+    /// when a trim added it. Each gone row counts once, whatever removed it. Does nothing when the last layout did not
+    /// hold a row it needs (they were added and removed between two frames).
+    fn keep_place_over(&mut self, gone: &[usize], marker: bool) {
+        if gone.is_empty() {
+            return;
+        }
+        let first = self.drawn.lead + usize::from(self.drawn.marker);
+        let drawn = self.drawn.rows - usize::from(self.drawn.marker);
+        // GPUI keeps a row's layout bounds before the scroll offset applies, so the viewport's top in those terms is
+        // its top less the (negative) offset.
+        let top = self.scroll.bounds().top() - self.scroll.offset().y;
+        let mut shift = px(0.);
+        for index in 0..drawn {
+            let Some(bounds) = self.scroll.bounds_for_item(first + index) else {
+                return;
+            };
+            if gone.binary_search(&index).is_ok() {
+                shift += bounds.size.height;
+            } else if bounds.bottom() > top {
+                break;
+            }
+        }
+        // The marker a trim added was not in the last layout; it is one line tall.
+        if marker && !self.drawn.marker {
+            shift -= self.metrics.line_height();
+        }
+        if shift == px(0.) {
+            return;
+        }
+        let offset = self.scroll.offset();
+        self.scroll
+            .set_offset(point(offset.x, (offset.y + shift).min(px(0.))));
+    }
+
+    /// A trim dropped rows above a reader who scrolled up, when the transcript cannot say which rows of the last layout
+    /// left (see [`DirectAgentView::keep_place_over`]): move the offset by the height those rows had in the last
     /// layout, less the marker's when the trim added it, so the rows under the reader stay where they were. Does
     /// nothing when the last layout did not hold every dropped row (they were added and dropped between two frames).
     fn keep_place(&mut self, trimmed: usize, marker: bool) {
@@ -3117,9 +3436,10 @@ impl Render for DirectAgentView {
             transcript.child(scroller)
         } else {
             let scroller = focus::track(scroller, &self.focus, OnPress::Focus);
-            scroll_stop(
+            scroll_stop_on(
                 transcript.child(scroller),
                 &SharedString::from(TRANSCRIPT_STOP_ID),
+                &self.transcript_stop,
                 &self.scroll,
                 Role::Region,
                 TRANSCRIPT_STOP_LABEL.into(),
@@ -3154,14 +3474,15 @@ impl Render for DirectAgentView {
                     }),
                 )
         });
-        let ended = self.transcript.exited().then(|| {
+        // The calm line where the editor was, once the agent takes no more prompts (R-0HQSX).
+        let ended = self.closed().map(|closed| {
             div()
                 .id(ENDED_ID)
                 .debug_selector(|| ENDED_ID.into())
                 .flex_none()
                 .px(px(PANE_PADDING))
                 .text_color(tone_color(Tone::Dim))
-                .child(ENDED_TEXT)
+                .child(closed.line())
         });
         // Before any snapshot the pane says it is catching up, unless a notice says why it is not.
         let connecting = (self.status_line().is_none()

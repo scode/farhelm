@@ -1,6 +1,6 @@
 +++
 kind = "area"
-scope = "Experimental directly integrated agents (Antigravity (ACP) first): experimental marking (prominent in the launcher, quiet in open sessions), the terminal-styled direct-agent surface and its ask bar, prompt queue and copy, escaping, host-side durability, the bounded journal and its gap notice, the transcript after exit, shell tabs beside it"
+scope = "Experimental directly integrated agents (Antigravity (ACP) first): experimental marking (prominent in the launcher, quiet in open sessions), the terminal-styled direct-agent surface and its ask bar, startup and ready cue, prompt queue and copy, escaping, host-side durability, the bounded journal and its gap notice, the transcript after exit, shell tabs beside it"
 +++
 
 # Directly integrated agents
@@ -26,13 +26,16 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 
 - R-P2FZ3: The surface is local and terminal-styled: flat monospace rows in the terminal palette, a 2-cell status
   gutter, collapsible tool and thought rows, and a sticky turn header with the plan's progress (`plan n/m`).
+- R-0STE1: The direct-agent surface shows whether the agent is connecting, starting, ready for prompts, or failed to
+  start, with a distinct visual transition once startup finishes (and a pre-first-turn ready cue that clears once the
+  first turn begins) (a `/clear`, a failed one, a lost connection, and an accepted gap after a reconnect: detail).
 - R-N40W8: A pending permission request is pinned in an ask bar above the prompt editor, showing the exact command, path
   or diff untruncated and the agent's options, and a choice acts on the option the bar showed; single keys answer it
   only while the editor is empty, after a 400 ms guard, and `Alt+1/2/3` answer it with a draft typed.
-- R-ATSYP: Prompts typed while the agent works queue locally and are sent in order when the turn ends, except to an
-  agent that takes a prompt mid-turn (its harness part says which), which gets each one at once, in order, ending its
-  open turn there (exception in detail); `Esc` in an empty editor cancels the running turn or drops the last queued
-  prompt.
+- R-ATSYP: Prompts typed while the agent is starting or working queue locally and are sent in order once it is ready or
+  the turn ends, except that an agent that takes a prompt mid-turn (its harness part says which) gets each one typed
+  while it works at once, in order, ending its open turn there (exception in detail); `Esc` in an empty editor drops the
+  last queued prompt or cancels the running turn.
 - R-Z6HX9: The agent's replies render as styled monospace markdown with clickable web links and file paths (none that
   contains or touches a visible escape, R-TVR0D), a web link opening on click (or through a tunnel on Cmd-click for a
   remote loopback link in the Mac app, per R-EAST9), subject to hover disclosure (R-99F5K), whatever the terminals' web
@@ -50,7 +53,8 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-RRTQ6: The agent runs on the session's host in a process of Farhelm's own, so a turn continues through supervisor
   restarts and while the desktop app is closed or disconnected.
 - R-VVYHG: The host keeps a bounded transcript in memory only; output lost past its bound shows as an output-gap notice.
-- R-0HQSX: After the agent exits or is stopped, its final transcript stays viewable in the session.
+- R-0HQSX: After the agent exits, is stopped, or fails to open or keep its protocol session, its transcript stays
+  viewable in the session and a calm status line replaces the prompt editor.
 
 ## Rules
 
@@ -103,6 +107,37 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
 review
 
+### R-0STE1: Startup and the ready cue
+
+An agent takes a while to start: a managed checkout may be cloned or updated first, and the agent itself has to set up
+its protocol session. The turn header says where that stands. It reads `connecting…` until the desktop app has the
+session's transcript, `◐ starting…` in amber while the agent sets up, `● ready` in green once it takes prompts, and a
+red line when its setup failed, and the prompt editor's `›` stays dim until the agent is ready. The move from starting
+to ready is the visible transition: the header turns green, the `›` lights up, and an `Agent ready` row appears below
+the transcript, which goes once the first prompt or turn begins; when a launch prompt's turn already runs at that move,
+the header shows that turn instead and no row appears. An earlier conversation the agent replays into the transcript as
+it starts is no turn of this run, so the cue still appears after it. After a Restart the new run starts again from
+`◐ starting…` and gets its own ready cue. A `/clear` opens a fresh conversation, so the cue shows again until that
+conversation's first prompt or turn. Accepted gap: reconnecting to a run whose turns have all aged out of the transcript
+the session keeps shows the cue again too, since what the desktop app then holds shows no turn.
+
+A `/clear` opens a fresh conversation (R-BWGME), and one that fails the run (R-3CZP5) reads as failed in the same words,
+which say that the setup failed rather than naming startup. A failed agent keeps its transcript and takes no prompts
+(R-0HQSX). An agent whose protocol stream ends while its process still runs reads as having lost its connection, in red,
+and is not a failed start. Once the agent exits, the header reads `ended` whatever its startup did.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_header_and_gutter_show_the_agent_starting_then_ready,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ready_cue_shows_before_the_first_turn_and_clears_when_it_begins,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_restart_starts_again_without_the_earlier_runs_startup_notices,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ready_cue_shows_after_a_loads_replay,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_finished_turn_whose_start_was_cut_away_ends_the_ready_cue,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_trim_past_the_runs_turns_does_not_bring_the_ready_cue_back,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_launch_turn_before_ready_holds_the_queue_until_it_ends,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_phase_follows_the_stream_and_a_restart_starts_a_fresh_run,
+review
+
 ### R-N40W8: The ask bar
 
 The ask bar shows the exact command, path or diff the agent asks about, untruncated, and the choice acts on the option
@@ -116,15 +151,20 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_the_who
 
 ### R-ATSYP: The local prompt queue
 
-`Esc` with an empty editor cancels the running turn or drops the last queued prompt. Which agents take a prompt
-mid-turn, and when such a prompt still waits, is their harness part's to say (Antigravity (ACP): R-7SXR6). A prompt sent
-at once has left the editor's queue, so `Esc` cannot take it back.
+While the agent starts, every prompt waits in the desktop app, whatever its harness part says about mid-turn prompts,
+and the waiting prompts go in order once it is ready, or, to an agent that takes prompts only between turns, once the
+turn a launch prompt started there ends. `Esc` with an empty editor drops the last queued prompt, or cancels the running
+turn when nothing is queued. Which agents take a prompt mid-turn, and when such a prompt still waits, is their harness
+part's to say (Antigravity (ACP): R-7SXR6). A prompt sent at once has left the editor's queue, so `Esc` cannot take it
+back.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_drops_the_last_queued_prompt_before_it_cancels_the_turn,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ctrl_c_clears_a_draft_and_then_cancels_the_turn, review
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ctrl_c_clears_a_draft_and_then_cancels_the_turn,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::prompts_typed_while_the_agent_starts_wait_and_go_in_order_once_it_is_ready,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_launch_turn_before_ready_holds_the_queue_until_it_ends, review
 
 ### R-Z6HX9: Markdown and copy
 
@@ -210,6 +250,11 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::an_output_gap_while_no_superviso
 
 ### R-0HQSX: The transcript after exit
 
+How the status line words each of the three cases is the desktop app's (R-F20D9), and what happens to prompts still
+waiting is R-A70GF's.
+
 enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_lost_connection_drops_a_prompt_on_its_way_instead_of_handing_it_back,
 review

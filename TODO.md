@@ -206,13 +206,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
-- **Give a clear visual signal when an ACP agent has started.** With the new experimental ACP support, there is no good
-  signal that the agent has actually started: the transcript shows only the muted pre-start and protocol log lines (the
-  experimental notice, shell startup stderr such as `bash: cannot set terminal process group (-1)` /
-  `bash: no job control in this shell`, and `unhandled usage_update`), and then the agent is just running with no clear
-  "we're running" / ready cue or meaningful visual change in the UI before the first prompt. Plan:
-  `plans/queue/acp-agent-ready-cue.md`.
-
 - **Fix the misaligned prompt input area in experimental ACP sessions.** In the new experimental ACP session view, the
   line editing area is misaligned: the `>` prompt indicator sits at the left on one line while the cursor sits on the
   next line and indented, above the `mode Default` footer, so the input area looks broken.

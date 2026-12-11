@@ -390,6 +390,20 @@ fn the_mid_turn_flag_is_pinned_and_absent_when_clear() {
     assert!(!older.mid_turn_prompts);
 }
 
+/// Why: R-MG4R6. A Restart's separator is the one mark of where the current run's transcript starts, and checkpoints
+/// keep the separators of runs carried long ago. A changed text would leave those unrecognized, and a viewer would
+/// then read an earlier run's checkout notices as the current run's while it starts. The literal is pinned here, so a
+/// change to the constant fails a test that names why it must not change.
+///
+/// Specified: `RESTART_SEPARATOR` reads exactly `Restarted: the conversation continues below`.
+#[test]
+fn the_restart_separator_text_is_pinned() {
+    assert_eq!(
+        RESTART_SEPARATOR,
+        "Restarted: the conversation continues below"
+    );
+}
+
 /// Why: the phase joined the stream with protocol 99 as a required snapshot field and a new tagged event (R-6A50T,
 /// R-MG4R6), and the desktop app matches on these exact strings. A serde attribute change would rename them on the
 /// wire without any other test noticing, and a snapshot that decoded without a phase would leave a viewer guessing

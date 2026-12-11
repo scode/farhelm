@@ -120,8 +120,10 @@ rule: the wrapper must not print anything to its standard output, which carries 
 start it from the **Agent** tab.
 
 In a [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout), the session has no terminal for Git
-to talk to you in. The clone runs without one: its output appears as notices in the transcript, and Git cannot ask you
-for a password, so a clone that needs one fails instead of waiting.
+to talk to you in. The clone runs without one: its output appears as notices in the transcript while the agent starts,
+and Git cannot ask you for a password, so a clone that needs one fails instead of waiting. The notices are hidden once
+the agent is ready, and stay when the clone or the agent's start fails
+([The transcript](/docs/using/work-in-a-session/#the-transcript)).
 
 ### Restart, `$farhelm` and settings
 

@@ -105,3 +105,32 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   that has already shipped, settling the open question between I0344.10 (a shipped version takes no wire-shape addition)
   and I0306.1 (the additive rule every version since 3 has followed); source: resolved on the maintainer's behalf
   2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-11 (R-MG4R6): the summary now says that a Restart's line between runs is an information notice with one shared
+  text that never changes, since checkpoints keep it; the detail already said so, and a test now pins the text; source:
+  the review of PR 3 of the `acp-agent-ready-cue` plan
+- 2026-12-11 (R-6A50T, R-MG4R6): R-6A50T now states that a `session/load` replay carries the conversation's earlier
+  prompts as `UserPrompt` events with no turn of their own, only while the phase is starting, and that no prompt goes to
+  the agent before the phase is ready, so a viewer reads a `UserPrompt` that comes while the agent starts as history.
+  The supervisor already behaved so; the desktop app's queue gate and ready cue now rely on it, and a runtime test pins
+  the order. R-MG4R6's vocabulary names the user's prompt "as sent or as a load replays it"; source: the round-2
+  spec-compliance review of PR 3 of the `acp-agent-ready-cue` plan
+- 2026-12-11 (R-6A50T, R-MG4R6): the step that makes the agent ready tells the move after its own events (R-ZE9PQ), so a
+  prompt sent in it and that prompt's `TurnStarted` come while the phase still reads starting; R-6A50T now says a load's
+  replayed prompts come while starting with no `TurnStarted`, a prompt sent to the agent is always followed by its
+  `TurnStarted`, and a prompt of any later step comes after the move to ready, where it had said no `UserPrompt` comes
+  while starting. R-MG4R6's detail says the supervisor reads the Restart separator too, to keep the current run's
+  checkout notices across a load's replay; source: the round-3 reviews of PR 3 of the `acp-agent-ready-cue` plan
+- 2026-12-11 (R-6A50T, R-MG4R6): reworded both to say the step that makes the agent ready can send several prompts (a
+  launch's initial prompt and prompts held while it started), each relayed with its `TurnStarted` before the move to
+  ready, where they had named a single prompt; no change of meaning; source: the round-4 spec-compliance review of PR 3
+  of the `acp-agent-ready-cue` plan
+- 2026-12-11 (R-6A50T): a sent prompt's `TurnStarted` now comes directly after its `UserPrompt`, with no event between,
+  where the rule had said only that it follows; the supervisor already relayed them back to back, the desktop app
+  decides on the very next event whether a `UserPrompt` while starting is a sent prompt, and the runtime test now pins
+  the adjacency; source: the round-5 spec-compliance review of PR 3 of the `acp-agent-ready-cue` plan
+- 2026-12-11 (R-MG4R6, R-6A50T): R-MG4R6's summary now says the stream carries the phase of the agent's protocol session
+  (starting, ready, failed or lost) and each change of it, which the detail had added without the summary saying so;
+  R-6A50T's summary now says a prompt the readying step sends comes with its `TurnStarted` before the move to ready,
+  which only its detail had said; no change of meaning; source: R-MG4R6's as directed by the landing monitor's answer on
+  the maintainer's behalf, 2026-12-11, and R-6A50T's from the spec-compliance review that followed it in the
+  `acp-agent-ready-cue` plan

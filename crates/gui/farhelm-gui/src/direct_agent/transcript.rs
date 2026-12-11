@@ -34,6 +34,23 @@
 //! of the rest. A drawer the user folded or opened keeps that state ([`Transcript::toggle`]) even as its call finishes
 //! and through a reattach's rebuild, so the defaults never fight the user.
 //!
+//! ## The phase, runs and startup output
+//!
+//! The model keeps the agent's phase ([`DirectAgentPhase`]): the snapshot's on every rebuild, then each live
+//! `PhaseChanged`. Before the first snapshot it has none, which the view reads as still connecting.
+//!
+//! A Restart carries the earlier run's transcript into the new one, below a separator notice
+//! ([`RESTART_SEPARATOR`]); the items after the last separator are the current run's ([`Transcript::run_start`]).
+//! Checkout-preparation notices (a clone's progress, the post-clone command's output, the shell's startup messages) are
+//! there for a start that is under way or failed, and only noise once the agent is ready (R-20EX4, R-P0G71), so the
+//! rows leave them out by run: an earlier run's always, and the current run's once the phase is `Ready` or
+//! `SessionLost`. They stay items, so a phase that would show them again brings them back as they were. Leaving rows
+//! out is a change no event appended, so the rows a phase change hides or shows count with the fold changes
+//! ([`Transcript::fold_rows`]), which keeps the view's new-lines count honest.
+//!
+//! Both bounds (a snapshot's cut and the model's own trim) drop the oldest items first, so a separator never goes while
+//! an earlier run's notice above it stays.
+//!
 //! ## Bounds and the view's cache
 //!
 //! A live attachment only ever adds to the model, and the supervisor's own transcript bound (`TRANSCRIPT_EVENTS` and
@@ -52,13 +69,25 @@
 //! Every change that can change the rows (an event, a fold) bumps [`Transcript::generation`], which is what the view
 //! keys its cache of laid-out rows by, so a frame that changed nothing here (a clock tick, a hover, a scroll) lays out
 //! nothing again.
+//!
+//! ## Rows that leave
+//!
+//! A reader scrolled up keeps their place only if the view knows which of the rows it last drew went away above them:
+//! a trim drops the oldest rows, and the agent becoming ready hides the current run's startup notices, which can sit
+//! anywhere above or below the reader. The view marks each draw ([`Transcript::mark_drawn`]); from then on, every row
+//! that leaves is recorded by its index among the drawn rows ([`Transcript::gone_since_draw`]), so the view can move
+//! the offset by exactly the heights those rows had. The record holds only while every change since the draw removed
+//! rows, appended them at the end, or changed a row in place, which keeps the drawn rows still here in their drawn
+//! order. Any other change (a fold, a phase change that shows notices again, a call above the newest item changing
+//! how many rows it makes, a rebuild) forgets it, and the view falls back to keeping its place over a trim alone, by
+//! count.
 
 use std::collections::HashMap;
 
 use farhelm_proto::direct_agent::{
-    ActiveTurn, DirectAgentOutput, DirectAgentSnapshot, NoticeKind, PermissionOutcome,
-    PermissionRequest, PlanEntry, PlanStatus, QueuedPrompt, SessionMeta, StopReason, ToolBody,
-    ToolKind, ToolLocation, ToolOutcome,
+    ActiveTurn, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, NoticeKind,
+    PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus, QueuedPrompt, RESTART_SEPARATOR,
+    SessionMeta, StopReason, ToolBody, ToolKind, ToolLocation, ToolOutcome,
 };
 
 /// How many body lines an open drawer shows before it says how many more there are: the design's "edits capped at ~12
@@ -158,7 +187,8 @@ pub(crate) struct Transcript {
     plan: Vec<PlanEntry>,
     /// The turn in progress.
     turn: Option<ActiveTurn>,
-    /// The highest turn number seen, by a `TurnStarted` or the snapshot's running turn; `None` before any.
+    /// The current run's highest turn number seen, by a `TurnStarted`, a `TurnFinished` or the snapshot's running
+    /// turn; `None` before any. A Restart separator starts it over, as the new run numbers its turns from 1.
     last_turn: Option<u64>,
     /// How many thoughts each turn has had, for their fold keys (`None`: thoughts outside any turn seen).
     thoughts: HashMap<Option<u64>, usize>,
@@ -167,11 +197,26 @@ pub(crate) struct Transcript {
     /// Every request seen in this attachment, by ID, so a resolution can name the option label it chose.
     seen_asks: HashMap<String, PermissionRequest>,
     /// Prompts the supervisor accepted and holds until the agent can take them, oldest first: the snapshot's
-    /// `queued_prompts`, each gone when its `UserPrompt` comes (or the agent ends). Live, nothing adds to them: a
-    /// prompt the supervisor holds has no event of its own until it is sent.
+    /// `queued_prompts`, each gone when its `UserPrompt` comes (or the agent ends, or its run fails or loses its
+    /// session). Live, nothing adds to them: a prompt the supervisor holds has no event of its own until it is sent.
     held: Vec<QueuedPrompt>,
+    /// The text of a `UserPrompt` that came while the agent starts and may still settle a held prompt, for the one
+    /// event after it. While starting, a `UserPrompt` is either a `session/load` replaying the conversation's history or
+    /// a prompt sent as the agent becomes ready, and only the latter is followed at once by its `TurnStarted` (R-6A50T).
+    /// A replayed prompt whose text matches one the supervisor still holds must not take that prompt off the held list:
+    /// the view would then read the supervisor's queue as empty and send a prompt the user queued, which the supervisor
+    /// would only hold behind the held one, out of Escape's reach. So the held prompt goes when the `TurnStarted`
+    /// follows, and any other next event drops this.
+    settling: Option<String>,
     meta: SessionMeta,
-    /// The agent process ended.
+    /// Where the agent's protocol session stands: the last snapshot's, then each live change. `None` before the
+    /// first snapshot.
+    phase: Option<DirectAgentPhase>,
+    /// The index of the current run's first item: just past the last Restart separator, or 0 with none (see "The
+    /// phase, runs and startup output" in the module docs). Moved down with the items a trim drops.
+    run_start: usize,
+    /// The current run's agent process ended. A Restart separator clears it: an earlier run's `Exited`, carried into
+    /// the new run's transcript, says nothing about the process that runs now.
     exited: bool,
     /// The user's own fold choices, which beat the defaults. Kept across [`Transcript::apply`]'s snapshot rebuilds.
     folds: HashMap<FoldKey, bool>,
@@ -182,6 +227,19 @@ pub(crate) struct Transcript {
     /// The net rows fold changes have added, in all: see [`Transcript::fold_rows`]. Kept across rebuilds, like
     /// `trimmed_rows`.
     fold_rows: isize,
+    /// The rows that left since the view last drew, by their place in what it drew: see
+    /// [`Transcript::gone_since_draw`]. `None` when that is not known.
+    since_draw: Option<SinceDraw>,
+}
+
+/// The rows gone from the view's last layout since it was drawn, for keeping a scrolled-up reader's place (see "Rows
+/// that leave" in the module docs).
+#[derive(Debug, Default)]
+struct SinceDraw {
+    /// How many rows the view drew, the "Earlier transcript not shown" marker left out.
+    drawn: usize,
+    /// The drawn rows that left since, by their index among those `drawn` rows, ascending.
+    gone: Vec<usize>,
 }
 
 impl Transcript {
@@ -204,16 +262,20 @@ impl Transcript {
             trimmed_rows: self.trimmed_rows,
             fold_rows: self.fold_rows,
             earlier_omitted: snapshot.earlier_omitted,
-            plan: snapshot.plan,
-            meta: snapshot.meta,
+            plan: snapshot.plan.clone(),
+            meta: snapshot.meta.clone(),
+            // The snapshot's phase is the authority on every attach: a change made while this view was away reached
+            // only the viewers attached then (R-6A50T).
+            phase: Some(snapshot.phase),
             ..Transcript::default()
         };
         for request in &snapshot.pending_permissions {
             self.seen_asks
                 .insert(request.request_id.clone(), request.clone());
         }
-        // Replayed in order; the snapshot's own state (the turn, the plan, the pending asks, the held prompts) wins
-        // over whatever the replay left, since the replay may be cut at its front. The running turn is not seeded
+        // Replayed in order; the snapshot's own state (the turn, the plan, the metadata, the pending asks, the held
+        // prompts) wins over whatever the replay left, since the replay may be cut at its front and a Restart's carries
+        // the earlier run's plan and metadata updates. The running turn is not seeded
         // before the replay: a thought the cut parted from its `TurnStarted` belongs to no turn seen (FoldKey).
         //
         // The replay's finishes fold their reads again, and those folds are no change the reader saw: counted, every
@@ -223,7 +285,11 @@ impl Transcript {
             self.add(event);
         }
         self.fold_rows = fold_rows;
+        self.plan = snapshot.plan;
+        self.meta = snapshot.meta;
         self.held = snapshot.queued_prompts;
+        // The snapshot's held prompts are the supervisor's current list, so no replayed prompt waits to settle one.
+        self.settling = None;
         self.turn = snapshot.turn;
         if let Some(turn) = snapshot.turn {
             self.last_turn = self.last_turn.max(Some(turn.turn));
@@ -250,13 +316,29 @@ impl Transcript {
         // The rows the dropped items made as last drawn (their folds as they stand), for the view's pill and scroll
         // position. Laid out here only on a trim, which the slack above keeps rare.
         let mut dropped = Vec::new();
-        for item in &self.items[..drop] {
-            self.item_rows(item, &mut dropped);
+        for (index, item) in self.items[..drop].iter().enumerate() {
+            self.item_rows(index, item, &mut dropped);
         }
         self.trimmed_rows += dropped.len();
+        self.left(0..dropped.len());
         self.items.drain(..drop);
+        self.run_start = self.run_start.saturating_sub(drop);
         self.bytes = bytes;
         self.earlier_omitted = true;
+    }
+
+    /// Take a sent prompt off the held list. The supervisor sends what it holds in order, so the prompt sent is the
+    /// first held one with its text.
+    ///
+    /// Accepted gap: the launch prompt is sent apart from the held list, and its `UserPrompt` and `TurnStarted` look
+    /// like a held prompt's. When a prompt held while the agent starts has the launch prompt's exact text, the launch
+    /// prompt takes it off this list, so the view reads the supervisor's queue as empty early and sends the user's own
+    /// queued prompts on to the supervisor, where Escape can no longer take them back. Each is still delivered once and
+    /// in order. Telling them apart needs the supervisor's held list at Ready, which the wire does not carry.
+    fn settle_held(&mut self, text: &str) {
+        if let Some(held) = self.held.iter().position(|held| held.text == text) {
+            self.held.remove(held);
+        }
     }
 
     /// Push a new item, counting its text.
@@ -266,17 +348,41 @@ impl Transcript {
     }
 
     /// Add one non-snapshot event. A snapshot inside a snapshot's transcript is refused by the codec, and is ignored
-    /// here, as is a phase change, which is no transcript row.
+    /// here. A phase change adds no item, but can hide or show the current run's startup notices.
     fn add(&mut self, event: DirectAgentOutput) {
+        // Whatever comes next decides a starting agent's `UserPrompt`: only its `TurnStarted` makes it a sent one.
+        let settling = self.settling.take();
         match event {
             DirectAgentOutput::Snapshot(_) => {}
-            // The session's phase (protocol 99) is carried on the wire before the view shows it; until it does, a
-            // change of it adds nothing.
-            DirectAgentOutput::PhaseChanged { .. } => {}
+            DirectAgentOutput::PhaseChanged { phase } => {
+                // The notices it hides or shows are no output that arrived: they count as a fold change, as a read
+                // folding as it finishes does (see "The phase, runs and startup output" in the module docs).
+                let shown = self.startup_positions();
+                self.phase = Some(phase);
+                // A run that failed or lost its session takes no more prompts, and what the supervisor held is dropped
+                // (R-D4659) while the process lives on: as on an exit, none of it can reach the agent, so none of it
+                // stays drawn as `queued at the agent`.
+                if matches!(
+                    phase,
+                    DirectAgentPhase::Failed | DirectAgentPhase::SessionLost
+                ) {
+                    self.held.clear();
+                }
+                let after = self.startup_rows();
+                self.fold_rows += row_delta(shown.len(), after);
+                if after == 0 {
+                    self.left(shown);
+                } else if after != shown.len() {
+                    self.since_draw = None;
+                }
+            }
             DirectAgentOutput::UserPrompt { text, attachments } => {
-                // The supervisor sends what it holds in order, so this prompt is the first held one with its text.
-                if let Some(held) = self.held.iter().position(|held| held.text == text) {
-                    self.held.remove(held);
+                // A starting agent's prompt may be a load's replay, so it settles nothing until its turn starts
+                // ([`Transcript::settling`]); once the agent is ready, every `UserPrompt` is a prompt sent.
+                if self.phase == Some(DirectAgentPhase::Starting) {
+                    self.settling = Some(text.clone());
+                } else {
+                    self.settle_held(&text);
                 }
                 self.push(Item::Prompt { text, attachments });
             }
@@ -368,6 +474,9 @@ impl Transcript {
                 turn,
                 started_at_ms,
             } => {
+                if let Some(text) = settling {
+                    self.settle_held(&text);
+                }
                 self.last_turn = self.last_turn.max(Some(turn));
                 self.turn = Some(ActiveTurn {
                     turn,
@@ -378,13 +487,27 @@ impl Transcript {
             DirectAgentOutput::TurnFinished {
                 turn, stop_reason, ..
             } => {
+                // A finish whose start the bound cut away still says the run had this turn.
+                self.last_turn = self.last_turn.max(Some(turn));
                 if self.turn.is_some_and(|active| active.turn == turn) {
                     self.turn = None;
                 }
                 self.push(Item::TurnFinished { turn, stop_reason });
             }
             DirectAgentOutput::SessionMetaUpdated(meta) => self.meta = meta,
-            DirectAgentOutput::Notice { kind, text } => self.push(Item::Notice { kind, text }),
+            DirectAgentOutput::Notice { kind, text } => {
+                let separator = kind == NoticeKind::Info && text == RESTART_SEPARATOR;
+                self.push(Item::Notice { kind, text });
+                // A Restart's separator: what follows is the new run's, and so is the lifecycle. The earlier run's
+                // exit, turn and turn count stay in its rows but say nothing of the process that runs now; a
+                // snapshot's own turn, applied after its replay, still wins (see `rebuild`).
+                if separator {
+                    self.run_start = self.items.len();
+                    self.exited = false;
+                    self.turn = None;
+                    self.last_turn = None;
+                }
+            }
             DirectAgentOutput::OutputGap { omitted } => self.push(Item::Gap { omitted }),
             DirectAgentOutput::Exited { code, signal } => {
                 self.exited = true;
@@ -407,8 +530,12 @@ impl Transcript {
     /// A finish (`finishes`) can flip the drawer's default: a finished read, search, fetch or think folds. When it
     /// does, every row the drawer gains or loses with it counts as a fold change ([`Transcript::fold_rows`]), the body
     /// the finish brought included, since a body folded away as it arrives is nothing new to the reader. Nothing else
-    /// changes a call's default (it follows only the outcome), so only a finish is measured, which keeps a streaming
-    /// call's every update from laying its drawer out twice.
+    /// changes a call's default (it follows only the outcome), so for the fold count only a finish is measured.
+    ///
+    /// A call above the newest item is measured on every update while the view's record of the rows that left since
+    /// its last draw stands ("Rows that leave" in the module docs): if its row count changes, every row below it moves
+    /// and the record is dropped; if not, the record holds. The newest item, which a streaming call usually is, is never
+    /// measured for this, since a change there moves no row the record names.
     fn update_tool(&mut self, id: &str, finishes: bool, change: impl FnOnce(&mut ToolCall)) {
         let Some(index) = self
             .items
@@ -419,7 +546,8 @@ impl Transcript {
         };
         let item = &self.items[index];
         let was_open = self.open(item).unwrap_or(false);
-        let rows_before = finishes.then(|| self.row_count(item, was_open));
+        let watched = index + 1 != self.items.len() && self.since_draw.is_some();
+        let rows_before = (finishes || watched).then(|| self.row_count(item, was_open));
         let before = item_bytes(item);
         if let Item::Tool(call) = &mut self.items[index] {
             change(call);
@@ -427,14 +555,28 @@ impl Transcript {
         let item = &self.items[index];
         let after = item_bytes(item);
         let open = self.open(item).unwrap_or(false);
-        let folded = match rows_before {
-            Some(rows_before) if open != was_open => {
-                row_delta(rows_before, self.row_count(item, open))
+        let rows_after = match rows_before {
+            Some(_) if watched || open != was_open => Some(self.row_count(item, open)),
+            _ => None,
+        };
+        let folded = match (rows_before, rows_after) {
+            (Some(rows_before), Some(rows_after)) if finishes && open != was_open => {
+                row_delta(rows_before, rows_after)
             }
             _ => 0,
         };
         self.bytes = self.bytes + after - before;
         self.fold_rows += folded;
+        // A call above the newest item that changed how many rows it makes moves every row below it; the drawn rows'
+        // places are then no longer known. That holds for a call below the reader too, so its growth also drops the
+        // record of startup notices hidden above the reader in the same frame, and the view falls back to keeping the
+        // reader's place against trimmed rows alone: the notices' rows leave and the rows below move up. That is an
+        // accepted gap (R-Q76YA), since it needs a `session/load` replay's tool update to change a watched call's rows
+        // in the very frame the move to ready hides the notices. A reattach whose snapshot first says ready is the
+        // same gap by another route: a rebuild keeps no record at all.
+        if folded != 0 || (watched && rows_before != rows_after) {
+            self.since_draw = None;
+        }
     }
 
     // ---- What the view reads ----------------------------------------------------------------------------------------
@@ -468,9 +610,10 @@ impl Transcript {
     }
 
     /// The net rows that fold changes have added to [`Transcript::rows`] since the model was made, rebuilds included: a
-    /// drawer the user opened or folded ([`Transcript::toggle`]), and a call whose finish flipped its drawer's default.
-    /// Negative when more rows were folded away than opened. The view takes it out of the rows it counts as appended,
-    /// so opening a drawer reads as nothing new and a read folding as it finishes hides nothing that arrives after.
+    /// drawer the user opened or folded ([`Transcript::toggle`]), a call whose finish flipped its drawer's default, and
+    /// the startup notices a live phase change hid or showed again. Negative when more rows were folded away than
+    /// opened. The view takes it out of the rows it counts as appended, so opening a drawer reads as nothing new and a
+    /// read folding as it finishes, or startup output hiding once the agent is ready, hides nothing that arrives after.
     pub(crate) fn fold_rows(&self) -> isize {
         self.fold_rows
     }
@@ -538,6 +681,130 @@ impl Transcript {
         self.exited
     }
 
+    /// Where the agent's protocol session stands, as the last snapshot or live change said; `None` before the first
+    /// snapshot.
+    pub(crate) fn phase(&self) -> Option<DirectAgentPhase> {
+        self.phase
+    }
+
+    /// Whether the current run has had no turn yet that this model saw: none runs, and no turn's start or end came
+    /// since the last Restart separator ([`Transcript::last_turn`], which the separator starts over). What the ready
+    /// cue and the turn header's `ready` ask, so a Restart whose transcript carries earlier turns still reads as
+    /// freshly ready.
+    ///
+    /// It reads the run's turn count, not the rows the model keeps, so a trim that drops the run's turn records during
+    /// a live attachment never makes the run fresh again. A rebuild counts from what its snapshot holds (the retained
+    /// transcript and the running turn), so two cases read as fresh by design: a reattach whose retained transcript
+    /// holds no turn of the run, and a `/clear`, whose new conversation's snapshot holds no turn. Both are true: the
+    /// agent is ready and the conversation on screen has had no turn.
+    ///
+    /// Prompts are no evidence: a run that opened its conversation by loading it gets the conversation's earlier
+    /// prompts replayed, with no turn of their own (R-6A50T), and a prompt this run sent is followed by its turn's
+    /// start at once. A finished turn counts even when the bound cut its start away. The view adds what only it knows:
+    /// a prompt on its way, queued, held, or relayed without its turn's start yet.
+    pub(crate) fn fresh_run(&self) -> bool {
+        self.turn.is_none() && self.last_turn.is_none()
+    }
+
+    // ---- Startup output ---------------------------------------------------------------------------------------------
+
+    /// Whether the item at `index` is drawn: everything is, but a checkout-preparation notice of an earlier run, or of
+    /// the current run once its startup output is hidden (see "The phase, runs and startup output" in the module docs).
+    fn shown(&self, index: usize, item: &Item) -> bool {
+        !is_checkout_prep(item) || (index >= self.run_start && !self.startup_hidden())
+    }
+
+    /// Whether the current run's startup output is hidden: once the agent is ready, or its session was lost after it
+    /// was. A start under way or failed keeps it, since it is what says how the start is going or why it failed.
+    fn startup_hidden(&self) -> bool {
+        match self.phase {
+            Some(DirectAgentPhase::Ready | DirectAgentPhase::SessionLost) => true,
+            Some(DirectAgentPhase::Starting | DirectAgentPhase::Failed) | None => false,
+        }
+    }
+
+    /// The rows the current run's checkout-preparation notices make as the phase now has them shown: the rows a phase
+    /// change can hide or bring back.
+    fn startup_rows(&self) -> usize {
+        if self.startup_hidden() {
+            return 0;
+        }
+        self.items[self.run_start.min(self.items.len())..]
+            .iter()
+            .filter(|item| is_checkout_prep(item))
+            .map(|item| self.row_count(item, false))
+            .sum()
+    }
+
+    /// Where the rows of [`Transcript::startup_rows`] stand among [`Transcript::rows`] now, the marker left out: what
+    /// a phase change that hides them takes away.
+    fn startup_positions(&self) -> Vec<usize> {
+        if self.startup_hidden() {
+            return Vec::new();
+        }
+        let mut positions = Vec::new();
+        let mut at = 0;
+        for (index, item) in self.items.iter().enumerate() {
+            if !self.shown(index, item) {
+                continue;
+            }
+            let count = self.row_count(item, self.open(item).unwrap_or(false));
+            if index >= self.run_start && is_checkout_prep(item) {
+                positions.extend(at..at + count);
+            }
+            at += count;
+        }
+        positions
+    }
+
+    // ---- Rows that leave --------------------------------------------------------------------------------------------
+
+    /// The view drew `drawn` rows (the marker left out): from now on, rows that leave are told by their place among
+    /// those (see "Rows that leave" in the module docs).
+    pub(crate) fn mark_drawn(&mut self, drawn: usize) {
+        self.since_draw = Some(SinceDraw {
+            drawn,
+            gone: Vec::new(),
+        });
+    }
+
+    /// The rows of the view's last draw that have left since (a trim dropped them, or the agent becoming ready hid
+    /// them), by their index among the rows it drew, the marker left out, ascending. `None` when the places are not
+    /// known: nothing was marked yet, a rebuild came, or a change moved rows above others (a fold, a phase change
+    /// that showed rows, a call above the newest item changing its row count).
+    pub(crate) fn gone_since_draw(&self) -> Option<&[usize]> {
+        self.since_draw.as_ref().map(|since| since.gone.as_slice())
+    }
+
+    /// The rows at `positions` in [`Transcript::rows`] now (the marker left out) are leaving: record those the view
+    /// drew by their place in what it drew. Rows that only came after the draw are no row it drew, so they are left
+    /// out. Every change since the draw removed rows or appended them (any other forgets the places), so the drawn
+    /// rows still here keep their order, and the `n`th row now is the `n`th drawn row not yet gone, if any.
+    fn left(&mut self, positions: impl IntoIterator<Item = usize>) {
+        let Some(since) = self.since_draw.as_mut() else {
+            return;
+        };
+        let mut positions = positions.into_iter().peekable();
+        let mut now = 0;
+        let mut gone = since.gone.iter().copied().peekable();
+        let mut leaving = Vec::new();
+        for drawn in 0..since.drawn {
+            if gone.next_if_eq(&drawn).is_some() {
+                continue;
+            }
+            let Some(&next) = positions.peek() else {
+                break;
+            };
+            if next == now {
+                leaving.push(drawn);
+                positions.next();
+            }
+            now += 1;
+        }
+        since.gone.extend(leaving);
+        since.gone.sort_unstable();
+    }
+
     // ---- Folding ----------------------------------------------------------------------------------------------------
 
     /// Whether the drawer for `item` is open now: the user's choice if they made one, otherwise the design's default.
@@ -576,6 +843,7 @@ impl Transcript {
             .sum::<isize>();
         self.folds.insert(key.clone(), open);
         self.fold_rows += folded;
+        self.since_draw = None;
         self.generation += 1;
     }
 
@@ -591,15 +859,18 @@ impl Transcript {
                 "Earlier transcript not shown",
             ));
         }
-        for item in &self.items {
-            self.item_rows(item, &mut rows);
+        for (index, item) in self.items.iter().enumerate() {
+            self.item_rows(index, item, &mut rows);
         }
         rows
     }
 
-    /// The rows one item makes, appended to `rows`.
-    fn item_rows(&self, item: &Item, rows: &mut Vec<Row>) {
-        self.laid_out(item, self.open(item).unwrap_or(false), rows);
+    /// The rows the item at `index` makes, appended to `rows`: none for one that is not shown
+    /// ([`Transcript::shown`]).
+    fn item_rows(&self, index: usize, item: &Item, rows: &mut Vec<Row>) {
+        if self.shown(index, item) {
+            self.laid_out(item, self.open(item).unwrap_or(false), rows);
+        }
     }
 
     /// How many rows `item` makes with its drawer open or folded as `open` says (ignored for an item that is no
@@ -718,6 +989,17 @@ impl Transcript {
             )),
         }
     }
+}
+
+/// Whether `item` is a checkout-preparation notice.
+fn is_checkout_prep(item: &Item) -> bool {
+    matches!(
+        item,
+        Item::Notice {
+            kind: NoticeKind::CheckoutPrep,
+            ..
+        }
+    )
 }
 
 /// The rows a fold change added, from the row counts before and after it: negative when it folded rows away.
@@ -1666,6 +1948,81 @@ mod tests {
         );
     }
 
+    /// Why: a run that failed or lost its session takes no more prompts, and what the supervisor held is dropped
+    /// (R-D4659) while the agent process lives on, so the held list must empty then as it does on an exit, or the
+    /// pane draws dropped prompts as still waiting at the agent.
+    ///
+    /// Spec: a snapshot holding `a`, then a live `Failed`, leaves none held; the same for a live `SessionLost`; a live
+    /// `Ready` leaves `a` held.
+    #[test]
+    fn held_prompts_leave_when_the_run_fails_or_loses_its_session() {
+        for (phase, kept) in [
+            (DirectAgentPhase::Failed, 0),
+            (DirectAgentPhase::SessionLost, 0),
+            (DirectAgentPhase::Ready, 1),
+        ] {
+            let mut transcript = Transcript::default();
+            transcript.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+                queued_prompts: vec![QueuedPrompt {
+                    text: "a".into(),
+                    attachments: Vec::new(),
+                }],
+                ..match snapshot(Vec::new()) {
+                    DirectAgentOutput::Snapshot(snapshot) => snapshot,
+                    _ => unreachable!("snapshot() makes a snapshot"),
+                }
+            }));
+            transcript.apply(DirectAgentOutput::PhaseChanged { phase });
+            assert_eq!(transcript.held().len(), kept, "{phase:?}");
+        }
+    }
+
+    /// Why: R-6A50T. While the agent starts, a `UserPrompt` is either a `session/load` replaying history or a prompt
+    /// sent as the agent becomes ready, and only a sent one is followed at once by its `TurnStarted`. A replayed prompt
+    /// whose text matches a held one must leave it held, or the view reads the supervisor's queue as emptier than it
+    /// is and sends a prompt the user could still have taken back.
+    ///
+    /// Spec: a starting snapshot holding `a` and `b`; a `UserPrompt` for `b` then a reply leaves both held; a
+    /// `UserPrompt` for `b` then another `UserPrompt` leaves both held; a `UserPrompt` for `a` then `TurnStarted` leaves
+    /// `b`.
+    #[test]
+    fn a_starting_agents_prompt_settles_a_held_one_only_with_its_turn() {
+        let mut transcript = Transcript::default();
+        transcript.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+            phase: DirectAgentPhase::Starting,
+            queued_prompts: ["a", "b"]
+                .map(|text| QueuedPrompt {
+                    text: text.into(),
+                    attachments: Vec::new(),
+                })
+                .into(),
+            ..match snapshot(Vec::new()) {
+                DirectAgentOutput::Snapshot(snapshot) => snapshot,
+                _ => unreachable!("snapshot() makes a snapshot"),
+            }
+        }));
+        let held = |transcript: &Transcript| -> Vec<String> {
+            transcript
+                .held()
+                .iter()
+                .map(|held| held.text.clone())
+                .collect()
+        };
+        transcript.apply(prompt("b"));
+        transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            text: "earlier".into(),
+        });
+        assert_eq!(held(&transcript), ["a", "b"]);
+        transcript.apply(prompt("b"));
+        transcript.apply(prompt("a"));
+        assert_eq!(held(&transcript), ["a", "b"]);
+        transcript.apply(DirectAgentOutput::TurnStarted {
+            turn: 1,
+            started_at_ms: 1,
+        });
+        assert_eq!(held(&transcript), ["b"]);
+    }
+
     /// Why: a prompt the supervisor holds until the agent is free has no event of its own, so the snapshot's
     /// `queued_prompts` is the only record of it; the view shows it as waiting at the agent, and settles a prompt a
     /// reattach cut off against it. It must leave that list exactly when its `UserPrompt` says the supervisor sent it,
@@ -1838,5 +2195,202 @@ mod tests {
                 (RowText::Host("make all".into()), Block::Code, Mark::None),
             ]
         );
+    }
+
+    // ---- The phase, runs and startup output ----------------------------------------------------------------------
+
+    /// A notice of `kind` saying `text`.
+    fn notice(kind: NoticeKind, text: &str) -> DirectAgentOutput {
+        DirectAgentOutput::Notice {
+            kind,
+            text: text.into(),
+        }
+    }
+
+    /// The separator a Restart puts between the carried run and the new one.
+    fn restarted() -> DirectAgentOutput {
+        notice(NoticeKind::Info, RESTART_SEPARATOR)
+    }
+
+    /// A snapshot in `phase` holding `transcript`.
+    fn in_phase(phase: DirectAgentPhase, transcript: Vec<DirectAgentOutput>) -> DirectAgentOutput {
+        match snapshot(transcript) {
+            DirectAgentOutput::Snapshot(snapshot) => {
+                DirectAgentOutput::Snapshot(DirectAgentSnapshot { phase, ..snapshot })
+            }
+            _ => unreachable!("snapshot() makes a snapshot"),
+        }
+    }
+
+    /// A live phase change.
+    fn phase(phase: DirectAgentPhase) -> DirectAgentOutput {
+        DirectAgentOutput::PhaseChanged { phase }
+    }
+
+    /// Why: output from preparing a session (a clone's progress, shell startup messages) is what tells a user how a
+    /// start is going and why it failed, and only noise once the agent is ready (R-20EX4, R-P0G71). A Restart carries
+    /// the earlier run's transcript, startup notices included, and starting or failing again must never bring those
+    /// back: they describe a start that is over. The phase decides only for the current run.
+    ///
+    /// Spec: in a snapshot whose transcript holds run 1's checkout notice (two lines), a prompt, the Restart separator
+    /// and run 2's checkout notice, the rows hold run 2's notice but not run 1's while `Starting` and while `Failed`,
+    /// and neither once `Ready` or `SessionLost`; an `Info` notice is never hidden, and the separator stays drawn.
+    #[test]
+    fn startup_notices_hide_per_run_and_once_the_agent_is_ready() {
+        let carried = || {
+            vec![
+                notice(NoticeKind::CheckoutPrep, "run 1 cloning\nrun 1 done"),
+                prompt("hello"),
+                restarted(),
+                notice(NoticeKind::CheckoutPrep, "run 2 cloning"),
+                notice(NoticeKind::Info, "an agent update"),
+            ]
+        };
+        let shown = |phase_now: DirectAgentPhase| {
+            let mut transcript = Transcript::default();
+            transcript.apply(in_phase(phase_now, carried()));
+            texts(&transcript.rows())
+        };
+        let restarted_text = RESTART_SEPARATOR.to_owned();
+        for starting_or_failed in [DirectAgentPhase::Starting, DirectAgentPhase::Failed] {
+            assert_eq!(
+                shown(starting_or_failed),
+                [
+                    "hello",
+                    restarted_text.as_str(),
+                    "run 2 cloning",
+                    "an agent update"
+                ],
+                "{starting_or_failed:?}"
+            );
+        }
+        for ready_or_lost in [DirectAgentPhase::Ready, DirectAgentPhase::SessionLost] {
+            assert_eq!(
+                shown(ready_or_lost),
+                ["hello", restarted_text.as_str(), "an agent update"],
+                "{ready_or_lost:?}"
+            );
+        }
+    }
+
+    /// Why: the view counts as new output the rows appended since the reader left the bottom, from the row total less
+    /// the net rows changes other than output added (R-Q76YA). Startup notices hiding as the agent becomes ready, or
+    /// coming back as a run fails, change the total with nothing arriving; uncounted, they would hide that many new
+    /// rows from the count, or pass for new ones.
+    ///
+    /// Spec: with a three-line startup notice while `Starting`, a live `Ready` takes three rows away and counts minus
+    /// three as a fold change, a live `Failed` brings them back and counts them, a repeated phase counts nothing, and
+    /// the rows less the fold count (what the view counts as appended) never moves; a rebuild from a `Ready` snapshot
+    /// keeps the count it had.
+    #[test]
+    fn a_phase_change_that_hides_startup_notices_is_no_new_output() {
+        let mut transcript = Transcript::default();
+        transcript.apply(in_phase(
+            DirectAgentPhase::Starting,
+            vec![notice(NoticeKind::CheckoutPrep, "one\ntwo\nthree")],
+        ));
+        let appended = |t: &Transcript| t.rows().len().cast_signed() - t.fold_rows();
+        assert_eq!(
+            transcript.rows().len(),
+            3,
+            "the premise: the notice is drawn"
+        );
+        let base = appended(&transcript);
+        transcript.apply(phase(DirectAgentPhase::Ready));
+        assert_eq!((transcript.rows().len(), transcript.fold_rows()), (0, -3));
+        assert_eq!(appended(&transcript), base);
+        transcript.apply(phase(DirectAgentPhase::Ready));
+        assert_eq!(transcript.fold_rows(), -3, "no change, nothing counted");
+        transcript.apply(phase(DirectAgentPhase::Failed));
+        assert_eq!((transcript.rows().len(), transcript.fold_rows()), (3, 0));
+        assert_eq!(appended(&transcript), base);
+        transcript.apply(in_phase(
+            DirectAgentPhase::Ready,
+            vec![notice(NoticeKind::CheckoutPrep, "one\ntwo\nthree")],
+        ));
+        assert_eq!(transcript.fold_rows(), 0, "a rebuild changes no fold count");
+    }
+
+    /// Why: the view's ready cue and its `● ready` header mean the agent can take its first prompt in this run, and a
+    /// Restart carries the earlier run's turns; if they asked the whole transcript, a restarted agent would never read
+    /// as freshly ready. A prompt is no evidence of a turn in this run: a `session/load` replays the conversation's
+    /// earlier prompts with no turns of their own. The earlier run's exit and turn count are its own too: carried
+    /// over, the exit closed the new run's editor for good. A snapshot rebuild must also take its phase, plan and
+    /// metadata from the snapshot: a live change it missed while away reached only the viewers attached then, and a
+    /// Restart's carried transcript holds the earlier run's plan and metadata updates.
+    ///
+    /// Spec: before any snapshot the phase is unknown; a snapshot's phase is the model's, and a live change replaces
+    /// it; a run with no turn is fresh, a prompt alone leaves it fresh, and a finished turn whose start is missing ends
+    /// it; a Restart separator starts a fresh run again whatever came before it, with no exit and no last turn, and
+    /// the snapshot's empty plan and metadata stand over the earlier run's replayed updates; a running turn is never
+    /// fresh.
+    #[test]
+    fn the_phase_follows_the_stream_and_a_restart_starts_a_fresh_run() {
+        let mut transcript = Transcript::default();
+        assert_eq!(transcript.phase(), None);
+        transcript.apply(in_phase(DirectAgentPhase::Starting, Vec::new()));
+        assert_eq!(transcript.phase(), Some(DirectAgentPhase::Starting));
+        assert!(transcript.fresh_run());
+        transcript.apply(phase(DirectAgentPhase::Ready));
+        assert_eq!(transcript.phase(), Some(DirectAgentPhase::Ready));
+        transcript.apply(prompt("first"));
+        assert!(transcript.fresh_run(), "a prompt alone is no turn");
+        transcript.apply(DirectAgentOutput::TurnFinished {
+            turn: 4,
+            stop_reason: StopReason::EndTurn,
+            finished_at_ms: 1,
+        });
+        assert!(
+            !transcript.fresh_run(),
+            "a finished turn ends the fresh run"
+        );
+        assert_eq!(transcript.last_turn(), Some(4));
+        transcript.apply(in_phase(
+            DirectAgentPhase::Starting,
+            vec![
+                prompt("first"),
+                DirectAgentOutput::TurnStarted {
+                    turn: 7,
+                    started_at_ms: 0,
+                },
+                DirectAgentOutput::PlanUpdated {
+                    entries: vec![PlanEntry {
+                        content: "the earlier run's plan".into(),
+                        status: PlanStatus::Pending,
+                    }],
+                },
+                DirectAgentOutput::SessionMetaUpdated(SessionMeta {
+                    current_mode: Some("earlier".into()),
+                    ..SessionMeta::default()
+                }),
+                DirectAgentOutput::Exited {
+                    code: Some(0),
+                    signal: None,
+                },
+                restarted(),
+            ],
+        ));
+        assert_eq!(
+            transcript.phase(),
+            Some(DirectAgentPhase::Starting),
+            "the snapshot's phase wins"
+        );
+        assert!(
+            transcript.fresh_run(),
+            "the run after the separator has had nothing yet"
+        );
+        assert!(!transcript.exited(), "the earlier run's exit is its own");
+        assert_eq!(transcript.last_turn(), None, "so is its turn count");
+        assert_eq!(
+            transcript.plan_progress(),
+            None,
+            "the snapshot's plan stands"
+        );
+        assert_eq!(transcript.meta().current_mode, None, "and its metadata");
+        transcript.apply(DirectAgentOutput::TurnStarted {
+            turn: 2,
+            started_at_ms: 0,
+        });
+        assert!(!transcript.fresh_run());
     }
 }

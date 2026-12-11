@@ -595,6 +595,11 @@ retired: R-ZP6WB
   spare take, post-clone command) runs non-interactively, with Git's terminal prompts off and its output shown as
   notices before the agent's protocol takes over the pipes, since such a session has no terminal; source: maintainer
   decision 2026-12-08, on the planning questions page of the `directly-integrated-harnesses-acp` plan
+- 2026-12-10 (R-20EX4, R-P0G71): the maintainer approved, word for word, that a directly integrated agent's checkout
+  preparation notices show while the agent starts and on failure and are hidden once it is ready, rather than filtering
+  the output's text or folding it into a drawer of its own. The details add that a lost connection hides them as being
+  ready does, and that an earlier run's notices stay hidden after a Restart; source: maintainer decision 2026-12-10,
+  planning of acp-agent-ready-cue
 
 ## Sessions list and session view
 
@@ -1048,6 +1053,23 @@ retired: R-EPPK8
   two additions the approval allowed (the desktop app's one-prompt-in-flight wait stays in its own module rules). Review
   later added "(exception in detail)" to the summary and "and when such a prompt still waits" to that pointer, with no
   change of meaning; source: maintainer decision 2026-12-10, planning of antigravity-acp-mid-turn-prompts
+- 2026-12-10 (R-0STE1): the maintainer approved, word for word, a new rule that the direct-agent surface shows whether
+  the agent is connecting, starting, ready for prompts or failed to start, with a visible transition once startup
+  finishes and a ready cue before the first turn, choosing a turn-header state, the prompt editor's gutter lighting up
+  and an `Agent ready` row until the first turn begins as the cue. The detail adds that a `/clear` whose setup fails
+  reads as failed in the same words, which therefore name a failed setup rather than a failed start, since a failed
+  `/clear` leaves the agent as unable to take prompts as a failed start does; source: maintainer decision 2026-12-10,
+  planning of acp-agent-ready-cue (the `/clear` wording: the executing session, widening no further than the approved
+  meaning)
+- 2026-12-10 (R-ATSYP): the maintainer approved, word for word, that prompts typed while the agent is starting queue
+  locally and go in order once it is ready, and the reordered `Esc` clause (drop the last queued prompt, or cancel the
+  running turn). Main had meanwhile added the mid-turn exception, so the summary merges both approved texts, with the
+  exception limited to prompts typed while the agent works; the detail adds that the starting queue holds whatever the
+  harness part says about mid-turn prompts; source: maintainer decision 2026-12-10, planning of acp-agent-ready-cue, as
+  merged by the plan's orchestrating session
+- 2026-12-10 (R-0HQSX): the maintainer approved, word for word, that an agent that fails to open or keep its protocol
+  session leaves its transcript viewable as an exited one does, with a calm status line in place of the prompt editor;
+  source: maintainer decision 2026-12-10, planning of acp-agent-ready-cue
 - 2026-12-11 (R-QHC43): added the direct-agent surface's slash-command menu: built-in `/clear`, `/model` and `/effort`
   plus the agent's own commands, opened by typing `/` at the start of a one-line prompt, with the active model and
   effort shown beside the mode in the status line. `/mode` was left out of this first slice, and an unknown `/command`
@@ -1057,6 +1079,40 @@ retired: R-EPPK8
   Restart starts again from the launch's model and effort and Restart with opens on the launch's settings, rather than
   carrying the choice across Restart, which stays a possible follow-up; source: the landing monitor's answer on the
   maintainer's behalf 2026-12-11 (a decision to revisit), to the block of the `acp-slash-commands` plan
+- 2026-12-11 (R-0STE1, R-0HQSX, R-20EX4): pointed R-0STE1's summary at its detail for a failed `/clear` and a lost
+  connection, said in its detail that an earlier conversation the agent replays as it starts is no turn of this run, so
+  the ready cue still appears after it (the desktop app first read replayed prompts as turns and showed no cue after a
+  load), and replaced R-0HQSX's sentence on prompts still waiting with a pointer to R-A70GF, which owns what happens to
+  them, and said in R-20EX4's detail that the new run's notices show also when the agent continues its conversation by
+  replaying it (a load had dropped them, against the approved summary); no change of the approved meaning; source:
+  review of the acp-agent-ready-cue plan's desktop change, fixed by its executing session
+- 2026-12-11 (R-0STE1): said in its detail that a `/clear`'s fresh conversation shows the ready cue again until its
+  first prompt or turn, since the approved pre-first-turn cue reads per conversation (no change of the approved
+  meaning), and that reconnecting to a run whose turns have all aged out of the session's transcript shows it again too,
+  since the desktop app counts turns from what it holds. That second case does change the approved meaning, under which
+  the cue clears once the first turn begins: the maintainer's delegate (the landing monitor) accepted it at landing on
+  2026-12-11 as a gap, a decision to revisit, rather than adding a "this run has had a turn" flag to the protocol, and
+  the summary now points at both cases; source: spec-compliance review of the acp-agent-ready-cue plan's desktop change,
+  added by its executing session; accepted by the landing monitor's answer on the maintainer's behalf, 2026-12-11
+- 2026-12-11 (R-ATSYP): said in its detail that, to an agent that takes prompts only between turns, prompts typed while
+  it starts wait for the turn a launch prompt started there to end, which the approved summary ("once it is ready or the
+  turn ends") already covers; no change of the approved meaning; source: spec-compliance review of the
+  acp-agent-ready-cue plan's desktop change, added by its executing session
+- 2026-12-11 (R-0STE1, R-20EX4): corrected R-0STE1's detail, which gave a failed `/clear` reading as failed the reason
+  that a `/clear` sets up a new protocol session; it opens a fresh conversation in the same protocol session (R-BWGME),
+  and reads as failed when that fails the run (R-3CZP5). R-20EX4's detail now says an earlier run's notices are hidden
+  after a Restart, where "stay hidden" missed a failed earlier run whose notices were showing; no change of the approved
+  meaning; source: the whole-stack spec-compliance review of the acp-agent-ready-cue plan
+- 2026-12-11 (R-0HQSX): moved the status line's wording duties (say which of exit, failed setup or lost connection
+  happened, without blame and without promising a way back) out of the rule's detail into the desktop app's direct-agent
+  module contract (R-F20D9), since the approved summary carries none of them; the detail now points there and at
+  R-A70GF. No change of the approved meaning; source: the landing spec-compliance review of the acp-agent-ready-cue
+  plan, as directed by the landing monitor's answer on the maintainer's behalf, 2026-12-11
+- 2026-12-11 (R-0STE1): said in its detail that when a launch prompt's turn already runs at the move to ready, the
+  header shows that turn and no `Agent ready` row appears, where the detail had said every start turns the header green
+  and shows the row; the approved summary (the cue clears once the first turn begins) already covers it, so no change of
+  the approved meaning; source: the landing spec-compliance review of the acp-agent-ready-cue plan, fixed by the landing
+  monitor
 
 ## Agent CLI
 

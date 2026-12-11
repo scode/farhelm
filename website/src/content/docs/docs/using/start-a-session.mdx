@@ -304,8 +304,9 @@ session's terminal. The agent starts once that finishes. Both commands use the h
 Git asks for, such as a password, shows up in the terminal for you to answer. A private repository without a credential
 helper can ask twice. If either command fails, the session's status shows error, the terminal says what went wrong,
 and any partial clone stays where it is. An [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) session has
-no terminal for this: Git runs without one, its output shows as notices in the transcript, and it cannot ask you for a
-password, so a clone that needs one fails instead. The same goes for updating a
+no terminal for this: Git runs without one, its output shows as notices in the transcript while the agent starts
+(hidden once it is ready, kept when something fails), and it cannot ask you for a password, so a clone that needs one
+fails instead. The same goes for updating a
 [prepared checkout](#prepared-checkouts).
 
 In a [container session](/docs/agents/containerized-sessions/) or
