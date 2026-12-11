@@ -835,7 +835,10 @@ fn an_agent_that_cannot_continue_a_conversation_reports_none_for_capture() {
 /// Specified: message and thought chunks become deltas; a tool call with a
 /// diff and its completion become started and finished events; a plan
 /// replaces the plan; commands and mode updates update the session meta;
-/// an unknown update kind is one info notice, shown once.
+/// an unknown update kind is one info notice, shown once, whose text is
+/// `unhandled <kind>` with no mark of its own (the viewer draws the notice
+/// mark); a `usage_update` is consumed with no event, no notice, and no
+/// entry in the bounded record of unhandled kinds.
 #[test]
 fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
     let mut agent = Agent::new(plan());
@@ -863,6 +866,14 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
                           "availableCommands": [ { "name": "review", "description": "Review" } ] }));
     agent.update(json!({ "sessionUpdate": "brand_new_thing", "x": 1 }));
     agent.update(json!({ "sessionUpdate": "brand_new_thing", "x": 2 }));
+    let before_usage = agent.events.len();
+    agent.update(json!({ "sessionUpdate": "usage_update", "used": 1200, "size": 200000 }));
+    assert_eq!(
+        agent.events.len(),
+        before_usage,
+        "a usage update adds nothing to the stream: {:?}",
+        &agent.events[before_usage..]
+    );
 
     assert_eq!(
         agent.events[0],
@@ -918,6 +929,16 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
         .collect();
     assert_eq!(unhandled.len(), 1, "shown once");
     assert_eq!(unhandled[0].0, NoticeKind::Info);
+    assert_eq!(unhandled[0].1, "unhandled brand_new_thing");
+    // The event count above already shows no notice came of the usage
+    // update. This checks the quieter failure: recording `usage_update` as
+    // an unhandled kind without showing it would still spend one of the
+    // bounded slots that later, genuinely unknown kinds need for their notice.
+    assert_eq!(
+        agent.driver.state.unhandled,
+        vec!["brand_new_thing".to_string()],
+        "only the unknown kind is remembered, once"
+    );
 }
 
 /// Why: a permission request is the agent waiting on the user; the answer

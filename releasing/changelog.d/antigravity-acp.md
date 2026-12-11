@@ -81,5 +81,9 @@ permission question waits or after a cancel. Prompts that arrive while the sessi
 initial prompt right away, oldest first. The session's metadata on the stream gains an optional flag for this, absent
 when false, with no protocol bump; a session started before the change keeps queueing until its next start or Restart.
 
+The later plan `acp-agent-ready-cue` amends this entry. Its notice PR stops showing the agent's routine usage reports as
+an "unhandled usage_update" notice (the transcript showed one after the agent's first turn), and a notice for an update
+Farhelm does not handle no longer shows a second dot in front of its text.
+
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.
