@@ -155,3 +155,66 @@ and readability, and several tests that could pass without exercising what they 
 The spec-compliance review ran on the whole change twice. The second time the rules were too many for one reviewer, so
 two reviewers split them. Three further reviews covered the changes that followed. The final outcome is clean, and
 nothing needs you. Every "fix in this work" finding was made except one: moving R-CJBKS, listed above as a follow-up.
+
+### Landing
+
+#### What landed with it
+
+This was the only plan in the round. Since its PR was based, main gained only plan bookkeeping, so nothing on main could
+interact with it. The rebase applied without conflicts and changed nothing.
+
+#### Review
+
+I read the whole change against the plan. It does what the report says, and no more than the plan asked: a remote
+session's `localhost` address in an Antigravity (ACP) transcript now gets the terminal's own tunnel hint, Cmd-click on
+it goes through the same tunnel path as a terminal's (one shared gesture test, the same first-tunnel warning), any other
+click opens it on this Mac, and the terminal's tunnel failure notice now shows over the transcript. The two click fixes
+the report names (a press dragged off the transcript and back, and a press still held when the host became unreachable)
+match the terminal's behavior. The product rule edits (R-EAST9, R-Z6HX9) carry the wording you approved at planning.
+
+Two spec-compliance reviewers, one per part of the routed rules, checked the rebased change. One part was clean. The
+other found two rule summaries that left out something their detail promises, both fixed in this landing, with no change
+of meaning:
+
+- R-99F5K (the direct-agent view) now says in its summary that an open hover takes the new words when the session's
+  tunnels are read again, and that tunnel failures show in the notice, which is hidden while the surface is unreachable.
+- R-Z6HX9 (the product rule for the transcript's links) now says in its summary that an address or path containing or
+  touching a visible escape is not a link. This predates the plan; the review queue item listing it
+  (`trailing-direct-agent-spec-summary-mismatches.md`) is narrowed to its other seven rules.
+
+So the report's closing line, that the final spec review was clean, was not true of this landing's review until these
+fixes; nothing needed you.
+
+#### Possible follow-ups
+
+The report's follow-ups stand. The reviewers added one record-only point about a product rule: R-6D18Q says the window
+never opens a link itself, while a plain click on a web link in a terminal or a transcript is opened by the app
+directly, as before this change. Correcting its wording needs your approval; it could join the R-14Z7Z wording change
+the report recommends.
+
+#### Checks
+
+The change is in the desktop GUI only, plus spec files, one docs page and bookkeeping. Main after the merge is the
+tested tree plus plan bookkeeping; the landing fix after the checks changed only rule summaries and a review queue file,
+which no code check reads.
+
+Run now, on the maintainer's SSH test worker, an arm64 (aarch64) Ubuntu machine:
+
+- the desktop GUI crate's tests through the recorder (`cargo nextest run --workspace --exclude farhelm-desktop` with
+  `-E 'package(farhelm-gui)'`), which include the transcript's and the terminal's tunnel tests: run
+  ab24b560-144d-4642-bba7-8b2cfe6c9227, 3773 passed, 4 skipped, no runtime skips;
+- `cargo clippy --all-targets`: only the unused `save_ntfy_config` warning in the helm that main already has;
+- the docs website build (`bun install --frozen-lockfile`, then `bun run build` in `website/`): passed.
+
+Run now, locally:
+
+- `python3 -B scripts/spec-for check`: 0 errors, before and after the landing fix;
+- `dprint check` on every Markdown, MDX, JSON and TOML file the change touches (the changelog fragment is excluded from
+  dprint): passed, again after the landing fix;
+- `python3 releasing/check-changelog.py format`, `cargo fmt --all -- --check` and the test-sleep check
+  (`python -B scripts/check-test-sleeps.py`): passed;
+- `python3 scripts/check-agents-md.py`: the same 8 errors and 1 warning main has, in files this change does not touch.
+
+Skipped: the workspace runtime and end-to-end suites, the desktop app's checks, the GPUI end-to-end smoke and the
+screenshot goldens. Nothing in the helm, the supervisor or the desktop app changed, the smoke never reaches a
+transcript, and no golden scene shows a transcript's hover.
