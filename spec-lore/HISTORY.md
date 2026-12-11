@@ -1119,6 +1119,11 @@ retired: R-EPPK8
   directly from the desktop app, and cited the direct-agent transcript tests under R-Z0J91, R-6D18Q, R-RN9SB and
   R-14Z7Z; no behavior changed; source: maintainer decision 2026-12-11, during review of the `acp-shift-click-tunnel`
   plan
+- 2026-12-11 (R-ANTM3): the maintainer approved adding `-c approvals_reviewer="auto_review"` to Codex's Guarded flags,
+  so new Guarded Codex launches ask Codex to review eligible actions instead of leaving the reviewer to the user's
+  configuration; running sessions and saved commands keep their old flags, and on a host that asks before YOLO launches
+  an agent's clone or inherited spawn of an older Guarded Codex launch is refused because its commands differ from what
+  Farhelm now composes; source: maintainer decision, on the planning questions page of the `codex-guarded-review` plan
 
 ## Agent CLI
 

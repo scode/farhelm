@@ -16,9 +16,15 @@ specific to Codex.
   runs `codex agents` or `codex queue` fails because those commands cannot take this flag. Sessions started before
   Farhelm 0.22 from a typed command or profile retain their old behavior; recreating one through **Replace with** gives
   it the current launch arguments.
-- Guarded passes `-a on-request -s workspace-write`, so Codex works within its workspace sandbox and requests approval
-  to step outside it. Your configured reviewer can decide those requests, and your sandbox settings or later mode
-  switches can loosen the mode. See [Permission modes](/docs/agents/#permission-modes).
+- For new [Guarded](/docs/agents/#permission-modes) sessions, Farhelm asks Codex to
+  [review eligible actions for you](https://developers.openai.com/codex/agent-approvals-security/#automatic-approval-reviews).
+  It passes `-a on-request -s workspace-write -c approvals_reviewer="auto_review"`. This keeps the workspace sandbox and
+  overrides a personal preference for manual review. Reviews can use extra model calls. Codex can still refuse or ask
+  you, and managed settings can restrict who reviews requests.
+- Plain [Restart and Replace](/docs/using/stop-restart-resume/) keep the saved commands. Hover over the session's shield
+  and check **Launched with**. To use the current Guarded flags and keep your conversation, choose **Restart with…**,
+  select **Guarded** and enter the conversation ID under **More options**. To start fresh, choose **Replace with…** and
+  select **Guarded**.
 - Codex shows `⚠ --dangerously-bypass-hook-trust is enabled` above its composer in sessions Farhelm launches with its
   conversation hook, the hook that lets **Restart** resume the conversation you were in. The same bypass also lets your
   own Codex hooks, including a trusted workspace's, run without Codex's review. Turning it off means those Codex

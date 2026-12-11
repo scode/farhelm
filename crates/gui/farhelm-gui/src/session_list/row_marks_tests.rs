@@ -485,24 +485,25 @@ fn a_command_or_legacy_description_names_the_assertion_and_the_command() {
 
 /// The session row names the effective mode and the actual stored command.
 /// A missing agent permission reads as YOLO, with any historical flags still
-/// visible. Guarded help names Codex's mode and flags.
+/// visible. An older Guarded launch gets today's help but keeps the
+/// command it actually ran, which left the reviewer to Codex.
 #[test]
 fn an_agent_launch_description_gives_the_mode_its_help_and_the_stored_command() {
-    let guarded = described(
-        agent(
-            "codex",
-            json!("guarded"),
-            &["codex", "-a", "on-request", "-s", "workspace-write"],
-        ),
-        false,
+    let older = agent(
+        "codex",
+        json!("guarded"),
+        &["codex", "-a", "on-request", "-s", "workspace-write"],
     );
+    let paragraphs = hovered(older.clone(), false);
+    assert_eq!(paragraphs.join("\n\n"), described(older, false));
     assert_eq!(
-        guarded,
-        format!(
-            "Codex — Guarded · Codex sandboxed auto\nCodex runs within its workspace sandbox and asks before stepping \
-             outside it. An approval reviewer may decide requests according to your configuration.\n\nFlags: -a \
-             on-request -s workspace-write\n\n{CAVEAT}\n\nLaunched with: codex -a on-request -s workspace-write"
-        )
+        paragraphs,
+        [
+            CODEX_GUARDED,
+            CODEX_FLAGS,
+            CAVEAT,
+            "Launched with: codex -a on-request -s workspace-write"
+        ]
     );
     assert_eq!(
         described(
@@ -556,30 +557,44 @@ fn a_direct_agents_description_names_what_its_protocol_applies() {
     );
 }
 
+// Both generations of saved command get the same help. Keep the expected words
+// independent of the shared definitions the launcher and the shield read.
+const CODEX_GUARDED: &str = "Codex — Guarded · Codex workspace sandbox\nOn new launches these flags ask Codex to review eligible actions for you, \
+     even if you chose manual review in Codex. Codex can still refuse or ask you. Managed policy can limit review.";
+const CODEX_FLAGS: &str =
+    r#"Flags: -a on-request -s workspace-write -c approvals_reviewer="auto_review""#;
+
 /// The hover help is the description's paragraphs, each a host sentence the paragraph tooltip draws with a line
 /// between them, as the old app drew help with paragraphs. A sentence lays its parts out as one wrapping row, so a host
 /// value after a line break would sit beside the line before it: the stored command was once drawn above its own
 /// "Launched with:" label that way. Specified, exactly: a guarded Codex launch's help is four paragraphs (the mode with
 /// its heading's line break, Guarded's flags, the caveat, and `Launched with: <command>`), the paragraphs read together
 /// with blank lines are the accessible name, and in every paragraph the host value comes after all of the app's words
-/// and no line break.
+/// and no line break. Only the stored command quotes the TOML assignment for the shell. The Flags paragraph shows
+/// the literal argument.
 #[test]
 fn the_hover_help_is_the_descriptions_paragraphs() {
     let launch = agent(
         "codex",
         json!("guarded"),
-        &["codex", "-a", "on-request", "-s", "workspace-write"],
+        &[
+            "codex",
+            "-a",
+            "on-request",
+            "-s",
+            "workspace-write",
+            "-c",
+            r#"approvals_reviewer="auto_review""#,
+        ],
     );
     let paragraphs = hovered(launch.clone(), false);
     assert_eq!(
         paragraphs,
         [
-            "Codex — Guarded · Codex sandboxed auto\nCodex runs within its workspace sandbox and asks before stepping \
-             outside it. An approval reviewer may decide requests according to your configuration."
-                .to_owned(),
-            "Flags: -a on-request -s workspace-write".to_owned(),
-            CAVEAT.to_owned(),
-            "Launched with: codex -a on-request -s workspace-write".to_owned(),
+            CODEX_GUARDED,
+            CODEX_FLAGS,
+            CAVEAT,
+            r#"Launched with: codex -a on-request -s workspace-write -c 'approvals_reviewer="auto_review"'"#,
         ]
     );
     assert_eq!(paragraphs.join("\n\n"), described(launch.clone(), false));

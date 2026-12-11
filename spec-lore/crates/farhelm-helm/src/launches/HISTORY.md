@@ -34,6 +34,10 @@ nothing here is a current rule.
   ambiguous-selector refusals, the selector strippers) and agent-kind derivation from the program's basename; source:
   I0855.13.
 - undated (R-0BF8P, R-5JQT6, R-96WEK, R-DV4XK, R-XZ82Q): protocol 50 added `NamedConversationStart`; source: I0847.6.
+- 2026-12-11 (R-XAPXM): reworded from "trust is resolved before compilation" to what the code does: a draft can be
+  compiled before its destination is known, trust is resolved before the trust arguments are compiled, and only a newly
+  composed launch must match a fresh compile, since saved copies of older launches keep their arguments. No behavior
+  changed; source: plan `codex-guarded-review` and its landing spec review.
 
 ## Custom agents
 

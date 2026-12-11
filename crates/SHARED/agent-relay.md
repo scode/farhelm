@@ -111,8 +111,9 @@ agent-cli parts.
 
 - R-BE7NZ: Every spawn is an agent `create` on the asking session's own host routed through the helm; there is no
   offline spawn.
-- R-N7W3Q: With `--inherit-agent` the asking session's supervisor substitutes that session's exact stored launch, which
-  the helm launches as is.
+- R-N7W3Q: With `--inherit-agent` the asking session's supervisor substitutes that session's exact stored launch. When
+  the launch is eligible to be inherited, the helm reapplies destination workspace trust (R-89YGK), keeping the saved
+  permission arguments.
 - R-XBTEJ: A session-authenticated `CreateSession` sent straight to a supervisor is refused; the relay is a session's
   only way to create.
 
@@ -546,7 +547,9 @@ enforced_by: review
 
 Beyond R-89YGK (`--inherit-agent` reuses the asking session's stored launch, supplied by its own supervisor): the
 supervisor fills in that session's exact stored launch (`SpawnPlacement::inherited_launch`), overwriting whatever the
-CLI sent, before relaying it, and the helm launches that launch rather than resolving templates and flags.
+CLI sent, before relaying it, and refuses a legacy or forged inheritance instead. The helm launches the relayed launch
+rather than resolving templates and flags: it recomputes only the launch's workspace-trust arguments for the destination
+(R-89YGK, R-VP1QF) and keeps every other argument, the saved permission arguments included.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/handlers.rs::an_inheriting_spawn_is_relayed_with_the_sessions_own_launch,

@@ -96,8 +96,8 @@ the environments-sandbox-sessions and environments-containers parts.
   suffix); other clones keep the directory.
 - R-33S1Z: Clone leaves the source untouched and is an independent create through the same form and confirmation, fully
   editable and cancellable.
-- R-YXP5M: Clone carries the source's stored launch verbatim (including omitted default fields), never re-derived by
-  parsing the composed command.
+- R-YXP5M: Clone prefills the launcher from the source's stored agent choices (including omitted default fields) or
+  command fields, never by parsing the composed command.
 - R-1E95E: Cloning does not deduplicate titles; a duplicate title is allowed.
 
 **Replace**
@@ -426,7 +426,7 @@ create.
 
 enforced_by: review
 
-### R-YXP5M: Clone carries the stored launch verbatim
+### R-YXP5M: Clone prefills from stored choices or command fields
 
 For an agent launch, Clone carries its choices including omitted default fields; for a command launch, its command, YOLO
 assertion, declared agent type and resume command.
@@ -449,8 +449,8 @@ test:crates/farhelm-helm/src/sessions_tests.rs::replace_of_a_live_raw_session_cr
 ### R-QK6P5: What Replace launches
 
 The usual answers copy the stored launch exactly. When the host asks for YOLO confirmation, **Replace as guarded
-instead** recompiles the launch as the session-creation part describes. For a command launch Farhelm runs the saved
-start command; a command such as `claude --continue` resumes a conversation itself.
+instead** recompiles the launch as R-W7PNN describes. For a command launch Farhelm runs the saved start command; a
+command such as `claude --continue` resumes a conversation itself.
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::replace_of_an_agent_launch_copies_its_stored_launch,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::guarded_answer_replaces_with_the_saved_choices_and_delete_guard

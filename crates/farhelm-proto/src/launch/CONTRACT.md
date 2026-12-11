@@ -1,6 +1,6 @@
 +++
 summary = "Launch vocabulary both sides must agree on exactly: LaunchSelection and LaunchHarness capability methods, SessionLaunch as one resolved value end to end, launcher template application and catalog families, command placeholder filling, conversation selectors, YOLO classification, custom-agent catalog entries."
-implements = ["launcher-composer","launch-agent-options","templates","session-creation","sessions-restart","agent-cli-launch","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","templates-quick-launch","durability-and-upgrades","direct-agents"]
+implements = ["launcher-composer","launch-agent-options","templates","session-creation","sessions-restart","agent-cli-launch","agent-cli-approvals","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","templates-quick-launch","durability-and-upgrades","direct-agents"]
 
 [[owns]]
 path = "crates/farhelm-proto/src/command_shell.rs"
@@ -65,7 +65,8 @@ rule here names the shared type or function every side uses, so no side keeps it
 - R-CWSC0: A directly integrated agent's launch carries no `{farhelm_args}` or `{conversation}` and no resume command;
   it resumes through its protocol, which is derived from its agent kind's stream and never stored, so existing create
   fingerprints keep their bytes (R-KXF2K).
-- R-JQWJZ: An agent's create carries a `LaunchRequest`, which never holds composed argv.
+- R-JQWJZ: For an agent create from launch flags, the helm resolves launcher edits (R-H2DPE) into a `LaunchRequest`. The
+  agent never supplies composed argv. For inheritance the supervisor supplies the stored launch (R-N7W3Q).
 - R-CDEEH: The structured launch snapshot is declarative provenance, never a client-owned compiler input; old sessions
   without one stay without one.
 - R-1JE66: A supervisor keeps the structured launch snapshot beside the resolved invocation, so an older peer that
@@ -182,7 +183,8 @@ enforced_by: test:crates/farhelm-proto/src/session_launch.rs::direct_agent_launc
 
 ### R-JQWJZ: Agent creates carry a request
 
-The agent's create travels through the agent relay and carries a `LaunchRequest` instead of a `SessionLaunch`.
+The relay carries template names and launcher edits for ordinary creates and non-inheriting spawns. Only the helm
+composes the commands for an agent selection.
 
 enforced_by: review
 

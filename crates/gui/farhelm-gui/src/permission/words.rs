@@ -128,9 +128,10 @@ const fn guarded_mode(harness: LaunchHarness) -> Option<&'static str> {
             "Guarded · Claude auto mode\nClaude's classifier approves or blocks actions instead of asking about every \
              action.",
         ),
+        // The heading alone also labels saved launches that predate the reviewer flag.
         LaunchHarness::Codex => Some(
-            "Guarded · Codex sandboxed auto\nCodex runs within its workspace sandbox and asks before stepping outside \
-             it. An approval reviewer may decide requests according to your configuration.",
+            "Guarded · Codex workspace sandbox\nOn new launches these flags ask Codex to review eligible actions for you, \
+             even if you chose manual review in Codex. Codex can still refuse or ask you. Managed policy can limit review.",
         ),
         LaunchHarness::Grok => Some(
             "Guarded · Grok auto-review\nGrok's auto-review classifier approves or blocks actions instead of asking \

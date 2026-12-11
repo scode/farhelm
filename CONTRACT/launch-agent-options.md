@@ -263,9 +263,10 @@ test:crates/farhelm-helm/src/launches.rs::request_defaults_compile_to_guarded_fl
 
 ### R-ANTM3: Guarded flags per harness
 
-Claude and Grok use `--permission-mode auto`, Codex `-a on-request -s workspace-write`, Muse
-`--permission-profile :auto-review`, Antigravity (TUI) `--mode auto`, and OMP `--approval-mode write`. Antigravity
-(ACP)'s Guarded is a protocol mode the supervisor sets once the agent starts, with no flag (R-X38P6).
+Claude and Grok use `--permission-mode auto`, Codex
+`-a on-request -s workspace-write -c approvals_reviewer="auto_review"`, Muse `--permission-profile :auto-review`,
+Antigravity (TUI) `--mode auto`, and OMP `--approval-mode write`. Antigravity (ACP)'s Guarded is a protocol mode the
+supervisor sets once the agent starts, with no flag (R-X38P6).
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::request_defaults_compile_to_guarded_flags,
 test:crates/farhelm-helm/src/launches.rs::guarded_modes_pin_fresh_and_resume_argv
