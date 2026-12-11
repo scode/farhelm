@@ -699,6 +699,7 @@ mod tests {
                 current_mode: Some(current_mode.clone()),
                 config_options,
                 commands,
+                mid_turn_prompts: true,
             },
             plan,
             turn: Some(ActiveTurn {

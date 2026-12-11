@@ -30,12 +30,11 @@
 //!    switch) and the agent is not already in one, the run fails before its
 //!    first turn, with an error naming the agent's mode, and the initial
 //!    prompt is never sent (R-QJB3P; `AcpDriver::guard_not_applied`).
-//! 4. **Turns**: `session/prompt` per prompt (prompts that arrive while a
-//!    turn runs wait in a short queue), `session/update` notifications
-//!    mapped onto the stream's protocol-neutral events, and the agent's
-//!    `session/request_permission` requests held until the user answers.
-//!    `session/cancel` answers every pending request as cancelled, as ACP
-//!    requires of a client.
+//! 4. **Turns**: `session/prompt` per prompt, `session/update`
+//!    notifications mapped onto the stream's protocol-neutral events, and
+//!    the agent's `session/request_permission` requests held until the user
+//!    answers. `session/cancel` answers every pending request as cancelled,
+//!    as ACP requires of a client.
 //! 5. **A fresh conversation** (`/clear`, [`DirectAgentInput::NewConversation`]):
 //!    while the session is idle (no turn, no permission request, no queued
 //!    prompt, no unanswered setting change), a `session/new` opens a new
@@ -55,6 +54,20 @@
 //!    prompts sent meanwhile wait for that. Guarded failing here
 //!    fails the run, as at startup (R-3CZP5). The YOLO latch is the run's
 //!    and stays.
+//!
+//! A prompt that arrives while the agent cannot take it waits in a short
+//! queue and goes, oldest first, as soon as it can. When the agent cannot
+//! take one depends on the adapter
+//! ([`AcpAdapter::takes_prompt_mid_turn`], copied into the session's meta
+//! when it opens and kept across a fresh conversation): an agent that takes
+//! prompts only between turns waits for the open turn to end; one that
+//! takes them mid-turn gets each at once, the open turn ending as finished
+//! in the same step and its running tool calls carrying over into the new
+//! turn, except while a permission request is pending or after a cancel was
+//! sent (`CONTRACT.md`, R-S4ME6). Either kind waits while the session
+//! starts and while a fresh conversation is opened. [`TurnEnd`] names the
+//! three ways a turn ends here and what each does to its tool calls and the
+//! queue.
 //!
 //! A run that fails ([`Phase::Failed`], at any step) is over for
 //! good: the driver forgets every request it was still waiting on, so a
@@ -406,6 +419,26 @@ impl QueuedPrompt {
     fn bytes(&self) -> usize {
         serde_json::to_vec(self).map_or(usize::MAX, |bytes| bytes.len())
     }
+}
+
+/// How a turn ends, which decides what becomes of its running tool calls
+/// and of the prompts queued behind it ([`AcpDriver::end_turn`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TurnEnd {
+    /// The agent answered the turn's prompt, or the turn ended here for good
+    /// (a cancelled uncertain turn): its running tool calls are reported
+    /// cancelled, and the next queued prompt goes.
+    Over,
+    /// The agent ended (`on_end`): its running tool calls are reported
+    /// cancelled, and nothing more is sent, so the queue is left for
+    /// `on_end` to drop with a warning per prompt rather than "send" one to
+    /// an agent that is gone.
+    AgentEnded,
+    /// A newer prompt ends it, to an agent that takes a prompt mid-turn: its
+    /// running tool calls carry over into the new turn, still running, since
+    /// the agent keeps the commands it started (a background server, say)
+    /// and reports their end under the new turn.
+    Superseded,
 }
 
 impl AcpState {
@@ -831,6 +864,11 @@ impl AcpDriver {
         if let Some(options) = result.config_options {
             self.state.meta.config_options = config_options(&options);
         }
+        // The adapter's answer lives only here, in the advertised meta: viewers
+        // read it from there, and the driver reads its own decision back from
+        // it ([`Self::mid_turn_open`]), so a run restored from a checkpoint
+        // written before the flag existed keeps queueing until its next start.
+        self.state.meta.mid_turn_prompts = self.adapter.takes_prompt_mid_turn();
         out.event(DirectAgentOutput::SessionMetaUpdated(
             self.state.meta.clone(),
         ));
@@ -1003,9 +1041,12 @@ impl AcpDriver {
                 }
                 StartupStep::Prompt { text } => {
                     // The initial prompt is the session's first turn: once it is
-                    // sent, configuring is done.
+                    // sent, configuring is done. Prompts that arrived while the
+                    // session started follow it at once to an agent that takes a
+                    // prompt mid-turn; to any other, when its turn ends.
                     self.state.phase = Phase::Ready;
                     self.send_prompt(text, Vec::new(), now_ms, out);
+                    self.send_queued(now_ms, out);
                 }
                 StartupStep::Carry {
                     setting,
@@ -1433,6 +1474,12 @@ impl AcpDriver {
 
     // ---- Turns ----------------------------------------------------------------
 
+    /// Send `text` as the next turn. A turn still open here is one the agent
+    /// takes a prompt in ([`Self::mid_turn_open`], the only way a prompt is
+    /// sent during one): it ends as finished in this same step, before the
+    /// new prompt's `UserPrompt` and `TurnStarted`, so the session goes from
+    /// one turn to the next with nothing in between that reads as idle
+    /// (`CONTRACT.md`, R-N0Z5E).
     fn send_prompt(
         &mut self,
         text: String,
@@ -1440,6 +1487,10 @@ impl AcpDriver {
         now_ms: u64,
         out: &mut Effects,
     ) {
+        if self.state.turn.is_some() {
+            debug_assert!(self.mid_turn_open(), "a prompt sent into a closed turn");
+            self.end_turn(StopReason::EndTurn, TurnEnd::Superseded, now_ms, out);
+        }
         let turn = self.state.next_turn;
         self.state.next_turn += 1;
         let id = self.request(Call::Prompt { turn });
@@ -1467,26 +1518,61 @@ impl AcpDriver {
         });
     }
 
+    /// Whether a prompt may go to the agent while the open turn runs: the
+    /// agent takes one mid-turn (the session's meta says so), a turn is open,
+    /// no cancel was sent on it (the agent answers a cancel promptly, and the
+    /// turn must end as cancelled, never as finished), and no permission
+    /// request waits on the user, whom the ask bar asks first (nobody has
+    /// checked what an agent does with a prompt during one). An uncertain
+    /// turn (output lost, R-2G0T3) takes one like any other: ending it here
+    /// is what a cancel already does to it, and its late answer is ignored
+    /// either way (`CONTRACT.md`, R-S4ME6).
+    fn mid_turn_open(&self) -> bool {
+        self.state.meta.mid_turn_prompts
+            && self.state.permissions.is_empty()
+            && self
+                .state
+                .turn
+                .as_ref()
+                .is_some_and(|turn| !turn.cancel_sent)
+    }
+
+    /// Whether a prompt sent now goes to the agent rather than waiting: the
+    /// session is ready, and no turn is open or the open one takes a prompt
+    /// ([`Self::mid_turn_open`]).
+    fn takes_prompt_now(&self) -> bool {
+        self.state.phase == Phase::Ready && (self.state.turn.is_none() || self.mid_turn_open())
+    }
+
+    /// Send the queued prompts the agent takes now, oldest first: one when
+    /// it takes prompts only between turns (the rest go as each turn ends),
+    /// every one when it takes them mid-turn, each ending the turn before.
     fn send_queued(&mut self, now_ms: u64, out: &mut Effects) {
-        if self.state.turn.is_none()
-            && self.state.phase == Phase::Ready
+        while self.takes_prompt_now()
             && let Some(prompt) = self.state.queued.pop_front()
         {
             self.send_prompt(prompt.text, prompt.attachments, now_ms, out);
         }
     }
 
-    fn end_turn(&mut self, stop_reason: StopReason, now_ms: u64, out: &mut Effects) {
+    /// End the turn in progress, if any, with `stop_reason`; `how` says what
+    /// happens to its running tool calls and to the queue ([`TurnEnd`]).
+    fn end_turn(&mut self, stop_reason: StopReason, how: TurnEnd, now_ms: u64, out: &mut Effects) {
         let Some(turn) = self.state.turn.take() else {
             return;
         };
-        for id in std::mem::take(&mut self.state.open_tools) {
-            out.event(DirectAgentOutput::ToolCallFinished {
-                id,
-                outcome: ToolOutcome::Cancelled,
-                body: None,
-            });
+        if how != TurnEnd::Superseded {
+            for id in std::mem::take(&mut self.state.open_tools) {
+                out.event(DirectAgentOutput::ToolCallFinished {
+                    id,
+                    outcome: ToolOutcome::Cancelled,
+                    body: None,
+                });
+            }
         }
+        // The turn's own request is forgotten, so an answer the agent gives
+        // it later (a superseded turn's `end_turn`, a cancelled uncertain
+        // turn's) is an answer to nothing, which `on_response` ignores.
         self.state
             .requests
             .retain(|request| request.id != turn.rpc_id);
@@ -1495,7 +1581,9 @@ impl AcpDriver {
             stop_reason,
             finished_at_ms: now_ms,
         });
-        self.send_queued(now_ms, out);
+        if how == TurnEnd::Over {
+            self.send_queued(now_ms, out);
+        }
     }
 
     /// Answer every waiting permission request as cancelled: to the agent
@@ -1622,7 +1710,7 @@ impl AcpDriver {
                         StopReason::Error
                     }
                 };
-                self.end_turn(reason, now_ms, out);
+                self.end_turn(reason, TurnEnd::Over, now_ms, out);
             }
             (Call::SetMode { mode_id, startup }, result) => {
                 match result {
@@ -2075,7 +2163,9 @@ impl DirectAgentDriver for AcpDriver {
                 if let Phase::Failed { .. } = self.state.phase {
                     return Err("the agent's session is not open".to_string());
                 }
-                if self.state.turn.is_some() || self.state.phase != Phase::Ready {
+                // A prompt that waits goes behind the ones already waiting,
+                // so the agent gets them in the order they came.
+                if !self.takes_prompt_now() || !self.state.queued.is_empty() {
                     let prompt = QueuedPrompt { text, attachments };
                     let queued_bytes = self
                         .state
@@ -2095,6 +2185,7 @@ impl DirectAgentDriver for AcpDriver {
                             .to_string());
                     }
                     self.state.queued.push_back(prompt);
+                    self.send_queued(now_ms, out);
                     return Ok(());
                 }
                 self.send_prompt(text, attachments, now_ms, out);
@@ -2115,7 +2206,7 @@ impl DirectAgentDriver for AcpDriver {
                 }
                 self.withdraw_permissions(true, out);
                 if uncertain {
-                    self.end_turn(StopReason::Cancelled, now_ms, out);
+                    self.end_turn(StopReason::Cancelled, TurnEnd::Over, now_ms, out);
                 }
                 Ok(())
             }
@@ -2154,6 +2245,9 @@ impl DirectAgentDriver for AcpDriver {
                     request_id: wait.request_id,
                     outcome: PermissionOutcome::Selected { option_id },
                 });
+                // Prompts held while the request waited go now to an agent
+                // that takes them mid-turn.
+                self.send_queued(now_ms, out);
                 Ok(())
             }
             DirectAgentInput::SetConfigOption { option_id, value } => {
@@ -2246,6 +2340,9 @@ impl DirectAgentDriver for AcpDriver {
                     .to_string(),
             );
         }
+        // With the requests withdrawn, prompts they held go now to an agent
+        // that takes them mid-turn.
+        self.send_queued(now_ms, out);
     }
 
     fn on_end(&mut self, now_ms: u64, out: &mut Effects) {
@@ -2258,7 +2355,7 @@ impl DirectAgentDriver for AcpDriver {
                 NoticeKind::Error,
                 "the agent ended before it finished the turn".to_string(),
             );
-            self.end_turn(StopReason::Error, now_ms, out);
+            self.end_turn(StopReason::Error, TurnEnd::AgentEnded, now_ms, out);
         }
         // Each prompt still waiting for a turn is said to be lost, as the
         // runtime does for a message it could not write.

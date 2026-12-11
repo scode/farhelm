@@ -3461,6 +3461,9 @@ fn settings() -> SessionMeta {
             command("compact", Some("Summarize the conversation")),
             command("memory", None),
         ],
+        // The slash-menu tests that use this were written for an agent that takes a prompt only between turns, so the
+        // mid-turn flag (R-ATSYP) stays off here.
+        ..SessionMeta::default()
     }
 }
 

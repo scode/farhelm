@@ -71,8 +71,8 @@ use farhelm_proto::direct_agent::{
 use tokio::sync::{Notify, broadcast, watch};
 
 use super::checkpoint::{
-    self, CheckpointV1Out, ExitV1, IntentV1, MAX_INTENT_BYTES, MAX_PARTIAL, MAX_STDERR_TAIL,
-    Restored, RuntimeV1Out, Unreadable,
+    self, CheckpointV1Out, ExitV1, IntentV1, MAX_INTENT_BYTES, MAX_INTENTS, MAX_PARTIAL,
+    MAX_STDERR_TAIL, Restored, RuntimeV1Out, Unreadable,
 };
 use super::driver::{DirectAgentDriver, DriverPhase, Effects, LaunchPlan, OutboundKind, Rehydrate};
 use super::transcript::{Transcript, clamp_text, fit_event, snapshot};
@@ -85,6 +85,17 @@ use crate::hosts::tag::{HostRole, HostTag, TAG_VERSION, UnreadableTag};
 /// prints then is the user's only view of it. Later stderr only feeds the
 /// error excerpt.
 const STARTUP_STDERR_NOTICES: u32 = 40;
+
+/// The unwritten messages kept free below [`MAX_INTENTS`] when input is
+/// admitted: room for a prompt plus every queued prompt one step can let
+/// go (at most 16, whether a permission answer, a turn's end, an output
+/// gap or a finished conversation clear releases them) and for the
+/// protocol replies the agent's own requests need meanwhile. Past it, input
+/// is refused as for [`MAX_INTENT_BYTES`]; otherwise short prompts, which
+/// an agent that takes them mid-turn gets at once rather than in the
+/// driver's bounded queue, could record more unwritten messages than a
+/// checkpoint may hold, and the next runtime could not read it (R-HADPJ).
+const INTENT_HEADROOM: usize = 64;
 
 /// The longest stderr line kept, for a notice or the excerpt.
 const MAX_STDERR_LINE: usize = 4 * 1024;
@@ -733,7 +744,9 @@ impl Core {
         if self.ended() {
             return Err("the agent is no longer running".to_string());
         }
-        if self.intent_bytes() > MAX_INTENT_BYTES {
+        if self.intent_bytes() > MAX_INTENT_BYTES
+            || self.intents.len() + INTENT_HEADROOM > MAX_INTENTS
+        {
             return Err("the agent is not reading its input".to_string());
         }
         if matches!(input, DirectAgentInput::SendPrompt { .. }) {

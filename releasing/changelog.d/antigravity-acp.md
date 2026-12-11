@@ -72,5 +72,13 @@ this release keeps its sessions, saved templates and launcher entry and can stil
 `--agent antigravity-acp` now starts the new built-in agent type instead of it, and `farhelm agent agents` may list
 both; register it again under another ID to reach it from the agent CLI.
 
+The later plan `antigravity-acp-mid-turn-prompts` amends this entry: Antigravity (ACP) takes a prompt while a turn is
+still open (one held open by a command the agent left running in the background, say), so its supervisor PR sends such
+a prompt at once instead of queueing it until the turn ends. The open turn then ends as finished, and the commands the
+agent left running keep running into the new turn. Nothing goes at once while a permission question waits or after a
+cancel. Prompts that arrive while the session is still starting now follow the initial prompt right away, oldest first.
+The session's metadata on the stream gains an optional flag for this, absent when false, with no protocol bump; a
+session started before the change keeps queueing until its next start or Restart.
+
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.

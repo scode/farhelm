@@ -85,7 +85,9 @@ pub(crate) const CHECKPOINT_BUDGET: usize = 12 * 1024 * 1024;
 pub(crate) const MAX_PARTIAL: usize = 4 * 1024 * 1024;
 
 /// The most outbound messages a checkpoint records as not yet written. The
-/// runtime refuses new input past [`MAX_INTENT_BYTES`] long before this.
+/// runtime refuses new input past [`MAX_INTENT_BYTES`], or while fewer than
+/// its headroom of messages are left below this count, so it never records
+/// more.
 pub(crate) const MAX_INTENTS: usize = 4096;
 
 /// The most bytes of outbound messages the runtime holds unwritten: past

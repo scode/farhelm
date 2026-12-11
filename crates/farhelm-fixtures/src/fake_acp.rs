@@ -42,6 +42,17 @@
 //! `--hold-start-while <path>` holds the answer to `initialize` while
 //! `<path>` exists, so a test can act while the runtime is still starting.
 //!
+//! ## A prompt during a turn
+//!
+//! A `session/prompt` that arrives while a turn waits (`await`, `slow`,
+//! `ask`) runs as its own turn inside the open one. By default the open
+//! turn then carries on and is answered after it, with its own `run`
+//! commands completed at its own end. With `--prompt-mid-turn` the agent
+//! does what Antigravity (`agy` 1.5.28) does instead: it answers the open
+//! prompt `end_turn` at once, drops the rest of that turn's directives, and
+//! carries the turn's running `run` commands into the new turn, which
+//! completes them at its end before its own answer.
+//!
 //! The agent also answers `session/set_mode` and `session/set_config_option`
 //! by reporting the new value (mode and config echo), replays a short
 //! history on `session/load`, and logs every message it receives, one per
@@ -91,6 +102,11 @@ pub struct Options {
     /// creates it.
     #[arg(long)]
     pub hold_start_while: Option<std::path::PathBuf>,
+    /// Take a prompt during a turn the way Antigravity does (module docs,
+    /// "A prompt during a turn"): the open turn is answered `end_turn` at
+    /// once and its running commands carry into the new turn.
+    #[arg(long)]
+    pub prompt_mid_turn: bool,
 }
 
 /// The words that start a directive line (module docs).
@@ -131,6 +147,29 @@ struct Agent {
     next_request: u64,
     /// The client's stdin ended.
     ended: bool,
+    /// Turns started so far, which numbers each turn for `superseded_through`.
+    turns: u64,
+    /// The prompts whose turns are running, innermost last, with their turn
+    /// numbers: a prompt that arrives during a turn's wait runs inside it.
+    open_prompts: Vec<(u64, Value)>,
+    /// With `--prompt-mid-turn`, the newest turn a later prompt ended: it and
+    /// every turn outside it were answered and stop at their next step.
+    superseded_through: u64,
+    /// The innermost turn's `run` commands still running, which a turn
+    /// ended by a later prompt hands on to that prompt's turn.
+    running: Vec<String>,
+}
+
+/// How a wait inside a turn ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wait {
+    /// What the turn waited for happened.
+    Done,
+    /// The client cancelled the turn, or stdin ended.
+    Cancelled,
+    /// A later prompt ended the turn (`--prompt-mid-turn`), which was
+    /// answered already.
+    Superseded,
 }
 
 /// Run the fake ACP agent until stdin ends.
@@ -178,6 +217,10 @@ pub fn run(options: Options) -> anyhow::Result<()> {
         sessions_opened: 0,
         next_request: 0,
         ended: false,
+        turns: 0,
+        open_prompts: Vec::new(),
+        superseded_through: 0,
+        running: Vec::new(),
     };
     while let Some(message) = agent.receive(None)? {
         agent.handle(message)?;
@@ -329,7 +372,18 @@ impl Agent {
                 }
                 self.reply(&id, json!({ "configOptions": self.config() }))
             }
-            "session/prompt" => self.turn(&id, &params),
+            "session/prompt" => {
+                // Antigravity's handling (`--prompt-mid-turn`): the open
+                // turn is over as far as the client is told, and its running
+                // commands carry into the new one.
+                let superseding = self.options.prompt_mid_turn && !self.open_prompts.is_empty();
+                if superseding {
+                    let (turn, open) = self.open_prompts.last().cloned().expect("checked");
+                    self.reply(&open, json!({ "stopReason": "end_turn" }))?;
+                    self.superseded_through = turn;
+                }
+                self.turn(&id, &params, superseding)
+            }
             "session/cancel" => Ok(()),
             _ if !id.is_null() && method.is_empty() => Ok(()),
             _ if !id.is_null() => send(&json!({ "jsonrpc": "2.0", "id": id,
@@ -338,8 +392,38 @@ impl Agent {
         }
     }
 
-    /// Run one prompt's directives, then answer the prompt.
-    fn turn(&mut self, id: &Value, params: &Value) -> anyhow::Result<()> {
+    /// The number of the innermost running turn, 0 outside any.
+    fn current_turn(&self) -> u64 {
+        self.open_prompts.last().map_or(0, |(turn, _)| *turn)
+    }
+
+    /// Whether a later prompt ended turn `turn` (`--prompt-mid-turn`).
+    fn superseded(&self, turn: u64) -> bool {
+        turn != 0 && self.superseded_through >= turn
+    }
+
+    /// Run one prompt's directives, then answer the prompt, unless a later
+    /// prompt ended the turn first (it was answered then). A turn that ends
+    /// an open one (`superseding`) takes that turn's running commands as its
+    /// own; any other turn inside an open one keeps its commands apart, and
+    /// the open turn gets its own back when the inner one is done.
+    fn turn(&mut self, id: &Value, params: &Value, superseding: bool) -> anyhow::Result<()> {
+        self.turns += 1;
+        let this_turn = self.turns;
+        self.open_prompts.push((this_turn, id.clone()));
+        let outer_running = if superseding {
+            Vec::new()
+        } else {
+            std::mem::take(&mut self.running)
+        };
+        let result = self.run_turn(id, params, this_turn);
+        self.open_prompts.retain(|(turn, _)| *turn != this_turn);
+        self.running = outer_running;
+        result
+    }
+
+    /// The body of [`Self::turn`]: the directives, then the answer.
+    fn run_turn(&mut self, id: &Value, params: &Value, this_turn: u64) -> anyhow::Result<()> {
         let text: String = params["prompt"]
             .as_array()
             .into_iter()
@@ -352,8 +436,10 @@ impl Agent {
             let word = line.trim().split(' ').next().unwrap_or("");
             DIRECTIVES.contains(&word)
         });
-        let mut running = Vec::new();
         for line in text.lines() {
+            if self.superseded(this_turn) {
+                return Ok(());
+            }
             let (word, rest) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
             match word {
                 "text" => self.say(rest)?,
@@ -375,7 +461,7 @@ impl Agent {
                     let call = self.call_id();
                     self.update(json!({ "sessionUpdate": "tool_call", "toolCallId": call,
                         "title": rest, "kind": "execute", "status": "in_progress" }))?;
-                    running.push(call);
+                    self.running.push(call);
                 }
                 "plan" => {
                     let entries: Vec<Value> = rest
@@ -390,6 +476,7 @@ impl Agent {
                 }
                 "ask" => match self.ask(rest)? {
                     Some(option) => self.say(&format!("chose {option}"))?,
+                    None if self.superseded(this_turn) => return Ok(()),
                     None => {
                         self.say("cancelled")?;
                         stop = "cancelled";
@@ -398,9 +485,13 @@ impl Agent {
                 },
                 "slow" => {
                     let millis = rest.trim().parse().unwrap_or(1000);
-                    if !self.work(Duration::from_millis(millis))? {
-                        stop = "cancelled";
-                        break;
+                    match self.work(Duration::from_millis(millis))? {
+                        Wait::Done => {}
+                        Wait::Cancelled => {
+                            stop = "cancelled";
+                            break;
+                        }
+                        Wait::Superseded => return Ok(()),
                     }
                 }
                 "mode" => {
@@ -435,12 +526,14 @@ impl Agent {
                     std::process::exit(0);
                 }
                 "crash" => std::process::exit(rest.trim().parse().unwrap_or(1)),
-                "await" => {
-                    if !self.await_path(std::path::Path::new(rest.trim()))? {
+                "await" => match self.await_path(std::path::Path::new(rest.trim()))? {
+                    Wait::Done => {}
+                    Wait::Cancelled => {
                         stop = "cancelled";
                         break;
                     }
-                }
+                    Wait::Superseded => return Ok(()),
+                },
                 "touch" => {
                     std::fs::write(rest.trim(), b"")
                         .with_context(|| format!("touching {}", rest.trim()))?;
@@ -452,7 +545,10 @@ impl Agent {
         if !directed {
             self.say(&format!("echo: {text}"))?;
         }
-        for call in running {
+        if self.superseded(this_turn) {
+            return Ok(());
+        }
+        for call in std::mem::take(&mut self.running) {
             self.update(
                 json!({ "sessionUpdate": "tool_call_update", "toolCallId": call,
                                 "status": "completed" }),
@@ -467,10 +563,12 @@ impl Agent {
     }
 
     /// Ask for permission and wait for the answer: the chosen option, or
-    /// `None` when the client cancelled. Other messages meanwhile are
-    /// handled as usual; a cancel is answered by the client's own
-    /// `cancelled` reply to the request, as ACP requires.
+    /// `None` when the client cancelled or a later prompt ended the turn.
+    /// Other messages meanwhile are handled as usual; a cancel is answered
+    /// by the client's own `cancelled` reply to the request, as ACP
+    /// requires.
     fn ask(&mut self, title: &str) -> anyhow::Result<Option<String>> {
+        let this_turn = self.current_turn();
         self.next_request += 1;
         let request = format!("perm-{}", self.next_request);
         send(
@@ -496,41 +594,54 @@ impl Agent {
                 });
             }
             self.handle(message)?;
+            if self.superseded(this_turn) {
+                return Ok(None);
+            }
         }
     }
 
-    /// Wait until `path` exists, handling other messages meanwhile: `true`
-    /// once it does, `false` when the client cancelled the turn or stdin
-    /// ended. Polls every 50 ms and prints nothing, unlike `slow`.
-    fn await_path(&mut self, path: &std::path::Path) -> anyhow::Result<bool> {
+    /// Wait until `path` exists, handling other messages meanwhile. Polls
+    /// every 50 ms and prints nothing, unlike `slow`.
+    fn await_path(&mut self, path: &std::path::Path) -> anyhow::Result<Wait> {
+        let this_turn = self.current_turn();
         loop {
             if path.exists() {
-                return Ok(true);
+                return Ok(Wait::Done);
             }
             match self.receive(Some(Duration::from_millis(50)))? {
-                Some(message) if message["method"] == "session/cancel" => return Ok(false),
+                Some(message) if message["method"] == "session/cancel" => {
+                    return Ok(Wait::Cancelled);
+                }
                 Some(message) => self.handle(message)?,
-                None if self.ended => return Ok(false),
+                None if self.ended => return Ok(Wait::Cancelled),
                 None => {}
+            }
+            if self.superseded(this_turn) {
+                return Ok(Wait::Superseded);
             }
         }
     }
 
     /// Work for `duration`, a `.` every 100 ms, handling other messages
-    /// meanwhile (`slow`). `false` when a cancel arrived first or stdin
-    /// ended.
-    fn work(&mut self, duration: Duration) -> anyhow::Result<bool> {
+    /// meanwhile (`slow`).
+    fn work(&mut self, duration: Duration) -> anyhow::Result<Wait> {
+        let this_turn = self.current_turn();
         let end = Instant::now() + duration;
         loop {
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Ok(true);
+                return Ok(Wait::Done);
             }
             match self.receive(Some(left.min(Duration::from_millis(100))))? {
-                Some(message) if message["method"] == "session/cancel" => return Ok(false),
+                Some(message) if message["method"] == "session/cancel" => {
+                    return Ok(Wait::Cancelled);
+                }
                 Some(message) => self.handle(message)?,
-                None if self.ended => return Ok(false),
+                None if self.ended => return Ok(Wait::Cancelled),
                 None => self.say(".")?,
+            }
+            if self.superseded(this_turn) {
+                return Ok(Wait::Superseded);
             }
         }
     }

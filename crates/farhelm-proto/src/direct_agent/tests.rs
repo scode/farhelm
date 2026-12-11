@@ -71,6 +71,7 @@ fn meta() -> SessionMeta {
             name: "compact".into(),
             description: None,
         }],
+        mid_turn_prompts: true,
     }
 }
 
@@ -346,6 +347,32 @@ fn json_shape_is_pinned() {
         serde_json::to_string(&body).unwrap(),
         r#"{"t":"diff","path":"/a","new_text":"x"}"#
     );
+}
+
+/// Why: whether an agent takes a prompt mid-turn joined the session metadata after its protocol version shipped, as an
+/// additive field (R-GHG95). That holds only while a false flag stays off the wire, so the metadata every older build
+/// sends and expects is byte for byte what it was, and while metadata without the flag decodes as false, which is the
+/// queueing every older peer does.
+///
+/// Specified: metadata with the flag set encodes it as `mid_turn_prompts: true`; with it clear, the field is absent;
+/// metadata without the field decodes with it clear.
+#[test]
+fn the_mid_turn_flag_is_pinned_and_absent_when_clear() {
+    let set = DirectAgentOutput::SessionMetaUpdated(SessionMeta {
+        mid_turn_prompts: true,
+        ..SessionMeta::default()
+    });
+    assert_eq!(
+        String::from_utf8(set.encode().unwrap()).unwrap(),
+        r#"{"t":"session_meta_updated","mid_turn_prompts":true}"#
+    );
+    let clear = DirectAgentOutput::SessionMetaUpdated(SessionMeta::default());
+    assert_eq!(
+        String::from_utf8(clear.encode().unwrap()).unwrap(),
+        r#"{"t":"session_meta_updated"}"#
+    );
+    let older: SessionMeta = serde_json::from_str(r#"{"current_mode":"auto"}"#).unwrap();
+    assert!(!older.mid_turn_prompts);
 }
 
 /// An unknown field is tolerated, as the grid stream tolerates one.

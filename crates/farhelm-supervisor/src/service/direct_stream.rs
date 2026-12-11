@@ -205,6 +205,14 @@ impl DirectSender {
 }
 
 /// What woke the sender's loop.
+///
+/// One value lives on the stack for one turn of the loop and moves straight
+/// into a send, so the event variant's size (a whole `DirectAgentOutput`,
+/// over clippy's threshold) costs nothing a box would save.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a short-lived local, moved once; boxing would add an allocation per event"
+)]
 enum Next {
     Event(Result<DirectAgentOutput, broadcast::error::RecvError>),
     Refusal(String),

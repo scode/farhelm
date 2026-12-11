@@ -14,6 +14,45 @@ use crate::direct_agent::driver::{DirectAgentDriver, DriverPhase, Effects, Rehyd
 
 static ADAPTER: AntigravityAcp = AntigravityAcp;
 
+/// Antigravity's adapter, except that the agent takes a prompt only between
+/// turns: the shape every ACP agent has unless its adapter says otherwise
+/// (ACP v1 leaves a prompt during a turn undefined), and the shape the
+/// queue's own tests need, since Antigravity's prompts never wait behind a
+/// turn that takes them.
+struct BetweenTurnsOnly;
+
+static BETWEEN_TURNS: BetweenTurnsOnly = BetweenTurnsOnly;
+
+impl AcpAdapter for BetweenTurnsOnly {
+    fn client_name(&self) -> &'static str {
+        ADAPTER.client_name()
+    }
+
+    fn session_meta(&self, plan: &LaunchPlan) -> Option<Value> {
+        ADAPTER.session_meta(plan)
+    }
+
+    fn guarded_mode(&self, modes: &[ModeInfo]) -> Option<String> {
+        ADAPTER.guarded_mode(modes)
+    }
+
+    fn is_guarded_mode(&self, mode_id: &str) -> bool {
+        ADAPTER.is_guarded_mode(mode_id)
+    }
+
+    fn is_unrestricted_mode(&self, mode: &ModeInfo) -> bool {
+        ADAPTER.is_unrestricted_mode(mode)
+    }
+
+    fn accepts_conversation(&self, id: &str) -> bool {
+        ADAPTER.accepts_conversation(id)
+    }
+
+    fn takes_prompt_mid_turn(&self) -> bool {
+        false
+    }
+}
+
 /// A launch plan with the given choices and nothing else.
 pub(crate) fn plan() -> LaunchPlan {
     LaunchPlan {
@@ -45,8 +84,13 @@ struct Agent {
 
 impl Agent {
     fn new(plan: LaunchPlan) -> Self {
+        Self::with_adapter(&ADAPTER, plan)
+    }
+
+    /// The driver under test with `adapter` in place of Antigravity's.
+    fn with_adapter(adapter: &'static dyn AcpAdapter, plan: LaunchPlan) -> Self {
         Agent {
-            driver: AcpDriver::new(&ADAPTER),
+            driver: AcpDriver::new(adapter),
             plan,
             sent: Vec::new(),
             events: Vec::new(),
@@ -1471,15 +1515,18 @@ fn a_restored_driver_answers_the_request_the_saved_one_held() {
     );
 }
 
-/// Why: prompts delivered while the agent works (another agent's, or one
-/// sent while the session starts) must run in order, one turn at a time.
+/// Why: prompts delivered while an agent that takes prompts only between
+/// turns works (another agent's, or one sent while the session starts)
+/// must run in order, one turn at a time.
 ///
-/// Specified: a prompt during a turn queues and is sent when the turn
-/// ends; the queue is bounded.
+/// Specified: to such an agent, a prompt during a turn queues and is sent
+/// when the turn ends; the queue is bounded; the session's meta does not
+/// say the agent takes prompts mid-turn.
 #[test]
 fn prompts_queue_behind_the_running_turn() {
-    let mut agent = Agent::new(plan());
+    let mut agent = Agent::with_adapter(&BETWEEN_TURNS, plan());
     agent.open(json!({}), json!({}));
+    assert!(!agent.driver.view().meta.mid_turn_prompts);
     let prompt = |text: &str| DirectAgentInput::SendPrompt {
         text: text.to_string(),
         attachments: Vec::new(),
@@ -1501,6 +1548,316 @@ fn prompts_queue_behind_the_running_turn() {
     assert!(agent.input(prompt("one too many")).is_err());
 }
 
+/// The events from index `from` on, for checking what one step produced.
+fn events_since(agent: &Agent, from: usize) -> Vec<DirectAgentOutput> {
+    agent.events[from..].to_vec()
+}
+
+/// A prompt with no attachments.
+fn prompt(text: &str) -> DirectAgentInput {
+    DirectAgentInput::SendPrompt {
+        text: text.to_string(),
+        attachments: Vec::new(),
+    }
+}
+
+/// The text of every `session/prompt` the driver sent, in order.
+fn prompts_sent(agent: &Agent) -> Vec<String> {
+    agent
+        .sent
+        .iter()
+        .filter(|message| message["method"] == "session/prompt")
+        .map(|message| {
+            message["params"]["prompt"][0]["text"]
+                .as_str()
+                .expect("text")
+                .to_string()
+        })
+        .collect()
+}
+
+/// Why: Antigravity runs a command it was told to leave running (a dev
+/// server, a watcher) in the background and holds its turn open until the
+/// command ends, which can be never; a prompt queued behind such a turn
+/// would wait forever. The agent takes a prompt during a turn instead, so
+/// the driver sends it at once (`CONTRACT.md`, R-S4ME6), and the stream
+/// must still read as one turn after another: the old turn ends as
+/// finished in the same step the new one starts, with no idle moment for
+/// a viewer to sound a turn-finished cue on, and the commands keep
+/// running.
+///
+/// Specified: the opened session's meta says the agent takes prompts
+/// mid-turn. A prompt during turn 1 goes to the agent at once; that one
+/// step produces exactly `TurnFinished` for turn 1 (`EndTurn`, at the
+/// step's time), the new `UserPrompt`, and `TurnStarted` for turn 2, and
+/// no `ToolCallFinished` for the running tool call. The agent's late
+/// answer to turn 1 changes nothing; the tool call finishes later under
+/// turn 2 with its own outcome, and turn 2's answer ends turn 2.
+#[test]
+fn a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    assert!(agent.driver.view().meta.mid_turn_prompts);
+    assert!(agent.events.iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::SessionMetaUpdated(meta) if meta.mid_turn_prompts
+    )));
+    agent.input(prompt("serve it")).expect("one");
+    let first = agent.expect_request("session/prompt");
+    agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
+                          "title": "npm run dev", "kind": "execute", "status": "in_progress" }));
+
+    let from = agent.events.len();
+    agent.input(prompt("now check it")).expect("two");
+    let sent_at = agent.now;
+    let second = agent.expect_request("session/prompt");
+    assert_ne!(second, first);
+    assert_eq!(prompts_sent(&agent), ["serve it", "now check it"]);
+    assert_eq!(
+        events_since(&agent, from),
+        [
+            DirectAgentOutput::TurnFinished {
+                turn: 1,
+                stop_reason: StopReason::EndTurn,
+                finished_at_ms: sent_at,
+            },
+            DirectAgentOutput::UserPrompt {
+                text: "now check it".to_string(),
+                attachments: Vec::new(),
+            },
+            DirectAgentOutput::TurnStarted {
+                turn: 2,
+                started_at_ms: sent_at,
+            },
+        ]
+    );
+    assert!(agent.driver.queued_prompts().is_empty());
+
+    let from = agent.events.len();
+    agent.line(json!({ "jsonrpc": "2.0", "id": first, "result": { "stopReason": "end_turn" } }));
+    assert_eq!(
+        events_since(&agent, from),
+        [],
+        "the old turn's answer is ignored"
+    );
+    assert_eq!(agent.driver.view().turn.map(|turn| turn.turn), Some(2));
+
+    agent.update(
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+                          "status": "completed" }),
+    );
+    assert!(agent.events.contains(&DirectAgentOutput::ToolCallFinished {
+        id: "t1".to_string(),
+        outcome: ToolOutcome::Completed,
+        body: None,
+    }));
+    agent.line(json!({ "jsonrpc": "2.0", "id": second, "result": { "stopReason": "end_turn" } }));
+    assert!(agent.driver.view().turn.is_none());
+    assert_eq!(
+        agent.events.last(),
+        Some(&DirectAgentOutput::TurnFinished {
+            turn: 2,
+            stop_reason: StopReason::EndTurn,
+            finished_at_ms: agent.now,
+        })
+    );
+}
+
+/// Why: tool calls a mid-turn prompt carried into the new turn are that
+/// turn's now, so cancelling it must end them too (R-7SXR6 says a cancel
+/// ends the commands the agent left running), or they would show running
+/// forever after the agent stopped them.
+///
+/// Specified: after a prompt ends turn 1 with a tool call running, a cancel
+/// of turn 2 and the agent's cancelled answer end turn 2 as cancelled and
+/// report the carried call cancelled.
+#[test]
+fn cancelling_after_a_mid_turn_prompt_ends_the_carried_commands() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("serve it")).expect("one");
+    agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
+                          "title": "npm run dev", "kind": "execute", "status": "in_progress" }));
+    agent.input(prompt("now check it")).expect("two");
+    let second = agent.expect_request("session/prompt");
+    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    agent.line(json!({ "jsonrpc": "2.0", "id": second, "result": { "stopReason": "cancelled" } }));
+    assert!(agent.events.contains(&DirectAgentOutput::ToolCallFinished {
+        id: "t1".to_string(),
+        outcome: ToolOutcome::Cancelled,
+        body: None,
+    }));
+    assert!(agent.events.iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::TurnFinished {
+            turn: 2,
+            stop_reason: StopReason::Cancelled,
+            ..
+        }
+    )));
+}
+
+/// Why: a prompt sent mid-turn ends the open turn, which is only right
+/// while nothing in that turn waits on the user or on its own end. A
+/// pending permission request asks the user first (nobody has checked
+/// what the agent does with a prompt during one), and a turn the user
+/// cancelled must end as cancelled when the agent says so, not as
+/// finished under a newer prompt.
+///
+/// Specified: with a permission request pending, a prompt is held; once
+/// the request is answered, the held prompt goes at once, after the
+/// answer, ending turn 1. After a cancel is sent on turn 2, a prompt is
+/// held; the agent's cancelled answer ends turn 2 as cancelled, and the
+/// held prompt then starts turn 3.
+#[test]
+fn prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("one")).expect("one");
+    agent.line(permission_request(7));
+    agent.input(prompt("two")).expect("held");
+    assert_eq!(prompts_sent(&agent), ["one"]);
+    assert_eq!(agent.driver.queued_prompts().len(), 1);
+    let request_id = agent.driver.view().pending_permissions[0]
+        .request_id
+        .clone();
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id,
+            option_id: "o0".to_string(),
+        })
+        .expect("answer");
+    let tail = &agent.methods()[agent.methods().len() - 2..];
+    assert_eq!(tail, ["<reply>", "session/prompt"]);
+    assert_eq!(prompts_sent(&agent), ["one", "two"]);
+    assert!(agent.driver.queued_prompts().is_empty());
+    assert!(agent.events.contains(&DirectAgentOutput::TurnFinished {
+        turn: 1,
+        stop_reason: StopReason::EndTurn,
+        finished_at_ms: agent.now,
+    }));
+
+    let second = agent.expect_request("session/prompt");
+    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    agent.input(prompt("three")).expect("held");
+    assert_eq!(prompts_sent(&agent), ["one", "two"]);
+    agent.line(json!({ "jsonrpc": "2.0", "id": second, "result": { "stopReason": "cancelled" } }));
+    assert!(agent.events.iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::TurnFinished {
+            turn: 2,
+            stop_reason: StopReason::Cancelled,
+            ..
+        }
+    )));
+    assert_eq!(prompts_sent(&agent), ["one", "two", "three"]);
+    assert_eq!(agent.driver.view().turn.map(|turn| turn.turn), Some(3));
+}
+
+/// Why: a gap in the agent's output withdraws its permission requests and
+/// leaves the turn uncertain (R-2G0T3). The prompts the requests held must
+/// not wait on a turn whose end may never be seen, and an uncertain turn
+/// is ended here like any other, since its late answer is ignored either
+/// way.
+///
+/// Specified: a prompt held behind a pending permission request goes as
+/// soon as a gap withdraws the request, ending the uncertain turn as
+/// finished; a further prompt during that new turn goes at once too.
+#[test]
+fn a_gap_releases_held_prompts_and_an_uncertain_turn_takes_one() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("one")).expect("one");
+    agent.line(permission_request(7));
+    agent.input(prompt("two")).expect("held");
+    agent.gap();
+    assert_eq!(prompts_sent(&agent), ["one", "two"]);
+    assert!(agent.driver.view().pending_permissions.is_empty());
+    assert!(agent.events.iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::TurnFinished {
+            turn: 1,
+            stop_reason: StopReason::EndTurn,
+            ..
+        }
+    )));
+    agent.gap();
+    agent.input(prompt("three")).expect("goes");
+    assert_eq!(prompts_sent(&agent), ["one", "two", "three"]);
+    assert_eq!(agent.driver.view().turn.map(|turn| turn.turn), Some(3));
+}
+
+/// Why: prompts delivered while the session starts wait in the queue, and
+/// the initial prompt opens the first turn; an agent that takes prompts
+/// mid-turn gets the waiting ones right behind it, oldest first, rather
+/// than each waiting on a turn that may never end.
+///
+/// Specified: with an initial prompt and two prompts sent before the
+/// session opened, opening sends the initial prompt and then both others
+/// in the order they came, leaving turn 3 open, turns 1 and 2 finished,
+/// and nothing queued. The same start to an agent that takes prompts only
+/// between turns sends just the initial prompt.
+#[test]
+fn prompts_held_while_the_session_starts_follow_the_initial_prompt_in_order() {
+    for (adapter, expected) in [
+        (&ADAPTER as &'static dyn AcpAdapter, vec!["first", "a", "b"]),
+        (&BETWEEN_TURNS, vec!["first"]),
+    ] {
+        let mut agent = Agent::with_adapter(
+            adapter,
+            LaunchPlan {
+                initial_prompt: Some("first".to_string()),
+                ..plan()
+            },
+        );
+        agent.begin();
+        agent.answer(
+            "initialize",
+            json!({ "protocolVersion": 1, "agentCapabilities": {} }),
+        );
+        agent.input(prompt("a")).expect("held");
+        agent.input(prompt("b")).expect("held");
+        assert_eq!(prompts_sent(&agent), Vec::<String>::new());
+        agent.answer("session/new", json!({ "sessionId": "s1" }));
+        assert_eq!(prompts_sent(&agent), expected);
+        assert_eq!(
+            agent.driver.view().turn.map(|turn| turn.turn),
+            Some(expected.len() as u64)
+        );
+        assert_eq!(
+            agent.driver.queued_prompts().len(),
+            3 - expected.len(),
+            "the rest wait for their turns"
+        );
+    }
+}
+
+/// Why: whether prompts go mid-turn is read back from the session's
+/// meta, so a session restored from a checkpoint written before the flag
+/// existed (which reads it as false) keeps queueing as it did until its
+/// next start or Restart, rather than changing behavior under a viewer
+/// that was told otherwise.
+///
+/// Specified: a saved state whose meta lacks the flag restores with it
+/// clear, and a prompt during the open turn is then held, not sent.
+#[test]
+fn a_session_restored_from_before_the_flag_keeps_queueing() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("one")).expect("one");
+    let mut saved = agent.driver.save();
+    assert_eq!(saved["meta"]["mid_turn_prompts"], json!(true));
+    saved["meta"]
+        .as_object_mut()
+        .expect("meta is an object")
+        .remove("mid_turn_prompts");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
+    assert!(!agent.driver.view().meta.mid_turn_prompts);
+    agent.input(prompt("two")).expect("held");
+    assert_eq!(prompts_sent(&agent), ["one"]);
+    assert_eq!(agent.driver.queued_prompts().len(), 1);
+}
+
 /// Why: every held prompt is listed in each attach's snapshot (R-6A50T),
 /// and the snapshot must fit the stream's message bound whatever the
 /// transcript holds. Sixteen prompts at the prompt bound would not, so
@@ -1513,7 +1870,7 @@ fn prompts_queue_behind_the_running_turn() {
 /// many), and a small prompt that still fits is accepted after it.
 #[test]
 fn the_prompt_queue_has_a_byte_budget() {
-    let mut agent = Agent::new(plan());
+    let mut agent = Agent::with_adapter(&BETWEEN_TURNS, plan());
     agent.open(json!({}), json!({}));
     let prompt = |text: String| DirectAgentInput::SendPrompt {
         text,
@@ -1679,9 +2036,32 @@ fn the_agent_ending_resolves_everything_it_was_waiting_on() {
         json!({ "jsonrpc": "2.0", "id": 1, "method": "session/request_permission",
         "params": { "options": [ { "optionId": "a", "name": "Allow", "kind": "allow_once" } ] } }),
     );
+    agent
+        .input(DirectAgentInput::SendPrompt {
+            text: "next".to_string(),
+            attachments: Vec::new(),
+        })
+        .expect("held behind the permission request");
     let sent = agent.sent.len();
     agent.end();
     assert_eq!(agent.sent.len(), sent);
+    assert!(
+        !agent.events.iter().any(|event| matches!(
+            event,
+            DirectAgentOutput::UserPrompt { text, .. } if text == "next"
+        )),
+        "a prompt held when the agent ended is never shown as sent"
+    );
+    assert!(agent.driver.queued_prompts().is_empty());
+    assert!(
+        agent
+            .notices()
+            .iter()
+            .any(|(kind, text)| *kind == NoticeKind::Warning
+                && text.contains("queued prompt was not delivered")),
+        "{:?}",
+        agent.notices()
+    );
     assert!(agent.driver.view().pending_permissions.is_empty());
     assert!(agent.driver.view().turn.is_none());
     assert!(agent.events.iter().any(|event| matches!(
@@ -1773,16 +2153,8 @@ fn config_at(model: &str, thinking: &str) -> Value {
     config
 }
 
-/// A prompt for `agent.input`.
-fn prompt(text: &str) -> DirectAgentInput {
-    DirectAgentInput::SendPrompt {
-        text: text.to_string(),
-        attachments: Vec::new(),
-    }
-}
-
 /// Every `session/prompt` the driver sent, as (session ID, text).
-fn prompts_sent(agent: &Agent) -> Vec<(String, String)> {
+fn conversation_prompts(agent: &Agent) -> Vec<(String, String)> {
     agent
         .sent
         .iter()
@@ -1964,7 +2336,7 @@ fn a_clear_opens_a_fresh_conversation_without_a_second_startup() {
         "nothing to configure before the held prompt"
     );
     assert_eq!(
-        prompts_sent(&agent),
+        conversation_prompts(&agent),
         vec![
             ("s1".to_string(), "fix the build".to_string()),
             ("s2".to_string(), "first of the new".to_string()),
@@ -1985,6 +2357,57 @@ fn a_clear_opens_a_fresh_conversation_without_a_second_startup() {
     let view = none.driver.view();
     assert_eq!(view.conversation, None);
     assert!(view.continues_no_conversation);
+}
+
+/// Why: `/clear` and mid-turn prompts landed separately, and a clear
+/// resets parts of the session's advertised meta (its commands and current
+/// mode) for the new conversation, while the mid-turn flag is written only
+/// when the launch's session opens. A
+/// clear that dropped the flag would silently put the agent back to
+/// queueing behind a turn a background command holds open (R-S4ME6), and
+/// one that sent held prompts at once would let them reach the new
+/// conversation before Guarded and its carried settings apply (R-BWGME).
+///
+/// Specified: for an agent that takes prompts mid-turn, a prompt sent while
+/// the fresh conversation is being opened still waits for it; once the
+/// agent names the new conversation the session's meta still says it takes
+/// prompts mid-turn, and a prompt during the new conversation's turn goes
+/// to the agent at once, in the new conversation.
+#[test]
+fn a_clear_keeps_prompts_going_mid_turn_in_the_new_conversation() {
+    let mut agent = idle(plan());
+    assert!(agent.driver.view().meta.mid_turn_prompts, "premise");
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    agent
+        .input(prompt("held for the new one"))
+        .expect("held while clearing");
+    assert_eq!(agent.sent.last().expect("sent")["method"], "session/new");
+    assert_eq!(agent.driver.queued_prompts().len(), 1, "the prompt waits");
+
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+    );
+    assert!(
+        agent.driver.view().meta.mid_turn_prompts,
+        "the new conversation still takes prompts mid-turn"
+    );
+    assert_eq!(
+        agent.driver.view().turn.map(|turn| turn.turn),
+        Some(1),
+        "the held prompt opened the new conversation's turn"
+    );
+    agent.input(prompt("during it")).expect("sent at once");
+    assert!(agent.driver.queued_prompts().is_empty());
+    assert_eq!(
+        conversation_prompts(&agent),
+        [
+            ("s2".to_string(), "held for the new one".to_string()),
+            ("s2".to_string(), "during it".to_string()),
+        ]
+    );
 }
 
 /// Why: the plan's error-preservation rule: a clear the agent does not
@@ -2040,7 +2463,7 @@ fn a_clear_the_agent_does_not_complete_keeps_the_conversation() {
             assert!(warnings[0].contains("too busy"), "{warnings:?}");
         }
         assert_eq!(
-            prompts_sent(&agent).last(),
+            conversation_prompts(&agent).last(),
             Some(&("s1".to_string(), "still here".to_string())),
             "{what}"
         );
@@ -2118,7 +2541,7 @@ fn a_clear_reapplies_guarded_and_the_model_and_effort_the_conversation_had() {
     );
     agent.answer("session/set_config_option", json!({}));
     assert_eq!(
-        prompts_sent(&agent).last(),
+        conversation_prompts(&agent).last(),
         Some(&("s2".to_string(), "after the clear".to_string()))
     );
     assert_eq!(
@@ -2553,7 +2976,7 @@ fn a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run() {
             errors(&agent)
         );
         assert!(
-            !prompts_sent(&agent)
+            !conversation_prompts(&agent)
                 .iter()
                 .any(|(_, text)| text == "after the clear"),
             "gap {gap}: the held prompt never goes out"
@@ -2668,7 +3091,7 @@ fn output_lost_while_clearing_never_leaves_it_half_done() {
     assert_eq!(view.conversation.as_deref(), Some("s1"));
     assert!(view.turn.is_some(), "the held prompt went out");
     assert_eq!(
-        prompts_sent(&waiting),
+        conversation_prompts(&waiting),
         vec![("s1".to_string(), "held".to_string())]
     );
     assert!(
