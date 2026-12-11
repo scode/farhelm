@@ -4,4 +4,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [landing dea749] `acp-slash-commands.md` — Add initial slash commands (/clear, /model, /effort) and / menu to ACP sessions
 - [pending] `acp-agent-ready-cue.md` — Give a clear startup-to-ready visual signal and hide pre-start output on Ready in ACP sessions
-- [in-flight 07d71d] `antigravity-acp-mid-turn-prompts.md` — Send prompts to Antigravity (ACP) at once while a background command holds its turn open, instead of queueing them
+- [complete] `antigravity-acp-mid-turn-prompts.md` — Send prompts to Antigravity (ACP) at once while a background command holds its turn open, instead of queueing them
