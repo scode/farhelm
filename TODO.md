@@ -208,19 +208,21 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 - **Fix the misaligned prompt input area in experimental ACP sessions.** In the new experimental ACP session view, the
   line editing area is misaligned: the `>` prompt indicator sits at the left on one line while the cursor sits on the
-  next line and indented, above the `mode Default` footer, so the input area looks broken.
+  next line and indented, above the `mode Default` footer, so the input area looks broken. Plan:
+  `plans/queue/acp-prompt-alignment.md`.
 
 - **Make Guarded mode for Codex use "approve for you".** Guarded mode for Codex does not seem to use "approve for you"
-  today, or at least it is not working, so sessions keep ending up in manual approval mode.
+  today, or at least it is not working, so sessions keep ending up in manual approval mode. Plan:
+  `plans/queue/codex-guarded-review.md`.
 
 - **Replace Grok support with the unified Grok Build CLI.** Build support for the new Grok Build CLI (2.x, announced
   2026-11-30: the Grok Build TUI's interface running Cursor's agent harness) as a replacement for the existing Grok
   support, which was built against the 1.x CLI. Do not support both. Existing installs move with
   `grok update --channel unified`, and a `grok --version` starting with `2.` is the new CLI
-  (https://docs.grok.com/build/whats-new).
+  (https://docs.grok.com/build/whats-new). Plan: `plans/queue/grok-build.md`.
 
 - **Remove Cursor support.** Remove the Cursor agent type (launched as `cursor-agent`). Cursor's agent harness now ships
-  inside the unified Grok Build CLI (see the entry above).
+  inside the unified Grok Build CLI (see the entry above). Plan: `plans/queue/remove-cursor.md`.
 
 - **Stop passing `--model` to OpenCode 2.x.** The `model_selection` drift case on opencode v2.5.1 (run
   `e966e773-9e7d-4f50-9ef8-46e0d84439b8`) launches with `opencode/glm-5.3-flash`, and OpenCode exits at once with
@@ -228,7 +230,8 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   `--auto`, `--continue`, `--session` and `--prompt`, so every OpenCode session launched with a chosen model fails to
   start (1.19.6 took `--model`; `opencode run` still does). The TUI still honors a model from config: the drift tests
   pin theirs with `OPENCODE_CONFIG_CONTENT='{"model": ...}'`, though an environment variable also reaches every process
-  the agent starts. The argument comes from `opencode_model_argument` in `crates/farhelm-helm/src/launches.rs`.
+  the agent starts. The argument comes from `opencode_model_argument` in `crates/farhelm-helm/src/launches.rs`. Plan:
+  `plans/queue/opencode-model-choice.md`.
 
 - **Keep OpenCode 2.x's tool commands inside their session.** By default an OpenCode 2.x TUI attaches to one per-user
   background service (`opencode serve --service`, started by whichever OpenCode needs it first and detached from it),
@@ -239,7 +242,7 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   private `opencode serve --stdio` child and the command ran under it, but that server and its pty daemon call `setsid`,
   so check how Stop treats them before relying on it. Likely fix: pass `--standalone` for OpenCode where Codex gets
   `--no-daemon` (`farhelm_args` in `crates/farhelm-supervisor/src/agent_kind/mod.rs`), plus a drift check that a tool
-  command stays in its session.
+  command stays in its session. Plan: `plans/queue/opencode-session-commands.md`.
 
 - **Claude sessions that ran a background subagent can stay Running while idle.** The `subagent_rejection` drift case
   `drift_claude` on Claude Code 2.1.341 fails because the session never comes to rest after a turn that used Claude's
@@ -256,7 +259,8 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   throwaway build that skipped only that wait passed the whole case (run `9df99dd4-0e7f-4813-a25b-37b52c32aade`). The
   fix probably goes in Claude's status reading, with a unit test on this screen; the drift case then passes unchanged.
   The reader already departs from its rule here: R-SGKRV (`crates/farhelm-supervisor/src/agent_kind/INTERNALS.md`)
-  counts the announcement as working only directly above the input box, in the spinner's position.
+  counts the announcement as working only directly above the input box, in the spinner's position. Plan:
+  `plans/queue/claude-stale-background-wait.md`.
 
 - **Make `/clear` in ACP sessions clear queued prompts.** Follow up on `acp-slash-commands` (#5279, #5280, #5281) so
   `/clear` clears queued prompts instead of refusing or letting them slip into the new conversation. Why it was not done
@@ -268,14 +272,14 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   (`AcpState::queued`), and `run_slash` sends `DirectAgentInput::NewConversation` without checking or clearing
   `self.queued`, so if a turn ends right as `/clear` goes out, a locally queued prompt can flush straight into the new
   conversation. Handle both queues coherently (and settle whether a refused or failed `/clear` preserves or drops queued
-  prompts).
+  prompts). Plan: `plans/queue/acp-clear-queue.md`.
 
 - **Close the brief Escape / Ctrl+C dead window in ACP sessions.** Between the supervisor relaying a prompt and the
   turn-start event reaching the desktop app, `DirectAgentView::cancel_turn` sees `self.transcript.turn().is_none()` and
   drops Escape or Ctrl+C in an empty editor (a second press works once the turn starts). This window predates
   `antigravity-acp-mid-turn-prompts` (#5283, #5284), which opens it more often because prompts go out immediately
   mid-turn. Fix it so cancelling while a prompt is in flight before its turn-start event arrives cancels that prompt's
-  turn rather than doing nothing.
+  turn rather than doing nothing. Plan: `plans/queue/acp-early-cancel.md`.
 
 - **Fix the ACP 32-attachment limit uploading excess files and hiding refusal notes.** Surfaced by `acp-agent-ready-cue`
   (#5285, #5286, #5287): in `DirectAgentView` (`R-1S9PD` in `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`), the
@@ -284,7 +288,11 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   they get no chip. In addition, the prompt editor has only one note line, so while an unsent or handed-back prompt note
   is shown, the attachment refusal note is masked and the extra uploads disappear silently, violating `R-EDBS2` (upload
   failures visible, no attachment disappears silently). Enforce or trim at the limit before uploading and show both
-  notes so refusal notices are never hidden.
+  notes so refusal notices are never hidden. Plan: `plans/queue/acp-attachment-limit.md`.
+
+- **Reconsider where ACP prompts queue.** I want a single queue in the helm and nothing else, unless there's an actual
+  user experience reason we can't do that. Having separate queues in the desktop app and the supervisor makes things
+  like `/clear` more complicated.
 
 ## Plan follow-ups
 
