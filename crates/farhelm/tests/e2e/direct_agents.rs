@@ -34,7 +34,8 @@
 use crate::harness::*;
 use farhelm_helm::CreateExtras;
 use farhelm_proto::direct_agent::{
-    DirectAgentInput, DirectAgentOutput, NoticeKind, PermissionOutcome, ToolKind,
+    DirectAgentInput, DirectAgentOutput, NoticeKind, PermissionOutcome, StopReason, ToolKind,
+    ToolOutcome,
 };
 use farhelm_proto::{
     AgentKind, DetachCode, LaunchHarness, LaunchPermission, LaunchSelection, RestartOffer,
@@ -476,6 +477,18 @@ fn said(events: &[DirectAgentOutput]) -> String {
     out
 }
 
+/// The ID of the newest tool call in `events` (a snapshot's transcript
+/// included) whose title is `title`.
+fn tool_started(events: &[DirectAgentOutput], title: &str) -> Option<String> {
+    events.iter().rev().find_map(|event| match event {
+        DirectAgentOutput::Snapshot(snapshot) => tool_started(&snapshot.transcript, title),
+        DirectAgentOutput::ToolCallStarted {
+            id, title: named, ..
+        } if named == title => Some(id.clone()),
+        _ => None,
+    })
+}
+
 // ---- Streaming and prompts -------------------------------------------------------
 
 /// Spec (R-ZD519, R-N0Z5E): a create of an Antigravity (ACP) launch starts
@@ -798,6 +811,170 @@ async fn a_restart_starts_again_from_the_launchs_model_and_effort() {
         "{}",
         fake.received()
     );
+}
+
+/// Spec (R-D4659, R-S4ME6):
+/// Antigravity's session says it takes a prompt mid-turn; a viewer's prompt
+/// during a turn that a running command holds open goes to the agent at
+/// once: the open turn ends as finished right before the prompt and its
+/// new turn, the command is never reported cancelled and completes under
+/// the new turn, and no cancel is sent. A prompt another agent delivers
+/// during a turn goes at once the same way. Each open turn is held on an
+/// `await` gate the test never opens, so no turn can end on its own.
+///
+/// Why: the driver's own tests play the agent's side by hand; this checks
+/// the same promise over the real wire against an agent that behaves as
+/// Antigravity does (the fake's `--prompt-mid-turn`), through the runtime,
+/// the stream and the delivery path another agent uses.
+#[farhelm_testtrace::test]
+async fn a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over() {
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    // Never created: every turn that awaits it stays open until a prompt
+    // ends it.
+    let gate = fake.work.path().join("never-opened");
+    let session = create(
+        &h,
+        &fake,
+        fake.launch(&["--prompt-mid-turn"]),
+        &format!(
+            "run serve-forever\ntext first-held\nawait {}",
+            gate.display()
+        ),
+    )
+    .await;
+    let mut viewer = DirectViewer::connect(&h.sup).await;
+    viewer.attach(&session.id, 2).await;
+    viewer
+        .until("the first turn's marker", |viewer| {
+            said(viewer.on(2)).contains("first-held")
+        })
+        .await;
+    assert!(!gate.exists(), "the first turn is held open");
+    let command =
+        tool_started(viewer.on(2), "serve-forever").expect("the first turn's command started");
+    // The attach may come before the session opened, so the flag is read
+    // from the newest meta the viewer has, whether its catch-up or live.
+    let meta = viewer
+        .on(2)
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            DirectAgentOutput::SessionMetaUpdated(meta) => Some(meta.clone()),
+            DirectAgentOutput::Snapshot(snapshot) => Some(snapshot.meta.clone()),
+            _ => None,
+        })
+        .expect("the attach's snapshot at least");
+    assert!(meta.mid_turn_prompts, "{meta:?}");
+
+    let before = viewer.on(2).len();
+    viewer
+        .input(
+            2,
+            &DirectAgentInput::SendPrompt {
+                text: "text after-the-switch".to_string(),
+                attachments: Vec::new(),
+            },
+        )
+        .await;
+    viewer
+        .until("the second turn's end", |viewer| {
+            viewer.on(2)[before..]
+                .iter()
+                .any(|event| matches!(event, DirectAgentOutput::TurnFinished { turn: 2, .. }))
+        })
+        .await;
+    let live = &viewer.on(2)[before..];
+    let prompt = live
+        .iter()
+        .position(|event| matches!(event, DirectAgentOutput::UserPrompt { .. }))
+        .expect("the prompt went to the agent");
+    assert!(
+        prompt >= 1
+            && matches!(
+                live[prompt - 1],
+                DirectAgentOutput::TurnFinished {
+                    turn: 1,
+                    stop_reason: StopReason::EndTurn,
+                    ..
+                }
+            ),
+        "the open turn ends as finished right before the prompt: {live:?}"
+    );
+    assert!(
+        matches!(
+            live.get(prompt + 1),
+            Some(DirectAgentOutput::TurnStarted { turn: 2, .. })
+        ),
+        "{live:?}"
+    );
+    let finished: Vec<(usize, &str, ToolOutcome)> = live
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| match event {
+            DirectAgentOutput::ToolCallFinished { id, outcome, .. } => {
+                Some((index, id.as_str(), *outcome))
+            }
+            _ => None,
+        })
+        .collect();
+    let second_end = live
+        .iter()
+        .position(|event| matches!(event, DirectAgentOutput::TurnFinished { turn: 2, .. }))
+        .expect("waited for above");
+    assert!(
+        matches!(
+            finished.as_slice(),
+            [(index, id, ToolOutcome::Completed)]
+                if *id == command && *index > prompt + 1 && *index < second_end
+        ),
+        "the first turn's command completes inside turn 2: {live:?}"
+    );
+    assert!(said(live).contains("after-the-switch"), "{live:?}");
+    assert_eq!(fake.calls("session/cancel"), 0, "{}", fake.received());
+
+    let before = viewer.on(2).len();
+    viewer
+        .input(
+            2,
+            &DirectAgentInput::SendPrompt {
+                text: format!("text third-held\nawait {}", gate.display()),
+                attachments: Vec::new(),
+            },
+        )
+        .await;
+    viewer
+        .until("the third turn's marker", |viewer| {
+            said(&viewer.on(2)[before..]).contains("third-held")
+        })
+        .await;
+    assert!(!gate.exists(), "the third turn is held open");
+    h.client
+        .prompt_session(&session.id, "text delivered-mid-turn")
+        .await
+        .expect("another agent's prompt is delivered during the turn");
+    viewer
+        .until("the delivered prompt's turn's end", |viewer| {
+            viewer.on(2)[before..]
+                .iter()
+                .any(|event| matches!(event, DirectAgentOutput::TurnFinished { turn: 4, .. }))
+        })
+        .await;
+    let live = &viewer.on(2)[before..];
+    assert!(
+        live.iter().any(|event| matches!(
+            event,
+            DirectAgentOutput::TurnFinished {
+                turn: 3,
+                stop_reason: StopReason::EndTurn,
+                ..
+            }
+        )),
+        "{live:?}"
+    );
+    assert!(said(live).contains("delivered-mid-turn"), "{live:?}");
+    assert_eq!(fake.calls("session/prompt"), 4, "{}", fake.received());
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
 }
 
 // ---- Permission requests ---------------------------------------------------------

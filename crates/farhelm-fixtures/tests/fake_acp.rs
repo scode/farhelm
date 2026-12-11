@@ -179,6 +179,98 @@ fn slow_turns_end_on_cancel() {
     );
 }
 
+/// Why: the driver's mid-turn tests stand in for Antigravity, which ends
+/// an open turn when a new prompt arrives and keeps that turn's background
+/// commands running; the fake must do the same, on cue, for those tests to
+/// show what a real session shows.
+///
+/// Specified: with `--prompt-mid-turn`, a prompt during a turn held on an
+/// `await` gate the test never opens gets the open prompt answered
+/// `end_turn` first, then runs; the open turn's
+/// running command completes under the new turn before the new turn's
+/// answer; the old turn sends nothing more (no second answer), so the
+/// next prompt's turn holds only its own output.
+#[test]
+fn with_the_flag_a_prompt_mid_turn_ends_the_open_turn_and_carries_its_commands() {
+    let dir = tempfile::tempdir().expect("a gate directory");
+    let gate = dir.path().join("never-opened");
+    let mut agent = FakeAcp::start(&["--prompt-mid-turn"]);
+    agent.open();
+    agent.prompt(2, &format!("run npm run dev\nawait {}", gate.display()));
+    let started = agent.message();
+    assert_eq!(started["params"]["update"]["sessionUpdate"], "tool_call");
+    let call = started["params"]["update"]["toolCallId"].clone();
+    assert!(!gate.exists(), "the open turn is still held");
+    agent.prompt(3, "text hi");
+    let seen = agent.until_answer(3);
+    let first_answer = seen
+        .iter()
+        .position(|m| m["id"] == json!(2) && m.get("method").is_none())
+        .expect("the open prompt is answered");
+    assert_eq!(seen[first_answer]["result"]["stopReason"], "end_turn");
+    let after = &seen[first_answer + 1..];
+    assert_eq!(texts(after), ["hi"]);
+    assert!(
+        after.iter().any(
+            |m| m["params"]["update"]["sessionUpdate"] == "tool_call_update"
+                && m["params"]["update"]["toolCallId"] == call
+                && m["params"]["update"]["status"] == "completed"
+        ),
+        "the carried command completes under the new turn: {after:?}"
+    );
+    assert_eq!(
+        seen.last().expect("answer")["result"]["stopReason"],
+        "end_turn"
+    );
+
+    agent.prompt(4, "text bye");
+    let next = agent.until_answer(4);
+    assert_eq!(texts(&next), ["bye"], "the old turn stays quiet: {next:?}");
+    assert!(!next.iter().any(|m| m["id"] == json!(2)));
+}
+
+/// Why: without the flag the fake keeps its older shape, which the other
+/// direct agent tests were written against: a prompt during a turn runs
+/// inside it and the open turn finishes afterwards on its own.
+///
+/// Specified: without `--prompt-mid-turn`, a prompt during a turn held on
+/// an `await` gate is answered while the gate is still closed, and the open
+/// turn is not; once the test opens the gate, the open turn completes its
+/// own running command and is answered `end_turn`.
+#[test]
+fn without_the_flag_a_prompt_mid_turn_runs_inside_the_open_turn() {
+    let dir = tempfile::tempdir().expect("a gate directory");
+    let gate = dir.path().join("gate");
+    let mut agent = FakeAcp::start(&[]);
+    agent.open();
+    agent.prompt(2, &format!("run make\nawait {}", gate.display()));
+    let started = agent.message();
+    assert_eq!(started["params"]["update"]["sessionUpdate"], "tool_call");
+    let call = started["params"]["update"]["toolCallId"].clone();
+    assert!(!gate.exists(), "the open turn is still held");
+    agent.prompt(3, "text hi");
+    let inner = agent.until_answer(3);
+    assert!(
+        !inner
+            .iter()
+            .any(|m| m["id"] == json!(2) && m.get("method").is_none()),
+        "{inner:?}"
+    );
+    assert_eq!(texts(&inner), ["hi"]);
+    std::fs::write(&gate, b"").expect("open the gate");
+    let outer = agent.until_answer(2);
+    assert!(
+        outer
+            .iter()
+            .any(|m| m["params"]["update"]["toolCallId"] == call
+                && m["params"]["update"]["status"] == "completed")
+    );
+    assert_eq!(
+        outer.last().expect("answer")["result"]["stopReason"],
+        "end_turn"
+    );
+}
+
 /// Why: the transcript tests rely on each content directive's shape.
 ///
 /// Specified: a prompt's lines run in order (text, an edit with a diff, a

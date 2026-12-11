@@ -28,6 +28,12 @@
 //! every path; and an agent that does not know the `_meta` key ignores it,
 //! as ACP requires of every `_meta` field, so the key is sent whether or not
 //! the agent advertises it.
+//!
+//! One assumption was checked against a real `agy acp` (1.5.28) rather than
+//! read from a document: a prompt sent while a turn is open ends that turn
+//! as finished and starts the next, and commands the agent left running in
+//! the background keep running into it
+//! ([`AcpAdapter::takes_prompt_mid_turn`]). A cancel still ends them.
 
 use farhelm_proto::direct_agent::ModeInfo;
 use serde_json::{Value, json};
@@ -57,6 +63,17 @@ pub(crate) trait AcpAdapter: Send + Sync {
     /// new conversation, since one the capture refuses would leave Restart
     /// resuming the conversation the user left (R-BWGME, R-K32D7).
     fn accepts_conversation(&self, id: &str) -> bool;
+    /// Whether the agent takes a `session/prompt` while an earlier one is
+    /// still unanswered, ending the earlier turn there rather than queueing
+    /// the new prompt or refusing it.
+    ///
+    /// ACP version 1 leaves a prompt sent during an open turn undefined, so
+    /// this is each agent's own behavior. When it answers yes, the driver
+    /// sends a prompt at once while a turn is open and says so in the
+    /// session's metadata, so a viewer can send each prompt at once too
+    /// (`CONTRACT.md`, R-S4ME6). An agent that answers no gets prompts only
+    /// between turns.
+    fn takes_prompt_mid_turn(&self) -> bool;
 }
 
 /// Antigravity (ACP)'s adapter.
@@ -103,6 +120,18 @@ impl AcpAdapter for AntigravityAcp {
             farhelm_proto::AgentKind::AntigravityAcp,
             id,
         )
+    }
+
+    /// Yes, for every version Farhelm supports (R-J5SR4;
+    /// `CONTRACT/harness-antigravity.md`, R-7SXR6). Observed on
+    /// `agy acp` 1.5.28: a `session/prompt` sent while another is held open
+    /// (by a background command, or while the agent still generates) makes
+    /// it answer the open one `end_turn` at once and carry on under the new
+    /// one, and the commands it left running keep running into the new turn.
+    /// Releases before 1.5 queued the prompt instead, and are long outside
+    /// the support window, so there is no version check.
+    fn takes_prompt_mid_turn(&self) -> bool {
+        true
     }
 }
 

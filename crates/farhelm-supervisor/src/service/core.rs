@@ -2339,9 +2339,9 @@ struct SessionIdentity {
 const HOST_PROMPT_DELIVERY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Deliver an agent-requested prompt to a directly integrated agent
-/// (`PromptDelivery::Direct`, R-ZD519): the session's runtime sends it as
-/// the agent's next turn, or queues it behind the running one, as the
-/// agent's own composer would.
+/// (`PromptDelivery::Direct`, R-ZD519): the session's runtime takes it as
+/// the agent's next turn, sent or held as `direct_agent/CONTRACT.md`,
+/// R-D4659, says.
 ///
 /// The same refusals as typed delivery, read from the runtime rather than
 /// a screen: no runtime (the agent is not running here), a pending

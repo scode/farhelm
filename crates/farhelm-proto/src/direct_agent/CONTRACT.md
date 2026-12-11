@@ -45,15 +45,18 @@ than a grid is R-HJEGZ.
 
 The vocabulary is what agent protocols share: text and thought deltas, tool calls with a coarse kind and a diff or text
 body, a plan, permission requests with option IDs and labels, turns with a stop reason, the session's advertised modes,
-configuration options (model, effort and others) and commands, notices (checkout preparation, information, warnings,
-errors), an output gap, the user's prompt as sent, and the agent's exit. The experimental callout is the viewer's own,
-not an event.
+configuration options (model, effort and others) and commands, whether the agent takes a prompt while a turn is open,
+notices (checkout preparation, information, warnings, errors), an output gap, the user's prompt as sent, and the agent's
+exit. The experimental callout is the viewer's own, not an event. Whether the agent takes a prompt mid-turn is the
+supervisor's answer for that agent, not something its protocol reports, and the session metadata carries it as a neutral
+flag.
 
 The inputs are what the user does in the direct surface: send a prompt, cancel the turn, answer a permission request,
 change the mode or a configuration option, and ask for a fresh conversation on the running agent (R-119V8).
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_is_covered,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::the_mid_turn_flag_is_pinned_and_absent_when_clear,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_input_variant_round_trips,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::json_shape_is_pinned, review
 

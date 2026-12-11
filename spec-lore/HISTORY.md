@@ -1036,6 +1036,12 @@ retired: R-EPPK8
   field (R-WF3TF), which its detail already said. The trigger was a TODO entry saying nothing in the launcher made
   Antigravity (ACP)'s experimental state obvious; source: maintainer decision 2026-12-10, at planning of the
   `acp-launcher-experimental-badge` plan
+- 2026-12-10 (R-7SXR6): the maintainer approved, word for word, the rule that Antigravity (ACP) takes a prompt while a
+  turn is open, the prompt ending the open turn as finished and the commands the agent left running keeping on into the
+  new turn, with its detail: while only those commands hold the turn open the session shows it as working and Running
+  (an accepted gap), a cancel also ends them, and a prompt waits while a permission request is pending. Review later
+  added "(exception in detail)" to the summary, pointing at that wait with no change of meaning; source: maintainer
+  decision 2026-12-10, planning of antigravity-acp-mid-turn-prompts
 - 2026-12-11 (R-QHC43): added the direct-agent surface's slash-command menu: built-in `/clear`, `/model` and `/effort`
   plus the agent's own commands, opened by typing `/` at the start of a one-line prompt, with the active model and
   effort shown beside the mode in the status line. `/mode` was left out of this first slice, and an unknown `/command`
@@ -1199,6 +1205,13 @@ retired: R-A39DB
   accepted `gemini-4-neon` (low to xhigh), `gemini-4-carbon` (low to high) and `gemini-4-hydrogen` (low to xhigh), and
   rejected `gemini-4-argon` and `gemini-3.8-flash` as unrecognized; source: planning investigation for the
   `fix-antigravity-effort-flag` plan
+- 2026-12-10 (R-7SXR6, R-S4ME6): `agy acp` 1.5.28, driven by hand over ACP, held a prompt open until a command it had
+  started in the background ended. A second `session/prompt` sent meanwhile made it answer the first `end_turn` at once
+  and handle the second, with the background command still running and its end reported inside the second turn; one sent
+  while it was still generating got the same `end_turn` and both requests handled in one continued run. A
+  `session/cancel` instead reported the command failed and ended its process. What it does with a prompt while one of
+  its permission requests is pending was not probed; source: planning investigation for the
+  `antigravity-acp-mid-turn-prompts` plan
 - undated (R-X27CD): OMP 18.2.4 persists a new conversation eagerly, so after `/new` the fresh conversation can be
   resumable at once instead of waiting for a first assistant message; source: P0447.7
 - undated (R-A4311): the fixed-width 256-byte title slot that the OMP pre-resume check skips was observed in OMP 18.2.4,

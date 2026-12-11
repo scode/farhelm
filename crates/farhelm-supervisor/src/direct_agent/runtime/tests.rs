@@ -153,8 +153,11 @@ fn a_replacement_learns_what_no_accepted_checkpoint_holds() {
     core.recorded_through(mark);
     assert!(core.unrecorded_user_messages().is_empty());
 
+    // Antigravity takes a prompt mid-turn, so the second prompt is held only
+    // because the agent waits on a permission answer.
+    stdout(&mut core, PERMISSION_REQUEST, 5);
     core.on_input(prompt("second"), 5)
-        .expect("queued behind the turn");
+        .expect("held behind the permission request");
     let restored = checkpoint::decode(&checkpoint::encode(body)).expect("decodes");
     let (driver, protocol) = crate::direct_agent::restore_driver(
         AgentKind::AntigravityAcp,
@@ -179,16 +182,24 @@ fn snapshot_queue(core: &Core) -> Vec<String> {
     }
 }
 
-/// Why: R-6A50T: a prompt the runtime holds until the agent is free has no
-/// event of its own until it goes to the agent, so a viewer that attaches
-/// (or reconnects, not knowing whether its send arrived) finds it only in
-/// the snapshot; one missing from both the snapshot and the transcript is
-/// one the viewer offers to send again, which would run it twice.
+/// A permission request from the agent, which holds prompts back even from
+/// an agent that takes them mid-turn (`CONTRACT.md`, R-S4ME6).
+const PERMISSION_REQUEST: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":\"ask-1\",\"method\":\"session/request_permission\",\"params\":{\"sessionId\":\"s1\",\"options\":[{\"optionId\":\"yes\",\"name\":\"Yes\",\"kind\":\"allow_once\"}]}}\n";
+
+/// Why: R-6A50T: a prompt the runtime holds until the agent can take it
+/// has no event of its own until it goes to the agent, so a viewer that
+/// attaches (or reconnects, not knowing whether its send arrived) finds it
+/// only in the snapshot; one missing from both the snapshot and the
+/// transcript is one the viewer offers to send again, which would run it
+/// twice.
 ///
-/// Specified: a prompt sent while a turn runs is listed in the next
-/// snapshot's queued prompts and nowhere in its transcript; once the turn
-/// ends, the prompt goes to the agent, its `UserPrompt` then its
-/// `TurnStarted` are emitted, and the next snapshot no longer lists it.
+/// Specified: a prompt sent while the turn waits on a permission answer
+/// (Antigravity takes prompts mid-turn otherwise) is listed in the next
+/// snapshot's queued prompts and nowhere in its transcript; once the
+/// request is answered, the prompt goes to the agent in that step: the old
+/// turn's `TurnFinished`, the prompt's `UserPrompt`, then its
+/// `TurnStarted`, leaving the status on the new turn and the next snapshot
+/// no longer listing it.
 #[test]
 fn a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent() {
     let mut core = core();
@@ -209,9 +220,17 @@ fn a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent() {
     };
     core.on_input(prompt("first"), 4).expect("first prompt");
     assert!(core.status().turn.is_some(), "the first prompt's turn runs");
-    core.take_fresh();
+    stdout(&mut core, PERMISSION_REQUEST, 5);
+    let request_id = core
+        .take_fresh()
+        .into_iter()
+        .find_map(|event| match event {
+            DirectAgentOutput::PermissionRequested(request) => Some(request.request_id),
+            _ => None,
+        })
+        .expect("the request is shown");
     core.on_input(prompt("second"), 5)
-        .expect("queued behind the turn");
+        .expect("held behind the permission request");
     assert!(
         core.take_fresh().is_empty(),
         "a held prompt has no event of its own"
@@ -228,12 +247,14 @@ fn a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent() {
         "a held prompt is not in the transcript"
     );
 
-    // The first prompt's `session/prompt` (request 2) ends its turn.
-    stdout(
-        &mut core,
-        b"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"stopReason\":\"end_turn\"}}\n",
+    core.on_input(
+        DirectAgentInput::RespondPermission {
+            request_id,
+            option_id: "o0".to_string(),
+        },
         6,
-    );
+    )
+    .expect("answer");
     let fresh = core.take_fresh();
     let sent = fresh
         .iter()
@@ -242,13 +263,70 @@ fn a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent() {
         )
         .expect("the held prompt went to the agent");
     assert!(
+        sent >= 1
+            && matches!(
+                fresh[sent - 1],
+                DirectAgentOutput::TurnFinished { turn: 1, .. }
+            ),
+        "the old turn ends right before it: {fresh:?}"
+    );
+    assert!(
         matches!(
             fresh.get(sent + 1),
-            Some(DirectAgentOutput::TurnStarted { .. })
+            Some(DirectAgentOutput::TurnStarted { turn: 2, .. })
         ),
         "its turn starts right after it: {fresh:?}"
     );
+    assert_eq!(core.status().turn.map(|turn| turn.turn), Some(2));
     assert!(snapshot_queue(&core).is_empty());
+}
+
+/// Why: a checkpoint records every message not yet written to the agent,
+/// and a checkpoint holding more than `checkpoint::MAX_INTENTS` of them is
+/// one the next runtime cannot read, leaving the session Unknown
+/// (R-HADPJ). Prompts to an agent that takes them mid-turn go out at once
+/// rather than into the driver's 16-prompt queue, so short ones from a
+/// busy viewer or another agent, sent while the agent is not reading its
+/// input, would reach that count long before the byte bound.
+///
+/// Specified: with nothing written to the agent, short prompts are taken
+/// (well past the driver's queue bound) until the unwritten messages come
+/// near the count bound; the next is refused as "the agent is not reading
+/// its input", and the checkpoint taken then still decodes.
+#[test]
+fn input_is_refused_before_unwritten_messages_outgrow_a_checkpoint() {
+    let mut core = core();
+    core.begin(1);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{}}}\n",
+        2,
+    );
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"sessionId\":\"s1\"}}\n",
+        3,
+    );
+    let mut taken = 0;
+    let refused = loop {
+        let prompt = DirectAgentInput::SendPrompt {
+            text: "p".to_string(),
+            attachments: Vec::new(),
+        };
+        match core.on_input(prompt, 4) {
+            Ok(()) => taken += 1,
+            Err(refused) => break refused,
+        }
+        assert!(taken <= checkpoint::MAX_INTENTS, "never refused");
+    };
+    assert_eq!(refused, "the agent is not reading its input");
+    assert!(
+        taken > 16,
+        "the prompts went at once, past the driver's queue"
+    );
+    assert!(core.intents.len() <= checkpoint::MAX_INTENTS);
+    checkpoint::decode(&checkpoint::encode(core.checkpoint_body()))
+        .expect("the checkpoint is still readable");
 }
 
 /// Why: a prompt held while the session opens can never be sent once the

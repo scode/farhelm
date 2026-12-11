@@ -372,6 +372,19 @@ pub struct SessionMeta {
     pub config_options: Vec<ConfigOption>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<CommandInfo>,
+    /// The agent takes a prompt while a turn is open, the supervisor's per-agent answer (R-MG4R6). What a prompt sent
+    /// during a turn then does, and when it is still held, is the supervisor's rule R-S4ME6
+    /// (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`).
+    ///
+    /// Additive (R-GHG95): absent when false, and a peer that does not know it behaves as false does, holding prompts
+    /// until the turn ends.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mid_turn_prompts: bool,
+}
+
+/// `skip_serializing_if` for [`SessionMeta::mid_turn_prompts`], which is absent when false.
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// One of the agent's modes (Antigravity's Guarded is its `auto` mode).

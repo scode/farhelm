@@ -126,12 +126,12 @@ reason = "checkpoint format 2 golden's expected view (never regenerated)"
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "fifteen rule summaries come to 3.7 KB: R-A6JEC's must carry what its detail adds for R-3XDE5 (nothing new captured, an earlier capture kept, and no Restart of the launch offered while the run's agent can continue no conversation), which a reader of the summaries alone would otherwise miss"
+reason = "sixteen rule summaries come to 4.4 KB: R-S4ME6's names the holds its detail explains, and R-A6JEC's must carry what its detail adds for R-3XDE5 (nothing new captured, an earlier capture kept, and no Restart of the launch offered while the run's agent can continue no conversation), which a reader of the summaries alone would otherwise miss"
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "fifteen rules for a runtime other modules consume, whose details state the bounds and exceptions they rely on: status precedence, checkpoint formats and slot, write-ahead delivery, refused requests, the snapshot's prompt-queue and permission budgets, and what a conversation clear keeps and resets"
+reason = "sixteen rules for a runtime other modules consume, whose details state the bounds and exceptions they rely on: status precedence, checkpoint formats and slot, write-ahead delivery, refused requests, the snapshot's prompt-queue and permission budgets, what a conversation clear keeps and resets, and when a prompt goes during a turn"
 +++
 
 # Directly integrated agents in the supervisor
@@ -163,7 +163,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   format keeps golden blobs adopted under test.
 - R-HADPJ: A checkpoint this build cannot read leaves the host running and untouched, and the session Unknown.
 - R-PS4ZX: A checkpoint fits the host's 16 MiB slot with room to spare: the transcript, bounded (2 MiB, 8192 events),
-  drops its oldest events first, marking the drop, and is shed first.
+  drops its oldest events first, marking the drop, and is shed first; messages not yet written to the agent are bounded
+  too, and new input is refused past the bound (detail).
 
 **What the user does reaches the agent once**
 
@@ -194,9 +195,14 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-HCKBW: A viewer's input the runtime refuses is shown to that viewer as a warning (past a small backlog of waiting
   refusals, later ones are dropped: R-1RGP7) and keeps its attachment; a message that is not direct-agent input ends the
   attachment.
-- R-D4659: A prompt another agent delivers is sent as the agent's next turn, queued behind a running one (up to 16
-  prompts and 128 KiB; a prompt the agent can never take is dropped with a warning, detail); it is refused past that,
-  while the agent waits on the user, has ended, or cannot be read.
+- R-D4659: (Dormant: R-JWP00) A prompt another agent delivers is sent as the agent's next turn: at once, ending the open
+  turn, to an agent that takes a prompt mid-turn and whose session is open, unless R-S4ME6 or a conversation clear
+  (R-BWGME) holds it; otherwise queued behind a running one (up to 16 prompts and 128 KiB; a prompt the agent can never
+  take is dropped with a warning, detail); it is refused past that, while the agent waits on the user, has ended, is not
+  reading its input (R-PS4ZX), or cannot be read.
+- R-S4ME6: To an agent that takes a prompt mid-turn, a prompt sent during a turn (a viewer's or a delivered one) goes at
+  once: the open turn ends as finished in the same step the new one starts, its running tool calls carry over, and its
+  later answer is ignored; never while a permission request is pending or after a cancel was sent (detail).
 
 ## Rules
 
@@ -294,7 +300,16 @@ budget (12 MiB) stays well below that. A checkpoint that would exceed its budget
 checkpointing: the oldest transcript, which is only display history, is shed until it fits, ahead of the state the
 agent's protocol needs. A single event is cut to fit its own bound.
 
+Messages not yet written to the agent are bounded too (2 MiB and 4096 messages): while the agent is not reading its
+input, the runtime refuses new input from a viewer or another agent, saying so, once their bytes pass the bound or fewer
+than 64 messages of room remain. The room is for the held prompts one step can let go (at most 16, whether a permission
+answer, a turn's end, an output gap or a finished conversation clear releases them), one prompt more, and the replies
+the agent's own requests need meanwhile, so no checkpoint records more than a later runtime can read (R-HADPJ). An agent
+that takes a prompt mid-turn gets each prompt at once, outside R-D4659's queue, so this bound is what limits a flood of
+them.
+
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::input_is_refused_before_unwritten_messages_outgrow_a_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_oversized_body_sheds_its_oldest_transcript,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_transcript_drops_its_oldest_events_past_its_budget,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::oversized_events_are_split_or_cut_to_fit
@@ -548,16 +563,53 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refuse
 
 ### R-D4659: Prompts from other agents
 
-Such a prompt is a `PromptDelivery::Direct`. The agent's own composer would queue a prompt typed during a turn, and the
-runtime does the same, up to 16 prompts and 128 KiB, so the snapshot listing them (R-6A50T) fits the stream's bound; a
-prompt past either is refused, and one the agent can never take (it ended, or its session never opened) is dropped with
-a warning. This queue is the one exception to R-E4NJS's "no queue", which covers prompts typed into a terminal. Delivery
-holds the session's lifecycle claim (R-5AZYG) and, as R-E4NJS says, has no receipt store or idempotency key, so a retry
-is a new prompt.
+Such a prompt is a `PromptDelivery::Direct`, and goes the way a viewer's prompt does. A prompt the agent cannot take yet
+waits in the runtime's queue: one sent while the session starts, one sent while a conversation clear runs (R-BWGME), and
+one sent during a turn the agent cannot take a prompt in (it takes none mid-turn, or R-S4ME6 holds it), sent in order as
+the agent becomes able to take each. The queue holds up to 16 prompts and 128 KiB, so the snapshot listing them
+(R-6A50T) fits the stream's bound; a prompt past either is refused, and one the agent can never take (it ended, or its
+session never opened) is dropped with a warning. This queue is the one exception to R-E4NJS's "no queue", which covers
+prompts typed into a terminal. Delivery holds the session's lifecycle claim (R-5AZYG) and, as R-E4NJS says, has no
+receipt store or idempotency key, so a retry is a new prompt.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_queue_behind_the_running_turn,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_prompt_queue_has_a_byte_budget,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_prompt_held_while_starting_is_dropped_with_a_warning_when_the_session_fails
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_prompt_held_while_starting_is_dropped_with_a_warning_when_the_session_fails,
+test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over
+
+### R-S4ME6: Prompts during a turn
+
+Whether an agent takes a prompt while a turn is open is its protocol adapter's answer, read once when the session opens
+and advertised in the session's metadata, where a conversation clear (R-BWGME) keeps it; the runtime reads its own
+decision back from there, so a session restored from a checkpoint written before the flag existed keeps queueing until
+its next start or Restart. Such a prompt is checkpointed before it is sent, like any other (R-650Q4). The open turn ends
+as finished (`end_turn`) in the step that sends the prompt, right before the prompt's `UserPrompt` and its turn's
+`TurnStarted`, so the session goes from Running to Running with no Idle between (R-N0Z5E) and sounds no turn-finished
+cue. The open turn's running tool calls are not reported cancelled: the agent keeps the commands it left running, and
+their end arrives under the new turn. The agent's own later answer to the ended turn's prompt is ignored.
+
+Nothing goes mid-turn while a permission request is pending, since the user answers it first and nobody has checked what
+an agent does with a prompt during one; held prompts go as soon as no request is pending (answered, or withdrawn by an
+output gap). Nothing goes after a cancel was sent on the turn either: the turn must end as cancelled when the agent says
+so, not as finished under a newer prompt; held prompts go when it has. An uncertain turn (R-2G0T3) takes a prompt like
+any other: ending it locally is what a cancel already does to one, and its late answer is ignored either way. Prompts
+that arrive while the session starts are held and go, oldest first, right after the initial prompt or as soon as the
+session is ready, and those that arrive while a conversation clear runs wait for the conversation it leaves, then go the
+same way (R-BWGME).
+
+Whether a request is pending is decided on what the runtime has read when it takes the prompt. The agent may ask in the
+moment before the prompt reaches it (the request is on its way, or arrives while the prompt waits for its checkpoint to
+be accepted, R-650Q4); the prompt then reaches the agent with the request open, and the request stays shown until the
+user answers it. The runtime does not reorder or take back a prompt it has taken (R-PXT0D).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_gap_releases_held_prompts_and_an_uncertain_turn_takes_one,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_held_while_the_session_starts_follow_the_initial_prompt_in_order,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_session_restored_from_before_the_flag_keeps_queueing,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_keeps_prompts_going_mid_turn_in_the_new_conversation,
+test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over
