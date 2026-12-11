@@ -897,7 +897,9 @@ pub(super) fn radio_group(_: &SceneState, _: &mut Window, _: &mut App) -> AnyEle
 /// Settings' Terminal page: the harness row's chips in no group, the first chip focused from the keyboard (the setup's
 /// Tab) so the golden pins a chip's outside ring; the destination type's glyph segments (with stand-in glyphs: the old
 /// folder and branch are not icons yet); the permission modes with the red unchosen YOLO, then the same chosen;
-/// glyph-only segments; and the terminal link choices with their description lines, stacked.
+/// glyph-only segments; the terminal link choices with their description lines, stacked; and an experimental agent's
+/// warning-badged chip (R-X7A0R) unchosen, with its amber edge and resting pill, then chosen, with the pill inverted on
+/// the accent fill.
 pub(super) fn radio_group_variants(_: &SceneState, _: &mut Window, _: &mut App) -> AnyElement {
     let help = |text: &'static str| HoverHelp::tooltip(text);
     let option = |label: &'static str| RadioOption::new(label, help("Golden scene option"), label);
@@ -934,6 +936,18 @@ pub(super) fn radio_group_variants(_: &SceneState, _: &mut Window, _: &mut App) 
         .option(option("Guarded"))
         .option(option("YOLO").danger())
         .option(option("Custom"))
+    };
+    let badged = |id: &'static str, chosen: &'static str| {
+        RadioGroup::new(
+            id,
+            "Harness",
+            help("Golden scene group"),
+            Role::GenericContainer,
+        )
+        .chips()
+        .chosen(Some(chosen))
+        .option(option("Antigravity"))
+        .option(option("Antigravity (ACP)").warning_badge("Experimental"))
     };
     let glyphs = RadioGroup::new("glyphs", "Host", help("Golden scene group"), Role::Group)
         .chosen(Some("Local"))
@@ -973,6 +987,9 @@ pub(super) fn radio_group_variants(_: &SceneState, _: &mut Window, _: &mut App) 
                 .child(glyphs),
         )
         .child(div().w_full().child(links))
+        // The two badged groups go on rows of their own: side by side they are wider than the scene.
+        .child(badged("badge-rest", "Antigravity"))
+        .child(badged("badge-chosen", "Antigravity (ACP)"))
         .into_any_element()
 }
 

@@ -41,7 +41,10 @@ use crate::harness;
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::launcher::draft::{Edit, Mode, RestartBaseline, harness_label};
 use crate::launcher::request::capitalized;
-use crate::launcher::words::{HARNESS_PICKER_ORDER, PERMISSION_DOCS, guarded_permission_help};
+use crate::launcher::words::{
+    EXPERIMENTAL_BADGE, EXPERIMENTAL_HINT, HARNESS_PICKER_ORDER, PERMISSION_DOCS,
+    guarded_permission_help,
+};
 use crate::permission::words::{
     DEFAULT_EFFORT_HELP, effort_label, permission_display, permission_help, permission_tooltip,
 };
@@ -356,6 +359,8 @@ impl Launcher {
             // The option's help is also its accessible description. The divider itself carries no words.
             let help = if harness.is_shell() {
                 format!("Use {label} as the session shell")
+            } else if harness.is_experimental() {
+                format!("Use {label} for the session. {EXPERIMENTAL_HINT}")
             } else {
                 format!("Use {label} for the session")
             };
@@ -364,15 +369,11 @@ impl Launcher {
                 HoverHelp::tooltip(help),
                 HarnessChoice::BuiltIn(harness),
             );
-            // An experimental integration draws its marker after its name but keeps the plain label as its key, so
-            // the chip's id stays `launcher-harness-<label>` (R-X7A0R).
+            // An experimental integration keeps its place among its siblings and its plain label as its key, so the
+            // chip's id stays `launcher-harness-<label>`, and wears the amber badge, whose word joins its accessible
+            // name (R-X7A0R). Only `is_experimental` decides it, never the harness's name (R-48XTJ).
             let option = if harness.is_experimental() {
-                option.catalog_label(
-                    label,
-                    crate::host_text::Line::App(
-                        crate::launcher::words::choice_label(harness).into(),
-                    ),
-                )
+                option.warning_badge(EXPERIMENTAL_BADGE)
             } else {
                 option
             };

@@ -4,8 +4,8 @@ kind: added
 
 Experimental: you can now launch Antigravity through the Agent Client Protocol, as the new **Antigravity (ACP)** agent
 type beside the existing terminal mode, with its own terminal-styled view, permission questions answered in the
-session, and exact Waiting status. It is labeled experimental wherever it appears; the ordinary Antigravity terminal
-mode is unchanged.
+session, and exact Waiting status. It is labeled experimental wherever it appears, with an amber Experimental badge
+on its agent choice in the session launcher; the ordinary Antigravity terminal mode is unchanged.
 
 This is the release note of the plan `directly-integrated-harnesses-acp`, and it covers the whole plan as built, so the
 curator should read it against the plan's merged state. The protocol, helm and CLI PR added the agent type, its launch
@@ -14,6 +14,9 @@ of Farhelm's own on the session's host, so a turn and a pending permission quest
 updating, and Restart, Restart with (a conversation you name included), Stop and Delete work for it (Restart has the
 caveat below). PR 4 added the desktop view and PR 5 the docs (an Antigravity (ACP) section on the Antigravity page, and
 notes on the pages it touches).
+
+The plan `acp-launcher-experimental-badge` made the launcher's marking prominent: its first PR replaced the
+"· experimental" words on the agent choice with the amber badge and an amber edge.
 
 Caveat: an Antigravity (ACP) session has no terminal of its own, so a managed checkout's clone, or a prepared checkout's
 update, for it cannot ask for credentials; one that needs them fails instead of prompting. Shell tabs in the session are

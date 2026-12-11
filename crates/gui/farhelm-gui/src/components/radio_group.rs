@@ -81,6 +81,11 @@
 //!   label; the option's hover help is then the tooltip alone, so the two are not both announced when they repeat each
 //!   other, as the old choices' did. A group with any described option stacks its options, one per line, as the old
 //!   `.terminal-link-choices` did, since a description beside another option's would not fit.
+//! - **A warning badge** ([`RadioOption::warning_badge`]): the launcher marks an experimental agent's chip with an
+//!   amber word pill after its name ([`super::warn_badge`], R-X7A0R), and while the chip is not chosen its edge turns
+//!   amber too. The badge's word joins the option's accessible name ("<label> · <word>"), so assistive technology hears
+//!   what a sighted user sees; the label alone stays the option's key, so its element id does not change. Only chips
+//!   draw it: no other look has a consumer, and debug builds refuse it elsewhere rather than silently dropping it.
 
 use std::rc::Rc;
 
@@ -164,6 +169,7 @@ pub struct RadioOption<V> {
     danger: bool,
     description: Option<SharedString>,
     preview: Option<gpui::AnyElement>,
+    badge: Option<SharedString>,
 }
 
 /// An option's glyph, and whether its words are drawn beside it or only stand behind it as its accessible name.
@@ -189,6 +195,7 @@ impl<V> RadioOption<V> {
             danger: false,
             description: None,
             preview: None,
+            badge: None,
         }
     }
 
@@ -264,6 +271,33 @@ impl<V> RadioOption<V> {
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
         self
+    }
+
+    /// Mark the option with an amber word pill after its words, and an amber edge while it is not chosen (the
+    /// launcher's experimental agents). The word joins the accessible name; chips only. See the module docs.
+    pub(crate) fn warning_badge(mut self, word: impl Into<SharedString>) -> Self {
+        self.badge = Some(word.into());
+        self
+    }
+
+    /// The option's accessible name: its label, then its badge's word when it has one, so a screen reader hears the
+    /// warning a sighted user sees on the chip. A catalog label that names host values gets the word appended inside
+    /// its own sentence, so joining host values to the app's words stays [`HostSentence`]'s job (R-N9C6S); today that
+    /// spells the same string as appending to the sentence's name, but it keeps doing the right thing if sentences
+    /// ever name host values differently.
+    ///
+    /// [`HostSentence`]: crate::host_text::HostSentence
+    fn accessible_name(&self) -> SharedString {
+        let Some(word) = &self.badge else {
+            return self.label.clone();
+        };
+        match &self.host_label {
+            Some(crate::host_text::Line::Sentence(sentence)) => sentence
+                .clone()
+                .text(format!(" · {word}"))
+                .accessible_name(),
+            _ => format!("{} · {word}", self.label).into(),
+        }
     }
 
     /// Draw an illustration above the native radio and its label in a card. The radio remains the only control.
@@ -637,6 +671,10 @@ impl<V: Clone + PartialEq + 'static> RenderOnce for RadioGroup<V> {
             .options
             .iter()
             .position(|option| self.chosen.as_ref() == Some(&option.value));
+        debug_assert!(
+            self.look == Look::Chips || self.options.iter().all(|option| option.badge.is_none()),
+            "only chips draw a warning badge; another look would drop the warning silently"
+        );
         let focused = handles.iter().position(|handle| handle.is_focused(window));
         // Set on the handles themselves: GPUI builds Tab's order from each tracked handle's flag as the frame is drawn.
         let handles: Vec<FocusHandle> = handles
@@ -711,7 +749,7 @@ impl<V: Clone + PartialEq + 'static> RenderOnce for RadioGroup<V> {
             };
             let element = element
                 .role(option_role)
-                .aria_label(option.label.clone())
+                .aria_label(option.accessible_name())
                 .aria_toggled(if state.chosen {
                     Toggled::True
                 } else {
@@ -991,8 +1029,11 @@ impl OptionState {
 
     /// One compact chip of the launcher's harness row. Its neutral tint follows the surface underneath in the same
     /// states as a button. The chosen chip keeps its solid selection fill and uses the inverse ink for its ring.
-    /// The edge stays transparent so the chip and its existing keyboard ring keep their geometry.
-    /// Catalog labels can be arbitrarily long, so they fit within a single row with an ellipsis.
+    /// The edge is transparent so the chip and its existing keyboard ring keep their geometry, except on an unchosen
+    /// badged chip, which draws it in `warn_border`: an outline at the same width, so the amber cue holds through the
+    /// neutral hover and press fills without a warning fill of its own (the palette has no hover tones for one).
+    /// Catalog labels can be arbitrarily long, so they fit within a single row with an ellipsis; a badge after them
+    /// never shrinks, so the warning survives a truncated name.
     fn chip<V>(
         self,
         id: &SharedString,
@@ -1005,6 +1046,11 @@ impl OptionState {
             palette.button_rest
         };
         let ink = self.filled_ink(option, palette.fg_0, palette);
+        let edge = if option.badge.is_some() && !self.chosen {
+            palette.warn_border
+        } else {
+            theme::TRANSPARENT
+        };
         // Absolute children are placed inside the edge, so the old ring's offsets, which are measured from the edge's
         // outer side, are moved out by its width.
         let (ring, inset, radius) = if self.chosen {
@@ -1030,7 +1076,7 @@ impl OptionState {
             .min_h(px(CHIP_MIN_HEIGHT))
             .px(px(CHIP_PAD_X))
             .border(px(CHIP_EDGE))
-            .border_color(theme::color(theme::TRANSPARENT))
+            .border_color(theme::color(edge))
             .rounded(metrics::RADIUS_SM)
             .bg(theme::color(fill))
             .text_size(metrics::TEXT_SM)
@@ -1049,6 +1095,12 @@ impl OptionState {
                 self.filled_description_ink(palette),
                 self.chosen,
             ))
+            .children(
+                option
+                    .badge
+                    .clone()
+                    .map(|word| super::warn_badge(word, self.chosen, palette)),
+            )
             .when(self.ring, |chip| {
                 chip.child(super::focus_ring(px(inset).into(), ring).rounded(radius))
             })
