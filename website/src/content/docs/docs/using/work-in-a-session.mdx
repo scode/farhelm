@@ -169,8 +169,8 @@ does not forward browser-login callbacks automatically. When an agent asks to op
 
 A session of the experimental [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) has no agent terminal. In
 its place, on the **Agent** tab with its `exp` mark, Farhelm draws the agent's transcript in the terminal's colors and
-font, with a prompt editor at the bottom and a dim line under the editor that shows the agent's mode, how many prompts
-are queued, and `· exp`. The transcript's first line says that the integration is experimental. Shell tabs beside it are
+font, with a prompt editor at the bottom and a dim line under the editor that shows the agent's mode, model and effort
+when the agent reports them, how many prompts are queued, and `· exp`. The transcript's first line says that the integration is experimental. Shell tabs beside it are
 ordinary terminals, as in any other session. The transcript and the editor use the terminal text size, and the
 [text size keys](/docs/using/keyboard-shortcuts/#terminal) change it here too, with or without a shell tab open.
 
@@ -234,6 +234,32 @@ agent got it, Farhelm does not send it again by itself. It puts the prompt back 
 in the note if you have typed something new, and you decide whether to send it. When the whole window shows
 **Reconnecting to the helm…** instead, it starts over without your draft or the prompts you had not sent yet; the
 transcript shows what reached the agent.
+
+### Slash commands
+
+Type `/` at the start of a one-line prompt to open a menu of commands above the editor, and above the agent's question
+if one is waiting. It lists Farhelm's own commands first, then the commands the agent offers, and narrows as you type.
+Up and Down move the highlight, Tab copies the highlighted command into the editor, and Enter or a click runs it. The
+editor keeps the keyboard throughout. Escape closes the menu and leaves your draft and the agent's turn alone; the menu
+opens again when you next type.
+
+- `/clear` starts a new conversation with the agent and clears the transcript. Files and screenshots you attached stay
+  in the editor. Farhelm refuses it while the agent is working, while its question is waiting, while prompts are queued
+  or while the session is still starting. When the agent can continue a conversation, **Restart** then continues the
+  new one.
+- `/model` and `/effort` list the models and efforts the agent offers, the current one marked, and Enter switches to the
+  highlighted one. You can also type the choice's name after the command and press Enter. If the agent offers no such
+  setting, or no choice by that name, a note under the editor says so and nothing is sent. The model or effort you
+  choose lasts until the agent exits, and stays after `/clear`.
+  [**Restart**](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session) starts the agent again with the
+  model and effort you launched it with.
+- A command the agent offers, and any other `/` command, goes to the agent as a prompt, the same as typing it. If the
+  agent offers its own `/clear`, `/model` or `/effort`, the menu lists it after Farhelm's; pick it there to send it to
+  the agent, because typing the name and pressing Enter runs Farhelm's command.
+
+`/clear`, `/model` and `/effort` are sent only while the agent is connected. While the session is reconnecting, a note
+says the command was not sent, and your draft stays so you can run it once the agent is back. The agent's own commands,
+and any other `/` command, wait in the queue like any prompt.
 
 ### Answer the agent's questions
 

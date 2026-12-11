@@ -39,8 +39,8 @@ the test in R-8E0C9.
 - R-54J4H: A waiting item is reached with the pointer or a shortcut that answers or focuses it (known gap: how each kind
   announces itself and which shortcuts reach it is not settled).
 - R-Y35VV: While a terminal has focus, Tab, Escape, Enter and ordinary keys go to its program, even while an item waits;
-  a waiting item takes none of a directly integrated agent's prompt editor's keys either (its own ask bar aside:
-  R-N40W8).
+  a waiting item takes none of a directly integrated agent's prompt editor's keys either (its own ask bar and open
+  slash-command menu aside: R-N40W8 and the direct-agents slash-command rule).
 - R-2A0B1: An SSH question from a host's first connection attempt at startup may open its popover on the answer field,
   only before the first key or click after opening Farhelm.
 - R-AMC9A: SSH questions from later connection attempts wait in the sidebar, except a sign-in the user just started and
@@ -265,7 +265,8 @@ terminal's program, not to the question.
 A directly integrated agent's surface stands where the agent's terminal would: it is the session's home surface for
 global and session shortcuts and for R-REG31's Escape guard, and its prompt editor, a text field, keeps Escape, Enter
 and ordinary keys for the surface rather than for a waiting item. Tab is not among them: as in any text field, it moves
-focus. The surface's own permission request answers to its keys only as R-N40W8 says.
+focus, except that plain Tab completes the highlighted choice while the surface's slash-command menu is open. The
+surface's own permission request answers to its keys only as R-N40W8 says.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::an_arriving_request_takes_no_focus_and_enter_answers_nothing,

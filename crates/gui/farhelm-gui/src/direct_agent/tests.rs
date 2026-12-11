@@ -22,9 +22,9 @@ use farhelm_helm_client::fake::terminal::{FakeDirectAgent, FakeDirectAgentReques
 use farhelm_helm_client::fake::transfers::{FakeTransfer, FakeTransfers};
 use farhelm_helm_client::terminal::AttachmentLease;
 use farhelm_proto::direct_agent::{
-    ActiveTurn, DirectAgentInput, DirectAgentOutput, DirectAgentSnapshot, PermissionOption,
-    PermissionOptionKind, PermissionOutcome, PermissionRequest, SessionMeta, StopReason, ToolBody,
-    ToolKind, ToolOutcome,
+    ActiveTurn, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DirectAgentInput,
+    DirectAgentOutput, DirectAgentSnapshot, ModeInfo, PermissionOption, PermissionOptionKind,
+    PermissionOutcome, PermissionRequest, SessionMeta, StopReason, ToolBody, ToolKind, ToolOutcome,
 };
 use farhelm_proto::ui_channel::CollectionState;
 use gpui::{
@@ -3390,4 +3390,1259 @@ fn off_a_mac_a_remote_snapshot_still_offers_no_tunnel(cx: &mut TestAppContext) {
     assert_eq!(h.cx.opened_url().as_deref(), Some(OTHER));
     assert!(h.cx.debug_bounds("prompt").is_none());
     assert_eq!(h.helm.commands(), [], "and sends the helm nothing");
+}
+
+// ---- The slash-command menu ----------------------------------------------------------------------------------------
+
+/// `snapshot` with `meta` as what the agent advertises.
+fn advertising(snapshot: DirectAgentOutput, meta: SessionMeta) -> DirectAgentOutput {
+    let DirectAgentOutput::Snapshot(mut snapshot) = snapshot else {
+        panic!("advertising() takes a snapshot");
+    };
+    snapshot.meta = meta;
+    DirectAgentOutput::Snapshot(snapshot)
+}
+
+/// A configuration option of `category` with `choices` as (ID, name) pairs, `current` its value.
+fn option(
+    id: &str,
+    category: ConfigCategory,
+    current: &str,
+    choices: &[(&str, &str)],
+) -> ConfigOption {
+    ConfigOption {
+        id: id.into(),
+        name: id.into(),
+        category,
+        current: current.into(),
+        choices: choices
+            .iter()
+            .map(|(id, name)| ConfigChoice {
+                id: (*id).into(),
+                name: (*name).into(),
+            })
+            .collect(),
+    }
+}
+
+/// An agent command named `name` with `description`.
+fn command(name: &str, description: Option<&str>) -> CommandInfo {
+    CommandInfo {
+        name: name.into(),
+        description: description.map(Into::into),
+    }
+}
+
+/// What an Antigravity-like agent advertises: the Guarded mode, a model and an effort option, and two commands of its
+/// own, `compact` (described) and `memory`.
+fn settings() -> SessionMeta {
+    SessionMeta {
+        modes: vec![ModeInfo {
+            id: "auto".into(),
+            name: "Guarded".into(),
+            description: None,
+        }],
+        current_mode: Some("auto".into()),
+        config_options: vec![
+            option(
+                "model",
+                ConfigCategory::Model,
+                "neon",
+                &[("neon", "Gemini 4 Neon"), ("carbon", "Gemini 4 Carbon")],
+            ),
+            option(
+                "effort",
+                ConfigCategory::Effort,
+                "low",
+                &[("low", "Low"), ("high", "High")],
+            ),
+        ],
+        commands: vec![
+            command("compact", Some("Summarize the conversation")),
+            command("memory", None),
+        ],
+    }
+}
+
+/// `SetConfigOption` for `option_id` and `value`, as delivered.
+fn set_config(option_id: &str, value: &str) -> (DirectAgentInput, bool) {
+    (
+        DirectAgentInput::SetConfigOption {
+            option_id: option_id.into(),
+            value: value.into(),
+        },
+        true,
+    )
+}
+
+impl Harness<'_> {
+    /// Type `text` into the focused editor, as the user does, and settle.
+    fn type_in(&mut self, text: &str) {
+        self.cx.simulate_input(text);
+        settle(self.cx);
+    }
+
+    /// Whether the view's slash-command menu is open.
+    fn menu_open(&mut self) -> bool {
+        let view = self.view.clone();
+        self.cx
+            .update(|window, cx| view.read(cx).slash_open(window, cx))
+    }
+
+    /// The open menu's rows as assistive technology names them, top to bottom, in a fresh frame.
+    fn menu_rows(&mut self) -> Vec<String> {
+        test_support::frame(self.cx)
+            .into_iter()
+            .filter(|node| {
+                node.role == Some(gpui::Role::ListBoxOption)
+                    && node
+                        .element_id
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with(super::slash::MENU_ID))
+            })
+            .filter_map(|node| node.label.map(|label| label.to_string()))
+            .collect()
+    }
+
+    /// The menu's rows for the current draft and the highlighted one, as the view reads them.
+    fn highlighted(&mut self) -> Option<super::slash::Entry> {
+        self.read(|view, cx| {
+            view.slash_shown(cx)
+                .and_then(|shown| shown.selected().cloned())
+        })
+    }
+
+    /// Click the menu row with element id `id`, found in a fresh frame (a row's id is made from what it shows).
+    fn click_row(&mut self, id: &str) {
+        let at = test_support::frame(self.cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("{id} was not drawn"))
+            .bounds
+            .center();
+        self.cx.simulate_click(at, Modifiers::none());
+        settle(self.cx);
+    }
+
+    /// Whether the prompt editor holds focus.
+    fn editor_focused(&mut self) -> bool {
+        let editor = self.read(|view, cx| view.composer_focus(cx)).unwrap();
+        test_support::focused(self.cx, &editor)
+    }
+}
+
+/// Why: the menu is how a user finds what the surface can do (R-QHC43): Farhelm's own commands must come first, in a
+/// fixed order, so they are always where the user expects, and typing must narrow the list as a command line completes,
+/// so a long list of the agent's commands stays usable.
+///
+/// Spec: with the agent advertising `compact` and `memory`, typing `/` opens the menu listing `/clear`, `/model`,
+/// `/effort`, `/compact` (with its description) and `/memory`, in that order; typing `m` narrows it to `/model` and
+/// `/memory`; a line break, or an argument after anything but `/model` and `/effort`, reads as no menu.
+#[gpui::test]
+fn typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    assert!(!h.menu_open(), "the premise: no menu before the slash");
+    h.type_in("/");
+    assert!(h.menu_open(), "a slash opens the menu");
+    assert_eq!(
+        h.menu_rows(),
+        [
+            "/clear — Start a new conversation",
+            "/model — Choose the agent's model",
+            "/effort — Choose the agent's reasoning effort",
+            "/compact — Summarize the conversation",
+            "/memory",
+        ]
+    );
+    assert!(h.editor_focused(), "the menu takes no focus");
+    h.type_in("m");
+    assert_eq!(
+        h.menu_rows(),
+        ["/model — Choose the agent's model", "/memory"]
+    );
+    for (draft, reads) in [
+        ("/", true),
+        ("/mo", true),
+        ("/model hi", true),
+        ("/compact now", false),
+        ("/mo\nmore", false),
+        ("model", false),
+    ] {
+        assert_eq!(
+            super::slash::query(draft).is_some(),
+            reads,
+            "{draft:?} reads as a menu: {reads}"
+        );
+    }
+}
+
+/// Why: the menu is driven from the editor, which keeps focus, so its arrows must win over the prompt history's for as
+/// long as it is open (the draft is one line, where Up would start a walk), and Enter and a click must act on the row the
+/// user sees highlighted, with focus left in the editor (R-1A6DV, R-RWZ0K).
+///
+/// Spec: with `first` in the prompt history, `/` highlights `/clear`; Down highlights `/model` and Up `/clear` again,
+/// the draft staying `/`; Up from the first row wraps to the last. Down to `/model` and Enter fills the editor with
+/// `/model ` and the menu stays open on the model's choices; a click on `Gemini 4 Carbon` sends `SetConfigOption`
+/// for the model option with `carbon`, empties the editor, closes the menu and leaves the editor focused.
+#[gpui::test]
+fn the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(vec![user_prompt("first")], None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.type_in("/");
+    use super::slash::{Builtin, Entry};
+    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Clear)));
+    keys(h.cx, "down");
+    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Model)));
+    keys(h.cx, "up");
+    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Clear)));
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)),
+        Some("/".into()),
+        "the arrows walked no history"
+    );
+    keys(h.cx, "up");
+    assert!(
+        matches!(h.highlighted(), Some(Entry::Agent { name, .. }) if name == "memory"),
+        "Up from the first row wraps to the last"
+    );
+    keys(h.cx, "down down");
+    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Model)));
+    keys(h.cx, "enter");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model ".into()));
+    assert!(h.sent().is_empty(), "choosing /model alone sends nothing");
+    assert!(h.menu_open(), "the menu stays open, now on the choices");
+    assert_eq!(
+        h.menu_rows(),
+        ["Gemini 4 Neon (neon) · current", "Gemini 4 Carbon (carbon)"]
+    );
+    h.click_row("direct-agent-slash-choice-carbon");
+    assert_eq!(h.sent(), [set_config("model", "carbon")]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    assert!(!h.menu_open());
+    assert!(h.editor_focused(), "the click left focus in the editor");
+}
+
+/// Why: R-Y35VV and R-7Q1B1: plain Tab completes the menu's row only while it is open, and only from the editor; Shift+Tab
+/// is never taken, so the transcript stays reachable backwards with the menu open, and Tab there must not complete the
+/// editor's draft from afar. Once the menu is closed, Tab moves focus as in any text field.
+///
+/// Spec: `/mo` and Tab leave `/model ` in the focused editor; Shift+Tab then reaches the transcript's stop with the
+/// menu still open, and Tab from there returns to the editor with the draft unchanged. Escape closes the menu, and Tab
+/// then leaves the editor for the window's next stop.
+#[gpui::test]
+fn tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_transcript(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.type_in("/mo");
+    keys(h.cx, "tab");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model ".into()));
+    assert!(h.editor_focused(), "Tab completed rather than moved focus");
+    keys(h.cx, "shift-tab");
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(super::view::TRANSCRIPT_STOP_ID),
+        "Shift+Tab reached the transcript with the menu open"
+    );
+    assert!(h.menu_open(), "the premise: the menu is still open");
+    keys(h.cx, "tab");
+    assert!(
+        h.editor_focused(),
+        "Tab from the transcript returned to the editor"
+    );
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model ".into()));
+    keys(h.cx, "escape");
+    assert!(!h.menu_open(), "the premise: Escape closed the menu");
+    keys(h.cx, "tab");
+    let after = h.cx.update(|_, cx| h.pane.read(cx).after.clone());
+    assert!(
+        test_support::focused(h.cx, &after),
+        "with the menu closed Tab moves focus on"
+    );
+}
+
+/// Why: R-QHC43 and R-ATSYP: Escape over the menu is the user putting the menu away, nothing more. Their draft, a
+/// prompt they queued and the agent's running turn are all things an empty editor's Escape would take back (R-DBDAA),
+/// and none of them may go with the menu. Closed, the menu stays closed while they look, and their next keystroke
+/// brings it back.
+///
+/// Spec: with turn 1 running and `first` queued, `/mo` opens the menu; Escape closes it, leaving the draft `/mo`, the
+/// queue `first` and nothing sent; the agent advertising again does not reopen it; typing `d` does.
+#[gpui::test]
+fn escape_closes_the_menu_and_keeps_the_draft_and_the_turn(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.submit("first");
+    assert_eq!(h.read(|view, _| view.queued()), ["first"]);
+    h.type_in("/mo");
+    assert!(h.menu_open());
+    keys(h.cx, "escape");
+    assert!(!h.menu_open(), "Escape closed the menu");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/mo".into()));
+    assert_eq!(h.read(|view, _| view.queued()), ["first"]);
+    assert!(h.sent().is_empty(), "no cancel went out");
+    h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
+    assert!(
+        !h.menu_open(),
+        "an update the user did not make does not reopen it"
+    );
+    h.type_in("d");
+    assert!(h.menu_open(), "the next edit opens it again");
+}
+
+/// Why: R-N40W8 has the ask bar show a waiting request's details and options in full; a menu opened while it waits must
+/// not cover them, and a menu of one row must not land below the editor or on top of it either, which a placement
+/// below the editor that flips only when it runs out of room would do.
+///
+/// Spec: `/clear` (one row) opens the menu wholly above the ask bar and editor's container; with a permission request
+/// waiting, the menu ends above the ask bar's top.
+#[gpui::test]
+fn the_menu_opens_above_the_editor_and_any_waiting_request(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.type_in("/clear");
+    assert_eq!(h.menu_rows().len(), 1, "the premise: a one-row menu");
+    let menu = test_support::bounds(h.cx, super::slash::MENU_ID);
+    let prompt = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
+    assert!(
+        menu.bottom() <= prompt.top(),
+        "the menu {menu:?} sits above the editor {prompt:?}"
+    );
+    keys(h.cx, "escape");
+    h.send(DirectAgentOutput::TurnStarted {
+        turn: 1,
+        started_at_ms: 0,
+    });
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r1", None,
+    )));
+    h.type_in("x");
+    h.cx.simulate_keystrokes("backspace");
+    settle(h.cx);
+    assert!(h.menu_open(), "the premise: the menu is open again");
+    let menu = test_support::bounds(h.cx, super::slash::MENU_ID);
+    let ask = test_support::bounds(h.cx, ASK_BAR_ID);
+    assert!(
+        menu.bottom() <= ask.top(),
+        "the menu {menu:?} leaves the ask bar {ask:?} uncovered"
+    );
+}
+
+/// Why: R-35JH4 and R-F8PMQ: only what the user starts opens over their work. A draft that comes back when the view is
+/// made again, or a history entry shown by Up, is text the user did not just type, and a menu popping up over the
+/// transcript for it would be the app acting on its own.
+///
+/// Spec: with `/mo` typed and the menu open, a new view for the session opens on `/mo` with no menu; a sent `/foo`
+/// (no command matches it) brought back by Up opens none either.
+#[gpui::test]
+fn a_restored_draft_and_a_history_walk_do_not_open_the_menu(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.type_in("/mo");
+    assert!(h.menu_open(), "the premise: typing opened it");
+    h.remount();
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/mo".into()));
+    assert!(!h.menu_open(), "the restored draft opened no menu");
+    assert!(!test_support::drawn(h.cx, super::slash::MENU_ID));
+    // A restored draft puts the cursor at its start, so go to the end before erasing it.
+    keys(h.cx, "end backspace backspace backspace");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    h.submit("/foo");
+    h.send(user_prompt("/foo"));
+    keys(h.cx, "up");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/foo".into()));
+    assert!(!h.menu_open(), "the history entry opened no menu");
+}
+
+/// Why: R-QHC43: `/clear` is a request for a new conversation, which the supervisor carries out (or refuses while the
+/// agent is busy), never a prompt the agent would read; the files the user attached are meant for the next prompt, so
+/// clearing must not drop them.
+///
+/// Spec: with a chip attached, `/clear` and Enter send exactly `NewConversation`, empty the editor, keep the chip and
+/// close the menu.
+#[gpui::test]
+fn clear_asks_for_a_new_conversation_and_keeps_the_attachments(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+    h.choose();
+    h.attach_file(real_file(), "/srv/up/Cargo.toml");
+    h.type_in("/clear");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+    assert!(!h.menu_open());
+}
+
+/// Why: R-Q76YA: following is the reader's, and a snapshot is not the reader asking for the newest rows. A `/clear`
+/// reaches the reader through a fresh snapshot, so it would be tempting to set following on every snapshot; that would
+/// snap a reader who scrolled up to the bottom on every ordinary reattach. The cleared conversation is followed because
+/// the user asked for it (the view's jump), and its near-empty snapshot clamps onto the bottom.
+///
+/// Spec: scrolled up over a 100-line reply, a reattach whose snapshot holds the same reply leaves following off and the
+/// offset where it was; `/clear` and the cleared conversation's empty snapshot leave following on.
+#[gpui::test]
+fn an_ordinary_reattach_keeps_a_scrolled_up_reader_where_they_were(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+    h.choose();
+    h.wheel(200.);
+    settle(h.cx);
+    let (up, max) = h.scroll();
+    assert!(up > -max, "the premise: scrolled up");
+    assert!(!h.read(|view, _| view.following()));
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+    let (offset, _) = h.scroll();
+    assert!(
+        !h.read(|view, _| view.following()),
+        "the reattach did not follow"
+    );
+    assert_eq!(offset, up, "and did not move the reader");
+    h.type_in("/clear");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.scroll();
+    assert!(
+        h.read(|view, _| view.following()),
+        "the cleared conversation is followed"
+    );
+}
+
+/// Why: R-QHC43: `/model` and `/effort` choose among what the agent advertises, drilling down in the same menu rather
+/// than opening another over it (R-9B0KF), with the value in force marked so the user sees what they would change; the
+/// value goes out by the ID the agent gave, and a typed value works with the menu closed too.
+///
+/// Spec: `/model ` lists the model's choices with `Gemini 4 Neon` marked current and highlighted; typing `carb` leaves
+/// `Gemini 4 Carbon`, and Enter sends `SetConfigOption` for `model` with `carbon` and empties the editor. `/effort hi`
+/// and Enter send `effort` with `high`; `/effort HIGH` with the menu closed by Escape sends the same.
+#[gpui::test]
+fn model_and_effort_drill_down_in_place_and_set_the_advertised_option(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.type_in("/model ");
+    assert_eq!(
+        h.menu_rows(),
+        ["Gemini 4 Neon (neon) · current", "Gemini 4 Carbon (carbon)"]
+    );
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Choice { id, .. }) if id == "neon"),
+        "the current value is highlighted"
+    );
+    h.type_in("carb");
+    assert_eq!(h.menu_rows(), ["Gemini 4 Carbon (carbon)"]);
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [set_config("model", "carbon")]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    h.type_in("/effort hi");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [set_config("effort", "high")]);
+    h.type_in("/effort HIGH");
+    assert!(
+        h.menu_open(),
+        "the premise: the choice matches, so the menu is open"
+    );
+    keys(h.cx, "escape");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [set_config("effort", "high")]);
+}
+
+/// Why: R-QHC43: a value command reaches only what the agent advertises, so the user must be told when there is nothing
+/// to change or the value they typed is not one of the choices, rather than have the command vanish or go to the agent
+/// as a prompt; the note quotes what they typed, escaped like any text that could carry a hidden character (R-67S0N).
+///
+/// Spec: with no option advertised, `/effort` and Enter send nothing, keep the draft and note that the agent offers no
+/// effort setting. With the model advertised, `/model nope<U+202E>x` and Enter send nothing and note `This agent
+/// offers no model called nope<U+202E>x. Type /model to see its choices.`, never with the character itself.
+#[gpui::test]
+fn a_value_command_the_agent_does_not_offer_is_refused_with_a_note(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.type_in("/effort");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/effort".into()));
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some("This agent offers no effort setting, so /effort has nothing to change.")
+    );
+    h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
+    keys(
+        h.cx,
+        "backspace backspace backspace backspace backspace backspace backspace",
+    );
+    h.type_in("/model nope\u{202e}x");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some("This agent offers no model called nope<U+202E>x. Type /model to see its choices.")
+    );
+}
+
+/// Why: R-QHC43: Farhelm recognizes only its own few commands; everything else typed after a slash is the user's to
+/// send, whether a command the agent understands but does not advertise or a pasted path such as `/etc/hosts`, and an
+/// advertised command is the agent's to run, so both go to the agent as an ordinary prompt.
+///
+/// Spec: `/etc/hosts` and Enter send it as a prompt; `/comp` with the menu showing `/compact` and Enter send `/compact`
+/// as a prompt.
+#[gpui::test]
+fn an_unknown_slash_command_and_an_agent_command_go_out_as_prompts(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.type_in("/etc/hosts");
+    assert!(!h.menu_open(), "no command matches a path");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/etc/hosts")]);
+    h.send(user_prompt("/etc/hosts"));
+    h.send(turn_one_started());
+    h.send(turn_one_done());
+    h.type_in("/comp");
+    assert_eq!(h.menu_rows(), ["/compact — Summarize the conversation"]);
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/compact")]);
+}
+
+/// Why: R-QHC43 and R-X7A0R: the status line is where the user sees what the agent runs with, so it shows the model and
+/// effort in force beside the mode, and it stays one line however long the agent's names are, with `· exp` still at its
+/// right.
+///
+/// Spec: with Guarded, `Gemini 4 Neon` and `Low` advertised, the status line reads `mode Guarded · model Gemini 4 Neon ·
+/// effort Low`; with a 300-character model name it is still one line, level with `· exp`.
+#[gpui::test]
+fn the_status_line_shows_the_model_and_effort_beside_the_mode(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    assert_eq!(
+        test_support::label(h.cx, super::view::STATUS_ID).as_deref(),
+        Some("mode Guarded · model Gemini 4 Neon · effort Low")
+    );
+    let mut long = settings();
+    long.config_options[0].choices[0].name = "very long model ".repeat(20);
+    h.send(DirectAgentOutput::SessionMetaUpdated(long));
+    let status = test_support::frame(h.cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some(super::view::STATUS_ID))
+        .expect("the status line is drawn");
+    let exp = test_support::bounds(h.cx, EXP_ID);
+    let pane = test_support::bounds(h.cx, VIEW_ID);
+    assert!(
+        status.bounds.size.height <= exp.size.height,
+        "the status line {:?} stays one line, as `· exp` {exp:?} is",
+        status.bounds
+    );
+    assert!(
+        exp.right() <= pane.right(),
+        "`· exp` stays inside the pane {pane:?}: {exp:?}"
+    );
+}
+
+/// Why: R-67S0N and R-07RYQ: command names and descriptions and the configuration's names and IDs are the agent's
+/// text, so in the menu, in its accessible names and in the status line a direction override or a zero-width character
+/// must show as an escape, or a command could pass for another.
+///
+/// Spec: with an agent command `evil<U+202E>cmd` described as `zero<U+200B>width`, a model choice named `Neo<U+202E>n`
+/// with ID `n<U+200B>eon` (the current one), the menu row, the choice row and the status line are named with the
+/// escaped spellings, and no painted or named string holds either character.
+#[gpui::test]
+fn the_menu_and_the_status_line_draw_the_agents_names_escaped(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let meta = SessionMeta {
+        config_options: vec![option(
+            "model",
+            ConfigCategory::Model,
+            "n\u{200b}eon",
+            &[("n\u{200b}eon", "Neo\u{202e}n")],
+        )],
+        commands: vec![command("evil\u{202e}cmd", Some("zero\u{200b}width"))],
+        ..SessionMeta::default()
+    };
+    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+    h.choose();
+    h.type_in("/e");
+    assert_eq!(
+        h.menu_rows(),
+        [
+            "/effort — Choose the agent's reasoning effort",
+            "/evil<U+202E>cmd — zero<U+200B>width"
+        ]
+    );
+    let hidden = |strings: &[String]| {
+        strings
+            .iter()
+            .all(|text| !text.contains(['\u{202e}', '\u{200b}']))
+    };
+    let (texts, labels) = h.painted();
+    assert!(hidden(&texts) && hidden(&labels), "{texts:?} {labels:?}");
+    keys(h.cx, "backspace");
+    h.type_in("model ");
+    assert_eq!(h.menu_rows(), ["Neo<U+202E>n (n<U+200B>eon) · current"]);
+    assert_eq!(
+        test_support::label(h.cx, super::view::STATUS_ID).as_deref(),
+        Some("model Neo<U+202E>n")
+    );
+    let (texts, labels) = h.painted();
+    assert!(hidden(&texts) && hidden(&labels), "{texts:?} {labels:?}");
+}
+
+/// Why: a review found that Enter with the menu closed trimmed the draft before checking it, so `/clear` with a line
+/// break after it (Shift+Enter, or a paste), or with spaces before its slash, cleared the conversation, though the menu's
+/// own reading treats such a draft as text. Clearing is not undoable, so only a draft that is the command, on one line
+/// from its slash, may run it (R-P8XKC).
+///
+/// Spec: `/clear`, Shift+Enter and Enter send `/clear\n` as a prompt, not `NewConversation`. Read as typed with the
+/// menu closed, `/clear` with a trailing space clears, while `  /clear`, and `/clear` followed by a line feed, CR LF,
+/// U+2028, U+2029 or U+0085, are prompts sent exactly as written, and none of the latter reads as a menu.
+#[gpui::test]
+fn a_clear_with_a_line_break_or_leading_spaces_is_sent_as_typed(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.type_in("/clear");
+    keys(h.cx, "shift-enter");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/clear\n".into()));
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/clear\n")]);
+    use super::slash::{Run, typed};
+    let meta = settings();
+    assert_eq!(typed("/clear ", &meta), Run::NewConversation);
+    for text in [
+        "  /clear",
+        "/clear\n",
+        "/clear\r\n",
+        "/clear\u{2028}",
+        "/clear\u{2029}",
+        "/clear\u{85}",
+    ] {
+        assert_eq!(
+            typed(text, &meta),
+            Run::Prompt(text.into()),
+            "{text:?} is sent as typed"
+        );
+        if text.starts_with('/') {
+            assert_eq!(super::slash::query(text), None, "{text:?} shows no menu");
+        }
+    }
+}
+
+/// Why: Kit's multi-line editor puts the caret at the start when its text is replaced, so after Tab or Enter filled
+/// `/model ` the next letter went in front of the slash (`carbon/model `) and closed the menu. A completion is text the
+/// user goes on typing after, so the caret must follow it.
+///
+/// Spec: `/mo`, Tab and `carb` leave `/model carb` with the menu on `Gemini 4 Carbon`; emptied by Ctrl+C, `/`, Down
+/// twice (to `/effort`), Enter and `hi` leave `/effort hi` with the menu on `High`.
+#[gpui::test]
+fn typing_after_a_completion_goes_on_after_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.type_in("/mo");
+    keys(h.cx, "tab");
+    h.type_in("carb");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)),
+        Some("/model carb".into())
+    );
+    assert_eq!(h.menu_rows(), ["Gemini 4 Carbon (carbon)"]);
+    keys(h.cx, "ctrl-c");
+    h.type_in("/");
+    keys(h.cx, "down down enter");
+    h.type_in("hi");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/effort hi".into()));
+    assert_eq!(h.menu_rows(), ["High (high)"]);
+}
+
+/// Why: a review found that the active choice was highlighted even when the user had typed another choice's ID exactly,
+/// so `/model pro` and Enter kept `pro-preview`, the active one whose ID merely contains `pro`, and silently ignored what
+/// they typed. The menu and Enter with the menu closed must agree on which choice a typed value names.
+///
+/// Spec: with `pro` and the active `pro-preview` advertised, `/model pro` lists both with `pro` highlighted, and Enter
+/// sends `SetConfigOption` with `pro`. `/model ` alone still highlights the active choice.
+#[gpui::test]
+fn a_choice_typed_exactly_is_highlighted_over_a_longer_active_one(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let meta = SessionMeta {
+        config_options: vec![option(
+            "model",
+            ConfigCategory::Model,
+            "pro-preview",
+            &[("pro", "Pro"), ("pro-preview", "Pro Preview")],
+        )],
+        ..SessionMeta::default()
+    };
+    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+    h.choose();
+    h.type_in("/model ");
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Choice { id, .. }) if id == "pro-preview"),
+        "with nothing typed the active choice is highlighted"
+    );
+    h.type_in("pro");
+    assert_eq!(h.menu_rows().len(), 2, "the premise: both choices match");
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Choice { id, .. }) if id == "pro"),
+        "the exact ID wins over the active one"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [set_config("model", "pro")]);
+}
+
+/// Why: a review found that Ctrl+C cleared the draft without closing the menu, leaving a blank menu over the empty
+/// editor that took the next Escape (which in an empty editor drops a queued prompt or cancels the turn, R-DBDAA) and
+/// that a history walk then refilled without an edit (R-51AQN).
+///
+/// Spec: with `/cl` typed and the menu open, Ctrl+C empties the editor and closes the menu; Up brings `/cl` back from
+/// the cleared drafts with the menu still closed.
+#[gpui::test]
+fn ctrl_c_closes_the_menu_with_the_draft_it_clears(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.type_in("/cl");
+    assert!(h.menu_open(), "the premise: typing opened it");
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    assert!(!h.menu_open(), "the clear closed the menu");
+    assert!(!test_support::drawn(h.cx, super::slash::MENU_ID));
+    keys(h.cx, "up");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/cl".into()));
+    assert!(!h.menu_open(), "the history entry opened no menu");
+}
+
+/// Why: R-N40W8 has a waiting request's details and options shown in full. Reviews found that a menu taller than the
+/// room above the ask bar (a tall request in a short window) was clamped down over it, and then that even with the
+/// height capped, the first frame after the ask bar arrived under an open menu still placed the old height against the
+/// new anchor. The cap must hold in the very frame the anchor moves; where not one row fits the menu must stay out of
+/// the way, with the keys acting as if it were closed; and a history walk while it is hidden must not bring it back
+/// over the entry once there is room again (R-51AQN).
+///
+/// Spec: with `/compact` in the history, a pane cut to leave 100 px above the ask bar, and the menu open while no
+/// request waits, the first frame drawn after a request arrives has the menu shorter than at full height, ending above
+/// the ask bar and starting inside the window. Cut to leave 20 px, the menu is not drawn and Down moves no highlight;
+/// back at 100 px it is drawn again, and at 20 px hidden again, the layer manager deciding as it draws. Up then shows
+/// `/compact`, and with the full pane back no menu is open or drawn.
+#[gpui::test]
+fn a_short_window_shrinks_the_menu_rather_than_covering_the_request(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(vec![user_prompt("/compact")], turn_one(), Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r1", None,
+    )));
+    h.type_in("/");
+    test_support::show_next_frame(h.cx);
+    let full = test_support::bounds(h.cx, super::slash::MENU_ID);
+    let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
+    let below_anchor = PANE.1 - f32::from(anchor.top());
+    // Without the request the anchor is lower and the menu fits whole; the request's return raises it.
+    h.send(resolved("r1", "o-once"));
+    h.resize(below_anchor + 100.);
+    test_support::show_next_frame(h.cx);
+    test_support::redraw(h.cx);
+    assert!(h.menu_open(), "the premise: the menu is still open");
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r2", None,
+    )));
+    let menu = test_support::bounds(h.cx, super::slash::MENU_ID);
+    let ask = test_support::bounds(h.cx, ASK_BAR_ID);
+    assert!(
+        menu.size.height < full.size.height,
+        "in the request's first frame the menu {menu:?} shrank from {full:?}"
+    );
+    assert!(
+        menu.bottom() <= ask.top() && menu.top() >= px(0.),
+        "in the request's first frame the menu {menu:?} sits above the ask bar {ask:?}, inside the window"
+    );
+    h.resize(below_anchor + 20.);
+    assert!(
+        !test_support::drawn(h.cx, super::slash::MENU_ID),
+        "no room for a row: nothing is drawn over the request"
+    );
+    use super::slash::{Builtin, Entry};
+    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Clear)));
+    keys(h.cx, "down");
+    assert_eq!(
+        h.highlighted(),
+        Some(Entry::Builtin(Builtin::Clear)),
+        "Down did not move a highlight the user cannot see"
+    );
+    h.resize(below_anchor + 100.);
+    assert!(
+        test_support::drawn(h.cx, super::slash::MENU_ID),
+        "with room again the layer manager draws the menu, with no measuring of the view's own"
+    );
+    h.resize(below_anchor + 20.);
+    assert!(!test_support::drawn(h.cx, super::slash::MENU_ID));
+    keys(h.cx, "up");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/compact".into()));
+    h.resize(PANE.1);
+    test_support::show_next_frame(h.cx);
+    test_support::redraw(h.cx);
+    assert!(!h.menu_open(), "the history walk closed the hidden menu");
+    assert!(!test_support::drawn(h.cx, super::slash::MENU_ID));
+}
+
+/// Why: a review found that Tab copied the agent's raw command names and choice IDs into the editor, which draws its
+/// text as it is, so a direction override or a zero-width character escaped in the menu came back hidden in the draft
+/// (R-TVR0D, R-67S0N). Tab now writes the escaped spelling, and sending must read it back, so the agent still gets its
+/// own command and choice.
+///
+/// Spec: with the command `evil<U+202E>cmd` and the current model choice `n<U+200B>eon` advertised, `/ev` and Tab
+/// leave `/evil<U+202E>cmd ` spelled out in the editor, with neither character in it, and `now` and Enter send the
+/// prompt `/evil` U+202E `cmd now`. `/model ` and Tab leave `/model n<U+200B>eon`, the menu still on that choice, and
+/// Enter sends `SetConfigOption` with the raw ID; the same text with the menu closed does too.
+#[gpui::test]
+fn tab_completes_the_agents_names_escaped_and_sending_reads_them_back(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let meta = SessionMeta {
+        config_options: vec![option(
+            "model",
+            ConfigCategory::Model,
+            "n\u{200b}eon",
+            &[("n\u{200b}eon", "Neo\u{202e}n")],
+        )],
+        commands: vec![command("evil\u{202e}cmd", None)],
+        ..SessionMeta::default()
+    };
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        meta.clone(),
+    ));
+    h.choose();
+    h.type_in("/ev");
+    keys(h.cx, "tab");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)),
+        Some("/evil<U+202E>cmd ".into())
+    );
+    h.type_in("now");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/evil\u{202e}cmd now")]);
+    h.send(user_prompt("/evil\u{202e}cmd now"));
+    h.send(turn_one_started());
+    h.send(turn_one_done());
+    h.type_in("/model ");
+    keys(h.cx, "tab");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)),
+        Some("/model n<U+200B>eon".into())
+    );
+    assert_eq!(h.menu_rows(), ["Neo<U+202E>n (n<U+200B>eon) · current"]);
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [set_config("model", "n\u{200b}eon")]);
+    use super::slash::{Run, typed};
+    assert_eq!(
+        typed("/model n<U+200B>eon", &meta),
+        Run::SetConfig {
+            option_id: "model".into(),
+            value: "n\u{200b}eon".into()
+        }
+    );
+    assert_eq!(
+        typed("/other<U+202E>cmd x", &meta),
+        Run::Prompt("/other<U+202E>cmd x".into()),
+        "text naming no advertised command keeps its literal meaning"
+    );
+}
+
+/// Why: the agent can change what it advertises while the menu is open. A review found that the highlight was an index,
+/// so withdrawing a row above the one the user picked slid the highlight onto a neighbour, and Enter set a value the
+/// user never chose (R-P2EH0 treats the highlighted row as the user's explicit choice).
+///
+/// Spec: with models `a` (current), `b` and `c`, `/model ` and Down highlight `b`; the agent withdrawing `a` leaves `b`
+/// highlighted, and Enter sends `SetConfigOption` with `b`. With `b` highlighted again and then withdrawn, nothing is
+/// highlighted, and Enter reads `/model ` as typed, which sends nothing and leaves `/model ` in the editor.
+#[gpui::test]
+fn a_withdrawn_row_never_moves_the_users_pick_onto_another(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let models = |choices: &[(&str, &str)]| SessionMeta {
+        config_options: vec![option("model", ConfigCategory::Model, "a", choices)],
+        ..SessionMeta::default()
+    };
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        models(&[("a", "A"), ("b", "B"), ("c", "C")]),
+    ));
+    h.choose();
+    h.type_in("/model ");
+    keys(h.cx, "down");
+    let picked = |h: &mut Harness<'_>| match h.highlighted() {
+        Some(super::slash::Entry::Choice { id, .. }) => Some(id),
+        _ => None,
+    };
+    assert_eq!(picked(&mut h).as_deref(), Some("b"));
+    h.send(DirectAgentOutput::SessionMetaUpdated(models(&[
+        ("b", "B"),
+        ("c", "C"),
+    ])));
+    assert_eq!(picked(&mut h).as_deref(), Some("b"), "the pick stayed on b");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [set_config("model", "b")]);
+    h.send(DirectAgentOutput::SessionMetaUpdated(models(&[
+        ("a", "A"),
+        ("b", "B"),
+        ("c", "C"),
+    ])));
+    h.type_in("/model ");
+    keys(h.cx, "down");
+    assert_eq!(picked(&mut h).as_deref(), Some("b"));
+    h.send(DirectAgentOutput::SessionMetaUpdated(models(&[
+        ("a", "A"),
+        ("c", "C"),
+    ])));
+    assert_eq!(
+        picked(&mut h),
+        None,
+        "nothing is highlighted once b is gone"
+    );
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "Enter set no other value");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model ".into()));
+}
+
+/// Why: a review found that when the agent withdrew the last row a draft matched, the still-open menu sent the draft
+/// as an ordinary prompt, consuming it and its attachments, where the same text with the menu closed is refused with
+/// the draft kept (R-QHC43).
+///
+/// Spec: with a chip attached and `/model pro` matching the one choice `pro`, the agent withdrawing that choice and
+/// Enter send nothing, keep `/model pro` and the chip, and note that the agent offers no model called `pro`.
+#[gpui::test]
+fn a_menu_left_empty_by_the_agent_reads_the_draft_as_typed(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let models = |choices: &[(&str, &str)]| SessionMeta {
+        config_options: vec![option("model", ConfigCategory::Model, "flash", choices)],
+        ..SessionMeta::default()
+    };
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        models(&[("flash", "Flash"), ("pro", "Pro")]),
+    ));
+    h.choose();
+    h.attach_file(real_file(), "/srv/up/Cargo.toml");
+    h.type_in("/model pro");
+    assert_eq!(h.menu_rows(), ["Pro (pro)"], "the premise: one row matches");
+    h.send(DirectAgentOutput::SessionMetaUpdated(models(&[(
+        "flash", "Flash",
+    )])));
+    assert!(h.menu_open(), "the premise: the menu is still open, empty");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model pro".into()));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some("This agent offers no model called pro. Type /model to see its choices.")
+    );
+}
+
+/// Why: Tab writes a choice's ID in its escaped spelling. A review found that an ID that is literally `n<U+200B>eon` in
+/// ASCII tied with one holding a real zero-width space, so Tab completed one choice and Enter, open or closed, sent the
+/// other. The choice Tab completed must be the one that is sent.
+///
+/// Spec: with the literal ID `n<U+200B>eon` (current) listed before the ID with a real U+200B, `/model `, Down and Tab
+/// leave `/model n<U+200B>eon` with the real one highlighted, and Enter sends the real ID; the same text with the menu
+/// closed sends the real ID too.
+#[gpui::test]
+fn the_choice_tab_completes_is_the_one_enter_sends(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        SessionMeta {
+            config_options: vec![option(
+                "model",
+                ConfigCategory::Model,
+                "n<U+200B>eon",
+                &[("n<U+200B>eon", "Literal"), ("n\u{200b}eon", "Real")],
+            )],
+            ..SessionMeta::default()
+        },
+    ));
+    h.choose();
+    h.type_in("/model ");
+    keys(h.cx, "down tab");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)),
+        Some("/model n<U+200B>eon".into())
+    );
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Choice { name, .. }) if name == "Real"),
+        "the completed choice is the highlighted one"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [set_config("model", "n\u{200b}eon")]);
+    h.type_in("/model n<U+200B>eon");
+    keys(h.cx, "escape enter");
+    assert_eq!(h.sent(), [set_config("model", "n\u{200b}eon")]);
+}
+
+/// Why: Tab writes an advertised command's name escaped, and the prompt goes out with the raw name the agent knows. A
+/// review found that the two ordinary ways back to such a prompt, Up through the history and a prompt put back after a
+/// reattach, put the raw name in the editor, with its direction override hidden there (R-TVR0D).
+///
+/// Spec: with the command `evil<U+202E>cmd` advertised and `/evil` U+202E `cmd old` in the transcript, Up shows
+/// `/evil<U+202E>cmd old`. `/ev`, Tab, `now` and Enter send the raw `/evil` U+202E `cmd now`; when the link drops and
+/// the reattach's snapshot does not hold it, the prompt comes back to the editor as `/evil<U+202E>cmd now`.
+#[gpui::test]
+fn a_recalled_or_put_back_command_prompt_shows_the_agents_name_escaped(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let meta = SessionMeta {
+        commands: vec![command("evil\u{202e}cmd", None)],
+        ..SessionMeta::default()
+    };
+    let old = "/evil\u{202e}cmd old";
+    h.attach(advertising(
+        snapshot(vec![user_prompt(old)], None, Vec::new()),
+        meta.clone(),
+    ));
+    h.choose();
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)),
+        Some("/evil<U+202E>cmd old".into())
+    );
+    keys(h.cx, "down");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    h.type_in("/ev");
+    keys(h.cx, "tab");
+    h.type_in("now");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/evil\u{202e}cmd now")]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(advertising(
+        snapshot(vec![user_prompt(old)], None, Vec::new()),
+        meta,
+    ));
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)),
+        Some("/evil<U+202E>cmd now".into()),
+        "the put-back prompt shows the name escaped"
+    );
+}
+
+/// Why: a prompt that completed an agent's command holds the command's raw name, and the agent can withdraw the command
+/// before the user walks back to that prompt. The landing's spec-compliance review found that the editor then showed
+/// the name raw, its direction override hidden there, because the escaping applied only to names still advertised
+/// (R-TVR0D, R-67S0N).
+///
+/// Spec: with no command advertised and `/evil` U+202E `cmd old` in the transcript, Up shows `/evil<U+202E>cmd old`, and
+/// a plain `/help` prompt comes back unchanged. Enter on the recalled prompt sends it as the editor shows it, since no
+/// command claims that spelling any more.
+#[gpui::test]
+fn a_recalled_prompt_shows_a_withdrawn_commands_name_escaped(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![user_prompt("/evil\u{202e}cmd old"), user_prompt("/help")],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    keys(h.cx, "up");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/help".into()));
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)),
+        Some("/evil<U+202E>cmd old".into()),
+        "the withdrawn command's name shows escaped"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/evil<U+202E>cmd old")]);
+}
+
+/// Why: a draft cleared with Ctrl+C is kept for the history walk as the editor showed it, so a command Tab completed is
+/// already in its escaped spelling there. The escaping is not idempotent (a literal `<U+` gains an escape of its own),
+/// and the landing review of the fix above found that escaping such an entry again showed, and sent, a name no command
+/// has (`/evil<U+003C>U+202E>cmd`) instead of the agent's command.
+///
+/// Spec: with the command `evil<U+202E>cmd` advertised, `/ev`, Tab, `x` and Ctrl+C, then Up, show
+/// `/evil<U+202E>cmd x`; Enter sends the raw `/evil` U+202E `cmd x`.
+#[gpui::test]
+fn a_cleared_draft_holding_a_completed_command_is_recalled_as_it_was(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        SessionMeta {
+            commands: vec![command("evil\u{202e}cmd", None)],
+            ..SessionMeta::default()
+        },
+    ));
+    h.choose();
+    h.type_in("/ev");
+    keys(h.cx, "tab");
+    h.type_in("x");
+    keys(h.cx, "ctrl-c");
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)),
+        Some("/evil<U+202E>cmd x".into()),
+        "the cleared draft comes back as the editor showed it"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/evil\u{202e}cmd x")]);
+}
+
+/// Why: Tab completes a choice into the editor, and the menu stays open on it. A review found that Tab dropped the pick,
+/// so when the agent then withdrew the completed choice the default highlight settled on another one the completed text
+/// still matched (`pro-preview` for `/model pro`), and Enter set a model the user never picked (R-P2EH0).
+///
+/// Spec: with `flash` (current), `pro` and `pro-preview`, `/model `, Down and Tab leave `/model pro` with `pro`
+/// highlighted; the agent withdrawing `pro` leaves nothing highlighted, and Enter sends nothing, keeps `/model pro` and
+/// notes that the agent offers no model called `pro`.
+#[gpui::test]
+fn a_choice_completed_by_tab_stays_the_pick_when_the_agent_withdraws_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let models = |choices: &[(&str, &str)]| SessionMeta {
+        config_options: vec![option("model", ConfigCategory::Model, "flash", choices)],
+        ..SessionMeta::default()
+    };
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        models(&[
+            ("flash", "Flash"),
+            ("pro", "Pro"),
+            ("pro-preview", "Pro Preview"),
+        ]),
+    ));
+    h.choose();
+    h.type_in("/model ");
+    keys(h.cx, "down tab");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model pro".into()));
+    let picked = |h: &mut Harness<'_>| match h.highlighted() {
+        Some(super::slash::Entry::Choice { id, .. }) => Some(id),
+        _ => None,
+    };
+    assert_eq!(picked(&mut h).as_deref(), Some("pro"));
+    h.send(DirectAgentOutput::SessionMetaUpdated(models(&[
+        ("flash", "Flash"),
+        ("pro-preview", "Pro Preview"),
+    ])));
+    assert_eq!(
+        h.menu_rows(),
+        ["Pro Preview (pro-preview)"],
+        "the premise: the completed text still matches another choice"
+    );
+    assert_eq!(
+        picked(&mut h),
+        None,
+        "nothing is highlighted once pro is gone"
+    );
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "Enter set no other model");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model pro".into()));
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some("This agent offers no model called pro. Type /model to see its choices.")
+    );
+}
+
+/// Why: R-QHC43 lists every command the agent advertises, and the plan's coordinator decided that one sharing a
+/// built-in's name is listed too, as the agent's own row after the built-ins, rather than shadowed by the built-in and
+/// unreachable. Typing the name with the menu closed still runs the built-in, so the menu is the only way to the
+/// agent's command, and Tab must not turn that row back into the built-in.
+///
+/// Spec: with the agent advertising its own `clear`, `/cl` lists the built-in `/clear` row (highlighted) and the
+/// agent's `clear` row, both with their own row ids. Down, Tab leaves `/clear` in the editor with the menu still open on
+/// the agent's row, and Enter sends the prompt `/clear`. Typing `/clear` highlights the built-in, and Enter sends
+/// `NewConversation`; so does `/clear` with the menu closed by Escape.
+#[gpui::test]
+fn an_agent_command_named_as_a_built_in_is_listed_and_sent_to_the_agent(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands
+        .push(command("clear", Some("The agent's own clear")));
+    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+    h.choose();
+    h.type_in("/cl");
+    use super::slash::{Builtin, Entry};
+    let agents_clear =
+        |entry: Option<Entry>| matches!(entry, Some(Entry::Agent { name, .. }) if name == "clear");
+    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Clear)));
+    assert_eq!(
+        h.menu_rows().len(),
+        2,
+        "both rows are listed: {:?}",
+        h.menu_rows()
+    );
+    assert!(h.has_element("direct-agent-slash-clear"));
+    assert!(h.has_element("direct-agent-slash-command-clear"));
+    keys(h.cx, "down");
+    assert!(
+        agents_clear(h.highlighted()),
+        "the agent's row comes after the built-in"
+    );
+    keys(h.cx, "tab");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/clear".into()));
+    assert!(h.menu_open(), "the completion keeps the menu open");
+    assert!(agents_clear(h.highlighted()), "on the agent's row");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/clear")]);
+    h.type_in("/clear");
+    assert_eq!(
+        h.highlighted(),
+        Some(Entry::Builtin(Builtin::Clear)),
+        "a typed /clear highlights the built-in"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    h.type_in("/clear");
+    keys(h.cx, "escape");
+    assert!(!h.menu_open(), "the premise: Escape closed the menu");
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [(DirectAgentInput::NewConversation, true)],
+        "with the menu closed the typed name runs the built-in"
+    );
 }

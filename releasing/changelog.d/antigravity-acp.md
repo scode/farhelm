@@ -53,6 +53,17 @@ checked download
 and copy as a path printed in a terminal. The transcript and the editor follow the terminal text size, and the
 transcript is a tab stop you can scroll with the keyboard.
 
+Typing `/` at the start of a prompt opens a menu of commands above the editor: `/clear` starts a new conversation,
+`/model` and `/effort` list the agent's models and efforts and switch to the one you pick, and the commands the agent
+offers follow, each sent as a prompt. The line under the editor shows the current model and effort beside the mode.
+(Added by the plan `acp-slash-commands`.)
+
+Caveat: `/clear` is refused while the agent is working, while its question is waiting or while prompts are queued.
+`/clear`, `/model` and `/effort` are not queued like prompts: while the session is reconnecting, one is refused with a
+note and stays in the editor; the agent's own commands queue as prompts do. There is no `/mode` command yet. A model
+or effort picked with `/model` or `/effort` lasts until the agent stops: `/clear` keeps it, but Restart starts again from
+the session's launch settings, Restart with opens on them, and the session list and details bar keep naming them.
+
 From `farhelm agent`, the agent type is `--agent antigravity-acp`; it accepts `--prompt` and `--conversation` and cannot
 be the declared agent type of a `--command` launch.
 

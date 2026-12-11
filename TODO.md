@@ -197,11 +197,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
-- **Add initial slash commands and a slash-command menu to experimental ACP sessions.** With the new experimental ACP
-  support, there do not seem to be any slash commands at all, or nothing intercepts `/` to show a menu of commands, so
-  the interface feels dead. Add the first few slash commands to begin with, such as clearing, setting effort, and
-  choosing a model. Plan: `plans/queue/acp-slash-commands.md`.
-
 - **Give a clear visual signal when an ACP agent has started.** With the new experimental ACP support, there is no good
   signal that the agent has actually started: the transcript shows only the muted pre-start and protocol log lines (the
   experimental notice, shell startup stderr such as `bash: cannot set terminal process group (-1)` /

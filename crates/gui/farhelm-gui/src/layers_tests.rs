@@ -1308,6 +1308,43 @@ fn a_popover_beside_a_row_under_the_title_bar_stays_below_the_bar() {
     );
 }
 
+/// Why this matters: a directly integrated agent's slash-command menu floats over its prompt editor, which sits at the
+/// bottom of the pane with the ask bar right above it. Placed below, even a one-row menu would open under the editor,
+/// and with an ask bar it would be pushed back over the request's options; above is the menu's own side, and it goes
+/// below only where it cannot fit above, as a menu below goes above only where it cannot fit below.
+///
+/// Specification, in [`linux_content_area`] (top 55, bottom edge 1055): a 300 by 30 popover (one row) above an anchor
+/// at 200, 900, 400 by 60 sits 4 pixels over the anchor's top, left edges aligned, at 200, 866, although there is room
+/// below it; a 300 by 200 one above an anchor at 200, 100 would start at -104, past the area's top, so it goes 4 pixels
+/// below the anchor, at 200, 164.
+#[test]
+fn a_popover_above_its_anchor_stays_above_and_flips_below_only_when_it_cannot_fit() {
+    let place = |anchor, height: f32| {
+        layers::popover_origin(
+            Some(anchor),
+            &layers::Placement::Above,
+            gpui::size(px(300.), px(height)),
+            linux_content_area(),
+        )
+    };
+    let low = rect(200., 900., 400., 60.);
+    assert!(
+        low.bottom() + px(4.) + px(30.) <= linux_content_area().bottom(),
+        "the premise: a one-row popover would also fit below the anchor"
+    );
+    assert_eq!(
+        place(low, 30.),
+        point(px(200.), px(866.)),
+        "above the anchor, 4 pixels clear of its top"
+    );
+    let high = rect(200., 100., 400., 60.);
+    assert_eq!(
+        place(high, 200.),
+        point(px(200.), px(164.)),
+        "below the anchor, since above it would run past the content area's top"
+    );
+}
+
 /// A child menu may open on the left. Clamping it from the right would
 /// cover the parent and make its other controls hard to reach.
 #[test]
@@ -1420,6 +1457,96 @@ fn a_popover_matching_its_anchor_is_as_wide_as_it_in_the_same_frame(cx: &mut Tes
             "the list sits under the field at exactly its width: {list:?} under {field:?}"
         );
     }
+}
+
+/// Why this matters: [`Anchor::above`] promises to fall back below its anchor where the layer does not fit above, and
+/// a review found that a height cap applied to every Above layer had taken that away (the cap made every layer fit).
+/// The cap is now the slash menu's opt-in ([`Anchor::capped_to_room_above`]); a plain Above layer must still fall back,
+/// through the layer manager and not only in the placement function.
+///
+/// Specified: a 40 px list opened on [`Anchor::above`] of a field 10 px below the top of the page (too little room
+/// above, room enough below) is drawn 4 px below the field, at its full 40 px.
+#[gpui::test]
+fn a_popover_above_an_anchor_without_room_falls_back_below_it(cx: &mut TestAppContext) {
+    let anchor_out: Rc<RefCell<Option<Anchor>>> = Rc::new(RefCell::new(None));
+    let out = anchor_out.clone();
+    let cx = open(cx, move |window, cx| {
+        let anchor = Anchor::for_element("high-anchor", window, cx);
+        out.replace(Some(anchor.clone()));
+        div()
+            .pt(px(10.))
+            .child(
+                div()
+                    .relative()
+                    .debug_selector(|| "field".into())
+                    .w(px(200.))
+                    .h(px(24.))
+                    .child(anchor.track()),
+            )
+            .into_any_element()
+    });
+    let anchor = anchor_out.borrow().clone().unwrap();
+    open_floating_list(cx, anchor.clone().above());
+    redraw(cx);
+    let (list, field) = (bounds(cx, "list"), bounds(cx, "field"));
+    let room = cx.update(|window, _| anchor.room_above(window)).unwrap();
+    assert!(
+        room < px(40.),
+        "the premise: the 40 px list does not fit in the {room:?} above the field"
+    );
+    assert_eq!(
+        (list.top(), list.size.height),
+        (field.bottom() + px(4.), px(40.)),
+        "the list fell back below the field at its own height: {list:?} under {field:?}"
+    );
+}
+
+/// Why this matters: an owner that caps its layer to the room above its anchor keeps what is below the anchor clear
+/// (the direct agent's slash-command menu over a waiting request), so where not even its least useful height fits it
+/// must be drawn not at all rather than squeezed or flipped below. The layer manager decides that as it draws, against
+/// the anchor's bounds in that frame, so the owner needs no frame of its own to notice the anchor moving (a GUI lint
+/// bans owners scheduling one, R-6ZC3N); and the owner asks the same question for its keys.
+///
+/// Specified: a list opened on [`Anchor::capped_to_room_above`] with a least room of 30 px, over a field 10 px below
+/// the top of the page, is not drawn and the anchor reports that it lacks room; with the field 100 px down it is drawn
+/// above the field and the anchor reports room.
+#[gpui::test]
+fn a_capped_popover_without_its_least_room_is_not_drawn(cx: &mut TestAppContext) {
+    let anchor_out: Rc<RefCell<Option<Anchor>>> = Rc::new(RefCell::new(None));
+    let top = Rc::new(Cell::new(10.));
+    let (out, drawn_top) = (anchor_out.clone(), top.clone());
+    let cx = open(cx, move |window, cx| {
+        let anchor = Anchor::for_element("capped-anchor", window, cx).capped_to_room_above(px(30.));
+        out.replace(Some(anchor.clone()));
+        div()
+            .pt(px(drawn_top.get()))
+            .child(
+                div()
+                    .relative()
+                    .debug_selector(|| "field".into())
+                    .w(px(200.))
+                    .h(px(24.))
+                    .child(anchor.track()),
+            )
+            .into_any_element()
+    });
+    let anchor = anchor_out.borrow().clone().unwrap();
+    open_floating_list(cx, anchor.clone());
+    redraw(cx);
+    assert!(
+        !crate::test_support::drawn(cx, "list"),
+        "no room: nothing drawn"
+    );
+    assert!(cx.update(|window, _| anchor.lacks_room_above(window)));
+    top.set(100.);
+    redraw(cx);
+    let (list, field) = (bounds(cx, "list"), bounds(cx, "field"));
+    assert_eq!(
+        list.bottom() + px(4.),
+        field.top(),
+        "with room the list {list:?} is drawn above the field {field:?}"
+    );
+    assert!(!cx.update(|window, _| anchor.lacks_room_above(window)));
 }
 
 /// Why this matters: the old launcher's floating lists kept focus in the field the user was typing in (their options at
@@ -4788,4 +4915,31 @@ fn whether_a_layer_raised_above_the_approval_region_is_open(cx: &mut TestAppCont
         "premise: the raised dialog closed, and only it"
     );
     assert!(!raised_open(cx), "no raised layer is left open");
+}
+
+/// Why: an owner capping a popover placed above its anchor to the room there (the direct agent's slash-command menu over
+/// a waiting request) relies on that room being exactly what keeps the popover above the anchor and inside the
+/// content area; one pixel more and the flip or the area's clamp would move it down over the anchor.
+///
+/// Spec: an anchor whose top is 300 px below the content area's top leaves 296 px (the 4 px gap taken off), and a popover
+/// that tall placed above it starts at the area's top; an anchor above the area's top leaves none.
+#[test]
+fn the_room_above_an_anchor_is_what_keeps_a_popover_above_it() {
+    let area = linux_content_area();
+    let anchor = rect(200., f32::from(area.top()) + 300., 400., 60.);
+    let room = layers::room_above_in(anchor, area);
+    assert_eq!(room, px(296.));
+    let origin = layers::popover_origin(
+        Some(anchor),
+        &layers::Placement::Above,
+        gpui::size(px(300.), room),
+        area,
+    );
+    assert_eq!(
+        origin.y,
+        area.top(),
+        "a popover as tall as the room starts at the area's top"
+    );
+    let high = rect(200., f32::from(area.top()) - 10., 400., 60.);
+    assert_eq!(layers::room_above_in(high, area), px(0.));
 }

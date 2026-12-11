@@ -38,6 +38,10 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-TVR0D: Every piece of host or agent text in the surface, controls and transcript alike, is escaped (R-07RYQ).
 - R-Q52B9: A directly integrated agent's transcript and prompt editor draw at the terminal text size and step with it,
   and its surface counts as an open terminal for the text size shortcut.
+- R-QHC43: Typing / at the start of a single-line prompt opens a non-focusing command menu above the editor (and above
+  any pending ask bar) with built-in commands (/clear, /model, /effort) and any commands the agent advertises, navigable
+  by Up/Down, Tab, Enter and Esc (Esc closes the menu without clearing the draft or cancelling a turn); the status line
+  shows the active model and effort alongside the mode when advertised (command behavior in detail).
 
 **Durability and the transcript**
 
@@ -163,6 +167,26 @@ text size shortcut (R-WQ1JJ) even with no shell tab.
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_text_size_shortcut_steps_a_direct_agent_session_with_no_shell_tab,
 review
+
+### R-QHC43: The slash-command menu
+
+`/clear` while idle starts a fresh conversation on the running agent (clearing the transcript and updating the
+conversation Restart resumes when the agent supports continuing), `/model` and `/effort` change the session's advertised
+configuration options, and an unrecognized `/command` submitted with `Enter` is forwarded as a normal prompt. A `/model`
+or `/effort` choice lasts for the agent's run and survives `/clear`; Restart starts again from the launch's model and
+effort, and Restart with opens on those launch settings.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_asks_for_a_new_conversation_and_keeps_the_attachments,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::model_and_effort_drill_down_in_place_and_set_the_advertised_option,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_value_command_the_agent_does_not_offer_is_refused_with_a_note,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_unknown_slash_command_and_an_agent_command_go_out_as_prompts,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_closes_the_menu_and_keeps_the_draft_and_the_turn,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_menu_opens_above_the_editor_and_any_waiting_request,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_status_line_shows_the_model_and_effort_beside_the_mode,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_restart_starts_again_from_the_launchs_model_and_effort, review
 
 ### R-RRTQ6: Host-side durability
 

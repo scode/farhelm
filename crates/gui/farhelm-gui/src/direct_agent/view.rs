@@ -48,6 +48,13 @@
 //! left; typing ends the walk where it stands. The draft and its attachments outlive the view for the UI session's
 //! lifetime (`drafts::PromptDraft`), never across a reset.
 //!
+//! A draft that starts with `/` on one line opens the slash-command menu ([`slash`] has the commands and the rows), and
+//! while it is open the menu takes some of these keys first: Up and Down move its highlight instead of walking the
+//! history, Enter runs the highlighted row instead of submitting the draft, and plain Tab completes the row instead of
+//! moving focus (R-51AQN). The menu never takes focus; it opens only from a user edit (the composer's `Changed` event,
+//! which neither a restored draft nor a history walk raises), and an Escape that closed it keeps it closed until the
+//! next edit. With the menu closed, Enter on a built-in command typed in full runs it rather than sending it as a prompt.
+//!
 //! The interaction watcher and the post-dialog Escape guard are not this view's: the session pane's capture-phase
 //! watcher sees every press here as it does in a terminal (R-8XZ82), and the focus module's guard swallows an Escape
 //! that closed the last layer before it can reach the editor (R-REG31), so neither is repeated here.
@@ -104,8 +111,9 @@
 //! Top to bottom: the stream's red band when it has one, the pinned turn header (`turn n · working m:ss · plan n/m`),
 //! the scrolling transcript (the experimental notice first, then the model's rows, the prompts the supervisor holds,
 //! the `sending…` slot and the local queue), the ask bar while a permission request waits (R-N40W8), the prompt
-//! editor, or once the agent ended a calm line in its place, and the status line with `· exp` at its right for an
-//! experimental integration (R-X7A0R).
+//! editor, or once the agent ended a calm line in its place, and the status line (the agent's mode, model and effort,
+//! the queue's length) with `· exp` at its right for an experimental integration (R-X7A0R). The ask bar and the editor
+//! share one wrapper, the slash menu's anchor, so the menu opens above both and closes when the editor is not drawn.
 //!
 //! ## Following the newest rows
 //!
@@ -163,7 +171,8 @@ use farhelm_helm_client::terminal::{
 };
 use farhelm_input_mapping::Platform;
 use farhelm_proto::direct_agent::{
-    DIRECT_AGENT_MAX_ATTACHMENTS, DirectAgentInput, DirectAgentOutput, PermissionOptionKind,
+    ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS, DirectAgentInput, DirectAgentOutput,
+    PermissionOptionKind,
 };
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::launch::LaunchHarness;
@@ -177,6 +186,7 @@ use gpui::{
 };
 
 use super::links::{self, LinkTarget, RowLinks, TranscriptLinks};
+use super::slash::{self, Entry, Run, Shown, Slash};
 use super::transcript::{
     Block, Mark, Row, RowText, Span, Tone, Transcript, detail_rows, layout_lines,
 };
@@ -212,6 +222,11 @@ pub(crate) const ENDED_TEXT: &str = "The agent has ended. Its transcript stays h
 /// A prompt the editor refuses, because the stream's codec would refuse it.
 pub(crate) const TOO_LONG_TEXT: &str = "This prompt is too long to send. Shorten it and try again.";
 
+/// A command refused because the surface cannot reach the agent right now (reconnecting): it is not queued as a prompt
+/// is, since a setting or a new conversation asked for minutes ago may no longer be what the user wants.
+pub(crate) const NOT_CONNECTED_TEXT: &str =
+    "The agent is not connected right now, so the command was not sent. Try again once it is back.";
+
 /// The note left when a reattach's replay does not hold the prompt that was on its way (see the module docs).
 pub(crate) const UNSENT_TEXT: &str =
     "The connection dropped before this prompt was confirmed; it is back in the editor.";
@@ -229,6 +244,11 @@ pub(crate) fn too_many_files_text() -> String {
     format!(
         "At most {DIRECT_AGENT_MAX_ATTACHMENTS} files can go with one prompt. Remove one to attach another."
     )
+}
+
+/// The editor's note in the app's own words alone, as a host sentence with no host part.
+fn note(words: impl Into<SharedString>) -> HostSentence {
+    HostSentence::new(NOTE_ID).text(words)
 }
 
 /// What a prompt the supervisor holds for the agent says after its text: it is the agent's queue, not this view's.
@@ -451,8 +471,11 @@ pub struct DirectAgentView {
     unsent: Option<Unsent>,
     /// The rows as last laid out, for the model's generation then.
     cache: Option<RowCache>,
-    /// The editor's refusal of the last submission.
-    refusal: Option<SharedString>,
+    /// The editor's refusal of the last submission or command, as the note's sentence: a host sentence, since a
+    /// command's refusal can quote what the user typed (R-67S0N).
+    refusal: Option<HostSentence>,
+    /// The slash-command menu's state besides the draft ([`slash`]).
+    slash: Slash,
     /// The permission request this view answered and the supervisor has not resolved yet, by ID.
     answering: Option<String>,
     /// Made at the first draw, which has the window a text input needs.
@@ -581,6 +604,7 @@ impl DirectAgentView {
             unsent: None,
             cache: None,
             refusal: None,
+            slash: Slash::default(),
             answering: None,
             composer: None,
             scroll: ScrollHandle::new(),
@@ -784,6 +808,18 @@ impl DirectAgentView {
         self.composer
             .as_ref()
             .map(|composer| composer.state.focus_handle(cx))
+    }
+
+    /// Whether the transcript follows its newest rows, for tests (see "Following the newest rows").
+    #[cfg(test)]
+    pub(crate) fn following(&self) -> bool {
+        self.following
+    }
+
+    /// Whether the slash-command menu is open, for tests.
+    #[cfg(test)]
+    pub(crate) fn slash_open(&self, window: &Window, cx: &App) -> bool {
+        self.slash.is_open(window, cx)
     }
 
     /// The transcript model, for tests.
@@ -1174,10 +1210,10 @@ impl DirectAgentView {
         }
     }
 
-    /// The editor's Enter: queue its text and attachments and send them if the agent can take them. In an empty editor
-    /// it answers a waiting request with the option Up and Down picked instead (see "Answering by key"); otherwise an
-    /// empty or blank prompt with nothing attached does nothing. One the stream would refuse, or one for an agent that
-    /// ended, stays in the editor with the reason.
+    /// The editor's Enter: run the slash-command menu's highlighted row while it is open, run a built-in command the
+    /// text names, or otherwise send the text and attachments as a prompt ([`DirectAgentView::send_prompt`]). In an
+    /// empty editor it answers a waiting request with the option Up and Down picked instead (see "Answering by
+    /// key").
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(composer) = &self.composer else {
             return;
@@ -1190,19 +1226,46 @@ impl DirectAgentView {
             }
             return;
         }
+        // The open menu's highlighted row runs. With the menu closed, or open with no row highlighted (nothing matches
+        // any more, or the row the user picked was withdrawn), the typed text is read as it stands: a built-in command
+        // runs or is refused with the draft kept, and anything else, an unrecognized `/command` included, is a prompt
+        // (R-QHC43).
+        let selected = self
+            .slash_shown_open(window, cx)
+            .and_then(|shown| shown.selected().cloned());
+        let run = match selected {
+            Some(entry) => entry.run(self.transcript.meta()),
+            None => slash::typed(&text, self.transcript.meta()),
+        };
+        match run {
+            Run::Prompt(text) => self.send_prompt(text, &state, window, cx),
+            run => self.run_slash(run, &state, window, cx),
+        }
+    }
+
+    /// Queue `text` with the chips as a prompt, and send it if the agent can take it: the editor's Enter on a prompt,
+    /// and an agent's own slash command. An empty or blank prompt with nothing attached does nothing; one the stream
+    /// would refuse, or one for an agent that ended, stays in the editor with the reason.
+    fn send_prompt(
+        &mut self,
+        text: String,
+        state: &TextInputState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let attachments: Vec<String> = self.chips.iter().map(|(_, path)| path.clone()).collect();
         if text.trim().is_empty() && attachments.is_empty() {
             return;
         }
         if self.transcript.exited() {
-            self.refusal = Some(ENDED_TEXT.into());
+            self.refusal = Some(note(ENDED_TEXT));
             cx.notify();
             return;
         }
         // The chips are refused past the bound as they arrive (`uploaded`); a kept draft from before that rule is the
         // only way here, and its refusal says what is wrong rather than calling the prompt too long.
         if attachments.len() > DIRECT_AGENT_MAX_ATTACHMENTS {
-            self.refusal = Some(too_many_files_text().into());
+            self.refusal = Some(note(too_many_files_text()));
             cx.notify();
             return;
         }
@@ -1213,7 +1276,7 @@ impl DirectAgentView {
         .encode()
         .is_err();
         if refused {
-            self.refusal = Some(TOO_LONG_TEXT.into());
+            self.refusal = Some(note(TOO_LONG_TEXT));
             cx.notify();
             return;
         }
@@ -1221,6 +1284,7 @@ impl DirectAgentView {
         self.chips.clear();
         self.history = None;
         self.keep_draft(cx);
+        self.follow_slash(false, window, cx);
         self.refusal = None;
         self.unsent = None;
         self.queued.push_back(Queued { text, attachments });
@@ -1252,6 +1316,9 @@ impl DirectAgentView {
                 state.set_text("", window, cx);
                 self.history = None;
                 self.keep_draft(cx);
+                // `set_text` raises no edit, so close a menu the cleared draft had open here: left open over an empty
+                // editor it would be a blank surface that takes the next Escape, and a history walk would fill it.
+                self.follow_slash(false, window, cx);
             }
             None => self.cancel_turn(),
         }
@@ -1422,8 +1489,8 @@ impl DirectAgentView {
         cx.notify();
     }
 
-    /// The editor offered Up or Down: pick among a waiting request's options in an empty editor, or walk the prompt
-    /// history from the first or last line. `true` takes the arrow; `false` leaves it to move the caret.
+    /// The editor offered Up or Down: move the open slash-command menu's highlight, pick among a waiting request's
+    /// options in an empty editor, or walk the prompt history from the first or last line. `true` takes the arrow; `false` leaves it to move the caret.
     fn vertical(
         &mut self,
         vertical: Vertical,
@@ -1437,6 +1504,14 @@ impl DirectAgentView {
         else {
             return false;
         };
+        // The open slash-command menu takes the arrows ahead of the prompt history: its draft is one line, where Up
+        // would otherwise start a walk.
+        if let Some(shown) = self.slash_shown_open(window, cx) {
+            self.slash.highlighted = slash::step(shown.highlighted, vertical, shown.entries.len())
+                .map(|index| slash::row_id(&shown.entries[index]));
+            cx.notify();
+            return true;
+        }
         if state.text(cx).is_empty()
             && self.history.is_none()
             && !state.is_composing(window, cx)
@@ -1493,19 +1568,31 @@ impl DirectAgentView {
         };
         match entries.get(index) {
             Some(entry) => {
-                state.set_text(entry.clone(), window, cx);
+                // A prompt that ran an agent's command holds its raw name; the editor shows it escaped, as Tab
+                // wrote it, whether or not the agent still advertises it (R-TVR0D).
+                let entry = slash::editor_spelling(entry);
+                state.set_text(entry, window, cx);
                 self.history = Some(Browse { index, draft });
             }
             None => state.set_text(draft, window, cx),
         }
+        // A walk is not an edit, so it never opens the menu (R-51AQN); nor may a menu already registered but hidden
+        // for lack of room (`slash::MENU_MIN_ROOM`) come back over the entry once there is room again.
+        self.slash.close(window, cx);
         cx.notify();
         true
     }
 
-    /// The user edited the draft: a history walk ends where it stands, and the draft is kept for the UI session.
-    fn composer_changed(&mut self, cx: &mut Context<Self>) {
+    /// The user edited the draft: a history walk ends where it stands, the draft is kept for the UI session, and the
+    /// slash-command menu follows the new text, opening if it now asks for one. Only a user's edit reaches here
+    /// (`set_text` reports none), so a draft restored on remount or shown by a history walk never opens the menu
+    /// (R-51AQN).
+    fn composer_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.history = None;
         self.keep_draft(cx);
+        self.slash.dismissed = false;
+        self.slash.highlighted = None;
+        self.follow_slash(true, window, cx);
         // The ask bar's key hints follow whether the editor is empty.
         cx.notify();
     }
@@ -1525,6 +1612,169 @@ impl DirectAgentView {
         drafts::keep_prompt(&self.target.session, draft, cx);
     }
 
+    // ---- The slash-command menu --------------------------------------------------------------------------------------
+
+    /// The menu's rows and highlighted row for the current draft, whether or not the menu is open; `None` when the
+    /// draft asks for no menu (see [`slash`]'s module docs: the draft is the state).
+    pub(super) fn slash_shown(&self, cx: &App) -> Option<Shown> {
+        let text = self.composer.as_ref()?.state.text(cx);
+        let query = slash::query(&text)?;
+        let entries = slash::entries(query, self.transcript.meta());
+        // The row the user picked, found by what it shows; `None` once it is withdrawn, so the highlight never slides
+        // onto a neighbour the user did not pick.
+        let highlighted = match &self.slash.highlighted {
+            Some(picked) => entries
+                .iter()
+                .position(|entry| &slash::row_id(entry) == picked),
+            None => (!entries.is_empty()).then(|| slash::default_highlight(query, &entries)),
+        };
+        Some(Shown {
+            entries,
+            highlighted,
+        })
+    }
+
+    /// [`DirectAgentView::slash_shown`], only while the menu is open and drawn: what Enter, Tab and the arrows act on.
+    /// A menu the room above the editor cannot show one row of is not drawn ([`slash::MENU_MIN_ROOM`]), so these keys
+    /// treat it as closed rather than acting on rows the user cannot see. Escape is the layer manager's and still
+    /// closes it.
+    fn slash_shown_open(&self, window: &Window, cx: &App) -> Option<Shown> {
+        if !self.slash.is_open(window, cx) || self.slash.lacks_room(window) {
+            return None;
+        }
+        self.slash_shown(cx)
+    }
+
+    /// Bring the menu in line with the draft: close it when the draft no longer asks for one or nothing matches, and,
+    /// when `edit` says the user just edited the draft and they have not closed the menu over it, open it with that
+    /// edit's mark (R-35JH4). Changes the view makes itself (a completion, a sent prompt) pass `edit` false: they may
+    /// close the menu or leave it open, never open it.
+    fn follow_slash(&mut self, edit: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = self
+            .slash_shown(cx)
+            .is_some_and(|shown| !shown.entries.is_empty());
+        if !wanted {
+            self.slash.close(window, cx);
+        } else if edit && !self.slash.dismissed && !self.slash.is_open(window, cx) {
+            let mark = focus::Mark::take(cx);
+            self.slash.open(&mark, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// A click on one of the menu's rows: run it as Enter would. Focus stays in the editor, since the menu never takes
+    /// it (R-RWZ0K).
+    pub(super) fn run_slash_entry(
+        &mut self,
+        entry: &Entry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(state) = self.composer_state() else {
+            return;
+        };
+        match entry.run(self.transcript.meta()) {
+            Run::Prompt(text) => self.send_prompt(text, &state, window, cx),
+            run => self.run_slash(run, &state, window, cx),
+        }
+    }
+
+    /// Run a command that is not a prompt (see [`slash`]'s "What a command does"). A command reaches the agent only
+    /// while the surface is live and connected (not ended, not inert); a running turn does not hold it back, since the
+    /// supervisor itself refuses a `/clear` mid-turn (R-BWGME). It is never queued as a prompt is. One that ran clears
+    /// the draft but keeps the attachment chips, which belong to the next prompt; one refused keeps the draft and says
+    /// why.
+    fn run_slash(
+        &mut self,
+        run: Run,
+        state: &TextInputState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = match run {
+            Run::Prompt(text) => return self.send_prompt(text, state, window, cx),
+            Run::Fill(text) => {
+                state.set_text_at_end(text, window, cx);
+                self.keep_draft(cx);
+                self.slash.highlighted = None;
+                self.follow_slash(false, window, cx);
+                return;
+            }
+            Run::Refuse(refusal) => {
+                self.refusal = Some(refusal.sentence(NOTE_ID));
+                self.unsent = None;
+                cx.notify();
+                return;
+            }
+            Run::NewConversation => DirectAgentInput::NewConversation,
+            Run::SetConfig { option_id, value } => {
+                DirectAgentInput::SetConfigOption { option_id, value }
+            }
+        };
+        if self.transcript.exited() {
+            self.refusal = Some(note(ENDED_TEXT));
+            cx.notify();
+            return;
+        }
+        let (Some(handle), Some(attachment), true) =
+            (&self.handle, self.attachment, self.is_live() && !self.inert)
+        else {
+            self.refusal = Some(note(NOT_CONNECTED_TEXT));
+            cx.notify();
+            return;
+        };
+        // A new conversation is the user asking to see what comes next: the next draw follows the newest rows, and
+        // the cleared conversation's snapshot, which holds next to nothing, clamps the reader onto its bottom. A
+        // snapshot itself never sets following, so an ordinary reattach keeps a reader who scrolled up where they were
+        // (R-Q76YA).
+        if input == DirectAgentInput::NewConversation {
+            self.jump = true;
+        }
+        handle.input(attachment, vec![input]);
+        state.set_text("", window, cx);
+        self.history = None;
+        self.keep_draft(cx);
+        self.follow_slash(false, window, cx);
+        self.refusal = None;
+        self.unsent = None;
+        cx.notify();
+    }
+
+    /// Plain Tab in the editor while the menu is open: put the highlighted row's completion in the editor (R-Y35VV's
+    /// exception for the menu). `false` with the menu closed, or with focus elsewhere in the surface (the transcript's
+    /// stop, which the menu does not follow), so Tab moves focus as usual. Shift+Tab never comes here.
+    fn complete_slash(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(state) = self.composer_state() else {
+            return false;
+        };
+        if !state.focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        let Some(shown) = self.slash_shown_open(window, cx) else {
+            return false;
+        };
+        // With no row highlighted (none match, or the picked one was withdrawn) there is nothing to complete, and Tab
+        // moves focus as it does with the menu closed.
+        let Some(entry) = shown.selected() else {
+            return false;
+        };
+        state.set_text_at_end(entry.completion(), window, cx);
+        self.keep_draft(cx);
+        // A completed choice stays the user's pick until they edit or move the highlight: were it dropped, the agent
+        // withdrawing it would let the default highlight settle on another choice the completed text still matches
+        // (`/model pro` and `pro-preview`), and Enter would set that one. So does an agent's command, which leaves the
+        // menu open only when it is named as a built-in ([`Entry::completion`]): the default highlight would be the
+        // built-in, and Enter would run that instead of what the user completed. Any other agent command's completion
+        // closes the menu, which drops the pick. A built-in's completion lists other rows (a value command's
+        // choices), so its pick goes and the default highlight decides.
+        self.slash.highlighted = match entry {
+            Entry::Choice { .. } | Entry::Agent { .. } => Some(slash::row_id(entry)),
+            Entry::Builtin(_) => None,
+        };
+        self.follow_slash(false, window, cx);
+        true
+    }
+
     // ---- Attachments -----------------------------------------------------------------------------------------------
 
     /// An upload finished: its host path becomes a chip the next prompt carries (see "Attachments" in the module
@@ -1534,7 +1784,7 @@ impl DirectAgentView {
     /// says so by the count (R-0GZCQ); the file stays on the host, as a removed chip's does.
     fn uploaded(&mut self, uploaded: &Uploaded, cx: &mut Context<Self>) {
         if self.chips.len() >= DIRECT_AGENT_MAX_ATTACHMENTS {
-            self.refusal = Some(too_many_files_text().into());
+            self.refusal = Some(note(too_many_files_text()));
             cx.notify();
             return;
         }
@@ -1548,7 +1798,7 @@ impl DirectAgentView {
     /// count when the next prompt already carries as many files as it may (no upload that could only be refused).
     fn offer(&mut self, offered: Vec<Offered>, cx: &mut Context<Self>) {
         if self.chips.len() >= DIRECT_AGENT_MAX_ATTACHMENTS {
-            self.refusal = Some(too_many_files_text().into());
+            self.refusal = Some(note(too_many_files_text()));
             cx.notify();
             return;
         }
@@ -2309,7 +2559,7 @@ impl DirectAgentView {
                 match event {
                     // A held Enter repeats; only a fresh press sends.
                     TextInputEvent::Submitted { held: false } => view.submit(window, cx),
-                    TextInputEvent::Changed => view.composer_changed(cx),
+                    TextInputEvent::Changed => view.composer_changed(window, cx),
                     _ => {}
                 }
             });
@@ -2330,7 +2580,8 @@ impl DirectAgentView {
         let state = self.composer.as_ref()?.state.clone();
         if let Some(text) = self.restore.take() {
             if state.text(cx).is_empty() {
-                state.set_text(text, window, cx);
+                // In the editor's spelling: a prompt that ran an agent's command holds its raw name (R-TVR0D).
+                state.set_text(slash::editor_spelling(&text), window, cx);
                 // `set_text` reports no change, and the put-back prompt is the draft now: keep it as one.
                 self.keep_draft(cx);
                 self.unsent = Some(Unsent::Restored);
@@ -2432,14 +2683,28 @@ impl DirectAgentView {
         )
     }
 
-    /// The status line: the agent's mode and the queue on the left, `· exp` on the right for an experimental
-    /// integration (R-X7A0R).
+    /// The status line: the agent's mode, model and effort as it advertises them, and the queue, on the left, on one
+    /// line cut at the edge, and `· exp` on the right for an experimental integration (R-X7A0R, R-QHC43). Every
+    /// advertised name is the agent's text, drawn escaped (R-67S0N).
     fn status_line_element(&self) -> AnyElement {
         let mut sentence = HostSentence::new(STATUS_ID);
         let mut said = false;
-        if let Some(mode) = self.current_mode() {
-            sentence = sentence.text("mode ").host(&mode);
-            said = true;
+        let settings = [
+            ("mode ", self.current_mode()),
+            ("model ", self.current_setting(ConfigCategory::Model)),
+            ("effort ", self.current_setting(ConfigCategory::Effort)),
+        ];
+        for (word, value) in settings {
+            if let Some(value) = value {
+                sentence = sentence
+                    .text(if said {
+                        format!(" · {word}")
+                    } else {
+                        word.to_owned()
+                    })
+                    .host(&value);
+                said = true;
+            }
         }
         if !self.queued.is_empty() {
             let queued = format!("{} queued", self.queued.len());
@@ -2464,7 +2729,7 @@ impl DirectAgentView {
             .flex_row()
             .px(px(PANE_PADDING))
             .text_color(tone_color(Tone::Dim))
-            .child(div().flex_1().min_w_0().child(sentence))
+            .child(div().flex_1().min_w_0().truncate().child(sentence))
             .when(self.experimental, |line| {
                 line.child(
                     div()
@@ -2485,6 +2750,23 @@ impl DirectAgentView {
             .iter()
             .find(|mode| mode.id == current)
             .map(|mode| HostText::from_host(mode.name.as_str()))
+    }
+
+    /// The current value's name of the first option the agent advertises in `category` (its model, its effort), or
+    /// the value's ID when no advertised choice carries it.
+    fn current_setting(&self, category: ConfigCategory) -> Option<HostText> {
+        let option = self
+            .transcript
+            .meta()
+            .config_options
+            .iter()
+            .find(|option| option.category == category)?;
+        let name = option
+            .choices
+            .iter()
+            .find(|choice| choice.id == option.current)
+            .map_or(option.current.as_str(), |choice| choice.name.as_str());
+        Some(HostText::from_host(name))
     }
 
     /// The rows after the transcript's own: the prompts the supervisor holds, the prompt in flight, the local queue,
@@ -2546,10 +2828,7 @@ impl DirectAgentView {
                     .text(ENDED_UNSENT_TEXT)
                     .host(&HostText::from_host(first_line(text))),
             ),
-            None => self
-                .refusal
-                .clone()
-                .map(|refusal| HostSentence::new(NOTE_ID).text(refusal)),
+            None => self.refusal.clone(),
         };
         if let Some(note) = note {
             rows.push(
@@ -2892,7 +3171,23 @@ impl Render for DirectAgentView {
             .absolute()
             .size_0()
         };
-        let ask = self.ask_bar(cx);
+        let mut ask = self.ask_bar(cx);
+        // The slash-command menu opens above the ask bar and the editor together, so it never covers a waiting
+        // request's details or options (R-N40W8); the anchor is drawn only with the editor, so the menu closes when
+        // the editor goes (inert, ended).
+        self.slash.follow(window, cx);
+        let prompt_area = composer.map(|composer| {
+            div()
+                .id(slash::ANCHOR_ID)
+                .debug_selector(|| slash::ANCHOR_ID.into())
+                .relative()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .child(self.slash.track_anchor(window, cx))
+                .children(ask.take())
+                .child(composer)
+        });
         let strip = self.attachments.read(cx).strip(cx);
         let view = cx.weak_entity();
         // Measures the whole pane after the frame, as the terminal's does, for the set's hidden tabs.
@@ -2920,6 +3215,14 @@ impl Render for DirectAgentView {
             .debug_selector(|| VIEW_ID.into())
             .key_context(actions::DIRECT_AGENT_CONTEXT)
             .capture_key_down(cx.listener(Self::key_down))
+            // Plain Tab completes the open slash-command menu's highlighted row instead of moving focus (R-Y35VV's
+            // exception for the menu). Caught on its way down, before the root's focus step; Shift+Tab is another
+            // action and goes on untouched, so the transcript stays reachable backwards (R-7Q1B1).
+            .capture_action(cx.listener(|view, _: &actions::FocusNext, window, cx| {
+                if view.complete_slash(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             // On a Mac the copy key, and the Edit menu's Copy, reach the editor as Kit's Copy: with the editor's own
             // selection empty, a transcript selection is what the user means. Linux's Ctrl+C is the editor's interrupt
             // there, so its copy chord is the key listener's instead.
@@ -2972,7 +3275,7 @@ impl Render for DirectAgentView {
                     .children(connecting),
             )
             .children(ask)
-            .children(composer)
+            .children(prompt_area)
             .children(ended)
             .child(self.status_line_element())
             .children(card)

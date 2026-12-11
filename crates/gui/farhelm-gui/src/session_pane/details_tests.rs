@@ -692,9 +692,9 @@ fn the_copy_fields_show_name_help_and_copy_their_values(cx: &mut TestAppContext)
 }
 
 /// R-X68AF: a directly integrated agent's stored command is the bare protocol command (`agy acp`), which leaves out the
-/// model, effort and mode Farhelm applies through the agent's protocol; the command field's help must name them, or the
-/// one place that shows the launch in full would under-describe it. A terminal agent's help names nothing more, as
-/// [`the_copy_fields_show_name_help_and_copy_their_values`] pins.
+/// model, effort and mode Farhelm applied through the agent's protocol at launch; the command field's help must name
+/// them, or the one place that shows the launch in full would under-describe it. A terminal agent's help names nothing
+/// more, as [`the_copy_fields_show_name_help_and_copy_their_values`] pins.
 ///
 /// Specified, for an `antigravity-acp` session launched Guarded with model `gemini-3-pro` and effort `high`, stored as
 /// `agy acp`: the command paints `agy acp`, and its help is `agy acp — click to copy. Set through the agent's protocol,

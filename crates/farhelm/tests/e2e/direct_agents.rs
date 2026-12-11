@@ -562,9 +562,10 @@ async fn a_direct_agent_starts_streams_and_takes_prompts_from_viewers_and_agents
 
 // ---- A fresh conversation (`/clear`) -----------------------------------------------
 
-/// The model `event` shows as current: a snapshot's or a metadata update's
-/// `model` option, if it has one.
-fn model_shown(event: &DirectAgentOutput) -> Option<&str> {
+/// The value `event` shows as current for the configuration option `id`
+/// (the fake agent's `model` or `thinking`): a snapshot's or a metadata
+/// update's, if it has that option.
+fn option_shown<'a>(event: &'a DirectAgentOutput, id: &str) -> Option<&'a str> {
     let meta = match event {
         DirectAgentOutput::Snapshot(snapshot) => &snapshot.meta,
         DirectAgentOutput::SessionMetaUpdated(meta) => meta,
@@ -572,8 +573,32 @@ fn model_shown(event: &DirectAgentOutput) -> Option<&str> {
     };
     meta.config_options
         .iter()
-        .find(|option| option.id == "model")
+        .find(|option| option.id == id)
         .map(|option| option.current.as_str())
+}
+
+/// The model `event` shows as current (`option_shown` for `model`).
+fn model_shown(event: &DirectAgentOutput) -> Option<&str> {
+    option_shown(event, "model")
+}
+
+/// The `session/set_config_option` values the agent has received for
+/// `config_id`, in order.
+fn config_values_sent(fake: &FakeAcp, config_id: &str) -> Vec<String> {
+    fake.received()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| {
+            message["method"] == "session/set_config_option"
+                && message["params"]["configId"] == config_id
+        })
+        .map(|message| {
+            message["params"]["value"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        })
+        .collect()
 }
 
 /// Spec (R-BWGME, R-05KGH, R-N0Z5E): a viewer's `NewConversation` on an
@@ -683,6 +708,96 @@ async fn a_clear_opens_a_fresh_conversation_on_the_running_agent() {
     );
     let text = restarted.text(5);
     assert!(!text.contains("first-answer"), "{text}");
+}
+
+/// Spec (R-QHC43, R-X68AF, R-SEM24): a model and effort a viewer picks
+/// (`/model`, `/effort`) last only for the agent's run: a Restart starts
+/// the agent again with the model and effort the session was launched
+/// with, applied to the resumed conversation, and the new run shows those
+/// as current.
+///
+/// Why: the decision recorded in plan `acp-slash-commands` (2026-12-11)
+/// is that a choice does not carry across Restart, so the session row and details
+/// bar, which name the launch's settings, stay true after a Restart.
+/// Carrying the choice instead is a separate decision; this test is the
+/// fence that keeps it from happening by accident.
+#[farhelm_testtrace::test]
+async fn a_restart_starts_again_from_the_launchs_model_and_effort() {
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    let mut launch = fake.launch(&[]);
+    let SessionLaunch::Agent { selection, .. } = &mut launch else {
+        unreachable!("an agent launch");
+    };
+    selection.model = Some("pro".to_string());
+    selection.effort = Some(farhelm_proto::launch::LaunchEffortValue::Known(
+        farhelm_proto::launch::LaunchEffort::High,
+    ));
+    let session = create(&h, &fake, launch, "text first-answer").await;
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+    // The fake agent opens on flash and low, so the launch's settings are
+    // sent to it once each.
+    assert_eq!(
+        config_values_sent(&fake, "model"),
+        ["pro"],
+        "{}",
+        fake.received()
+    );
+    assert_eq!(
+        config_values_sent(&fake, "thinking"),
+        ["high"],
+        "{}",
+        fake.received()
+    );
+
+    let mut viewer = DirectViewer::connect(&h.sup).await;
+    viewer.attach(&session.id, 2).await;
+    for (option_id, value) in [("model", "flash"), ("thinking", "low")] {
+        viewer
+            .input(
+                2,
+                &DirectAgentInput::SetConfigOption {
+                    option_id: option_id.to_string(),
+                    value: value.to_string(),
+                },
+            )
+            .await;
+        viewer
+            .until("the viewer's choice", |viewer| {
+                viewer
+                    .on(2)
+                    .iter()
+                    .any(|event| option_shown(event, option_id) == Some(value))
+            })
+            .await;
+    }
+
+    let mut restarted = restart_and_attach(&h, &session).await;
+    restarted
+        .until("the launch's model and effort on the new run", |viewer| {
+            let shown = |id| {
+                viewer
+                    .on(5)
+                    .iter()
+                    .rev()
+                    .find_map(|event| option_shown(event, id))
+            };
+            shown("model") == Some("pro") && shown("thinking") == Some("high")
+        })
+        .await;
+    assert_eq!(fake.calls("session/resume"), 1, "{}", fake.received());
+    assert_eq!(
+        config_values_sent(&fake, "model"),
+        ["pro", "flash", "pro"],
+        "{}",
+        fake.received()
+    );
+    assert_eq!(
+        config_values_sent(&fake, "thinking"),
+        ["high", "low", "high"],
+        "{}",
+        fake.received()
+    );
 }
 
 // ---- Permission requests ---------------------------------------------------------

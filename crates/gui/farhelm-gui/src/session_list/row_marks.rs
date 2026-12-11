@@ -154,7 +154,8 @@ enum Piece {
 ///
 /// - An agent launch: `<agent> — <the launcher's permission help for its stored permission>`, then
 ///   `Custom permission flags: <flags>` when it has custom flags, then `Launched with: <the stored command>`, then
-///   for a directly integrated agent the model, effort and mode its protocol applies (see [`Description::of`]).
+///   for a directly integrated agent the model, effort and mode Farhelm applied through the agent's protocol at launch
+///   (see [`Description::of`]).
 ///   Guarded's help names the agent's mode and its flags, and every help ends with the caveat that the agent's own
 ///   rules can loosen it.
 /// - A command launch: `<its declared agent, or Command> — <its assertion> — <the command>`; a legacy session:

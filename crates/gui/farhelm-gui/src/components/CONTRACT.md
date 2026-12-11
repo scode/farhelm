@@ -164,6 +164,11 @@ spelling, for accessible names; the same string except for an abbreviated identi
 operations, and its plain stretches (`HostText::plain_stretches`). Raw values keep their bytes, and an escaped spelling
 never becomes a saved value.
 
+One exception puts an escaped spelling in a text field the user edits: a directly integrated agent's command or choice
+completed into its prompt editor, or a command name in a prompt put back there, goes in escaped, so the agent's
+invisible or direction-changing characters never sit there unseen. It is read back to the raw value when sent while the
+agent still advertises it, and otherwise sent as shown (R-51AQN, R-67S0N).
+
 A plain stretch is a piece of the presentation that a finder picks out (a web address or a file path) and that the
 escaping left exactly as the host wrote it, clear of every escape and touching none. It exists so a directly integrated
 agent's transcript can act on a link exactly as drawn (R-Z6HX9, R-2VP7A): its text is the host's own bytes, for opening
