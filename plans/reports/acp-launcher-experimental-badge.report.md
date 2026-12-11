@@ -147,3 +147,58 @@ experimental-marking rule's detail; both were fixed, and its later rounds were c
 clean: both rule edits match the wording you approved word for word, and nothing in the code, module specs or docs still
 assumes the old quiet marking. Its notes for the record, the warning-color wording, the change log's shorter list and
 the tooltip rules' wording, are the second, third and fifth items under "Open questions and possible follow-ups".
+
+### Landing
+
+#### What landed with it
+
+This was the only plan in the round. Since its PRs were based, main gained acp-shift-click-tunnel (#5277), which touches
+transcript links, not the launcher. The rebase conflicted only in bookkeeping: `TODO.md`, where both sides removed an
+entry and both removals were kept, and the dated change log `spec-lore/HISTORY.md`, where both entries were kept, main's
+first.
+
+#### Review
+
+I read the whole change against the plan. It does what the report says: an amber "Experimental" badge on the
+experimental agent's chip and on every launcher row that names it (search results, recent setups, templates, a held
+agent), a warning callout under the agent choices while it is selected, and "Experimental" in each badged place's
+screen-reader name, all keyed off the one per-harness experimental flag rather than a check on a named agent. The two
+product rule edits (R-X7A0R, R-QXVGM) carry the wording you approved at planning.
+
+Two spec-compliance reviewers, one per part of the routed rules, checked the rebased change. Both were clean. Their
+record-only notes: R-QXVGM's new wording doesn't mention that a selected chip's badge takes the selection's inverted
+colors; R-X7A0R's summary doesn't point to the detail exempting text that names an agent already chosen; the dated
+change-log entry lists fewer badged places than the rule, matching what was approved at planning; and the new-container
+dialog still says "· experimental" in words rather than wearing the badge, which no rule requires.
+
+#### Possible follow-ups
+
+The report's open questions and follow-ups stand; the first two match the reviewers' notes above.
+
+#### Checks
+
+The change is in the desktop GUI only, plus spec files, docs pages, golden manifests and bookkeeping. Main after the
+merge is the tested tree plus plan bookkeeping; there was no landing fix.
+
+Run now, on the maintainer's SSH test worker, an arm64 (aarch64) Ubuntu machine:
+
+- the desktop GUI crate's tests through the recorder (`cargo nextest run --workspace --exclude farhelm-desktop` with
+  `-E 'package(farhelm-gui)'`), which include the launcher's and the badge component's tests: run 7d413bf4, 3785 passed,
+  4 skipped, no runtime skips;
+- `cargo clippy --all-targets`: only the unused `save_ntfy_config` warning in the helm that main already has;
+- the docs website build (`bun install --frozen-lockfile`, then `bun run build` in `website/`): passed.
+
+Run now, locally:
+
+- the GPUI screenshot goldens comparison (`python3 scripts/check-gui-goldens.py` through the recorder), since the change
+  alters launcher scenes: run 4ae3c738-a05a-4640-821f-68e1272b9614, all four jobs passed. I also looked at two of the
+  new launcher pictures (wide dark and narrow light); the badges and the callout look as the report describes;
+- `python3 -B scripts/spec-for check`: 0 errors;
+- `dprint check` on every Markdown, MDX, JSON and TOML file the change touches (the changelog fragment is excluded from
+  dprint): passed;
+- `python3 releasing/check-changelog.py format`, `cargo fmt --all -- --check` and the test-sleep check
+  (`python -B scripts/check-test-sleeps.py`): passed;
+- `python3 scripts/check-agents-md.py`: the same 8 errors and 1 warning main has, in files this change does not touch.
+
+Skipped: the workspace runtime and end-to-end suites, the desktop app's checks and the GPUI end-to-end smoke. Nothing in
+the helm, the supervisor or the desktop app changed, and the smoke does not look at launcher badges.
