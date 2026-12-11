@@ -70,6 +70,15 @@ pub(super) const fn agent_note(harness: LaunchHarness) -> Option<&'static str> {
 /// docs' captures that find it by `launcher-harness-<label>` are unaffected.
 pub(crate) const EXPERIMENTAL_SUFFIX: &str = " · experimental";
 
+/// The word of the amber badge an experimental integration's chip, search rows and recent setups draw after its name
+/// (R-X7A0R: "an amber Experimental badge wherever the harness appears"), and which their accessible names add after
+/// the name, " · Experimental", so a screen reader hears the warning the badge shows.
+pub(crate) const EXPERIMENTAL_BADGE: &str = "Experimental";
+
+/// The sentence an experimental integration's chip and harness search row add to their hover help (R-4J7VJ): what the
+/// badge means for the user, without naming the integration, since only `LaunchHarness::is_experimental` decides it.
+pub(crate) const EXPERIMENTAL_HINT: &str = "It is experimental: not yet expected to give a good experience, and it may change or break between releases.";
+
 /// The note under an experimental integration's choices once it is chosen (R-X7A0R's selection notice), drawn where
 /// [`agent_note`] draws Cursor's. It is decided by `LaunchHarness::is_experimental`, the one place an integration is
 /// marked experimental, never by naming the harness.

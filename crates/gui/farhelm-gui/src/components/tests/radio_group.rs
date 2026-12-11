@@ -713,3 +713,71 @@ fn chips_in_a_generic_container_are_pressed_buttons_in_no_group(cx: &mut TestApp
         "Enter chose C, then ran the action"
     );
 }
+
+/// The launcher marks an experimental agent's chip with an amber word pill (R-X7A0R), and the warning must reach a
+/// screen reader too, while the chip stays the same pressed button with the same id: the docs' captures, focus and the
+/// launcher's tests find it by `launcher-harness-<label>`. A badge that renamed the chip, dropped out of the name, or
+/// took the chip out of Tab would break one of those. Specified, with A chosen among A and B drawn as chips and B
+/// badged "Experimental": B paints its label then the word, keeps the id `choice-B`, reports the button role, the name
+/// "B · Experimental" and not pressed, stays 26 pixels high, and is reached by Tab after A; A reports its plain label.
+#[gpui::test]
+fn a_warning_badge_follows_a_chips_words_and_joins_its_name(cx: &mut TestAppContext) {
+    let spec = GroupSpec {
+        role: Role::GenericContainer,
+        look: RadioGroup::chips,
+        dress: |label, option| match label {
+            "B" => option.warning_badge("Experimental"),
+            _ => option,
+        },
+        ..GroupSpec::radio(&[("A", false), ("B", false)], Some("A"))
+    };
+    let (cx, _) = open_group(cx, spec);
+    let nodes = frame(cx);
+    assert_eq!(
+        painted_under(&nodes, "choice-B"),
+        (vec!["B".to_string(), "Experimental".to_string()], 0),
+        "B drew its words and then the badge's"
+    );
+    assert_eq!(
+        reported(&nodes, "choice-B"),
+        Some((
+            Some(Role::Button),
+            Some("B · Experimental".into()),
+            Some(gpui::Toggled::False)
+        )),
+        "the badge's word joins B's name"
+    );
+    assert_eq!(
+        reported(&nodes, "choice-A"),
+        Some((
+            Some(Role::Button),
+            Some("A".into()),
+            Some(gpui::Toggled::True)
+        )),
+        "an unbadged chip keeps its plain name"
+    );
+    let chip = bounds(cx, "choice-B");
+    assert!(
+        (chip.size.height.as_f32() - 26.).abs() < 0.5,
+        "the badge fits the chip's height: {chip:?}"
+    );
+    for id in ["before", "choice-A", "choice-B"] {
+        press_and_draw(cx, "tab");
+        assert_eq!(focused_id(cx).as_deref(), Some(id), "Tab reached {id}");
+    }
+}
+
+/// Only chips draw a warning badge, so another look given one would drop the warning without a trace. Debug builds
+/// refuse it at draw time; the refusal is a `debug_assert!`, so the test only runs where debug assertions are compiled
+/// in. Specified: a segmented button group with a badged option panics with the chips-only message when drawn.
+#[cfg(debug_assertions)]
+#[gpui::test]
+#[should_panic(expected = "only chips draw a warning badge")]
+fn a_warning_badge_outside_chips_is_refused(cx: &mut TestAppContext) {
+    let spec = GroupSpec {
+        role: Role::Group,
+        dress: |_, option| option.warning_badge("Experimental"),
+        ..GroupSpec::radio(&[("A", false)], Some("A"))
+    };
+    let _ = open_group(cx, spec);
+}
