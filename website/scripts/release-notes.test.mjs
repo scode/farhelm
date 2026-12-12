@@ -154,3 +154,72 @@ test('a release whose fold lists every change counts the fold alone', () => {
   });
   assert.match(page, /\n<details>\n<summary>All changes<\/summary>\n/);
 });
+
+/**
+ * General release commentary appears first on the Release notes page and in the desktop app's feed when
+ * present, without requiring PR references, inflating the release's change count, or picking up product
+ * screenshots if a commentary bullet happens to cite a PR.
+ */
+test('includes General release commentary first in the page and app feed without counting it as a change', () => {
+  const withCommentary = changelog.replace(
+    '**DRAFT release notes - not yet finalized**\n\n### 🚀 Added\n\n- A draft change. (#12)\n',
+    `### 💬 General release commentary
+
+- Plain release-wide note with \`code\` and no PR reference.
+- **Faster release cadence.** We are cutting releases more often. (#12)
+
+### 🚀 Added
+
+- **New menu.** Two menus, summed up as one highlight. (#12)
+
+<details>
+<summary>All changes</summary>
+
+#### 🚀 Added
+
+- A new session menu. (#12)
+
+</details>
+`,
+  );
+  const { page, data } = renderReleaseNotes(withCommentary, (tag) => (
+    tag === 'v0.44.0' ? [{ entry: 12, name: 'release-notes/v0-44-0-menu', alt: 'The new menu' }] : []
+  ));
+  assert.match(page, /\n#### 💬 General release commentary\n\n- Plain release-wide note/);
+  assert.equal([...page.matchAll(/<ReleaseScreenshots /g)].length, 1);
+  assert.deepEqual(data.releases[0], {
+    version: '0.44.0',
+    date: '2026-11-24',
+    highlights: [
+      {
+        name: 'General release commentary',
+        entries: [
+          {
+            pieces: [
+              { style: 'plain', text: 'Plain release-wide note with ' },
+              { style: 'code', text: 'code' },
+              { style: 'plain', text: ' and no PR reference.' },
+            ],
+          },
+          {
+            pieces: [
+              { style: 'bold', text: 'Faster release cadence.' },
+              { style: 'plain', text: ' We are cutting releases more often. (#12)' },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'Added',
+        entries: [{
+          pieces: [
+            { style: 'bold', text: 'New menu.' },
+            { style: 'plain', text: ' Two menus, summed up as one highlight. (#12)' },
+          ],
+          screenshotUrl: 'https://farhelm.io/docs/release-notes/#v0.44.0-pr-12',
+        }],
+      },
+    ],
+    totalChanges: 1,
+  });
+});

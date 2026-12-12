@@ -72,16 +72,22 @@ FRAGMENT_README = "README.md"
 # `releasing/.agents/changelog.md`, "Format", repeats them in prose for humans; if the two ever disagree, these tables
 # are what the gate enforces.
 #
-# A current section has two tiers. Its `###` categories are the highlights: the entries the maintainer settled at
+# A current section has two tiers. Its `###` categories are the highlights: optional maintainer-written release-wide
+# commentary first (`GENERAL_COMMENTARY_CATEGORY`), then the product-change highlights the maintainer settled at
 # planning time, wrote at release time, or promoted from the agent's proposals. Below them, folded away, comes the full
 # list the agent writes of every change users could notice, highlighted or not (`FOLD_*` below). Fixes worth
 # highlighting is the highlights' fix category; the fold lists every fix, those included, under its Fixed.
-CATEGORIES: tuple[tuple[str, str], ...] = (
+GENERAL_COMMENTARY_CATEGORY = "General release commentary"
+PRODUCT_CATEGORIES: tuple[tuple[str, str], ...] = (
     ("Breaking", "\U0001f4a5"),  # collision
     ("Added", "\U0001f680"),  # rocket
     ("Changed", "\U0001f504"),  # counterclockwise arrows
     ("Fixes worth highlighting", "\U0001f527"),  # wrench
     ("Removed", "\U0001f5d1️"),  # wastebasket with emoji presentation selector
+)
+CATEGORIES: tuple[tuple[str, str], ...] = (
+    (GENERAL_COMMENTARY_CATEGORY, "\U0001f4ac"),  # speech balloon
+    *PRODUCT_CATEGORIES,
 )
 
 # The full list sits at the very end of a section, inside an HTML `<details>` block whose first two lines are exactly
@@ -142,7 +148,7 @@ CODE_SPAN_RE = re.compile(r"`+[^`]*`+")
 # From the fix split until the fold replaced it, the long tail of fixes went under a Misc fixes category at the end of
 # the section, listed in full for transparency. Sections from v0.26.0 through v0.41.0 use this table.
 MISC_FIXES_CATEGORIES: tuple[tuple[str, str], ...] = (
-    *CATEGORIES,
+    *PRODUCT_CATEGORIES,
     ("Misc fixes", "\U0001fa79"),  # adhesive bandage
 )
 
@@ -373,13 +379,16 @@ def _check_release_body(version: str, lines: list[str], may_be_draft: bool = Fal
         )
     )
     # The complete fold is what makes the highlights a pure selection: whatever the maintainer removes or merges there,
-    # every change is still in the full list. A PR a highlight cites and the fold does not is the one way to lose that,
-    # so it is checked here rather than left to curation.
-    if fold_lists_every_change(version) and categories:
+    # every change is still in the full list. A PR a product highlight cites and the fold does not is the one way to
+    # lose that, so it is checked here rather than left to curation. General release commentary does not map to
+    # individual changes, so it is excluded from both the fold requirement and the PR-coverage comparison.
+    product_categories = [(name, body) for name, body in categories if name != GENERAL_COMMENTARY_CATEGORY]
+    if fold_lists_every_change(version) and product_categories:
         if fold is None:
             problems.append("the folded full list lists every change, the highlighted ones included, so it cannot be omitted")
         else:
-            missing = sorted(_cited_prs(lines) - _cited_prs(fold))
+            product_lines = [line for _name, body in product_categories for line in body]
+            missing = sorted(_cited_prs(product_lines) - _cited_prs(fold))
             if missing:
                 numbers = ", ".join(f"#{number}" for number in missing)
                 problems.append(f"the highlights cite {numbers}, which the folded full list of every change does not")
@@ -524,6 +533,10 @@ def _check_categories(
             category_problems = _check_bullets(body, uncited_leading_entries=None)
         elif historical and version == RELEASE_NOTES_POLICY_VERSION and name == "Changed":
             category_problems = _check_bullets(body, uncited_leading_entries=1)
+        elif name == GENERAL_COMMENTARY_CATEGORY:
+            # Release-wide commentary does not map to individual PRs, so trailing PR references and bold headlines are
+            # both optional here.
+            category_problems = _check_bullets(body, uncited_leading_entries=None, require_headline=False)
         else:
             category_problems = _check_bullets(body, require_headline=require_headlines)
         problems.extend(f"under `{name}`: {item}" for item in category_problems)
@@ -1531,6 +1544,60 @@ def self_test() -> int:
         check_changelog_format(legacy_fold.replace(LEGACY_FOLD_SUMMARY, FOLD_SUMMARY)) != [],
         "the format check rejects the new summary on a section that shipped with the older one",
     )
+
+    # General release commentary sits at the very top of a fold-era section when the maintainer adds release-wide
+    # remarks during curation. It is omitted when empty, never appears inside the fold, and requires neither PR
+    # references nor bold headlines while leaving the stricter rules on product highlights intact.
+    commentary_heading = f"### \U0001f4ac {GENERAL_COMMENTARY_CATEGORY}"
+    commentary_block = (
+        f"{commentary_heading}\n\n"
+        "- A plain release-wide note with no PR reference.\n"
+        "- **A headline note.** Bold headlines also work here without a PR reference.\n"
+        "- A note referencing an earlier PR that is not in this release's fold. (#12)\n\n"
+    )
+    with_commentary = featured.replace("### \U0001f680 Added\n\n", f"{commentary_block}### \U0001f680 Added\n\n", 1)
+    expect(
+        check_changelog_format(with_commentary) == [],
+        "a finalized new section accepts General release commentary at the top without PR refs or bold headlines",
+    )
+    commentary_with_fold_only = fold_only.replace(
+        "## v0.44.0 - 2027-03-01\n\n", f"## v{new_version} - 2027-03-01\n\n{commentary_block}", 1
+    )
+    expect(
+        check_changelog_format(commentary_with_fold_only) == [],
+        "General release commentary works alongside a fold with no other highlights",
+    )
+    commentary_variants = {
+        "an empty General release commentary category": featured.replace(
+            "### \U0001f680 Added\n\n", f"{commentary_heading}\n\n### \U0001f680 Added\n\n", 1
+        ),
+        "General release commentary placed after Added": featured.replace(
+            "### \U0001f527 Fixes worth highlighting\n\n",
+            f"{commentary_block}### \U0001f527 Fixes worth highlighting\n\n",
+            1,
+        ),
+        "General release commentary without its emoji": with_commentary.replace(
+            commentary_heading, f"### {GENERAL_COMMENTARY_CATEGORY}", 1
+        ),
+        "General release commentary inside the fold": featured.replace(
+            "#### \U0001f4a5 Breaking\n\n",
+            f"#### \U0001f4ac {GENERAL_COMMENTARY_CATEGORY}\n\n- Folded commentary.\n\n#### \U0001f4a5 Breaking\n\n",
+            1,
+        ),
+        "General release commentary in a pre-fold section": SPLIT_CHANGELOG.replace(
+            "### \U0001f527 Fixes worth highlighting\n\n",
+            f"{commentary_block}### \U0001f527 Fixes worth highlighting\n\n",
+            1,
+        ),
+        "a product highlight missing a folded PR even when commentary is present": with_commentary.replace(
+            "A feature in full. (#31)", "A feature in full. (#31, #39)", 1
+        ),
+        "a product highlight missing a bold headline even when commentary is present": with_commentary.replace(
+            f"{headline} A feature in full.", "A plain product highlight.", 1
+        ),
+    }
+    for what, text in commentary_variants.items():
+        expect(check_changelog_format(text) != [], f"the format check rejects {what}")
 
     good_fragment = "---\nkind: added\npr: 12, 13\n---\n\nThe thing.\n"
     fragment = parse_fragment(Path("x.md"), good_fragment)

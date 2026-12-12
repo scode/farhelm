@@ -92,19 +92,35 @@ changelog PR. Stable re-cuts carry over the settled list without asking again.
    anywhere else unless the maintainer asks.
 
    Write a body fragment as `page.html` in a private directory inside your scratch directory (`AGENTS.md`, "Agent
-   scratch space"), rendering the section file faithfully with its categories, entries and PR diff links. Show the full
-   list as its own part of the page below the highlights, open, so the maintainer can comment on it without unfolding
-   anything. Mark every proposed highlight with the reason for proposing it and a picker to promote it, and every
-   deferred plan's draft (which sits in the full list alone until the maintainer answers) with a picker to approve it as
-   a highlight and a field for their own text. Show each proposed headline as a suggestion on its entry, so the
-   maintainer can approve or edit the headline with the rest of the wording. Apply approved suggestions to the section
-   file. Offer final approval of the section once every retained highlight has its approved headline or is exempt from
-   the headline rule. Do not use the legacy notes-review page generator: it emits a full document with its own scripts,
-   which the skill does not accept. The Markdown section file stays authoritative; page markup is only its presentation.
-   Follow the skill for styling, serving, sharing the URL and any tunnel instructions, waiting for submissions, status,
-   replies and shutdown. Use its chosen port and tokenized URL. If the skill is unavailable or its server fails, stop
-   and report why. Give the maintainer the URL as soon as the page is served, and list the proposed highlights in that
-   message.
+   scratch space"), rendering the section file faithfully with its categories, entries and PR diff links. At the very
+   top of the highlights on `page.html` (above Breaking, Added, and the rest), ALWAYS include a **General release
+   commentary** section (`💬 General release commentary`) for release-wide remarks that do not map to any landed change.
+   Populate it with five distinct placeholder items (each uniquely worded and numbered, such as `Placeholder 1` through
+   `Placeholder 5`, styled as muted drafting slots with a short note that untouched placeholders will be omitted) so the
+   maintainer can highlight any slot in `interactive-artifact` and use Suggest replacement or Comment to add a bullet
+   without quote collisions. Placeholders exist ONLY on `page.html` for drafting — NEVER write placeholder items into
+   the Markdown section file (`vX.Y.Z-changelog.md`) or `CHANGELOG.md`. Because step 4 lands the section file into
+   `CHANGELOG.md` and tags the release before review finishes, keeping placeholders strictly out of the section file
+   ensures they never appear in any published or draft release notes. Whenever the maintainer replaces or fills a
+   placeholder with real text, add those real bullets under `### 💬 General release commentary` at the very top of the
+   section file verbatim (PR references and bold headlines are optional there; do not draft or require a headline for
+   commentary unless asked), and on later revisions of `page.html` render the real commentary bullets above the
+   remaining unused placeholder slots so the maintainer can edit them or add more. If the maintainer adds no real
+   commentary items, omit `### 💬 General release commentary` from the section file and `CHANGELOG.md` altogether; if
+   there is at least one real item, keep `### 💬 General release commentary` at the very top of the section file so it
+   publishes to `CHANGELOG.md`, GitHub releases, the website Release notes page, and the desktop app's What's new
+   dialog. Show the full list as its own part of the page below the highlights, open, so the maintainer can comment on
+   it without unfolding anything. Mark every proposed highlight with the reason for proposing it and a picker to promote
+   it, and every deferred plan's draft (which sits in the full list alone until the maintainer answers) with a picker to
+   approve it as a highlight and a field for their own text. Show each proposed headline as a suggestion on its entry,
+   so the maintainer can approve or edit the headline with the rest of the wording. Apply approved suggestions to the
+   section file. Offer final approval of the section once every retained highlight has its approved headline or is
+   exempt from the headline rule. Do not use the legacy notes-review page generator: it emits a full document with its
+   own scripts, which the skill does not accept. The Markdown section file stays authoritative; page markup is only its
+   presentation. Follow the skill for styling, serving, sharing the URL and any tunnel instructions, waiting for
+   submissions, status, replies and shutdown. Use its chosen port and tokenized URL. If the skill is unavailable or its
+   server fails, stop and report why. Give the maintainer the URL as soon as the page is served, and list the proposed
+   highlights in that message.
 
    The maintainer comments on entries, suggests replacements, or submits general notes through the skill. Match feedback
    to the quoted text and section, rather than positional entry ids that shift between rounds. Apply the feedback to the
@@ -315,13 +331,15 @@ shipped. The maintainer chose this on 2026-10-11, over stopping for wording revi
 with only the fix cherry-picked.
 
 The re-cut's section is therefore a draft again, whether or not the previous attempt's notes were finalized: it opens
-with the draft notice in `CHANGELOG.md`, and its review and finalization follow steps 2 and 3. If the new version
-requires headlines and a carried-over highlight still needs one, propose a headline for approval on the review page. The
-section file and the review page still hold the section without the notice, as step 2 says: when the re-cut takes a new
-version, rename the section file to it in the attended clone (`git mv`), then update both with the re-cut's entries
-rather than starting new ones (serve the page again as step 2 does if its server was stopped), and in the message that
-hands the maintainer the updated page, list every entry added without their review, every proposed highlight, every
-fragment left out, and every callout on a plan's entry.
+with the draft notice in `CHANGELOG.md`, and its review and finalization follow steps 2 and 3. Any already-approved
+`General release commentary` entries stay word for word at the top of the section file, and the updated review page
+keeps the drafting-only placeholder slots available below them (never in the section file). If the new version requires
+headlines and a carried-over highlight still needs one, propose a headline for approval on the review page. The section
+file and the review page still hold the section without the notice, as step 2 says: when the re-cut takes a new version,
+rename the section file to it in the attended clone (`git mv`), then update both with the re-cut's entries rather than
+starting new ones (serve the page again as step 2 does if its server was stopped), and in the message that hands the
+maintainer the updated page, list every entry added without their review, every proposed highlight, every fragment left
+out, and every callout on a plan's entry.
 
 Then continue from step 5 at the new changelog PR's merge commit. A `release-X.Y.Z` branch from an attempt that never
 pushed a tag is replaced, since nothing points at it; one whose tag was pushed is left as it is. A GitHub release from
