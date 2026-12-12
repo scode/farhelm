@@ -1854,31 +1854,55 @@ No new trigger is needed.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-12 (claim 354802).
+### 2026-12-12: answer to a blocked question
 
-### How can we verify Restart with a signed-in Grok Build 2.x?
+The question, as the executor put it:
 
-Farhelm's current Grok choice targets 1.x. You chose a separate Grok Build 2.x choice, keeping old sessions and
-requiring Restart to reopen the exact conversation with the saved permissions. If Farhelm mistakes a subagent's report
-for the user's, Restart could open the wrong conversation. It must also refuse an incompatible old command before
-stopping anything.
+> Blocked on 2026-12-12 (claim 354802).
+>
+> ### How can we verify Restart with a signed-in Grok Build 2.x?
+>
+> Farhelm's current Grok choice targets 1.x. You chose a separate Grok Build 2.x choice, keeping old sessions and
+> requiring Restart to reopen the exact conversation with the saved permissions. If Farhelm mistakes a subagent's report
+> for the user's, Restart could open the wrong conversation. It must also refuse an incompatible old command before
+> stopping anything.
+>
+> I verified a separate copy of unified Grok 2.0.15. In two signed-out sessions in one folder, each had its own backend.
+> The backend ran the hook, but only its parent Grok command carried the option for a private backend. The reports I saw
+> included a conversation ID but no saved conversation path, even after switching conversations and submitting a prompt
+> offline. Opening a specific conversation required sign-in. These observations don't establish what a successful turn
+> saves or reports. The installed CLI is 1.0.106. Using the existing login would require a refresh, outside the agreed
+> limits. I left the installation and login alone.
+>
+> I recommend providing an isolated, already authenticated 2.x test profile for the executor. That lets us verify the
+> command and flags, Guarded under permissive defaults, YOLO and Custom, hook timing and fields, the private process
+> that sent each report, child rejection, the exact saved files, prompt delivery, named starts, `/new`, Restart and
+> independent cleanup in a shared folder. Include old-command compatibility where it can be proved. Keep credentials out
+> of the answer.
+>
+> Alternatively, supply equivalent redacted observations for a specific 2.x version covering those checks. That avoids
+> giving the executor account access but takes a hands-on run. If neither is available, I recommend deferring the
+> switch. That leaves the existing 1.x integration in place. I propose no relaxation of the checks on who sent a report
+> or which conversation it identifies.
 
-I verified a separate copy of unified Grok 2.0.15. In two signed-out sessions in one folder, each had its own backend.
-The backend ran the hook, but only its parent Grok command carried the option for a private backend. The reports I saw
-included a conversation ID but no saved conversation path, even after switching conversations and submitting a prompt
-offline. Opening a specific conversation required sign-in. These observations don't establish what a successful turn
-saves or reports. The installed CLI is 1.0.106. Using the existing login would require a refresh, outside the agreed
-limits. I left the installation and login alone.
+The maintainer's answer:
 
-I recommend providing an isolated, already authenticated 2.x test profile for the executor. That lets us verify the
-command and flags, Guarded under permissive defaults, YOLO and Custom, hook timing and fields, the private process that
-sent each report, child rejection, the exact saved files, prompt delivery, named starts, `/new`, Restart and independent
-cleanup in a shared folder. Include old-command compatibility where it can be proved. Keep credentials out of the
-answer.
+### Answer: use the maintainer's signed-in Grok Build 2.x and normal config
 
-Alternatively, supply equivalent redacted observations for a specific 2.x version covering those checks. That avoids
-giving the executor account access but takes a hands-on run. If neither is available, I recommend deferring the switch.
-That leaves the existing 1.x integration in place. I propose no relaxation of the checks on who sent a report or which
-conversation it identifies.
+The maintainer answered this block themselves on 2026-12-12, in the landing monitor's conversation. They upgraded the
+installed Grok CLI to Grok Build 2.x with `grok update --channel unified`, signed in, and said the agent is fine to just
+use their config.
+
+So the executor may run the real Grok checks the plan needs against the installed, signed-in Grok Build 2.x with the
+maintainer's normal Grok configuration and login, instead of an isolated, separately authenticated profile. A refresh of
+that login during the checks is acceptable. That covers launch, permissions (Guarded, YOLO and Custom), prompt delivery,
+named starts, `/new`, hooks and subagents, which conversation files a turn saves and what its reports carry, and Restart
+of a specific conversation, including whether old 1.x resume commands are compatible where that can be shown.
+
+The plan's other limits stand. Confirm `grok --version` starts with `2.` before relying on it. Leave the installed
+version and channel as they now are. Run checks in disposable project folders. Leave existing hook and trust settings as
+found: anything a check has to add goes in its disposable folder or is removed afterwards. Spend no other vendor's
+turns, and leave live Farhelm alone. Nothing about the checks on who sent a report or which conversation it names is
+relaxed.
