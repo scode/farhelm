@@ -1,7 +1,7 @@
 +++
 summary = "Terminal host processes and each host's runtime: private socket dirs (hosts, and agents for agent hosts), socket names, starting a host, the client tag, connecting (always takes over), discovery, verified signalling, stop-terminal-hosts (which ends agent hosts too); snapshot restore before adoption, replay by delivered_end, checkpoints, input epochs, the unacked-input bound, reconnect limit, kill-root pinning."
 depends = ["crates/agent-host","crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/procs","crates/farhelm-terminal-emulator","crates/terminal-host"]
-implements = ["terminal-core","terminal-tabs","session-status-row","durability-and-upgrades","install-local","session-creation","process-cleanup","host-operation-waits","hosts-provisioning","direct-agents","session-view"]
+implements = ["terminal-core","terminal-tabs","session-status-row","durability-and-upgrades","install-local","session-creation","process-cleanup","host-operation-waits","hosts-provisioning","direct-agents","session-view","security"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/terminal_process.rs"
@@ -136,7 +136,9 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
 - R-9Q4QD: Host sockets live in `<state dir>/hosts`, agent host sockets in `<state dir>/agents` (each mode 0700); a
   directory there of any other shape, owner or mode, or a symlink, is refused, never repaired.
 - R-9K9QQ: A missing socket directory means no hosts; one in a refused shape fails the scan before anything is
-  contacted.
+  contacted. An agent host, reached by name rather than by scan, is held to the same check before every contact and
+  before its recorded first stage is fenced; a refusal leaves it unavailable, never gone: its runtime retries until the
+  directory passes again, and its cleanup and launch records wait for it.
 - R-VAAC7: Live hosts answered with a tag this build reads, and the scan's connection becomes their owning connection;
   live means attributable, not adoptable.
 - R-2BWZ4: Unavailable hosts (may run, but cannot be used or attributed) are left alone: never orphans, their sockets
@@ -443,16 +445,31 @@ Why: its permissions are the only boundary a host has, and a looser one may alre
 
 enforced_by: test:dir.rs::a_missing_directory_is_created_private_and_an_existing_one_is_kept,
 test:dir.rs::a_directory_with_other_permissions_is_refused, test:dir.rs::a_file_or_symlink_at_the_name_is_refused,
-test:dir.rs::a_directory_owned_by_someone_else_is_refused, test:dir.rs::the_agents_directory_is_held_to_the_same_rules
+test:dir.rs::a_directory_owned_by_someone_else_is_refused, test:dir.rs::the_agents_directory_is_held_to_the_same_rules,
+test:dir.rs::an_agent_sockets_directory_is_checked_before_contact
 
 ### R-9K9QQ: The socket directory's shape
 
 A missing socket directory means no hosts; one in a refused shape (R-9Q4QD) fails the scan before anything is contacted.
 
-Why: a socket others could have placed there may not be the supervisor's own.
+An agent host is reached by name rather than by scan: by a row's address or a launch record. It is held to the same
+check before every contact: a direct agent runtime's first connection and every reconnect, resolving a launch record's
+socket, ending a host, and fencing a recorded first stage. A refusal leaves the host unavailable, never gone: the
+runtime keeps retrying and connects once the directory is private again, and cleanup obligations and launch records are
+kept.
+
+Why: a socket others could have placed there may not be the supervisor's own, and the agent host's client cannot tell
+who listens. Reading a refusal as a gone host would show a session as exited, or drop its cleanup, while its agent may
+still run.
 
 enforced_by: test:registry/tests.rs::a_state_directory_without_hosts_has_none,
-test:registry/tests.rs::a_socket_directory_with_wrong_permissions_fails_the_scan
+test:registry/tests.rs::a_socket_directory_with_wrong_permissions_fails_the_scan,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recorded_agent_socket_is_found_only_in_a_private_directory,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_leaves_a_direct_agent_unavailable_while_its_socket_directory_is_refused,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_session_behind_a_refused_socket_directory_is_kept_until_the_directory_passes,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_socket_directory_reason_tells_an_unreadable_directory_from_a_refused_one,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::reading_deferred_output_again_checks_the_socket_folder_first,
+test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_failed_direct_restarts_cleanup_waits_while_the_agents_directory_is_refused
 
 ### R-VAAC7: Live hosts
 

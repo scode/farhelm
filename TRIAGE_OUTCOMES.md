@@ -28,20 +28,6 @@
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: planned in `plans/queue/agent-run-cleanup.md`.
 
-## trailing-direct-agent-reload-skips-agents-dir-check.md
-
-- Outcome: `fix code`.
-- Assessment: When the supervisor reconnects to a direct agent or retries cleanup, it can trust a socket in an unsafe
-  directory. Confirmed. Reload and the launch record reader build paths directly. Only the later orphan check validates
-  the directory. The client checks no peer user ID. R-9Q4QD requires refusal. R-4RH4T concerns races during checks.
-- Decision: Check before connecting. Leave only the affected sessions unavailable until the folder is safe. The
-  maintainer requires “a gate on actual complexity”.
-- Completion criteria: Use the existing directory check before contact. Reject symlinks, foreign owners and modes other
-  than 0700. Keep affected sessions unavailable and cleanup pending without blocking other sessions. If execution
-  reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
-  continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/agent-run-cleanup.md`.
-
 ## trailing-direct-agent-delete-skips-recorded-hosts.md
 
 - Outcome: `fix code`.

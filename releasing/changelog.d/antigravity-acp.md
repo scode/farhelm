@@ -180,3 +180,13 @@ Copying a selection and closing the command menu are unchanged. This also comes 
 
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.
+
+The later plan `agent-run-cleanup` amends this entry (context for curation, probably too small to list): the supervisor
+now checks that the private folder holding the agent processes' connection points (`agents` in Farhelm's state
+directory) is a real folder owned by you with mode 0700 before it reconnects to, cleans up or ends an Antigravity (ACP)
+agent, the same check terminal sessions already had. While that folder is in any other shape, Farhelm does not connect
+to those agents and never treats them as ended: the app may keep showing a session's last known status; Stop, Restart, a
+Delete that expects the agent to have ended, and a Replace of several sessions at once are refused with a message naming
+the folder and what is wrong with it; and any other Delete stops the agent's processes but keeps the session, because it
+cannot end the agent's background process through that folder. If Farhelm cannot read the folder at all, the message
+says so instead. The sessions come back on their own once the folder is private again, and Delete then completes.

@@ -334,8 +334,9 @@ enforced_by: review
 Known gap: these keep a session undeletable until a person deals with them: a record that cannot be read or decoded; a
 record whose socket serves another terminal's host; an unrecorded startup placeholder whose socket is served by an
 unexpected host (R-DMQQK); a recorded host whose process is not known, whose command line the verified signal rejects
-(it does not end with `--socket` and that socket's path), or that survives SIGKILL; and a recorded host whose child runs
-but cannot be read to pin it.
+(it does not end with `--socket` and that socket's path), or that survives SIGKILL; a recorded host whose child runs but
+cannot be read to pin it; and a recorded agent host whose socket directory is refused (R-9K9QQ), until the directory is
+private again.
 
 Even where unconditional Delete could end a known process, the app's Delete or Replace showing no tabs can keep refusing
 while a recorded host is unreadable (R-JTD92, R-9BG71). This includes a main placeholder after a supervisor restart.
@@ -345,6 +346,7 @@ identified also keeps the app's Delete and Replace refusing (R-JGQCF).
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_record_naming_another_sessions_host_refuses_and_touches_nothing,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_roots_an_unreadable_hosts_child_and_keeps_the_session_if_the_host_may_run,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_session_behind_a_refused_socket_directory_is_kept_until_the_directory_passes,
 review
 
 ### R-8R2J8: Markers are hints

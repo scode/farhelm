@@ -23,10 +23,6 @@ consequences.
   direct-agent hosts across crashes, keyed retries, or ambiguous restarts until a later Restart kills them (borderline
   `highest`/`high`).
 
-- [`trailing-direct-agent-reload-skips-agents-dir-check.md`](trailing-direct-agent-reload-skips-agents-dir-check.md) —
-  Direct-agent reload and startup cleanup connect to sockets under `<state dir>/agents` without checking that the
-  directory is private (0700), user-owned, and not a symlink, bypassing R-9Q4QD (bucket uncertain).
-
 - [`trailing-direct-agent-delete-skips-recorded-hosts.md`](trailing-direct-agent-delete-skips-recorded-hosts.md) —
   Delete preflight and consent guards skip agent-host launch records, letting a guarded Delete kill a live leftover
   direct agent unasked and letting a Delete that must refuse on a bad record destroy tabs, uploads, and processes first.

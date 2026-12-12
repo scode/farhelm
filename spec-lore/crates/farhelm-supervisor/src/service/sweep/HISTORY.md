@@ -15,3 +15,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - undated (R-80D5P, R-W3ZFV): the alternatives for closing the macOS platform-binary residual, as they looked when the
   session-ID membership channel was chosen and deferred, are in `lore/2026-07-27-m2-process-tree-stop.md`; source:
   I0457.7.
+
+## Undeletable sessions
+
+- 2026-12-12 (R-1P2ZG): a recorded agent host whose socket directory is refused joined the list of host states that keep
+  a session undeletable, since Delete no longer contacts such a host or takes the refusal for a gone host (R-9K9QQ); it
+  lasts until the directory is private again; source: plan agent-run-cleanup, PR 01, and its review.

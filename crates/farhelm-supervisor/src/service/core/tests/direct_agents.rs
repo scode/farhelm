@@ -487,6 +487,54 @@ fn an_agent_launch_record_round_trips_and_refuses_other_formats() {
     assert!(AgentLaunchRecord::decode("farhelm launch agent-host 1\nsocket abcd2345\n").is_err());
 }
 
+/// Why: every reader of a direct agent's launch record (a retried create's
+/// evidence, Restart's settling of earlier launches, Delete, the startup
+/// retry of a failed Restart's cleanup) fences the recorded first stage and
+/// connects to the recorded socket right after this lookup, and the agent
+/// host's client cannot tell who listens there. The lookup is where R-9K9QQ's
+/// check before contact is made for all of them, so a socket another local
+/// user could have planted is never contacted, and the refusal reaches each
+/// caller as an error, never as an absent host.
+///
+/// Specified: with no agent socket directory the lookup gives the absolute
+/// `<state>/agents/<name>` path (nothing can listen there, so the caller's
+/// connection finds it gone); a 0700 directory gives the same path; at mode
+/// 0755 and as a symlink to a 0700 directory it fails, naming the refused
+/// directory.
+#[farhelm_testtrace::test]
+fn a_recorded_agent_socket_is_found_only_in_a_private_directory() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use crate::service::core::direct_agents::AgentLaunchRecord;
+    let record = AgentLaunchRecord {
+        socket: crate::hosts::HostName::parse("abcd2345").expect("a valid name"),
+        starter: crate::hosts::HostProcess { pid: 1, start: 1 },
+    };
+    let state = StateDir::new();
+    let agents = crate::hosts::agents_dir(&std::path::absolute(state.path()).unwrap());
+    let expected = agents.join("abcd2345");
+    assert_eq!(record.socket_in(state.path()).unwrap(), expected);
+    crate::hosts::ensure_agents_dir(state.path()).unwrap();
+    assert_eq!(record.socket_in(state.path()).unwrap(), expected);
+
+    std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let refused = format!("{:#}", record.socket_in(state.path()).unwrap_err());
+    assert!(
+        refused.contains("refusing to contact") && refused.contains("mode 0755"),
+        "{refused}"
+    );
+
+    std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let real = state.path().join("agents-real");
+    std::fs::rename(&agents, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &agents).unwrap();
+    let refused = format!("{:#}", record.socket_in(state.path()).unwrap_err());
+    assert!(
+        refused.contains("refusing to contact") && refused.contains("is not a directory"),
+        "{refused}"
+    );
+}
+
 /// Reload a failed start without involving a real scope manager.
 async fn open_failed_start(state: &StateDir) -> Arc<Supervisor> {
     Supervisor::new_with_seams(
@@ -752,8 +800,10 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
     );
     assert_eq!(direct_evidence(&refused), dead);
     assert_eq!(direct_agent_running(&refused), None);
-    let error =
-        direct_restart_may_stop(Some(&refused)).expect_err("a foreign host refuses Restart");
+    let state = StateDir::new();
+    let socket = socket_passing_the_check(&state);
+    let error = direct_restart_may_stop(Some((&refused, &socket)))
+        .expect_err("a foreign host refuses Restart");
     assert_eq!(error.kind, ErrorKind::Conflict);
     assert!(
         error.message.contains("leaves that host running"),
@@ -925,6 +975,22 @@ async fn stored_direct_session_with(
     captured: Option<&str>,
     faults: FaultHooks,
 ) -> StoredDirect {
+    stored_direct_session_prepared(state, script, checkpoint, captured, faults, || {}).await
+}
+
+/// [`stored_direct_session_with`] that runs `before_reload` once the host
+/// runs and its row is stored, before the reloading supervisor starts: for
+/// a test that changes the state directory under the reload (the agent
+/// socket directory's shape, say).
+#[cfg(target_os = "linux")]
+async fn stored_direct_session_prepared(
+    state: &StateDir,
+    script: &str,
+    checkpoint: Vec<u8>,
+    captured: Option<&str>,
+    faults: FaultHooks,
+    before_reload: impl FnOnce(),
+) -> StoredDirect {
     use crate::direct_agent::runtime::tests::agent_host_in;
     let id = uuid::Uuid::new_v4().to_string();
     let socket = agent_host_in(state.path(), &id, 1, script, checkpoint).await;
@@ -992,6 +1058,7 @@ async fn stored_direct_session_with(
             .await
             .expect("insert the session's row");
     }
+    before_reload();
     let scope_ops = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = Arc::clone(&scope_ops);
     let sup = Supervisor::new_with_seams(
@@ -1025,6 +1092,15 @@ async fn published_runtime(sup: &Supervisor, id: &str) -> DirectAgentHandle {
         .direct
         .clone()
         .expect("the session has a runtime")
+}
+
+/// A socket path in `state` that the agent socket directory check passes:
+/// `<state>/agents/host`, with no `agents` directory created. For refusal
+/// tests whose wording must depend only on the runtime's status, since
+/// Stop, Restart and Delete check a retrying runtime's directory live
+/// (`direct_agents::retrying_host_refusal`).
+fn socket_passing_the_check(state: &StateDir) -> PathBuf {
+    crate::hosts::agents_dir(state.path()).join("host")
 }
 
 /// Why: Restart resumes the conversation in the store, and its
@@ -1474,7 +1550,8 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
         },
         core: None,
     };
-    let refused = direct_restart_may_stop(Some(&unusable)).expect_err("refused");
+    let socket = socket_passing_the_check(&state);
+    let refused = direct_restart_may_stop(Some((&unusable, &socket))).expect_err("refused");
     assert_eq!(unusable.run_id(), None);
     assert_eq!(refused.kind, ErrorKind::Conflict);
     assert!(
@@ -1491,6 +1568,458 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
         .end_agent_host(&stored.socket, &stored.id)
         .await
         .expect("end the host");
+}
+
+/// Why: a restarted supervisor finds a direct agent's host by the address
+/// its row recorded, never through a scan, and the agent host's client
+/// cannot tell who listens at that socket. With a symlink in place of the
+/// agent socket directory, the row's socket path can lead anywhere, and
+/// connecting would send the user's prompts to whatever answers and trust
+/// its permission questions, so the runtime checks before every connection
+/// (R-9K9QQ). The refusal must also not read as a gone host (R-9K9QQ,
+/// R-NNGTQ, R-KS6WW), which would show the session as exited while its
+/// agent may still run, and must last only while the directory is refused.
+/// Stop, Restart and a Delete that needs the agent ended cannot tell
+/// whether it runs, and since waiting will not fix the directory, their
+/// refusals must name it rather than say "try again shortly" (R-0GZCQ,
+/// R-BQ832).
+///
+/// Specified: with `<state>/agents` replaced by a symlink to the directory
+/// that holds the session's live host, the reloading supervisor starts; the
+/// session's runtime reports unavailable, still retrying, because its socket
+/// directory is refused, and never adopts the host, although the host
+/// answers through the symlink; the session lists as unknown and not
+/// missing, and its row stays running; ending its host (as Delete and
+/// Restart do) is refused naming the directory; Stop, Restart (consent or
+/// not) and a Delete guarded on the agent having ended are refused with a
+/// `Conflict` that names the unsafe socket folder and the check's finding,
+/// not "try again shortly", and the session stays. Once the real directory
+/// is back at its name, the same runtime adopts the host, which therefore
+/// still runs.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_reload_leaves_a_direct_agent_unavailable_while_its_socket_directory_is_refused() {
+    use super::host_terminals::control_reply;
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::agent_host_answers;
+    use farhelm_proto::DeleteGuard;
+
+    let state = StateDir::new();
+    let agents = crate::hosts::agents_dir(state.path());
+    let real = state.path().join("agents-real");
+    let stored = stored_direct_session_prepared(
+        &state,
+        SH_AGENT,
+        launch(None),
+        // A recorded conversation, so a Restart gets as far as asking the
+        // runtime whether the agent runs.
+        Some("s1"),
+        FaultHooks::default(),
+        || {
+            // The host keeps listening: its socket moves with the
+            // directory, so the row's path still reaches it through the
+            // symlink, and only the check stands between it and a connect.
+            std::fs::rename(&agents, &real).expect("move the agent socket directory");
+            std::os::unix::fs::symlink(&real, &agents).expect("link it back under its name");
+        },
+    )
+    .await;
+    // The premise: the host is reachable through the symlink, so only the
+    // check keeps the runtime from adopting it. Connecting here takes
+    // nothing from the runtime, which never connects while refused.
+    assert!(
+        agent_host_answers(&stored.socket).await,
+        "the host answers through the symlinked directory"
+    );
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    // Retrying because of the directory, by the runtime's own account: the
+    // refusals below check the directory again themselves, so they cannot
+    // show why the runtime is unavailable. Reading the reason is fine for
+    // a test; production code never classifies by it.
+    until(&runtime, "the runtime to refuse the directory", |status| {
+        matches!(
+            &status.link,
+            Link::Unavailable { reason, stopped: None, .. }
+                if reason.contains("socket directory is refused")
+        )
+    })
+    .await;
+    assert!(
+        runtime.status().core.is_none(),
+        "the host was never adopted: {:?}",
+        runtime.status()
+    );
+    {
+        let sessions = stored.sup.sessions.lock().await;
+        let entry = &sessions[&stored.id];
+        assert_eq!(
+            crate::service::status::session_status(entry).0,
+            SessionStatus::Unknown
+        );
+        assert!(
+            !crate::service::status::entry_terminal_missing(entry),
+            "a refused directory is not a missing host"
+        );
+    }
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.outcome, LastOutcome::Running, "nothing was recorded");
+    let refused = stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect_err("a host behind a refused directory is not ended");
+    assert!(
+        refused.contains("left alone") && refused.contains("is not a directory"),
+        "{refused}"
+    );
+
+    // Every refusal names the folder and what is wrong with it, and asks
+    // for it to be made private: waiting would not help, so none may say
+    // "try again shortly".
+    let names_the_folder = |message: &str| {
+        assert!(
+            message.contains("socket folder is unsafe")
+                && message.contains("is not a directory")
+                && message.ends_with("make that folder private again and retry")
+                && !message.contains("try again shortly"),
+            "{message}"
+        );
+    };
+    let stop = control_reply(
+        &stored.sup,
+        ControlMsg::StopSession {
+            req_id: 1,
+            session_id: stored.id.clone(),
+            failed_run: None,
+            refuse_if_tabs_open: false,
+            refuse_if_agent_running: false,
+        },
+    )
+    .await;
+    match &stop {
+        ControlMsg::Error {
+            kind: ErrorKind::Conflict,
+            message,
+            ..
+        } => names_the_folder(message),
+        other => panic!("Stop is refused: {other:?}"),
+    }
+    for consent in [false, true] {
+        let error = stored
+            .sup
+            .restart_session(&stored.id, consent, None, None)
+            .await
+            .expect_err("a runtime behind a refused directory is not restarted");
+        let refused = error
+            .downcast_ref::<RequestError>()
+            .unwrap_or_else(|| panic!("a request error: {error:#}"));
+        assert_eq!(refused.kind, ErrorKind::Conflict, "consent {consent}");
+        names_the_folder(&refused.message);
+    }
+    let delete = control_reply(
+        &stored.sup,
+        ControlMsg::DeleteSession {
+            req_id: 2,
+            session_id: stored.id.clone(),
+            guard: DeleteGuard::AgentEnded,
+            refuse_if_agent_request_in_flight: false,
+            bulk_replace: false,
+        },
+    )
+    .await;
+    match &delete {
+        ControlMsg::Error {
+            kind: ErrorKind::Conflict,
+            message,
+            ..
+        } => names_the_folder(message),
+        other => panic!("a Delete that needs the agent ended is refused: {other:?}"),
+    }
+    assert!(
+        stored
+            .sup
+            .store
+            .session(&stored.id)
+            .await
+            .unwrap()
+            .is_some(),
+        "the session stays"
+    );
+
+    std::fs::remove_file(&agents).expect("remove the symlink");
+    std::fs::rename(&real, &agents).expect("put the directory back");
+    until(
+        &runtime,
+        "adoption once the directory is private",
+        |status| status.link == Link::Connected && status.core.is_some(),
+    )
+    .await;
+    assert_eq!(
+        published_runtime(&stored.sup, &stored.id).await,
+        runtime,
+        "the same runtime recovered"
+    );
+
+    runtime.close();
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the host");
+}
+
+/// Why: a bulk Replace deletes the original session once its replacement
+/// exists, and its precheck is the last point where the original can be
+/// left untouched. For a direct session whose runtime is held back by a
+/// refused socket directory, a generic "couldn't verify, try again" would
+/// send the user into retries that never pass, so the precheck must give
+/// the same refusal Stop and Restart give, naming the directory (R-0GZCQ,
+/// R-9K9QQ).
+///
+/// An unconditional Delete cannot end the host either, so it must keep the
+/// session rather than take the refusal for a gone host, and say why; and
+/// once the directory passes, the same Delete must go through, so the
+/// session is undeletable only while the directory is refused (R-1P2ZG).
+///
+/// Specified: with `<state>/agents` at mode 0755 when the supervisor
+/// reloads a direct session whose host still answers, the session's runtime
+/// keeps retrying because the directory is refused, and the bulk Replace
+/// precheck is refused with a `Conflict`: a capitalized sentence about the
+/// original session that names the unsafe socket folder and its mode and
+/// asks for it to be made private again, not "try again shortly". With the
+/// session's launch record in place, as every launch writes one, an
+/// unconditional Delete is then refused as an internal error naming the
+/// directory's mode, and the session and its launch record stay. Back at
+/// mode 0700, the same Delete succeeds: the session row and the launch
+/// record are gone and the host has ended.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_direct_session_behind_a_refused_socket_directory_is_kept_until_the_directory_passes() {
+    use super::host_terminals::control_reply;
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::{agent_host_answers, agent_host_ended};
+    use crate::service::core::direct_agents::AgentLaunchRecord;
+    use farhelm_proto::DeleteGuard;
+    use std::os::unix::fs::PermissionsExt;
+
+    let state = StateDir::new();
+    let agents = crate::hosts::agents_dir(state.path());
+    let mode = |mode: u32| {
+        std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(mode))
+            .expect("set the agent socket directory's mode");
+    };
+    let stored = stored_direct_session_prepared(
+        &state,
+        SH_AGENT,
+        launch(None),
+        Some("s1"),
+        FaultHooks::default(),
+        || mode(0o755),
+    )
+    .await;
+    assert!(
+        agent_host_answers(&stored.socket).await,
+        "the premise: the host still runs"
+    );
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the runtime to refuse the directory", |status| {
+        matches!(
+            &status.link,
+            Link::Unavailable { reason, stopped: None, .. }
+                if reason.contains("socket directory is refused")
+        )
+    })
+    .await;
+
+    {
+        let _lifecycle = stored.sup.lifecycle_locks.claim(&stored.id).await;
+        let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+        let refused = stored
+            .sup
+            .check_bulk_replace(&entry, None)
+            .await
+            .expect_err("the original cannot be checked");
+        assert_eq!(refused.kind, ErrorKind::Conflict);
+        let message = &refused.message;
+        assert!(
+            message.starts_with("The original session's agent host")
+                && message.contains("socket folder is unsafe")
+                && message.contains("has mode 0755")
+                && message.ends_with("make that folder private again and retry.")
+                && !message.contains("try again shortly"),
+            "{message}"
+        );
+    }
+
+    // Delete ends a direct agent's host through the session's launch
+    // records, which the fixture does not write, so plant this launch's.
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    let artifacts = LaunchArtifacts::for_launch(state.path(), &row.id, row.generation);
+    std::fs::create_dir_all(artifacts.host().parent().unwrap()).unwrap();
+    std::fs::write(
+        artifacts.host(),
+        AgentLaunchRecord {
+            socket: crate::hosts::HostName::parse(&row.terminal_address).unwrap(),
+            // An already-ended starter, as on reload after launch.
+            starter: crate::hosts::HostProcess {
+                pid: std::process::id(),
+                start: 0,
+            },
+        }
+        .encode(),
+    )
+    .unwrap();
+    let delete = |req_id| {
+        control_reply(
+            &stored.sup,
+            ControlMsg::DeleteSession {
+                req_id,
+                session_id: stored.id.clone(),
+                guard: DeleteGuard::Unconditional,
+                refuse_if_agent_request_in_flight: false,
+                bulk_replace: false,
+            },
+        )
+    };
+    let refused = delete(1).await;
+    assert!(
+        matches!(&refused, ControlMsg::Error { kind: ErrorKind::Internal, message, .. }
+            if message.contains("has mode 0755")),
+        "{refused:?}"
+    );
+    assert!(
+        stored
+            .sup
+            .store
+            .session(&stored.id)
+            .await
+            .unwrap()
+            .is_some(),
+        "the session stays"
+    );
+    assert!(artifacts.host().exists(), "its launch record stays");
+
+    // The failed Delete closed the runtime and started a new one, which
+    // would connect once the directory passes. Closing that one before the
+    // directory is fixed keeps the probe below from racing a reconnect.
+    published_runtime(&stored.sup, &stored.id).await.close();
+    mode(0o700);
+    // The premise of the second half: the refused Delete left the host
+    // running, so the Delete below is what ends it.
+    assert!(
+        agent_host_answers(&stored.socket).await,
+        "the refused Delete left the host running"
+    );
+    let deleted = delete(2).await;
+    assert!(
+        matches!(deleted, ControlMsg::SessionDeleted { .. }),
+        "{deleted:?}"
+    );
+    assert!(
+        stored
+            .sup
+            .store
+            .session(&stored.id)
+            .await
+            .unwrap()
+            .is_none(),
+        "the session is gone"
+    );
+    assert!(!artifacts.host().exists(), "its launch record is gone");
+    assert!(
+        agent_host_ended(&stored.socket).await,
+        "the Delete ended the host"
+    );
+}
+
+/// Why: the refusal a retrying direct runtime gets must tell the user what
+/// will actually help. An unsafe socket directory needs the user to make it
+/// private, but a directory that cannot be checked at all (permission
+/// denied on the state directory, say) has not been shown unsafe, and
+/// telling the user to "make it private" would send them after the wrong
+/// problem (R-0GZCQ). A directory that passes leaves the ordinary transient
+/// state, where waiting does help.
+///
+/// Specified: with the check passing, the refusal says the host cannot be
+/// read right now and to try again shortly; with an I/O error it says the
+/// socket folder cannot be checked, quoting the error, and neither calls it
+/// unsafe nor asks for it to be made private; with each refused shape (not a
+/// directory, another owner, a mode other than 0700, a socket outside any
+/// `agents` directory) it says the folder is unsafe, quotes the finding and
+/// asks for it to be made private again. Each carries the caller's outcome.
+#[farhelm_testtrace::test]
+fn a_retrying_runtimes_refusal_follows_the_live_directory_check() {
+    use crate::hosts::HostsDirError;
+    use crate::service::core::direct_agents::retrying_host_refusal_for;
+
+    let path = || PathBuf::from("state/agents");
+    let passing = retrying_host_refusal_for(Ok(()), "this session's", "nothing was stopped");
+    assert!(
+        passing.contains("cannot be read right now, so nothing was stopped")
+            && passing.ends_with("try again shortly"),
+        "{passing}"
+    );
+    let unreadable = retrying_host_refusal_for(
+        Err(HostsDirError::Io {
+            what: "agent host",
+            path: path(),
+            source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        }),
+        "this session's",
+        "nothing was stopped",
+    );
+    assert!(
+        unreadable.contains("socket folder cannot be checked")
+            && unreadable.contains("permission denied")
+            && unreadable.contains("so nothing was stopped")
+            && !unreadable.contains("unsafe")
+            && !unreadable.contains("private"),
+        "{unreadable}"
+    );
+    for (refused, finding) in [
+        (
+            HostsDirError::NotADirectory {
+                what: "agent host",
+                path: path(),
+            },
+            "is not a directory",
+        ),
+        (
+            HostsDirError::WrongOwner {
+                what: "agent host",
+                path: path(),
+                owner: 2,
+                expected: 1,
+            },
+            "belongs to uid 2",
+        ),
+        (
+            HostsDirError::WrongMode {
+                what: "agent host",
+                path: path(),
+                mode: 0o755,
+            },
+            "has mode 0755",
+        ),
+        (
+            HostsDirError::NotInSocketDir {
+                what: "agent host",
+                path: PathBuf::from("state/host"),
+                dir: "agents",
+            },
+            "is not in a state directory's agents directory",
+        ),
+    ] {
+        let message =
+            retrying_host_refusal_for(Err(refused), "this session's", "nothing was restarted");
+        assert!(
+            message.contains("socket folder is unsafe")
+                && message.contains(finding)
+                && message.contains("so nothing was restarted")
+                && message.ends_with("make that folder private again and retry"),
+            "{message}"
+        );
+    }
 }
 
 /// Why: the cases the Restart refusal above does not reach: a runtime that
@@ -1523,8 +2052,13 @@ fn restart_refuses_a_runtime_that_cannot_tell_yet() {
         link,
         core: Some(core.clone()),
     };
+    let state = StateDir::new();
+    let socket = socket_passing_the_check(&state);
     assert!(!direct_restart_may_stop(None).expect("nothing to stop"));
-    assert!(direct_restart_may_stop(Some(&status(Link::Connected))).expect("it reads running"));
+    assert!(
+        direct_restart_may_stop(Some((&status(Link::Connected), &socket)))
+            .expect("it reads running")
+    );
     for link in [
         Link::Connecting,
         Link::Unavailable {
@@ -1533,8 +2067,8 @@ fn restart_refuses_a_runtime_that_cannot_tell_yet() {
             run_id: None,
         },
     ] {
-        let refused =
-            direct_restart_may_stop(Some(&status(link.clone()))).expect_err("cannot tell yet");
+        let refused = direct_restart_may_stop(Some((&status(link.clone()), &socket)))
+            .expect_err("cannot tell yet");
         assert!(
             refused.message.contains("try again shortly"),
             "{link:?}: {}",
@@ -1564,13 +2098,18 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
     use crate::direct_agent::DirectStatus;
     use crate::direct_agent::runtime::{Link, Stopped};
     use crate::service::core::unreadable_direct_stop_refusal;
+    let state = StateDir::new();
+    let socket = socket_passing_the_check(&state);
     let status = |link: Link| DirectStatus { link, core: None };
     let refusal = |reason: &str, stopped: Stopped| {
-        unreadable_direct_stop_refusal(&status(Link::Unavailable {
-            reason: reason.into(),
-            stopped: Some(stopped),
-            run_id: None,
-        }))
+        unreadable_direct_stop_refusal(
+            &status(Link::Unavailable {
+                reason: reason.into(),
+                stopped: Some(stopped),
+                run_id: None,
+            }),
+            &socket,
+        )
     };
     let newer = refusal(
         "the checkpoint is in format 9, which this build cannot read",
@@ -1625,7 +2164,8 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
         },
     ] {
         assert!(
-            unreadable_direct_stop_refusal(&status(link.clone())).contains("try again shortly"),
+            unreadable_direct_stop_refusal(&status(link.clone()), &socket)
+                .contains("try again shortly"),
             "{link:?}"
         );
     }
@@ -1660,6 +2200,8 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
     use crate::service::core::direct_agents::{agent_host_tag_refusal, direct_restart_may_stop};
     use crate::service::core::unreadable_direct_stop_refusal;
 
+    let state = StateDir::new();
+    let socket = socket_passing_the_check(&state);
     let session = "session-1";
     let tag = |session_id: &str, role: HostRole| {
         HostTag {
@@ -1760,8 +2302,8 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
             },
             core: None,
         };
-        let stop = unreadable_direct_stop_refusal(&status);
-        let restart = direct_restart_may_stop(Some(&status))
+        let stop = unreadable_direct_stop_refusal(&status, &socket);
+        let restart = direct_restart_may_stop(Some((&status, &socket)))
             .expect_err("a stopped runtime refuses a restart")
             .message;
         for refusal in [stop, restart] {

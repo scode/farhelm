@@ -86,12 +86,15 @@ that checkpoint's own record, which the runtime passes over by its sequence numb
 streams' closing it had ignored. Input the old connection left in flight is settled from that `Info`, as on an adoption.
 Keeping the state is what keeps the viewers attached and the conversation reported through it; a re-adoption would
 rebuild the same state from that checkpoint, so the new connection seeing any other tag or checkpoint falls back to one.
+That new connection is a contact like any other: a runtime already closed when the checkpoint is stored makes none, and
+the socket directory is checked first (R-9K9QQ), a refusal ending the connection as any refused reconnect does.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_flooding_agent_is_read_again_once_it_reads_its_input,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_run_starts_its_protocol_and_serves_viewers,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_refused_reconnect_must_identify_the_same_run_as_the_retained_error,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::golden_checkpoints_are_adopted,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::reading_deferred_output_again_checks_the_socket_folder_first,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_generation
 
 ### R-QNCX4: Checkpoint cadence
@@ -161,18 +164,21 @@ stops: a switch between a directly integrated agent and a terminal agent, and a 
 agent runs. One still connecting or reconnecting is refused with "try again shortly", as Stop refuses it, and so is one
 still replaying the output after its checkpoint (R-K32D7) while its host can still catch up; once the host is gone,
 nothing will finish that replay, so Restart goes ahead from the captured or named conversation and carries no transcript
-rather than part of one. A Restart that names no conversation is refused when the runtime's conversation is not the one
-it would resume, since the transcript it carries is the runtime's: one conversation would be resumed under another's
-transcript, and after a clear (R-BWGME) the one resumed would be the one the user left. For a conversation the capture
-would record (a clear that finished after the decision-time capture) the refusal says to try again shortly; for one it
-refuses, which can never be resumed, it says so and names the captured conversation as the one to name. One that has
-stopped retrying its host is refused with or without consent, sweeping nothing and leaving the host untouched (R-HADPJ),
-and the refusal names only what the user can do about the cause. Delete ends a recorded host only when its tag reads as
-this session's, so a refusal names Delete exactly then: for a checkpoint a newer Farhelm wrote, updating Farhelm on that
-machine or deleting the session; for a tag of a newer version, updating Farhelm only; for another session's tag or one
-this build does not trust (not Farhelm's, malformed, version 0), the cause and that Farhelm leaves that host running,
-with no way out; for any other cause, deleting the session. Where the host belongs to this session but cannot identify
-the failed run, qualify the Delete advice. An Error row requires that identity (R-9BG71). Stop refuses it the same way.
+rather than part of one. A runtime held back because its host's socket directory is refused (R-9K9QQ) is refused too,
+but waiting does not change that, so Restart and Stop check the directory again when asked and, while it is refused,
+name it and what is wrong with it instead; one that cannot be checked at all is reported as such, with the error. A
+Restart that names no conversation is refused when the runtime's conversation is not the one it would resume, since the
+transcript it carries is the runtime's: one conversation would be resumed under another's transcript, and after a clear
+(R-BWGME) the one resumed would be the one the user left. For a conversation the capture would record (a clear that
+finished after the decision-time capture) the refusal says to try again shortly; for one it refuses, which can never be
+resumed, it says so and names the captured conversation as the one to name. One that has stopped retrying its host is
+refused with or without consent, sweeping nothing and leaving the host untouched (R-HADPJ), and the refusal names only
+what the user can do about the cause. Delete ends a recorded host only when its tag reads as this session's, so a
+refusal names Delete exactly then: for a checkpoint a newer Farhelm wrote, updating Farhelm on that machine or deleting
+the session; for a tag of a newer version, updating Farhelm only; for another session's tag or one this build does not
+trust (not Farhelm's, malformed, version 0), the cause and that Farhelm leaves that host running, with no way out; for
+any other cause, deleting the session. Where the host belongs to this session but cannot identify the failed run,
+qualify the Delete advice. An Error row requires that identity (R-9BG71). Stop refuses it the same way.
 
 Before the old agent is stopped, every other agent host the session's launch records name (a failed earlier Restart's,
 R-SQ6T4, or after an ambiguous one the previous run's) is settled as Delete settles it: its start fenced and, if it
@@ -198,6 +204,7 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_named_restart_with_resumes_the
 test:crates/farhelm/tests/e2e/structured_launches.rs::a_stored_direct_agent_session_without_a_conversation_refuses_a_plain_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_refuses_a_host_the_runtime_stopped_retrying,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_refuses_a_runtime_that_cannot_tell_yet,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retrying_runtimes_refusal_follows_the_live_directory_check,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_never_carries_one_conversation_into_another,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restarts_carried_transcript_matches_what_it_resumes,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying,

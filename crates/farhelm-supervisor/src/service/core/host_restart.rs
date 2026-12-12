@@ -1530,6 +1530,124 @@ mod tests {
         );
     }
 
+    /// Why: the start-up retry of a deleted session's failed direct Restart
+    /// reaches its agent host by the socket name a launch record holds, and
+    /// the agent host's client cannot tell who listens there. While the
+    /// agent socket directory is refused, the retry must not fence, connect
+    /// to or end anything, and must not take the refusal for a gone host
+    /// (R-9K9QQ): the obligation is retired only once host and scope are
+    /// confirmed (R-3QJK3), so it waits for a start that finds the
+    /// directory private.
+    /// A refusal that held up every other obligation would turn one bad
+    /// directory into lost cleanup for unrelated sessions.
+    ///
+    /// Specified: with no session row, an ended first stage, an agent host
+    /// answering with the failed generation's tag and the agent socket
+    /// directory at mode 0755, a retry keeps that obligation and its record
+    /// and signals no scope of that launch, while another deleted session's
+    /// obligation, with no record, is swept and retired in the same pass.
+    /// Back at 0700 the host still answers, and the next retry ends it,
+    /// signals the launch's scope and retires the obligation and the record.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn a_failed_direct_restarts_cleanup_waits_while_the_agents_directory_is_refused() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        use super::super::direct_agents::AgentLaunchRecord;
+        use crate::direct_agent::runtime::tests::{
+            agent_host_answers, agent_host_ended, tagged_agent_host,
+        };
+        use crate::scope::{ScopeManager, ScopeOp};
+
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let generation = 2;
+        let unit = crate::scope::unit_name(&id, generation).unwrap();
+        let artifacts = LaunchArtifacts::for_launch(state.path(), &id, generation);
+        std::fs::create_dir_all(artifacts.host().parent().unwrap()).unwrap();
+        let replacement = tagged_agent_host(state.path(), &id, generation).await;
+        let name = replacement
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap();
+        let record = AgentLaunchRecord {
+            socket: crate::hosts::HostName::parse(name).unwrap(),
+            starter: ended_starter(),
+        };
+        std::fs::write(artifacts.host(), record.encode()).unwrap();
+        let other = uuid::Uuid::new_v4().to_string();
+        let other_unit = crate::scope::unit_name(&other, 1).unwrap();
+        let agents = crate::hosts::agents_dir(state.path());
+        let mode = |mode| std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(mode));
+        mode(0o755).unwrap();
+
+        let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&observed);
+        let scopes = || {
+            let sink = Arc::clone(&sink);
+            ScopeManager::fake_vanishing_after_signal(
+                "SIGTERM",
+                Arc::new(move |op| sink.lock().unwrap().push(op.clone())),
+            )
+        };
+        let sup = supervisor_with_scopes(&state, scopes()).await;
+        for (session, generation) in [(&id, generation), (&other, 1)] {
+            sup.store
+                .record_pending_scope_cleanup(session, generation)
+                .await
+                .unwrap();
+        }
+        sup.retry_pending_scope_cleanups(tokio::time::Instant::now() + Duration::from_secs(30))
+            .await;
+        assert_eq!(
+            sup.store.pending_scope_cleanups().await.unwrap(),
+            [(id.clone(), generation)],
+            "only the obligation behind the refused directory is kept"
+        );
+        assert!(artifacts.host().exists(), "its record is kept");
+        {
+            let operations = observed.lock().unwrap();
+            let killed = |wanted: &str| {
+                operations.iter().any(
+                    |op| matches!(op, ScopeOp::Kill { unit: signalled, .. } if signalled == wanted),
+                )
+            };
+            assert!(
+                !killed(&unit),
+                "nothing of that launch was swept: {operations:?}"
+            );
+            assert!(
+                killed(&other_unit),
+                "the other obligation was swept: {operations:?}"
+            );
+        }
+        drop(sup);
+
+        mode(0o700).unwrap();
+        assert!(
+            agent_host_answers(&replacement).await,
+            "the host behind the refused directory was left running"
+        );
+        observed.lock().unwrap().clear();
+        let sup = supervisor_with_scopes(&state, scopes()).await;
+        sup.retry_pending_scope_cleanups(tokio::time::Instant::now() + Duration::from_secs(30))
+            .await;
+        assert!(sup.store.pending_scope_cleanups().await.unwrap().is_empty());
+        assert!(
+            !artifacts.host().exists(),
+            "a confirmed cleanup retires the record"
+        );
+        assert!(agent_host_ended(&replacement).await, "the host was ended");
+        let operations = observed.lock().unwrap();
+        assert!(
+            operations.contains(&ScopeOp::Kill {
+                unit: unit.clone(),
+                signal: "SIGTERM".into(),
+            }),
+            "the recorded generation's scope was signalled: {operations:?}"
+        );
+    }
+
     /// Why: a failed direct Restart of a session that still exists must not
     /// add a start-up retry case (R-SQ6T4, R-7NVTN): as a terminal Restart
     /// does, it leaves its launch record for the session's own next Restart

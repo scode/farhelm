@@ -24,3 +24,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   plan directly-integrated-harnesses-acp.
 - 2026-12-09 (R-9Q4QD): the rule's title became "The private socket directories", since it has covered `agents` beside
   `hosts` since agent hosts were added; source: second review of PR 1 of plan directly-integrated-harnesses-acp.
+- 2026-12-12 (R-9K9QQ): the rule had covered only the scan, while a direct agent's host is found by its row's address or
+  its launch record and the reload reached it without any check. It now holds an agent host reached by name to the same
+  socket-directory check before every contact and before its recorded first stage is fenced, and says a refusal leaves
+  the host unavailable, never gone. Only the runtime retries by itself; cleanup and launch records wait for a later
+  trigger, since new retry machinery there, such as a start-up sweep, needs approval under R-7NVTN; source: plan
+  agent-run-cleanup, PR 01, and its review.

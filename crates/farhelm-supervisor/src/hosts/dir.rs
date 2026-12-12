@@ -102,6 +102,15 @@ pub enum HostsDirError {
         path: PathBuf,
         mode: u32,
     },
+    /// A socket path that is not an entry of a state directory's socket
+    /// directory of this kind, so no directory check can vouch for it
+    /// ([`check_agent_socket`]).
+    #[error("{what} socket {path} is not in a state directory's {dir} directory")]
+    NotInSocketDir {
+        what: &'static str,
+        path: PathBuf,
+        dir: &'static str,
+    },
 }
 
 /// Create the terminal hosts' socket directory if it is missing, and check
@@ -198,6 +207,48 @@ fn existing_socket_dir_as(
             source,
         }),
     }
+}
+
+/// Hold the directory agent host socket `socket` lies in to the private
+/// shape (R-9Q4QD): `Ok` when the directory passes, or when it does not
+/// exist at all. Callers run it right before contacting the socket, or
+/// before signalling a recorded first stage that names it (R-9K9QQ).
+///
+/// `socket` must be `<state dir>/agents/<name>`, the only place an agent
+/// host's socket is ever bound; any other path is refused, since no check of
+/// a state directory's `agents` vouches for it. Terminal hosts get the same
+/// protection from discovery, which reads `hosts` through
+/// [`existing_hosts_dir`] before it connects to anything; an agent host is
+/// never discovered but looked up by name (a session row's address, a launch
+/// record), so each contact checks for itself.
+///
+/// A missing directory passes because nothing can listen in it: a connection
+/// then finds the socket gone, which is the truth. A refusal is not gone
+/// (R-9K9QQ): whatever serves the socket may be this user's host.
+///
+/// The check and the connection that follows are two path lookups, so a
+/// directory swapped in between is not caught; R-4RH4T accepts that gap for
+/// the whole state directory.
+pub fn check_agent_socket(socket: &Path) -> Result<(), HostsDirError> {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    check_agent_socket_as(socket, unsafe { libc::geteuid() })
+}
+
+/// [`check_agent_socket`] with the expected owner injected, like
+/// [`ensure_socket_dir_as`].
+fn check_agent_socket_as(socket: &Path, owner: libc::uid_t) -> Result<(), HostsDirError> {
+    let which = SocketDir::Agents;
+    let dir = socket
+        .parent()
+        .filter(|dir| dir.file_name() == Some(std::ffi::OsStr::new(which.name())));
+    let Some(state_dir) = dir.and_then(Path::parent) else {
+        return Err(HostsDirError::NotInSocketDir {
+            what: which.what(),
+            path: socket.to_path_buf(),
+            dir: which.name(),
+        });
+    };
+    existing_socket_dir_as(which, state_dir, owner).map(drop)
 }
 
 /// Hold the socket directory at `path`, whose `symlink_metadata` is `meta`,
@@ -442,5 +493,63 @@ mod tests {
             ensure_agents_dir(state.path()),
             Err(HostsDirError::NotADirectory { .. })
         ));
+    }
+
+    /// The check every contact with an agent host's socket makes first holds
+    /// the socket's directory to the same private shape, and refuses a path
+    /// outside any `agents` directory.
+    ///
+    /// Why: an agent host is reached by name, never through a scan of its
+    /// directory, so this check is the only thing between a socket another
+    /// local user planted and a supervisor sending it the user's prompts or
+    /// trusting its permission questions (R-9K9QQ). It must judge the
+    /// directory's shape exactly as R-9Q4QD does. A missing directory must
+    /// pass, since it is how a gone host is told from one that may run.
+    /// Spec: for `<state>/agents/<name>`, no `agents` directory and a 0700
+    /// one pass; mode 0755 is `WrongMode`, a symlink to a 0700 directory is
+    /// `NotADirectory`, and a valid directory judged against another owner
+    /// is `WrongOwner`; a socket directly in the state directory, or in a
+    /// `hosts` directory, is `NotInSocketDir`.
+    #[test]
+    fn an_agent_sockets_directory_is_checked_before_contact() {
+        let state = tempfile::tempdir().unwrap();
+        let socket = agents_dir(state.path()).join("name");
+        check_agent_socket(&socket).expect("no directory: nothing can listen there");
+        let dir = ensure_agents_dir(state.path()).unwrap();
+        check_agent_socket(&socket).expect("a private directory passes");
+        assert!(matches!(
+            check_agent_socket_as(&socket, euid().wrapping_add(1)),
+            Err(HostsDirError::WrongOwner { .. })
+        ));
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(
+            check_agent_socket(&socket),
+            Err(HostsDirError::WrongMode { mode: 0o755, .. })
+        ));
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let state = tempfile::tempdir().unwrap();
+        let elsewhere = state.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o700)).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, agents_dir(state.path())).unwrap();
+        assert!(matches!(
+            check_agent_socket(&agents_dir(state.path()).join("name")),
+            Err(HostsDirError::NotADirectory { .. })
+        ));
+
+        for misplaced in [
+            state.path().join("name"),
+            hosts_dir(state.path()).join("name"),
+        ] {
+            assert!(
+                matches!(
+                    check_agent_socket(&misplaced),
+                    Err(HostsDirError::NotInSocketDir { .. })
+                ),
+                "{}",
+                misplaced.display()
+            );
+        }
     }
 }

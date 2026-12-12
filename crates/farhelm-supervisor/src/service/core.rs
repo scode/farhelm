@@ -7560,6 +7560,11 @@ impl Supervisor {
             // one when the state directory is ours. A launching row with no
             // address yet has no confirmed host; Delete and a retried
             // create settle its launch record.
+            //
+            // The path is not checked here: the runtime checks the agent
+            // socket directory before every connection, and a refusal leaves
+            // it unavailable and retrying (R-9K9QQ), while every other
+            // session reloads as usual.
             let direct = match row.terminal_kind {
                 TerminalKind::AgentHost => {
                     let kept = held_direct
@@ -7569,8 +7574,7 @@ impl Supervisor {
                     match (kept, crate::hosts::HostName::parse(&row.terminal_address)) {
                         (Some(handle), _) => Some(handle),
                         (None, Some(name)) if owns_state_dir => {
-                            let socket = std::path::absolute(state_dir)
-                                .map(|state| name.socket_in(&crate::hosts::agents_dir(&state)));
+                            let socket = direct_agents::agent_socket_path(state_dir, &name);
                             match socket {
                                 Ok(socket) => Some(direct_agents::start_reloaded_runtime(
                                     &row.id,
@@ -7579,7 +7583,7 @@ impl Supervisor {
                                     &socket,
                                 )),
                                 Err(error) => {
-                                    warn!(session = %row.id, %error,
+                                    warn!(session = %row.id, error = %format!("{error:#}"),
                                         "could not resolve the state directory to find a direct agent's host");
                                     None
                                 }
@@ -14283,6 +14287,18 @@ impl Supervisor {
             // the displayed Delete guard allows stopping it.
             let run = direct.carried_run();
             let status = direct.status();
+            // A retrying runtime gets the refusal Stop and Restart give it,
+            // which names a socket directory that holds it back (R-0GZCQ),
+            // worded as a sentence like this check's other refusals.
+            if direct_agents::direct_runtime_retrying(&status) {
+                let mut message = direct_agents::retrying_host_refusal(
+                    direct.socket(),
+                    "The original session's",
+                    "Farhelm couldn't verify whether the session can resume",
+                );
+                message.push('.');
+                return Err(RequestError::new(ErrorKind::Conflict, message));
+            }
             if direct_agent_running(&status).is_none()
                 || (run.replaying && !status.host_missing())
                 || run.conversation.as_deref().is_some_and(|conversation| {
@@ -14343,6 +14359,11 @@ impl Supervisor {
     /// A liveness check passes the settled hosts to [`Self::prepare_teardown`]
     /// so it keeps the very connections it checked. When no liveness
     /// check is needed, teardown settles the hosts itself.
+    ///
+    /// `Err` is usually a failed check. One exception: a direct agent's
+    /// retrying runtime refuses with a [`RequestError`] whose message is
+    /// whole, way out included ([`direct_agents::retrying_host_refusal`]),
+    /// which the caller passes on rather than wording it as a reason.
     pub(crate) async fn still_alive_for_delete(
         &self,
         entry: &SessionEntry,
@@ -14405,7 +14426,8 @@ impl Supervisor {
         // checkpoint we can't read. With consent to end it, teardown
         // verifies its host independently of the runtime's status.
         if require_ended && let Some(direct) = entry.direct.as_ref() {
-            match direct_agent_running(&direct.status()) {
+            let status = direct.status();
+            match direct_agent_running(&status) {
                 Some(false) => {}
                 Some(true) => {
                     return Ok((
@@ -14413,6 +14435,23 @@ impl Supervisor {
                         None,
                     ));
                 }
+                // A retrying runtime refuses as Stop and Restart refuse it,
+                // naming a socket directory that holds it back (R-0GZCQ).
+                // That refusal is a whole message, with its own way out, so
+                // it is the request's error rather than a reason the caller
+                // words around.
+                None if direct_agents::direct_runtime_retrying(&status) => {
+                    return Err(RequestError::new(
+                        ErrorKind::Conflict,
+                        direct_agents::retrying_host_refusal(
+                            direct.socket(),
+                            "this session's",
+                            "nothing was deleted",
+                        ),
+                    )
+                    .into());
+                }
+                // A runtime that stopped trying its host for good.
                 None => {
                     return Ok((
                         Some(
