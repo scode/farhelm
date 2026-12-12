@@ -50703,3 +50703,40 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `lplrptlymqokryrypmrqrqwmtpqlkmpm`, bookmark
   `plan/triage-launcher-safety/02-held-escape-stale-yolo-and-repo-error`,
   [#5051](https://github.com/scode/farhelm/pull/5051/changes).
+
+## trailing-claude-trust-survives-archive-on-older-supervisors.md
+
+- Outcome: `discard`.
+- Assessment: Already fixed by d3c601004 (#5126). The helm and pre-#4992 supervisor could disagree about recording
+  Claude trust for removal on protocol 91. The bump to 92 closed that pairing. Main uses 101 and refuses the older
+  supervisor before launch (`crates/farhelm-proto/src/io.rs:528-569`, R-HECB1). Current launches record trust for
+  cleanup (R-GBBY9).
+- Decision: already fixed. The protocol change prevents new launches with that pairing. It cannot identify previously
+  written grants that went unrecorded.
+- Completion criteria: Retire the mixed-version finding without changing existing trust settings.
+- Execution: complete (queue cleanup).
+
+## trailing-ssh-creds-replaced-lease-reports-sent.md
+
+- Outcome: `other`.
+- Assessment: The test supplies both an overlapping lease and a Replaced reply. The host actor drops its lease before
+  reconnecting (`crates/farhelm-helm/src/manager.rs:4662-4696`). Delivery serializes sends and cancels old generations.
+  The supervisor requires a newer sender to produce this refusal. No shipped path to this combination was established.
+- Decision: Apply `review_feedback_queue/FILTER.md`, "Harm whose route is not established in shipped code". Independent
+  check agreed for this combination only.
+- Completion criteria: Remove this finding. Keep `trailing-ssh-creds-reconnect-false-sent.md` for the separate case
+  where a failed reconnect can give a false confirmation.
+- Execution: complete (queue cleanup).
+
+## trailing-direct-agent-restart-delete-race-skips-sweep.md
+
+- Outcome: `other`.
+- Assessment: Cleanup is incomplete if the session row disappears during direct Restart. Restart holds the session claim
+  through confirmation and both Delete handlers acquire that claim
+  (`crates/farhelm-supervisor/src/service/core.rs:12849,13068-13077` and `handlers.rs:1315,1460`). A generation mismatch
+  does not return a missing row. The test bypasses the claim with a second store. No shipped path established for any of
+  the reported consequences.
+- Decision: Apply `review_feedback_queue/FILTER.md`, "Harm whose route is not established in shipped code". Independent
+  check agreed. R-9A5TQ still governs cleanup if a Restart loses its row.
+- Completion criteria: Remove only the missing-row finding. Other direct-agent cleanup issues remain separate.
+- Execution: complete (queue cleanup).
