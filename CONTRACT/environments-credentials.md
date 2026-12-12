@@ -80,8 +80,9 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
   pushes the removal within 20 s, while recipe edits and disconnected hosts reconcile Farhelm-managed credential files
   at their next connection.
 - R-QXX9C: Taking over this machine's local host, where Farhelm delivers no credentials, removes the GitHub token and
-  API endpoint files another Farhelm delivered there, so sessions started there afterwards no longer get them; the
-  removal is best effort.
+  API endpoint files another Farhelm delivered there, so sessions started there afterwards no longer get them. Cleanup
+  remains best effort on each connection. While this helm keeps running, it retries unfinished cleanup on subsequent
+  connections. Local failures are logged only.
 - R-76Y51: A leaked credential must still be revoked with the vendor even after removing it from Farhelm.
 - R-VRQS8: Upgrading drops saved Claude and Codex login entries and strips them from recipes (switching those agents to
   None without changing snapshots). On the next connection, refresh credentials once for recipe hosts that may still
@@ -344,11 +345,12 @@ enforced_by: review
 
 ### R-QXX9C: Taking over the local host removes delivered credentials
 
-A removal that fails or does not finish is logged on the helm and leaves the file in place; nothing shows it, since the
-local host has no credentials of its own for a warning to describe.
+A removal that fails or does not finish can leave the file in place until a later connection retries it. The helm logs
+the failure. The local host has no credentials of its own for a warning to describe.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::settling_a_take_over_of_the_local_host_removes_both_files,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_take_over_removal_retries_locally_without_a_warning,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::take_over_steps_that_cannot_finish_give_up_at_the_command_timeout
 
 ### R-76Y51: Revoke leaked credentials with the vendor

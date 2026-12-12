@@ -15,12 +15,12 @@ as `GH_TOKEN` only; unlike environment hosts, Farhelm does not run `gh auth setu
 through plain `git` works only if the user's Git is already set up to use `gh`. Adopting a new identity for a host
 clears its credential choices. A save still in progress for the old installation cannot restore them. The old machine
 keeps whatever files Farhelm delivered there. The next connection to the new install rewrites or removes the files that
-install holds. After
-Take over moves a host's supervisor from another Farhelm to this one, Farhelm sends its saved credentials to that host
-again even if nothing changed; on an environment host made from a recipe this includes running the GitHub setup
-(`gh auth setup-git`) again, so seeing it run a second time is expected. Take over on this machine's local host
-removes the GitHub token and API endpoint files another Farhelm delivered here, so sessions started here afterwards no
-longer get them. The supervisor protocol version changes, so hosts must be updated with the helm.
+install holds. After Take over, Farhelm sends its saved credentials to that host again even if nothing changed.
+On a host made from a recipe this includes running the GitHub setup (`gh auth setup-git`) again. Take over on this
+machine's local host tries to remove the GitHub token and API endpoint files another Farhelm delivered here. If
+cleanup fails, Farhelm retries on reconnect while the helm keeps running. SSH and recipe hosts show a warning until
+delivery succeeds. On the local host, failures appear only in the helm log. The supervisor protocol version changes,
+so hosts must be updated with the helm.
 
 Farhelm waits for the disk to sync before confirming a change to an SSH host's credential choices. On a Mac, a
 sudden loss of power can still undo a change held in the drive's cache.

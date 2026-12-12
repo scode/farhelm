@@ -13,11 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-ssh-creds-takeover-settle-not-retried.md`](trailing-ssh-creds-takeover-settle-not-retried.md) — A failed or
-  timed-out take-over credential settlement clears its pending flag so later reconnects never retry it, and on managed
-  hosts leaves stale credentials with no host warning (local-host first-attempt best effort is covered by
-  R-QXX9C/R-VFXDK).
-
 - [`trailing-acp-approval-cards-hide-conversation.md`](trailing-acp-approval-cards-hide-conversation.md) — Agent
   approval cards for Antigravity (ACP) named-conversation starts omit the conversation ID, looking identical to a fresh
   session while opening and continuing the existing conversation on Allow (borderline `highest`/`high`).

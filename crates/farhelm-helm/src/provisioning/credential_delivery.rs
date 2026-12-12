@@ -68,6 +68,8 @@ use tracing::warn;
 const PUSH_CONCURRENCY: usize = 4;
 const STORAGE: &str = "could not read or record the host's credential delivery state";
 const TIMED_OUT: &str = "credential delivery did not finish within the SSH timeout";
+const TAKE_OVER_PENDING: &str =
+    "Couldn’t finish removing previous credentials. Farhelm will try again on reconnect.";
 
 /// The reason a replacement's or host save's reply gives a host still being
 /// delivered to when the reply was due (see [`CredentialDelivery::push`] and
@@ -486,12 +488,14 @@ fn encode_agent_environment(credentials: &RecipeCredentials) -> Result<Option<Ve
     Ok(Some(bytes))
 }
 
-/// Setup can install the old file shape before the supervisor answers. Codex migration needs a successful
-/// hello so a supervisor that rejects the expanded file never receives it.
+/// Setup can install the old file shape before the supervisor answers.
+/// Both later phases have a compatible hello. Only a subsequent push
+/// gets another try at a failed pre-lease reset on that connection.
 #[derive(Clone, Copy)]
 enum DeliveryPhase {
     Setup,
-    Connected,
+    Connect,
+    Push,
 }
 
 /// The settings path and ownership stamp have to agree before cleanup touches a user file.
@@ -544,6 +548,10 @@ struct Live {
     /// least as new, and the read may predate its commit.
     saves: u64,
     warning: Option<String>,
+    /// A successful Take over still needs to invalidate the state-file
+    /// stamps, or remove both files on the local host. This has to survive
+    /// actor replacement and go away with the installation on adoption.
+    take_over_pending: bool,
     /// A timed-out older operation cannot replace a newer attempt's warning.
     attempt: u64,
     /// An ordinary SSH host's live supervisor connections, keyed by the
@@ -987,32 +995,58 @@ impl CredentialDelivery {
         Some(lease)
     }
 
-    /// Make a take-over connection's credential files this helm's again
-    /// (R-VFXDK): forget a managed host's state-file stamps
-    /// ([`Self::forget_delivered_files`]), or remove both files over `client`
-    /// on the local host. The connection manager calls this before the
-    /// connection's delivery pass, and again on its next connection if this
-    /// call is cancelled.
+    /// Once the supervisor accepts Take over, no later hello will carry
+    /// that approval. Remember the work even if this dial never reaches
+    /// the connected hook (R-VFXDK).
+    pub(crate) fn took_over(&self, row: &HostRow) {
+        self.entry(row).live.lock().unwrap().take_over_pending = true;
+    }
+
+    /// Try to finish any Take over before registering a lease. A failed
+    /// managed reset publishes a warning here. Setup and Connect cannot
+    /// use the old stamps. A later push can retry the reset before the
+    /// next connection does. After a successful reset, ordinary delivery
+    /// owns the unknown slots and clears the warning on success.
     ///
-    /// Best effort and bounded by one delivery pass's command timeout, as
-    /// R-VFXDK requires; a failure is logged with fixed text and never fails
-    /// the connection. An expiry after the stamp write was handed to the
-    /// store does not stop it: the write keeps the serialization lock until it
-    /// lands, so the pass that follows still waits for it.
-    pub(crate) async fn settle_take_over(&self, row: &HostRow, client: &SupervisorClient) {
+    /// The local host has no delivery pass. Keep retrying on reconnect
+    /// until both removals are acknowledged. Failures go only to the log.
+    ///
+    /// The timeout can expire after the stamp write was handed to the
+    /// store. The write keeps the serialization lock until it lands, so
+    /// the pass that follows still waits for it.
+    pub(crate) async fn settle_take_over(
+        &self,
+        row: &HostRow,
+        client: &SupervisorClient,
+        events: &FleetEvents,
+    ) {
+        let Some(entry) = self.entries.lock().unwrap().get(&row.id).cloned() else {
+            return;
+        };
+        if entry.entry_uuid != row.entry_uuid || !entry.live.lock().unwrap().take_over_pending {
+            return;
+        }
         // Exhaustive on purpose: whether a host's files are forgotten or
         // removed follows from whether Farhelm manages its credentials, and a
         // new answer there needs its own decision here.
         match row.kind.credential_source() {
             Some(CredentialSource::Host | CredentialSource::Recipe) => {
-                let reset = timeout(self.budget, self.forget_delivered_files(row)).await;
-                if !matches!(reset, Ok(Ok(()))) {
+                // A reset supersedes earlier passes even on success. Take
+                // its place before waiting so a late timeout cannot hide
+                // a newer delivery's result (R-6X9Q3).
+                let attempt = entry.begin();
+                let reset = timeout(self.budget, async {
+                    let guard = Arc::clone(&entry.serial).lock_owned().await;
+                    self.forget_delivered_files(row, &entry, guard).await
+                })
+                .await;
+                if !matches!(reset, Ok(Ok(_))) {
                     warn!(
                         host = row.id,
                         timed_out = reset.is_err(),
-                        "could not reset this host's credential delivery record after taking it \
-                         over; credential files another helm left may stay until the next change"
+                        "could not reset credential delivery after taking over the host. Will retry on reconnect"
                     );
+                    entry.warning(attempt, Some(TAKE_OVER_PENDING.into()), events);
                 }
             }
             None => {
@@ -1037,8 +1071,10 @@ impl CredentialDelivery {
                     remove(CredentialFileSlot::AgentCredentials),
                     remove(CredentialFileSlot::GithubToken),
                 );
+                let mut complete = true;
                 for (slot, removed) in [agent, github] {
                     if !matches!(removed, Ok(Ok(()))) {
+                        complete = false;
                         warn!(
                             host = row.id,
                             ?slot,
@@ -1047,6 +1083,9 @@ impl CredentialDelivery {
                              delivered before this helm took the host over"
                         );
                     }
+                }
+                if complete {
+                    entry.live.lock().unwrap().take_over_pending = false;
                 }
             }
         }
@@ -1062,13 +1101,17 @@ impl CredentialDelivery {
     /// ([`crate::store::FORGET_STATE_FILE_STAMPS_SQL`]) and keeps the rest of
     /// the record. Runs under the host's serialization lock, held until the
     /// write finishes as [`Self::write_record`] holds it, so a pass already
-    /// running cannot write its older stamps back over the cleared ones. A
-    /// row that is gone or no longer this kind changes nothing and is not an
-    /// error; a host with no managed credentials is refused with fixed text.
-    async fn forget_delivered_files(&self, row: &HostRow) -> Result<(), String> {
+    /// running cannot write its older stamps back over the cleared ones.
+    /// A missing or replaced row and any other store failure return
+    /// [`TAKE_OVER_PENDING`] and leave the reset pending. Success clears
+    /// it and returns the guard so a push can continue under it.
+    async fn forget_delivered_files(
+        &self,
+        row: &HostRow,
+        entry: &Entry,
+        guard: OwnedMutexGuard<()>,
+    ) -> Result<OwnedMutexGuard<()>, String> {
         let source = CredentialSource::of(row)?;
-        let entry = self.entry(row);
-        let guard = Arc::clone(&entry.serial).lock_owned().await;
         let (id, identity) = (row.id, row.entry_uuid.clone());
         let sql = format!(
             "UPDATE hosts SET tensorlake_credential_delivery = {} \
@@ -1076,15 +1119,23 @@ impl CredentialDelivery {
             crate::store::FORGET_STATE_FILE_STAMPS_SQL,
             source.row_guard()
         );
-        self.store
+        let guard = self
+            .store
             .conn()
             .call("forget delivered credential files", move |conn| {
-                let _guard = guard;
-                conn.execute(&sql, params![id, identity])?;
-                Ok(())
+                anyhow::ensure!(
+                    conn.execute(&sql, params![id, identity])? == 1,
+                    "host no longer exists"
+                );
+                Ok(guard)
             })
             .await
-            .map_err(|_| STORAGE.into())
+            .map_err(|_| TAKE_OVER_PENDING.to_owned())?;
+        // A successful reset transfers the remaining work to the ordinary
+        // unknown slots. Resetting them again on a partial delivery would
+        // undo the successful slot's stamp (R-0FYHC).
+        entry.live.lock().unwrap().take_over_pending = false;
+        Ok(guard)
     }
 
     /// Host presentation is independent of routability: a usable supervisor
@@ -1202,7 +1253,7 @@ impl CredentialDelivery {
                 &entry,
                 bindings,
                 None,
-                DeliveryPhase::Connected,
+                DeliveryPhase::Connect,
                 deadline,
                 guard,
             )
@@ -1427,7 +1478,7 @@ impl CredentialDelivery {
                 let uses_codex = bindings.uses_codex_endpoint(name);
                 let uses_github = bindings.uses_github(name);
                 match self
-                    .apply(&row, entry, Ok(bindings), None, DeliveryPhase::Connected, deadline, guard)
+                    .apply(&row, entry, Ok(bindings), None, DeliveryPhase::Push, deadline, guard)
                     .await
                 {
                     // No route: nothing was delivered, so neither a warning
@@ -1544,7 +1595,7 @@ impl CredentialDelivery {
                 // A later commit can be visible here even before its save
                 // publishes the snapshot. Compare what we will actually send.
                 superseded = bindings.as_ref().is_ok_and(|current| current != &expected);
-                self.apply(&row, entry, bindings, None, DeliveryPhase::Connected, deadline, guard)
+                self.apply(&row, entry, bindings, None, DeliveryPhase::Push, deadline, guard)
                     .await
             }) => result,
         };
@@ -1629,6 +1680,26 @@ impl CredentialDelivery {
         deadline: Instant,
         mut guard: OwnedMutexGuard<()>,
     ) -> Result<Option<DeliveryReport>, DeliveryError> {
+        // A failed pre-lease reset leaves no stamps we can trust. Keep the
+        // lease and bindings so a later save or replacement can retry. The
+        // connect hook has already had its try and Setup has no hello.
+        if entry.live.lock().unwrap().take_over_pending {
+            if !matches!(phase, DeliveryPhase::Push) {
+                return Err(TAKE_OVER_PENDING.to_owned().into());
+            }
+            // Attribute a timeout during the reset to that step. Keep
+            // the push's absolute deadline. Losing the lease cancels
+            // this wait without reporting a timeout.
+            let reset = timeout_at(deadline, self.forget_delivered_files(row, entry, guard)).await;
+            if !matches!(reset, Ok(Ok(_))) {
+                warn!(
+                    host = row.id,
+                    timed_out = reset.is_err(),
+                    "could not reset credential delivery during a push after taking over the host"
+                );
+            }
+            guard = reset.unwrap_or_else(|_| Err(TIMED_OUT.into()))?;
+        }
         let mut record = self.read_record(row).await?;
         if let Some(home) = home
             && record.home.as_ref() != Some(&home)
@@ -1686,7 +1757,7 @@ impl CredentialDelivery {
             .await;
         let codex = match phase {
             DeliveryPhase::Setup => None,
-            DeliveryPhase::Connected => {
+            DeliveryPhase::Connect | DeliveryPhase::Push => {
                 Some(self.resolve_endpoint(bindings.codex, "Codex", owner).await)
             }
         };
