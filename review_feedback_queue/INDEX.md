@@ -70,10 +70,6 @@ consequences.
   Direct-agent transcript trimming can evict a tool call still referenced by a pending permission request, stripping its
   diff, command, or path details from the ask bar while leaving it approvable.
 
-- [`trailing-acp-gui-ignores-screen-yolo-latch.md`](trailing-acp-gui-ignores-screen-yolo-latch.md) — The desktop app
-  ignores the supervisor's `screen_yolo` latch for Antigravity (ACP), leaving a green Guarded shield on rows and on
-  prompt approval cards targeting an escalated session (borderline `highest`/`high`).
-
 - [`trailing-clear-mode-reply.md`](trailing-clear-mode-reply.md) — A malformed mode reply can release queued prompts
   without confirmation that Guarded mode took effect.
 

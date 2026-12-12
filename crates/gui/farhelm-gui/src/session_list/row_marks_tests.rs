@@ -1,5 +1,6 @@
 //! Tests of a session row's three marks: the host mark's locality rule and its shape and ink, the agent mark chosen
-//! from the launch, and the permission shield's drawing, description and status-line escalation.
+//! from the launch, and the permission shield's drawing, description and escalation on observed YOLO (a status-line
+//! reading, or a directly integrated agent's protocol reporting a switch).
 //!
 //! What a mark shows is decided by pure functions ([`RowMarks::of`] and the functions under it), tested here without
 //! a window, because GPUI's driver record of a frame says nothing of colors or of which picture an element painted.
@@ -757,6 +758,128 @@ fn status_line_evidence_escalates_the_shield_and_keeps_the_launch_described() {
             "{unread}"
         );
     }
+}
+
+/// The observation paragraph a directly integrated agent's description opens with once its protocol reported a switch
+/// to a mode without asking. Written out here rather than read from the description code, so a reworded or swapped
+/// paragraph (the status-line wording, which this agent has no status line for) fails the tests below.
+const PROTOCOL_OBSERVED: &str = "YOLO observed: the agent reported over its protocol that it switched to a mode that can act without asking.";
+
+/// R-X3YRS, R-XK5ZE, R-P951M: a directly integrated agent has no status line; "a switch to an unrestricted mode during
+/// the run latches the same evidence", which the supervisor publishes as the same `screen_yolo` flag. The desktop once
+/// ignored that flag for Antigravity (ACP), so a session that left Guarded mid-run kept the green Guarded shield and a
+/// hover that still read as protected. Specified, for a Guarded Antigravity (ACP) launch: without the latch the plain
+/// shield and the launch's own description; with it the YOLO shield, an accessible name of exactly
+/// [`PROTOCOL_OBSERVED`], a blank line, `Launched as:` and the unchanged launch description (so it still says the
+/// launch was Guarded and keeps its stored command, the launch help's caveat and the protocol settings paragraph),
+/// never the status-line wording, and hover help whose paragraphs say the same. A YOLO Antigravity (ACP) launch keeps
+/// its YOLO shield and still names the observation, since choosing a mode and seeing one are different facts
+/// (R-XJB4D).
+#[test]
+fn protocol_evidence_escalates_a_direct_agents_shield_and_keeps_its_launch_described() {
+    let guarded = agent("antigravity-acp", json!("guarded"), &["agy", "acp"]);
+    assert_eq!(
+        permission(&decoded(guarded.clone()), false),
+        Some(Shield::Shielded)
+    );
+    assert_eq!(
+        permission(&decoded(guarded.clone()), true),
+        Some(Shield::Yolo)
+    );
+    let launch_only = described(guarded.clone(), false);
+    assert!(
+        launch_only.starts_with("Antigravity (ACP) — Guarded"),
+        "{launch_only}"
+    );
+    let observed = described(guarded.clone(), true);
+    assert_eq!(
+        observed,
+        format!("{PROTOCOL_OBSERVED}\n\nLaunched as: {launch_only}")
+    );
+    assert!(!observed.contains("status line"), "{observed}");
+
+    let paragraphs = hovered(guarded.clone(), true);
+    assert_eq!(paragraphs[0], PROTOCOL_OBSERVED, "{paragraphs:?}");
+    assert!(
+        paragraphs[1].starts_with("Launched as: Antigravity (ACP) — Guarded"),
+        "{paragraphs:?}"
+    );
+    assert!(
+        paragraphs
+            .iter()
+            .any(|paragraph| paragraph.starts_with("Launched with: agy acp")),
+        "{paragraphs:?}"
+    );
+    // The protocol sentence drops the status line's best-effort caveat; the launch help's own caveat, which warns that
+    // switching modes inside the session can loosen the launch, must still be there.
+    assert!(
+        paragraphs.iter().any(|paragraph| paragraph == CAVEAT),
+        "{paragraphs:?}"
+    );
+    assert!(
+        paragraphs
+            .last()
+            .is_some_and(|last| last.ends_with(", permissions Guarded")),
+        "{paragraphs:?}"
+    );
+
+    let row = marks_of(&session("a").launch(guarded).screen_yolo(), false, false);
+    assert_eq!(row.permission.map(|(shield, _)| shield), Some(Shield::Yolo));
+
+    let yolo = agent(
+        "antigravity-acp",
+        json!("yolo"),
+        &["agy", "acp", "--dangerously-skip-permissions"],
+    );
+    assert_eq!(permission(&decoded(yolo.clone()), true), Some(Shield::Yolo));
+    assert_eq!(
+        described(yolo.clone(), true),
+        format!(
+            "{PROTOCOL_OBSERVED}\n\nLaunched as: {}",
+            described(yolo, false)
+        )
+    );
+}
+
+/// R-X3YRS, R-9V7NV, R-T2TN6: the latch arrives as a pushed change to a session that is already listed, and the row
+/// must redraw on its own; what the pure description decides must also be what the window draws, names for a screen
+/// reader and shows on hover. Specified, in the real main view: a listed Guarded Antigravity (ACP) row draws the plain
+/// shield and its track is named by the launch's description; after the helm pushes the same session with
+/// `screen_yolo`, the row draws the YOLO shield instead, the track is named by the observed description, and hovering
+/// the shield shows that same text.
+#[gpui::test]
+fn a_pushed_protocol_switch_redraws_a_direct_agents_row_as_yolo(cx: &mut TestAppContext) {
+    use super::tests::{change, listing_meta};
+
+    let launch = agent("antigravity-acp", json!("guarded"), &["agy", "acp"]);
+    let fixture = || session("a").launch(launch.clone());
+    let (mut fake, cx) = open_main(cx, vec![listing(&["a"], &[fixture()])]);
+    let track = format!("{ROW_ID_PREFIX}a{AGENT_ID_SUFFIX}");
+    let shielded = "session-row-a-permission:icons/permission-shielded.svg";
+    let yolo = "session-row-a-permission:icons/permission-yolo.svg";
+    assert!(cx.debug_bounds(shielded).is_some());
+    let nodes = frame(cx);
+    assert_eq!(
+        node(&nodes, &track).and_then(|track| track.label.as_deref()),
+        Some(described(launch.clone(), false).as_str())
+    );
+
+    fake.push(change(
+        listing_meta(&["a"], 1, false),
+        &[fixture().screen_yolo()],
+        &[],
+    ));
+    crate::test_support::settle(cx);
+    assert!(cx.debug_bounds(shielded).is_none());
+    let shield = cx.debug_bounds(yolo).expect("the YOLO shield is drawn");
+    let observed = described(launch, true);
+    let nodes = frame(cx);
+    assert_eq!(
+        node(&nodes, &track).and_then(|track| track.label.as_deref()),
+        Some(observed.as_str())
+    );
+    let help = super::row_tests::help_at(cx, "session-row-a", shield.center());
+    assert_eq!(help.as_deref(), Some(observed.as_str()));
 }
 
 /// R-B7Q33: "Every row except a shell's has one permission mark", beside one agent mark, and the old track was one node

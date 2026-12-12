@@ -46,7 +46,7 @@ use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity;
 use crate::marks::HarnessGlyph;
 use crate::permission::words;
-use crate::permission::{Shield, observed_yolo_mode, permission};
+use crate::permission::{ObservedYolo, Shield, observed_yolo, permission};
 use crate::theme::{self, Palette, Token, metrics};
 
 /// The id suffix of a row's host mark, after the row's open control id (`session-row-<key>-host`).
@@ -160,8 +160,9 @@ enum Piece {
 ///   rules can loosen it.
 /// - A command launch: `<its declared agent, or Command> — <its assertion> — <the command>`; a legacy session:
 ///   `Command — Unclassified … — <the command>`.
-/// - With status-line evidence of YOLO, the observation comes first (a red shield's text must not open with the safer
-///   launch mode), then `Launched as:` and the launch's own description, unchanged.
+/// - With observed evidence of YOLO (a status-line reading, or a direct agent's protocol reporting a switch), the
+///   observation comes first (a red shield's text must not open with the safer launch mode), then `Launched as:` and
+///   the launch's own description, unchanged, so a Guarded launch still says it started Guarded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Description {
     paragraphs: Vec<Vec<Piece>>,
@@ -177,11 +178,22 @@ impl Description {
         let said = |text: String| vec![Piece::Words(text)];
         let command = Piece::Value(HostText::from_host(launch.display_command()));
         let mut paragraphs = Vec::new();
-        if let Some(mode) = observed_yolo_mode(launch, screen_yolo) {
-            paragraphs.push(said(format!(
+        match observed_yolo(launch, screen_yolo) {
+            Some(ObservedYolo::StatusLine(mode)) => paragraphs.push(said(format!(
                 "YOLO observed on the agent's status line: {mode}. Best effort; allow rules, hooks and managed policy \
                  are not visible."
-            )));
+            ))),
+            // A direct agent's latch is its own report of a mode switch, not a screen reading, so the text says where
+            // the evidence came from instead of claiming a status line it never had (R-X3YRS). It names no mode: the
+            // listing carries only the flag. The status line's best-effort caveat is left out because a protocol
+            // report is not a sampled reading; the launch help that follows still warns that in-session switches can
+            // loosen a launch.
+            Some(ObservedYolo::Protocol) => paragraphs.push(said(
+                "YOLO observed: the agent reported over its protocol that it switched to a mode that can act \
+                 without asking."
+                    .to_owned(),
+            )),
+            None => {}
         }
         let launched_as = if paragraphs.is_empty() {
             ""
