@@ -1853,3 +1853,32 @@ No new trigger is needed.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-12 (claim 354802).
+
+### How can we verify Restart with a signed-in Grok Build 2.x?
+
+Farhelm's current Grok choice targets 1.x. You chose a separate Grok Build 2.x choice, keeping old sessions and
+requiring Restart to reopen the exact conversation with the saved permissions. If Farhelm mistakes a subagent's report
+for the user's, Restart could open the wrong conversation. It must also refuse an incompatible old command before
+stopping anything.
+
+I verified a separate copy of unified Grok 2.0.15. In two signed-out sessions in one folder, each had its own backend.
+The backend ran the hook, but only its parent Grok command carried the option for a private backend. The reports I saw
+included a conversation ID but no saved conversation path, even after switching conversations and submitting a prompt
+offline. Opening a specific conversation required sign-in. These observations don't establish what a successful turn
+saves or reports. The installed CLI is 1.0.106. Using the existing login would require a refresh, outside the agreed
+limits. I left the installation and login alone.
+
+I recommend providing an isolated, already authenticated 2.x test profile for the executor. That lets us verify the
+command and flags, Guarded under permissive defaults, YOLO and Custom, hook timing and fields, the private process that
+sent each report, child rejection, the exact saved files, prompt delivery, named starts, `/new`, Restart and independent
+cleanup in a shared folder. Include old-command compatibility where it can be proved. Keep credentials out of the
+answer.
+
+Alternatively, supply equivalent redacted observations for a specific 2.x version covering those checks. That avoids
+giving the executor account access but takes a hands-on run. If neither is available, I recommend deferring the switch.
+That leaves the existing 1.x integration in place. I propose no relaxation of the checks on who sent a report or which
+conversation it identifies.
