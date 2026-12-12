@@ -10,11 +10,12 @@
 //!   which preselects the row an exact word names ([`crate::launcher::search::Results::default`]).
 //!   Up and Down move the highlighted row, wrapping, and the list keeps it in view. Escape, or a press outside, closes
 //!   the results and keeps what was typed; Escape with them closed is the dialog's (it closes the launcher).
-//! - **Enter** on an empty field presses the main action unless Down moved its highlight into the empty pane.
-//!   In that case it takes the highlighted setup or template. With text, Enter reopens closed results, takes the highlighted row of open
-//!   ones, and does nothing when they offer no default row (their message stays). A vanished explicit choice consumes
-//!   Enter, keeps the query and shows an inline warning. A held Enter does nothing (R-9RDJC: "A held Enter never
-//!   launches"), so holding it after a pick cannot launch the pick.
+//! - **Enter** on an empty field takes the highlighted setup or template, or the main action if none is highlighted.
+//!   Either choice must have reached the screen. If narrowing removes the pick and Enter beats presentation of
+//!   the new action, Restart with explains the loss. With text, Enter reopens closed results, takes the highlighted
+//!   row of open ones, and does nothing when they offer no default row (their message stays). A vanished explicit
+//!   choice consumes Enter, keeps the query and shows an inline warning. A held Enter does nothing (R-9RDJC),
+//!   so holding it after a pick cannot launch the pick.
 //! - **Taking a row** (Enter or a click) makes the one edit it names through the same draft method a hand edit uses,
 //!   then empties the box and closes the results, with focus back in the box for the next word; choosing Custom moves
 //!   focus on to its flags, as choosing it by hand does. An agent type or model taken on the Command tab switches to
@@ -193,6 +194,9 @@ pub(super) struct SearchBox {
     start_highlight: Option<SetupSource>,
     /// Enter uses the displayed start row or main action. A resize can withdraw the row before its next frame is shown.
     start_enter_frame: ActionFrame<Option<SetupSource>>,
+    /// Explain a lost Restart with pick if Enter beats presentation of the new action. Only the
+    /// current snapshot can authorize Enter.
+    withdrawn_restart_choice: bool,
     /// The last child revealed by keyboard navigation, so drawing after a mouse wheel does not undo the scroll.
     pub(super) pane_revealed: Option<usize>,
     /// The setup or last template that filled the form. Hand edits leave its provenance visible until Reset.
@@ -253,9 +257,11 @@ impl Launcher {
         })
     }
 
-    /// Forget the keyboard's explicit result when starting a fresh search.
+    /// Forget the keyboard's explicit choice when the user closes the results or edits the field.
+    /// This includes any pick lost to a resize, since a later Enter is a new choice.
     pub(super) fn reset_search_highlight(&mut self) {
         self.search_box.typed_choice = None;
+        self.search_box.withdrawn_restart_choice = false;
         self.search_box.pane_revealed = None;
         self.search_box.recent_detail.get_mut().take();
     }
@@ -303,6 +309,7 @@ impl Launcher {
     ) {
         if self.search.text(cx).is_empty() && command_pane_fits(window) {
             self.search_box.refusal = None;
+            self.search_box.withdrawn_restart_choice = false;
             self.step_start_choice(arrow, cx);
             return;
         }
@@ -317,6 +324,17 @@ impl Launcher {
         cx.notify();
     }
 
+    /// Down may have picked a row since the last draw. Without invalidation a narrow frame with no
+    /// highlight could reuse the main action shown before Down. Check for that loss both on
+    /// redraw and at Enter, whichever sees the new width first.
+    fn withdraw_start_choice(&mut self) {
+        if self.search_box.start_highlight.take().is_some() {
+            self.search_box.start_enter_frame.clear();
+            self.search_box.withdrawn_restart_choice =
+                matches!(self.draft.mode, Mode::RestartWith(_));
+        }
+    }
+
     /// Enter in the box (see the module docs). `held` is an auto-repeat, which does nothing.
     pub(super) fn search_enter(&mut self, held: bool, window: &mut Window, cx: &mut Context<Self>) {
         if held {
@@ -324,16 +342,22 @@ impl Launcher {
         }
         // Literally empty, as the old check was: a box holding only spaces is a query, and never launches.
         if self.search.text(cx).is_empty() {
-            let row = command_pane_fits(window)
-                .then(|| self.search_box.start_highlight.clone())
-                .flatten();
-            if !matches!(self.draft.mode, Mode::RestartWith(_))
-                && !self
-                    .search_box
-                    .start_enter_frame
-                    .current()
-                    .is_some_and(|frame| frame.shown() == Some(&row))
+            if !command_pane_fits(window) {
+                self.withdraw_start_choice();
+            }
+            let row = self.search_box.start_highlight.clone();
+            // Enter can take only the row or main action the user saw. An arrow step or a resize can change
+            // that choice before presentation. Even a visible Stop and restart warning cannot tell us whether
+            // the user meant to stop the agent or apply a template.
+            if !self
+                .search_box
+                .start_enter_frame
+                .current()
+                .is_some_and(|frame| frame.shown() == Some(&row))
             {
+                if self.search_box.withdrawn_restart_choice {
+                    self.refuse_stale_choice(None, window, cx);
+                }
                 return;
             }
             if let Some(row) = row {
@@ -689,11 +713,12 @@ impl Launcher {
         true
     }
 
-    /// Move already-open results to the presentation that fits a resized window, retaining the query and choice.
+    /// Move open results between the pane and popover without losing the query or choice. Every draw also
+    /// captures what Enter on an empty field would do, since an arrow step or losing the pane can change it.
     pub(super) fn reflow_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wide = command_pane_fits(window);
         if !wide {
-            self.search_box.start_highlight = None;
+            self.withdraw_start_choice();
         }
         let inline = self.search_box.inline_results;
         if self.search_open(window, cx) && wide != inline {
@@ -702,16 +727,19 @@ impl Launcher {
             self.search_box.typed_choice = choice;
             self.open_search(window, cx);
         }
-        if !matches!(self.draft.mode, Mode::RestartWith(_)) {
-            if self.search.text(cx).is_empty() {
-                self.search_box.start_enter_frame.capture(
-                    self.search_box.start_highlight.clone(),
-                    (),
-                    window,
-                );
-            } else {
-                self.search_box.start_enter_frame.clear();
+        if self.search.text(cx).is_empty() {
+            let frame = self.search_box.start_enter_frame.capture(
+                self.search_box.start_highlight.clone(),
+                (),
+                window,
+            );
+            // The window can even widen again before presentation. Only a shown action supersedes the lost pick.
+            if frame.shown().is_some() {
+                self.search_box.withdrawn_restart_choice = false;
             }
+        } else {
+            self.search_box.start_enter_frame.clear();
+            self.search_box.withdrawn_restart_choice = false;
         }
     }
 

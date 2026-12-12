@@ -1303,6 +1303,145 @@ fn the_empty_field_can_apply_a_template_and_reset_its_source(cx: &mut TestAppCon
     assert_eq!(selected_state(cx, "launcher-template-partial"), Some(false));
 }
 
+/// Show a valid Restart with edit and the empty command field. Enter can already stop a working agent,
+/// and the first template would undo the edit, so either action is observable.
+fn restart_with_template(
+    cx: &mut TestAppContext,
+) -> (farhelm_helm_client::fake::FakeHelm, &mut VisualTestContext) {
+    let (mut helm, cx) = super::entry_tests::window_on(
+        cx,
+        Some("a"),
+        fixture_hosts(&[0, 4, 8, 10]),
+        vec![yolo_templates()],
+    );
+    assert!(cx.update(|window, cx| super::entry::open_restart_with("a", window, cx)));
+    cx.simulate_resize(gpui::size(gpui::px(1080.), gpui::px(900.)));
+    // An empty catalog would reject the stored High effort, so even an unintended restart would send nothing.
+    answer_catalog(
+        &mut helm,
+        cx,
+        Some(serde_json::json!([{ "id": "gpt-5", "harness": "codex", "efforts": ["high"] }])),
+    );
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Codex));
+    assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Yolo));
+    test_support::click(cx, "launcher-permissions-Guarded");
+    assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Guarded));
+    assert_eq!(
+        super::view_tests::launch_help(cx).as_deref(),
+        Some(
+            "Stop and restart: stop the working agent, then relaunch this session with these settings"
+        ),
+        "the edited draft must be ready to stop a working agent"
+    );
+    test_support::click(cx, "launcher-search-row");
+    test_support::show_next_frame(cx);
+    assert!(search_focused(cx));
+    assert_eq!(search_text(cx), "");
+    assert_eq!(
+        selected_state(cx, "launcher-template-yolo-codex"),
+        Some(false)
+    );
+    (helm, cx)
+}
+
+/// A shown template still takes Enter away from Stop and restart. Its edits leave the field ready for
+/// another choice, even when applying the template restores the session's original permissions.
+#[gpui::test]
+fn restart_with_enter_applies_a_shown_template_without_restarting(cx: &mut TestAppContext) {
+    let (mut helm, cx) = restart_with_template(cx);
+    keys(cx, "down");
+    test_support::show_next_frame(cx);
+    assert_eq!(
+        selected_state(cx, "launcher-template-yolo-codex"),
+        Some(true)
+    );
+    assert!(search_focused(cx));
+    keys(cx, "enter");
+    assert!(super::launch_tests::sent_to(&mut helm, cx, "/api/sessions/a/restart").is_empty());
+    assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Yolo));
+    assert!(search_focused(cx));
+    assert_eq!(search_text(cx), "");
+}
+
+/// Lose the pick before it even gets drawn. The frame shown before Down and the narrow one waiting
+/// for presentation both have no highlight, but Down withdrew permission to take the main action.
+fn narrow_before_down_is_drawn(cx: &mut VisualTestContext) {
+    // GPUI's test window draws at the end of an update. Separate updates would draw the wide highlight.
+    cx.update(|window, cx| {
+        assert!(window.dispatch_keystroke(gpui::Keystroke::parse("down").unwrap(), cx));
+        window.resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        window.bounds_changed(cx);
+    });
+    settle(cx);
+    assert_eq!(name_of(cx, "launcher-search-refusal"), None);
+    assert!(cx.debug_bounds("launcher-command-pane").is_none());
+    assert!(search_focused(cx));
+}
+
+/// Down takes Enter away from Stop and restart immediately. Even a drag back across the width threshold
+/// and back again cannot dismiss the lost pick before the user sees what Enter does now.
+#[gpui::test]
+fn narrowing_before_down_is_drawn_cannot_restart(cx: &mut TestAppContext) {
+    let (mut helm, cx) = restart_with_template(cx);
+    let before = draft(cx);
+    narrow_before_down_is_drawn(cx);
+    // Draw both layouts again without presenting either. Widening must leave the dismissed row unselected.
+    cx.simulate_resize(gpui::size(gpui::px(1080.), gpui::px(900.)));
+    assert_eq!(
+        selected_state(cx, "launcher-template-yolo-codex"),
+        Some(false)
+    );
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    assert_eq!(name_of(cx, "launcher-search-refusal"), None);
+    assert!(cx.debug_bounds("launcher-command-pane").is_none());
+    assert!(search_focused(cx));
+    cx.simulate_keystrokes("enter");
+    assert!(super::launch_tests::sent_to(&mut helm, cx, "/api/sessions/a/restart").is_empty());
+    assert_eq!(draft(cx), before);
+    assert_stale_choice(cx, "");
+}
+
+/// Replace with can retire the source session. Enter after Down must wait for the new main action
+/// even if the window never had a chance to draw the highlighted template.
+#[gpui::test]
+fn narrowing_before_down_is_drawn_cannot_replace(cx: &mut TestAppContext) {
+    let source = super::draft_tests::session(super::view_tests::codex(None, None, None));
+    let (mut helm, cx) =
+        launcher_with_templates_on(cx, None, LaunchDraft::replace_with("a", &source, Some(1)));
+    cx.simulate_resize(gpui::size(gpui::px(1080.), gpui::px(900.)));
+    answer_catalog(&mut helm, cx, Some(serde_json::json!([])));
+    test_support::show_next_frame(cx);
+    assert!(search_focused(cx));
+    assert_eq!(search_text(cx), "");
+    assert_eq!(selected_state(cx, "launcher-template-partial"), Some(false));
+    let before = draft(cx);
+    narrow_before_down_is_drawn(cx);
+    let route = "/api/sessions/a/replace";
+    cx.simulate_keystrokes("enter");
+    assert!(super::launch_tests::sent_to(&mut helm, cx, route).is_empty());
+    assert_eq!(draft(cx), before);
+    assert!(search_focused(cx));
+    keys(cx, "enter");
+    assert_eq!(super::launch_tests::sent_to(&mut helm, cx, route).len(), 1);
+}
+
+/// In Restart with the main action itself gives permission to stop a working agent. Enter on a highlighted
+/// template as the window narrows must explain the lost choice without giving that permission. A fresh Enter
+/// after presentation restarts with the user's Guarded edit, even though the template would have selected YOLO.
+#[gpui::test]
+fn narrowing_restart_with_cannot_turn_a_template_pick_into_a_stop(cx: &mut TestAppContext) {
+    let (mut helm, cx) = restart_with_template(cx);
+    let restart = narrow_over_template(
+        &mut helm,
+        cx,
+        "launcher-template-yolo-codex",
+        "/api/sessions/a/restart",
+    );
+    let body = restart.body.expect("a restart carries a body");
+    assert_eq!(body["with"]["permissions"], "guarded");
+    assert_eq!(body["stop_if_running"], true);
+}
+
 /// A resize can hide the template that Enter was about to apply. Replace with must wait until the main action is shown.
 #[gpui::test]
 fn narrowing_replace_with_cannot_turn_a_template_pick_into_a_launch(cx: &mut TestAppContext) {
@@ -1329,23 +1468,52 @@ fn narrowing_clone_cannot_turn_a_template_pick_into_a_launch(cx: &mut TestAppCon
     assert_narrowing_drops_enter(cx, LaunchDraft::clone_of(&source, Some(1)), "/api/sessions");
 }
 
-/// Send one Enter after the pane was withdrawn, then a fresh Enter after the main action reaches the screen.
+/// In New, Clone and Replace with, Enter meant for a template hidden by narrowing must not submit the draft.
+/// Each caller supplies a complete draft so validation alone cannot prevent the unintended launch.
 fn assert_narrowing_drops_enter(cx: &mut TestAppContext, draft: LaunchDraft, route: &str) {
     let (mut helm, cx) = launcher_with_templates_on(cx, None, draft);
     cx.simulate_resize(gpui::size(gpui::px(1080.), gpui::px(900.)));
     answer_catalog(&mut helm, cx, Some(serde_json::json!([])));
+    narrow_over_template(&mut helm, cx, "launcher-template-partial", route);
+}
+
+/// Enter before the narrow frame is shown must neither apply the template nor submit the draft. Return the one
+/// request a fresh Enter sends after presentation so the caller can check what it authorized.
+fn narrow_over_template(
+    helm: &mut farhelm_helm_client::fake::FakeHelm,
+    cx: &mut VisualTestContext,
+    template: &str,
+    route: &str,
+) -> farhelm_helm_client::fake::FakeCommand {
     assert!(search_focused(cx));
+    assert_eq!(search_text(cx), "");
     keys(cx, "down");
     test_support::show_next_frame(cx);
-    assert_eq!(selected_state(cx, "launcher-template-partial"), Some(true));
+    assert_eq!(selected_state(cx, template), Some(true));
+    assert!(search_focused(cx));
+    let before = draft(cx);
+    let restart = matches!(before.mode, super::draft::Mode::RestartWith(_));
 
     cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
-    cx.simulate_keystrokes("enter");
-    assert!(super::launch_tests::sent_to(&mut helm, cx, route).is_empty());
+    // Draw the narrow frame without presenting it. Losing the pane alone should say nothing.
+    assert_eq!(name_of(cx, "launcher-search-refusal"), None);
     assert!(cx.debug_bounds("launcher-command-pane").is_none());
     assert!(search_focused(cx));
+
+    // Raw input beats presentation. The keys helper below shows the narrow frame first.
+    cx.simulate_keystrokes("enter");
+    assert!(super::launch_tests::sent_to(helm, cx, route).is_empty());
+    assert!(cx.debug_bounds("launcher-command-pane").is_none());
+    assert_eq!(draft(cx), before);
+    if restart {
+        assert_stale_choice(cx, "");
+    } else {
+        assert!(search_focused(cx));
+    }
     keys(cx, "enter");
-    assert_eq!(super::launch_tests::sent_to(&mut helm, cx, route).len(), 1);
+    let mut sent = super::launch_tests::sent_to(helm, cx, route);
+    assert_eq!(sent.len(), 1);
+    sent.pop().unwrap()
 }
 
 /// Resizing preserves the query and its highlighted choice while moving between the pane and the popover. A press
