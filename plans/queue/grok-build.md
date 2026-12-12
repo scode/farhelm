@@ -1907,102 +1907,136 @@ found: anything a check has to add goes in its disposable folder or is removed a
 turns, and leave live Farhelm alone. Nothing about the checks on who sent a report or which conversation it names is
 relaxed.
 
-## Blocked
+### 2026-12-12: answer to a blocked question
 
-Blocked on 2026-12-12 (claim dd1252).
+The question, as the executor put it:
 
-### What should count as proof that Grok Build can resume this conversation?
-
-You chose a separate Grok Build 2.x agent and required Restart to reopen exactly the session's own conversation. You
-also authorized signed-in checks. On 2.0.15 I reopened a new conversation by ID and got its code word back. That shows
-the CLI can do it. Farhelm still needs to verify the target **before stopping the running agent**. Getting this wrong
-could append work to another conversation.
-
-I recommend approving both changes below for 2.x. They let Farhelm check the saved conversation and the process that
-reported it. They require support for Grok's database and a specific process layout. A change to either can make Restart
-unavailable until Farhelm catches up. Keep refusing Restart if verification fails. Keep all old Grok checks and the
-separate compatibility requirement. This test establishes no 1.x compatibility.
-
-The alternative is to defer the switch until Grok supplies verifiable evidence under the approved rules. Shipping
-without Restart would drop a requirement. No code has shipped.
-
-#### Which files can Farhelm check?
-
-A fresh start reported the ID. After the first reply the hook gave the absolute path of a transcript. Its entries
-contained only role and message. The ID occurred in the path alone. Two files elsewhere in the same Grok store held the
-ID and agreed on which saved state to load. Neither path came from the hook. Checking the metadata alone could miss a
-deleted or replaced conversation database.
-
-**R-MJ1HM today** (the plan already approves adding “and timestamp”)
-
-> At Restart, missing or mismatched Grok evidence withdraws the offer but keeps the selected UUID; Farhelm never derives
-> a path, scans Grok history or picks another conversation.
-
-**Proposed R-MJ1HM**
-
-> At Restart, missing or mismatched Grok evidence withdraws the offer but keeps the selected UUID and timestamp. Farhelm
-> never scans Grok history, picks another conversation or derives a transcript path. Only the companion records in
-> R-BJG3D may be located relative to the exact reported path, solely to verify the reported UUID.
-
-**R-BJG3D today**
-
-> A Grok UUID is resumable only while its exact updates file starts with a matching record and its sibling summary is a
-> complete bounded document with the same UUID; a valid prefix is not enough.
+> Blocked on 2026-12-12 (claim dd1252).
 >
-> Readiness requires the bounded no-follow first record of the exact reported absolute updates.jsonl to use the observed
-> `_x.ai/session/update` method and carry the UUID at `params.sessionId`. Its sibling summary.json must be a complete,
-> bounded UTF-8 JSON document carrying the same UUID at `info.id`. Farhelm checks that pair at report admission and
-> immediately before Resume (R-WAVPT).
-
-The approved replacement still requires “matching evidence at the exact reported absolute path” and verification of “the
-UUID in every required record”.
-
-**Proposed R-BJG3D**
-
-> At admission and immediately before Resume, bounded no-follow reads must verify the exact reported absolute path and
-> the selected UUID against the saved conversation. The existing locator requires the updates and summary pair. For Grok
-> Build 2.x the transcript lacks an embedded UUID, so the two saved session records must both verify it (detail). A
-> filename alone never suffices.
+> ### What should count as proof that Grok Build can resume this conversation?
 >
-> For the existing locator, the first record of the exact reported absolute updates.jsonl must use the
-> `_x.ai/session/update` method and carry the UUID at `params.sessionId`. Its sibling summary.json must be a complete,
-> bounded UTF-8 JSON document carrying the same UUID at `info.id`.
+> You chose a separate Grok Build 2.x agent and required Restart to reopen exactly the session's own conversation. You
+> also authorized signed-in checks. On 2.0.15 I reopened a new conversation by ID and got its code word back. That shows
+> the CLI can do it. Farhelm still needs to verify the target **before stopping the running agent**. Getting this wrong
+> could append work to another conversation.
 >
-> For Grok Build 2.x require a readable, nonempty transcript in the verified format at the exact reported absolute path
-> ending in `agent-host/projects/<project>/agent-transcripts/<UUID>/<UUID>.jsonl`. Both UUIDs must match the selected
-> UUID. Only then may Farhelm check `sessions/<UUID>/meta.json` and `sessions/<UUID>/session.sqlite` under that same
-> `agent-host` directory, including committed changes in the database's write-ahead log. The complete bounded metadata
-> and database manifest must both name that UUID and agree on the saved root, which must exist in the database. Never
-> modify vendor files, accept a prefix of a metadata document or retry a failed verification under another layout
-> (R-WAVPT).
-
-#### Which process owns the report?
-
-A nested Grok reported a new conversation without a child marker. The process check matters even when the report looks
-like the user's. On 2.0.15 the process that ran the hook was a Node backend. Only the Grok program launching it carried
-`--no-leader`. In a separate signed-out comparison the shared backend had the same apparent local-mode flags and
-survived both windows closing. The private backend listened on a socket named for the launching Grok process. I
-recommend requiring both pieces of evidence together and refusing any unverified layout.
-
-**R-ZWC3B today**
-
-> Grok uses the positional corridor, and its emitter, under the session's terminal, must carry a standalone
-> `--no-leader` in its option region (before any `--`).
+> I recommend approving both changes below for 2.x. They let Farhelm check the saved conversation and the process that
+> reported it. They require support for Grok's database and a specific process layout. A change to either can make
+> Restart unavailable until Farhelm catches up. Keep refusing Restart if verification fails. Keep all old Grok checks
+> and the separate compatibility requirement. This test establishes no 1.x compatibility.
 >
-> Farhelm attributes a Grok report to the process that ran the hook, after skipping hook trampolines. Missing emitter
-> argv, or the option beyond the `--` boundary, cannot establish that the emitter uses an owned backend.
-
-The approved replacement still requires an ownership option on the reporting process itself whenever an option is
-needed. It allows an optionless invocation only with a guarantee of a session-local backend.
-
-**Proposed R-ZWC3B**
-
-> Grok uses positional attribution under the session's terminal. Old Grok requires the emitter's own `--no-leader`. Grok
-> Build 2.x requires proof from both the emitter and its immediate Grok launcher (detail). Missing or ambiguous proof
-> refuses the report, including on pin replacement.
+> The alternative is to defer the switch until Grok supplies verifiable evidence under the approved rules. Shipping
+> without Restart would drop a requirement. No code has shipped.
 >
-> Pin the process that ran the hook after skipping hook trampolines. For Grok Build 2.x require the emitter's own
-> verified private backend options and a `--listen` socket bound by the verified CLI layout to the process ID of the
-> Grok invocation that started it through its verified launcher. That invocation must itself carry `--no-leader`.
-> Require each option as a standalone argument before any `--` on its own process. A wrapper's option or a more distant
-> ancestor's option never counts. Never accept a shared backend.
+> #### Which files can Farhelm check?
+>
+> A fresh start reported the ID. After the first reply the hook gave the absolute path of a transcript. Its entries
+> contained only role and message. The ID occurred in the path alone. Two files elsewhere in the same Grok store held
+> the ID and agreed on which saved state to load. Neither path came from the hook. Checking the metadata alone could
+> miss a deleted or replaced conversation database.
+>
+> **R-MJ1HM today** (the plan already approves adding “and timestamp”)
+>
+>> At Restart, missing or mismatched Grok evidence withdraws the offer but keeps the selected UUID; Farhelm never
+>> derives a path, scans Grok history or picks another conversation.
+>
+> **Proposed R-MJ1HM**
+>
+>> At Restart, missing or mismatched Grok evidence withdraws the offer but keeps the selected UUID and timestamp.
+>> Farhelm never scans Grok history, picks another conversation or derives a transcript path. Only the companion records
+>> in R-BJG3D may be located relative to the exact reported path, solely to verify the reported UUID.
+>
+> **R-BJG3D today**
+>
+>> A Grok UUID is resumable only while its exact updates file starts with a matching record and its sibling summary is a
+>> complete bounded document with the same UUID; a valid prefix is not enough.
+>>
+>> Readiness requires the bounded no-follow first record of the exact reported absolute updates.jsonl to use the
+>> observed `_x.ai/session/update` method and carry the UUID at `params.sessionId`. Its sibling summary.json must be a
+>> complete, bounded UTF-8 JSON document carrying the same UUID at `info.id`. Farhelm checks that pair at report
+>> admission and immediately before Resume (R-WAVPT).
+>
+> The approved replacement still requires “matching evidence at the exact reported absolute path” and verification of
+> “the UUID in every required record”.
+>
+> **Proposed R-BJG3D**
+>
+>> At admission and immediately before Resume, bounded no-follow reads must verify the exact reported absolute path and
+>> the selected UUID against the saved conversation. The existing locator requires the updates and summary pair. For
+>> Grok Build 2.x the transcript lacks an embedded UUID, so the two saved session records must both verify it (detail).
+>> A filename alone never suffices.
+>>
+>> For the existing locator, the first record of the exact reported absolute updates.jsonl must use the
+>> `_x.ai/session/update` method and carry the UUID at `params.sessionId`. Its sibling summary.json must be a complete,
+>> bounded UTF-8 JSON document carrying the same UUID at `info.id`.
+>>
+>> For Grok Build 2.x require a readable, nonempty transcript in the verified format at the exact reported absolute path
+>> ending in `agent-host/projects/<project>/agent-transcripts/<UUID>/<UUID>.jsonl`. Both UUIDs must match the selected
+>> UUID. Only then may Farhelm check `sessions/<UUID>/meta.json` and `sessions/<UUID>/session.sqlite` under that same
+>> `agent-host` directory, including committed changes in the database's write-ahead log. The complete bounded metadata
+>> and database manifest must both name that UUID and agree on the saved root, which must exist in the database. Never
+>> modify vendor files, accept a prefix of a metadata document or retry a failed verification under another layout
+>> (R-WAVPT).
+>
+> #### Which process owns the report?
+>
+> A nested Grok reported a new conversation without a child marker. The process check matters even when the report looks
+> like the user's. On 2.0.15 the process that ran the hook was a Node backend. Only the Grok program launching it
+> carried `--no-leader`. In a separate signed-out comparison the shared backend had the same apparent local-mode flags
+> and survived both windows closing. The private backend listened on a socket named for the launching Grok process. I
+> recommend requiring both pieces of evidence together and refusing any unverified layout.
+>
+> **R-ZWC3B today**
+>
+>> Grok uses the positional corridor, and its emitter, under the session's terminal, must carry a standalone
+>> `--no-leader` in its option region (before any `--`).
+>>
+>> Farhelm attributes a Grok report to the process that ran the hook, after skipping hook trampolines. Missing emitter
+>> argv, or the option beyond the `--` boundary, cannot establish that the emitter uses an owned backend.
+>
+> The approved replacement still requires an ownership option on the reporting process itself whenever an option is
+> needed. It allows an optionless invocation only with a guarantee of a session-local backend.
+>
+> **Proposed R-ZWC3B**
+>
+>> Grok uses positional attribution under the session's terminal. Old Grok requires the emitter's own `--no-leader`.
+>> Grok Build 2.x requires proof from both the emitter and its immediate Grok launcher (detail). Missing or ambiguous
+>> proof refuses the report, including on pin replacement.
+>>
+>> Pin the process that ran the hook after skipping hook trampolines. For Grok Build 2.x require the emitter's own
+>> verified private backend options and a `--listen` socket bound by the verified CLI layout to the process ID of the
+>> Grok invocation that started it through its verified launcher. That invocation must itself carry `--no-leader`.
+>> Require each option as a standalone argument before any `--` on its own process. A wrapper's option or a more distant
+>> ancestor's option never counts. Never accept a shared backend.
+
+The maintainer's answer:
+
+### Answer: approve both proposed rule changes for Grok Build 2.x
+
+The landing monitor answered this block on the maintainer's behalf, under the maintainer's standing instruction to make
+a call on any block that is not a huge issue and record it for later review. A later change of mind is a follow-up, not
+a reason to stop the plan.
+
+Restart of a Grok Build 2.x session reopens its own conversation only after Farhelm has verified, before stopping the
+running agent, that the saved conversation and the process that reported it are the session's own. Grok 2.x saves a
+conversation and runs its hook differently from 1.x: the transcript the hook names carries the conversation's ID only in
+its path, and the process that runs the hook is a backend whose ownership shows on the Grok program that started it, not
+on itself. Deferring the switch would drop Restart, which the maintainer required, so the executor's recommendation is
+taken:
+
+- **Which files Farhelm checks (R-MJ1HM, R-BJG3D).** Approved as proposed. For Grok Build 2.x, Farhelm verifies the
+  exact reported transcript path and its two UUIDs, then the two saved session records (the metadata and the session
+  database, including committed changes in its write-ahead log) under the same `agent-host` directory, located only
+  relative to that reported path and only to verify the reported UUID. Both must name the UUID and agree on the saved
+  root. Farhelm still never scans Grok history, picks another conversation or modifies vendor files, and a failed check
+  withdraws Restart rather than retrying under another layout. The old Grok locator keeps its current checks.
+- **Which process owns the report (R-ZWC3B).** Approved as proposed. For Grok Build 2.x, a report counts only with both
+  pieces of evidence: the reporting backend's own private-backend options with a `--listen` socket bound to the process
+  ID of the Grok invocation that started it, and that immediate Grok invocation carrying a standalone `--no-leader`
+  before any `--`. A wrapper's or more distant ancestor's option never counts, a shared backend is never accepted, and
+  missing or ambiguous proof refuses the report. Old Grok keeps requiring the emitter's own `--no-leader`.
+
+This does not relax who may report for a session or which conversation a report may name: it requires 2.x's evidence
+where 2.x puts it, in addition to what was already required. Restart stays unavailable whenever verification fails, and
+when Grok changes its database or process layout until Farhelm catches up; say so where the user sees Restart withheld.
+Keep all old Grok checks and the separate requirement for proving 1.x compatibility, which this test did not establish.
