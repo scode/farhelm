@@ -664,34 +664,62 @@ Planned wording for this case
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-12 (claim 30f523).
+### 2026-12-12: answer to a blocked question
 
-### How should Farhelm handle an Antigravity conversation ID too large for queued work?
+The question, as the executor put it:
 
-PR 04 is meant to keep a busy Antigravity (ACP) session recoverable. If the agent falls behind on input, automatic
-replies can pile up until Farhelm saves a session it can't reopen after a disconnect or supervisor restart. You asked to
-slow incoming work, preserve accepted messages and stop for a decision if that proved substantially more complex than
-expected.
+> Blocked on 2026-12-12 (claim 30f523).
+>
+> ### How should Farhelm handle an Antigravity conversation ID too large for queued work?
+>
+> PR 04 is meant to keep a busy Antigravity (ACP) session recoverable. If the agent falls behind on input, automatic
+> replies can pile up until Farhelm saves a session it can't reopen after a disconnect or supervisor restart. You asked
+> to slow incoming work, preserve accepted messages and stop for a decision if that proved substantially more complex
+> than expected.
+>
+> Waiting for earlier messages to drain works only if the next batch fits on its own. The agent can return a long
+> conversation ID at startup or Restart. Farhelm repeats it in every prompt. With a 256 KiB ID, 16 one-character prompts
+> held during startup produce over 4 MiB at once, even starting from an empty queue. Each fits separately, but the
+> pending message budget is 2 MiB. With a 1 MiB ID even one prompt exceeds the host's limit. These are examples the code
+> accepts. We haven't seen Antigravity do this in practice.
+>
+> Should Farhelm limit the IDs it accepts for work, or keep supporting every individually sendable prompt?
+>
+> - **Limit IDs.** Apply the 128-byte limit used by `/clear` when opening or resuming a conversation. Fail setup visibly
+>   if the ID is unusable. Keep older saved sessions readable and their transcripts available. If an existing ID exceeds
+>   the limit, refuse further work and show which prompts remain unsent. This can prevent continuing a session whose
+>   shorter prompts used to work.
+> - **Send in smaller batches.** Keep accepting long IDs when each message fits. Resume sending as the agent catches up,
+>   including after reconnecting halfway through a batch. This preserves more sessions but requires new decisions about
+>   prompt order, cancellation and `/clear` while part of a batch is still waiting. A message too large to send on its
+>   own still needs a visible failure and an account of unsent work.
+>
+> I recommend limiting IDs, keeping already accepted messages intact and reporting any that cannot be sent. This keeps
+> the same size limit across startup, Restart and `/clear` without adding a second way of scheduling prompts. The first
+> three drafts are open. PRs 04 through 06 are waiting on this decision.
 
-Waiting for earlier messages to drain works only if the next batch fits on its own. The agent can return a long
-conversation ID at startup or Restart. Farhelm repeats it in every prompt. With a 256 KiB ID, 16 one-character prompts
-held during startup produce over 4 MiB at once, even starting from an empty queue. Each fits separately, but the pending
-message budget is 2 MiB. With a 1 MiB ID even one prompt exceeds the host's limit. These are examples the code accepts.
-We haven't seen Antigravity do this in practice.
+The maintainer's answer:
 
-Should Farhelm limit the IDs it accepts for work, or keep supporting every individually sendable prompt?
+### Answer: limit Antigravity conversation IDs to the 128-byte `/clear` limit
 
-- **Limit IDs.** Apply the 128-byte limit used by `/clear` when opening or resuming a conversation. Fail setup visibly
-  if the ID is unusable. Keep older saved sessions readable and their transcripts available. If an existing ID exceeds
-  the limit, refuse further work and show which prompts remain unsent. This can prevent continuing a session whose
-  shorter prompts used to work.
-- **Send in smaller batches.** Keep accepting long IDs when each message fits. Resume sending as the agent catches up,
-  including after reconnecting halfway through a batch. This preserves more sessions but requires new decisions about
-  prompt order, cancellation and `/clear` while part of a batch is still waiting. A message too large to send on its own
-  still needs a visible failure and an account of unsent work.
+The landing monitor answered this block on the maintainer's behalf, under the maintainer's standing instruction to make
+a call on any block that is not a huge issue and record it for later review. A later change of mind is a follow-up, not
+a reason to stop the plan.
 
-I recommend limiting IDs, keeping already accepted messages intact and reporting any that cannot be sent. This keeps the
-same size limit across startup, Restart and `/clear` without adding a second way of scheduling prompts. The first three
-drafts are open. PRs 04 through 06 are waiting on this decision.
+The executor's recommendation is taken. When Farhelm opens or resumes an Antigravity (ACP) conversation, it applies the
+same 128-byte limit to the conversation ID that `/clear` already uses:
+
+- A new or restarted session whose agent returns a longer ID fails setup visibly instead of accepting work it could not
+  deliver.
+- Older saved sessions stay readable and keep their transcripts.
+- A saved session whose ID is already over the limit refuses further work and shows which accepted prompts remain
+  unsent. Accepted messages are never dropped silently.
+
+This keeps one size limit across startup, Restart and `/clear`, and needs no second way of scheduling prompts. Such IDs
+have not been seen from Antigravity in practice, so the sessions this could stop are hypothetical today. Sending in
+smaller batches stays a possible follow-up if long IDs ever show up.
+
+Module rules may change in the plan's PRs as usual. If the limit turns out to need a change to a product rule, block
+again with the rule's ID, its current text and the proposed wording.

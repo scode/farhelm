@@ -5,7 +5,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 90de93] `visible-control-actions.md` — Use the action shown in settings and launch dialogs
 - [in-flight 9a46a0] `safe-session-replacement.md` — Protect sessions and tabs during Delete and Replace
 - [in-flight 8387ea] `host-credentials-and-cleanup.md` — Protect host credentials and installations
-- [blocked] `agent-launch-and-mode.md` — Show what will launch and enforce Guarded mode
+- [pending] `agent-launch-and-mode.md` — Show what will launch and enforce Guarded mode
 - [pending] `agent-run-cleanup.md` — Find and stop the right agent processes
 - [pending] `permission-request-integrity.md` — Keep permission requests complete and answers deliberate
 - [in-flight 30f0ef] `link-and-tunnel-consent.md` — Show the right destination before opening a link
