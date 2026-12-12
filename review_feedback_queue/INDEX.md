@@ -80,11 +80,6 @@ consequences.
   shortcut bindings when options reorder under the same request ID (and its R-N40W8 tests miss reordered options).
   Recovery can reuse the request number for a different approval and retain the old shortcuts.
 
-- [`trailing-direct-agent-markdown-link-spoofing.md`](trailing-direct-agent-markdown-link-spoofing.md) — Per-span
-  markdown link detection in direct-agent transcripts allows pixel-identical URL spoofing with zero hover disclosure and
-  bypasses adjacent-escape link suppression (R-Z6HX9 / R-TVR0D). The new tunnel gesture also uses links split by
-  Markdown styling, including links touching visible escapes.
-
 - [`trailing-direct-agent-remote-loopback-opens-undisclosed.md`](trailing-direct-agent-remote-loopback-opens-undisclosed.md)
   — On macOS, clicking a remote direct agent's loopback URL before the background tunnels fetch completes (or after it
   fails) opens local `localhost` without the required R-99F5K hover disclosure (borderline `highest`/`high`). Cmd-click
@@ -862,8 +857,8 @@ consequences.
 - [`trailing-tunnel-approval-failure.md`](trailing-tunnel-approval-failure.md) — The promise to report browser failures
   misses opens from approval cards.
 
-- [`trailing-tunnel-gesture-summary.md`](trailing-tunnel-gesture-summary.md) — The link rules omit gesture safeguards
-  and the terminal setting that gives clicks to the program.
+- [`trailing-tunnel-gesture-summary.md`](trailing-tunnel-gesture-summary.md) — The rules for opening web links and
+  offering tunnels omit the setting that passes clicks only to the terminal program.
 
 - [`trailing-tunnel-overlay.md`](trailing-tunnel-overlay.md) — A floating indicator can cover part of the warning about
   where a tunnel opens.

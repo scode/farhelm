@@ -51311,3 +51311,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: implemented in `vrplkvnouwtzvmwxmqsspvrlqnvkqkvq` on
   `plan/host-credentials-and-cleanup/09-takeover-cleanup` ([#5339](https://github.com/scode/farhelm/pull/5339/changes)).
+
+## trailing-direct-agent-markdown-link-spoofing.md
+
+- Outcome: `fix code`.
+- Assessment: In a direct agent's reply, one continuous address can open just the first part of the hostname. A file
+  path can also be cut short. Confirmed. The app renders plain and bold heading text identically but checks links and
+  nearby escapes separately for each piece. A hover may underline only the prefix. R-NFHM0 describes the split without
+  exempting it from R-Z6HX9 or R-2VP7A.
+- Decision: Read the whole visible address across formatting changes. Leave ambiguous fragments unclickable. The
+  maintainer requires “a gate on actual complexity”.
+- Completion criteria: Check the whole displayed row. Link only complete addresses and paths, suppress ambiguous
+  fragments, and test visible escapes on either side across formatting changes, including tunnel clicks. If execution
+  reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
+  continue the drain. No line-count gate.
+- Execution: change `swvzozpotmutlzxnrzkstlpuwzltsrto`, bookmark `plan/link-and-tunnel-consent/01-whole-links`,
+  [#5327](https://github.com/scode/farhelm/pull/5327/changes).

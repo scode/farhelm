@@ -2428,6 +2428,59 @@ fn a_link_inside_escaped_text_stays_escaped_and_plain(cx: &mut TestAppContext) {
     assert_eq!(h.cx.opened_url().as_deref(), Some("https://ok.example/"));
 }
 
+/// **Why** A heading can draw its bold and plain spans identically. Treating the first span as a complete address
+/// can open a different host from the one the user sees.
+///
+/// **Spec** Clicking the start of the address opens the whole hostname. A path split between bold and code is
+/// checked and disclosed whole, without its line number. Invalid ports and scheme-bearing tokens leave no clickable
+/// fragments. A literal `<U+` split by markup still counts as an escape. Both edges of a path must be clear of escapes.
+#[gpui::test]
+fn markdown_styles_do_not_cut_web_addresses_or_paths_short(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: "# **https://one.example**.two.example/docs\n\
+                   **https://one.example**:bad/docs file:**/tmp/no** //`no.txt`\n\
+                   é \u{202e} **notes/plan**`.md`:12:3.\n\
+                   **https://one.example/<**U+202E> \u{202e}`bad.txt` **/tmp/no**\u{202e}"
+                .into(),
+        }],
+        None,
+        Vec::new(),
+    ));
+    let url = "https://one.example.two.example/docs";
+    let (_, labels) = h.painted();
+    for row in [
+        url,
+        "https://one.example:bad/docs file:/tmp/no //no.txt",
+        "é <U+202E> notes/plan.md:12:3.",
+        "https://one.example/<U+003C>U+202E> <U+202E>bad.txt /tmp/no<U+202E>",
+    ] {
+        assert!(labels.iter().any(|label| label == row), "{labels:?}");
+    }
+    for row in [1, 3] {
+        assert!(
+            h.read(|view, _| view.links.link_point(row, 0)).is_none(),
+            "row {row} must be inert"
+        );
+    }
+    let on = h.link_point(0, 0);
+    h.rest_on(on);
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(url));
+    let on = h.link_point(2, 0);
+    h.rest_on(on);
+    let (path, answer) = h.file_check();
+    assert_eq!(path, "notes/plan.md");
+    answer.answer(Ok(ready_file("/work/notes/plan.md")));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert!(
+        test_support::drawn(h.cx, FILE_DISCLOSURE),
+        "the whole path is disclosed"
+    );
+}
+
 // ---- Following, trimming, paging and the keyboard's scroll stop ----------------------------------------------------
 
 /// A reply of `lines` numbered lines, long enough to overflow the pane. Its last line has no line break, so a further
@@ -3791,6 +3844,60 @@ fn a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here(
     h.click_at(on);
     assert_eq!(h.cx.opened_url().as_deref(), Some(LOOPBACK_URL));
     assert_eq!(h.helm.commands(), [], "a plain click asks the helm nothing");
+}
+
+/// **Why** A loopback address cut short at a style change could offer a tunnel to the wrong port.
+///
+/// **Spec** An escape touching either edge across styles leaves the address inert even with consent. The clean
+/// address on the next line offers the full port, and Cmd-click sends the whole address to the helm.
+#[gpui::test]
+fn a_cmd_click_needs_the_whole_unescaped_markdown_address(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    h.tunnel_consent(true);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: format!(
+                "# **{LOOPBACK_URL}**\u{202e}\n# \u{202e}`{LOOPBACK_URL}`\n# **http://localhost**:5173/app?x=1"
+            ),
+        }],
+        None,
+        Vec::new(),
+    ));
+    let escaped = h.row_bounds(&format!("{LOOPBACK_URL}<U+202E>"));
+    h.row_bounds(&format!("<U+202E>{LOOPBACK_URL}"));
+    let clean = h.row_bounds(LOOPBACK_URL);
+    for row in [0, 1] {
+        assert!(
+            h.read(|view, _| view.links.link_point(row, 0)).is_none(),
+            "row {row} touches an escape"
+        );
+    }
+    // The first and last headings begin with the same bold address. Aim at its first glyph in both.
+    let on = h.link_point(2, 0);
+    let blocked = escaped.origin + (on - clean.origin);
+    assert!(escaped.contains(&blocked));
+    h.rest_on(blocked);
+    assert!(!h.points_at(0));
+    h.click_with(blocked, cmd());
+    assert!(h.helm.commands().is_empty());
+    assert_eq!(h.cx.opened_url(), None);
+
+    h.rest_on(on);
+    h.answer_tunnel_read(true);
+    assert_eq!(h.hint().as_deref(), Some(LOOPBACK_HINT));
+    h.click_with(on, cmd());
+    let open = h.helm.commands();
+    assert_eq!(
+        open.iter()
+            .map(|c| (c.path.as_str(), c.body.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            "/api/sessions/s1/tunnels/open",
+            Some(serde_json::json!({ "url": LOOPBACK_URL }))
+        )]
+    );
+    assert_eq!(h.cx.opened_url(), None);
 }
 
 /// Why: R-EAST9 and R-Z0J91: the first tunnel waits for the user to accept R-NM54E's warning, the consent being the

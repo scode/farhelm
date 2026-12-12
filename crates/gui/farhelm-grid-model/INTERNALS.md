@@ -10,7 +10,6 @@ destination. The GUI-wide rules (no gpui here, no unwrap or expect) come from `c
 - R-M9PZS: Path recognition maps each byte of its text to its owning cell, keeping wide and combined glyphs.
 - R-1ZDXK: A path a program broke over two rows is rejoined only for one isolated pair of rows meeting every condition
   in the detail; consecutive possible cuts are left alone.
-- R-2F1VQ: Plain schemes and protocol-relative tokens are never file paths.
 - R-JTMKN: File links introduce no shell directory tracking and no hover cache.
 
 **Address recognition**
@@ -55,10 +54,6 @@ in force.
 enforced_by: test:tests/paths.rs::a_path_cut_near_the_right_edge_joins_through_a_soft_wrap_and_a_program_break,
 test:tests/paths.rs::cut_paths_keep_delimiters_column_limits_and_the_two_row_boundary,
 test:tests/paths.rs::a_plain_word_cannot_donate_a_head_to_a_cut_path
-
-### R-2F1VQ: Schemes are not paths
-
-enforced_by: test:tests/paths.rs::paths_exclude_diagnostic_locations_prose_punctuation_urls_and_versions
 
 ### R-JTMKN: No shell directory tracking or hover cache
 

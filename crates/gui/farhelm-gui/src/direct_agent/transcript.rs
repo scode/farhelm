@@ -22,9 +22,8 @@
 //! A reply is the agent's markdown, and its rows carry the little of it the design draws ([`Block`], [`Span`]): a
 //! heading's line without its `#` markers, a fenced code block's lines without their fence lines, and `**strong**` and
 //! `` `code` `` spans without their markers. Everything else (lists, links, emphasis with one star) stays as the agent
-//! wrote it. What a row drops is markup only: the text that remains is host text as before, so the view still draws
-//! every span escaped. Prompts, thoughts and tool output are never read as markdown; they are the user's or a tool's
-//! text, where a `#` or a backtick means itself.
+//! wrote it. The view escapes the remaining host text a whole line at a time, across style changes. Prompts, thoughts
+//! and tool output are the user's or a tool's text, where a `#` or a backtick means itself.
 //!
 //! ## Folding
 //!
@@ -1456,7 +1455,7 @@ pub(crate) enum Block {
     Code,
 }
 
-/// A run of a markdown row's text, its markers removed: host text all, drawn escaped with the span's emphasis.
+/// A run of a Markdown line with its markers removed. Its emphasis applies within the line's one escaped host value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Span {
     Plain(String),
@@ -1490,7 +1489,8 @@ pub(crate) enum RowText {
     App(String),
     /// Host or agent text, drawn escaped.
     Host(String),
-    /// A reply's line with markdown spans: host text, drawn escaped span by span.
+    /// The spans style one reply line. Escape the line as a whole so changing emphasis inside a link cannot
+    /// separate it from an adjacent escape.
     Markdown(Vec<Span>),
 }
 

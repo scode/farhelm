@@ -6,9 +6,9 @@
 //! so its host check, disclosure, click, refusals, download and copy are the ones `CONTRACT/file-links.md` describes
 //! for a terminal. This module only maps the pointer to a link and back, through each row's [`TextProbe`].
 //!
-//! - **Only unescaped host text links.** A row's host parts offer their links through
-//!   [`HostText::plain_stretches`], so a link never contains or touches an escape (R-07RYQ): the text a click acts on
-//!   is the text drawn, and an address hidden behind a `<U+…>` stays plain text.
+//! - **Only unescaped host text links.** [`HostText::plain_stretches`] checks a whole Markdown line at once. Even
+//!   across a style change a link never contains or touches an escape (R-07RYQ), and an address hidden behind a
+//!   `<U+…>` stays plain text.
 //! - **A web address opens on click.** It is a printed address, so what is shown is what opens and it needs no
 //!   destination display (R-2VP7A); the click opens it through the platform opener, as a terminal's intercepted link
 //!   click does. The Terminal settings' link-click choice is about which of Farhelm and a terminal program gets a
@@ -74,10 +74,9 @@ pub(super) enum LinkTarget {
     File(LinkRange),
 }
 
-/// Append `value` to `sentence` as a host part through `append` (which picks the part's face), with its links: the
-/// printed web addresses and paths [`text_links`] finds in its unescaped stretches, each recorded in `found` in link
-/// order. `row` is the transcript row the sentence draws, which a path's [`LinkRange::Span`] is keyed by, with its
-/// range in the row's shown text ([`HostSentence::shown_text`]).
+/// Append a complete host value and record its links in `found` in drawing order. A link has one hit region and
+/// one underline even when it spans several Markdown styles. A path's [`LinkRange::Span`] is keyed by `row` and
+/// its byte range in [`HostSentence::shown_text`], which includes any app words before the value.
 ///
 /// A printed address that the strict rule refuses ([`web_target`]) is no link at all: it is drawn, but neither
 /// underlined nor opened, as a terminal row's is.
@@ -99,9 +98,11 @@ pub(super) fn linked(
         sentence.shown_text().len()
     };
     let mut sentence = append(sentence, value);
+    // Escape checks can drop ranges but keep their order. Scanning from the start for each match would make
+    // finding all the links on one long, formatted line quadratic.
+    let mut kinds = kinds.into_iter();
     for (range, text) in stretches {
         let kind = kinds
-            .iter()
             .find(|(_, found)| *found == range)
             .map(|(kind, _)| kind);
         let target = match kind {

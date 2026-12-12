@@ -29,9 +29,9 @@ copy holds, and how a row's links are found and followed.
   the rows appended since, and not rows a fold opened, are counted on the `↓ N new lines` pill (rows that arrive while
   detached and come back in the snapshot go uncounted: accepted gap in detail), and rows leaving above the reader (a
   trim, startup notices hidden) keep the reader's rows in place (accepted gaps: detail).
-- R-9AFFA: The model keeps at most 8192 items and 2 MiB of item text; past either it drops its oldest items to three
-  quarters of both, with a marker. The view's rows, sentences and link targets are a cache, made again when the model's
-  generation moves, in which an unchanged row keeps its sentence and link targets.
+- R-9AFFA: Past 8192 items or 2 MiB of item text, trim oldest items to three quarters of both and mark the cut. Keep the
+  newest item regardless of size. Rebuild rows on generation changes, reusing sentences and link targets for unchanged
+  rows at the same index (detail).
 
 **Focus**
 
@@ -62,12 +62,15 @@ copy holds, and how a row's links are found and followed.
   draft intact by count. A starting agent takes files, a closed one refuses them before upload in the closed line's
   words, and carried notices come through the set (slot lifetime, note lifetime and paste handling in detail).
 - R-F8PMQ: The editor's draft and chips are kept per UI session and session key, and a view made again opens on them.
-- R-NZ6AQ: A copy of selected rows is built from the same sentences the rows draw, through the tracked clipboard write.
+- R-NZ6AQ: Select whole rows. Copy their displayed sentences and stats through the tracked clipboard write. Drop
+  selection on snapshot rebuilds, folds or changes up to the last selected row (detail).
 
 **Links**
 
-- R-NFHM0: A row's links are the terminal recognizers' finds in its unescaped host stretches, located under the pointer
-  through the drawn text's own layout; a path goes through the terminal's file links keyed by its row and range.
+- R-NFHM0: Apply the terminal's strict printed-link rules to whole displayed host text across styles. Exclude ambiguous
+  fragments and links touching or containing escapes. Use the painted layout and the terminal's file links by row and
+  range. Cancel on drag, motion past click jitter anywhere in the window or going inert. Require the same link at
+  release and any required disclosure visible at press (refusals and tunnels in detail).
 
 ## Rules
 
@@ -435,35 +438,36 @@ test:tests.rs::a_selection_goes_when_the_rows_above_it_change
 
 ### R-NFHM0: How a row's links are found and followed
 
-Beyond R-Z6HX9: each host part of a row's sentence offers what `farhelm_grid_model::text_links` finds in its drawn
-spelling, kept only where the stretch neither contains nor touches an escape (`HostText::plain_stretches`), so the text
-a click acts on is the host's own bytes, exactly as drawn. A printed address that `web_target`'s strict rule refuses is
-no link. The ask bar's copy of a call's details is not the transcript and offers none.
+Beyond R-Z6HX9, recognize complete addresses and paths in the row's displayed host text across style boundaries
+(`farhelm_grid_model::text_links`). A fragment recognized only when a styled span is read in isolation is ambiguous and
+gets no separate link. For example, `**https://one.example**:bad/docs` offers no link to `https://one.example`. Keep
+only matches that neither contain nor touch an escape in the whole row (`HostText::plain_stretches`). A printed address
+that `web_target`'s strict rule refuses is no link. The ask bar's copy of a call's details offers none.
 
 The pointer is mapped to a link by the row's drawn text itself (`TextProbe`: the GPUI text layout of the last painted
 frame), never by measuring the monospace face, so wrapping and emphasis cannot shift a link from where it is drawn. A
 probe answers nothing until its row has been painted. A hover is the row, the link's number in the row and what it does;
 a redraw in which the row does not hold that link at that number ends it.
 
-A path is a `LinkRange::Span` (the row, the byte range of the row's shown text, the path as printed) handed to the
-terminal's `FileLinks`, so the check, the display, the click's judgement and refusals, the save, the copy and the status
-line are the terminal's code. The display opens by the pointer as a terminal's does; a display drawn over the pointer
-keeps the hover rather than closing and reopening, and a click then lands on the display, never on the link under it. A
-press on a link still starts a row selection: a drag past the threshold drops the press, so it opens nothing. So does a
-move past the click jitter anywhere in the window (a row hears only moves over itself, so `press_follower` listens at
-window level), or going inert.
+A press on a link still starts a row selection. A drag past the selection threshold, movement past the click jitter
+anywhere in the window or going inert cancels the press. Release must land on the same link.
 
-A web address opens on click as printed. Beyond R-99F5K: on hover, a loopback address (R-RN9SB's set) has the session's
-tunnels read through the terminal's code (`tunnels::follow_loopback_hover`), and in the Mac app, when the session is
-remote, the destination display opens with the terminal's own hint, `Tunnels::hint` with `program_owns_clicks` false (no
-program owns a transcript's clicks, R-XVKZJ). `place_disclosure` compares the hint as well as the link, so a display
-opened before a fresh tunnel read opens again with the new words. A click on such an address waits for that display to
-have been visible at the press, as a terminal's does; then the terminal's gesture test, `tunnels::is_open_gesture`
-(shared with `AttachedTerminal`), sends a Cmd-click to `Tunnels::open` with the address `web_target` accepted, and any
-other click opens it with `cx.open_url`. The view stacks `tunnels::notice_line` under the links' message line in the
-transcript's top overlay, which is not drawn while the surface is inert. Any other web address has no display.
+The terminal's file links take the row, byte range in the row's shown text and path as printed. They handle the check,
+display, click, refusals, save, copy and status line. The display opens by the pointer. A display drawn over the pointer
+keeps the hover and takes the click itself, so the link underneath cannot act.
+
+A web address opens as printed except for the disclosure and tunnel rules in R-99F5K. In the Mac app, hovering over a
+loopback address (R-RN9SB's set) reads the session's tunnels through the terminal's code. For a remote session the
+destination display shows the terminal's tunnel hint. No program owns a transcript's clicks (R-XVKZJ). A changed hint
+after a fresh read reopens the display with the new words, even for the same link. Refuse either click with the
+terminal's explanation unless the display was visible at the press. The terminal's gesture test sends a click with Cmd
+alone through the session's tunnel with the address accepted by `web_target`, subject to consent. Other clicks use the
+app's browser opener. Other web addresses have no display. The tunnel notice sits under the links' message line in the
+transcript's top overlay, hidden while the surface is inert.
 
 enforced_by: test:tests.rs::a_printed_web_address_opens_on_click,
+test:tests.rs::markdown_styles_do_not_cut_web_addresses_or_paths_short,
+test:tests.rs::a_cmd_click_needs_the_whole_unescaped_markdown_address,
 test:tests.rs::a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here,
 test:tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm,
 test:tests.rs::an_open_display_takes_the_new_hint_when_the_tunnels_are_read_again,

@@ -69,10 +69,11 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 - R-XJGTX: The transcript and the prompt editor draw at the shared terminal text size and step with it, and while the
   surface is open the text size shortcut works, with or without a shell tab, and never reaches the prompt editor
   (R-Q52B9).
-- R-99F5K: In the Mac app, a loopback address in a remote session's transcript shows the terminal's tunnel hover naming
-  its host and port, an open hover taking new words when the tunnels are read again; once that hover has been visible,
-  Cmd-click opens it through a localhost tunnel and any other click opens it on this Mac as printed; a failed tunnel
-  read, open or close shows in the terminal's tunnel notice, not drawn while the surface is inert.
+- R-99F5K: In the Mac app, a remote session's loopback address shows the terminal's tunnel hover naming host and port,
+  updated on fresh tunnel reads. Without a visible hover at press, refuse the click with the terminal's explanation.
+  Otherwise a click with Cmd alone opens through a localhost tunnel with consent and other clicks open as printed on
+  this Mac. A failed tunnel read, open or close shows in the terminal's notice unless the surface is inert. Local
+  sessions and other platforms get no such hover or tunnel (detail).
 
 ## Rules
 

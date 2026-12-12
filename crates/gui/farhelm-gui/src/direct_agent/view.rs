@@ -2526,21 +2526,24 @@ const CODE_SPAN: theme::Token = theme::TERMINAL.ansi[11];
 /// host value escaped by the host-text element. What the row draws and what a copy of it holds
 /// ([`HostSentence::shown_text`]) are both the sentence.
 ///
-/// Every host part offers its printed web addresses and paths as links ([`links::linked`]), in the order the returned
-/// targets list them; the app's own words never do.
+/// A Markdown line is one host value. Run the link recognizers and the escape check on the same text the user can
+/// copy, after removing the markers. The app's words separate distinct host values and never offer links.
 fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTarget>) {
     let mut found = Vec::new();
     let mut sentence = HostSentence::new(id);
     if !row.prefix.is_empty() {
         sentence = sentence.text(row.prefix);
     }
-    let mut host = |sentence: HostSentence, text: &str, emphasis: Option<Emphasis>| {
+    let mut host = |sentence: HostSentence, text: &str, styles: Vec<_>| {
         links::linked(
             sentence,
             &HostText::from_host(text),
-            |sentence, value| match emphasis {
-                Some(emphasis) => sentence.emphasized(value, emphasis),
-                None => sentence.host(value),
+            |sentence, value| {
+                if styles.is_empty() {
+                    sentence.host(value)
+                } else {
+                    sentence.emphasized(value, styles)
+                }
             },
             index,
             &mut found,
@@ -2548,20 +2551,29 @@ fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTa
     };
     sentence = match &row.text {
         RowText::App(words) => sentence.text(words.clone()),
-        RowText::Host(text) => host(sentence, text, None),
-        RowText::Markdown(spans) => spans.iter().fold(sentence, |sentence, span| match span {
-            Span::Plain(text) if row.block == Block::Heading => {
-                host(sentence, text, Some(Emphasis::Strong))
+        RowText::Host(text) => host(sentence, text, Vec::new()),
+        RowText::Markdown(spans) => {
+            let mut line = String::new();
+            let mut styles = Vec::with_capacity(spans.len());
+            for span in spans {
+                let (text, emphasis) = match span {
+                    Span::Plain(text) => (
+                        text,
+                        (row.block == Block::Heading).then_some(Emphasis::Strong),
+                    ),
+                    Span::Strong(text) => (text, Some(Emphasis::Strong)),
+                    Span::Code(text) => (text, Some(Emphasis::Tinted(CODE_SPAN))),
+                };
+                line.push_str(text);
+                styles.push((text.chars().count(), emphasis));
             }
-            Span::Plain(text) => host(sentence, text, None),
-            Span::Strong(text) => host(sentence, text, Some(Emphasis::Strong)),
-            Span::Code(text) => host(sentence, text, Some(Emphasis::Tinted(CODE_SPAN))),
-        }),
+            host(sentence, &line, styles)
+        }
     };
     if let Some((words, suffix)) = &row.suffix {
         sentence = sentence.text(*words);
         if let Some(suffix) = suffix {
-            sentence = host(sentence, suffix, None);
+            sentence = host(sentence, suffix, Vec::new());
         }
     }
     (sentence, found)
