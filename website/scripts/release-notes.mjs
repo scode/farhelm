@@ -73,7 +73,9 @@ const pagePath = join(websiteDir, 'src', 'content', 'docs', 'docs', 'release-not
 const upgradeNotesPath = join(websiteDir, 'public', 'whats-new.json');
 
 const DRAFT_NOTICE = '**DRAFT release notes - not yet finalized**';
+const GENERAL_COMMENTARY_NAME = 'General release commentary';
 const HIGHLIGHT_NAMES = new Map([
+  ['### 💬 General release commentary', GENERAL_COMMENTARY_NAME],
   ['### 💥 Breaking', 'Breaking'],
   ['### 🚀 Added', 'Added'],
   ['### 🔄 Changed', 'Changed'],
@@ -233,6 +235,7 @@ function releaseBody(release, shots) {
   let completeFold = false;
   let highlightedEntries = 0;
   let foldedEntries = 0;
+  let isCommentary = false;
   let entries = null;
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
@@ -250,31 +253,40 @@ function releaseBody(release, shots) {
     // always rendered: published release notes are frozen.
     const category = line.startsWith('### ') || (inFold && line.startsWith('#### '));
     out.push(category ? `#${escapeMdx(line)}` : escapeMdx(line));
-    if (notes && category && !inFold) {
+    if (category && !inFold) {
       const name = HIGHLIGHT_NAMES.get(line);
-      entries = name ? [] : null;
-      if (entries) notes.highlights.push({ name, entries });
+      // General release commentary does not map to product changes, so it is excluded from
+      // both the fallback change count and screenshot matching.
+      isCommentary = name === GENERAL_COMMENTARY_NAME;
+      if (notes) {
+        entries = name ? [] : null;
+        if (entries) notes.highlights.push({ name, entries });
+      }
     }
     if (!line.startsWith('- ')) continue;
     if (inFold) {
       foldedEntries++;
       continue;
     }
-    highlightedEntries++;
+    if (!isCommentary) highlightedEntries++;
     const end = continuationEnd(lines, index);
     const continuation = lines.slice(index + 1, end + 1);
     out.push(...continuation.map(escapeMdx));
     index = end;
     const entry = [line.slice(2), ...continuation].map((part) => part.trim()).filter(Boolean).join(' ');
-    const cited = citedNumbers(entry);
+    const cited = isCommentary ? [] : citedNumbers(entry);
     const mine = shots.filter((shot) => cited.includes(shot.entry));
     // Published entries can cite the same PR. Number repeated citations
     // even if an entry has no shots, so screenshot metadata cannot move a link.
+    // Uncited entries (such as General release commentary) carry no PR anchor.
     const first = cited[0];
-    const occurrence = (citationCounts.get(first) ?? 0) + 1;
-    citationCounts.set(first, occurrence);
-    const suffix = occurrence === 1 ? '' : `-${occurrence}`;
-    const anchor = mine.length ? `${tag}-pr-${first}${suffix}` : null;
+    let anchor = null;
+    if (first !== undefined) {
+      const occurrence = (citationCounts.get(first) ?? 0) + 1;
+      citationCounts.set(first, occurrence);
+      const suffix = occurrence === 1 ? '' : `-${occurrence}`;
+      anchor = mine.length ? `${tag}-pr-${first}${suffix}` : null;
+    }
     if (entries) {
       const pieces = entryPieces(entry);
       entries.push(anchor ? { pieces, screenshotUrl: `https://farhelm.io/docs/release-notes/#${anchor}` } : { pieces });

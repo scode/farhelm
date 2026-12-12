@@ -59,18 +59,19 @@ instruction for older sections; the checker accepts the historical formats that 
   the tiers share the meaning of each category. The highlights come first, as categories in this order and with these
   emoji, each omitted when it has nothing:
 
-  | Heading                           | Holds                                                                       |
-  | --------------------------------- | --------------------------------------------------------------------------- |
-  | `### 💥 Breaking`                 | `feat!` and any other type marked `!`; anything a user must act on          |
-  | `### 🚀 Added`                    | `feat`                                                                      |
-  | `### 🔄 Changed`                  | `style`, and `feat` or `perf` that alters existing behavior                 |
-  | `### 🔧 Fixes worth highlighting` | fixes                                                                       |
-  | `### 🗑️ Removed`                  | removals that are not breaking in practice; breaking ones go under Breaking |
+  | Heading                             | Holds                                                                                          |
+  | ----------------------------------- | ---------------------------------------------------------------------------------------------- |
+  | `### 💬 General release commentary` | optional maintainer commentary on the release as a whole (never in the fold; omitted if empty) |
+  | `### 💥 Breaking`                   | `feat!` and any other type marked `!`; anything a user must act on                             |
+  | `### 🚀 Added`                      | `feat`                                                                                         |
+  | `### 🔄 Changed`                    | `style`, and `feat` or `perf` that alters existing behavior                                    |
+  | `### 🔧 Fixes worth highlighting`   | fixes                                                                                          |
+  | `### 🗑️ Removed`                    | removals that are not breaking in practice; breaking ones go under Breaking                    |
 
-  Why these emoji: 💥 rather than 🔥 for Breaking because 🔥 is the common mark for removed code, 🔄 rather than ♻️ for
-  Changed because recycling reads as refactoring. Category headings sit below the release level, so the parser never
-  looks at them and the emoji stay out of the release name.
-- The full list comes last in the section, inside exactly this frame, and is never omitted when the section has
+  Why these emoji: 💬 for release-wide commentary from the maintainer, 💥 rather than 🔥 for Breaking because 🔥 is the
+  common mark for removed code, 🔄 rather than ♻️ for Changed because recycling reads as refactoring. Category headings
+  sit below the release level, so the parser never looks at them and the emoji stay out of the release name.
+- The full list comes last in the section, inside exactly this frame, and is never omitted when the section has product
   highlights:
 
   ```
@@ -105,12 +106,16 @@ instruction for older sections; the checker accepts the historical formats that 
 
   The full list replaced it from v0.42.0 on; a new section has no Misc fixes.
 - Every category is bullets (after Misc fixes' fixed opening paragraph, in the sections that have one): one `-` item per
-  entry, one paragraph, ending in its PR reference as `(#N)` or `(#N, #M)`.
-- Each finalized highlight in a section newer than v0.45.0 starts with a bold headline. Write a sentence in plain words
-  and optional inline links, keep its final `.`, `?` or `!` inside the closing `**`, then continue with a space and the
-  rest of the entry. Keep code, italics and nested bold out of the headline so the upgrade feed carries it as one bold
-  piece. For example, `- **You can register your own agent types.** Use Custom agents in Settings. (#123)`. Draft
-  highlights can still be awaiting an approved headline. The folded full list keeps its ordinary entry format.
+  entry, one paragraph, ending in its PR reference as `(#N)` or `(#N, #M)`. `### 💬 General release commentary` is the
+  one current exception: its bullets speak about the release as a whole rather than individual landed changes, so PR
+  references are optional there (and if one happens to cite a PR, the folded full list does not have to cover it).
+- Each finalized product highlight in a section newer than v0.45.0 starts with a bold headline. Write a sentence in
+  plain words and optional inline links, keep its final `.`, `?` or `!` inside the closing `**`, then continue with a
+  space and the rest of the entry. Keep code, italics and nested bold out of the headline so the upgrade feed carries it
+  as one bold piece. For example, `- **You can register your own agent types.** Use Custom agents in Settings. (#123)`.
+  Draft highlights can still be awaiting an approved headline. `### 💬 General release commentary` is exempt from the
+  headline requirement (plain bullets and bold-headline bullets are both accepted), and the folded full list keeps its
+  ordinary entry format.
 - One paragraph per physical line, however long. `CHANGELOG.md` and the fragments are excluded from dprint in
   `dprint.json` for this reason: GitHub renders a release body the way it renders a comment, with every newline as a
   line break, so a section hard-wrapped at 120 columns shows up ragged on the release page. The checker tolerates
@@ -167,8 +172,13 @@ Only the maintainer puts an entry in the highlights. An entry gets there in one 
 A highlight the maintainer removes leaves the highlights and nothing else: the change keeps its full-list entry. A
 highlight that merges several changes into one bullet (two plans that each overhauled part of the UI, say) cites every
 PR they cited, and when the maintainer's text leaves references out, add them and say so in the reply, since references
-are format rather than wording. `releasing/check-changelog.py format` refuses a new section whose highlights cite a PR
-its full list does not, which is what keeps a highlight from ever being the only place a change appears.
+are format rather than wording. `releasing/check-changelog.py format` refuses a new section whose product highlights
+cite a PR its full list does not, which is what keeps a highlight from ever being the only place a change appears.
+`### 💬 General release commentary` sits above the product-change categories and is strictly maintainer-written (the
+agent never drafts product changes into it; during review the page offers placeholder slots so the maintainer can add
+release-wide remarks easily, and untouched placeholders never enter the section file or `CHANGELOG.md`). Because those
+entries do not map to individual PRs, they carry no required PR reference, are excluded from the full-list PR coverage
+check, and never appear inside the folded full list.
 
 The full list is the agent's to write: an entry for every change that "What gets an entry" selects, whether or not a
 highlight also describes it, in the same user-facing voice as any entry, following `releasing/EDITORIAL_GUIDANCE.md`. A
