@@ -54,3 +54,59 @@ The independent Opus 5.5 high review passed after I clarified how the editor get
 test setup. The PR and whole-stack spec reviews passed on `8e133cc6`. The reviewers verified the additional declarations
 against existing callers. They also noted omissions in unrelated spec summaries about saving template prompts and
 waiting for the host to reply. Neither changes the behavior of this editor.
+
+### Landing
+
+#### What landed with it
+
+This was the only plan in the round. Since the stack's base, main gained the Guarded Codex change
+(`codex-guarded-review`, #5293), which landed in the round just before. The two share only TODO.md, where each removed
+its own entry; the rebase keeps both removals. An independent cross-plan review and the landing spec review both found
+no interaction: the Codex change touched launch composition, the permission help and the session list's tests, none of
+which this plan's prompt editor uses.
+
+#### Fixes made at landing
+
+Rule text and history only, from the spec-compliance review. Neither changes what a rule requires:
+
+- The summary of R-P2FZ3, the product rule for the direct-agent surface's look, now also says a fold the user changes
+  stays as they left it, which only its detail had said. Its enforcement now also cites this plan's new layout test,
+  which checks the two-cell gutter that rule names.
+- The summary of R-XJGTX, the desktop app's rule for the surface's text size, now also says the text size shortcut never
+  reaches the prompt editor, which only its detail had said.
+- History entries record both.
+
+#### Review
+
+Two spec-compliance reviewers each checked the change against one part of the routed rules. Neither found a violation or
+anything that needs you. The editor change keeps the two-cell gutter (R-P2FZ3) and the shared text size (R-Q52B9). Every
+entry the change added to the shared components' and the launcher's module manifests is true, including the ones the
+plan did not list. Those entries make future changes there route to more rules. The narrowed review-feedback item still
+matches the four modules that lack their dependencies. One reviewer asked for the two summary fixes above, then checked
+them and found them clean.
+
+#### Possible follow-ups
+
+The report's open questions and follow-ups stand.
+
+#### Checks
+
+Run now on the maintainer's SSH test worker, an arm64 (aarch64) Ubuntu machine, at the rebased stack before the fixes
+made at landing (those changed only rule text and history):
+
+- the desktop GUI crate's tests through the recorder
+  (`cargo nextest run --workspace --exclude farhelm-desktop -E 'package(farhelm-gui)'`): run 7f6d2359, 3846 passed, 4
+  skipped by the test list, no runtime skips. This includes the plan's new layout test with real fonts;
+- `cargo clippy --all-targets`: only the unused `save_ntfy_config` warning in the helm that main already has.
+
+Run now, locally: `cargo fmt --all -- --check`, the test-sleep check (`python -B scripts/check-test-sleeps.py`) and
+`python3 releasing/check-changelog.py format`: passed. At the final tree: `python3 -B scripts/spec-for check` (0 errors)
+and `dprint check` on every Markdown, MDX, JSON and TOML file the change touches (the changelog fragment is excluded
+from dprint): passed. `python3 scripts/check-agents-md.py` reports the same errors main already has, so the renamed
+review-feedback heading broke no citation.
+
+Skipped: the rest of the workspace tests, since the change is limited to the desktop app's ACP prompt editor and its
+tests, and main's only code change since the stack's base touches nothing they use. Also skipped: the GPUI screenshot
+goldens and the GUI smoke, since only the direct-agent prompt uses the changed editor style and no golden scene or smoke
+step draws it (the executor's run of the text input scenes matched); the docs website build, since no docs page changed;
+the desktop app crate's tests, since nothing in `crates/farhelm-desktop` changed; and live agent turns.
