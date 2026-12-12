@@ -4,7 +4,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [landing f0f1d2] `host-credentials-and-cleanup.md` — Protect host credentials and installations
 - [in-flight 8724e2] `agent-launch-and-mode.md` — Show what will launch and enforce Guarded mode
-- [pending] `agent-run-cleanup.md` — Find and stop the right agent processes
+- [in-flight e84bed] `agent-run-cleanup.md` — Find and stop the right agent processes
 - [in-flight 2aa1d7] `permission-request-integrity.md` — Keep permission requests complete and answers deliberate
 - [complete] `link-and-tunnel-consent.md` — Show the right destination before opening a link
 - [pending] `clear-and-restart.md` — Keep the right conversation through clear and Restart (after `agent-run-cleanup.md`)
