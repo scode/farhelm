@@ -147,7 +147,10 @@ fixes also stop a Restart of an agent that had ended from opening on an "ended" 
 
 With the editor empty, Ctrl+C can interrupt a turn as soon as you send a prompt, even before the app shows the turn
 starting. Escape does the same once the local queue is empty. If another turn has already taken over when the
-interrupt arrives, it interrupts that turn.
+interrupt arrives, it interrupts that turn. Escape takes back only the last queued prompt the window shows: if that
+prompt has just gone out to the agent before the window caught up, the press does nothing rather than cancelling the
+turn (and the background commands it carries); a second press, once the window shows the prompt sending, cancels it. This
+comes from the plan `queued-prompt-delivery`.
 
 The later plan `acp-viewer-step-order` amends this entry: a warning about something Farhelm refused (a `/clear` sent
 right after a prompt, say) no longer lands between a prompt and the turn it starts. Such a warning could make the app

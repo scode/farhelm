@@ -82,9 +82,6 @@ consequences.
 - [`trailing-clear-replay-lost-prompt.md`](trailing-clear-replay-lost-prompt.md) — A reconnect can lose a later queued
   prompt and erase its delivery warning when the clear finishes.
 
-- [`trailing-escape-draining-queue.md`](trailing-escape-draining-queue.md) — Escape aimed at retracting a queued prompt
-  can interrupt the agent and stop background commands as the queue drains.
-
 - [`trailing-startup-queue-unmount.md`](trailing-startup-queue-unmount.md) — Switching sessions before the agent is
   ready can silently lose prompts you submitted.
 

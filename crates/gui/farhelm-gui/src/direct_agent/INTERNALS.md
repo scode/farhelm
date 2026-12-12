@@ -13,13 +13,14 @@ copy holds, and how a row's links are found and followed.
   not ended, no prompt in flight and none held by the supervisor, and either, when the session's metadata says the agent
   takes a prompt mid-turn, no permission request pending, or otherwise no turn running and no prompt relayed to the
   ready agent without its turn's start.
-- R-DBDAA: In an empty editor Escape drops the newest locally queued prompt first. Ctrl+C with nothing selected clears
-  any draft text first. Otherwise in the empty editor either asks once, immediately, to cancel the current turn, only on
-  a live usable attachment showing an open turn, a prompt still sending on that attachment, or a prompt relayed while
-  ready whose turn start is pending. Otherwise, only after a live prompt while starting, keep at most one such interrupt
-  just for the next output. Send it once only for an immediately following turn start on the same continuously usable
-  attachment, before any more prompts. Discard it on any other output, new submission, loss of eligibility or reset.
-  Neither key retracts a held prompt or retries (detail).
+- R-DBDAA: In an empty editor Escape retracts only the newest local prompt shown for that press, and only while it is
+  still the newest; a stale retraction does nothing, never an interrupt. Ctrl+C with nothing selected clears any draft
+  text first. Otherwise (for Escape: no local queue shown or waiting) in the empty editor either asks once, immediately,
+  to cancel the current turn, only on a live usable attachment showing an open turn, a prompt still sending on that
+  attachment, or a prompt relayed while ready whose turn start is pending. Otherwise, only after a live prompt while
+  starting, keep at most one such interrupt just for the next output. Send it once only for an immediately following
+  turn start on the same continuously usable attachment, before any more prompts. Discard it on any other output, new
+  submission, loss of eligibility or reset. Neither key retracts a held prompt or retries (detail).
 
 **The transcript**
 
@@ -129,8 +130,10 @@ test:transcript.rs::held_prompts_leave_when_they_are_sent_or_the_agent_ends
 
 ### R-DBDAA: What Escape and Ctrl+C take back
 
-The editor's keys keep their usual guards and menu priority (R-REG31, R-51AQN). Escape takes back one local prompt per
-press. Ctrl+C leaves that queue alone.
+The editor's keys keep their usual guards and menu priority (R-REG31, R-51AQN). Escape retracts only the newest local
+prompt shown for that press and only while it remains the newest. A press whose displayed retraction has gone stale does
+nothing and is never reinterpreted as an interrupt. The early interrupt cases still apply when no displayed retraction
+intervenes. Ctrl+C leaves that queue alone.
 
 A turn can be running before the viewer hears of its start. There can even be a gap between seeing the previous turn
 finish and seeing its replacement start. A live send or ready-phase relay spans that gap. A known turn needs no further
@@ -148,6 +151,8 @@ Interrupt acts on whatever turn the supervisor has open when it handles the requ
 The request still counts as user input (R-KAMR0, R-8XZ82). There is no retry on a later event or attachment.
 
 enforced_by: test:tests.rs::escape_drops_the_last_queued_prompt_before_it_cancels_the_turn,
+test:tests.rs::escape_aimed_at_a_queued_prompt_that_went_meanwhile_does_not_interrupt,
+test:tests.rs::escape_takes_back_only_the_newest_prompt_on_screen,
 test:tests.rs::escape_with_only_held_prompts_cancels_the_turn_and_leaves_them,
 test:tests.rs::ctrl_c_clears_a_draft_and_then_cancels_the_turn,
 test:tests.rs::both_keys_cancel_before_and_after_the_prompt_echo,

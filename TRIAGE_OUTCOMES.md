@@ -241,21 +241,6 @@
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: planned in `plans/queue/clear-and-restart.md`.
 
-## trailing-escape-draining-queue.md
-
-- Outcome: `fix spec+code`.
-- Assessment: In Antigravity (ACP), Escape meant to retract the last visible queued prompt can cancel the turn as that
-  prompt leaves. Confirmed in source. The previous prompt’s echo frees the next send before redraw. Escape checks the
-  live queue and cancels even before the turn appears. R-5NHH8 and R-XRNS6 permit early input but don’t explain
-  accepting this switch. Timing unmeasured.
-- Decision: If the message you saw has already gone, ignore that press. Keep a deliberate interrupt available. The
-  maintainer requires “a gate on actual complexity”.
-- Completion criteria: Make R-ATSYP and R-DBDAA explicitly protect the displayed action. Ignore a stale retraction and
-  test Escape before presentation, preserving intentional early interrupts. If execution reveals significant complexity
-  the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
-  gate.
-- Execution: planned in `plans/queue/queued-prompt-delivery.md`.
-
 ## trailing-startup-queue-unmount.md
 
 - Outcome: `fix code`.
