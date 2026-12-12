@@ -32,7 +32,9 @@ An agent can also start a session on a conversation it already knows, with `--co
 `farhelm agent create` or `farhelm spawn`, for any agent that can open a named conversation: the new session continues
 that conversation instead of starting fresh, as
 [Continue a conversation you know](/docs/using/start-a-session/#continue-a-conversation-you-know) does in the launcher.
-It does not work for a custom command, a new managed checkout, or a spawn that reuses its own session's settings.
+It does not work for a custom command, a new managed checkout, or a spawn that reuses its own session's settings. Before
+you choose **Allow**, check the full conversation ID on the approval card, since that's where the new session's first
+message will go.
 
 `--agent antigravity-acp` starts the experimental [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp), and
 its `--prompt` message becomes its first prompt. A `--command` launch cannot declare `antigravity-acp` as its agent

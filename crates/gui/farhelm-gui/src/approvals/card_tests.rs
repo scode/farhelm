@@ -153,6 +153,15 @@ fn node<'a>(nodes: &'a [DriverNode], id: &str) -> &'a DriverNode {
         .unwrap_or_else(|| panic!("{id} was not drawn"))
 }
 
+/// One-line facts must expose the full text both by name and through the value Linux reads aloud.
+pub(super) fn assert_fact_label(nodes: &[DriverNode], expected: &str) {
+    let label = nodes
+        .iter()
+        .find(|node| node.role == Some(Role::Label) && node.label.as_deref() == Some(expected))
+        .unwrap_or_else(|| panic!("missing fact label {expected:?}"));
+    assert_eq!(label.value.as_deref(), Some(expected));
+}
+
 /// The accessible names of the card's answer buttons, in drawing order. Only the buttons themselves: a label naming a
 /// host is a sentence inside its button, with an accessible name of its own.
 fn answer_names(nodes: &[DriverNode]) -> Vec<String> {
@@ -187,7 +196,7 @@ fn escaped(raw: &str) -> String {
 
 /// R-FAE6X: the card shows the "Agent request" badge, the action as its heading, the waiting count, the compact From
 /// line, the labelled facts and the answers. Every one of them is painted from the model, in the old app's words.
-/// The Permissions fact names the same warning for assistive technology before the answer buttons.
+/// Assistive technology gets the full folder name and the same Permissions warning before the answer buttons.
 #[gpui::test]
 fn the_card_paints_its_badge_heading_count_from_line_facts_and_answers(cx: &mut TestAppContext) {
     let mut approval = launch("build");
@@ -233,6 +242,7 @@ fn the_card_paints_its_badge_heading_count_from_line_facts_and_answers(cx: &mut 
             "{expected:?} painted in {texts:?}"
         );
     }
+    assert_fact_label(&nodes, "Folder: /work/project");
     let permissions = nodes
         .iter()
         .position(|node| {
@@ -562,7 +572,7 @@ fn a_narrow_card_stacks_labels_above_values(cx: &mut TestAppContext) {
         value.y > label.y && (value.x - label.x).abs() < px(4.),
         "narrow: value under its label"
     );
-    let id = "approval-req-1-fact-1";
+    let id = "approval-req-1-fact-folder";
     assert!(!node(&frame(cx), id).flags.focusable, "short folders fit");
     if let ApprovalAction::Launch { cwd, .. } = &mut drawn.borrow_mut().approval.action {
         *cwd = format!("/work/{}/last", "directory/".repeat(16));

@@ -113,8 +113,8 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
   the request refuses it instead of falling back.
 - R-73PH3: For a managed-checkout agent create, approval and create carry the resolved title and accepted path; no such
   create is retried automatically, and the keyed request identity stays the original intent.
-- R-Q6W9B: A prompt-bearing create's approval uses the `LaunchWithPrompt` kind, so an older UI refuses it rather than
-  approving an unseen first message.
+- R-Q6W9B: A create with a prompt or named conversation uses a card kind that a window unable to show either supplied
+  choice cannot decode. This includes wrapper cards (R-H87KX), which still require a direct Allow.
 
 **Keyed retries**
 
@@ -464,13 +464,15 @@ enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::template_base_checkout_names_are_previewed_before_approval_and_replayed,
 review
 
-### R-Q6W9B: The prompt-bearing card kind
+### R-Q6W9B: Card kinds for initial prompts and named starts
 
-Beyond R-1K3Z6 (prompt-bearing create cards use a kind an older UI cannot decode): that kind is
-`ApprovalAction::LaunchWithPrompt`, and an older UI's decoder fails on it as an unknown kind.
+An older window could ignore a new field on a card it already understands. Even a window that shows the first message
+(R-1K3Z6) could then let the user approve sending it without seeing the target conversation (R-PQBQ7). The same risk
+applies to spawn, which goes through the helm as a create (R-BE7NZ).
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::initial_prompt_create_cards_show_and_dispatch_the_same_message,
+test:crates/farhelm-helm/src/agent_requests.rs::named_launch_cards_show_and_dispatch_the_same_conversation,
 test:crates/farhelm-proto/src/approvals.rs::initial_prompt_cards_fail_an_older_action_decoder
 
 ### R-SCFE9: The request digest

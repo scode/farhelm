@@ -32,7 +32,7 @@ use serde_json::json;
 
 use super::answers::ARM_DELAY;
 use super::card::BOX_MIN_HEIGHT;
-use super::card_tests::texts_within;
+use super::card_tests::{assert_fact_label, texts_within};
 use super::model::OWN_HOST_HELP;
 use super::region::{self, Place, place};
 use crate::host_text::tests::paints_isolated;
@@ -412,8 +412,9 @@ fn long_command() -> SessionLaunch {
 
 /// An agent launch whose agent-supplied wrapper words, command and resume command each run past their box's cap at
 /// the usual card width, so a wrapper launch with a long prompt has four long boxes competing for space: the old
-/// two-step resize's boxes, built from the old `layoutRequests()`'s wrapper launch.
-fn wrapped_agent_launch() -> SessionLaunch {
+/// two-step resize's boxes, built from the old `layoutRequests()`'s wrapper launch. A named start puts the selector
+/// in this terminal agent's command as well as in the card's own conversation field.
+fn wrapped_agent_launch(conversation: Option<&str>) -> SessionLaunch {
     let wrapper = vec![
         "env".to_owned(),
         format!("WRAPPER={}", "wrapper".repeat(90)),
@@ -439,7 +440,10 @@ fn wrapped_agent_launch() -> SessionLaunch {
             container: None,
             workspace_trust: None,
         },
-        start: words(&["claude", "{farhelm_args}", command.as_str()]),
+        start: match conversation {
+            None => words(&["claude", "{farhelm_args}", command.as_str()]),
+            Some(id) => words(&["claude", "{farhelm_args}", "--resume", id, command.as_str()]),
+        },
         resume: Some(words(&[
             "claude",
             "{farhelm_args}",
@@ -451,10 +455,11 @@ fn wrapped_agent_launch() -> SessionLaunch {
 }
 
 /// One request of every kind the helm sends, each with the longest values its card shows (a deep folder, a long
-/// command, long wrapper words, a prompt of many lines, a long URL), so a card that lets any of them push its header or
-/// answers out of the region is caught. The ids name the kinds.
+/// command, long wrapper words, a long conversation ID, a prompt of many lines, a long URL). None of these should
+/// push a card's header or answers out of the region. The ids name the kinds.
 fn every_kind() -> Vec<PendingApproval> {
     let folder = format!("/srv/{}", "nested-folder/".repeat(12));
+    let conversation = format!("{}(<U+0020>)", "review-".repeat(15));
     let prompt = (1..=40)
         .map(|line| format!("Line {line} of the prompt.\n"))
         .collect::<String>();
@@ -489,8 +494,20 @@ fn every_kind() -> Vec<PendingApproval> {
             cwd: folder.clone(),
             repo: None,
             title: None,
-            launch: wrapped_agent_launch(),
+            launch: wrapped_agent_launch(None),
             source: Some(session("source")),
+            prompt: Some(prompt.clone()),
+        },
+        ApprovalAction::LaunchWithConversation {
+            verb: LaunchVerb::Create,
+            host_name: "build-box".into(),
+            cwd: folder.clone(),
+            repo: None,
+            title: None,
+            launch: wrapped_agent_launch(Some(&conversation)),
+            source: None,
+            conversation,
+            agent_wrapper: true,
             prompt: Some(prompt.clone()),
         },
         ApprovalAction::LaunchEnvironment {
@@ -600,8 +617,9 @@ fn every_kind() -> Vec<PendingApproval> {
         ApprovalAction::TemplateDelete { .. } => 13,
         ApprovalAction::HostEdit { .. } => 14,
         ApprovalAction::HostRemove { .. } => 15,
+        ApprovalAction::LaunchWithConversation { .. } => 16,
     };
-    let mut covered = [false; 16];
+    let mut covered = [false; 17];
     for action in &actions {
         covered[slot(action)] = true;
     }
@@ -619,6 +637,72 @@ fn every_kind() -> Vec<PendingApproval> {
             approval
         })
         .collect()
+}
+
+/// The conversation row must distinguish literal escape notation from the character it resembles, even at the
+/// end of a long ID. The accessible label names it in full. With real glyph widths, Tab reaches the clipped
+/// value and the shared scroll keys reveal the part that distinguishes the target before the user answers.
+#[test]
+fn a_named_launch_draws_and_names_the_escaped_conversation() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let approval = every_kind()
+            .into_iter()
+            .find(|approval| approval.id == "launch-with-conversation")
+            .expect("the fixtures hold a named launch");
+        let (_helm, cx, _terminal) = open(cx, &[approval]);
+        let nodes = frame(cx);
+        let shown = format!("{}<U+0028><U+003C>U+0020><U+0029>", "review-".repeat(15));
+        let texts = texts_within(&nodes, "approval-launch-with-conversation-card");
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.text.as_ref() == "Conversation")
+        );
+        assert_fact_label(&nodes, &format!("Conversation: {shown}"));
+        let id = "approval-launch-with-conversation-fact-conversation";
+        assert_eq!(label(cx, id).as_deref(), Some("Conversation"));
+        for _ in 0..10 {
+            if focused_id(cx).as_deref() == Some(id) {
+                break;
+            }
+            keys(cx, "tab");
+        }
+        assert_eq!(focused_id(cx).as_deref(), Some(id), "Tab reaches the ID");
+        let line = |cx: &mut VisualTestContext| {
+            texts_within(&frame(cx), id)
+                .into_iter()
+                .find(|text| text.text.as_ref() == shown.as_str())
+                .expect("the complete escaped ID on one line")
+        };
+        let start = line(cx);
+        assert!(start.visible_bounds.size.width > px(0.));
+        assert!(
+            start.visible_bounds.right() < start.bounds.right(),
+            "the escaped tail starts out of view"
+        );
+        let moved = |cx: &mut VisualTestContext, key: &str| {
+            keys(cx, key);
+            start.bounds.left() - line(cx).bounds.left()
+        };
+        let step = moved(cx, "right");
+        assert!(step > px(0.));
+        assert_eq!(moved(cx, "left"), px(0.));
+        assert_eq!(moved(cx, "down"), step);
+        assert_eq!(moved(cx, "up"), px(0.));
+        let page = moved(cx, "pagedown");
+        assert!(page > step, "a page uses the row's width");
+        assert_eq!(moved(cx, "pageup"), px(0.));
+        assert_eq!(moved(cx, "space"), page);
+        assert_eq!(moved(cx, "home"), px(0.));
+        keys(cx, "end");
+        let end = line(cx);
+        // Allow for subpixel differences between the layout box and the shaped line.
+        assert!(
+            (end.bounds.right() - end.visible_bounds.right()).abs() <= px(1.),
+            "End reveals the escaped tail"
+        );
+        assert_eq!(moved(cx, "home"), px(0.));
+    });
 }
 
 /// The bounds of the element with id `id` in the last frame, if it was drawn.

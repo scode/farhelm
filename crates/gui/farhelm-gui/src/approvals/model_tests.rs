@@ -627,6 +627,70 @@ fn an_agent_wrapper_card_names_the_agents_prefix() {
     assert!(card.notes[0].starts_with("The agent supplied this wrapper."));
 }
 
+/// A named start must identify the history that will receive the first message even when its command is identical
+/// to a fresh start's. A wrapper still gets its own warning and direct Allow only when the helm requires it.
+#[test]
+fn named_launch_cards_show_the_full_conversation_with_prompt_and_wrapper() {
+    let conversation = "review<U+0020>(draft)";
+    let target = Fact::Value("conversation", HostText::identity(conversation));
+    assert_eq!(target.shape(), Shape::OneLine);
+    for (prefix, agent_wrapper) in [(None, false), (Some("wrap"), false), (Some("wrap"), true)] {
+        let launch = agent(
+            LaunchSelection {
+                permissions: Some(LaunchPermission::Guarded),
+                wrapper_prefix: prefix.map(|word| vec![word.into()]),
+                ..selection(LaunchHarness::AntigravityAcp)
+            },
+            if prefix.is_some() {
+                &["wrap", "agy", "acp"]
+            } else {
+                &["agy", "acp"]
+            },
+        );
+        let mut ordinary = request("r", "box", create(launch.clone()));
+        ordinary.own_host_session_action = true;
+        let fresh = Card::of(&ordinary, TunnelOffer::NotOffered);
+        let mut expected = fresh.facts.clone();
+        expected.insert(3, target.clone());
+        for prompt in [None, Some("check\nthis\u{202e}")] {
+            let action = ApprovalAction::LaunchWithConversation {
+                verb: LaunchVerb::Spawn,
+                host_name: "box".into(),
+                cwd: "/w".into(),
+                repo: None,
+                title: None,
+                launch: launch.clone(),
+                source: None,
+                conversation: conversation.into(),
+                agent_wrapper,
+                prompt: prompt.map(str::to_owned),
+            };
+            let mut approval = request("r", "box", action);
+            approval.own_host_session_action = !agent_wrapper;
+            let card = Card::of(&approval, TunnelOffer::NotOffered);
+            assert_eq!(card.kind, "launch_with_conversation");
+            assert_eq!(
+                card.heading,
+                "Start a new session in an existing conversation"
+            );
+            assert_eq!(card.facts, expected);
+            let mut boxes = fresh.boxes.clone();
+            if agent_wrapper {
+                boxes.insert(0, boxed("agent supplied wrapper", "wrap"));
+                assert_eq!(card.notes, old_notes("launch_with_agent_wrapper"));
+                assert_eq!(offered(&card), DIRECT);
+            } else {
+                assert!(card.notes.is_empty());
+                assert_eq!(offered(&card), offered(&fresh));
+            }
+            if let Some(prompt) = prompt {
+                boxes.push(boxed("initial prompt", prompt));
+            }
+            assert_eq!(card.boxes, boxes);
+        }
+    }
+}
+
 /// An agent's environment-launch card names the recipe, where the new machine goes (a Tensorlake sandbox, or a
 /// container on a named host), the consequence the launcher's own footer states (billing for Tensorlake), the
 /// destination and the launch; a clone also names the copied session. Why: this card is the creation confirmation,
@@ -1609,10 +1673,10 @@ type WholeCard = (
     &'static [ApprovalAnswer],
 );
 
-/// Every kind, card by card: the heading in the old app's words, every fact and box in order, the notes, and the
+/// Every kind from the old app, card by card: the original heading, every fact and box in order, the notes, and the
 /// answers. Why: the port keeps the old wording exactly, and a card that dropped or reordered a fact, a note, or a
 /// heading reworded by accident, would still pass a test that only checks that facts exist. The shortcut card's
-/// moves are pinned whole by their own test, so its case here is the plain template write.
+/// moves are pinned whole by their own test. Named launches have their own test because they add a new card kind.
 #[test]
 fn every_kind_shows_exactly_the_old_cards_content() {
     let target = ApprovalSession {
@@ -2009,7 +2073,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
     assert_eq!(
         kinds.len(),
         15,
-        "every kind but the shortcut card's has a case: {kinds:?}"
+        "every old kind except the separately tested shortcut card has a case: {kinds:?}"
     );
 }
 

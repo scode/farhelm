@@ -93,6 +93,9 @@ the session's launch settings, Restart with opens on them, and the session list 
 From `farhelm agent`, the agent type is `--agent antigravity-acp`; it accepts `--prompt` and `--conversation` and cannot
 be the declared agent type of a `--command` launch.
 
+When an agent asks to start Antigravity (ACP) in an existing conversation, the approval card shows the full conversation
+ID on its own row so you can check where the first message will go.
+
 Caveat: `antigravity-acp` is now a reserved agent name. A custom agent registered with the ID `antigravity-acp` before
 this release keeps its sessions, saved templates and launcher entry and can still be edited, but
 `--agent antigravity-acp` now starts the new built-in agent type instead of it, and `farhelm agent agents` may list
