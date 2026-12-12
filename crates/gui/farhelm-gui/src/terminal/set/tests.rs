@@ -4933,6 +4933,172 @@ fn choose_direct(window: &mut Window<'_>, view: &Entity<crate::direct_agent::Dir
     settle(window.cx);
 }
 
+/// Ordinary web links and tunnel offers share the press. Use a plain URL so a missing preview can't mask a stale press.
+const REPLY_URL: &str = "https://example.com/docs";
+
+/// A live shell tab beside the agent, with the agent shown and the pointer over its reply's link.
+fn direct_with_link(
+    cx: &mut TestAppContext,
+) -> (
+    Window<'_>,
+    Entity<crate::direct_agent::DirectAgentView>,
+    Point<Pixels>,
+) {
+    let (mut window, agents) = open_direct(cx, &["t1"]);
+    attach_direct(&mut window, &agents, 0);
+    let shell = window.stream_of(Some("t1"));
+    window.go_live(shell, "shell");
+    assert_eq!(window.phase(shell), FakePhase::Attached);
+    let set = window.set();
+    let view = window.cx.update(|_, cx| {
+        let view = set.read(cx).main().direct_agent().expect("direct agent");
+        assert!(view.read(cx).is_live());
+        view.clone()
+    });
+    choose_direct(&mut window, &view);
+    agents.borrow_mut()[0].0.output(
+        farhelm_proto::direct_agent::DirectAgentOutput::AssistantTextDelta {
+            text: REPLY_URL.into(),
+        },
+    );
+    settle(window.cx);
+    test_support::redraw(window.cx);
+    let on = window.cx.update(|_, cx| {
+        view.read(cx)
+            .link_point(0, 0)
+            .expect("the reply's painted link")
+    });
+    window.cx.simulate_mouse_move(on, None, Modifiers::none());
+    settle(window.cx);
+    (window, view, on)
+}
+
+/// A keyboard switch can hide the entire drag from the transcript, or even a release and a second press.
+/// In either case Cmd-release back on the same link must do nothing. A fresh click there still opens it.
+#[gpui::test]
+fn switching_to_a_shell_tab_cancels_a_transcript_link_press(cx: &mut TestAppContext) {
+    use gpui::{MouseButton::Left, point, px};
+
+    let (mut window, view, on) = direct_with_link(cx);
+    let (previous, next) = tab_chords();
+    let cmd = Modifiers {
+        platform: true,
+        ..Modifiers::none()
+    };
+    let away = on + point(px(40.), px(0.));
+    let near = on + point(px(1.), px(0.));
+    for release_on_shell in [false, true] {
+        window.cx.simulate_mouse_down(on, Left, cmd);
+        settle(window.cx);
+        assert_eq!(
+            window.cx.update(|_, cx| view.read(cx).pending_gestures()),
+            (true, true)
+        );
+        keys(window.cx, next);
+        assert_eq!(window.chosen().as_deref(), Some("t1"));
+        assert!(!drawn(window.cx, crate::direct_agent::view::VIEW_ID));
+        assert_eq!(
+            window.cx.update(|_, cx| view.read(cx).pending_gestures()),
+            (false, false)
+        );
+        if release_on_shell {
+            window
+                .cx
+                .simulate_mouse_move(near, Some(Left), Modifiers::none());
+            window.cx.simulate_mouse_up(on, Left, Modifiers::none());
+            window.cx.simulate_mouse_down(on, Left, Modifiers::none());
+        } else {
+            window
+                .cx
+                .simulate_mouse_move(away, Some(Left), Modifiers::none());
+            window
+                .cx
+                .simulate_mouse_move(on, Some(Left), Modifiers::none());
+        }
+        keys(window.cx, previous);
+        assert_eq!(window.chosen(), None);
+        assert_eq!(
+            window.cx.update(|_, cx| view.read(cx).link_point(0, 0)),
+            Some(on)
+        );
+        // A keyboard switch suppresses hover. Restore mouse input inside the click jitter before releasing.
+        window.cx.simulate_mouse_move(near, Some(Left), cmd);
+        window.cx.simulate_mouse_up(on, Left, cmd);
+        settle(window.cx);
+        assert_eq!(window.cx.opened_url(), None);
+    }
+    window.cx.simulate_mouse_down(on, Left, cmd);
+    window.cx.simulate_mouse_up(on, Left, cmd);
+    settle(window.cx);
+    assert_eq!(window.cx.opened_url().as_deref(), Some(REPLY_URL));
+}
+
+/// A press can reach the transcript's old listeners after the choice but before the shell paints.
+/// It must neither start a gesture nor clear the rows the user already selected for Copy.
+#[gpui::test]
+fn a_late_press_on_a_hidden_transcript_leaves_the_selection_alone(cx: &mut TestAppContext) {
+    use gpui::{MouseButton::Left, point, px};
+
+    let (mut window, view, on) = direct_with_link(cx);
+    let along = on + point(px(40.), px(0.));
+    let copies =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| crate::components::clipboard_writes(cx));
+    let before = copies(window.cx);
+    window.cx.simulate_mouse_down(on, Left, Modifiers::none());
+    window
+        .cx
+        .simulate_mouse_move(along, Some(Left), Modifiers::none());
+    window.cx.simulate_mouse_up(along, Left, Modifiers::none());
+    settle(window.cx);
+    let selected = copies(window.cx);
+    assert_ne!(selected, before, "the completed drag copied the row");
+
+    window.cx.simulate_mouse_move(on, None, Modifiers::none());
+    settle(window.cx);
+    assert!(
+        drawn(window.cx, crate::direct_agent::view::VIEW_ID),
+        "the late press must reach a frame that still shows the transcript"
+    );
+    assert_eq!(
+        window.cx.update(|_, cx| view.read(cx).link_point(0, 0)),
+        Some(on)
+    );
+    let set = window.set();
+    window.cx.update(|w, cx| {
+        let mark = Mark::take(cx);
+        set.update(cx, |set, cx| set.choose(Some("t1".into()), &mark, w, cx));
+        assert_eq!(set.read(cx).chosen(), Some("t1"));
+        let [down, _] = test_support::click_at(on);
+        w.dispatch_event(down, cx);
+        assert_eq!(view.read(cx).pending_gestures(), (false, false));
+    });
+    settle(window.cx);
+    window.cx.simulate_mouse_up(on, Left, Modifiers::none());
+    keys(window.cx, tab_chords().0);
+    assert_eq!(window.chosen(), None);
+    assert!(
+        window.cx.update(|w, cx| {
+            view.read(cx)
+                .composer_focus(cx)
+                .is_some_and(|focus| focus.is_focused(w))
+        }),
+        "the editor has focus for Copy"
+    );
+    keys(
+        window.cx,
+        if cfg!(target_os = "macos") {
+            "cmd-c"
+        } else {
+            "ctrl-shift-c"
+        },
+    );
+    assert_ne!(
+        copies(window.cx),
+        selected,
+        "Copy still has the selected row"
+    );
+}
+
 /// R-6YTCT, R-P79B4: upload notices an old view left go to what the pane ends up showing once a remembered tab's
 /// restore settles. In a direct agent's session that is a shell tab, and the direct-agent surface, which now has
 /// attachments of its own, must not take them while hidden: an interruption shown on a surface nobody sees is one the

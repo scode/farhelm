@@ -129,7 +129,8 @@
 //! platform copy key copies them again while the editor has nothing selected. A copy is what the rows show: a folded
 //! drawer's summary, an open drawer's lines, markdown without its markers, every host value in its escaped
 //! presentation, and no gutter. It goes through the tracked clipboard write, so it supersedes a file copy still
-//! pending (R-1JGRX).
+//! pending (R-1JGRX). Switching to a shell tab cancels an unfinished drag without copying. A completed
+//! selection survives the switch as long as its rows stay the same.
 //!
 //! ## Keyboard scrolling
 //!
@@ -858,6 +859,13 @@ impl DirectAgentView {
         self.measured = Some(measured);
     }
 
+    /// The set chose a shell tab. Withdraw the row probes until the next draw so even a press dispatched to
+    /// the old frame cannot start another gesture. The agent and its prompt queue stay live in the background.
+    pub(crate) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
+        self.cancel_gesture();
+        self.links.drawn(Vec::new(), cx);
+    }
+
     /// Draw the surface dimmed and inert, or stop, as an attached terminal does (`AttachedTerminal::set_inert`, the
     /// unavailable card's veil, R-WHJ9X): it keeps its stream and transcript and goes on drawing what arrives, under
     /// the scrim, but sends nothing, holds no focus and draws no editor, so focus it held goes home through the focus
@@ -1015,6 +1023,21 @@ impl DirectAgentView {
     #[cfg(test)]
     pub(crate) fn transcript(&self) -> &Transcript {
         &self.transcript
+    }
+
+    /// A point on the painted link for tests that switch tabs with the mouse button down.
+    #[cfg(test)]
+    pub(crate) fn link_point(&self, row: usize, link: usize) -> Option<Point<Pixels>> {
+        self.links.link_point(row, link)
+    }
+
+    /// Whether a link press and a selection drag are pending, respectively. A drag can outlive the link press.
+    #[cfg(test)]
+    pub(crate) fn pending_gestures(&self) -> (bool, bool) {
+        (
+            self.links.pressing(),
+            self.selection.is_some_and(|selection| selection.dragging),
+        )
     }
 
     /// The transcript's scroll offset, for tests: zero at the top, negative further down.
@@ -2270,6 +2293,13 @@ impl DirectAgentView {
 
     // ---- Selection -------------------------------------------------------------------------------------------------
 
+    /// A press can still become either a link click or a row selection. Cancel both without copying anything.
+    /// Rows selected by a completed drag stay selected for Copy.
+    fn cancel_gesture(&mut self) {
+        self.links.dropped();
+        self.selection.take_if(|selection| selection.dragging);
+    }
+
     /// A press on row `index` starts a selection there; it selects only once it travels past [`DRAG_SLOP`].
     fn select_start(&mut self, index: usize, event: &MouseDownEvent, cx: &mut Context<Self>) {
         self.selection = Some(Selection {
@@ -2677,6 +2707,9 @@ impl DirectAgentView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                    if !view.links.row_drawn(index) {
+                        return;
+                    }
                     view.select_start(index, event, cx);
                     // The last frame drawn before the scrim can still take a press; an inert surface's links do not.
                     if !view.inert {
@@ -2711,9 +2744,10 @@ impl DirectAgentView {
                         .cursor_pointer(),
                     Some(Rc::new(cx.listener(
                         move |view, event: &gpui::ClickEvent, _, cx| {
-                            // The end of a drag over a drawer's head is a selection, not a fold, and a click on a
-                            // link in the head is the link's.
-                            if view.selected_rows().is_some()
+                            // A hidden row has lost its link probes. Don't mistake a late click on a link for a
+                            // click to fold the drawer. A selection drag also leaves the drawer alone.
+                            if !view.links.row_drawn(index)
+                                || view.selected_rows().is_some()
                                 || view.links.on_link(index, event.position())
                             {
                                 return;

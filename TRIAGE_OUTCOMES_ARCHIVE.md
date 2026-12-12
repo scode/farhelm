@@ -51343,3 +51343,17 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   gate.
 - Execution: change `qwruqrxkpwpkzlpmnypxqqrlvrzztvvx`, bookmark `plan/link-and-tunnel-consent/02-known-destination`,
   [#5331](https://github.com/scode/farhelm/pull/5331/changes).
+
+## trailing-tunnel-tab-change.md
+
+- Outcome: `fix code`.
+- Assessment: A drag from a transcript link can open it if you switch to a shell tab by keyboard, move away and back
+  there, then return to the agent and release with Cmd held. Confirmed in source. The tab switch keeps the press but
+  removes the movement listener. After repaint, a slight pointer move over the same link restores mouse input. R-NFHM0
+  and R-Y6G4A require cancellation.
+- Decision: Cancel the press when you leave the conversation. The maintainer requires “a gate on actual complexity”.
+- Completion criteria: Cancel pending link presses and drags when hiding the transcript. Test movement and release on
+  another tab so returning requires a fresh click. If execution reveals significant complexity the plan didn’t
+  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: change `xyvyxzztpputnunqwkppuswmlwvwukku`, bookmark `plan/link-and-tunnel-consent/03-tab-change`,
+  [#5333](https://github.com/scode/farhelm/pull/5333/changes).
