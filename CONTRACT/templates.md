@@ -5,10 +5,10 @@ scope = "Launch templates: helm-wide catalog with no built-ins, application orde
 
 # Launch templates
 
-A launch template is a named, partial set of launcher edits. This part covers what a template is, how applying one
-works, Save as template, the Templates dialog, what a template save accepts, and how template writes from the GUI, the
-command line and agents meet. Launching from templates by keyboard (quick launch, number keys, sequences, the Cmd+J
-list) is the templates-quick-launch part, and the agent's template commands are in the agent CLI parts.
+A launch template is a named, partial set of launcher edits. This part covers templates, how to apply them, Save as
+template, the Templates dialog, save rules and concurrent GUI, CLI and agent writes. Launching from templates by
+keyboard (quick launch, number keys, sequences, the Cmd+J list) is the templates-quick-launch part, and the agent's
+template commands are in the agent CLI parts.
 
 ## Summary
 
@@ -86,7 +86,7 @@ list) is the templates-quick-launch part, and the agent's template commands are 
 - R-F116A: Template Delete is immediate with about ten seconds of in-dialog undo (not Delete permanently); undo refuses
   if the name was taken; closing ends the undo.
 - R-NNAQK: A template failing current save rules shows "Delete permanently" with no undo; the label the user saw decides
-  whether undo is offered.
+  whether undo is offered. Delete removes the named template at whatever revision is currently stored.
 
 **What a template save accepts**
 

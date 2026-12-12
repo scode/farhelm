@@ -356,6 +356,180 @@ fn save_leaves_only_once_the_save_succeeds(cx: &mut TestAppContext) {
 
 // ---- Delete and Undo -----------------------------------------------------------------------------------------------
 
+/// Tab to Delete and present it before the change under test. On a pending Save, Tab also tells the focus
+/// coordinator the user has moved on, so a deferred editor switch must leave the button focused.
+fn focus_delete(cx: &mut VisualTestContext, label: &str, enabled: bool) {
+    let stops = frame(cx).iter().filter(|node| node.flags.focusable).count();
+    for _ in 0..=stops {
+        if test_support::focused_id(cx).as_deref() == Some("templates-delete") {
+            test_support::show_next_frame(cx);
+            assert_focused_delete(cx, label, enabled);
+            return;
+        }
+        keys(cx, "tab");
+    }
+    panic!("Tab never reached Delete among {stops} stops");
+}
+
+/// A rejected key proves little unless it reached the button with the expected Undo promise. Busy buttons
+/// stay focusable but have no click handler, so the driver distinguishes them even when the label is unchanged.
+fn assert_focused_delete(cx: &mut VisualTestContext, label: &str, enabled: bool) {
+    let nodes = frame(cx);
+    let delete = nodes
+        .iter()
+        .find(|node| node.element_id.as_deref() == Some("templates-delete"))
+        .unwrap();
+    assert!(delete.flags.focused, "Delete must still have focus");
+    assert_eq!(delete.label.as_deref(), Some(label));
+    assert_eq!(delete.flags.click, enabled);
+}
+
+/// A fresh key may delete the new target only after presentation. Check the stored name and the end of the
+/// write first, since a pending save or the old editor's name could reject the key for an unrelated reason.
+fn delete_once_shown(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    name: &str,
+    label: &str,
+    key: &str,
+) {
+    settle(cx);
+    assert_focused_delete(cx, label, true);
+    cx.update(|_, cx| {
+        let dialog = layers::last_opened::<super::dialog::TemplatesDialog>(cx).unwrap();
+        let editor = dialog.read(cx).editor.as_ref().unwrap();
+        assert_eq!(editor.previous(), Some(name));
+        assert!(!editor.is_writing());
+    });
+    // The new footer is drawn. Only raw input lets the key beat the next presentation.
+    cx.simulate_keystrokes(key);
+    settle(cx);
+    let sent = helm.commands();
+    assert!(sent.is_empty(), "the unseen Delete sent {sent:?}");
+    test_support::show_next_frame(cx);
+    assert!(helm.commands().is_empty(), "presentation replayed the key");
+    assert_focused_delete(cx, label, true);
+    keys(cx, key);
+    one(helm, Method::Delete, &format!("/api/templates/{name}"));
+}
+
+/// After a save on departure, the next editor can inherit focus on Delete. Enter must wait until the user
+/// sees that this button would permanently delete a different template.
+#[gpui::test]
+fn delete_waits_for_the_editor_opened_after_save(cx: &mut TestAppContext) {
+    let mut list = templates();
+    list[2].fields.command = Some("make\u{200B}dev".into());
+    let (mut helm, cx) = open_header(cx, &list, None);
+    open_unsaved(&mut helm, cx);
+    click(cx, "template-open-webbuilder");
+    click(cx, "prompt-confirm");
+    let (id, body) = one(&mut helm, Method::Put, "/api/templates/codex-deep");
+    focus_delete(cx, "Delete", false);
+    list[0].fields = serde_json::from_value(body).unwrap();
+    push(&mut helm, &list, Availability::Available, cx);
+    helm.reply(id, 200, None);
+    delete_once_shown(&mut helm, cx, "webbuilder", "Delete permanently", "enter");
+}
+
+/// A rename finishes by deleting the old name. Space on the still-busy button must not delete the new one too.
+#[gpui::test]
+fn delete_waits_for_the_saved_name_after_rename(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_editor(&mut helm, "template-open-codex-deep", cx);
+    assert!(name_focused(cx));
+    cx.simulate_input("er");
+    settle(cx);
+    click(cx, "templates-save");
+    let (id, _) = one(&mut helm, Method::Put, "/api/templates/codex-deeper");
+    push(&mut helm, &renamed(true), Availability::Available, cx);
+    helm.reply(id, 200, None);
+    settle(cx);
+    let (id, _) = one(&mut helm, Method::Delete, "/api/templates/codex-deep");
+    focus_delete(cx, "Delete", false);
+    push_removal(&mut helm, &renamed(false), "codex-deep", cx);
+    helm.reply(id, 204, None);
+    delete_once_shown(&mut helm, cx, "codex-deeper", "Delete", "space");
+}
+
+/// Even with an unchanged name and label, the user saw a busy button. Saving an ordinary edit cannot arm
+/// Enter until the enabled Delete has appeared again.
+#[gpui::test]
+fn delete_waits_for_the_enabled_button_after_save(cx: &mut TestAppContext) {
+    let mut list = templates();
+    let (mut helm, cx) = open_header(cx, &list, None);
+    open_unsaved(&mut helm, cx);
+    click(cx, "templates-save");
+    let (id, body) = one(&mut helm, Method::Put, "/api/templates/codex-deep");
+    focus_delete(cx, "Delete", false);
+    list[0].fields = serde_json::from_value(body).unwrap();
+    push(&mut helm, &list, Availability::Available, cx);
+    helm.reply(id, 200, None);
+    delete_once_shown(&mut helm, cx, "codex-deep", "Delete", "enter");
+}
+
+/// Repairing a legacy template changes Delete permanently to Delete. The store already knows about the repair
+/// when Save answers, but Space must wait for the new label and enabled button together.
+#[gpui::test]
+fn delete_waits_for_the_repaired_template_after_save(cx: &mut TestAppContext) {
+    let mut list = templates();
+    list[2].fields.name = Some("old\u{200B}name".into());
+    let (mut helm, cx) = open_header(cx, &list, None);
+    open_editor(&mut helm, "template-open-webbuilder", cx);
+    click(cx, "templates-remove-name");
+    click(cx, "templates-save");
+    let (id, body) = one(&mut helm, Method::Put, "/api/templates/webbuilder");
+    focus_delete(cx, "Delete permanently", false);
+    list[2].fields = serde_json::from_value(body).unwrap();
+    push(&mut helm, &list, Availability::Available, cx);
+    helm.reply(id, 200, None);
+    delete_once_shown(&mut helm, cx, "webbuilder", "Delete", "space");
+}
+
+/// A repair elsewhere changes only the label. The editor stays open and idle, so neither the busy check nor
+/// comparing names can stop Enter acting on the unseen change of kind.
+#[gpui::test]
+fn delete_waits_for_the_new_label_after_an_external_repair(cx: &mut TestAppContext) {
+    let mut list = templates();
+    list[2].fields.command = Some("make\u{200B}dev".into());
+    let (mut helm, cx) = open_header(cx, &list, None);
+    open_editor(&mut helm, "template-open-webbuilder", cx);
+    focus_delete(cx, "Delete permanently", true);
+    push(&mut helm, &templates(), Availability::Available, cx);
+    delete_once_shown(&mut helm, cx, "webbuilder", "Delete", "enter");
+}
+
+/// Reopening the same row gives it a new editor. The old footer was shown, and its name and label still
+/// match, so only checking which editor owns it can keep that click from deleting the reopened template.
+#[gpui::test]
+fn delete_waits_for_the_reopened_editor_even_with_the_same_name(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_editor(&mut helm, "template-open-codex-deep", cx);
+    test_support::show_next_frame(cx);
+    let next = test_support::center(cx, "template-open-webbuilder");
+    let back = test_support::center(cx, "template-open-codex-deep");
+    let delete = test_support::center(cx, "templates-delete");
+    cx.update(|window, cx| {
+        let dialog = layers::last_opened::<super::dialog::TemplatesDialog>(cx).unwrap();
+        let original = dialog
+            .read(cx)
+            .editor
+            .as_ref()
+            .unwrap()
+            .name_focus(cx)
+            .unwrap();
+        test_support::click_before_redraw(next, window, cx);
+        test_support::click_before_redraw(back, window, cx);
+        let reopened = dialog.read(cx).editor.as_ref().unwrap();
+        assert_eq!(reopened.previous(), Some("codex-deep"));
+        assert_ne!(reopened.name_focus(cx).unwrap(), original);
+        test_support::click_before_redraw(delete, window, cx);
+    });
+    test_support::show_next_frame(cx);
+    assert!(helm.commands().is_empty());
+    click(cx, "templates-delete");
+    one(&mut helm, Method::Delete, "/api/templates/codex-deep");
+}
+
 /// R-F116A: Delete "is immediate with about ten seconds of in-dialog undo", and Undo "never restores the mark" (or a
 /// key; R-ERVXQ, R-NE523). Specified: Delete on the marked `codex-deep` with an unsaved edit sends the deletion at
 /// once; once deleted, the editor goes, focus moves to "+ New template" and the notice says "Deleted codex-deep."; Undo
@@ -596,6 +770,8 @@ fn an_old_delete_footer_cannot_delete_the_new_editor(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &list, None);
     open_editor(&mut helm, "template-open-webbuilder", cx);
     assert!(painted(cx).contains("Delete permanently"));
+    // Make this a press on a shown action, so the presentation check alone cannot reject it.
+    test_support::show_next_frame(cx);
     let next = test_support::center(cx, "template-open-codex-deep");
     let delete = test_support::center(cx, "templates-delete");
     cx.update(|window, cx| {

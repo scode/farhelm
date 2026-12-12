@@ -213,9 +213,6 @@ consequences.
 - [`trailing-tunnel-normalized-length.md`](trailing-tunnel-normalized-length.md) — A link that grows during URL
   normalization can open a service on the Mac instead of the remote host.
 
-- [`trailing-template-delete-after-save.md`](trailing-template-delete-after-save.md) — After Save, pressing Delete
-  before redraw can remove a different template, possibly permanently.
-
 - [`trailing-checkpoint-permission-details.md`](trailing-checkpoint-permission-details.md) — Recovery can restore an
   approval question without the command or diff saved alongside it.
 
@@ -661,8 +658,8 @@ consequences.
 - [`trailing-module-manifests-under-declare.md`](trailing-module-manifests-under-declare.md) — GUI, helm, supervisor and
   proto manifests omit dependencies or product parts (some guarding credential, consent, direct-agent and
   session-identity promises), so `spec-for` does not route those rules to changes there. The missing GUI dependencies in
-  m01/f3 remain in hosts, focus, desktop and approvals. The remaining m03/f1 gaps are in templates, terminal and store.
-  Routing also misses rules for launch comparisons, retired agents, Restart, slash menus and tunnels.
+  m01/f3 remain in hosts, focus, desktop and approvals. The remaining m03/f1 gaps are in terminal and store. Routing
+  also misses rules for launch comparisons, retired agents, Restart, slash menus and tunnels.
 
 - [`trailing-startup-sweep-approval-list-incomplete.md`](trailing-startup-sweep-approval-list-incomplete.md) — The root
   rule R-7NVTN requires maintainer approval for start-up sweeps and inter-process locks and lists those approved so far,

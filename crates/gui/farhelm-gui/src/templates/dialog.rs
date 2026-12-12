@@ -481,8 +481,9 @@ impl TemplatesDialog {
             .is_some_and(|editor| editor.save(self.catalog.as_deref(), window, cx))
     }
 
-    /// Delete the named template with the Undo promise from the footer that was shown. Ignore the old footer if a
-    /// row click changed editors before redraw, or if a write is in flight.
+    /// Delete by name with the Undo promise from the shown footer. The footer checks its editor's identity, but
+    /// a rename can change the stored name in the same editor. If the name still matches, Delete applies to its
+    /// current revision (R-NNAQK).
     pub(super) fn delete_editor(
         &mut self,
         name: &str,
@@ -1383,7 +1384,9 @@ impl Render for TemplatesDialog {
         // `section.templates-editor`: the open template, or what to do to open one.
         let weak = cx.weak_entity();
         let editor = match &mut self.editor {
-            Some(editor) => editor.render(busy, &bindings, self.catalog.as_deref(), &weak, cx),
+            Some(editor) => {
+                editor.render(busy, &bindings, self.catalog.as_deref(), &weak, window, cx)
+            }
             None => div()
                 .id("templates-editor")
                 .role(Role::Region)

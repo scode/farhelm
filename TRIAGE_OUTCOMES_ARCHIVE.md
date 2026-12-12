@@ -51088,3 +51088,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   plan, explain the cause and continue the drain. No line-count gate.
 - Execution: change `ymwswyzluszn` on `plan/visible-control-actions/03-restart`,
   [#5320](https://github.com/scode/farhelm/pull/5320/changes).
+
+## trailing-template-delete-after-save.md
+
+- Outcome: `fix code`.
+- Assessment: Save a template while switching to another and Tab to busy Delete. Enter or Space just as Save finishes
+  can delete the next template before you see it. Confirmed. Both editors reuse the focused button. The key redraws the
+  new handler before presentation, so the name check passes. R-NNAQK and R-95N90 require the displayed deletion kind.
+  R-5NHH8 complicates same-kind cases.
+- Decision: Require the name, kind of deletion and enabled button to have appeared together. The maintainer requires “a
+  gate on actual complexity”.
+- Completion criteria: Require the enabled button, editor, saved name and deletion kind to have appeared together. Test
+  switching, renaming and repairing after Save without changing focus policy. If execution reveals significant
+  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
+  line-count gate.
+- Execution: change `qzpuzqotrsoo` on `plan/visible-control-actions/04-template-delete`,
+  [#5324](https://github.com/scode/farhelm/pull/5324/changes).
