@@ -53,6 +53,9 @@ session's `localhost` address says whose port it is on hover, and Cmd-click open
 terminal); file paths offer the same checked download and copy as a path printed in a terminal. The transcript and the
 editor follow the terminal text size, and the transcript is a tab stop you can scroll with the keyboard.
 
+A web address or file path in a reply stays one link even if the agent formats part of it as bold or inline code. An
+address or path that contains or touches a visible escape such as `<U+202E>` stays plain text.
+
 Only files that have finished uploading go with a prompt, but waiting and running uploads count toward its limit of 32
 attachments. If a drop or paste would put you over the limit, Farhelm uploads none of those files and says so even when
 it also shows a note about an unsent prompt.

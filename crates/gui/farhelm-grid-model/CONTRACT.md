@@ -1,7 +1,7 @@
 +++
 summary = "One terminal attachment's grid screen, history, selection and links from the supervisor's grid stream, without gpui: decode and order checks, link and file-path recognition, link-label disclosure verdicts, unseen-ink contrast."
 depends = ["crates/farhelm-proto/src/grid"]
-implements = ["terminal-core","terminal-links","file-links","direct-agents"]
+implements = ["terminal-core","terminal-links","file-links","direct-agents","open-url-and-tunnels"]
 +++
 
 # Grid model: contract
@@ -16,6 +16,7 @@ in the crate's `README.md` and has no rules here yet.
 
 - R-NGDBY: Printed file paths are recognized conservatively, after program hyperlinks (OSC 8) and printed web links, in
   link order.
+- R-2F1VQ: Plain schemes and protocol-relative tokens are never file paths.
 - R-E1B0S: Accepted gap: whitespace, quotes and brackets delimit printed paths, so a file name with spaces is never
   offered.
 - R-H06PD: A cell a program's hyperlink owns never becomes part of a printed path, a path cut, or a cut's padding
@@ -26,8 +27,8 @@ in the crate's `README.md` and has no rules here yet.
 
 - R-PZBP1: `TerminalLink::file_path` names a file only for a printed path, never for a program's hyperlink of any
   scheme.
-- R-458GX: `web_target` admits only http and https; the terminal acts on a program's hyperlink only through it, sending
-  its parsed serialization.
+- R-458GX: `web_target` admits only http and https; the terminal acts on a program's hyperlink only through it: a plain
+  click opens its parsed serialization, and a Mac tunnel click hands the helm the target as received.
 - R-V6974: A run is unseen when it has something to draw and its WCAG contrast against its background is below 1.35:1
   (dim text modeled as a half-alpha blend of encoded sRGB): printed URL detection blanks it and hyperlink identity
   leaves it out.
@@ -54,6 +55,10 @@ row): web addresses own their bytes first, and a line past the length limit offe
 
 enforced_by: test:tests/paths.rs::hyperlinks_and_web_addresses_own_their_cells_and_a_path_never_opens_a_browser,
 test:tests/paths.rs::a_line_of_plain_text_offers_web_addresses_and_paths_in_order
+
+### R-2F1VQ: Schemes are not paths
+
+enforced_by: test:tests/paths.rs::paths_exclude_diagnostic_locations_prose_punctuation_urls_and_versions
 
 ### R-E1B0S: Paths with spaces cannot be offered
 
@@ -89,9 +94,10 @@ enforced_by: test:tests/paths.rs::program_hyperlinks_name_no_file_whatever_their
 ### R-458GX: Only http and https hyperlinks are actionable
 
 Beyond R-017WP: `web_target` (`src/links.rs`) sorts a program's hyperlink by its parsed target before the terminal acts
-on it. A click sends the parsed serialization to the opener (or, for a Mac Cmd-click the display offered a tunnel for,
-through that tunnel). A hyperlink of any other scheme is still returned by the model, since its cells stay owned, but it
-is not actionable.
+on it. A click sends the parsed serialization to the opener. A Mac Cmd-click the display offered a tunnel for instead
+hands the helm the hyperlink's target as received, the same bytes `tunnel_port` measured; the helm parses it again and
+opens only the rewritten tunnel URL (R-CBPTF). A hyperlink of any other scheme is still returned by the model, since its
+cells stay owned, but it is not actionable.
 
 enforced_by: test:tests/paths.rs::program_hyperlinks_name_no_file_whatever_their_scheme,
 test:tests/links.rs::prose_detection_and_native_browser_scheme_boundary, review

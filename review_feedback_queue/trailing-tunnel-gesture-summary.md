@@ -1,36 +1,16 @@
-# The transcript rules leave gesture safeguards out of their summaries
+# The tunnel rules omit the setting that gives web clicks to the terminal program
 
-Reviewed commit: dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f
+Reviewed commit: 15dfec7d3947ce15fb3031627d42efb60defb2b5
 
 ## TLDR
 
-The link rules omit gesture safeguards and the terminal setting that gives clicks to the program.
+The rules say Farhelm opens web links and offers tunnels even when the user chose to pass clicks only to the terminal
+program. That setting applies to terminals. Directly integrated agents’ transcripts handle their own clicks.
 
 ## Details
 
 Recorded in `other`. From the trailing review through `f677bd92` (run `f187755b-4a23-460b-8dec-d25b17040ee8`, Codex
 `gpt-6.3-astra`, high effort). Source and contract analysis only.
-
-### The transcript rules leave gesture safeguards out of their summaries
-
-Reviewer `link/l10`, log line 23, reviewed `dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f`.
-
-Location — `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md:47-48,252-264`
-
-TLDR: A future change following the transcript summaries could treat a drag as a click or silently ignore a blocked
-click.
-
-Details: crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md R-NFHM0:47-48 describes recognition, layout and file
-routing only. Lines 252-254 add the any-window jitter and inert cancellation obligations in detail alone. Lines 256-264
-lead with an unconditional as-printed open, then re-specify the particular helper calls, parameters and stacking already
-in links.rs:255-256,364-373,703-717,768-774 and view.rs:2742-2759. Similarly direct_agent/CONTRACT.md:40-43 R-99F5K
-conditions opening on visibility but leaves the explicit refusal explanation solely at 140-141.
-.agents/spec-compliance-review.md:220-230 requires conservative summaries and puts implementation mechanisms in code
-documentation. Put the cancellation and refusal requirements in the summaries or point directly to their details,
-qualify the opening sentence and retain the invariant instead of helper inventory. Other, confirmed by source
-comparison. No immediate runtime impact claimed.
-
-possible_cover: details spell out the exceptions, but summaries don't point to them. proposed_drop: false.
 
 ### The revised plain-click rule omits the terminal’s program-only setting
 

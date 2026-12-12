@@ -371,8 +371,8 @@ enum Part {
     Host(HostText),
     /// A host's value in the monospace face: a [`Part::Host`] in every respect but the face it is drawn in.
     Mono(HostText),
-    /// A host's value with an emphasis: a [`Part::Host`] in every respect but its weight or color.
-    Emphasized(HostText, Emphasis),
+    /// One host value with changes of weight or color inside its escaped presentation.
+    Emphasized(HostText, EmphasizedRanges),
 }
 
 /// How an emphasized host part ([`HostSentence::emphasized`]) differs from the sentence's own text: only its drawn
@@ -522,11 +522,32 @@ impl HostSentence {
         text
     }
 
-    /// Append a host's value drawn with `emphasis` (bold, or a color), in the sentence's own face. Only the drawn
-    /// weight or color differs from [`host`](Self::host): the part is escaped, isolated and named exactly as any host
-    /// part, so formatting a host asked for can never carry a hidden character past the escaping.
-    pub(crate) fn emphasized(mut self, text: &HostText, emphasis: Emphasis) -> Self {
-        self.parts.push(Part::Emphasized(text.clone(), emphasis));
+    /// Style spans within one [`HostText::from_host`] value. Each span gives its length in raw Unicode scalars
+    /// and its emphasis. The whole value keeps one isolate, one escaped spelling and one set of link offsets.
+    ///
+    /// Even the escape for a literal `<U+` depends on the text in the next span when one ends in `<`. Each scalar
+    /// owns one complete escaped unit, so counting those same units keeps an escape in the style of its character.
+    pub(crate) fn emphasized(
+        mut self,
+        text: &HostText,
+        spans: Vec<(usize, Option<Emphasis>)>,
+    ) -> Self {
+        let mut units = farhelm_proto::text::escaped_units(text.raw());
+        let mut ranges = Vec::new();
+        let mut start = 0;
+        for (length, emphasis) in spans {
+            let end = start
+                + units
+                    .by_ref()
+                    .take(length)
+                    .map(|unit| unit.len())
+                    .sum::<usize>();
+            if let Some(emphasis) = emphasis {
+                ranges.push((start..end, emphasis));
+            }
+            start = end;
+        }
+        self.parts.push(Part::Emphasized(text.clone(), ranges));
         self
     }
 
@@ -658,7 +679,11 @@ impl HostSentence {
             text.push(PDI);
             match part {
                 Part::Mono(_) => mono.push(start..text.len()),
-                Part::Emphasized(_, emphasis) => emphasized.push((start..text.len(), *emphasis)),
+                Part::Emphasized(_, ranges) => emphasized.extend(
+                    ranges
+                        .iter()
+                        .map(|(range, style)| (start + range.start..start + range.end, *style)),
+                ),
                 Part::App(_) | Part::Host(_) => {}
             }
         }
@@ -741,8 +766,7 @@ impl fmt::Debug for TextProbe {
     }
 }
 
-/// The byte ranges of a sentence's drawn string that carry an [`Emphasis`], each with its emphasis
-/// ([`HostSentence::drawn_with_links`]). Ranges cover a host value and its closing isolate, like the monospace ranges.
+/// Styled byte ranges in a host value's presentation, shifted into drawn text by [`HostSentence::drawn_with_links`].
 type EmphasizedRanges = Vec<(Range<usize>, Emphasis)>;
 
 /// LEFT-TO-RIGHT ISOLATE, which opens a host part, with the spaces before it, in a sentence's drawn string
@@ -855,10 +879,9 @@ fn sentence_runs(
         .collect()
 }
 
-/// Lay each overlay's highlight over `runs`, splitting runs at the overlays' edges. The runs cover the monospace ranges
-/// and the underlined matches ([`sentence_runs`]); the overlays are the emphasized parts ([`Emphasis::highlight`]) and
-/// an underlined link, which lies inside one part and so may lie inside an emphasized one too. An overlay only adds a
-/// weight, a color or an underline to whatever it overlaps, and every overlay over a piece applies, in order.
+/// Lay the emphasized spans ([`Emphasis::highlight`]) and an underlined link over the monospace ranges and search
+/// matches ([`sentence_runs`]). The link can cross any number of spans. Splitting at every edge lets each piece keep
+/// all the styles that apply to it, in order.
 fn with_overlays(
     runs: Vec<(Range<usize>, HighlightStyle)>,
     overlays: &[(Range<usize>, HighlightStyle)],
@@ -1098,6 +1121,47 @@ pub(crate) mod tests {
             "an autolink's brackets are the host's own"
         );
         assert!(texts(&HostText::identity("a.md b.md")).is_empty());
+    }
+
+    /// **Why** Styling cannot introduce another direction boundary within one host value or split an escape.
+    ///
+    /// **Spec** Even with right-to-left text and a literal `<U+` split across styles, the escape stays whole in
+    /// the style of the `<` and a link crossing a style change has one range.
+    #[test]
+    fn emphasis_and_links_share_one_escaped_isolated_value() {
+        let value = HostText::from_host("אב<U+202E> notes/plan.md");
+        let prefix = "אב<U+003C>U+202E> ";
+        let path = "notes/plan.md";
+        let shown = format!("{prefix}{path}");
+        let sentence = HostSentence::new("reply")
+            .text("before ")
+            .emphasized(
+                &value,
+                vec![
+                    ("אב<".chars().count(), Some(Emphasis::Strong)),
+                    ("U+202E> notes/".chars().count(), None),
+                    ("plan.md".chars().count(), Some(Emphasis::Strong)),
+                ],
+            )
+            .link(prefix.len()..shown.len())
+            .text(" after");
+        let (drawn, _, emphasis, links) = sentence.drawn_with_links();
+        assert_eq!(drawn.as_ref(), format!("before{LRI} {shown}{PDI} after"));
+        assert_eq!(sentence.shown_text(), format!("before {shown} after"));
+        assert_eq!(sentence.accessible_name().as_ref(), sentence.shown_text());
+        let styled = emphasis
+            .into_iter()
+            .map(|(range, style)| (&drawn[range], style))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            styled,
+            [
+                ("אב<U+003C>", Emphasis::Strong),
+                ("plan.md", Emphasis::Strong)
+            ]
+        );
+        assert_eq!(links.len(), 1);
+        assert_eq!(&drawn[links[0].clone()], path);
     }
 
     /// Path matching treats a capital sigma literally. Template matching accepts whole-name lowercase,
