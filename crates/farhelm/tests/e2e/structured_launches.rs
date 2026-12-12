@@ -4,7 +4,8 @@
 //! supplies the complementary evidence that a real owned supervisor launches
 //! a fake executable with those literal arguments, keeps the declarative
 //! selection in its create/list/store projections, and starts a later process
-//! generation from the same frozen bundle. The fake programs are shell
+//! generation from the same frozen bundle when Restart is available. The
+//! OpenCode fake also checks its environment. The fake programs are shell
 //! wrappers around the shipped multi-call test binary. Their private Bash
 //! login home and explicitly pinned child shell keep vendor executables and
 //! the test runner's configuration outside the proof.
@@ -39,10 +40,16 @@ impl FakeHarness {
     /// A private profile exercises that real shell behavior while keeping
     /// the fake names out of the test process and the operator's home.
     pub(crate) fn login_home_with_fake_path(&self) -> std::ffi::OsString {
+        self.login_home_with_setup("")
+    }
+
+    /// Set up the target environment after the system login profile has run.
+    /// Only fixture-owned shell source belongs here.
+    fn login_home_with_setup(&self, setup: &str) -> std::ffi::OsString {
         std::fs::write(
             self.home.path().join(".bash_profile"),
             format!(
-                "export PATH={}:$PATH\n",
+                "export PATH={}:$PATH\n{setup}\n",
                 shell_words::quote(&self.bin.path().to_string_lossy())
             ),
         )
@@ -118,8 +125,7 @@ impl FakeHarness {
                 | LaunchHarness::Muse
                 | LaunchHarness::Goose
                 | LaunchHarness::Pi
-                | LaunchHarness::Antigravity
-                | LaunchHarness::OpenCode => argv.extend(["--model".to_string(), model.clone()]),
+                | LaunchHarness::Antigravity => argv.extend(["--model".to_string(), model.clone()]),
                 // OMP compiles the provider-qualified form its CLI's
                 // resolver documents; the fixture mirrors that shape so a
                 // forwarded argv reads like a real compiled launch.
@@ -130,6 +136,7 @@ impl FakeHarness {
                     model.clone(),
                 ]),
                 LaunchHarness::Cursor
+                | LaunchHarness::OpenCode
                 | LaunchHarness::Grok
                 | LaunchHarness::Bash
                 | LaunchHarness::Zsh
@@ -237,23 +244,47 @@ pub(crate) fn fake_harness() -> FakeHarness {
 pub(crate) fn fake_harness_with_script(script: &str) -> FakeHarness {
     let bin = farhelm_teststate::tempdir().expect("fixture executable directory");
     let home = farhelm_teststate::tempdir().expect("structured launch agent home");
-    for name in [
-        "codex",
-        "claude",
-        "muse",
-        "opencode",
+    // Count even a failed check as an invocation. A conflict must stop the
+    // launch before the fake sees anything. Keep both values off the terminal.
+    let check_opencode = r#"
+if [ "${EXPECTED_OPENCODE_CONFIG?missing test expectation}" != "${OPENCODE_CONFIG_CONTENT?missing inline setting}" ]; then
+  echo 'unexpected OpenCode configuration' >&2
+  exit 1
+fi"#;
+    for (name, check) in [
+        ("codex", ""),
+        ("claude", ""),
+        ("muse", ""),
+        ("opencode", check_opencode),
         // The same-protocol payload below and ordinary user commands can
         // still run this name. Keep both on the fixture's own executable.
-        "cursor-agent",
-        "grok",
-        "agy",
+        ("cursor-agent", ""),
+        ("grok", ""),
+        ("agy", ""),
     ] {
         let executable = bin.path().join(name);
         let counter = bin.path().join(format!("{name}.generation"));
         std::fs::write(
             &executable,
             format!(
-                "#!/bin/sh\ncounter={}\ngeneration=0\nif [ -f \"$counter\" ]; then\n  IFS= read -r generation < \"$counter\"\nfi\ngeneration=$((generation + 1))\nprintf '%s\\n' \"$generation\" > \"$counter\"\nprintf 'STRUCTURED-LAUNCH-GENERATION:%s\\n' \"$generation\"\nprintf 'STRUCTURED-LAUNCH-ARGV-HEX:'\nprintf '%s\\0' \"$@\" | od -An -tx1 | tr -d ' \\n'\nprintf '\\n'\nif [ \"$1\" = fake-agent ]; then\n  exec {} \"$@\"\nfi\nexec {} fake-agent --script {} --record-home {} \"$@\"\n",
+                r#"#!/bin/sh
+counter={}
+generation=0
+if [ -f "$counter" ]; then
+  IFS= read -r generation < "$counter"
+fi
+generation=$((generation + 1))
+printf '%s\n' "$generation" > "$counter"
+{check}
+printf 'STRUCTURED-LAUNCH-GENERATION:%s\n' "$generation"
+printf 'STRUCTURED-LAUNCH-ARGV-HEX:'
+printf '%s\0' "$@" | od -An -tx1 | tr -d ' \n'
+printf '\n'
+if [ "$1" = fake-agent ]; then
+  exec {} "$@"
+fi
+exec {} fake-agent --script {} --record-home {} "$@"
+"#,
                 shell_words::quote(&counter.to_string_lossy()),
                 shell_words::quote(fixtures_bin()),
                 shell_words::quote(fixtures_bin()),
@@ -270,6 +301,7 @@ pub(crate) fn fake_harness_with_script(script: &str) -> FakeHarness {
             .expect("make structured fake executable runnable");
     }
     let bash = std::process::Command::new("bash")
+        .env_remove("BASH_ENV")
         .args(["-c", "command -v bash"])
         .output()
         .expect("discover Bash for the owned login-shell fixture");
@@ -634,9 +666,9 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
             | LaunchHarness::Goose
             | LaunchHarness::Pi
             | LaunchHarness::Omp
-            | LaunchHarness::Antigravity
-            | LaunchHarness::OpenCode => "--model",
-            LaunchHarness::Cursor
+            | LaunchHarness::Antigravity => "--model",
+            LaunchHarness::OpenCode
+            | LaunchHarness::Cursor
             | LaunchHarness::Grok
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
@@ -818,12 +850,11 @@ pub(crate) async fn launch_saved_cursor(h: &Harness, fixture: &FakeHarness) -> S
 
 /// A structured choice remains one intent across process generations.
 ///
-/// Defaults prove omission at the real executable; explicit selections prove
-/// model, effort, and permission forwarding for every harness. The Codex
-/// custom ID is shell-sensitive on purpose: a quote, semicolon, and dollar
-/// sign distinguish argv preservation from a shell-interpolated command.
-/// OpenCode gets `--standalone` only at execution. The stored command
-/// must keep the slot so another supervisor can expand it afresh.
+/// The executable must see the flags for explicit choices and no flags
+/// for omitted ones. The quote, semicolon, and dollar sign in the Codex
+/// model ID distinguish literal argv from a shell-interpolated command.
+/// The separate OpenCode cases need a real compiled launch to exercise
+/// the model guard and the expansion of the argument slot at execution.
 /// `launch_saved_cursor` checks that the same slot still expands to
 /// nothing for an older launch with the same generic integration.
 #[farhelm_testtrace::test]
@@ -921,33 +952,14 @@ async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_gene
             container: None,
             workspace_trust: None,
         },
-        LaunchSelection {
-            custom_agent: None,
-            permission_flags: None,
-            harness: LaunchHarness::OpenCode,
-            model: Some("opencode/grok-4.6".to_string()),
-            effort: None,
-            permissions: Some(LaunchPermission::Yolo),
-            wrapper_prefix: None,
-            container: None,
-            workspace_trust: None,
-        },
     ];
 
     let mut explicit_muse_id = None;
-    let mut explicit_opencode_id = None;
     for selection in explicit {
         let created = launch(&h, &fixture, selection.clone()).await;
         assert_eq!(created.launch.agent_selection(), Some(&selection.clone()));
-        // OpenCode appears only in the explicit cases. Its first wrapper
-        // process is therefore generation 1, while the other explicit
-        // cases follow a default launch of the same harness.
-        let initial_generation = if selection.harness == LaunchHarness::OpenCode {
-            1
-        } else {
-            2
-        };
-        let argv = observed_argv(&h, &created.id, initial_generation).await;
+        // Each explicit case follows a default launch of the same harness.
+        let argv = observed_argv(&h, &created.id, 2).await;
         assert_forwarded(&argv, &selection);
 
         let live = wait_for_live_status(&h.client, &created.id, 30).await;
@@ -990,21 +1002,6 @@ async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_gene
                 "Muse supports resume, but this fixture has not reported a conversation"
             );
         }
-        if selection.harness == LaunchHarness::OpenCode {
-            // The wrapper prints "$@", omitting argv[0]. Compare every
-            // other word to catch a leaked slot or a second insertion.
-            let mut expected = stored.launch.start_argv().expect("stored start command");
-            assert_eq!(expected.pop().as_deref(), Some("{farhelm_args}"));
-            assert!(!expected.iter().any(|word| word == "--standalone"));
-            expected.push("--standalone".into());
-            assert_eq!(shell_words::split(&argv).unwrap(), expected[1..]);
-            explicit_opencode_id = Some(created.id.clone());
-            assert_eq!(
-                live.restart_offer,
-                farhelm_proto::RestartOffer::NoConversationReporting,
-                "OpenCode remains Generic; this fixture must not invent resume support"
-            );
-        }
     }
 
     let explicit_muse_id = explicit_muse_id.expect("the explicit Muse case was created");
@@ -1019,20 +1016,224 @@ async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_gene
         .expect("the explicitly created Muse session is listed");
     assert_eq!(muse.id, explicit_muse_id);
     assert_restart_refused(&h, &muse.id).await;
+}
 
-    // OpenCode carries a structured selection through the same persistence
-    // path, but it deliberately has no conversation identity to resume.
-    let opencode_id = explicit_opencode_id.expect("the explicit OpenCode case was created");
-    let opencode = h
+/// A private login shell with no inherited inline setting. The wrapper
+/// can supply one, and the fake checks the exact value after the guard.
+/// With no expected value, hide all vendor executables to test a missing
+/// OpenCode on a machine that may well have it installed.
+async fn opencode_harness(fixture: &FakeHarness, expected: Option<&str>) -> Harness {
+    // The launch shim puts Farhelm's own directory ahead of the login PATH.
+    let beside_farhelm = std::path::Path::new(farhelm_bin()).with_file_name("opencode");
+    assert!(!beside_farhelm.try_exists().unwrap());
+    // Supply the same private profile as BASH_ENV in case a system profile
+    // resets HOME. It unsets BASH_ENV so the wrapper cannot run it again.
+    let profile = fixture.home.path().join(".bash_profile");
+    let mut setup = String::from("unset OPENCODE_CONFIG_CONTENT BASH_ENV");
+    if expected.is_none() {
+        assert!(!fixture.home.path().join("opencode").try_exists().unwrap());
+        setup.push_str("\nexport PATH=");
+        setup.push_str(&shell_words::quote(&fixture.home.path().to_string_lossy()));
+    }
+    let home = fixture.login_home_with_setup(&setup);
+    let shell = fixture.bash_shell().to_string_lossy().into_owned();
+    harness_with_seams(
+        SupervisorTimeouts::default(),
+        SupervisorSeams {
+            launch_env: vec![
+                ("HOME".into(), home.to_string_lossy().into_owned()),
+                ("SHELL".into(), shell.clone()),
+                ("BASH_ENV".into(), profile.to_string_lossy().into_owned()),
+                ("OPENCODE_CONFIG_CONTENT".into(), String::new()),
+                (
+                    "EXPECTED_OPENCODE_CONFIG".into(),
+                    expected.unwrap_or_default().into(),
+                ),
+            ],
+            launch_shell: Some(shell),
+            ..scopeless_seams()
+        },
+    )
+    .await
+}
+
+const OPENCODE_SELECTOR: &str = "ses_$HOME;$(false)*";
+const OPENCODE_PROMPT: &str = "ask '$HOME' \"$(false)\" *\n{farhelm_args}";
+
+/// Compile the reusable launch and any one-time inputs the way the helm
+/// does. A hand-built fake invocation would bypass the very command that
+/// has to survive wrapper quoting and the supervisor's argument expansion.
+async fn launch_opencode(
+    h: &Harness,
+    fixture: &FakeHarness,
+    model: Option<&str>,
+    wrapper_prefix: Option<Vec<String>>,
+    named: bool,
+) -> SessionInfo {
+    let selection = LaunchSelection {
+        custom_agent: None,
+        permission_flags: None,
+        harness: LaunchHarness::OpenCode,
+        model: model.map(str::to_owned),
+        effort: None,
+        permissions: Some(LaunchPermission::Yolo),
+        wrapper_prefix,
+        container: None,
+        workspace_trust: None,
+    };
+    let launch = farhelm_helm::compile_agent_launch(selection.clone()).expect("compile OpenCode");
+    let mut extras = CreateExtras::default();
+    if named {
+        extras.named_start = Some(
+            farhelm_helm::compile_named_start(&launch, OPENCODE_SELECTOR.into())
+                .expect("compile a named OpenCode start"),
+        );
+        extras.prompt = Some(OPENCODE_PROMPT.into());
+    }
+    let created = h
         .client
-        .list_sessions()
+        .create_session_with_extras(
+            &fixture.work().to_string_lossy(),
+            launch.clone(),
+            None,
+            WIDE_COLS,
+            ROWS,
+            extras,
+        )
         .await
-        .expect("list explicit sessions")
-        .sessions
-        .into_iter()
-        .find(|session| session.id == opencode_id)
-        .expect("the explicitly created OpenCode session is listed");
-    assert_restart_refused(&h, &opencode.id).await;
+        .expect("create an OpenCode session");
+    assert_eq!(created.launch.agent_selection(), Some(&selection));
+    assert_eq!(created.launch, launch);
+    created
+}
+
+/// OpenCode reads the model from its environment. Both shell boundaries
+/// must preserve it and the literal selector and prompt. Only the running
+/// process gets the one-time arguments and the standalone flag. Even a
+/// named start gives Farhelm no captured conversation to restart.
+#[farhelm_testtrace::test]
+async fn opencode_forwards_the_selected_model_and_named_start() {
+    let fixture = fake_harness();
+    let model = r#"zen'"\$HOME;$(false)*"#;
+    let expected = r#"{"model":"opencode/zen'\"\\$HOME;$(false)*"}"#;
+    let h = opencode_harness(&fixture, Some(expected)).await;
+    let wrapper = vec!["env".into(), "-u".into(), "OPENCODE_CONFIG_CONTENT".into()];
+    for (generation, prefix, named) in [(1, None, false), (2, None, true), (3, Some(wrapper), true)]
+    {
+        let created = launch_opencode(&h, &fixture, Some(model), prefix, named).await;
+        let argv = shell_words::split(&observed_argv(&h, &created.id, generation).await).unwrap();
+        if named {
+            assert_eq!(
+                argv,
+                [
+                    "--auto",
+                    "--session",
+                    OPENCODE_SELECTOR,
+                    "--standalone",
+                    &format!("--prompt={OPENCODE_PROMPT}")
+                ]
+            );
+        } else {
+            assert_eq!(argv, ["--auto", "--standalone"]);
+        }
+
+        let live = wait_for_live_status(&h.client, &created.id, 30).await;
+        let stored = crate::host_restarts::stored_row(h.state.path(), &created.id).await;
+        assert_eq!(live.launch, created.launch);
+        assert_eq!(stored.launch, created.launch);
+        let start = stored.launch.start_argv().expect("stored start command");
+        assert_eq!(start.last().map(String::as_str), Some("{farhelm_args}"));
+        assert!(!start.iter().any(|word| word == "--standalone"));
+        assert_eq!(live.launch.agent_kind(), farhelm_proto::AgentKind::Generic);
+        assert_eq!(stored.captured_conversation, None);
+        assert_eq!(
+            live.restart_offer,
+            farhelm_proto::RestartOffer::NoConversationReporting
+        );
+        assert_restart_refused(&h, &created.id).await;
+    }
+}
+
+/// The create reply says nothing about exec. Wait for the host's exit
+/// record and let the supervisor classify any shim failure before reading
+/// the final status and the diagnostic left on the session's terminal.
+async fn opencode_failure(h: &Harness, id: &str) -> (SessionStatus, String) {
+    wait_for_dead_agent(&h.sup, h.state.path(), id).await;
+    h.sup.reconcile_for_test().await;
+    let ended = wait_for_non_live_status(&h.client, id, 30).await;
+    let (_, replay, _) = h
+        .client
+        .attach_live(id, WIDE_COLS, ROWS)
+        .await
+        .expect("failed launch keeps its terminal");
+    (ended.status, normalize_pane_text(&replay))
+}
+
+/// A wrapper can supply denials even on an auto-approving launch. Leaving
+/// Model blank must pass those settings through. Choosing a model must
+/// stop before OpenCode runs, even for an empty setting, without showing
+/// the setting's contents on screen.
+#[farhelm_testtrace::test]
+async fn opencode_leaves_existing_configuration_to_an_omitted_model() {
+    let fixture = fake_harness();
+    let expected = r#"{"permission":"deny","marker":"synthetic-secret"}"#;
+    let h = opencode_harness(&fixture, Some(expected)).await;
+    let configured = vec![
+        "env".into(),
+        r#"OPENCODE_CONFIG_CONTENT="$EXPECTED_OPENCODE_CONFIG""#.into(),
+    ];
+    let omitted = launch_opencode(&h, &fixture, None, Some(configured.clone()), false).await;
+    let argv = observed_argv(&h, &omitted.id, 1).await;
+    assert_eq!(
+        shell_words::split(&argv).unwrap(),
+        ["--auto", "--standalone"]
+    );
+
+    let counter = fixture.bin.path().join("opencode.generation");
+    assert_eq!(std::fs::read_to_string(&counter).unwrap(), "1\n");
+    let empty = vec!["env".into(), "OPENCODE_CONFIG_CONTENT=".into()];
+    for prefix in [configured, empty] {
+        let created = launch_opencode(&h, &fixture, Some("grok-4.6"), Some(prefix), false).await;
+        let (status, text) = opencode_failure(&h, &created.id).await;
+        assert!(
+            !text.contains("synthetic-secret"),
+            "the terminal disclosed the setting"
+        );
+        assert_eq!(status, SessionStatus::Exited { exit_code: Some(1) });
+        assert!(text.contains("OPENCODE_CONFIG_CONTENT is already set"));
+        assert!(text.contains("Leave Model blank"));
+        assert_eq!(std::fs::read_to_string(&counter).unwrap(), "1\n");
+    }
+}
+
+/// A missing bare executable is a shim failure. With a model the shim
+/// has successfully started the guard, so the user sees the shell's exit
+/// and diagnostic instead. Neither case may find a real OpenCode.
+#[farhelm_testtrace::test]
+async fn missing_opencode_only_exits_once_the_model_guard_runs() {
+    let fixture = fake_harness();
+    let h = opencode_harness(&fixture, None).await;
+    let bare = launch_opencode(&h, &fixture, None, None, false).await;
+    let (status, _) = opencode_failure(&h, &bare.id).await;
+    let SessionStatus::Error { detail } = status else {
+        panic!("expected a shim exec failure, got {status:?}");
+    };
+    assert!(
+        detail.contains("exec_failed argv0=opencode errno=2:"),
+        "{detail}"
+    );
+
+    let guarded = launch_opencode(&h, &fixture, Some("grok-4.6"), None, false).await;
+    let (status, text) = opencode_failure(&h, &guarded.id).await;
+    assert_eq!(
+        status,
+        SessionStatus::Exited {
+            exit_code: Some(127)
+        }
+    );
+    // The shell supplies its own wording and line number. Look for the
+    // program name separately from the guard's argv[0] (farhelm-opencode).
+    assert!(text.contains(" opencode:"), "{text}");
 }
 
 /// Restart of a session that cannot resume is refused as a `Conflict`, and

@@ -229,15 +229,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   `grok update --channel unified`, and a `grok --version` starting with `2.` is the new CLI
   (https://docs.grok.com/build/whats-new). Plan: `plans/queue/grok-build.md`.
 
-- **Stop passing `--model` to OpenCode 2.x.** The `model_selection` drift case on opencode v2.5.1 (run
-  `e966e773-9e7d-4f50-9ef8-46e0d84439b8`) launches with `opencode/glm-5.3-flash`, and OpenCode exits at once with
-  `Unrecognized flag: --model in command opencode`. The 2.x interactive command takes only `--standalone`, `--server`,
-  `--auto`, `--continue`, `--session` and `--prompt`, so every OpenCode session launched with a chosen model fails to
-  start (1.19.6 took `--model`; `opencode run` still does). The TUI still honors a model from config: the drift tests
-  pin theirs with `OPENCODE_CONFIG_CONTENT='{"model": ...}'`, though an environment variable also reaches every process
-  the agent starts. The argument comes from `opencode_model_argument` in `crates/farhelm-helm/src/launches.rs`. Plan:
-  `plans/queue/opencode-model-choice.md`.
-
 - **Reconsider where ACP prompts queue.** I want a single queue in the helm and nothing else, unless there's an actual
   user experience reason we can't do that. Having separate queues in the desktop app and the supervisor makes things
   like `/clear` more complicated.

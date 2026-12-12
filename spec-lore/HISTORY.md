@@ -1149,6 +1149,11 @@ retired: R-0TFT7
 - 2026-12-12 (R-QHC43): the summary now also says the menu row warns about the discard and each side reports how many
   prompts and attachment references it discarded, duties only the detail had stated; no change of meaning; source: the
   landing spec-compliance review of the `acp-clear-queue` plan, fixed by the landing monitor
+- 2026-12-11 (R-0G9ZE, R-4YZGR, R-EKYNT, R-VPWKV, R-EM332): OpenCode 2.5.1 refused `--model` on interactive launches.
+  The maintainer approved supplying a chosen model through `OPENCODE_CONFIG_CONTENT` after any wrapper, with a fixed
+  shell command that preserves literal arguments. Replacing an inherited setting could discard explicit denials, so a
+  conflict exits visibly before OpenCode starts. Leaving Model blank keeps the ordinary launch path. The decision is
+  recorded in the `opencode-model-choice` plan.
 
 ## Agent CLI
 

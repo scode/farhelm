@@ -466,16 +466,14 @@ pub(crate) fn normalize_selection(mut selection: LaunchSelection) -> LaunchSelec
 /// for an agent type with conversation reporting, its resume command, each
 /// with `{farhelm_args}` where Farhelm's own arguments go (R-Q5K2X).
 ///
-/// The composed agent words are literal argv: a custom model is one element
-/// after validation. An optional wrapper retains raw shell words at the front;
-/// the supervisor interprets only that prefix and quotes the composed suffix.
-/// An absent model adds
-/// no provider or model flags, leaving the installed harness's configured
-/// default in charge. `{farhelm_args}` goes last in both commands, where the
-/// previous release appended Farhelm's arguments, which is also where the
-/// upgrade puts it in a converted session
-/// (`SessionLaunch::from_pre_launch_kinds`), so a new launch and an
-/// upgraded one spawn alike.
+/// An optional wrapper retains raw shell words at the front. The supervisor
+/// interprets only that prefix and quotes the composed suffix. A model stays
+/// one literal argument, even when it travels as JSON for OpenCode. Omitting
+/// it leaves the installed harness's configured default in charge.
+/// `{farhelm_args}` goes last in both commands, where the previous release
+/// appended Farhelm's arguments. The upgrade puts it there too
+/// (`SessionLaunch::from_pre_launch_kinds`) so new and upgraded sessions
+/// spawn alike.
 pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, String> {
     let selection = normalize_selection(selection);
     validate_selection(&selection)?;
@@ -484,10 +482,11 @@ pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, Strin
         StreamKind::Grid => {}
     }
 
-    // Preserve the raw prefix separately from the literal command it wraps,
-    // including Goose's `env` launcher. Its word count is the supervisor's
-    // execution boundary on both fresh and resume paths.
+    // The supervisor interprets exactly the raw wrapper words. Goose's
+    // `env` and OpenCode's model guard must stay on the literal side of
+    // that boundary, where they see the environment the wrapper sets.
     let mut argv = selection.wrapper_prefix.clone().unwrap_or_default();
+    let wrapper_len = argv.len();
     if selection.harness == LaunchHarness::Goose
         && (selection.effort.is_some() || selection.permissions.is_some())
     {
@@ -523,10 +522,9 @@ pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, Strin
             LaunchHarness::Claude | LaunchHarness::Muse | LaunchHarness::Antigravity => {
                 argv.extend(["--model".to_string(), model.clone()])
             }
-            LaunchHarness::OpenCode => argv.extend([
-                "--model".to_string(),
-                opencode_model_argument(model)?.to_string(),
-            ]),
+            LaunchHarness::OpenCode => {
+                argv.splice(wrapper_len..wrapper_len, opencode_model_guard(model)?);
+            }
             LaunchHarness::Goose | LaunchHarness::Pi | LaunchHarness::Omp => argv.extend([
                 // The explicit `--provider` makes provider intent
                 // unambiguous to the CLI's resolver; it is NOT a promise
@@ -1315,7 +1313,38 @@ fn validate_selection(selection: &LaunchSelection) -> Result<(), String> {
     Ok(())
 }
 
-/// Return OpenCode's verified provider-qualified argument without changing
+/// OpenCode 2.x takes the interactive model through configuration (R-0G9ZE). Only the
+/// target process after the login shell and wrapper can see whether supplying
+/// it would discard existing settings, including explicit permission denials.
+/// `${name+x}` checks even an empty setting without expanding its contents.
+/// Keep the script fixed. The JSON and the complete command are positional
+/// arguments so neither a custom model nor a later prompt becomes shell code.
+const OPENCODE_MODEL_GUARD: &str = concat!(
+    r#"if [ "${OPENCODE_CONFIG_CONTENT+x}" = x ]; then "#,
+    r#"printf '%s\n' 'Farhelm could not start OpenCode. OPENCODE_CONFIG_CONTENT is already set.' "#,
+    r#"'Leave Model blank, or unset it only if those settings apply elsewhere.' >&2; "#,
+    r#"exit 1; fi; export OPENCODE_CONFIG_CONTENT="$1"; shift; exec "$@""#,
+);
+
+/// Put these literal words immediately before the program. The fixed `$0`
+/// leaves the model-only JSON in `$1` and names the launcher in exec errors.
+fn opencode_model_guard(model: &str) -> Result<[String; 5], String> {
+    let qualified = opencode_model_argument(model)?;
+    let json = serde_json::json!({ "model": qualified }).to_string();
+    // OpenCode can substitute tokens such as `{env:NAME}` in configuration
+    // text. Only the object's opening brace is syntax. Escape every other
+    // one after serialization so JSON decoding recovers the exact name.
+    let config = format!("{{{}", json[1..].replace('{', r"\u007b"));
+    Ok([
+        "/bin/sh".into(),
+        "-c".into(),
+        OPENCODE_MODEL_GUARD.into(),
+        "farhelm-opencode".into(),
+        config,
+    ])
+}
+
+/// Return OpenCode's verified provider-qualified ID without changing
 /// the saved selection. Bare values are Zen model names; a slash therefore
 /// names a provider and must be OpenCode itself.
 fn opencode_model_argument(model: &str) -> Result<String, String> {
@@ -1775,11 +1804,11 @@ mod tests {
         );
     }
 
-    /// Compare the commands as the session displays them, with
-    /// `{farhelm_args}` left out. Tests about placeholders use the launch
-    /// from `super::compile` directly.
+    /// Keep the original launch alongside the displayed command. Only the
+    /// former can tell us whether the argument slot survived compilation.
     #[derive(Debug)]
     struct Compiled {
+        launch: SessionLaunch,
         invocation: String,
         agent_kind: AgentKind,
         selection: LaunchSelection,
@@ -1809,6 +1838,7 @@ mod tests {
             agent_kind: launch.agent_kind(),
             selection: selection.clone(),
             resume_template: resume.as_deref().map(without_args),
+            launch,
         })
     }
 
@@ -2456,23 +2486,50 @@ mod tests {
             container: None,
             workspace_trust: None,
         };
-        let compiled = compile(opencode).expect("OpenCode's documented flags compile");
+        let compiled = compile(opencode).expect("OpenCode with an explicit Zen model");
         assert_eq!(compiled.agent_kind, AgentKind::Generic);
-        assert_eq!(
-            shell_words::split(&compiled.invocation).unwrap(),
-            ["opencode", "--model", "opencode/grok-4.6", "--auto"]
-        );
+        assert_opencode_model(&compiled, "opencode/grok-4.6");
     }
 
-    /// An omitted OpenCode model leaves the vendor's configured choice in
-    /// charge; explicitly entered Zen ids retain their argv qualification.
+    /// Only the JSON argument may vary with the model. Check its decoded
+    /// contents as well as the raw text, since a literal substitution token
+    /// and its Unicode escape decode to the same string.
+    fn assert_opencode_model(compiled: &Compiled, qualified: &str) {
+        let argv = compiled.launch.start_argv().unwrap();
+        assert_eq!(
+            argv[..4],
+            [
+                "/bin/sh",
+                "-c",
+                super::OPENCODE_MODEL_GUARD,
+                "farhelm-opencode"
+            ]
+        );
+        let config = &argv[4];
+        assert_eq!(config.matches('{').count(), 1, "{config}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(config).unwrap(),
+            serde_json::json!({ "model": qualified })
+        );
+        assert_eq!(argv[5..], ["opencode", "--auto", FARHELM_ARGS_PLACEHOLDER]);
+        assert_eq!(
+            shell_words::split(&compiled.invocation).unwrap(),
+            argv[..argv.len() - 1],
+            "the displayed command preserves the literal words"
+        );
+        assert_eq!(compiled.launch.yolo(), Some(true));
+        assert_eq!(compiled.resume_template, None);
+    }
+
+    /// Leaving Model blank must skip the guard entirely so OpenCode can
+    /// use existing inline settings. Only a chosen model gets qualified.
     #[test]
     fn opencode_default_and_explicit_zen_model_keep_distinct_argv() {
         let default = compile(selection(LaunchHarness::OpenCode)).expect("OpenCode default");
         assert_eq!(default.selection.model, None);
         assert_eq!(
-            shell_words::split(&default.invocation).unwrap(),
-            ["opencode", "--auto"]
+            default.launch.start_argv().unwrap(),
+            ["opencode", "--auto", FARHELM_ARGS_PLACEHOLDER]
         );
 
         let bare = LaunchSelection {
@@ -2495,25 +2552,61 @@ mod tests {
             },
             "the selection records typed intent"
         );
+        assert_opencode_model(&compiled, "opencode/private-zen-model");
+
+        for model in ["anthropic/claude", "opencode/"] {
+            let invalid = LaunchSelection {
+                model: Some(model.into()),
+                ..bare.clone()
+            };
+            assert!(
+                compile(invalid)
+                    .unwrap_err()
+                    .contains("only the opencode provider")
+            );
+        }
+    }
+
+    /// A named start must keep the guard inside the wrapper and the selector
+    /// outside the saved launch. The supervisor still needs the final slot
+    /// to add `--standalone` once, just as on a fresh start.
+    #[test]
+    fn opencode_model_guard_follows_the_wrapper_on_named_starts() {
+        let prefix = vec!["wrap".into(), r#""$PROFILE""#.into(), "'two words'".into()];
+        let launch = super::compile(LaunchSelection {
+            model: Some("grok-4.6".into()),
+            wrapper_prefix: Some(prefix.clone()),
+            ..selection(LaunchHarness::OpenCode)
+        })
+        .unwrap();
+        launch.validate_new().unwrap();
+        let named = super::named_start(&launch, "saved".into()).unwrap();
         assert_eq!(
-            shell_words::split(&compiled.invocation).unwrap(),
+            launch.agent_selection().unwrap().wrapper_prefix.as_ref(),
+            Some(&prefix)
+        );
+        let start = launch.start_argv().unwrap();
+        assert_eq!(start[..prefix.len()], prefix);
+        assert_eq!(
+            start[prefix.len()..],
             [
+                "/bin/sh",
+                "-c",
+                super::OPENCODE_MODEL_GUARD,
+                "farhelm-opencode",
+                r#"{"model":"opencode/grok-4.6"}"#,
                 "opencode",
-                "--model",
-                "opencode/private-zen-model",
-                "--auto"
+                "--auto",
+                FARHELM_ARGS_PLACEHOLDER
             ]
         );
-
-        let other_provider = LaunchSelection {
-            model: Some("anthropic/claude".to_string()),
-            ..bare
-        };
-        assert!(
-            compile(other_provider)
-                .unwrap_err()
-                .contains("only the opencode provider")
+        let slot = start.len() - 1;
+        assert_eq!(named.argv[..slot], start[..slot]);
+        assert_eq!(
+            named.argv[slot..],
+            ["--session", "saved", FARHELM_ARGS_PLACEHOLDER]
         );
+        assert_eq!(launch.resume_argv().unwrap(), None);
     }
 
     /// Why: several bare Zen names are also another harness's catalog ids,
@@ -2521,7 +2614,7 @@ mod tests {
     /// `gpt-6-luna` as "a different harness" although `opencode/gpt-6-luna`
     /// worked. Spec (R-DZD9X, OpenCode's bare-name contract): every catalog
     /// OpenCode model launches under either spelling, the selection keeps
-    /// the spelling typed, and the argv is provider-qualified. The same bare
+    /// the spelling typed, and the inline model is qualified. The same bare
     /// name stays its own harness's model for that harness. A current
     /// qualified name remains reserved for OpenCode.
     #[test]
@@ -2558,10 +2651,7 @@ mod tests {
                     },
                     "typed model intent kept with effective permission"
                 );
-                assert_eq!(
-                    shell_words::split(&compiled.invocation).unwrap(),
-                    ["opencode", "--model", &format!("opencode/{bare}"), "--auto"]
-                );
+                assert_opencode_model(&compiled, &format!("opencode/{bare}"));
             }
             let owner = CATALOG
                 .iter()
@@ -2622,14 +2712,15 @@ mod tests {
         );
     }
 
-    /// Suggested Zen models compile without effort or an implicit permission
-    /// override; choosing a model must not change either policy.
+    /// Every Zen suggestion, older models included, must supply only the
+    /// selected model. Choosing one leaves YOLO in force and adds no effort.
     #[test]
     fn opencode_suggestions_compile_without_implicit_options() {
         let offered: Vec<_> = CATALOG
             .iter()
             .filter(|row| row.harness == LaunchHarness::OpenCode)
             .collect();
+        assert!(!offered.is_empty());
         for row in offered {
             assert!(row.efforts.is_empty());
             let compiled = compile(LaunchSelection {
@@ -2637,18 +2728,18 @@ mod tests {
                 ..selection(LaunchHarness::OpenCode)
             })
             .expect("every suggested model compiles");
-            assert_eq!(
-                shell_words::split(&compiled.invocation).unwrap(),
-                ["opencode", "--model", row.id, "--auto"]
-            );
+            assert_opencode_model(&compiled, row.id);
         }
     }
 
-    /// Provider qualification must not turn shell-sensitive custom model
-    /// text into syntax or rewrite the intent later used by clone/history.
+    /// A custom name may look like shell syntax, JSON or an OpenCode
+    /// substitution. Both spellings must stay literal through compilation,
+    /// and history must keep the spelling the user entered.
     #[test]
     fn opencode_custom_qualification_preserves_one_literal_argument() {
-        for model in ["custom'42;$literal", "opencode/custom'42;$literal"] {
+        let bare = r#"custom'42;"\$(echo)$literal{env:NAME}{file:example}{cwd}"#;
+        let qualified = format!("opencode/{bare}");
+        for model in [bare, qualified.as_str()] {
             let input = LaunchSelection {
                 model: Some(model.to_string()),
                 ..selection(LaunchHarness::OpenCode)
@@ -2661,15 +2752,7 @@ mod tests {
                     ..input
                 }
             );
-            assert_eq!(
-                shell_words::split(&compiled.invocation).unwrap(),
-                [
-                    "opencode",
-                    "--model",
-                    "opencode/custom'42;$literal",
-                    "--auto"
-                ]
-            );
+            assert_opencode_model(&compiled, &qualified);
         }
     }
 
@@ -2713,12 +2796,14 @@ mod tests {
                     .copied(),
             )
         {
-            let mut malformed = selection(LaunchHarness::Codex);
-            malformed.model = Some(model.to_string());
-            assert!(
-                compile(malformed).is_err(),
-                "model {model:?} must be refused"
-            );
+            for harness in [LaunchHarness::Codex, LaunchHarness::OpenCode] {
+                let mut malformed = selection(harness);
+                malformed.model = Some(model.to_string());
+                assert!(
+                    compile(malformed).is_err(),
+                    "{harness:?} model {model:?} must be refused"
+                );
+            }
         }
         // Substitution only matches a whole element, so a marker inside a
         // longer id is ordinary text and stays accepted.

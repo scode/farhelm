@@ -37,3 +37,5 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-12 (R-M72RW): the summary now says a retired agent choice or declaration fails the eligibility fold on either
   kind, even in a stack whose later template overrides it, which the `remove-cursor` plan made true without editing the
   rule; source: the landing spec-compliance review of that plan, fixed by the landing monitor
+- 2026-12-11 (R-NQHRB, R-ERPMS): the `opencode-model-choice` plan corrected the description of the raw wrapper prefix.
+  The compiler puts Goose's `env` words after that prefix. The stored prefix did not change.

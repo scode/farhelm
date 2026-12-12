@@ -47,7 +47,9 @@ conversations are captured and resumed is the sessions-restart part.
 
 **Vendor configuration and hook setup**
 
-- R-VPWKV: Farhelm-supplied integration must not make vendor configuration a condition of launching an agent.
+- R-VPWKV: Farhelm-supplied integration must not make vendor configuration a condition of launching an agent, except
+  that choosing an OpenCode model requires OPENCODE_CONFIG_CONTENT to be unset after any wrapper. Leaving Model blank
+  imposes no such condition.
 - R-KPPX6: Grok and Antigravity (TUI) hook setup is a helm-wide per-agent opt-in, off by default; when on, the
   supervisor installs or updates hooks before each start.
 - R-VH2PB: Installed hooks persist and run outside Farhelm, only answering the agent; turning setup off leaves them and
@@ -229,7 +231,7 @@ enforced_by: review
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::persistent_hook_install_failure_preserves_the_launch,
-review
+test:crates/farhelm/tests/e2e/structured_launches.rs::opencode_leaves_existing_configuration_to_an_omitted_model, review
 
 ### R-KPPX6: Opt-in hook setup for Grok and Antigravity
 
@@ -323,8 +325,13 @@ An OpenCode launch may also fail visibly if a user-supplied command, wrapper or 
 `--standalone`, or if an OpenCode version outside R-J5SR4’s support window rejects it. Farhelm does not retry without
 the flag.
 
+The OpenCode model guard is also an exception. It exits with a terminal diagnostic if OPENCODE_CONFIG_CONTENT is already
+set or it cannot run OpenCode.
+
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_with_no_supervisor_is_silent_and_leaves_its_report,
-test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_outside_a_farhelm_session_does_nothing_silently, review
+test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_outside_a_farhelm_session_does_nothing_silently,
+test:crates/farhelm/tests/e2e/structured_launches.rs::opencode_leaves_existing_configuration_to_an_omitted_model,
+test:crates/farhelm/tests/e2e/structured_launches.rs::missing_opencode_only_exits_once_the_model_guard_runs, review
 
 ### R-Z9T8Q: A failing hook gives up silently
 

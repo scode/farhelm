@@ -140,8 +140,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use farhelm_helm_client::{Collections, PathError};
-use farhelm_proto::SessionMuteRequest;
 use farhelm_proto::ui_channel::SessionRow;
+use farhelm_proto::{LaunchHarness, LaunchSelection, SessionMuteRequest};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, FocusHandle, InteractiveElement, IntoElement,
     ParentElement, Render, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _,
@@ -160,7 +160,7 @@ use crate::components::{
 use crate::environment_ui::StopTarget;
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
-use crate::launcher::entry;
+use crate::launcher::{draft::harness_label, entry};
 use crate::layers::{self, Anchor, LayerId, Popover, Subject};
 use crate::operations::{Command, NotStarted, OpKey, Settled, Work};
 use crate::prompt::{self, Question};
@@ -1528,8 +1528,7 @@ fn summary(
     summary
 }
 
-/// What a session runs, by the name the user knows it by: the one rule for the menu's header and the quick switcher's
-/// agent column, so the two never name the same session differently.
+/// The name shared by the menu header, quick switcher help and Rename's context line.
 pub(super) enum AgentName {
     /// An agent Farhelm knows, by its display name (the app's own words).
     Known(&'static str),
@@ -1539,17 +1538,50 @@ pub(super) enum AgentName {
     Program(HostText),
 }
 
-/// The name `row` runs under ([`AgentName`]).
+/// Prefer the registered or integrated agent's name. For a generic session, check the saved agent selection
+/// before falling back to the first program in the invocation.
 pub(super) fn agent_name(row: &SessionRow, collections: Option<&Collections>) -> AgentName {
-    if let Some(id) = row.info.launch.custom_agent() {
+    let launch = &row.info.launch;
+    if let Some(id) = launch.custom_agent() {
         return AgentName::Registered(collections.map_or_else(
             || HostText::from_host(id),
             |collections| crate::harness::custom_name(id, collections),
         ));
     }
-    match row.info.agent_kind.display_name() {
+    let name = row
+        .info
+        .agent_kind
+        .display_name()
+        .or_else(|| launch.agent_selection().and_then(generic_agent_name));
+    match name {
         Some(agent) => AgentName::Known(agent),
         None => AgentName::Program(HostText::from_host(program_name(&row.info.invocation))),
+    }
+}
+
+/// With an explicit model, OpenCode's command starts with the shell Farhelm uses to check the environment
+/// or with the user's wrapper. The saved selection identifies the agent in both cases and on older launches.
+/// Leaving Model blank adds no guard, so keep the existing program label for that path.
+#[warn(clippy::wildcard_enum_match_arm)]
+fn generic_agent_name(selection: &LaunchSelection) -> Option<&'static str> {
+    match selection.harness {
+        LaunchHarness::OpenCode => selection
+            .model
+            .is_some()
+            .then(|| harness_label(selection.harness)),
+        LaunchHarness::Cursor
+        | LaunchHarness::Codex
+        | LaunchHarness::Claude
+        | LaunchHarness::Muse
+        | LaunchHarness::Goose
+        | LaunchHarness::Pi
+        | LaunchHarness::Omp
+        | LaunchHarness::Grok
+        | LaunchHarness::Antigravity
+        | LaunchHarness::AntigravityAcp
+        | LaunchHarness::Bash
+        | LaunchHarness::Zsh
+        | LaunchHarness::Custom => None,
     }
 }
 
@@ -1564,7 +1596,54 @@ pub(super) fn program_name(invocation: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+    use crate::session_list::tests::session;
+
+    /// Keep the displayed invocation in sync with the saved launch. Only the leading words matter here, so the
+    /// fixture leaves out the body of the guard and its arguments.
+    fn opencode(model: Option<&str>, wrapper: Option<&str>, start: &[&str]) -> SessionRow {
+        let mut row = session("a")
+            .agent_kind("generic")
+            .launch(json!({
+                "kind": "agent",
+                "selection": {
+                    "harness": LaunchHarness::OpenCode,
+                    "model": model,
+                    "wrapper_prefix": wrapper.map(|word| [word])
+                },
+                "start": start
+            }))
+            .row();
+        row.info.invocation = row.info.launch.display_command();
+        row
+    }
+
+    /// OpenCode shares the generic integration with shells. The menu, quick switcher and Rename must name
+    /// OpenCode whether the model guard or a wrapper comes first.
+    #[test]
+    fn an_explicit_model_names_opencode_with_or_without_a_wrapper() {
+        let model = Some("glm-5.3-flash");
+        let direct = opencode(model, None, &["/bin/sh", "-c"]);
+        let wrapped = opencode(model, Some("env"), &["env", "/bin/sh", "-c"]);
+        for (row, first) in [(direct, "sh"), (wrapped, "env")] {
+            assert_eq!(program_name(&row.info.invocation), first);
+            assert!(matches!(
+                agent_name(&row, None),
+                AgentName::Known("OpenCode")
+            ));
+        }
+    }
+
+    /// Leaving Model blank adds no guard, so the menu keeps the program's spelling and monospace treatment.
+    #[test]
+    fn opencode_without_a_model_keeps_its_program_name() {
+        let plain = opencode(None, None, &["opencode", "--auto"]);
+        assert!(
+            matches!(agent_name(&plain, None), AgentName::Program(name) if name.raw() == "opencode")
+        );
+    }
 
     /// The menu header names a command launch's agent by the program it runs, since that is all Farhelm knows about
     /// it. Specified: the first word's file name, with arguments and directories dropped, and nothing for nothing.

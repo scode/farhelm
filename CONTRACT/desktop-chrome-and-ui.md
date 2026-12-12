@@ -107,8 +107,9 @@ keyboard-focus part; the session list's own rows and filters are in the session-
   activity (details).
 - R-SXMET: Every quick switcher match is reachable by scrolling; if the helm's listing cap cut the snapshot, the
   switcher says only the most recently active sessions were searched.
-- R-KBCWJ: Quick switcher rows show harness mark, title and host:path (home abbreviated), with host mark, status glyph
-  and activity age on the right, and hover help.
+- R-KBCWJ: Quick switcher rows show the harness mark, title and host:path (home abbreviated), with the host's chosen
+  mark, status glyph and activity age on the right. Hover help names the agent and gives the status details and last
+  activity time.
 - R-5Z8ZW: Matching characters are marked at the first word-start occurrence, else the first unbroken one, else the
   leftmost scattered characters.
 - R-4F4BY: Arrow keys choose and Enter opens the selected session, even while a session action is pending; the first

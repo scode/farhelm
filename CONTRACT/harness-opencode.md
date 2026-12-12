@@ -1,6 +1,6 @@
 +++
 kind = "harness"
-scope = "OpenCode: suggested models and bare-name prefixing, YOLO-only --auto, --standalone to keep tool commands in their session, generic status"
+scope = "OpenCode: suggested models and bare-name prefixing, model selection through OPENCODE_CONFIG_CONTENT, YOLO-only --auto, --standalone to keep tool commands in their session, generic status"
 +++
 
 # OpenCode
@@ -14,6 +14,12 @@ and its named starts gain no later plain Restart (R-XAP08).
 - R-5Y3MN: For an explicit OpenCode model, Farhelm suggests seven `opencode/` Zen models (list in detail).
 - R-DZD9X: OpenCode's custom model accepts a bare Zen name (passed as `opencode/<model>`) or `opencode/<model>`; any
   other provider prefix is refused.
+- R-0G9ZE: For a newly composed launch with a chosen model, Farhelm supplies only the qualified model in
+  OPENCODE_CONFIG_CONTENT after any wrapper. OpenCode's children can inherit it. If that variable is already set, even
+  empty, Farhelm leaves it alone and exits before starting OpenCode, telling the user to leave Model blank or unset the
+  variable without printing its contents. Once the guard runs, a conflict or missing OpenCode leaves the created session
+  Exited. With Model blank Farhelm leaves the setting alone and uses the ordinary launch path. Farhelm edits neither
+  vendor files nor saved conversations. Copies keep the stored command, so an older one can still fail.
 - R-Y8VWY: OpenCode offers no effort choices; its only permission is YOLO (also when omitted), compiled to `--auto`,
   which auto-approves permissions not explicitly denied.
 - R-G66Q2: On a host with an updated supervisor, every new OpenCode launch gets `--standalone` through `{farhelm_args}`
@@ -47,6 +53,20 @@ test:crates/farhelm-helm/src/launches.rs::opencode_accepts_both_spellings_of_nam
 test:crates/farhelm-helm/src/launches.rs::opencode_custom_qualification_preserves_one_literal_argument,
 test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::bare_opencode_names_stay_opencode_models, review
 
+### R-0G9ZE: Choosing a model without replacing inherited settings
+
+An inherited `OPENCODE_CONFIG_CONTENT` can hold explicit denials. Replacing it with the model alone could let OpenCode
+auto-approve those actions (R-Y8VWY). The check belongs on the target host because the login shell or wrapper can set
+the variable there.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::opencode_default_and_explicit_zen_model_keep_distinct_argv,
+test:crates/farhelm-helm/src/launches.rs::opencode_custom_qualification_preserves_one_literal_argument,
+test:crates/farhelm-helm/src/launches.rs::opencode_model_guard_follows_the_wrapper_on_named_starts,
+test:crates/farhelm/tests/e2e/structured_launches.rs::opencode_forwards_the_selected_model_and_named_start,
+test:crates/farhelm/tests/e2e/structured_launches.rs::opencode_leaves_existing_configuration_to_an_omitted_model,
+test:crates/farhelm/tests/e2e/structured_launches.rs::missing_opencode_only_exits_once_the_model_guard_runs,
+test:crates/farhelm/tests/e2e/real_agent_capture/drift/model_selection.rs::drift_opencode, review
+
 ### R-Y8VWY: No effort, YOLO only
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::opencode_refuses_an_unsupported_effort,
@@ -65,7 +85,7 @@ command. The opt-in drift test checks command ancestry and Stop with two live se
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::farhelm_args_expand_at_the_placeholder_per_kind_phase_and_setting,
 test:crates/farhelm-supervisor/src/service/core.rs::opencode_shell_launches_keep_standalone_at_the_declared_slot,
-test:crates/farhelm/tests/e2e/structured_launches.rs::structured_launches_forward_to_ready_processes_and_survive_a_fresh_generation,
+test:crates/farhelm/tests/e2e/structured_launches.rs::opencode_forwards_the_selected_model_and_named_start,
 test:crates/farhelm/tests/e2e/real_agent_capture/drift/base.rs::opencode_requires_its_own_root_but_allows_nested_session_leaders,
 test:crates/farhelm/tests/e2e/real_agent_capture/drift/base.rs::drift_opencode, review
 

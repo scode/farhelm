@@ -220,7 +220,8 @@ test:crates/farhelm-proto/src/launch.rs::explicit_workspace_trust_values_seriali
 
 ### R-NQHRB: The wrapper prefix
 
-The words keep their quotes and escapes, and include Goose's leading `env` words.
+The raw words keep their quotes and escapes. They precede all compiler-supplied words, including Goose's leading `env`
+words.
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::wrapper_prefix_preserves_raw_spelling_and_join_roundtrips,
 test:crates/farhelm-helm/src/launches.rs::wrapper_prefix_surrounds_every_agent_start_and_resume

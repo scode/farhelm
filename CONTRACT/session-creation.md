@@ -56,8 +56,9 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 - R-ZHT0B: Selecting a different agent type or a shell clears the conversation selector.
 - R-TGTSF: The selector is never saved in templates, recent setups, defaults or the session's stored launch, so a later
   Clone starts fresh.
-- R-EKYNT: The selector's value is passed literally as one argument, or for a directly integrated agent as its
-  protocol's session resume or load, with no shell and no check that the conversation exists.
+- R-EKYNT: Farhelm passes the selector literally as one argument without a shell, except for the quoted wrapper path and
+  the explicit OpenCode model guard, which both preserve it as one literal argument. A directly integrated agent uses
+  its protocol's session resume or load. Farhelm never checks that the conversation exists.
 - R-Q5V18: Selector values with a leading dash, reserved locator tokens, placeholders, spaces, quotes, backslashes or
   control characters, or oversized, are refused.
 - R-2H1PS: A session-file selector may be absolute or relative to the session directory; a leading `~` is refused.
@@ -138,7 +139,9 @@ The spec also calls an agent type a harness, after the vendor program behind it.
   supply a matching `PWD`.
 - R-KFP3H: Terminal tabs enter the directory before their shell starts, so a `cd` in the shell's own startup files still
   applies.
-- R-4YZGR: An agent launch without a wrapper, and a legacy session, keep direct exec instead of Bash parsing.
+- R-4YZGR: An agent launch without a wrapper and a legacy session keep direct exec. For an explicit OpenCode model the
+  compiled program may be a fixed shell command that checks the target environment and execs OpenCode. It never
+  interprets launch data as shell source.
 - R-C35HY: Command and resume text, and a wrapper prefix with quoted composed arguments, are parsed by non-login,
   non-interactive Bash whatever the login shell (inheritance and accepted gaps in detail).
 
@@ -314,7 +317,8 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_create_runs_once_and
 For a directly integrated agent the selector never becomes an argument: the supervisor asks the agent to resume or load
 that conversation over its protocol (R-JE2Q9).
 
-enforced_by: review
+enforced_by: test:crates/farhelm/tests/e2e/structured_launches.rs::opencode_forwards_the_selected_model_and_named_start,
+review
 
 ### R-Q5V18: Refused selector values
 
@@ -572,7 +576,8 @@ enforced_by: test:crates/farhelm-supervisor/src/launch.rs::tab_window_command_en
 
 A legacy session is one from before launch kinds.
 
-enforced_by: review
+enforced_by: test:crates/farhelm/tests/e2e/structured_launches.rs::opencode_forwards_the_selected_model_and_named_start,
+test:crates/farhelm/tests/e2e/structured_launches.rs::missing_opencode_only_exits_once_the_model_guard_runs, review
 
 ### R-C35HY: Bash parses commands and wrappers
 
