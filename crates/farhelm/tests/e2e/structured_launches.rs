@@ -16,10 +16,9 @@ use farhelm_proto::{ControlMsg, LaunchEffort, LaunchHarness, LaunchPermission, L
 
 /// An owned named executable plus the working directory it must outlive.
 ///
-/// Harness identity is normally inferred from a vendor program basename. The
-/// named wrappers preserve that production input while the target's fake-agent
-/// subcommand gives the test a deterministic post-exec readiness and argv
-/// witness.
+/// Each wrapper stands in for one vendor executable. The launch declares
+/// the harness, and the fake agent gives the test a deterministic post-exec
+/// readiness and argv witness.
 pub(crate) struct FakeHarness {
     bin: farhelm_teststate::TestDir,
     home: farhelm_teststate::TestDir,
@@ -758,6 +757,9 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
 /// model, effort, and permission forwarding for every harness. The Codex
 /// custom ID is shell-sensitive on purpose: a quote, semicolon, and dollar
 /// sign distinguish argv preservation from a shell-interpolated command.
+/// OpenCode and Cursor share the generic integration. Only OpenCode's
+/// process gets `--standalone`, and its stored launch must keep the slot
+/// so another supervisor can expand it afresh.
 #[farhelm_testtrace::test]
 async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_generation() {
     let h = harness().await;
@@ -891,10 +893,8 @@ async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_gene
         } else {
             2
         };
-        assert_forwarded(
-            &observed_argv(&h, &created.id, initial_generation).await,
-            &selection,
-        );
+        let argv = observed_argv(&h, &created.id, initial_generation).await;
+        assert_forwarded(&argv, &selection);
 
         let live = wait_for_live_status(&h.client, &created.id, 30).await;
         assert_eq!(live.launch.agent_selection(), Some(&selection.clone()));
@@ -910,6 +910,12 @@ async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_gene
         // Cursor has no conversation reporting. The Grok and Antigravity
         // fixtures have a resume command but have not reported an identity.
         if selection.harness == LaunchHarness::Cursor {
+            assert!(
+                !shell_words::split(&argv)
+                    .unwrap()
+                    .iter()
+                    .any(|word| word == "--standalone")
+            );
             assert_eq!(
                 live.restart_offer,
                 farhelm_proto::RestartOffer::NoConversationReporting
@@ -944,6 +950,13 @@ async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_gene
             );
         }
         if selection.harness == LaunchHarness::OpenCode {
+            // The wrapper prints "$@", omitting argv[0]. Compare every
+            // other word to catch a leaked slot or a second insertion.
+            let mut expected = stored.launch.start_argv().expect("stored start command");
+            assert_eq!(expected.pop().as_deref(), Some("{farhelm_args}"));
+            assert!(!expected.iter().any(|word| word == "--standalone"));
+            expected.push("--standalone".into());
+            assert_eq!(shell_words::split(&argv).unwrap(), expected[1..]);
             explicit_opencode_id = Some(created.id.clone());
             assert_eq!(
                 live.restart_offer,

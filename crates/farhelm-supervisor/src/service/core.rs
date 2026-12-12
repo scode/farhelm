@@ -3060,20 +3060,21 @@ pub(crate) fn held_activity_cell() -> Arc<std::sync::atomic::AtomicI64> {
 /// Spelling the wrapper out at each entry-construction site is how that
 /// distinction gets quietly lost.
 ///
-/// Every fresh launch starts unhooked and unwarned; `with_hook_argv` is
-/// the only thing that ever passes `true`.
+/// Whether a hook was installed is independent of whether Farhelm added
+/// arguments to the command. A launch can have either without the other.
 pub(crate) fn hook_flag(raised: bool) -> Arc<std::sync::atomic::AtomicBool> {
     Arc::new(std::sync::atomic::AtomicBool::new(raised))
 }
 
-/// How one spawn adds Farhelm's own launch arguments: by expanding the
-/// launch's `{farhelm_args}` for the command `phase` runs, or, for a legacy
-/// session only, by the injection the previous release used (R-XMAS1:
-/// Farhelm's arguments are appended after the stored command's arguments
-/// for a legacy session only).
+/// Expand the slot for this phase and the launch's declared harness. The
+/// integration kind alone loses distinctions between generic launches.
+/// A legacy session has no slot and keeps its original injection (R-XMAS1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FarhelmArgsMode {
-    Expand(crate::agent_kind::LaunchPhase),
+    Expand(
+        crate::agent_kind::LaunchPhase,
+        Option<farhelm_proto::LaunchHarness>,
+    ),
     Legacy,
 }
 
@@ -3124,11 +3125,12 @@ fn wrapped_agent_shell_line(argv: &[String], prefix_words: usize) -> anyhow::Res
 }
 
 impl FarhelmArgsMode {
-    /// The mode for spawning `launch`'s command for `phase`.
+    /// Even a launch copied from an older session gets the current
+    /// supervisor's arguments for its stored declaration.
     pub(crate) fn of(launch: &SessionLaunch, phase: crate::agent_kind::LaunchPhase) -> Self {
         match launch {
             SessionLaunch::Agent { .. } | SessionLaunch::Command(_) => {
-                FarhelmArgsMode::Expand(phase)
+                FarhelmArgsMode::Expand(phase, launch.agent_type())
             }
             SessionLaunch::Legacy { .. } => FarhelmArgsMode::Legacy,
         }
@@ -3139,7 +3141,7 @@ impl FarhelmArgsMode {
 /// agent's extra environment, whether the launch is hooked, and the hook skip
 /// to tell the user about, if any (see [`super::notifications::HookSkip`]).
 /// The final vector is the exact placeholder expansion, retained separately
-/// so literal provenance and shell execution share one hook-policy decision.
+/// so literal provenance and shell execution share one expansion.
 type FarhelmArgsExpansion = (
     Vec<String>,
     Vec<(String, String)>,
@@ -3152,10 +3154,10 @@ type FarhelmArgsExpansion = (
 /// spawn, the environment the agent gets on top of the shim's own, and
 /// whether the launch is HOOKED.
 ///
-/// For a new launch, `{farhelm_args}` (exactly once, as validation
-/// guarantees) is replaced by the kind's arguments from
-/// [`crate::agent_kind::AgentIntegration::farhelm_args`], or by nothing for
-/// a kind with no integration; nothing else in the argv is read. A legacy
+/// For a terminal launch the integration supplies `{farhelm_args}`, or
+/// the declared harness does when there is no integration. Neither sees
+/// the command. Validation requires one slot on an agent launch or a
+/// command declaring an agent, and none on a plain command. A legacy
 /// session goes through [`legacy_hook_injection`], unchanged from before
 /// launch kinds, and gets no separate environment because that path writes
 /// its reporter settings as an `env` prefix. Pure apart from tracing, like
@@ -3184,7 +3186,7 @@ fn with_farhelm_args_using(
         supervisor_socket,
         extra_instructions,
     };
-    let FarhelmArgsMode::Expand(phase) = mode else {
+    let FarhelmArgsMode::Expand(phase, harness) = mode else {
         let (argv, hooked, skipped) = legacy_hook_injection(argv, snapshot, &policy);
         // The opt-out is checked here as well as by reason: several legacy
         // injections inspect the command's shape before the opt-out, so a
@@ -3199,7 +3201,7 @@ fn with_farhelm_args_using(
     };
     let expansion = match snapshot.integration() {
         Some(integration) => integration.farhelm_args(phase, &policy),
-        None => crate::agent_kind::FarhelmArgs::none(),
+        None => crate::agent_kind::FarhelmArgs::without_integration(harness),
     };
     let mut skip = None;
     match expansion.log {
@@ -15230,14 +15232,12 @@ impl Supervisor {
     /// written world-readable, a wrapper handed a directory that is not
     /// the one the pane got.
     ///
-    /// `snapshot` is here for one reason: this is where argv becomes a
-    /// process, so it is where the conversation hook has to be appended
-    /// ([`Supervisor::with_hook_argv`]). Threading it in — rather than
-    /// injecting in each caller — is the same argument the rest of this
-    /// function rests on: two callers doing it themselves is two places
-    /// for the decision to drift. Whether the hook actually went on is
-    /// reported back through [`SpawnedInHost::hooked`], because the entry that
-    /// records it does not exist yet on the create path.
+    /// `snapshot` and `args_mode` come from the same stored launch. Together
+    /// they let [`Self::with_farhelm_args`] expand the slot even when several
+    /// harnesses share an integration kind. A nonempty expansion needn't
+    /// include a hook. Whether a hook went on travels back separately through
+    /// [`SpawnedInHost::hooked`] because the entry that records it does not
+    /// exist yet on the create path.
     ///
     /// `scope` is the cgroup unit this launch was ALREADY recorded as
     /// running in (PLAN_M3.md item 10) — the caller decides and commits it
@@ -15254,8 +15254,8 @@ impl Supervisor {
     ///
     /// `shell_source` selects command phase text or a wrapped agent's raw prefix.
     /// Its literal `argv` has already decoded the resume identity but still
-    /// carries cwd and hook slots. Keep those representations paired until
-    /// execution is built; metadata must never classify the inserted Bash.
+    /// carries the cwd and Farhelm argument slots. Keep those representations
+    /// paired until execution is built so metadata never classifies Bash.
     #[allow(clippy::too_many_arguments)]
     async fn prepare_launch(
         &self,
@@ -15277,8 +15277,8 @@ impl Supervisor {
         // Start and Restart share this boundary, but a refusal must name the
         // field the user can correct, including when an old row reaches spawn.
         let command_field = match args_mode {
-            FarhelmArgsMode::Expand(crate::agent_kind::LaunchPhase::Resume) => "resume command",
-            FarhelmArgsMode::Expand(crate::agent_kind::LaunchPhase::Start)
+            FarhelmArgsMode::Expand(crate::agent_kind::LaunchPhase::Resume, _) => "resume command",
+            FarhelmArgsMode::Expand(crate::agent_kind::LaunchPhase::Start, _)
             | FarhelmArgsMode::Legacy => "command",
         };
         if let Some(ShellSource::Command(source)) = shell_source {
@@ -15323,7 +15323,7 @@ impl Supervisor {
             Some(ShellSource::Agent(_)) | None => None,
         }
         .transpose()?;
-        // Hook arguments follow placeholder substitution; the one-time
+        // Farhelm's arguments follow cwd substitution. The one-time
         // literal prompt follows both. The spec is what the shim execs,
         // so composing everything here keeps the shim ignorant of hooks
         // and prompt placement. The two locator-reporting kinds each need their OWN
@@ -17440,7 +17440,7 @@ pub(crate) mod tests {
                     argv,
                     Some(ShellSource::Command(source)),
                     &snapshot,
-                    FarhelmArgsMode::Expand(phase),
+                    FarhelmArgsMode::of(&launch, phase),
                     state.path().to_str().unwrap(),
                     None,
                     None,
@@ -17472,6 +17472,7 @@ pub(crate) mod tests {
             (crate::agent_kind::LaunchPhase::Start, "command"),
             (crate::agent_kind::LaunchPhase::Resume, "resume command"),
         ] {
+            let launch = named_test_launch();
             let invalid = sup
                 .prepare_launch(
                     "old-command",
@@ -17479,8 +17480,8 @@ pub(crate) mod tests {
                     0,
                     vec!["agent".into(), "{cwd}".into()],
                     Some(ShellSource::Command("agent '{cwd}'")),
-                    &IntegrationSnapshot::of(&named_test_launch()),
-                    FarhelmArgsMode::Expand(phase),
+                    &IntegrationSnapshot::of(&launch),
+                    FarhelmArgsMode::of(&launch, phase),
                     state.path().to_str().unwrap(),
                     None,
                     None,
@@ -17501,6 +17502,114 @@ pub(crate) mod tests {
             assert!(!crate::launch::spec_path_for_launch(state.path(), "old-command", 0).exists());
         }
     }
+
+    /// Bash must get the flag where the command placed its slot, even
+    /// under a different executable name. A wrapped named start must keep
+    /// the selector before the flag and the literal prompt after it. Check
+    /// the published spec since neither path executes the literal argv.
+    #[farhelm_testtrace::test]
+    async fn opencode_shell_launches_keep_standalone_at_the_declared_slot() {
+        use crate::agent_kind::LaunchPhase;
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_seams(
+            state.path(),
+            dummy_exe(),
+            SupervisorTimeouts::default(),
+            SupervisorSeams {
+                agent_hooks: crate::agent_kind::AgentHooks::None,
+                ..SupervisorSeams::default()
+            },
+        )
+        .await
+        .unwrap();
+        let command = declared_command(
+            "my-agent $USER {farhelm_args} --after",
+            LaunchHarness::OpenCode,
+            None,
+        );
+        let SessionLaunch::Agent { mut selection, .. } = named_test_launch() else {
+            unreachable!("the fixture provides an agent selection");
+        };
+        selection.harness = LaunchHarness::OpenCode;
+        selection.wrapper_prefix = Some(vec!["exec".into(), "\"$WRAPPER\"".into()]);
+        let wrapped = SessionLaunch::Agent {
+            selection,
+            start: [
+                "exec",
+                "\"$WRAPPER\"",
+                "opencode",
+                "--auto",
+                "{farhelm_args}",
+            ]
+            .map(String::from)
+            .to_vec(),
+            resume: None,
+            custom_reporting: None,
+        };
+        let named = farhelm_proto::NamedConversationStart {
+            conversation: "ses_1".into(),
+            argv: [
+                "exec",
+                "\"$WRAPPER\"",
+                "opencode",
+                "--auto",
+                "--session",
+                "ses_1",
+                "{farhelm_args}",
+            ]
+            .map(String::from)
+            .to_vec(),
+        };
+        validate_named_start(&wrapped, &named).unwrap();
+        let prompt = "{farhelm_args} $HOME";
+        wrapped.validate_initial_prompt(Some(prompt), true).unwrap();
+        for (id, launch, phase, argv, initial_prompt, expected) in [
+            (
+                "declared",
+                &command,
+                LaunchPhase::Start,
+                command.start_argv().unwrap(),
+                None,
+                "my-agent $USER '--standalone' --after",
+            ),
+            (
+                "wrapped",
+                &wrapped,
+                LaunchPhase::Resume,
+                named.argv,
+                Some((LaunchHarness::OpenCode, prompt)),
+                "exec \"$WRAPPER\" 'opencode' '--auto' '--session' 'ses_1' '--standalone' \
+                 '--prompt={farhelm_args} $HOME'",
+            ),
+        ] {
+            launch.validate_new().unwrap();
+            let prepared = sup
+                .prepare_launch(
+                    id,
+                    "credential",
+                    0,
+                    argv,
+                    ShellSource::of(launch, phase),
+                    &IntegrationSnapshot::of(launch),
+                    FarhelmArgsMode::of(launch, phase),
+                    state.path().to_str().unwrap(),
+                    None,
+                    None,
+                    initial_prompt,
+                    false,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+            let spec: crate::launch::LaunchSpec =
+                serde_json::from_slice(&std::fs::read(prepared.artifacts.spec()).unwrap()).unwrap();
+            assert_eq!(spec.argv, ["bash", "-c", expected]);
+            assert!(spec.env.is_empty());
+            assert!(!prepared.hooked && prepared.hook_skip.is_none());
+        }
+    }
+
     /// Cancelling startup does not cancel an already scheduled blocking edit.
     /// A successor must still be refused the OS lock until that edit finishes,
     /// even after the constructor and its async cleanup waiter have disappeared.
@@ -32666,21 +32775,22 @@ exit 1
             )
             .3
         };
-        let start = FarhelmArgsMode::Expand(LaunchPhase::Start);
+        let start = |harness| FarhelmArgsMode::Expand(LaunchPhase::Start, Some(harness));
+        let pi = start(LaunchHarness::Pi);
         assert_eq!(
-            skip(AgentKind::Pi, start, &AgentHooks::All, None, argv("pi")),
+            skip(AgentKind::Pi, pi, &AgentHooks::All, None, argv("pi")),
             Some(HookSkip::ReporterUnavailable),
             "a reporter that could not be set up notifies"
         );
         assert_eq!(
-            skip(AgentKind::Pi, start, &AgentHooks::None, None, argv("pi")),
+            skip(AgentKind::Pi, pi, &AgentHooks::None, None, argv("pi")),
             None,
             "the user's FARHELM_AGENT_HOOKS opt-out never notifies"
         );
         assert_eq!(
             skip(
                 AgentKind::Claude,
-                start,
+                start(LaunchHarness::Claude),
                 &AgentHooks::All,
                 Some("/opt/extension.ts"),
                 argv("claude")
@@ -32720,7 +32830,7 @@ exit 1
     }
 
     /// Spec: for a new launch, `{farhelm_args}` is replaced IN PLACE by the
-    /// launch's kind's arguments for the phase being spawned, the reporter
+    /// declared harness's arguments for the phase being spawned, the reporter
     /// settings travel as environment rather than argv, and nothing else in
     /// the command changes. Per kind and setting:
     /// - Claude and Codex get their hook flags on start and resume alike;
@@ -32732,7 +32842,8 @@ exit 1
     ///   which is what switches off the reporter the conversation stored;
     /// - Pi gets its extension plus the instructions pointer, and drops the
     ///   pointer under `FARHELM_AGENT_INSTRUCTIONS=off`;
-    /// - a kind with no integration loses the placeholder and gains nothing.
+    /// - OpenCode always gets `--standalone` without a reporter, while
+    ///   other generic launches and registered custom agents get nothing.
     ///
     /// Why: this is the path every session created since launch kinds
     /// spawns through; the legacy injection tests below cover only sessions
@@ -32760,14 +32871,15 @@ exit 1
             ]
             .concat()
         };
-        let expand = |kind: AgentKind,
+        let expand = |harness: LaunchHarness,
                       phase: LaunchPhase,
                       hooks: &AgentHooks,
                       instructions: AgentInstructions| {
+            let kind = harness.agent_kind();
             let name = format!("{kind:?}").to_lowercase();
             let (argv, env, hooked, _skip, _shell_arguments) = with_farhelm_args_using(
                 argv(&name),
-                FarhelmArgsMode::Expand(phase),
+                FarhelmArgsMode::Expand(phase, Some(harness)),
                 &hook_snapshot(kind),
                 hooks,
                 instructions,
@@ -32802,15 +32914,16 @@ exit 1
             ]
         };
 
-        for (kind, launch_args) in [
-            (AgentKind::Claude, Vec::new()),
-            (AgentKind::Codex, vec!["--no-daemon".to_string()]),
+        for (harness, launch_args) in [
+            (LaunchHarness::Claude, Vec::new()),
+            (LaunchHarness::Codex, vec!["--no-daemon".to_string()]),
         ] {
+            let kind = harness.agent_kind();
             for phase in [LaunchPhase::Start, LaunchPhase::Resume] {
                 let name = format!("{kind:?}").to_lowercase();
                 let tail = expected_hook_tail(kind, "/opt/farhelm", AgentInstructions::On);
                 assert_eq!(
-                    expand(kind, phase, &AgentHooks::All, AgentInstructions::On),
+                    expand(harness, phase, &AgentHooks::All, AgentInstructions::On),
                     (
                         around(&name, [launch_args.clone(), tail].concat()),
                         Vec::new(),
@@ -32819,7 +32932,7 @@ exit 1
                     "{kind:?} {phase:?}"
                 );
                 assert_eq!(
-                    expand(kind, phase, &AgentHooks::None, AgentInstructions::On),
+                    expand(harness, phase, &AgentHooks::None, AgentInstructions::On),
                     (around(&name, launch_args.clone()), Vec::new(), false),
                     "{kind:?} {phase:?} with hooks off"
                 );
@@ -32831,7 +32944,7 @@ exit 1
         for phase in [LaunchPhase::Start, LaunchPhase::Resume] {
             let (expanded, env, hooked, skip, shell_arguments) = with_farhelm_args_using(
                 argv("codex"),
-                FarhelmArgsMode::Expand(phase),
+                FarhelmArgsMode::Expand(phase, Some(LaunchHarness::Codex)),
                 &hook_snapshot(AgentKind::Codex),
                 &AgentHooks::All,
                 AgentInstructions::On,
@@ -32855,7 +32968,7 @@ exit 1
         ];
         assert_eq!(
             expand(
-                AgentKind::Goose,
+                LaunchHarness::Goose,
                 LaunchPhase::Start,
                 &AgentHooks::All,
                 AgentInstructions::On
@@ -32864,7 +32977,7 @@ exit 1
         );
         assert_eq!(
             expand(
-                AgentKind::Goose,
+                LaunchHarness::Goose,
                 LaunchPhase::Resume,
                 &AgentHooks::All,
                 AgentInstructions::Off
@@ -32874,7 +32987,7 @@ exit 1
         );
         assert_eq!(
             expand(
-                AgentKind::Goose,
+                LaunchHarness::Goose,
                 LaunchPhase::Start,
                 &AgentHooks::None,
                 AgentInstructions::On
@@ -32883,7 +32996,7 @@ exit 1
         );
         assert_eq!(
             expand(
-                AgentKind::Goose,
+                LaunchHarness::Goose,
                 LaunchPhase::Resume,
                 &AgentHooks::None,
                 AgentInstructions::On
@@ -32899,7 +33012,7 @@ exit 1
         let pi_extension = ["-e".to_string(), "/opt/extension.ts".to_string()];
         assert_eq!(
             expand(
-                AgentKind::Pi,
+                LaunchHarness::Pi,
                 LaunchPhase::Start,
                 &AgentHooks::All,
                 AgentInstructions::On
@@ -32922,7 +33035,7 @@ exit 1
         );
         assert_eq!(
             expand(
-                AgentKind::Pi,
+                LaunchHarness::Pi,
                 LaunchPhase::Resume,
                 &AgentHooks::All,
                 AgentInstructions::Off
@@ -32931,15 +33044,85 @@ exit 1
             "instructions off drops the pointer, not the reporter"
         );
 
-        assert_eq!(
-            expand(
-                AgentKind::Generic,
-                LaunchPhase::Start,
-                &AgentHooks::All,
-                AgentInstructions::On
+        // Give every launch the same executable. A guess from argv would
+        // put the flag on all of them, and a decision by kind alone would
+        // have to treat OpenCode and Cursor alike.
+        let structured = |harness, custom_reporting: Option<bool>| {
+            let SessionLaunch::Agent { mut selection, .. } = named_test_launch() else {
+                unreachable!("the fixture provides an agent selection");
+            };
+            selection.harness = harness;
+            selection.custom_agent = custom_reporting.map(|_| "custom-fixture".into());
+            selection.permissions = Some(farhelm_proto::LaunchPermission::Yolo);
+            SessionLaunch::Agent {
+                selection,
+                start: argv("opencode"),
+                resume: None,
+                custom_reporting,
+            }
+        };
+        let plain = around("opencode", Vec::new());
+        let standalone = vec!["--standalone".to_string()];
+        for (launch, expected, shell) in [
+            (
+                structured(LaunchHarness::OpenCode, None),
+                around("opencode", standalone.clone()),
+                standalone,
             ),
-            (around("generic", Vec::new()), Vec::new(), false)
-        );
+            (
+                structured(LaunchHarness::Cursor, None),
+                plain.clone(),
+                vec![],
+            ),
+            (
+                structured(LaunchHarness::Custom, Some(false)),
+                plain.clone(),
+                vec![],
+            ),
+            (
+                structured(LaunchHarness::Custom, Some(true)),
+                plain.clone(),
+                vec![],
+            ),
+            (
+                SessionLaunch::plain_command("opencode --before --after"),
+                plain,
+                vec![],
+            ),
+            (
+                SessionLaunch::Legacy {
+                    invocation: "opencode --before {farhelm_args} --after".into(),
+                    agent_kind: AgentKind::Generic,
+                    resume_template: None,
+                },
+                argv("opencode"),
+                vec![],
+            ),
+        ] {
+            if !matches!(launch, SessionLaunch::Legacy { .. }) {
+                launch
+                    .validate_new()
+                    .expect("valid launch before expansion");
+            }
+            for hooks in [AgentHooks::All, AgentHooks::None] {
+                let (expanded, env, hooked, skip, shell_arguments) = with_farhelm_args_using(
+                    launch.start_argv().unwrap(),
+                    FarhelmArgsMode::of(&launch, LaunchPhase::Start),
+                    &IntegrationSnapshot::of(&launch),
+                    &hooks,
+                    AgentInstructions::On,
+                    Some("/opt/farhelm"),
+                    None,
+                    None,
+                    Some("/state/supervisor.sock"),
+                    "session-1",
+                    None,
+                );
+                assert_eq!(expanded, expected, "{launch:?}");
+                assert_eq!(shell_arguments, shell, "{launch:?}");
+                assert!(env.is_empty() && !hooked && skip.is_none(), "{launch:?}");
+            }
+        }
     }
 
     /// The injection appends each integrated kind's OWN hook flags after

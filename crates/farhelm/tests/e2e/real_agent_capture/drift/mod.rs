@@ -1068,6 +1068,16 @@ fn read_child_proc(term: &Terminal<'_>, file: &str) -> anyhow::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// A launch scope contains its subgroups too. Compare whole path components in `/proc/<pid>/cgroup` so a similar
+/// unit name cannot establish containment for an agent or one of its commands.
+fn in_unit(cgroup: &[u8], unit: &str) -> bool {
+    String::from_utf8_lossy(cgroup).lines().any(|line| {
+        line.splitn(3, ':')
+            .nth(2)
+            .is_some_and(|path| path.split('/').any(|part| part == unit))
+    })
+}
+
 /// The host revalidates the child against its pinned kernel start identity. Check adjacent argument words and keep
 /// the actual command and environment private even when the check fails.
 fn check_child_words(term: &Terminal<'_>, file: &str, words: &[&str]) -> anyhow::Result<()> {

@@ -1,5 +1,5 @@
 +++
-participants = ["crates/farhelm/src/agent","crates/farhelm-supervisor/src/service","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/manager","crates/farhelm-supervisor/src/store","crates/farhelm-proto"]
+participants = ["crates/farhelm/src/agent","crates/farhelm-supervisor/src/service","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/manager","crates/farhelm-supervisor/src/store","crates/farhelm-proto","crates/farhelm-supervisor/src/service/core"]
 parts = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","sessions-delete","session-identity"]
 +++
 

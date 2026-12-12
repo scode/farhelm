@@ -1,7 +1,7 @@
 +++
 summary = "Everything pure the supervisor knows per agent harness: the kind seam and integration snapshot, argv/hook/locator grammar, record verification, screen readers (activity, permission footers, workspace trust), reporter assets, Claude workspace-trust edits, persistent hook files."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-terminal-emulator","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store","crates/farhelm-common","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/service","crates/terminal-host","crates/farhelm-proto/src/grid"]
-implements = ["agent-integration","session-status-row","launch-agent-options","sessions-restart","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","session-creation","notifications-notices","notifications-alerts","environments-credentials","direct-agents"]
+implements = ["agent-integration","session-status-row","launch-agent-options","sessions-restart","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","session-creation","notifications-notices","notifications-alerts","environments-credentials","direct-agents","process-cleanup"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/asset-js-tests/mock-child-process.mjs"
@@ -81,9 +81,9 @@ run. The map of where each per-harness answer lives is the module docs of
 
 **Spawn-time arguments**
 
-- R-V7NRR: At spawn `{farhelm_args}` becomes the declared kind's own arguments (asked for a start or a resume and never
-  shown the command), and the kind's reporter settings are set on the agent process alone, after inherited reporter
-  variables are scrubbed.
+- R-V7NRR: At spawn the supervisor expands `{farhelm_args}` for the declared launch harness and phase (start or resume),
+  without inspecting the command. Harnesses sharing an integration kind can require different launch arguments. The
+  kind's reporter settings go on the agent process alone, after inherited reporter variables are scrubbed.
 - R-B4ZCE: At spawn the supervisor fills `{cwd}` and the Codex trust markers in any launch that contains them, command
   launches included.
 - R-9YE65: Antigravity's `{antigravity:trusted-cwd}` is filled only in a structured Antigravity launch's trust option
@@ -132,10 +132,9 @@ run. The map of where each per-harness answer lives is the module docs of
 
 ### R-V7NRR: What `{farhelm_args}` becomes
 
-At spawn the supervisor replaces `{farhelm_args}` with the declared kind's own arguments
-(`AgentIntegration::farhelm_args`, asked for a start or a resume and never shown the command). It puts that kind's
-reporter settings in `LaunchSpec.env`, which the shim sets on the agent process alone, after scrubbing inherited
-reporter variables.
+An argument can be needed even when the integration has no reporter. For example, the OpenCode declaration distinguishes
+it from other harnesses using the generic integration, even in a command the user wrote. The shim puts reporter settings
+from `LaunchSpec.env` on the agent process alone, after scrubbing inherited reporter variables.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::farhelm_args_expand_at_the_placeholder_per_kind_phase_and_setting,

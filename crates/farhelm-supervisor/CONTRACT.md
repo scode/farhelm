@@ -1,7 +1,7 @@
 +++
 summary = "Per-host session authority: owns sessions' terminals (in terminal hosts) and directly integrated agents (in agent hosts), their metadata (SQLite) and their agents' integration; no UI, no knowledge of other hosts."
 depends = ["crates/agent-host","crates/farhelm-common","crates/farhelm-proto","crates/farhelm-terminal-emulator","crates/terminal-host"]
-exports = ["crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/store"]
+exports = ["crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/store"]
 implements = ["durability-and-upgrades","security"]
 mixed = ["crates/farhelm-supervisor/asset-js-tests","crates/farhelm-supervisor/assets","crates/farhelm-supervisor/src","crates/farhelm-supervisor/src/grid_input","crates/farhelm-supervisor/src/grid_output","crates/farhelm-supervisor/tests/fixtures/host-tag/v1"]
 

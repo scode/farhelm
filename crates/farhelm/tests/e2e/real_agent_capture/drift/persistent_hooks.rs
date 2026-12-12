@@ -199,15 +199,6 @@ async fn check_outside_scope(env: &DriftEnv<'_>, term: &Terminal<'_>, id: &str) 
     Ok(())
 }
 
-/// `/proc/<pid>/cgroup` places the process in `unit` or a cgroup below it.
-fn in_unit(cgroup: &[u8], unit: &str) -> bool {
-    String::from_utf8_lossy(cgroup).lines().any(|line| {
-        line.splitn(3, ':')
-            .nth(2)
-            .is_some_and(|path| path.split('/').any(|part| part == unit))
-    })
-}
-
 /// The CLI as a user starts it outside Farhelm: the profile's binary with its model and effort spelled the vendor's
 /// way, and nothing of Farhelm's. `None` for an agent without persistent hooks, which has no case here. Each arm spells
 /// every flag its agent gets, the way Farhelm's own launch does: Grok takes no model or effort from Farhelm.

@@ -319,6 +319,10 @@ Exceptions: a line the vendor prints because of a flag Farhelm passes (R-T520N);
 accept `--no-daemon` (R-TYPC1); Codex before 0.156.0 refusing that flag (R-0VWHZ); and Farhelm's own instructions
 pointer for the agent (R-ANJE2).
 
+An OpenCode launch may also fail visibly if a user-supplied command, wrapper or flag is incompatible with
+`--standalone`, or if an OpenCode version outside R-J5SR4’s support window rejects it. Farhelm does not retry without
+the flag.
+
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_with_no_supervisor_is_silent_and_leaves_its_report,
 test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_outside_a_farhelm_session_does_nothing_silently, review
 

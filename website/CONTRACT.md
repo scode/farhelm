@@ -46,7 +46,7 @@ parts = ["harness-custom"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/custom-commands.md"
-parts = ["session-creation","open-url-and-tunnels"]
+parts = ["session-creation","open-url-and-tunnels","harness-opencode","process-cleanup"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/goose.md"
@@ -70,7 +70,7 @@ parts = ["harness-omp"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/opencode.md"
-parts = ["harness-opencode"]
+parts = ["harness-opencode","process-cleanup","session-creation","sessions-lifecycle","sessions-restart"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/pi.md"

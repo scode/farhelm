@@ -1,5 +1,5 @@
 +++
-participants = ["crates/farhelm-desktop/src/updater","packaging/installer","crates/farhelm-supervisor/src/installation"]
+participants = ["crates/farhelm-desktop/src/updater","packaging/installer","crates/farhelm-supervisor/src/installation","crates/farhelm"]
 parts = ["app-updates","install-local"]
 +++
 

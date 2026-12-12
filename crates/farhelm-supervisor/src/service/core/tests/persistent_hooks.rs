@@ -78,7 +78,7 @@ async fn prepare_grok(
             launch.start_argv().expect("parse the launch's command"),
             Some(ShellSource::Command(command)),
             &IntegrationSnapshot::of(&launch),
-            FarhelmArgsMode::Expand(crate::agent_kind::LaunchPhase::Start),
+            FarhelmArgsMode::of(&launch, crate::agent_kind::LaunchPhase::Start),
             cwd,
             None,
             None,

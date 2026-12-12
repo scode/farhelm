@@ -568,11 +568,10 @@ consequences.
   b77af4809 left many comments citing a neighbouring rule that does not state the claim, or keeping the old root spec's
   wording in quotation marks under a rule ID that does not contain it; plus a few other wrong or false comments.
 
-- [`trailing-module-manifests-under-declare.md`](trailing-module-manifests-under-declare.md) — Across the GUI, helm,
-  supervisor, CLI and proto modules (including modules updated for direct agents), manifests omit modules their code
-  calls and product parts their code implements (some guarding credential, consent, direct-agent and session-identity
-  promises), so `spec-for` does not route those rules to changes there. The missing GUI dependencies in m01/f3 remain in
-  hosts, focus, desktop and approvals.
+- [`trailing-module-manifests-under-declare.md`](trailing-module-manifests-under-declare.md) — GUI, helm, supervisor and
+  proto manifests omit dependencies or product parts (some guarding credential, consent, direct-agent and
+  session-identity promises), so `spec-for` does not route those rules to changes there. The missing GUI dependencies in
+  m01/f3 remain in hosts, focus, desktop and approvals.
 
 - [`trailing-startup-sweep-approval-list-incomplete.md`](trailing-startup-sweep-approval-list-incomplete.md) — The root
   rule R-7NVTN requires maintainer approval for start-up sweeps and inter-process locks and lists those approved so far,
@@ -639,8 +638,8 @@ consequences.
   `direct_agents.rs`, untested fd handoff wrappers, and `FakeDirectAgent` divergence.
 
 - [`trailing-direct-agent-spec-summary-mismatches.md`](trailing-direct-agent-spec-summary-mismatches.md) — Spec text:
-  summary lines of seven direct-agent/ACP rules (`R-M3TA9`, `R-B2T5W`, `R-77XBE`, `R-FKKYZ`, `R-HQJ57`, `R-E956A`,
-  `R-89Q4W`) omit or contradict obligations in their detail sections.
+  summary lines of six direct-agent/ACP rules (`R-M3TA9`, `R-B2T5W`, `R-77XBE`, `R-HQJ57`, `R-E956A`, `R-89Q4W`) omit or
+  contradict obligations in their detail sections.
 
 - [`trailing-ssh-creds-replacement-stale-host-alias.md`](trailing-ssh-creds-replacement-stale-host-alias.md) — When a
   credential replacement fails to deliver to an SSH host whose alias was just edited, the failure notice reports the

@@ -20,7 +20,7 @@ are the child module `crates/farhelm-supervisor/src/service/core/host_handover`.
 **Create and Restart mechanics**
 
 - R-G8JK3: The supervisor appends the prompt's per-harness literal arguments only after cwd and Farhelm-argument
-  expansion, in this create's shim spec.
+  expansion, in this create's shim spec. A directly integrated agent gets the prompt as its first protocol turn instead.
 - R-CMJ6R: A resolved custom agent launch stores its `custom_reporting` flag and compiled resume argv independently; a
   declared custom command uses its own argv and always permits the custom reporter.
 - R-SG24V: The `named_session_launch_v1` fingerprint binds the raw selector and argv; creates without a selector keep
