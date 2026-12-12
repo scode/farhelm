@@ -128,9 +128,7 @@ fn subagent_spec(harness: LaunchHarness) -> Option<SubagentSpec> {
             // line in the hook log. On 2026-12-09 Claude Code 2.1.341 kept its turns in `<transcript without
             // .jsonl>/subagents/agent-<id>.jsonl`. That version also runs every Agent-tool subagent in the background,
             // even when asked not to, and leaves its "✻ Waiting for 1 background agent to finish" line in the
-            // transcript after the turn ends. Within six lines of the input box, Farhelm's Claude reader still reads
-            // that line as work, so the session stays Running and the native phase's settle times out (seen
-            // 2026-12-09).
+            // transcript after the turn ends.
             native: NativeWitness::SubagentTranscript {
                 vendor: LocatorVendor::Claude,
                 subdir: "subagents",
