@@ -3724,9 +3724,9 @@ impl Harness<'_> {
         test_support::redraw(self.cx);
     }
 
-    /// On a Mac, the loopback reply hovered and its tunnels read as a remote host's, with the display drawn naming
-    /// that host; the point on the address.
-    fn tunnel_offered(&mut self) -> gpui::Point<gpui::Pixels> {
+    /// Stop after the first offer has painted, before the platform's presentation callback. Both
+    /// the early presses and their control use this same link and panel.
+    fn draw_tunnel_offer(&mut self) -> gpui::Point<gpui::Pixels> {
         self.on_a_mac();
         let on = self.loopback_reply();
         self.rest_on(on);
@@ -3737,6 +3737,46 @@ impl Harness<'_> {
             "the premise: the display offers the tunnel"
         );
         on
+    }
+
+    /// What a press would see, without closing the panel or advancing the frame.
+    fn hover_visibility(&mut self) -> Result<(), crate::terminal::disclosure::Hidden> {
+        let view = self.view.clone();
+        self.cx
+            .update(|window, cx| view.read(cx).links.hover_visibility(window, cx))
+    }
+
+    /// Presentation alone must make this panel eligible. A clipped or missing panel would give the
+    /// same early refusal but would still fail the second check.
+    fn tunnel_offered(&mut self) -> gpui::Point<gpui::Pixels> {
+        let on = self.draw_tunnel_offer();
+        assert_eq!(
+            self.hover_visibility(),
+            Err(crate::terminal::disclosure::Hidden::NotVisible)
+        );
+        test_support::show_next_frame(self.cx);
+        assert_eq!(self.hover_visibility(), Ok(()));
+        on
+    }
+
+    /// Model the interval after GPUI has drawn the hint to handle a key but before its next frame
+    /// callback. Even if the callback runs before release, this press must open neither destination.
+    fn assert_early_press_refused(&mut self, on: gpui::Point<gpui::Pixels>, modifiers: Modifiers) {
+        assert!(self.points_at(0));
+        assert_eq!(
+            self.hover_visibility(),
+            Err(crate::terminal::disclosure::Hidden::NotVisible)
+        );
+        self.cx
+            .simulate_mouse_down(on, MouseButton::Left, modifiers);
+        assert!(self.read(|view, _| view.links.pressing()));
+        test_support::show_next_frame(self.cx);
+        self.cx.simulate_mouse_up(on, MouseButton::Left, modifiers);
+        settle(self.cx);
+        assert_eq!(self.refusal().as_deref(), Some(NOT_VISIBLE));
+        assert!(self.cx.debug_bounds("prompt").is_none());
+        assert_eq!(self.helm.commands(), []);
+        assert_eq!(self.cx.opened_url(), None);
     }
 
     /// Push the helm's shared tunnel consent preference as `given`, as Settings or another app would save it.
@@ -3901,6 +3941,20 @@ fn a_tunnel_reply_after_a_transcript_press_cannot_authorize_the_click(cx: &mut T
     assert_eq!(h.cx.opened_url(), None);
 }
 
+/// Pressing Cmd can itself draw the first offer. With consent already given, neither a plain click nor
+/// a Cmd-click would ask before opening a page, so both must wait for presentation.
+#[gpui::test]
+fn both_clicks_need_the_first_tunnel_hint_to_have_been_shown(cx: &mut TestAppContext) {
+    for modifiers in [Modifiers::none(), cmd()] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.tunnel_consent(true);
+        let on = h.draw_tunnel_offer();
+        h.assert_early_press_refused(on, modifiers);
+        app.quit();
+    }
+}
+
 /// A re-read can change the host named in a still-open panel. A press on the original offer cannot stand in
 /// for a click on the new one, even though the printed address is identical.
 #[gpui::test]
@@ -3941,6 +3995,7 @@ fn a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here(
         "a display, for a printed address"
     );
     assert_eq!(h.hint().as_deref(), Some(LOOPBACK_HINT));
+    test_support::show_next_frame(h.cx);
     h.click_at(on);
     assert_eq!(h.cx.opened_url().as_deref(), Some(LOOPBACK_URL));
     assert_eq!(h.helm.commands(), [], "a plain click asks the helm nothing");
@@ -4093,6 +4148,7 @@ fn a_cmd_click_needs_the_whole_unescaped_markdown_address(cx: &mut TestAppContex
     h.rest_on(on);
     h.answer_tunnel_read(true);
     assert_eq!(h.hint().as_deref(), Some(LOOPBACK_HINT));
+    test_support::show_next_frame(h.cx);
     h.click_with(on, cmd());
     let open = h.helm.commands();
     assert_eq!(
@@ -4318,6 +4374,7 @@ fn cmd_with_another_modifier_opens_the_address_as_printed(cx: &mut TestAppContex
             Some(LOOPBACK_HINT),
             "the premise: {name}'s address is offered a tunnel"
         );
+        test_support::show_next_frame(h.cx);
         h.click_with(on, modifiers);
         assert_eq!(
             h.cx.opened_url().as_deref(),
@@ -4426,6 +4483,7 @@ fn a_link_refusal_and_the_tunnel_notice_are_drawn_together(cx: &mut TestAppConte
         .expect("the premise: the second address is on a later row");
     h.rest_on(first);
     h.answer_tunnel_read(true);
+    test_support::show_next_frame(h.cx);
     h.refused_tunnel(first);
     assert_eq!(
         h.notice_label().as_deref(),
@@ -4440,6 +4498,7 @@ fn a_link_refusal_and_the_tunnel_notice_are_drawn_together(cx: &mut TestAppConte
         "the premise: the second address is clear of the notice: {second:?}, notice {notice:?}"
     );
     h.rest_on(second);
+    test_support::show_next_frame(h.cx);
     assert!(
         h.hint().is_some(),
         "the premise: the second display is open"
@@ -4479,11 +4538,12 @@ fn a_link_refusal_and_the_tunnel_notice_are_drawn_together(cx: &mut TestAppConte
 /// says something else (the host renamed, say) would keep describing a stale host, as a terminal's display never does.
 ///
 /// Spec: on a Mac, with the display open naming `build-box`, a fresh read of the session's tunnels naming `devbox`
-/// redraws the open display with the new host's words.
+/// redraws the open display with the new host's words. Seeing the old hint cannot authorize a plain
+/// click before the new one has been shown, even though both clicks would open the same local URL.
 #[gpui::test]
 fn an_open_display_takes_the_new_hint_when_the_tunnels_are_read_again(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    h.tunnel_offered();
+    let on = h.tunnel_offered();
     let view = h.view.clone();
     h.cx.update(|_, cx| {
         let tunnels = view.read(cx).tunnels().clone();
@@ -4500,6 +4560,7 @@ fn an_open_display_takes_the_new_hint_when_the_tunnels_are_read_again(cx: &mut T
              opens it on this Mac."
         )
     );
+    h.assert_early_press_refused(on, Modifiers::none());
 }
 
 /// Why: R-CZFGC and R-WHJ9X: an inert surface (under the unreachable host's card) draws no link or tunnel overlay,

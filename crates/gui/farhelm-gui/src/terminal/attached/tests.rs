@@ -5979,6 +5979,7 @@ fn a_loopback_address_in_a_remote_session_offers_a_tunnel_on_a_mac(cx: &mut Test
         h.cx.debug_bounds(tunnels::HINT_ID).is_some(),
         "and the hint is drawn"
     );
+    test_support::show_next_frame(h.cx);
     h.click_with(on, Modifiers::none());
     assert_eq!(
         h.cx.opened_url().as_deref(),
@@ -6071,6 +6072,7 @@ fn a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm(cx: &mut 
     let on = h.at_cell(12, 0);
     h.rest_on(on);
     h.answer_tunnel_read(true);
+    test_support::show_next_frame(h.cx);
     h.click_with(on, cmd());
     assert!(
         h.cx.debug_bounds("prompt").is_some(),
@@ -6155,6 +6157,7 @@ fn declining_the_warning_opens_nothing_and_says_nothing(cx: &mut TestAppContext)
     let on = h.at_cell(12, 0);
     h.rest_on(on);
     h.answer_tunnel_read(true);
+    test_support::show_next_frame(h.cx);
     h.click_with(on, cmd());
     click(h.cx, "prompt-cancel");
     assert_eq!(h.helm.commands(), []);
@@ -6180,6 +6183,7 @@ fn with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed(
     let on = h.at_cell(12, 0);
     h.rest_on(on);
     h.answer_tunnel_read(true);
+    test_support::show_next_frame(h.cx);
     h.click_with(on, cmd());
     assert!(
         h.cx.debug_bounds("prompt").is_none(),
@@ -6235,6 +6239,7 @@ fn with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed(
     };
     let at = h.at_cell(13, 0);
     h.rest_on(at);
+    test_support::show_next_frame(h.cx);
     h.click_with(at, shift);
     assert_eq!(
         h.cx.opened_url().as_deref(),
@@ -6260,6 +6265,7 @@ fn a_hinted_address_whose_display_is_not_fully_visible_is_refused(cx: &mut TestA
     h.rest_on(on);
     h.answer_tunnel_read(true);
     let off_screen = |h: &mut Harness<'_>| {
+        test_support::show_next_frame(h.cx);
         let owner = h.owner.clone();
         h.cx.update(|_, cx| {
             let shown = owner.read(cx).disclosure.as_ref().unwrap().drawn.clone();
@@ -6316,9 +6322,9 @@ fn a_covered_tunnel_hint_refuses_the_modified_click(cx: &mut TestAppContext) {
 }
 
 impl Harness<'_> {
-    /// The steps every Cmd-click test shares: on a Mac, a remote session printing [`LOOPBACK_LINE`], consent given,
-    /// the pointer resting on the address with its tunnel hint shown. Returns where the address is.
-    fn tunnel_offered(&mut self) -> Point<Pixels> {
+    /// Stop with the printed address's first hint painted. Consent is already given so an admitted
+    /// Cmd-click would reach the helm immediately.
+    fn draw_tunnel_offer(&mut self) -> Point<Pixels> {
         self.on_a_mac();
         self.tunnel_consent(true);
         self.attach_showing(LOOPBACK_LINE);
@@ -6333,6 +6339,49 @@ impl Harness<'_> {
             "the premise: a tunnel is offered"
         );
         on
+    }
+
+    /// Check the actual link at the press point without closing the panel or advancing the frame.
+    fn loopback_visibility(&mut self, on: Point<Pixels>) -> Result<(), Hidden> {
+        let owner = self.owner.clone();
+        self.cx.update(|window, cx| {
+            let owner = owner.read(cx);
+            let link = owner
+                .pressed_link(on, cx)
+                .expect("the press lands on the link");
+            assert_eq!(link.uri, LOOPBACK_URL);
+            owner.click_visibility(&link, window, cx)
+        })
+    }
+
+    /// Presentation alone must make the offer eligible. A missing or clipped panel would give the
+    /// same early refusal but would still fail the second check.
+    fn tunnel_offered(&mut self) -> Point<Pixels> {
+        let on = self.draw_tunnel_offer();
+        assert_eq!(self.loopback_visibility(on), Err(Hidden::NotVisible));
+        test_support::show_next_frame(self.cx);
+        assert_eq!(self.loopback_visibility(on), Ok(()));
+        on
+    }
+
+    /// A press can close the panel before it reaches the screen. Running the presentation callback
+    /// before release must leave the refusal in force for both printed addresses and program links.
+    fn assert_early_press_refused(&mut self, on: Point<Pixels>, modifiers: Modifiers) {
+        assert!(self.cx.debug_bounds(tunnels::HINT_ID).is_some());
+        assert_eq!(self.loopback_visibility(on), Err(Hidden::NotVisible));
+        self.cx
+            .simulate_mouse_down(on, MouseButton::Left, modifiers);
+        assert!(self.read(|owner, _| owner.link_press.is_some()));
+        test_support::show_next_frame(self.cx);
+        self.cx.simulate_mouse_up(on, MouseButton::Left, modifiers);
+        settle(self.cx);
+        assert_eq!(
+            test_support::label(self.cx, "terminal-link-refusal").as_deref(),
+            Some(Hidden::NotVisible.link_words())
+        );
+        assert!(self.cx.debug_bounds("prompt").is_none());
+        assert_eq!(self.helm.commands(), []);
+        assert_eq!(self.cx.opened_url(), None);
     }
 
     /// The tunnel notice's words, as the helm or the app wrote them, a line per failure; `None` when it is empty.
@@ -6375,6 +6424,8 @@ fn cmd_with_another_modifier_is_not_the_tunnel_gesture(cx: &mut TestAppContext) 
             },
         ),
     ] {
+        // Each click closes the display. The next one needs the new display to have appeared.
+        test_support::show_next_frame(h.cx);
         h.click_with(on, modifiers);
         assert_eq!(h.helm.commands(), [], "Cmd+{name} sends the helm nothing");
         assert!(h.cx.debug_bounds("prompt").is_none(), "nor asks anything");
@@ -6401,6 +6452,7 @@ fn a_second_open_while_one_is_in_flight_says_so(cx: &mut TestAppContext) {
         1,
         "the premise: the first open is out"
     );
+    test_support::show_next_frame(h.cx);
     h.click_with(on, cmd());
     assert_eq!(h.helm.commands(), [], "no second open");
     assert_eq!(
@@ -6421,6 +6473,7 @@ fn a_refused_consent_save_shows_why_and_opens_nothing(cx: &mut TestAppContext) {
     let on = h.at_cell(12, 0);
     h.rest_on(on);
     h.answer_tunnel_read(true);
+    test_support::show_next_frame(h.cx);
     h.click_with(on, cmd());
     click(h.cx, "prompt-confirm");
     let save = h.helm.commands();
@@ -6532,6 +6585,7 @@ fn a_second_allow_while_consent_is_still_saving_says_so(cx: &mut TestAppContext)
     let on = h.at_cell(12, 0);
     h.rest_on(on);
     h.answer_tunnel_read(true);
+    test_support::show_next_frame(h.cx);
     h.click_with(on, cmd());
     click(h.cx, "prompt-confirm");
     assert_eq!(
@@ -6540,6 +6594,7 @@ fn a_second_allow_while_consent_is_still_saving_says_so(cx: &mut TestAppContext)
         "the premise: the first consent save is out"
     );
     h.rest_on(on);
+    test_support::show_next_frame(h.cx);
     h.click_with(on, cmd());
     click(h.cx, "prompt-confirm");
     assert_eq!(h.helm.commands(), [], "no second save");
@@ -6626,6 +6681,19 @@ fn a_visible_osc_link_still_needs_its_loopback_host(cx: &mut TestAppContext) {
     assert_eq!(h.helm.commands(), []);
 }
 
+/// A printed localhost address gives no indication of which machine will serve the page. Until the
+/// first hint appears, refuse both clicks even when presentation catches up before mouse up.
+#[gpui::test]
+fn both_clicks_need_the_first_tunnel_hint_to_have_been_shown(cx: &mut TestAppContext) {
+    for modifiers in [Modifiers::none(), cmd()] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let on = h.draw_tunnel_offer();
+        h.assert_early_press_refused(on, modifiers);
+        app.quit();
+    }
+}
+
 /// An OSC 8 panel painted before the tunnel read answered lacks the host and port. A Cmd press before the
 /// repaint must be refused even though the destination is already known and the panel shows the right URL.
 ///
@@ -6643,6 +6711,7 @@ fn a_tunnel_offer_needs_its_hint_in_the_painted_osc_panel(cx: &mut TestAppContex
     assert_eq!(h.disclosure_shown(), (true, false));
     assert_eq!(h.hint(), None);
     h.answer_tunnel_read(true);
+    assert_eq!(h.loopback_visibility(on), Err(Hidden::NotVisible));
     test_support::show_next_frame(h.cx);
     assert_eq!(h.hint().as_deref(), Some(LOOPBACK_HINT));
     h.cx.update(|window, cx| {
@@ -6674,6 +6743,27 @@ fn a_tunnel_offer_needs_its_hint_in_the_painted_osc_panel(cx: &mut TestAppContex
     assert!(h.cx.debug_bounds("prompt").is_none());
     assert_eq!(h.helm.commands(), []);
     assert_eq!(h.cx.opened_url(), None);
+}
+
+/// An OSC 8 panel can already be on screen when the helm identifies the remote host. The replacement
+/// must show the tunnel hint before mouse down. A Cmd-click between its paint and presentation opens
+/// neither destination, even with consent and a frame shown before release.
+#[gpui::test]
+fn a_presented_osc_panel_cannot_vouch_for_a_new_tunnel_hint(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    h.tunnel_consent(true);
+    h.attach_hyperlink("open", LOOPBACK_URL);
+    h.choose(&h.owner.clone());
+    let on = h.at_cell(1, 0);
+    h.rest_on(on);
+    test_support::show_next_frame(h.cx);
+    assert_eq!(h.disclosure_shown(), (true, false));
+    assert_eq!(h.hint(), None);
+    h.answer_tunnel_read(true);
+    assert_eq!(h.hovered().as_deref(), Some(LOOPBACK_URL));
+    assert_eq!(h.hint().as_deref(), Some(LOOPBACK_HINT));
+    h.assert_early_press_refused(on, cmd());
 }
 
 /// An offer arriving after a Cmd press comes too late to explain the two destinations. The click must be refused

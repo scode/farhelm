@@ -498,9 +498,9 @@ impl Render for FileDisclosureView {
 
 /// The file disclosure uses the web-link display's floating surface with a 3-pixel stripe in the size tier's color.
 /// Its three lines show the file's icon and name, `host:directory`, and the size with the action hints. Every host
-/// value goes through the host-text element, so hidden characters show and repeated spaces stay. Long paths wrap rather than elide: the full
-/// path is the evidence a click needs, and a display too tall for the window is not fully visible, which refuses the
-/// click.
+/// value goes through the host-text element, so hidden characters show and repeated spaces stay. Long paths
+/// wrap to show the full path. The click needs the whole panel to fit, and uses the painted frame alone
+/// since the file actions never offer a tunnel.
 fn panel(
     stat: &FileStat,
     platform: Platform,
@@ -514,7 +514,7 @@ fn panel(
         .border_l(px(3.))
         .border_color(theme::color(tier.stripe(palette)))
         .children(answer_lines(stat, platform, tier, palette));
-    disclosure::witnessed(panel, drawn).into_any_element()
+    disclosure::witnessed(panel, drawn, false).into_any_element()
 }
 
 /// The three size tiers for ready file disclosures, with the opening hint on the small file. The medium file is under

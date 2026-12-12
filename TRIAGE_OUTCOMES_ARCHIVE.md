@@ -51372,3 +51372,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: change `tvslpvyoqmryppxkyvxzknqxqlynvmot`, bookmark `plan/link-and-tunnel-consent/04-printed-address`,
   [#5335](https://github.com/scode/farhelm/pull/5335/changes).
+
+## trailing-tunnel-before-presentation.md
+
+- Outcome: `fix code`.
+- Assessment: With tunnel consent enabled, Cmd-click just as a remote agent link's preview appears can open the page
+  before the Mac shows its destination. Confirmed in source, timing unmeasured. A modifier event can draw the preview
+  before presenting it. The press checks only drawing, bounds and coverage. R-YT23K preserves R-99F5K's explicit
+  visibility guard despite R-5NHH8.
+- Decision: Wait until the preview has appeared before accepting a click. The maintainer requires “a gate on actual
+  complexity”.
+- Completion criteria: Use the existing presentation signal for each new preview. Refuse early presses even if the
+  preview appears by release. Test both plain and Cmd-click. If execution reveals significant complexity the plan didn’t
+  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: change `lvykvrqnyzxrwvvtxzzsyrtyokpooyqt`, bookmark `plan/link-and-tunnel-consent/05-visible-preview`,
+  [#5337](https://github.com/scode/farhelm/pull/5337/changes).
