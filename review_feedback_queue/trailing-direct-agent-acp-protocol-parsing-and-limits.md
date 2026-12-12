@@ -6,8 +6,8 @@ Reviewed commit: e527fe25521065371268a7bc79ed0d141f73fc15
 
 In the supervisor's ACP driver: effort is resolved against pre-model config options instead of after setting the model;
 brittle `null` handling in JSON-RPC parsing can silently drop capabilities, session metadata, or responses; `sessionId`
-accepts missing/empty values on `session/new` (its size is now bounded); and checkpoint restore misses overflow and ID
-validation on internal counters and open tool calls.
+accepts missing/empty values on `session/new` (its size is now bounded); and checkpoint restore misses overflow
+validation on internal counters.
 
 ## Details
 
@@ -72,7 +72,7 @@ Details:
 
 possible_cover: none proposed_drop: none
 
-### AcpDriver::restore misses overflow and ID validation on next_id/next_turn/next_permission and open_tools
+### AcpDriver::restore misses overflow validation on next_id/next_turn/next_permission
 
 Reviewer record `g13/f7` (finding); location: crates/farhelm-supervisor/src/direct_agent/acp.rs:460 (commit e527fe255).
 
@@ -81,7 +81,7 @@ R-HADPJ; exploiting it requires a corrupted or same-account tampered agent-host 
 Unix-account security boundary of R-0T985) Confidence: confirmed
 
 TLDR: Restoring a corrupted or malformed direct-agent checkpoint can pass validation and later panic in debug builds (on
-counter overflow) or disconnect viewers when a turn ends (on an invalid tool-call ID).
+counter overflow).
 
 Details:
 
@@ -89,25 +89,20 @@ Details:
   R-VTYRT, R-4QTDA): a malformed, truncated or hostile blob is refused without a panic". `checkpoint.rs:357` explicitly
   guards against `u64::MAX` overflow in `intents` with `checked_add`, and `acp.rs:460-550` (`AcpDriver::restore`)
   explicitly validates restored driver state as untrusted.
-- However, `AcpDriver::restore()` misses two checks:
+- However, `AcpDriver::restore()` misses a check:
   1. **Unchecked `u64` counter increments**: `state.next_id`, `state.next_turn`, and `state.next_permission` are never
      checked against `u64::MAX`, and the driver increments them with plain `+= 1` at `acp.rs:555` (`request`),
      `acp.rs:918` (`send_prompt`), and `acp.rs:1268` (`on_request`). A checkpoint containing `u64::MAX` for any of these
      passes `restore()` and panics on the next RPC/turn/permission in debug builds (or wraps to 0 and collides with
      existing IDs in release builds).
-  2. **Unvalidated `open_tools` IDs**: `acp.rs:479` checks `state.open_tools.len() <= MAX_OPEN_TOOLS`, but does not
-     check that each tool-call ID is valid under `DirectAgentOutput` (`check_id`: non-empty, <= 256 bytes, no control
-     characters). If a restored checkpoint holds an invalid ID (e.g. `""` or containing `\n`), `end_turn`
-     (`acp.rs:963-969`) emits `DirectAgentOutput::ToolCallFinished { id, .. }`, which fails
-     `DirectAgentOutput::encode()` in `service/direct_stream.rs:176` and disconnects attached viewers.
-  3. (Minor) `state.unhandled` strings and string fields inside `state.requests` / `state.startup` are not
+  2. (Minor) `state.unhandled` strings and string fields inside `state.requests` / `state.startup` are not
      length-bounded on restore.
-- How to verify: in `checkpoint/tests.rs` (`a_hostile_driver_state_is_refused`), set `driver["next_id"] = u64::MAX` or
-  `driver["open_tools"] = [""]` and observe `restore_driver` returns `Ok`, followed by overflow panic on next
-  `request()` or invalid `ToolCallFinished` on `end_turn`.
-- Fix: validate `open_tools` entries with `fits_agent_id` + `!id.is_empty()` in `AcpDriver::restore()` (or filter/reject
-  invalid ones), and use `wrapping_add(1)` or reject near-`u64::MAX` counter values on restore (plus bound
-  `unhandled`/request/startup strings).
+- How to verify: in `checkpoint/tests.rs` (`a_hostile_driver_state_is_refused`), set `driver["next_id"] = u64::MAX` and
+  observe `restore_driver` returns `Ok`, followed by overflow panic on next `request()`.
+- Fix: use `wrapping_add(1)` or reject near-`u64::MAX` counter values on restore (plus bound `unhandled`/request/startup
+  strings).
+- Narrowed 2026-12-12: the finding's part about unvalidated `open_tools` IDs is removed. Since PR 1 of the
+  `permission-request-integrity` plan, restore refuses any tool call ID a checkpoint holds that the stream cannot carry.
 
 possible_cover: none proposed_drop: none
 

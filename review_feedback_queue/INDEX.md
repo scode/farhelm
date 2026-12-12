@@ -79,9 +79,6 @@ consequences.
 - [`trailing-approval-previous-run.md`](trailing-approval-previous-run.md) — After Restart, an approval can show a
   command or diff from the previous run.
 
-- [`trailing-carried-tool-identity.md`](trailing-carried-tool-identity.md) — If distinct tool IDs collapse to the same
-  displayed ID, an approval can show the wrong command. Ordinary vendor use is unconfirmed.
-
 - [`trailing-slash-pasted-command.md`](trailing-slash-pasted-command.md) — An advertised command can turn literal text
   in a pasted prompt into hidden characters when you send it.
 
@@ -460,7 +457,7 @@ consequences.
 
 - [`trailing-direct-agent-acp-protocol-parsing-and-limits.md`](trailing-direct-agent-acp-protocol-parsing-and-limits.md)
   — ACP driver resolves effort before model config updates, mishandles JSON `null` fields in wire parsing, leaves an
-  empty or missing opening `sessionId`, and omits overflow/ID checks on checkpoint restore.
+  empty or missing opening `sessionId`, and omits overflow checks on restored counters.
 
 - [`trailing-direct-agent-core-edge-cases.md`](trailing-direct-agent-core-edge-cases.md) — Direct-agent core lets closed
   stdout overwrite startup errors, allows duplicate mode IDs to exceed the 1 MiB snapshot bound, and keeps feeding

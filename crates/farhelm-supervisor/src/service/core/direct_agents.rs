@@ -1235,6 +1235,30 @@ pub(super) struct DirectStart {
     pub(super) restart: bool,
 }
 
+/// The initial checkpoint of one run of a direct agent, a create's or a
+/// Restart's, as its new host is spawned with it
+/// ([`crate::direct_agent::initial_checkpoint`]).
+///
+/// Every run mints its tool call stream IDs under a random tag of its own
+/// ([`crate::direct_agent::fresh_run_tag`]). A Restart's new agent may
+/// number its calls as the earlier run's did, and the earlier run's calls
+/// stay on screen above the separator, so a tag shared with that run would
+/// hand their IDs to new calls, and with them a fold the user set or the
+/// ask bar's lookup (R-5B6V2). Every host spawn goes through here, so the
+/// service tests can pin that each run's tag is fresh.
+pub(super) fn run_initial_checkpoint(
+    kind: AgentKind,
+    plan: LaunchPlan,
+    carried: Vec<DirectAgentOutput>,
+) -> Option<Vec<u8>> {
+    crate::direct_agent::initial_checkpoint(
+        kind,
+        plan,
+        carried,
+        crate::direct_agent::fresh_run_tag(),
+    )
+}
+
 impl Supervisor {
     /// Start one launch's direct agent in a new agent host, tagged with its
     /// session and launch generation, and start its runtime.
@@ -1338,8 +1362,7 @@ impl Supervisor {
                 }),
                 restart: start.restart,
             };
-        let Some(initial_checkpoint) =
-            crate::direct_agent::initial_checkpoint(snapshot.kind, plan, start.carried)
+        let Some(initial_checkpoint) = run_initial_checkpoint(snapshot.kind, plan, start.carried)
         else {
             return Err(HostSpawnFailure::Spec(anyhow::anyhow!(
                 "a {:?} session is not a directly integrated agent",

@@ -3799,6 +3799,7 @@ fn restart_of_c1() -> Vec<u8> {
             restart: true,
         },
         Vec::new(),
+        crate::direct_agent::TEST_RUN_TAG,
     )
     .expect("direct")
 }
@@ -6408,4 +6409,63 @@ async fn a_restart_with_no_runtime_refused_by_its_own_launchs_record_says_so() {
     sup.end_agent_host(&foreign, "another-session")
         .await
         .expect("end the other session's host");
+}
+
+/// Why: R-5B6V2: a Restart's run carries the earlier run's transcript, its
+/// tool calls on screen above the separator, and its new agent may number
+/// its calls as the earlier one did. Only the run's tag keeps the new
+/// calls' stream IDs off the carried ones, so a host spawn that reused a
+/// tag (a constant, or the earlier run's) would hand a carried call's ID,
+/// with the user's fold for it and the ask bar's lookup, to a new call.
+/// The runtime and driver tests pin the tag, so this is the test that sees
+/// the spawn path's own choice; it calls the helper every host spawn goes
+/// through, not a whole create or Restart, so a spawn path that bypassed
+/// the helper would escape it.
+///
+/// Specified: two initial checkpoints from `run_initial_checkpoint`, the
+/// first with a create's plan and the second with a Restart's plan and a
+/// carried transcript, hold driver states whose run tags are non-zero,
+/// differ from each other and from the tests' fixed tag.
+#[farhelm_testtrace::test]
+fn each_run_s_host_starts_with_a_tag_of_its_own() {
+    use crate::direct_agent::checkpoint::decode;
+    use crate::direct_agent::driver::LaunchPlan;
+    use crate::service::core::direct_agents::run_initial_checkpoint;
+    let plan = |restart: bool| LaunchPlan {
+        cwd: "/tmp".to_string(),
+        conversation: restart.then(|| "c-1".to_string()),
+        model: None,
+        effort: None,
+        guarded: false,
+        initial_prompt: None,
+        system_prompt_append: None,
+        restart,
+    };
+    let tag = |blob: Vec<u8>| {
+        decode(&blob).expect("decodes").driver["run_tag"]
+            .as_u64()
+            .expect("a run tag")
+    };
+    let create = tag(
+        run_initial_checkpoint(AgentKind::AntigravityAcp, plan(false), Vec::new())
+            .expect("a direct agent"),
+    );
+    let carried = vec![DirectAgentOutput::AssistantTextDelta {
+        text: "the earlier run's reply".to_string(),
+    }];
+    let restart = tag(
+        run_initial_checkpoint(AgentKind::AntigravityAcp, plan(true), carried)
+            .expect("a direct agent"),
+    );
+    for run in [create, restart] {
+        assert_ne!(
+            run, 0,
+            "0 is the tag adopted format 1 and 2 state mints under"
+        );
+        assert_ne!(run, crate::direct_agent::TEST_RUN_TAG);
+    }
+    assert_ne!(
+        create, restart,
+        "a Restart's run shares no tag with the run it follows"
+    );
 }

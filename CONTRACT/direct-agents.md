@@ -157,7 +157,10 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ask_keys_wait_out_the_guard_and_a_draft_takes_only_alt_digits,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_the_whole_call_it_asks_about, review
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_the_whole_call_it_asks_about,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_before_its_calls_start_names_the_call_the_start_joins,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_after_its_call_ended_names_a_call_of_its_own,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_the_details_of_a_running_call_only, review
 
 ### R-ATSYP: The local prompt queue
 

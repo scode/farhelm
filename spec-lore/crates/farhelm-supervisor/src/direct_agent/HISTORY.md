@@ -124,3 +124,14 @@ cited rule; nothing here is a current rule.
   transcript check and was stopped even with consent; the last check now refuses it, as R-BQ832 always required; source:
   triage of `trailing-direct-agent-restart-drops-consent-recheck` and `trailing-restart-link-recheck`, plan
   agent-run-cleanup, PR 06.
+
+## Tool call identity
+
+- 2026-12-12 (R-AE47K, R-5B6V2): checkpoint format 3 added, with its own goldens beside formats 1 and 2. Until then a
+  tool call's stream ID was the agent's own ID for it, or a digest of one the stream could not carry, so two calls the
+  agent numbered alike (a later call under an ended one's ID, or a new run's agent counting as the earlier run did)
+  shared a drawer, its fold and the ask bar's lookup. Format 3's driver state holds a per-run random tag, a call counter
+  and the calls the driver still matches the agent's messages to, in place of the IDs of the calls left running. This
+  build writes only format 3; formats 1 and 2 are read and adopted, each call they left running keeping its ID. The
+  goldens of formats 1 and 2 are now checked by decoding and adopting them; only format 3's are compared with what this
+  build writes; source: plan permission-request-integrity, PR 1.

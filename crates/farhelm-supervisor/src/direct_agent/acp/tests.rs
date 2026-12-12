@@ -14,6 +14,14 @@ use crate::direct_agent::driver::{DirectAgentDriver, DriverPhase, Effects, Rehyd
 
 static ADAPTER: AntigravityAcp = AntigravityAcp;
 
+use crate::direct_agent::TEST_RUN_TAG;
+
+/// The stream ID the driver under test mints for its `number`th tool call
+/// (counting from 0): what a viewer sees for that call.
+fn call(number: u64) -> String {
+    mint_call_id(TEST_RUN_TAG, number)
+}
+
 /// Antigravity's adapter, except that the agent takes a prompt only between
 /// turns: the shape every ACP agent has unless its adapter says otherwise
 /// (ACP v1 leaves a prompt during a turn undefined), and the shape the
@@ -89,8 +97,13 @@ impl Agent {
 
     /// The driver under test with `adapter` in place of Antigravity's.
     fn with_adapter(adapter: &'static dyn AcpAdapter, plan: LaunchPlan) -> Self {
+        Self::with_run_tag(adapter, plan, TEST_RUN_TAG)
+    }
+
+    /// The driver under test for a run tagged `run_tag` ([`AcpState::run_tag`]).
+    fn with_run_tag(adapter: &'static dyn AcpAdapter, plan: LaunchPlan, run_tag: u64) -> Self {
         Agent {
-            driver: AcpDriver::new(adapter),
+            driver: AcpDriver::new(adapter, run_tag),
             plan,
             sent: Vec::new(),
             events: Vec::new(),
@@ -895,7 +908,7 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
             locations,
             body,
         } => {
-            assert_eq!(id, "t1");
+            assert_eq!(*id, call(0), "the run's first call");
             assert_eq!(*kind, farhelm_proto::direct_agent::ToolKind::Edit);
             assert_eq!(title, "Edit a.rs");
             assert_eq!(locations[0].line, Some(3));
@@ -913,7 +926,7 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
     assert_eq!(
         agent.events[3],
         DirectAgentOutput::ToolCallFinished {
-            id: "t1".to_string(),
+            id: call(0),
             outcome: ToolOutcome::Completed,
             body: None,
         }
@@ -1878,7 +1891,7 @@ fn a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one() 
                           "status": "completed" }),
     );
     assert!(agent.events.contains(&DirectAgentOutput::ToolCallFinished {
-        id: "t1".to_string(),
+        id: call(0),
         outcome: ToolOutcome::Completed,
         body: None,
     }));
@@ -1978,10 +1991,548 @@ fn cancelling_after_a_mid_turn_prompt_ends_the_carried_commands() {
     agent.input(prompt("now check it")).expect("two");
     cancel_latest_prompt(&mut agent, 2);
     assert!(agent.events.contains(&DirectAgentOutput::ToolCallFinished {
-        id: "t1".to_string(),
+        id: call(0),
         outcome: ToolOutcome::Cancelled,
         body: None,
     }));
+}
+
+/// Why: a command a mid-turn prompt carried over keeps running beside the
+/// new turn's (R-S4ME6), so two of the agent's calls are open at once, and
+/// each must keep its own details and ending. When the driver matched the
+/// agent's messages by `wire_id`, an agent ID shaped like the digest
+/// another, unsendable agent ID was replaced by mapped onto that same
+/// entry: the ask bar about the first call showed the second's command
+/// (R-N40W8), and one call's ending landed on the other (the trailing
+/// review's carried-tool finding). The keys `tool_wire_id` gives them must
+/// stay apart, or the minted stream IDs cannot help.
+///
+/// Specified: the carried call's agent ID is the literal digest of the new
+/// call's unsendable one. The two starts get the run's first two stream
+/// IDs, in order; after the driver is restored from its saved state, a
+/// permission request about the carried call (ID only, no content) points
+/// at the carried call's stream ID and its answer reaches that request; the
+/// new call's ending is reported under its own stream ID only; cancelling
+/// the turn then reports only the carried call cancelled.
+#[test]
+fn carried_commands_keep_their_own_identity_beside_a_colliding_id() {
+    let unsendable = "build\nstep";
+    let mimic = wire_id(unsendable);
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("serve it")).expect("one");
+    agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": mimic,
+                          "title": "npm run dev", "kind": "execute", "status": "in_progress" }));
+    agent.input(prompt("now clean up")).expect("two");
+    let second_turn = agent.expect_request("session/prompt");
+    agent.update(
+        json!({ "sessionUpdate": "tool_call", "toolCallId": unsendable,
+                          "title": "rm -rf build", "kind": "execute", "status": "in_progress" }),
+    );
+    let started: Vec<String> = agent
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::ToolCallStarted { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started, [call(0), call(1)], "one stream ID per call");
+    let [carried, newer] = started.as_slice() else {
+        unreachable!("two starts, asserted above")
+    };
+
+    // Recovery: a supervisor restart restores the driver from its state.
+    agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
+
+    agent.line(
+        json!({ "jsonrpc": "2.0", "id": "ask-1", "method": "session/request_permission",
+        "params": { "sessionId": "s1", "toolCall": { "toolCallId": mimic },
+            "options": [ { "optionId": "allow", "name": "Allow", "kind": "allow_once" } ] } }),
+    );
+    let request = agent.driver.view().pending_permissions[0].clone();
+    assert_eq!(request.tool_call.as_ref(), Some(carried));
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id: request.request_id,
+            option_id: "o0".to_string(),
+        })
+        .expect("answer");
+    assert_eq!(
+        agent.sent.last(),
+        Some(&json!({ "jsonrpc": "2.0", "id": "ask-1",
+                      "result": { "outcome": { "outcome": "selected", "optionId": "allow" } } }))
+    );
+
+    let from = agent.events.len();
+    agent.update(
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": unsendable,
+                          "status": "completed" }),
+    );
+    assert_eq!(
+        events_since(&agent, from),
+        [DirectAgentOutput::ToolCallFinished {
+            id: newer.clone(),
+            outcome: ToolOutcome::Completed,
+            body: None,
+        }]
+    );
+    let from = agent.events.len();
+    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    agent.line(
+        json!({ "jsonrpc": "2.0", "id": second_turn, "result": { "stopReason": "cancelled" } }),
+    );
+    let endings: Vec<_> = events_since(&agent, from)
+        .into_iter()
+        .filter(|event| matches!(event, DirectAgentOutput::ToolCallFinished { .. }))
+        .collect();
+    assert_eq!(
+        endings,
+        [DirectAgentOutput::ToolCallFinished {
+            id: carried.clone(),
+            outcome: ToolOutcome::Cancelled,
+            body: None,
+        }]
+    );
+}
+
+/// Why: an agent may report a running call again with its ending in the
+/// `tool_call` itself rather than in an update. The call is over then; if
+/// the driver kept it as running, its turn's end would report it cancelled
+/// after all, and the viewer would show a finished command as cancelled.
+///
+/// Specified: a running call reported again with `completed` finishes as
+/// completed; when its turn ends, no cancelled ending follows for it, while
+/// a call still running is reported cancelled.
+#[test]
+fn a_call_started_again_with_its_ending_is_not_cancelled_with_its_turn() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("build it")).expect("prompt");
+    for (id, status) in [
+        ("t1", "in_progress"),
+        ("t2", "in_progress"),
+        ("t1", "completed"),
+    ] {
+        agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": id,
+                              "title": "cargo build", "kind": "execute", "status": status }));
+    }
+    let from = agent.events.len();
+    cancel_latest_prompt(&mut agent, 1);
+    let endings: Vec<_> = events_since(&agent, from)
+        .into_iter()
+        .filter(|event| matches!(event, DirectAgentOutput::ToolCallFinished { .. }))
+        .collect();
+    assert_eq!(
+        endings,
+        [DirectAgentOutput::ToolCallFinished {
+            id: call(1),
+            outcome: ToolOutcome::Cancelled,
+            body: None,
+        }]
+    );
+}
+
+/// The tool call events in `events`, as (kind, stream ID): `start`,
+/// `update` or `finish`.
+fn tool_events(events: &[DirectAgentOutput]) -> Vec<(&'static str, String)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::ToolCallStarted { id, .. } => Some(("start", id.clone())),
+            DirectAgentOutput::ToolCallUpdated { id, .. } => Some(("update", id.clone())),
+            DirectAgentOutput::ToolCallFinished { id, .. } => Some(("finish", id.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Why: an agent's tool call ID is a label it may give a later call once
+/// the earlier one ended, while it reports a running call's start again
+/// under the same ID. A viewer keys a drawer's fold, and the ask bar the
+/// details it shows, by the stream ID alone (R-5B6V2), so the driver must
+/// tell the two apart: one stream ID per call instance, never reused.
+///
+/// Specified: a start under `t1` gets the run's first stream ID; the same
+/// start reported again while it runs, and its update, keep that ID; its
+/// ending finishes it under that ID; a start under `t1` after that is a new
+/// call with the run's second ID, and its own update and ending carry the
+/// second ID, not the first.
+#[test]
+fn a_start_is_the_running_call_again_or_a_new_call_once_it_ended() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("build it")).expect("prompt");
+    let from = agent.events.len();
+    for update in [
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "cargo build",
+                "kind": "execute", "status": "in_progress" }),
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "cargo build",
+                "kind": "execute", "status": "in_progress" }),
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "title": "cargo build -q" }),
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed" }),
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "cargo test",
+                "kind": "execute", "status": "in_progress" }),
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "title": "cargo test -q" }),
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed" }),
+    ] {
+        agent.update(update);
+    }
+    assert_eq!(
+        tool_events(&events_since(&agent, from)),
+        [
+            ("start", call(0)),
+            ("start", call(0)),
+            ("update", call(0)),
+            ("finish", call(0)),
+            ("start", call(1)),
+            ("update", call(1)),
+            ("finish", call(1)),
+        ]
+    );
+}
+
+/// Why: the driver keeps ended calls beside the running ones so that an
+/// agent's late update to a call it already reported done still reaches
+/// that call's drawer under its own stream ID (R-5B6V2), as it did before
+/// stream IDs were minted. Dropping it, or sending it under another call's
+/// ID, would lose or misplace what the agent said about the call.
+///
+/// Specified: a call started already `completed`, then updated with a new
+/// title, has the update shown under its own (the run's first) stream ID;
+/// so does a call that ended through a `tool_call_update`, updated after
+/// that ending.
+#[test]
+fn a_late_update_reaches_a_call_that_already_ended() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("build it")).expect("prompt");
+    let from = agent.events.len();
+    for update in [
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Read a.rs",
+                "kind": "read", "status": "completed" }),
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t2", "title": "cargo build",
+                "kind": "execute", "status": "in_progress" }),
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t2", "status": "completed" }),
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "title": "Read a.rs (12 lines)" }),
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t2", "title": "cargo build -q" }),
+    ] {
+        agent.update(update);
+    }
+    assert_eq!(
+        tool_events(&events_since(&agent, from)),
+        [
+            ("start", call(0)),
+            ("finish", call(0)),
+            ("start", call(1)),
+            ("finish", call(1)),
+            ("update", call(0)),
+            ("update", call(1)),
+        ]
+    );
+}
+
+/// Why: the driver remembers at most [`MAX_OPEN_TOOLS`] calls, which bounds
+/// the checkpoint (R-PS4ZX). Ended calls are kept only for late updates, so
+/// when the list is full the oldest ended one must go first: forgetting a
+/// running call instead would drop its later updates and leave it unreported
+/// as cancelled when its turn ends. Only a list of running calls alone
+/// gives up its oldest running one, as the running list of formats 1 and 2
+/// did.
+///
+/// Specified: one running call under `long` then enough calls started
+/// already `completed` to fill the list; a new running call keeps the list
+/// at the bound; `long` still takes its update and is cancelled with its
+/// turn, as is the new call; the oldest ended call takes no update any
+/// more, while the next oldest still does. With the list full of running
+/// calls, a new one forgets the first: its update shows nowhere, and the
+/// turn's cancel reports every other running call and not it.
+#[test]
+fn a_full_call_list_forgets_the_oldest_ended_call_before_any_running_one() {
+    let start = |id: &str, status: &str| {
+        json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": "cargo build",
+                "kind": "execute", "status": status })
+    };
+    let retitle = |id: &str| json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "title": "again" });
+    let cancelled = |agent: &mut Agent| {
+        let from = agent.events.len();
+        cancel_latest_prompt(agent, 1);
+        tool_events(&events_since(agent, from))
+    };
+    let last = MAX_OPEN_TOOLS as u64;
+
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("build it")).expect("prompt");
+    agent.update(start("long", "in_progress"));
+    for n in 1..MAX_OPEN_TOOLS {
+        agent.update(start(&format!("t{n}"), "completed"));
+    }
+    assert_eq!(
+        agent.driver.state.calls.len(),
+        MAX_OPEN_TOOLS,
+        "premise: full"
+    );
+    agent.update(start("next", "in_progress"));
+    assert_eq!(agent.driver.state.calls.len(), MAX_OPEN_TOOLS);
+    let from = agent.events.len();
+    for id in ["long", "t1", "t2"] {
+        agent.update(retitle(id));
+    }
+    assert_eq!(
+        tool_events(&events_since(&agent, from)),
+        [("update", call(0)), ("update", call(2))]
+    );
+    assert_eq!(
+        cancelled(&mut agent),
+        [("finish", call(0)), ("finish", call(last))]
+    );
+
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("build it")).expect("prompt");
+    for n in 0..=MAX_OPEN_TOOLS {
+        agent.update(start(&format!("t{n}"), "in_progress"));
+    }
+    assert_eq!(agent.driver.state.calls.len(), MAX_OPEN_TOOLS);
+    let from = agent.events.len();
+    agent.update(retitle("t0"));
+    assert_eq!(tool_events(&events_since(&agent, from)), []);
+    let endings = cancelled(&mut agent);
+    assert_eq!(endings.len(), MAX_OPEN_TOOLS);
+    assert!(!endings.contains(&("finish", call(0))));
+    assert_eq!(endings.first(), Some(&("finish", call(1))));
+}
+
+/// Why: an agent may ask permission for a call before it reports the call
+/// (R-N40W8): the request must name the call the agent then starts, so the
+/// ask bar shows that call's details once they arrive and its drawer is
+/// the one asked about.
+///
+/// Specified: a permission request about `t5` with no call under `t5` yet
+/// (and no content) names the run's first stream ID and starts nothing;
+/// the agent's start under `t5` afterwards is shown under that ID.
+#[test]
+fn a_request_before_its_calls_start_names_the_call_the_start_joins() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("deploy")).expect("prompt");
+    let from = agent.events.len();
+    agent.line(
+        json!({ "jsonrpc": "2.0", "id": "ask-1", "method": "session/request_permission",
+        "params": { "sessionId": "s1", "toolCall": { "toolCallId": "t5", "title": "Deploy" },
+            "options": [ { "optionId": "allow", "name": "Allow", "kind": "allow_once" } ] } }),
+    );
+    let request = agent.driver.view().pending_permissions[0].clone();
+    assert_eq!(request.tool_call, Some(call(0)));
+    assert_eq!(tool_events(&events_since(&agent, from)), [], "no start yet");
+    agent.update(
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t5", "title": "make deploy",
+                          "kind": "execute", "status": "pending" }),
+    );
+    assert_eq!(
+        tool_events(&events_since(&agent, from)),
+        [("start", call(0))]
+    );
+}
+
+/// Why: a permission request about an agent ID whose call already ended is
+/// about a call the agent has not reported yet, not the ended one: naming
+/// the ended call's stream ID would let the ask bar show that call's
+/// command or diff as what the user consents to (R-N40W8), the trailing
+/// review's stale-details case.
+///
+/// Specified: after `t1` started and completed under the run's first ID, a
+/// request about `t1` names the run's second ID, which no start has used,
+/// and starts nothing; the agent's start under `t1` then takes that second
+/// ID.
+#[test]
+fn a_request_after_its_call_ended_names_a_call_of_its_own() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("build it")).expect("prompt");
+    agent.update(
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "cargo build",
+                          "kind": "execute", "status": "completed" }),
+    );
+    let from = agent.events.len();
+    agent.line(
+        json!({ "jsonrpc": "2.0", "id": "ask-1", "method": "session/request_permission",
+        "params": { "sessionId": "s1", "toolCall": { "toolCallId": "t1", "title": "rm -rf target" },
+            "options": [ { "optionId": "allow", "name": "Allow", "kind": "allow_once" } ] } }),
+    );
+    let request = agent.driver.view().pending_permissions[0].clone();
+    assert_eq!(request.tool_call, Some(call(1)), "not the ended call(0)");
+    assert_eq!(tool_events(&events_since(&agent, from)), [], "no start yet");
+    agent.update(
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "rm -rf target",
+                          "kind": "delete", "status": "pending" }),
+    );
+    assert_eq!(
+        tool_events(&events_since(&agent, from)),
+        [("start", call(1))]
+    );
+}
+
+/// Why: a Restart's run carries the earlier run's transcript above its
+/// separator, and a new agent process may number its calls as the earlier
+/// one did. Its calls must not take the stream IDs the carried calls are
+/// shown under, or a fold or an ask bar would attach to the wrong call
+/// (R-5B6V2). Each run's driver gets its own random tag
+/// (`super::fresh_run_tag`); this pins that the tag alone keeps them apart.
+///
+/// Specified: two runs tagged differently, each starting a call under `t1`,
+/// show them under different stream IDs, each the first its own run mints.
+#[test]
+fn runs_with_their_own_tags_never_share_a_stream_id() {
+    let start = |run_tag: u64| {
+        let mut agent = Agent::with_run_tag(&ADAPTER, plan(), run_tag);
+        agent.open(json!({}), json!({}));
+        agent.input(prompt("build it")).expect("prompt");
+        agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
+                              "title": "cargo build", "kind": "execute", "status": "pending" }));
+        tool_events(&agent.events)
+    };
+    let earlier = start(TEST_RUN_TAG);
+    let later = start(TEST_RUN_TAG ^ 1);
+    assert_eq!(earlier, [("start", call(0))]);
+    assert_eq!(later, [("start", mint_call_id(TEST_RUN_TAG ^ 1, 0))]);
+    assert_ne!(earlier, later);
+}
+
+/// Why: a `/clear` empties the transcript and every viewer attaches again,
+/// but a viewer keeps the fold choices it made (R-W4Y0S): if the new
+/// conversation's first call took an ID from before the clear, it would
+/// open or fold as the user left the old call (R-5B6V2, R-P2FZ3).
+///
+/// Specified: a call under `t1` before a clear has the run's first ID; once
+/// the agent opened the fresh conversation, a call under `t1` there has the
+/// run's second ID.
+#[test]
+fn a_clear_never_gives_an_earlier_id_to_a_new_call() {
+    let mut agent = idle(plan());
+    agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
+                         "title": "Read a.rs", "kind": "read", "status": "completed" }));
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+    );
+    assert_eq!(agent.fresh_transcripts, 1, "premise: the clear finished");
+    // `Agent::update` speaks for `s1`; the fresh conversation is `s2`.
+    agent.line(json!({ "jsonrpc": "2.0", "method": "session/update",
+        "params": { "sessionId": "s2", "update": {
+            "sessionUpdate": "tool_call", "toolCallId": "t1",
+            "title": "Read b.rs", "kind": "read", "status": "completed" } } }));
+    let starts: Vec<_> = tool_events(&agent.events)
+        .into_iter()
+        .filter(|(kind, _)| *kind == "start")
+        .collect();
+    assert_eq!(starts, [("start", call(0)), ("start", call(1))]);
+}
+
+/// Why: the checkpoint can trail what viewers were shown. A supervisor
+/// that stops in that window leaves calls past the checkpoint that viewers
+/// saw, and if the host's journal then drops that output, the adopting
+/// supervisor restores the checkpoint and meets the gap first. A call
+/// after the gap must not take a lost call's stream ID, or a fold the user
+/// set on the lost call would land on it (R-5B6V2). And every adoption
+/// from that checkpoint through that gap must mint alike, since the same
+/// host can be adopted again from the same checkpoint.
+///
+/// The lost output can hold several calls, so the skip has to clear more
+/// than one number: three calls are lost here, so a skip of one or two
+/// hands the call after the gap a lost call's ID, and the exact-stride
+/// assertion pins where minting resumes.
+///
+/// Specified: from one saved state, three calls the agent starts (the
+/// output later lost) get the run's next three stream IDs; a driver restored
+/// from that state that meets a gap first gives the agent's next call the
+/// ID [`GAP_CALL_STRIDE`] past the saved count, none of the lost calls'
+/// IDs; a second such restore gives that call the same ID.
+#[test]
+fn a_call_after_a_gap_never_takes_a_lost_calls_id() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("build it")).expect("prompt");
+    let saved = agent.driver.save();
+    let call_in = |agent: &mut Agent, id: &str| {
+        let from = agent.events.len();
+        agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": id,
+                             "title": "cargo build", "kind": "execute", "status": "in_progress" }));
+        tool_events(&events_since(agent, from))
+    };
+    let mut lost = call_in(&mut agent, "t1");
+    lost.extend(call_in(&mut agent, "t2"));
+    lost.extend(call_in(&mut agent, "t3"));
+    assert_eq!(
+        lost,
+        [("start", call(0)), ("start", call(1)), ("start", call(2))],
+        "premise: the next three IDs"
+    );
+
+    let mut after_gap = || {
+        agent.driver = AcpDriver::restore(&ADAPTER, saved.clone()).expect("restores");
+        agent.gap();
+        call_in(&mut agent, "t4")
+    };
+    let first = after_gap();
+    let again = after_gap();
+    assert!(
+        first.iter().all(|event| !lost.contains(event)),
+        "{first:?} reuses a lost call's ID"
+    );
+    assert_eq!(first, [("start", call(GAP_CALL_STRIDE))]);
+    assert_eq!(first, again, "adoptions through one gap mint alike");
+}
+
+/// Why: a running agent host outlives the supervisor that wrote its
+/// checkpoint (R-AE47K). A format 1 or 2 state lists its running calls by
+/// the stream IDs their drawers already have; once adopted, the agent's
+/// later messages about them must still reach those drawers, and nothing
+/// new may take their IDs.
+///
+/// Specified: a turn's state as format 2 held it, its call `t1` running
+/// under the stream ID `t1`, restores with `t1` remembered as running under
+/// that ID: an update to `t1` and its cancellation with the turn carry
+/// `t1`; a new call under `t2` is minted (under the adopted run's tag, 0)
+/// and cancelled with it.
+#[test]
+fn a_running_call_adopted_from_format_two_keeps_its_stream_id() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("serve it")).expect("prompt");
+    let mut saved = agent.driver.save();
+    let state = saved.as_object_mut().expect("an object");
+    for field in ["run_tag", "next_call", "calls"] {
+        assert!(
+            state.remove(field).is_some(),
+            "premise: format 3 writes {field}"
+        );
+    }
+    state.insert("open_tools".to_string(), json!(["t1"]));
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
+
+    let from = agent.events.len();
+    agent.update(
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+                          "title": "npm run dev -- --port 3000" }),
+    );
+    agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t2",
+                          "title": "curl localhost:3000", "kind": "fetch", "status": "pending" }));
+    cancel_latest_prompt(&mut agent, 1);
+    let adopted_tag_first = mint_call_id(0, 0);
+    assert_eq!(
+        tool_events(&events_since(&agent, from)),
+        [
+            ("update", "t1".to_string()),
+            ("start", adopted_tag_first.clone()),
+            ("finish", "t1".to_string()),
+            ("finish", adopted_tag_first),
+        ]
+    );
 }
 
 /// Why: a prompt sent mid-turn ends the open turn, which is only right
@@ -2818,7 +3369,17 @@ fn a_clear_opens_a_fresh_conversation_without_a_second_startup() {
     let view = agent.driver.view();
     assert_eq!(view.plan.len(), 1, "premise");
     assert_eq!(view.meta.commands.len(), 1, "premise");
-    assert_eq!(agent.driver.state.open_tools.len(), 1, "premise");
+    assert_eq!(
+        agent
+            .driver
+            .state
+            .calls
+            .iter()
+            .filter(|c| c.running)
+            .count(),
+        1,
+        "premise"
+    );
     assert_eq!(view.conversation.as_deref(), Some("s1"), "premise");
     let launch_new = agent
         .sent
@@ -2853,7 +3414,7 @@ fn a_clear_opens_a_fresh_conversation_without_a_second_startup() {
     assert_eq!(view.conversation.as_deref(), Some("s2"));
     assert!(view.plan.is_empty(), "{:?}", view.plan);
     assert!(view.meta.commands.is_empty(), "{:?}", view.meta.commands);
-    assert!(agent.driver.state.open_tools.is_empty());
+    assert!(agent.driver.state.calls.is_empty());
     assert_eq!(view.phase, DriverPhase::Ready);
     assert_eq!(
         methods_from_new(&agent, 1),

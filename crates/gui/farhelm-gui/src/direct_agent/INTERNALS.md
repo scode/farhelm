@@ -26,7 +26,8 @@ copy holds, and how a row's links are found and followed.
 
 **The transcript**
 
-- R-W4Y0S: A drawer the user folded or opened keeps that state as its call finishes and through a reattach's rebuild.
+- R-W4Y0S: A drawer the user folded or opened keeps that state as its call finishes and through a reattach's rebuild
+  (exceptions after lost output: detail).
 - R-Q76YA: The transcript follows its newest rows while following is set: reaching the bottom or being clamped onto it,
   End, the pill, sending a prompt or sending `/clear` sets it, and any upward scroll the user makes clears it; otherwise
   the rows appended since, and not rows a fold opened, are counted on the `↓ N new lines` pill (rows that arrive while
@@ -178,11 +179,14 @@ test:tests.rs::held_keys_still_copy_a_selection_and_close_the_menu
 ### R-W4Y0S: Folds are the user's
 
 Beyond R-P2FZ3 (a fold the user changes stays as they left it): the fold state lives in the transcript model keyed by
-the tool call's ID, or a thought's turn and place, and a snapshot's rebuild carries it over, so the defaults never undo
-a choice. A thought outside any turn (one from before the first `TurnStarted`, or whose turn the bound cut away) is
-keyed by no turn at all, so it never shares a key with a real turn's thought.
+the tool call's ID, which names one call (R-5B6V2), or a thought's turn and place, and a snapshot's rebuild carries it
+over, so the defaults never undo a choice. In R-5B6V2's exception and accepted cases after lost output, where a call
+shows under a new ID or two calls share one, a fold choice resets or carries over to the other call. A thought outside
+any turn (one from before the first `TurnStarted`, or whose turn the bound cut away) is keyed by no turn at all, so it
+never shares a key with a real turn's thought.
 
 enforced_by: test:tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
+test:tests.rs::distinct_calls_fold_apart_and_a_reported_again_call_folds_as_one,
 test:transcript.rs::a_snapshot_rebuilds_the_transcript_and_keeps_the_users_folds,
 test:transcript.rs::a_thought_cut_from_its_turn_never_takes_a_real_turns_key
 
@@ -202,15 +206,16 @@ in view; otherwise output never moves the reader.
 
 The pill counts the rows appended since the reader left the bottom: the model's rows plus the rows its trims dropped
 (`Transcript::trimmed_rows`), less the marker and less the net rows fold changes added (`Transcript::fold_rows`: a
-drawer the user opened or folded, with every drawer an agent gave the same tool call ID, and a call whose finish flipped
-its drawer's default as it arrived, never again when a snapshot's rebuild replays it), against that count when the
-bottom was last seen. A phase change counts with the fold changes: the agent becoming ready hides its run's
-checkout-preparation notices (R-20EX4), and those rows leaving, like a fold closing, are not output. A trim or a fold
-therefore never hides new rows by shrinking the total, and a drawer opened above the reader is never counted as new.
-When rows leave above a reader who scrolled up (a trim drops them, or the agent becoming ready hides its run's startup
-notices), the offset moves by the height those rows had in the last layout (less the marker's, when a trim added it), so
-the rows under the reader stay where they were. The model records which rows of the last layout left, by their place in
-it (`Transcript::gone_since_draw`), for as long as every change since that layout only removed rows, appended them or
+drawer the user opened or folded, with the drawers for that same call instance, independent of any other call sharing
+its agent-supplied label (except where R-5B6V2 lets two calls share one), and a call whose finish flipped its drawer's
+default as it arrived, never again when a snapshot's rebuild replays it), against that count when the bottom was last
+seen. A phase change counts with the fold changes: the agent becoming ready hides its run's checkout-preparation notices
+(R-20EX4), and those rows leaving, like a fold closing, are not output. A trim or a fold therefore never hides new rows
+by shrinking the total, and a drawer opened above the reader is never counted as new. When rows leave above a reader who
+scrolled up (a trim drops them, or the agent becoming ready hides its run's startup notices), the offset moves by the
+height those rows had in the last layout (less the marker's, when a trim added it), so the rows under the reader stay
+where they were. The model records which rows of the last layout left, by their place in it
+(`Transcript::gone_since_draw`), for as long as every change since that layout only removed rows, appended them or
 changed rows in place; a change that moves rows otherwise (a fold, notices shown again, a call above the newest item
 changing how many rows it makes) loses the record, and the view then keeps the reader's place over a trim alone, by the
 count of rows it dropped. That count-based path also serves when the rows gone are exactly the ones trims dropped from
@@ -243,7 +248,7 @@ test:tests.rs::a_resize_that_clamps_a_reader_onto_the_bottom_resumes_following,
 test:tests.rs::output_just_before_a_reattachs_snapshot_is_still_counted,
 test:tests.rs::an_ordinary_reattach_keeps_a_scrolled_up_reader_where_they_were,
 test:tests.rs::output_while_the_view_is_not_drawn_is_counted_across_a_reattach,
-test:tests.rs::opening_drawers_that_share_a_reused_id_is_not_new_output,
+test:tests.rs::distinct_calls_fold_apart_and_a_reported_again_call_folds_as_one,
 test:tests.rs::hiding_startup_notices_above_a_reader_keeps_their_place,
 test:tests.rs::ready_and_a_trim_in_one_frame_keep_a_scrolled_up_readers_rows,
 test:transcript.rs::fold_changes_are_counted_apart_from_new_rows,

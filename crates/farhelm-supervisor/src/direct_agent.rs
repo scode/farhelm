@@ -49,7 +49,7 @@ use driver::{DirectAgentDriver, LaunchPlan};
 
 pub(crate) use runtime::{DirectAgentHandle, DirectEventBatch, DirectStatus};
 
-/// The protocol name checkpoints (formats 1 and 2) record for the ACP
+/// The protocol name checkpoints (formats 1 to 3) record for the ACP
 /// driver.
 pub(crate) const PROTOCOL_ACP: &str = "acp";
 
@@ -59,13 +59,40 @@ static ANTIGRAVITY_ACP: antigravity::AntigravityAcp = antigravity::AntigravityAc
 /// A driver with nothing sent yet for a session of `kind`, and the
 /// protocol name its checkpoints record; `None` for a kind that runs in a
 /// terminal.
-pub(crate) fn new_driver(kind: AgentKind) -> Option<(Box<dyn DirectAgentDriver>, &'static str)> {
+///
+/// `run_tag` sets this run's tool call IDs apart from every other run's
+/// (`acp::AcpState::run_tag`, R-5B6V2): [`fresh_run_tag`] for a real run,
+/// and a fixed value in a test, so the checkpoint it writes is the same
+/// every time.
+pub(crate) fn new_driver(
+    kind: AgentKind,
+    run_tag: u64,
+) -> Option<(Box<dyn DirectAgentDriver>, &'static str)> {
     match direct_driver(kind)? {
         DirectDriver::AntigravityAcp => Some((
-            Box::new(acp::AcpDriver::new(&ANTIGRAVITY_ACP)),
+            Box::new(acp::AcpDriver::new(&ANTIGRAVITY_ACP, run_tag)),
             PROTOCOL_ACP,
         )),
     }
+}
+
+/// The run tag tests give [`new_driver`] and [`initial_checkpoint`], so
+/// the tool call IDs a test's run mints, and the checkpoints it writes
+/// (the golden fixtures' among them), are the same every time.
+#[cfg(test)]
+pub(crate) const TEST_RUN_TAG: u64 = 0x0123_4567_89ab_cdef;
+
+/// A random run tag for [`new_driver`], never 0.
+///
+/// It is a v4 UUID's first 64 bits: 60 random bits, so two runs of a
+/// session practically never share a tag (and with it the tool call IDs
+/// it mints, R-5B6V2), and the UUID's fixed version nibble, whose bits make
+/// the tag non-zero. That matters: 0 is the tag a state adopted from
+/// checkpoint format 1 or 2 mints under (`acp::AcpState::run_tag`), and a
+/// fresh run must never mint the adopted run's IDs. A change of source
+/// must keep both properties.
+pub(crate) fn fresh_run_tag() -> u64 {
+    uuid::Uuid::new_v4().as_u64_pair().0
 }
 
 /// The driver a checkpoint's saved state continues, for a session of
@@ -95,31 +122,79 @@ pub(crate) fn restore_driver(
     }
 }
 
-/// Refuse, for a checkpoint whose header says format 1, driver state that
-/// only format 2 can hold (`checkpoint`, R-AE47K). State this build cannot
-/// read at all is left for [`restore_driver`] to refuse, as is a protocol
-/// it does not know.
-pub(crate) fn driver_state_in_format_one(
+/// The agent protocols whose driver state a checkpoint can hold, by the
+/// name the checkpoint records. Each protocol's driver owns its state's
+/// shape, and the format-fit check ([`driver_state_fits_format`]) matches
+/// on this exhaustively, so a new variant has to decide what that check
+/// does for it. Only that: the name mapping ([`Self::named`]) is kept by
+/// hand, and driver construction and restore dispatch on
+/// [`DirectDriver`] and the protocol name instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckpointProtocol {
+    /// [`PROTOCOL_ACP`]: the ACP driver's [`acp::AcpState`].
+    Acp,
+}
+
+impl CheckpointProtocol {
+    /// The protocol a checkpoint names, or `None` for a name this build
+    /// does not know, which [`restore_driver`] refuses. A new variant needs
+    /// its name added here as well.
+    fn named(name: &str) -> Option<Self> {
+        match name {
+            PROTOCOL_ACP => Some(Self::Acp),
+            _ => None,
+        }
+    }
+}
+
+/// Refuse driver state that the checkpoint format its header names cannot
+/// hold (`checkpoint`, R-AE47K). State this build cannot read at all is
+/// left for [`restore_driver`] to refuse, as is a protocol it does not
+/// know.
+pub(crate) fn driver_state_fits_format(
+    format: u16,
     protocol: &str,
     saved: &serde_json::Value,
 ) -> Result<(), String> {
-    if protocol == PROTOCOL_ACP {
-        acp::state_in_format_one(saved)
-    } else {
-        Ok(())
+    let Some(protocol) = CheckpointProtocol::named(protocol) else {
+        return Ok(());
+    };
+    match protocol {
+        CheckpointProtocol::Acp => acp::state_fits_format(format, saved),
     }
 }
 
 /// The initial checkpoint a direct agent's host is spawned with: the
 /// launch plan, and for a Restart the transcript it carries. Every agent
 /// host starts with one (`runtime`'s module docs, "Adoption"). `None` for a
-/// kind that runs in a terminal.
+/// kind that runs in a terminal. `run_tag` is the run's ([`new_driver`]).
 pub(crate) fn initial_checkpoint(
     kind: AgentKind,
     plan: LaunchPlan,
     carried: Vec<DirectAgentOutput>,
+    run_tag: u64,
 ) -> Option<Vec<u8>> {
-    let (driver, protocol) = new_driver(kind)?;
+    let (driver, protocol) = new_driver(kind, run_tag)?;
     let mut core = runtime::Core::fresh(plan, protocol, driver, carried);
     Some(checkpoint::encode(core.checkpoint_body()))
+}
+
+#[cfg(test)]
+mod tests {
+    /// Why: R-5B6V2 and R-AE47K: a state adopted from checkpoint format 1
+    /// or 2 mints under tag 0, so a fresh run's tag must never be 0, or its
+    /// IDs could repeat those of the session's adopted run. `fresh_run_tag`
+    /// relies on a v4 UUID's fixed version bits for that, and on its random
+    /// bits for two runs to differ. A sample cannot prove a source never
+    /// returns 0; it catches a constant or zeroed source.
+    ///
+    /// Specified: a thousand fresh tags are all non-zero, and no two are
+    /// equal.
+    #[test]
+    fn a_fresh_run_tag_is_never_zero_and_never_repeats() {
+        let tags: Vec<u64> = (0..1000).map(|_| super::fresh_run_tag()).collect();
+        assert!(tags.iter().all(|tag| *tag != 0));
+        let distinct: std::collections::HashSet<u64> = tags.iter().copied().collect();
+        assert_eq!(distinct.len(), tags.len());
+    }
 }

@@ -7,6 +7,16 @@ implements = ["checkouts","direct-agents","security","session-view","sessions-re
 path = "crates/farhelm-proto/src/direct_agent.rs"
 tag = "permanent"
 reason = "module file beside its directory"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "summary"
+reason = "R-6A50T names the run a snapshot shows and that input on the attachment reaches only that run, since the app binds its waiting prompts to it, and R-5B6V2 names both exceptions to one id per call (calls an older checkpoint format wrote, and accepted cases after lost output), since a viewer keys folds and the ask bar's lookup by id alone. That puts the summary just over 2.5 KB."
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "R-5B6V2's detail states each accepted case in which lost output can give a call a new id or a shared one, and R-6A50T's the run a snapshot names and what a viewer may rely on across a reattachment; together they take the file just over 15 KB."
 +++
 
 # Direct-agent streams
@@ -24,6 +34,10 @@ than a grid is R-HJEGZ.
   protocol driver in the supervisor maps its protocol onto them. The stream also carries the phase of the agent's
   protocol session (starting, ready, failed or lost) and each change of it (detail). A Restart's line between runs is an
   information notice with one shared text, which never changes, since checkpoints keep it.
+- R-5B6V2: One `id`, one call: each of the agent's tool calls gets an `id` of its own, and two calls of a session share
+  one, across a `/clear`, a Restart and lost output, only where a supervisor from before checkpoint format 3 wrote one
+  of them, or in accepted cases after lost output (detail), which can also give a call a new `id`. A start under a
+  running call's agent ID is that call reported again, under its `id`.
 - R-119V8: A viewer's `new_conversation` input asks the driver to discard held prompts on a ready run and, if possible,
   open a fresh conversation (R-BWGME). It carries nothing and names no way of starting a conversation.
 - R-W3HK1: Each message is one `t`-tagged JSON object in one data frame, in both directions; the format follows the
@@ -82,6 +96,50 @@ test:crates/farhelm-proto/src/direct_agent/tests.rs::the_phase_is_pinned_and_req
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_restart_separator_text_is_pinned,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_input_variant_round_trips,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::json_shape_is_pinned, review
+
+### R-5B6V2: A tool call's ID
+
+One `id`, one call. The supervisor mints each tool call's `id`; the agent's own tool call ID only matches its later
+messages to the call and never reaches the stream. Each run mints under a tag no other run of the session uses, and a
+`/clear` does not restart its count, so no two calls get one `id` within a session, across a `/clear` (R-BWGME) and a
+Restart's separator (R-MG4R6), even when the agent gives a later call the ID of one that ended or a new run's agent
+numbers its calls as the earlier run did. Lost output keeps this, with accepted cases. A supervisor can stop before
+checkpointing output viewers saw, and the host's journal then drop it (R-G7KCV): every adoption from that checkpoint
+through the same gap shows the same `id`s, none of them a lost call's. The accepted cases all need both such a stop and
+such a drop, from an agent writing more than the journal holds while no supervisor reads it or the reader lags that far:
+
+- An adoption can give a call the `id` a viewer saw on another call an earlier supervisor of the same run showed but
+  never checkpointed; a fold choice kept for that `id` lands on it.
+- A call viewers saw before the stop, its start still in the journal, can show under a new `id`, its fold choice reset.
+
+Neither reaches the ask bar, whose request names a call of the adopted run.
+
+A viewer keys per-call state, such as a fold, by the `id` alone.
+
+A start under the agent ID of a call still running is that call reported again and keeps its `id`; a start under the
+agent ID of a call that ended is a new call with a new `id`. A call's start, updates and finish, and a permission
+request about it, all carry the same `id`: a request that comes before its call's start names the `id` that start then
+joins, and one about a call that already ended names a call of its own. Checkpoints keep the minted IDs, their agent IDs
+and the run's count (R-AE47K).
+
+One exception: calls a supervisor from before checkpoint format 3 wrote. Its transcripts and checkpoints show calls
+under the IDs their agent gave them, so those calls can share an `id` with each other, and one whose agent gave it an ID
+shaped like those the adopting supervisor mints can share it with a call minted after the adoption. A call such a
+checkpoint left running keeps its `id` once adopted (R-AE47K, which also states the gaps in that).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::tool_ids_keep_pass_throughs_apart_from_digests,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::carried_commands_keep_their_own_identity_beside_a_colliding_id,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_call_started_again_with_its_ending_is_not_cancelled_with_its_turn,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_start_is_the_running_call_again_or_a_new_call_once_it_ended,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_before_its_calls_start_names_the_call_the_start_joins,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_after_its_call_ended_names_a_call_of_its_own,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::runs_with_their_own_tags_never_share_a_stream_id,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_never_gives_an_earlier_id_to_a_new_call,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_running_call_adopted_from_format_two_keeps_its_stream_id,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_call_after_a_gap_never_takes_a_lost_calls_id,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::each_run_s_host_starts_with_a_tag_of_its_own,
+test:crates/farhelm-supervisor/src/direct_agent.rs::a_fresh_run_tag_is_never_zero_and_never_repeats
 
 ### R-119V8: A fresh conversation
 

@@ -269,21 +269,6 @@
   plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: planned in `plans/queue/permission-request-integrity.md`.
 
-## trailing-carried-tool-identity.md
-
-- Outcome: `fix code`.
-- Assessment: When a direct agent keeps commands running across prompts, one command’s details or completion can appear
-  under another, including while you approve it. Confirmed for accepted agent input. The supervisor gives some IDs
-  substitute names that ordinary IDs can also use. It tracks one open call per name and the desktop picks the newest
-  match. Ordinary vendor incidence is unknown.
-- Decision: Keep separate identities for the commands even when their displayed labels match. The maintainer requires “a
-  gate on actual complexity”.
-- Completion criteria: Give distinct calls separate identities through updates, answers, cancellation and recovery. Test
-  that carried commands retain their own details and endings under R-N40W8 and R-S4ME6. If execution reveals significant
-  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
-  line-count gate.
-- Execution: planned in `plans/queue/permission-request-integrity.md`.
-
 ## trailing-slash-pasted-command.md
 
 - Outcome: `fix code`.

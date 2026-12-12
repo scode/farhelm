@@ -78,6 +78,13 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   cannot open a conversation. The same bytes can now discard work, so the peers have to agree on the version. The next
   snapshot replaces the held rows without a delivery event for the discarded prompts. The agent host's protocol and the
   supervisor's checkpoint formats are unchanged. Source is the `acp-clear-queue` plan.
+- 2026-12-12 (R-5B6V2, R-62WE3): before protocol 105 was released, what a direct-agent tool call's `id` means changed
+  without another bump: the supervisor now mints one `id` per call, where it passed the agent's own tool call ID
+  through, so calls the agent numbered alike (a later call under an ended one's ID, or a Restart's agent counting as the
+  earlier run did) no longer share an `id`, and a viewer may key a fold or the ask bar's lookup by `id` alone. No
+  message's shape changed, and 105 had not shipped, so R-62WE3's in-flight allowance covers it. A desktop at 105 that
+  relies on the new meaning meets the old one only beside a development build of 105 from before this change, where such
+  calls share a drawer as before; source: PR 1 of the `permission-request-integrity` plan
 
 ## Recipe schema changes
 

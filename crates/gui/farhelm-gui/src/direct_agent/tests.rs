@@ -1984,6 +1984,67 @@ fn the_ask_bar_shows_the_whole_call_it_asks_about() {
     });
 }
 
+/// Why: R-N40W8: the bar is where the user consents to a command, so the details it shows must be the call asked
+/// about. A request names a running call (R-5B6V2), and a finished drawer under the same ID can only be an earlier
+/// call: one from a transcript an older supervisor wrote, where the agent's own IDs repeat. Showing that call's
+/// command beside the request would ask the user to consent to something the agent is not asking about.
+///
+/// Spec: with a finished command under `t1` in the transcript and a request naming `t1`, the bar's details hold the
+/// request's title and nothing of that command's; once a running command under `t1` arrives, its body shows in the
+/// details and the finished one's still does not.
+#[test]
+fn the_ask_bar_shows_the_details_of_a_running_call_only() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let command = |output: &str| DirectAgentOutput::ToolCallStarted {
+            id: "t1".into(),
+            kind: ToolKind::Execute,
+            title: "make".into(),
+            locations: Vec::new(),
+            body: vec![ToolBody::Text {
+                text: output.into(),
+            }],
+        };
+        let mut h = harness(cx);
+        h.attach(snapshot(
+            vec![
+                command("EARLIER"),
+                DirectAgentOutput::ToolCallFinished {
+                    id: "t1".into(),
+                    outcome: ToolOutcome::Completed,
+                    body: None,
+                },
+            ],
+            turn_one(),
+            vec![three_way_ask("r1", Some("t1"))],
+        ));
+        let details = |cx: &mut gpui::VisualTestContext| {
+            crate::session_list::tests::texts_within(&test_support::frame(cx), ASK_DETAILS_ID)
+                .into_iter()
+                .map(|line| line.text.to_string())
+                .collect::<Vec<_>>()
+        };
+        let showing = |shown: &[String], text: &str| shown.iter().any(|line| line.contains(text));
+        let finished_in_transcript = h.read(|view, _| {
+            view.transcript().items().iter().any(|item| {
+                matches!(item, super::transcript::Item::Tool(call)
+                    if call.id == "t1" && call.outcome.is_some())
+            })
+        });
+        assert!(
+            finished_in_transcript,
+            "premise: the finished command is in the transcript"
+        );
+        let shown = details(h.cx);
+        assert!(showing(&shown, "Run make"), "{shown:?}");
+        assert!(!showing(&shown, "EARLIER"), "{shown:?}");
+
+        h.send(command("CURRENT"));
+        let shown = details(h.cx);
+        assert!(showing(&shown, "CURRENT"), "{shown:?}");
+        assert!(!showing(&shown, "EARLIER"), "{shown:?}");
+    });
+}
+
 /// A request about this call needs a scrolling detail area even with the entire pane to itself.
 fn long_edit() -> DirectAgentOutput {
     let new_text: String = (1..=20).map(|line| format!("line {line}\n")).collect();
@@ -3399,21 +3460,24 @@ fn output_while_the_view_is_not_drawn_is_counted_across_a_reattach(cx: &mut Test
     assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
 }
 
-/// Why: R-Q76YA: an agent can reuse a tool call's ID, and every drawer with that ID takes the fold state the user
-/// chose for one. Opening them all adds rows that are not new; counted for only the first, the others' bodies read as
-/// new output the moment they opened.
+/// Why: R-Q76YA and R-W4Y0S: a fold belongs to one call, and a stream ID names one call (R-5B6V2). A drawer the user
+/// opens must not open another call's, and the drawers a call has because the agent reported its start again must
+/// fold and open together. Neither counts as new output: the rows a fold opens are not rows that arrived.
 ///
-/// Spec: scrolled to the top of two finished reads that share the ID `r1`, both folded, and a 100-line reply, opening
-/// the first drawer opens both (ten body rows) and draws no pill; a three-line notice after it reads `↓ 3 new lines`.
+/// Spec: scrolled to the top of a read `r1` whose start was reported twice (its first drawer still drawn running and
+/// open, its second finished and folded), a finished read `r2`, folded, and a 100-line reply: opening `r2` opens only
+/// it (five body rows); folding `r1`'s first drawer takes its five rows away; opening it again opens both of `r1`'s
+/// drawers (ten rows); none of that draws a pill, and a three-line notice after it reads `↓ 3 new lines`.
 #[gpui::test]
-fn opening_drawers_that_share_a_reused_id_is_not_new_output(cx: &mut TestAppContext) {
+fn distinct_calls_fold_apart_and_a_reported_again_call_folds_as_one(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![
             running_read("r1"),
-            read_finished("r1"),
             running_read("r1"),
             read_finished("r1"),
+            running_read("r2"),
+            read_finished("r2"),
             long_reply(100),
         ],
         None,
@@ -3423,12 +3487,19 @@ fn opening_drawers_that_share_a_reused_id_is_not_new_output(cx: &mut TestAppCont
     settle(h.cx);
     let (top, _) = h.scroll();
     assert_eq!(top, px(0.), "the premise: scrolled to the top");
-    let folded = h.rows().len();
+    let start = h.rows().len();
+
+    h.click_drawer(7);
+    assert_eq!(h.rows().len(), start + 5, "only r2 opened");
+    assert_eq!(h.pill(), None, "opening a drawer is no new output");
+
+    h.click_drawer(0);
+    assert_eq!(h.rows().len(), start, "r1's running drawer folded");
     h.click_drawer(0);
     assert_eq!(
         h.rows().len(),
-        folded + 10,
-        "the premise: both drawers opened"
+        start + 10,
+        "both of r1's drawers opened, r2 still open"
     );
     assert_eq!(h.pill(), None, "opening drawers is no new output");
     h.send(three_line_notice());

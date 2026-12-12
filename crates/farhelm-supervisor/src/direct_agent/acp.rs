@@ -112,11 +112,15 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
 use super::antigravity::AcpAdapter;
+use super::checkpoint::{FORMAT_V1, FORMAT_V3};
 use super::driver::{
     DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OutboundKind, Rehydrate,
     StepBound, is_false,
 };
-use super::transcript::{MAX_KEPT_LIST, clamp_label, clamp_text, fit_body, fit_locations, wire_id};
+use super::transcript::{
+    MAX_KEPT_LIST, clamp_label, clamp_text, fit_body, fit_locations, fits_stream_id, tool_wire_id,
+    wire_id,
+};
 
 /// The ACP protocol version this driver speaks.
 pub(crate) const ACP_PROTOCOL_VERSION: u64 = 1;
@@ -156,9 +160,46 @@ pub(crate) const MAX_QUEUED_PROMPTS: usize = 16;
 /// them. Sixteen prompts at the prompt bound would not fit.
 pub(crate) const MAX_QUEUED_PROMPT_BYTES: usize = 128 * 1024;
 
-/// The most tool calls remembered as running, for cancelling them when
-/// their turn ends.
+/// The most tool calls the driver remembers ([`AcpState::calls`]): the
+/// running ones, for routing the agent's updates and cancelling them when
+/// their turn ends, and as many recently ended ones as fit beside them.
+/// Formats 1 and 2 held their running list to the same bound.
 const MAX_OPEN_TOOLS: usize = 256;
+
+/// How far a gap in the agent's output moves the run's tool call count
+/// ([`AcpState::next_call`]) before the next call is minted.
+///
+/// The checkpoint can trail what viewers were shown, so a supervisor that
+/// stops in that window leaves calls viewers saw, under IDs it minted,
+/// past the checkpoint. If the host's journal then drops that output, the
+/// adopting supervisor restores the count from the checkpoint and meets the
+/// gap first (agent host R-00SKY); counting on from there would give the
+/// first calls after the gap the lost calls' IDs, and with them any fold
+/// the user set on those (R-5B6V2). A few MiB of lost output cannot hold
+/// 2^32 tool calls, so skipping that many puts every later call past any
+/// number the lost output used. The skip is fixed, so every adoption from
+/// the same checkpoint through the same gap mints the same IDs.
+///
+/// Because the count, not the output, decides an ID, some cases stay open,
+/// accepted in R-5B6V2. All of them need output the journal dropped and a
+/// supervisor that stopped before checkpointing calls it had shown. A later
+/// adoption from the same checkpoint can then mint numbers an earlier
+/// supervisor of the same run already used past that checkpoint: through a
+/// longer gap than an earlier adoption met, or through a gap a live
+/// supervisor had already skipped past after minting calls of its own. And a call whose start
+/// survives the gap is minted again past the skip, under a new ID. Minting
+/// from each message's output offset instead of a count would close them
+/// all; the redesign was judged not worth what they cost a viewer, which is
+/// a fold choice.
+const GAP_CALL_STRIDE: u64 = 1 << 32;
+
+/// The highest tool call count a checkpoint may hold
+/// ([`AcpState::next_call`]). A writer reaches it only through 2^31 gaps
+/// in one run, so a higher count is corrupt or forged (R-HADPJ). The bound
+/// leaves room for that many more gap strides below the top: mints and
+/// strides saturate rather than wrap, and a count stuck at the top would
+/// give every later call the same ID.
+pub(crate) const MAX_NEXT_CALL: u64 = u64::MAX / 2;
 
 /// The most kinds of unhandled update remembered, each shown once.
 const MAX_UNHANDLED_KINDS: usize = 64;
@@ -254,14 +295,15 @@ const STEP_BOUND: StepBound = StepBound {
 
 // ---- State --------------------------------------------------------------------
 
-/// The ACP driver's checkpointed state. Part of
-/// checkpoint formats 1 and 2: frozen, so a field is never changed or
-/// removed, and a new variant of one of its enums is a new format
+/// The ACP driver's checkpointed state. Part of checkpoint formats 1, 2
+/// and 3: frozen within a format, so a field is never changed or removed,
+/// and a new variant of one of its enums, or a new field, is a new format
 /// (`super::checkpoint`; format 2 added [`Phase::Clearing`] and
-/// [`Call::NewConversation`]). Fields of the stream's own types (`meta`, `plan`)
-/// are read tolerantly: a later stream format that cannot read an older one
-/// costs the advertised choices until the agent advertises them again,
-/// never the session.
+/// [`Call::NewConversation`]; format 3 replaced `open_tools` with
+/// `run_tag`, `next_call` and `calls`, [`state_fits_format`]). Fields of
+/// the stream's own types (`meta`, `plan`) are read tolerantly: a later
+/// stream format that cannot read an older one costs the advertised choices
+/// until the agent advertises them again, never the session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AcpState {
@@ -281,6 +323,12 @@ pub(crate) struct AcpState {
     turn: Option<Turn>,
     next_turn: u64,
     queued: VecDeque<QueuedPrompt>,
+    /// Formats 1 and 2's record of the tool calls still running, oldest
+    /// first, by the stream ID each was shown under (the agent's own ID as
+    /// `wire_id` fitted it). Read only: [`AcpDriver::restore`] turns each
+    /// into an entry of `calls` that keeps its ID, and format 3 never
+    /// writes it.
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     open_tools: VecDeque<String>,
     #[serde(deserialize_with = "tolerant")]
     meta: SessionMeta,
@@ -309,6 +357,70 @@ pub(crate) struct AcpState {
     /// stored without it reads as not known.
     #[serde(default, skip_serializing_if = "is_false")]
     continues_none: bool,
+    /// This run's own part of every stream ID it mints for a tool call
+    /// ([`mint_call_id`]): random per run, chosen by whoever builds the
+    /// driver ([`AcpDriver::new`]), so the driver itself reads no clock and
+    /// no randomness. A Restart's run starts with a fresh driver and a
+    /// fresh tag, so its IDs never meet those of the earlier run whose
+    /// transcript it carries, even when its agent numbers its calls the
+    /// same way. A state adopted from format 1 or 2 has none (0): it is
+    /// the session's only run to mint under it, since a fresh tag is never
+    /// 0 (`super::fresh_run_tag`).
+    ///
+    /// Format 3, like `next_call` and `calls`.
+    #[serde(default)]
+    run_tag: u64,
+    /// The number of the next tool call this run mints a stream ID for.
+    /// Never reset within a run, a `/clear` included, so no ID a viewer
+    /// has seen is given to another call.
+    #[serde(default)]
+    next_call: u64,
+    /// The tool calls this run remembers, oldest first: each agent call
+    /// instance's key and the stream ID minted for it (R-5B6V2). Holds the
+    /// running ones, for routing updates and for `end_turn` to report
+    /// cancelled, and the most recently ended ones, so a late update to a
+    /// call reported done still reaches it. Bounded by [`MAX_OPEN_TOOLS`]
+    /// ([`AcpDriver::remember_call`]).
+    #[serde(default)]
+    calls: VecDeque<CallRef>,
+}
+
+/// One tool call instance the driver remembers ([`AcpState::calls`]).
+/// Frozen with [`AcpState`] (format 3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CallRef {
+    /// The agent's tool call ID, as [`tool_wire_id`] fits it: what the
+    /// agent's later messages about the call are matched by. Two of the
+    /// agent's IDs never share a key, but one key names a new call each
+    /// time the agent starts it again after the last one under it ended.
+    key: String,
+    /// The stream ID every event and permission request about this call
+    /// carries. Minted ([`mint_call_id`]) for every call this format
+    /// started; a call adopted from format 1 or 2 keeps the ID it was
+    /// already shown under, its key.
+    id: String,
+    /// The call has not ended: the agent has reported no final status and
+    /// its turn has not ended with it.
+    running: bool,
+}
+
+/// The stream ID of the `number`th tool call a run tagged `run_tag` mints:
+/// `c`, the tag in 16 hex digits, `-` and the number. Under 40 bytes, so
+/// always inside the stream's identifier bound (R-77XBE). Distinct runs
+/// differ in the tag and calls of one run in the number, so this run's IDs
+/// never repeat another run's (R-5B6V2).
+///
+/// An ID adopted from format 1 or 2 is the agent's own, and could take
+/// this shape. Under a fresh run's random tag that takes a guess of 60
+/// random bits; but an adopted state mints under tag 0, which an agent
+/// could predict: one whose own running call was named
+/// `c0000000000000000-0` at the upgrade would share its ID with the first
+/// call minted after it. That costs only the agent's own two calls: they
+/// share a drawer, its fold and the ask bar's lookup, as calls under one
+/// agent ID did before format 3.
+fn mint_call_id(run_tag: u64, number: u64) -> String {
+    format!("c{run_tag:016x}-{number}")
 }
 
 /// Read a value of the stream's own types, falling back to its default when
@@ -530,7 +642,7 @@ enum TurnEnd {
 }
 
 impl AcpState {
-    fn new() -> Self {
+    fn new(run_tag: u64) -> Self {
         AcpState {
             next_id: 0,
             phase: Phase::NotStarted,
@@ -551,6 +663,9 @@ impl AcpState {
             unhandled: Vec::new(),
             noise_lines: 0,
             continues_none: false,
+            run_tag,
+            next_call: 0,
+            calls: VecDeque::new(),
         }
     }
 }
@@ -681,10 +796,12 @@ impl DiscardCounts {
 }
 
 impl AcpDriver {
-    /// A driver with nothing sent yet.
-    pub(crate) fn new(adapter: &'static dyn AcpAdapter) -> Self {
+    /// A driver with nothing sent yet, for a run tagged `run_tag`
+    /// ([`AcpState::run_tag`]): the caller picks a random one per run
+    /// (`super::fresh_run_tag`), and a test a fixed one.
+    pub(crate) fn new(adapter: &'static dyn AcpAdapter, run_tag: u64) -> Self {
         AcpDriver {
-            state: AcpState::new(),
+            state: AcpState::new(run_tag),
             adapter,
             opening_discards: DiscardCounts::default(),
         }
@@ -726,6 +843,7 @@ impl AcpDriver {
             ),
             ("queued prompts", state.queued.len(), MAX_QUEUED_PROMPTS),
             ("open tool calls", state.open_tools.len(), MAX_OPEN_TOOLS),
+            ("tool calls", state.calls.len(), MAX_OPEN_TOOLS),
             (
                 "unhandled kinds",
                 state.unhandled.len(),
@@ -736,6 +854,44 @@ impl AcpDriver {
             if len > max {
                 return Err(format!("{len} {what}, over {max}"));
             }
+        }
+        if state.next_call > MAX_NEXT_CALL {
+            return Err(format!(
+                "a tool call count of {}, over {MAX_NEXT_CALL}",
+                state.next_call
+            ));
+        }
+        // Every tool call ID restored goes out on the stream again (in an
+        // update, an ending, a cancel), so each must be one a viewer's
+        // decode takes, as every ID this driver mints or keys by is.
+        if let Some(bad) = state
+            .open_tools
+            .iter()
+            .chain(state.calls.iter().flat_map(|call| [&call.key, &call.id]))
+            .find(|id| !fits_stream_id(id))
+        {
+            return Err(format!("a tool call ID the stream cannot carry: {bad:?}"));
+        }
+        // Formats 1 and 2 kept only the running calls, under the stream ID
+        // each was shown with. That ID is also its key: `tool_wire_id` maps
+        // every agent ID not shaped like a digest as the `wire_id` that
+        // made it did, so the agent's later updates and the call's ending
+        // still reach it under the ID its drawer already has (the
+        // digest-shaped exception is R-AE47K's first accepted gap). Calls that
+        // had ended were never saved, so the agent's later updates to them
+        // reach nothing (its second gap). Neither format mixes the two lists,
+        // so nothing exceeds the bound checked above.
+        let legacy = std::mem::take(&mut state.open_tools);
+        state.calls.extend(legacy.into_iter().map(|id| CallRef {
+            key: id.clone(),
+            id,
+            running: true,
+        }));
+        if state.calls.len() > MAX_OPEN_TOOLS {
+            return Err(format!(
+                "{} tool calls, over {MAX_OPEN_TOOLS}",
+                state.calls.len()
+            ));
         }
         // Queued prompts are listed whole in every snapshot, so they are
         // held to what `on_input` lets in: the byte budget, and attachments
@@ -1633,7 +1789,10 @@ impl AcpDriver {
         });
         self.state.session_id = Some(session_id);
         self.state.plan.clear();
-        self.state.open_tools.clear();
+        // The old conversation's calls are gone with it. The tag and the
+        // count stay: an ID the viewers saw before the clear is never given
+        // to a call of the new conversation (R-5B6V2).
+        self.state.calls.clear();
         self.state.meta.commands.clear();
         self.opening_modes(result.modes);
         let options_reported = result.config_options.is_some();
@@ -1873,9 +2032,10 @@ impl AcpDriver {
             return;
         };
         if how != TurnEnd::Superseded {
-            for id in std::mem::take(&mut self.state.open_tools) {
+            for call in self.state.calls.iter_mut().filter(|call| call.running) {
+                call.running = false;
                 out.event(DirectAgentOutput::ToolCallFinished {
-                    id,
+                    id: call.id.clone(),
                     outcome: ToolOutcome::Cancelled,
                     body: None,
                 });
@@ -2173,7 +2333,21 @@ impl AcpDriver {
             cancel_permission(id, refusal, out);
             return;
         }
-        let tool_call = params.tool_call.tool_call_id.as_deref().map(wire_id);
+        // The call the request is about, by the stream ID its start and
+        // updates use, so the ask bar shows that call's own details and never
+        // those of another call ("Tool calls" below): the one running under
+        // the agent's ID, or else a new call, whose start (from the request's
+        // content, or the agent's own `tool_call` after it) takes the ID
+        // named here. A call under that ID that ended, or one from an earlier
+        // run, is never named, so its command cannot stand in for this one.
+        let key = params.tool_call.tool_call_id.as_deref().map(tool_wire_id);
+        let running = key.as_deref().and_then(|key| self.running_call(key));
+        let fresh = key.is_some() && running.is_none();
+        let tool_call = match (running, &key) {
+            (Some(id), _) => Some(id.to_string()),
+            (None, Some(_)) => Some(mint_call_id(self.state.run_tag, self.state.next_call)),
+            (None, None) => None,
+        };
         let request_id = format!("p{}", self.state.next_permission);
         let options: Vec<WaitOption> = params
             .options
@@ -2214,14 +2388,18 @@ impl AcpDriver {
             return;
         }
         self.state.next_permission += 1;
-        // A request about a tool call the transcript has not seen yet brings
-        // the call's own content (a diff, a command): show it first, so the
-        // ask bar has something to point at.
-        if let Some(tool) = &wait.tool_call
-            && !self.state.open_tools.contains(tool)
-            && params.tool_call.content.is_some()
-        {
-            self.start_tool(&params.tool_call, out);
+        // Only a request that is held registers its new call, so the ID named
+        // above is the one `remember_call` mints now.
+        if fresh && let Some(key) = key {
+            let id = self.remember_call(key, true);
+            debug_assert_eq!(wait.tool_call.as_deref(), Some(id.as_str()));
+            // A request about a call the transcript has not seen yet brings
+            // the call's own content (a diff, a command): show it first, so
+            // the ask bar has something to point at. The start finds the call
+            // just remembered running, and takes its ID.
+            if params.tool_call.content.is_some() {
+                self.start_tool(&params.tool_call, out);
+            }
         }
         out.event(DirectAgentOutput::PermissionRequested(permission_request(
             &wait,
@@ -2342,8 +2520,99 @@ impl AcpDriver {
         self.state.unhandled.push(kind);
     }
 
+    // ---- Tool calls -----------------------------------------------------------
+    //
+    // One call is everything the agent reports about one call instance: from
+    // the `tool_call` that starts it, under the agent's tool call ID, to the
+    // status that ends it (or its turn's end, `end_turn`). The agent's ID is
+    // only a label it may use again once the call ended, and a Restart's
+    // agent may number its calls as the earlier run's did, so the stream ID
+    // is minted per instance ([`mint_call_id`]) and never reused (R-5B6V2).
+    // `calls` maps the agent's ID (as `tool_wire_id` keys it, so two of its
+    // IDs never share an entry) to the instance it names now. A call's
+    // updates, its ending and a permission request about it then reach that
+    // call's drawers and no other call's, even when it carries over into a
+    // later turn beside newer calls (R-S4ME6), and after a supervisor
+    // restart, since `calls` is checkpointed.
+
+    /// The newest call remembered under `key`, running or ended.
+    fn newest_call(&mut self, key: &str) -> Option<&mut CallRef> {
+        self.state
+            .calls
+            .iter_mut()
+            .rev()
+            .find(|call| call.key == key)
+    }
+
+    /// The stream ID of the call running under `key`, if one is.
+    fn running_call(&self, key: &str) -> Option<&str> {
+        self.state
+            .calls
+            .iter()
+            .rev()
+            .find(|call| call.key == key)
+            .filter(|call| call.running)
+            .map(|call| call.id.as_str())
+    }
+
+    /// Mint a stream ID for a new call under `key` and remember it, running
+    /// or already ended.
+    ///
+    /// The list keeps [`MAX_OPEN_TOOLS`] entries. Past that, the oldest
+    /// ended one goes first, so remembering ended calls (for their late
+    /// updates) never costs a running call its place; only when every entry
+    /// runs does the oldest running one go, as the running list's oldest
+    /// did before format 3. A call forgotten that way is not reported
+    /// cancelled when its turn ends, and its later messages show nowhere.
+    fn remember_call(&mut self, key: String, running: bool) -> String {
+        let id = mint_call_id(self.state.run_tag, self.state.next_call);
+        // Never wraps, which would mint an ID viewers saw: restore bounds
+        // the count well below the top ([`MAX_NEXT_CALL`]).
+        self.state.next_call = self.state.next_call.saturating_add(1);
+        if self.state.calls.len() >= MAX_OPEN_TOOLS {
+            let evict = self
+                .state
+                .calls
+                .iter()
+                .position(|call| !call.running)
+                .unwrap_or(0);
+            self.state.calls.remove(evict);
+        }
+        self.state.calls.push_back(CallRef {
+            key,
+            id: id.clone(),
+            running,
+        });
+        id
+    }
+
+    /// Show a call the agent started (`tool_call`), or the call a permission
+    /// request brought with its content.
+    ///
+    /// A start under the ID of a call still running is that call again, not
+    /// a second one, and keeps its stream ID: the agent cannot tell two
+    /// running calls with one ID apart in its updates either, so there is
+    /// nothing to keep apart. Any other start is a new call with a new
+    /// stream ID, even under an ID an ended call used. A start that already
+    /// carries an ending (a call reported only once it is done) ends the
+    /// call, which then no longer runs: kept as running, a call reported
+    /// again as done would have the ending it was given replaced with
+    /// "cancelled" when its turn ends.
     fn start_tool(&mut self, fields: &ToolCallFields, out: &mut Effects) {
-        let id = wire_id(fields.tool_call_id.as_deref().unwrap_or(""));
+        let key = tool_wire_id(fields.tool_call_id.as_deref().unwrap_or(""));
+        let outcome = tool_outcome(fields.status.as_deref());
+        let id = match self.running_call(&key) {
+            Some(id) => {
+                let id = id.to_string();
+                if outcome.is_some()
+                    && let Some(call) = self.newest_call(&key)
+                {
+                    call.running = false;
+                }
+                id
+            }
+            None => self.remember_call(key, outcome.is_none()),
+        };
         out.event(DirectAgentOutput::ToolCallStarted {
             id: id.clone(),
             kind: tool_kind(fields.kind.as_deref()),
@@ -2359,29 +2628,34 @@ impl AcpDriver {
                 .map(|content| tool_body(content))
                 .unwrap_or_default(),
         });
-        match tool_outcome(fields.status.as_deref()) {
-            Some(outcome) => out.event(DirectAgentOutput::ToolCallFinished {
+        if let Some(outcome) = outcome {
+            out.event(DirectAgentOutput::ToolCallFinished {
                 id,
                 outcome,
                 body: None,
-            }),
-            None => {
-                if !self.state.open_tools.contains(&id) {
-                    if self.state.open_tools.len() >= MAX_OPEN_TOOLS {
-                        self.state.open_tools.pop_front();
-                    }
-                    self.state.open_tools.push_back(id);
-                }
-            }
+            });
         }
     }
 
+    /// Apply a `tool_call_update` to the newest call under its ID, running or
+    /// ended: an ending stops it running; anything else changes what it
+    /// shows. An update for a call this run does not remember (forgotten
+    /// past [`MAX_OPEN_TOOLS`], or ended before a format 1 or 2 checkpoint
+    /// was adopted) goes nowhere: no drawer is known to be its call, and
+    /// sending it under another call's ID is what R-5B6V2 rules out.
     fn update_tool(&mut self, fields: ToolCallFields, out: &mut Effects) {
-        let id = wire_id(fields.tool_call_id.as_deref().unwrap_or(""));
+        let key = tool_wire_id(fields.tool_call_id.as_deref().unwrap_or(""));
+        let outcome = tool_outcome(fields.status.as_deref());
+        let Some(call) = self.newest_call(&key) else {
+            return;
+        };
+        if outcome.is_some() {
+            call.running = false;
+        }
+        let id = call.id.clone();
         let body = fields.content.as_ref().map(|content| tool_body(content));
-        match tool_outcome(fields.status.as_deref()) {
+        match outcome {
             Some(outcome) => {
-                self.state.open_tools.retain(|open| *open != id);
                 out.event(DirectAgentOutput::ToolCallFinished { id, outcome, body });
             }
             None => {
@@ -2632,6 +2906,9 @@ impl DirectAgentDriver for AcpDriver {
         now_ms: u64,
         out: &mut Effects,
     ) {
+        // Before the phase match: a gap during a clear returns early
+        // below, but the run goes on minting after it ([`GAP_CALL_STRIDE`]).
+        self.state.next_call = self.state.next_call.saturating_add(GAP_CALL_STRIDE);
         match self.state.phase {
             Phase::Ready => {}
             Phase::Failed { .. } => return,
@@ -2886,11 +3163,43 @@ fn fits_rpc_id(id: &Value) -> bool {
     }
 }
 
+/// The fields only checkpoint format 3 holds in the driver's state.
+const FORMAT_THREE_FIELDS: [&str; 3] = ["run_tag", "next_call", "calls"];
+
+/// Refuse driver state that the checkpoint format its header names cannot
+/// hold (R-AE47K), so a header never claims a format its body breaks: a
+/// format 3 field, or no `open_tools`, under format 1 or 2, whose writers
+/// always wrote `open_tools` and never the others; `open_tools`, or a
+/// missing format 3 field, under format 3; and under format 1 what only
+/// format 2 can hold ([`state_in_format_one`]). State that does not read at
+/// all is [`AcpDriver::restore`]'s to refuse.
+pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String> {
+    let has = |field: &str| saved.get(field).is_some();
+    if format < FORMAT_V3 {
+        if let Some(field) = FORMAT_THREE_FIELDS.into_iter().find(|field| has(field)) {
+            return Err(format!("`{field}`, which only format 3 holds"));
+        }
+        if !has("open_tools") {
+            return Err("no `open_tools`, which formats 1 and 2 always hold".to_string());
+        }
+    } else {
+        if has("open_tools") {
+            return Err("`open_tools`, which format 3 never holds".to_string());
+        }
+        if let Some(field) = FORMAT_THREE_FIELDS.into_iter().find(|field| !has(field)) {
+            return Err(format!("no `{field}`, which format 3 always holds"));
+        }
+    }
+    if format == FORMAT_V1 {
+        state_in_format_one(saved)?;
+    }
+    Ok(())
+}
+
 /// Refuse driver state that only checkpoint format 2 can hold, for a
 /// checkpoint whose header says format 1 (R-AE47K): a clear's phase, its
-/// pending `session/new`, or a setting it carries. State that does not
-/// read at all is [`AcpDriver::restore`]'s to refuse.
-pub(crate) fn state_in_format_one(saved: &Value) -> Result<(), String> {
+/// pending `session/new`, or a setting it carries.
+fn state_in_format_one(saved: &Value) -> Result<(), String> {
     let Ok(state) = serde_json::from_value::<AcpState>(saved.clone()) else {
         return Ok(());
     };
