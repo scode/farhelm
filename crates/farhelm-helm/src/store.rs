@@ -8690,6 +8690,10 @@ impl HelmStore {
     /// Replace an ordinary SSH host's credential choices, reporting whether the
     /// stored value changed (an identical save writes nothing).
     ///
+    /// Every save uses full sync (R-7D4YH). Even a nonempty selection can
+    /// drop a credential. Losing that change could send the next token
+    /// saved under the old name to this host.
+    ///
     /// The write transaction checks the identity the user saw when choosing
     /// credentials (R-M6FBY). Adoption keeps the host id, so checking just
     /// that id would let a late save undo the reset. `None` requires that
@@ -8727,7 +8731,7 @@ impl HelmStore {
             )
         };
         self.conn
-            .call("save host credentials task panicked", move |conn| {
+            .call_full_sync_if(true, "save host credentials task panicked", move |conn| {
                 let tx =
                     conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
                 let (kind, environment_name, provider, stored, identity) = tx
@@ -21588,13 +21592,17 @@ mod tests {
         );
     }
 
-    /// Revocations must reach FULL before acknowledgement, while unrelated preferences keep NORMAL.
-    /// Triggers witness all five host permissions, tunnel consent and host removal inside their real writes;
-    /// SQLite cannot change synchronous within a transaction, so the commit keeps that barrier.
+    /// A power loss could bring back a withdrawn grant or send a rotated
+    /// token to a host that no longer uses it. Check FULL inside each
+    /// credential save, permission change, tunnel consent change and host
+    /// removal, and NORMAL for unrelated preferences. SQLite cannot change
+    /// synchronous within a transaction, so the trigger sees the setting
+    /// the commit will use even though the store restores it before returning.
     #[farhelm_testtrace::test]
     async fn trust_revocations_commit_with_full_sync() {
         let (_dir, store) = fresh_store().await;
         let host = host_with_identity(&store, "durability@fixture", "identity").await;
+        github_token(&store, "gh").await;
         store.update_preferences(Default::default()).await.unwrap();
         {
             let conn = store.conn.lock();
@@ -21604,7 +21612,7 @@ mod tests {
                 .unwrap();
             assert_eq!(mode, "wal-1", "premise: ordinary writes use WAL/NORMAL");
             conn.execute_batch(
-                "CREATE TEMP TRIGGER observe_host_trust BEFORE UPDATE OF yolo_without_asking,
+                "CREATE TEMP TRIGGER observe_host_trust BEFORE UPDATE OF credentials_json, yolo_without_asking,
                    commands_without_asking, own_sessions_without_asking, links_without_asking, local_links_without_asking ON main.hosts
                  WHEN (SELECT synchronous FROM pragma_synchronous) != 2
                  BEGIN SELECT RAISE(ABORT, 'host trust write needs FULL'); END;
@@ -21616,6 +21624,22 @@ mod tests {
                    CASE WHEN NEW.tunnel_consent IS OLD.tunnel_consent THEN 1 ELSE 2 END
                  BEGIN SELECT RAISE(ABORT, 'wrong tunnel-consent sync'); END;",
             ).unwrap();
+        }
+        for selected in [Some("gh"), None] {
+            let choices = selected.map(github_choice).unwrap_or_default();
+            assert!(
+                store
+                    .save_host_credentials(host, choices, Some("identity".into()))
+                    .await
+                    .unwrap()
+            );
+            let saved = store.host_credentials().await.unwrap();
+            assert_eq!(
+                saved
+                    .get(&host)
+                    .and_then(|choices| choices.github_token_credential.as_deref()),
+                selected
+            );
         }
         for allowed in [true, false] {
             assert!(store.set_yolo_without_asking(host, allowed).await.unwrap());

@@ -1,19 +1,5 @@
 # Triage outcomes
 
-## trailing-ssh-creds-save-not-full-sync.md
-
-- Outcome: `fix spec+code`.
-- Assessment: After you remove a token from an SSH host, a power loss on the helm machine can restore that assignment.
-  Rotating the token later can send the new value there. Confirmed by inspection. The helm saves the selection with
-  SQLite’s normal WAL settings. R-ZVRRD accepts losing recent commits on power loss. R-7D4YH protects specific trust
-  revocations but omits these assignments. An app crash alone preserves them.
-- Decision: Wait for the same disk write guarantee used when removing a host before confirming the change. The
-  maintainer requires “a gate on actual complexity”.
-- Completion criteria: Include SSH credential saves in R-7D4YH. Require and test full synchronization before
-  acknowledgement, retaining the Mac drive-cache limit in R-0MBZD. If execution reveals significant complexity the plan
-  didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/host-credentials-and-cleanup.md`.
-
 ## trailing-ssh-creds-reconnect-false-sent.md
 
 - Outcome: `fix spec+code`.

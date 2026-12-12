@@ -35,8 +35,9 @@ what it holds, and how durable a write is once it returns.
   sign-in tables, the shared preference row and more (list in detail).
 - R-ZVRRD: Ordinary read-write connections use `synchronous=NORMAL` only after reading back an actual WAL mode, else
   keep FULL (exceptions: R-7D4YH, R-P98PP); losing the last commits on an OS crash or power loss is accepted.
-- R-7D4YH: Trust-revoking writes run at FULL (EXTRA under a rollback journal) and then restore the prior sync; unrelated
-  preference patches stay NORMAL (list in detail).
+- R-7D4YH: Trust-revoking writes, including every save of an ordinary SSH host's credential choices, run at FULL (EXTRA
+  under a rollback journal) before acknowledgement and then restore the prior sync. Unrelated preference patches stay
+  NORMAL in WAL mode (list in detail).
 - R-0MBZD: On macOS, FULL and EXTRA writes are durable only to the drive's cache because SQLite does not request
   `F_FULLFSYNC` (accepted gap).
 - R-GTAAP: First-contact identity recording may stay at NORMAL sync, since a lost copy is relearned from the
@@ -78,10 +79,11 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::open_selects_durability_by_o
 
 ### R-7D4YH: Trust revocations are written at FULL
 
-The writes are host removal, the host command permission, the YOLO setter, both browser-link permission setters, and
-preference patches that set or clear tunnel consent.
+The writes are host removal, every save of an ordinary SSH host's credential choices (including clearing them), all five
+host permission setters (host commands, managing sessions on the agent's own host, YOLO and both browser-link
+permissions), and preference patches that set or clear tunnel consent.
 
-Why: so a power loss cannot restore acknowledged trust revocations.
+Why: so a power loss cannot restore acknowledged trust revocations, subject to the macOS limit in R-0MBZD.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::trust_revocations_commit_with_full_sync
 
