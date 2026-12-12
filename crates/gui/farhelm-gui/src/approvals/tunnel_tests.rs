@@ -214,10 +214,9 @@ fn with_consent_the_answer_goes_at_once_and_the_tunnels_are_read_again(cx: &mut 
     assert!(helm.commands().is_empty(), "a refused answer reads nothing");
 }
 
-/// Without consent, the helm would refuse the answer, so the terminal's tunnel warning is asked first, and the answer
-/// goes out only on its Allow, after the consent was saved. Specified: the press asks the warning, its box drawn above
-/// the approval cards, and sends nothing; Allow saves `{"tunnel_consent": true}`; once the save is taken, the answer
-/// goes out.
+/// The helm would refuse the card's answer without consent. Tunnel and open must first ask above the approval
+/// cards and send nothing. The dialog exposes all the risks to a screen reader before Allow. Allow saves
+/// `{"tunnel_consent": true}` and only once the save is taken does the answer go out.
 #[gpui::test]
 fn without_consent_the_warning_is_asked_and_its_allow_sends_the_answer(cx: &mut TestAppContext) {
     let (mut helm, cx, arming, _tunnels) = fixture(cx, false);
@@ -230,6 +229,7 @@ fn without_consent_the_warning_is_asked_and_its_allow_sends_the_answer(cx: &mut 
         helm.commands().is_empty(),
         "nothing is sent before the warning is answered"
     );
+    tunnels::assert_accessible_warning(cx);
     click(cx, "prompt-confirm");
     let (save, body) = one_command(&mut helm, Method::Put, "/api/preferences");
     assert_eq!(body, json!({ "tunnel_consent": true }));

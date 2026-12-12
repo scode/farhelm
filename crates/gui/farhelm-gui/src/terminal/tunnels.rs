@@ -793,28 +793,102 @@ pub(crate) fn ask_consent_about(
 /// The security warning asked before the first tunnel opens, whose Allow acts on `frozen`: R-NM54E's
 /// consequences in the old dialog's words. The old dialog's third paragraph, about links from other
 /// `127.0.0.1` pages into the standalone helm, is left out: it was about the browser interface, which is gone. Focus
-/// starts on Cancel, since Allow widens what a remote page can do on this Mac.
+/// starts on Cancel, since Allow widens what a remote page can do on this Mac. Shift-Tab reaches the warning's
+/// text so a keyboard user can scroll it even when the dialog can only show the first few lines.
 pub(crate) fn consent_question<T: Clone + 'static>(frozen: T) -> Question<T> {
     let allow = Answer::new(
         "Allow tunnels",
         HoverHelp::tooltip("Allow tunnels from remote sessions; Settings can turn them off again"),
         Tier::Primary,
     );
+    // A plain string paints the words but gives GPUI no accessibility node. Give each paragraph its own label,
+    // including the value AccessKit uses for static text on the Mac. The summary comes first, above the scroll stop.
+    let paragraph =
+        |id: &'static str, words: &'static str| HostSentence::new(id).text(words).with_live_value();
     Question::new("Allow tunnels from remote sessions?", allow, frozen)
-        .summary("Remote pages share this Mac's local browser trust")
-        .line(
+        .summary(paragraph(
+            "tunnel-trust",
+            "Remote pages share this Mac's local browser trust",
+        ))
+        .line(paragraph(
+            "tunnel-cookies",
             "A remote page opened through a tunnel runs at 127.0.0.1 on this Mac. It can read cookies set by other \
              services on 127.0.0.1; different ports do not keep those cookies separate.",
-        )
-        .line(
+        ))
+        .line(paragraph(
+            "tunnel-local-access",
             "Your browser treats it as a local page, so its private-network checks do not apply. Any program on this \
              Mac can connect to an open tunnel.",
-        )
-        .line(
+        ))
+        .line(paragraph(
+            "tunnel-revocation",
             "Allow this only for remote pages you trust. You can turn tunnels off in Settings, which closes every open \
              tunnel.",
-        )
+        ))
+        .scroll_stop("Tunnel risks")
         .starts_on_cancel()
+}
+
+/// Every opener must expose the complete warning before the answers. A title and two working buttons alone let a
+/// screen reader user grant consent without hearing what access it gives a remote page.
+///
+/// GPUI's test platform has no native accessibility adapter. The frame records the AccessKit fields from the same
+/// elements in prepaint order. Count only nodes with both an id and a role, as GPUI does for the platform tree,
+/// and only inside this dialog, since Settings or a card can still be on screen behind it.
+#[cfg(test)]
+pub(crate) fn assert_accessible_warning(cx: &mut gpui::VisualTestContext) {
+    let nodes = crate::test_support::frame(cx);
+    let Some(dialog) = nodes.iter().position(|node| {
+        node.element_id.as_deref() == Some("prompt")
+            && node.role == Some(Role::Dialog)
+            && node.label.as_deref() == Some("Allow tunnels from remote sessions?")
+    }) else {
+        panic!("missing the named tunnel warning dialog");
+    };
+    let mut contents = nodes.iter().filter(|node| {
+        node.element_id.is_some()
+            && node.role.is_some()
+            && std::iter::successors(node.parent, |&parent| nodes[parent].parent)
+                .any(|ancestor| ancestor == dialog)
+    });
+    for (id, role, text) in [
+        (
+            "tunnel-trust",
+            Role::Label,
+            "Remote pages share this Mac's local browser trust",
+        ),
+        ("prompt-body-stop", Role::Region, "Tunnel risks"),
+        (
+            "tunnel-cookies",
+            Role::Label,
+            "A remote page opened through a tunnel runs at 127.0.0.1 on this Mac. It can read cookies set by other \
+             services on 127.0.0.1; different ports do not keep those cookies separate.",
+        ),
+        (
+            "tunnel-local-access",
+            Role::Label,
+            "Your browser treats it as a local page, so its private-network checks do not apply. Any program on this \
+             Mac can connect to an open tunnel.",
+        ),
+        (
+            "tunnel-revocation",
+            Role::Label,
+            "Allow this only for remote pages you trust. You can turn tunnels off in Settings, which closes every open \
+             tunnel.",
+        ),
+        ("prompt-cancel", Role::Button, "Cancel"),
+        ("prompt-confirm", Role::Button, "Allow tunnels"),
+    ] {
+        let Some(node) = contents.next() else {
+            panic!("missing {id} in the warning");
+        };
+        assert_eq!(node.element_id.as_deref(), Some(id), "reading order");
+        assert_eq!(node.role, Some(role), "{id}");
+        assert_eq!(node.label.as_deref(), Some(text), "{id}");
+        if role == Role::Label {
+            assert_eq!(node.value.as_deref(), Some(text), "{id}");
+        }
+    }
 }
 
 /// The notice, for the terminal to draw under the top row, while the list is closed. While the list is open the notice

@@ -155,9 +155,6 @@ consequences.
 - [`trailing-slash-pasted-command.md`](trailing-slash-pasted-command.md) — An advertised command can turn literal text
   in a pasted prompt into hidden characters when you send it.
 
-- [`trailing-tunnel-warning-accessibility.md`](trailing-tunnel-warning-accessibility.md) — A screen reader can offer
-  Allow without explaining the security risks of enabling tunnels on a Mac.
-
 - [`trailing-recalled-command-draft.md`](trailing-recalled-command-draft.md) — After recalling a setting and pressing
   Down to return to your draft, switching sessions can lose the unsent text.
 
