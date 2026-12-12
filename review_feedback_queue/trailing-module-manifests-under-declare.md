@@ -64,30 +64,18 @@ proposed_drop: none
 
 possible_cover: none
 
-### Environment and Tensorlake manifests do not implement environments-credentials, whose promises their preparation and tunnel code decide
+### The Tensorlake manifest omits environments-credentials
 
-Reviewer record `m07/f3` (finding); location: crates/farhelm-helm/src/environment/CONTRACT.md:4.
+Reviewer record `m07/f3` (finding, narrowed) at `crates/farhelm-helm/src/tensorlake/CONTRACT.md:4`.
 
-Reviewer's TLDR: Nothing is wrong for users today. But a future change to how prepared snapshots or container images are
-made, or to recipe tunnels or endpoint resolution, would not send its reviewer to the product promise that Farhelm never
-bakes its credentials, GitHub token or tunnels into a prepared snapshot. A regression that leaked a saved credential
-into a shared prepared image could pass spec review unrouted.
+A change to Tensorlake snapshot preparation can still miss the rule keeping credentials out of shared snapshots.
 
 CONTRACT/environments-credentials.md R-JABXZ (summary line 89-90, detail 358-365): "Farhelm delivers none of its own
 endpoint credentials, GitHub tokens, gh Git configuration or tunnels to the preparer sandbox: preparation invokes no
-credential delivery or gh setup and creates no tunnels." The code that decides this is owned by these two modules:
-Tensorlake preparation (crates/farhelm-helm/src/tensorlake/prepared.rs, build.rs preparer create around :2650), Podman
-preparation (crates/farhelm-helm/src/environment/podman.rs, environment/podman/build.rs), and recipe tunnels
-(crates/farhelm-helm/src/tensorlake/tunnels.rs, claimed by environment). R-CZ971 ("setup, connection and replacement
-delivery resolve the current saved values") is implemented in part by `resolve_endpoint` in
-crates/farhelm-helm/src/tensorlake/recipes.rs:326-345, also claimed by environment. Yet `implements` in
-crates/farhelm-helm/src/environment/CONTRACT.md:4 and crates/farhelm-helm/src/tensorlake/CONTRACT.md:4 omits
-environments-credentials (implementers today: gui_api, settings GUI, supervisor launch, common, provisioning, store,
-credentials). `.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Manifest honesty): `implements` means
-the module can change whether the part's promises hold, and "An under-declared `implements` ... quietly lightens the
-module's obligations, so report it even when the change itself complies." Verify:
-`grep -rln environments-credentials crates --include=CONTRACT.md`. Fix: add "environments-credentials" to both modules'
-`implements`.
+credential delivery or gh setup and creates no tunnels." Tensorlake owns the preparer
+(`crates/farhelm-helm/src/tensorlake/prepared.rs` and `build.rs` around line 2650). Its manifest still needs
+`environments-credentials` in `implements`. Check with
+`scripts/spec-for crates/farhelm-helm/src/tensorlake/prepared.rs`.
 
 Reviewer's suggested bucket: other (routing completeness; no shipped behavior is wrong). It guards a credential promise,
 so if the commissioner weighs routing gaps on security promises higher, `high`.
@@ -252,29 +240,23 @@ proposed_drop: no.
 
 possible_cover: none known.
 
-### Environment and Tensorlake manifests omit modules their code depends on
+### The Tensorlake manifest omits dependencies on the recipe vocabulary and session list
 
-Reviewer record `m07/f1` (finding, narrowed). The environment module now declares approvals, credentials and sessions.
-The remaining dependencies below still need checking.
+Reviewer record `m07/f1` (finding, narrowed) at `crates/farhelm-helm/src/tensorlake/CONTRACT.md:3`.
 
-Reviewer's TLDR: A future change to the host display name or recipe vocabulary can miss review against the environment
-or Tensorlake rules that depend on it. The builder sandbox name, for example, embeds the recipe name.
+A change to the recipe name grammar can miss the Tensorlake rule for builder sandbox names that embed the recipe name.
 
 `.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Manifest honesty), requires each module to declare
 the dependencies it uses.
 
-- crates/farhelm-helm/src/environment/CONTRACT.md:3 `depends` still omits crates/farhelm-helm/src/session_list
-  (crates/farhelm-helm/src/environment/podman_probe.rs:11 `crate::aggregate::host_display_name`).
 - crates/farhelm-helm/src/tensorlake/CONTRACT.md:3 `depends` lists client, environment, manager, provisioning, sessions,
   store and gui_api, but not the root crates/farhelm-proto, which owns `farhelm_proto::recipes` and
   `farhelm_proto::tensorlake::recipes` (spec-for resolves crates/farhelm-proto/src/recipes.rs and
   src/tensorlake/recipes.rs to crates/farhelm-proto). crates/farhelm-helm/src/tensorlake/build.rs:85 and :619-748 use
   them, and proto's R-8STPK (the recipe name grammar exists because the name is embedded verbatim in the builder's
-  sandbox name) is a contract with this module's R-B0VDK and R-ZK4YA. The Tensorlake-claimed
-  crates/farhelm-helm/src/provisioning/tensorlake_add.rs:400 also uses `crate::aggregate` (session_list). Verify: grep
-  `crate::aggregate` and `farhelm_proto::recipes` in the files above; `python3 -B scripts/spec-for --json <file>` names
-  the owning modules. Fix: add the missing entries to each `depends` (or move the code to the module that should own
-  it).
+  sandbox name) is a contract with this module's R-B0VDK and R-ZK4YA.
+- The Tensorlake-owned `crates/farhelm-helm/src/provisioning/tensorlake_add.rs:400` uses `crate::aggregate`, owned by
+  `crates/farhelm-helm/src/session_list`. Add both missing entries to Tensorlake's `depends`.
 
 Reviewer's suggested bucket: other (routing completeness; no user-visible behavior).
 
@@ -1073,38 +1055,20 @@ edits JSON. r8 concerns that narrower account of the checks in R-MT5QX (crates/S
 does not change R-N7W3Q's substitution or the helm's eligibility check in agent_requests.rs:2720-2758. The compiler
 manifest finding remains distinct.
 
-### Environment admission routing misses the retired harness
+### Check retirement routing for the shared environment launch task
 
-Reviewer `retire/r6`, log line 25, reviewed `b6913e8adcae70703f332af438f55d705cdc6c78`.
+Reviewer `retire/r6` (narrowed), log line 25, reviewed `b6913e8adcae70703f332af438f55d705cdc6c78`.
 
-Location — `crates/farhelm-helm/src/environment/CONTRACT.md:3-9,454-459`
-
-TLDR: A review of the environment admission rule can miss the code responsible for refusing retired launches before a
-new environment is registered.
-
-Details: R-HGDWZ newly specifies validation of retired agents before registration. The environment-owned
-sessions/sandbox.rs:40,82-92 passes the sessions module’s CreateReq to the Tensorlake-owned
-provisioning/tensorlake_add.rs:346-359 (owner crates/farhelm-helm/src/tensorlake/CONTRACT.md:12-15), where
-prepare_sandbox_launch must precede register_session at 411-419. The launch check is in
-sessions.rs:1260-1278,2702-2729,2764-2773. The environment manifest now depends on both tensorlake and sessions. It
-still omits harness-cursor even though R-HGDWZ explicitly commits that route to retirement before admission. Map the
-responsible admission boundary to harness-cursor. Verify routing a change in the environment route alone.
+The environment and sessions modules now both declare `harness-cursor`. A change to the shared launch task alone can
+still miss that part. Tensorlake owns `crates/farhelm-helm/src/provisioning/tensorlake_add.rs`, where
+`prepare_sandbox_launch` at line 359 must precede `register_session` at line 411 so a retired agent choice is refused
+before registration (R-HGDWZ). The check itself is in `sessions.rs:1260-1278,2702-2729,2764-2773`. Check which module
+should declare the part if the shared task stays with Tensorlake or moves to the environment module.
 
 Bucket other.
 
-Which module should implement harness-cursor depends on whether the shared task is split out. The actual ordering is
-correct and no billed resource leak was shown.
-
-possible_cover: indirect route via Tensorlake and sessions. proposed_drop: no. Basis
-.agents/spec-compliance-review.md:196-202, manifest honesty. Synthesis at f677bd92fbe8e8a2e05117c293808c31e9ce5f61 notes
-that sessions/CONTRACT.md:3-4 names environment and harness-cursor, tensorlake/CONTRACT.md:3-4,12-15 names sessions and
-owns the shared orchestration. Neither automatically maps the admission contract to harness-cursor.
-scripts/spec-for:1849-1857,1898-1910 checks each owner directly. The precise code distinction matters:
-sessions.rs:1263-1266 compiles a user request but receives an already approved agent launch.
-
-R-HGDWZ concerns an environment create before registration. Picker/p3 instead concerns replacement in an existing
-reconnected environment (sessions.rs:4843-4846,4877-4891,5067-5074), where this admission step provides no veto. No new
-product failure alleged.
+The ordering is correct today. No billed resource leak was shown. Picker/p3 concerns replacement in an existing
+environment, where this admission step provides no veto.
 
 ### Restart rule is missing from stream routing
 

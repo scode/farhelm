@@ -51281,3 +51281,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: implemented in `ovsukrtqryyroxoxszvtpssosrxqtyzx` on `plan/host-credentials-and-cleanup/07-durable-saves`
   ([#5332](https://github.com/scode/farhelm/pull/5332/changes)).
+
+## trailing-ssh-creds-reconnect-false-sent.md
+
+- Outcome: `fix spec+code`.
+- Assessment: If an SSH host reconnects during Save credentials and rejects the change, Host settings can still say it
+  was sent. Confirmed by inspection. Skipped, cancelled and successful deliveries return the same result. The app infers
+  success from a later Connected status, as R-KRECB and R-VJ0D4 prescribe. It ignores the separate warning. R-WTKZZ
+  requires reporting failure.
+- Decision: Report saving and delivery separately. Say “sent” only for a confirmed delivery. The maintainer requires “a
+  gate on actual complexity”.
+- Completion criteria: Change R-KRECB and R-VJ0D4 to report delivery explicitly. Test failed reconnects and reserve
+  “sent” for confirmed delivery. If execution reveals significant complexity the plan didn’t anticipate, use
+  `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: implemented in `wprzpmyvsrwqpyztrvsvuqzkykxlzzww` on
+  `plan/host-credentials-and-cleanup/08-delivery-receipt` ([#5336](https://github.com/scode/farhelm/pull/5336/changes)).

@@ -115,7 +115,7 @@ pub(crate) struct PreparedImage {
 }
 
 /// An endpoint's persisted selection; the value belongs to the credential table.
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct StoredEndpoint {
     pub(crate) base_url: String,
     pub(crate) token_credential: Option<String>,

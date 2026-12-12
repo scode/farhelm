@@ -31,19 +31,18 @@
 //!   (R-DBKX9); the question is the dialog's, since only it can close itself.
 //! - **What a save says.** The form's own check (an API endpoint needs a base URL; the shared selection check the helm
 //!   also runs) refuses before sending. A refusal keeps every draft with the helm's words under the button
-//!   (R-0GZCQ). A done save reloads every draft from the saved host and says what happened, worded from the host's own
-//!   connection state rather than from the reply's `delivery_failure`, which is absent both when the helm delivered and
-//!   when the host was not connected (R-KRECB). With the same identity, that means "saved and sent" when connected
-//!   and sent on next connection otherwise. After an identity change, the reply still describes that save (R-97RYH)
-//!   but can't tell us what the installation now on record received. A delivery failure is a warning beside a
-//!   successful save. The helm retries at the next connection (R-HK5RP). Its reason may be that delivery was still
-//!   in progress when the helm's reply bound ran out (R-WTKZZ, R-VGMBW), so the line never rules out later delivery.
+//!   (R-0GZCQ). A done save reloads every draft and reports the delivery result for this save (R-KRECB). The host
+//!   may already have reconnected and tried again by the time the helm reads its state and warning. After an
+//!   identity change, the reply still describes that save (R-97RYH) but can't tell us what the installation now on
+//!   record received. The warning can say delivery was still in progress at the reply bound (R-WTKZZ, R-VGMBW),
+//!   so the line never rules out later delivery.
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::credentials::{CredentialKind, check_credential_selections};
 use farhelm_proto::recipes::EndpointView;
 use farhelm_proto::ui_channel::{
-    HostCredentialsView, HostStateView, HostView, SaveHostCredentials, SavedHostCredentials,
+    HostCredentialDelivery, HostCredentialsView, HostView, SaveHostCredentials,
+    SavedHostCredentials,
 };
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, Div, ElementId, Entity, InteractiveElement as _,
@@ -77,10 +76,6 @@ const INTRO: &str = "Choose credentials saved in Settings → Credentials for th
 /// The help under the GitHub token picker: what an SSH host gets, which unlike an environment host is the token alone.
 const GITHUB_HELP: &str = "Sessions and terminals on this host get this token as GH_TOKEN. Farhelm does not change Git's \
                            configuration on the host.";
-/// What a done save says when the host was connected to receive the choices.
-const SENT: &str = "Credentials saved and sent to this host";
-/// What a done save says when the host was not connected: the helm sends them at its next connection.
-const SENT_ON_CONNECT: &str = "Credentials saved; Farhelm sends them when this host connects";
 
 /// One of the two agents whose endpoint the host chooses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,12 +182,11 @@ struct AgentFields {
     token: Draft<String>,
 }
 
-/// What the last done save said, until the user changes a choice or saves again.
+/// The status line for a committed save. Wrap any warning in host text at decode time (R-7KPFS).
 enum Saved {
-    /// Saved, and the line says whether the host was connected to receive it then.
-    Sent { connected: bool },
-    /// Saved, but the helm could not deliver it: its reason, host text.
-    Undelivered(HostText),
+    Sent,
+    Unconfirmed,
+    Warning(HostText),
 }
 
 /// The section, a view of its own the dialog makes as it opens for a host that offers it (see the module docs).
@@ -546,9 +540,7 @@ impl HostCredentialsSection {
         cx.notify();
     }
 
-    /// The helm answered Save credentials. A done save reloads the drafts from the saved host and says what happened
-    /// from that host's connection state and the reply's delivery failure (the module docs say why both); a refusal
-    /// keeps the drafts with the helm's words.
+    /// A committed save reloads the choices even if delivery failed. A refusal keeps the drafts for correction.
     fn settled(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
         self.saving = false;
         for agent in Agent::ALL {
@@ -558,19 +550,22 @@ impl HostCredentialsSection {
             Outcome::Done(body) => {
                 let reply =
                     body.and_then(|body| serde_json::from_value::<SavedHostCredentials>(body).ok());
-                let (stored, connected, failure) = match reply {
-                    Some(reply) => (
-                        reply.host.credentials.clone().unwrap_or_default(),
-                        matches!(reply.host.state, HostStateView::Connected { .. }),
-                        reply.delivery_failure,
+                let (stored, delivery) = match reply {
+                    Some(reply) => (reply.host.credentials.unwrap_or_default(), reply.delivery),
+                    // Done establishes the save. The push can recover the choices (R-6XCCZ), but it has
+                    // no receipt for this save, even if it shows a connected host with no warning.
+                    None => (
+                        self.stored(cx).unwrap_or_default(),
+                        HostCredentialDelivery::Unconfirmed,
                     ),
-                    // A reply without the documented shape still saved; the store's pushed host stands in for it.
-                    None => (self.stored(cx).unwrap_or_default(), false, None),
                 };
                 self.reload(&stored, window, cx);
-                self.saved = Some(match failure {
-                    Some(reason) => Saved::Undelivered(HostText::from_host(reason)),
-                    None => Saved::Sent { connected },
+                self.saved = Some(match delivery {
+                    HostCredentialDelivery::Confirmed => Saved::Sent,
+                    HostCredentialDelivery::Unconfirmed => Saved::Unconfirmed,
+                    HostCredentialDelivery::Failed(reason) => {
+                        Saved::Warning(HostText::from_host(reason))
+                    }
                 });
             }
             Outcome::Refused(refusal) => self.error = Some(refusal.words),
@@ -769,37 +764,30 @@ impl HostCredentialsSection {
                 .child(words)
                 .into_any_element()
         }));
+        let status = |words: &'static str| {
+            line(
+                "host-credentials-saved",
+                Role::Status,
+                theme::color(palette.fg_1),
+            )
+            .aria_label(words)
+            .child(words)
+            .into_any_element()
+        };
         match shown {
-            Some(Saved::Sent { connected }) => {
-                let words = match (self.identity_changed, *connected) {
-                    (false, true) => SENT,
-                    (false, false) => SENT_ON_CONNECT,
-                    (true, true) => {
-                        "Your choices were saved. The host was connected when the helm replied."
-                    }
-                    (true, false) => {
-                        "Your choices were saved. The host was offline when the helm replied."
-                    }
-                };
-                lines.push(
-                    line(
-                        "host-credentials-saved",
-                        Role::Status,
-                        theme::color(palette.fg_1),
-                    )
-                    .aria_label(words)
-                    .child(words)
-                    .into_any_element(),
-                );
+            Some(Saved::Sent) => lines.push(status(if self.identity_changed {
+                "Your choices were saved. Delivery was confirmed for that save."
+            } else {
+                "Credentials saved and sent to this host"
+            })),
+            Some(Saved::Unconfirmed) => {
+                lines.push(status("Credentials saved. Delivery is unconfirmed."));
             }
-            Some(Saved::Undelivered(reason)) => {
+            Some(Saved::Warning(reason)) => {
                 let sentence = HostSentence::new("host-credentials-undelivered-text")
-                    .text(if self.identity_changed {
-                        "Your choices were saved. Delivery was unconfirmed. "
-                    } else {
-                        "Credentials saved, but not yet delivered: "
-                    })
-                    .host(reason);
+                    .text("Your choices were saved. Farhelm couldn’t confirm delivery (")
+                    .host(reason)
+                    .text(").");
                 lines.push(
                     line(
                         "host-credentials-undelivered",

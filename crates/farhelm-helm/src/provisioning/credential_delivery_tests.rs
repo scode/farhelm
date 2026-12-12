@@ -13,6 +13,7 @@ use farhelm_common::recipe_credentials::CODEX_ENDPOINT_TOKEN_ENV;
 use farhelm_proto::ControlMsg;
 use farhelm_proto::credentials::{CreateCredential, CredentialKind, SaveCredential};
 use farhelm_proto::tensorlake::recipes::EndpointSave;
+use farhelm_proto::ui_channel::HostCredentialDelivery::{Confirmed, Failed, Unconfirmed};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::Ordering;
@@ -3033,7 +3034,7 @@ impl SshFixture {
     async fn save(&self, claude: Option<&str>, codex: bool, github: bool) {
         self.choose(claude, codex, github).await;
         self.delivery
-            .record_saved_choices(self.row.id, Self::choices(claude, codex, github));
+            .record_saved_choices(self.row.id, Self::choices(claude, codex, github).into());
     }
 
     /// The stored form of the choices [`Self::choose`] describes.
@@ -3061,35 +3062,31 @@ impl SshFixture {
             .expect("an ordinary SSH host holds a lease while connected")
     }
 
-    /// Push the saved choices the way the host route does, with its bound.
-    async fn push_host(&self) -> Option<String> {
+    /// The fixture commits through the store directly. Recover the choices
+    /// the route would have at commit, before starting the delivery pass
+    /// that has to check them against any intervening save.
+    async fn push_host(&self) -> HostCredentialDelivery {
+        let expected = self.delivery.read_bindings(&self.row).await.unwrap();
         self.delivery
             .push_host(
                 self.row.id,
+                expected,
                 Instant::now() + crate::sessions::HOST_REPLY_BOUND,
                 &self.events,
             )
             .await
     }
 
-    /// [`Self::push_host`] on a task of its own, so the test can act (end the
-    /// connection, pause the clock) while the delivery still waits for the
-    /// supervisor's answer.
-    fn spawn_push_host(&self) -> tokio::task::JoinHandle<Option<String>> {
-        let (delivery, events, host) = (
-            Arc::clone(&self.delivery),
-            Arc::clone(&self.events),
+    /// Capture the selection before returning control to a test that can
+    /// commit another one, end the connection or pause the clock.
+    async fn spawn_push_host(&self) -> tokio::task::JoinHandle<HostCredentialDelivery> {
+        let expected = self.delivery.read_bindings(&self.row).await.unwrap();
+        tokio::spawn(self.delivery.push_host(
             self.row.id,
-        );
-        tokio::spawn(async move {
-            delivery
-                .push_host(
-                    host,
-                    Instant::now() + crate::sessions::HOST_REPLY_BOUND,
-                    &events,
-                )
-                .await
-        })
+            expected,
+            Instant::now() + crate::sessions::HOST_REPLY_BOUND,
+            &self.events,
+        ))
     }
 
     /// Every provisioning operation, including reads: none may happen here.
@@ -3241,7 +3238,8 @@ async fn wait_until(premise: &str, mut done: impl FnMut() -> bool) {
 /// as settled. A reconnect sends nothing and does no provisioning work. A
 /// save made while connected is delivered by `push_host` as the token alone
 /// (the launch credentials are already stamped removed), and clearing every
-/// choice removes it again.
+/// choice removes it again. Saving the same token while already settled
+/// gets no new receipt and must leave this save's delivery unconfirmed.
 #[farhelm_testtrace::test]
 async fn an_unconfigured_ssh_hosts_first_connect_removes_both_files_once() {
     let f = SshFixture::new().await;
@@ -3271,7 +3269,7 @@ async fn an_unconfigured_ssh_hosts_first_connect_removes_both_files_once() {
     );
 
     f.choose(None, false, true).await;
-    assert_eq!(f.push_host().await, None);
+    assert_eq!(f.push_host().await, Confirmed);
     assert_eq!(
         f.supervisor.take(),
         [(
@@ -3279,8 +3277,10 @@ async fn an_unconfigured_ssh_hosts_first_connect_removes_both_files_once() {
             Some("fictional-github-first".into())
         )]
     );
+    assert_eq!(f.push_host().await, Unconfirmed);
+    assert_eq!(f.supervisor.take(), [], "the token was already settled");
     f.choose(None, false, false).await;
-    assert_eq!(f.push_host().await, None);
+    assert_eq!(f.push_host().await, Confirmed);
     assert_eq!(
         f.supervisor.take(),
         [(CredentialFileSlot::GithubToken, None)]
@@ -3603,7 +3603,8 @@ async fn take_over_steps_that_cannot_finish_give_up_at_the_command_timeout() {
 ///
 /// Specified: a push started for one save while the host's delivery lock is
 /// held, and a second save committed before the lock is released, deliver the
-/// second save's choices, in one launch credentials request.
+/// second save's choices, in one launch credentials request. That receipt
+/// cannot confirm the first selection even though the request succeeded.
 #[farhelm_testtrace::test]
 async fn push_host_delivers_the_newest_saved_choices() {
     let f = SshFixture::new().await;
@@ -3615,18 +3616,7 @@ async fn push_host_delivers_the_newest_saved_choices() {
     f.choose(Some("https://first.example/v1"), true, false)
         .await;
     let started_with = entry.live.lock().unwrap().attempt;
-    let push = tokio::spawn({
-        let (delivery, events, host) = (Arc::clone(&f.delivery), Arc::clone(&f.events), f.row.id);
-        async move {
-            delivery
-                .push_host(
-                    host,
-                    Instant::now() + crate::sessions::HOST_REPLY_BOUND,
-                    &events,
-                )
-                .await
-        }
-    });
+    let push = f.spawn_push_host().await;
     // The pass takes its attempt number just before it waits for the lock.
     wait_until(
         "the push took its attempt and waits for the held lock",
@@ -3637,7 +3627,7 @@ async fn push_host_delivers_the_newest_saved_choices() {
         .await;
     drop(held);
 
-    assert_eq!(push.await.unwrap(), None);
+    assert_eq!(push.await.unwrap(), Unconfirmed);
     let requests = f.supervisor.take();
     assert_eq!(requests.len(), 1, "{requests:?}");
     assert_eq!(requests[0].0, CredentialFileSlot::AgentCredentials);
@@ -3645,6 +3635,45 @@ async fn push_host_delivers_the_newest_saved_choices() {
         agent_document(requests[0].1.as_ref()),
         both_agents("https://second.example/v1", FIRST)
     );
+}
+
+/// Dropping the last lease cancels a save's delivery even before the
+/// first poll. Otherwise that pass could pick up the reconnect's lease,
+/// retry its failed delivery and clear its warning. A fresh save on the
+/// new connection can retry and confirm it.
+#[farhelm_testtrace::test]
+async fn a_delayed_save_cannot_use_a_reconnects_lease() {
+    let f = SshFixture::new().await;
+    let lease = f.connect().await;
+    f.supervisor.take();
+    f.choose(None, false, true).await;
+    let delayed = f.delivery.push_host(
+        f.row.id,
+        SshFixture::choices(None, false, true).into(),
+        Instant::now() + crate::sessions::HOST_REPLY_BOUND,
+        &f.events,
+    );
+    assert!(f.delivery.snapshot_uses(f.row.id, "git-work"));
+    drop(lease);
+    assert!(!f.holds_client());
+
+    f.supervisor.answer(Answer::Refused);
+    let _reconnected = f.connect().await;
+    let token: [FileSync; 1] = [(
+        CredentialFileSlot::GithubToken,
+        Some("fictional-github-first".into()),
+    )];
+    assert_eq!(f.supervisor.take(), token);
+    let refused = "could not install the GitHub token";
+    assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(refused));
+
+    f.supervisor.answer(Answer::Synced);
+    assert_eq!(delayed.await, Unconfirmed);
+    assert_eq!(f.supervisor.take(), []);
+    assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(refused));
+    assert_eq!(f.push_host().await, Confirmed);
+    assert_eq!(f.supervisor.take(), token);
+    assert_eq!(f.delivery.warning(f.row.id), None);
 }
 
 /// Why it matters: replacing a token in Settings → Credentials is how a user
@@ -3768,12 +3797,12 @@ async fn a_replacement_reaches_a_token_a_save_selected_even_when_the_saves_pass_
         f.delivery.snapshot_uses(f.row.id, "git-work"),
         "the save made its choices the snapshot before any pass read them"
     );
-    let push = f.spawn_push_host();
+    let push = f.spawn_push_host().await;
     // Only the lock and the pass's timers are pending, so the paused clock
     // runs straight on to the reply bound and then the pass deadline.
     tokio::time::pause();
     f.await_warning(Some(TIMED_OUT)).await;
-    assert_eq!(push.await.unwrap(), Some(still_delivering()));
+    assert_eq!(push.await.unwrap(), Failed(still_delivering()));
     tokio::time::resume();
     drop(held);
     assert_eq!(
@@ -3868,7 +3897,7 @@ async fn a_replacement_waiting_while_a_save_withdraws_the_token_sends_nothing() 
         Some("fictional-github-first")
     );
     assert_eq!(f.delivery.warning(f.row.id), None);
-    assert_eq!(f.push_host().await, None);
+    assert_eq!(f.push_host().await, Confirmed);
     assert_eq!(
         f.supervisor.take(),
         [(CredentialFileSlot::GithubToken, None)],
@@ -3905,7 +3934,7 @@ async fn an_unrelated_replacement_does_not_hide_an_ssh_save_passs_failure() {
     f.supervisor.answer(Answer::Refused);
     f.save(None, false, false).await;
     let started_with = attempt(&f);
-    let save_pass = f.spawn_push_host();
+    let save_pass = f.spawn_push_host().await;
     wait_until(
         "the save's pass took its attempt and waits for the lock",
         || attempt(&f) != started_with,
@@ -3931,7 +3960,7 @@ async fn an_unrelated_replacement_does_not_hide_an_ssh_save_passs_failure() {
     drop(held);
 
     let refusal = "could not remove the managed GitHub token";
-    assert_eq!(save_pass.await.unwrap().as_deref(), Some(refusal));
+    assert_eq!(save_pass.await.unwrap(), Failed(refusal.into()));
     assert_eq!(replacement.await.unwrap(), []);
     assert_eq!(
         f.supervisor.take(),
@@ -3955,7 +3984,7 @@ async fn an_unrelated_replacement_does_not_hide_an_ssh_save_passs_failure() {
 /// the lock is free, clearing the warning an earlier refused push left. A
 /// failed push leaves a warning that `forget` removes.
 /// Dropping the last lease cancels a push still waiting and drops the client,
-/// after which `push_host` reports nothing and sends nothing.
+/// after which `push_host` reports unconfirmed delivery and sends nothing.
 #[farhelm_testtrace::test]
 async fn slow_ended_and_forgotten_ssh_connections_settle_cleanly() {
     let f = SshFixture::new().await;
@@ -3975,7 +4004,7 @@ async fn slow_ended_and_forgotten_ssh_connections_settle_cleanly() {
     // has something to clear: its success is visible only that way.
     f.supervisor.answer(Answer::Refused);
     let refused = "could not install the GitHub token";
-    assert_eq!(f.push_host().await.as_deref(), Some(refused));
+    assert_eq!(f.push_host().await, Failed(refused.into()));
     assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(refused));
     f.supervisor.take();
     f.supervisor.answer(Answer::Synced);
@@ -3988,12 +4017,13 @@ async fn slow_ended_and_forgotten_ssh_connections_settle_cleanly() {
         .delivery
         .push_host(
             f.row.id,
+            SshFixture::choices(None, false, true).into(),
             started + crate::sessions::HOST_REPLY_BOUND,
             &f.events,
         )
         .await;
     crate::rest_harness::assert_answered_at_reply_bound(started.elapsed(), "the host push");
-    assert_eq!(reply, Some(still_delivering()));
+    assert_eq!(reply, Failed(still_delivering()));
     tokio::time::resume();
     drop(held);
     // The mutex is fair: the late delivery, queued first, has sent its file
@@ -4020,36 +4050,17 @@ async fn slow_ended_and_forgotten_ssh_connections_settle_cleanly() {
         .await
         .unwrap();
     let started_with = entry.live.lock().unwrap().attempt;
-    let push = tokio::spawn({
-        let (delivery, events, host) = (Arc::clone(&f.delivery), Arc::clone(&f.events), f.row.id);
-        async move {
-            delivery
-                .push_host(
-                    host,
-                    Instant::now() + crate::sessions::HOST_REPLY_BOUND,
-                    &events,
-                )
-                .await
-        }
-    });
+    let push = f.spawn_push_host().await;
     wait_until(
         "the push took its attempt and waits for the held lock",
         || entry.live.lock().unwrap().attempt != started_with,
     )
     .await;
     drop(lease);
-    assert_eq!(
-        push.await.unwrap(),
-        None,
-        "a cancelled push reports nothing"
-    );
+    assert_eq!(push.await.unwrap(), Unconfirmed);
     drop(held);
     assert!(!f.holds_client(), "the last lease took its client with it");
-    assert_eq!(
-        f.push_host().await,
-        None,
-        "no connection, nothing to report"
-    );
+    assert_eq!(f.push_host().await, Unconfirmed);
     assert_eq!(f.supervisor.take(), Vec::new());
 
     // A failure's warning outlives the connection, but not `forget`.
@@ -4058,14 +4069,14 @@ async fn slow_ended_and_forgotten_ssh_connections_settle_cleanly() {
     f.supervisor.answer(Answer::Refused);
     f.choose(None, false, false).await;
     assert_eq!(
-        f.push_host().await.as_deref(),
-        Some("could not remove the managed GitHub token")
+        f.push_host().await,
+        Failed("could not remove the managed GitHub token".into())
     );
     assert!(f.delivery.warning(f.row.id).is_some());
     f.delivery.forget(f.row.id);
     assert_eq!(f.delivery.warning(f.row.id), None);
     assert!(!f.holds_client());
-    assert_eq!(f.push_host().await, None);
+    assert_eq!(f.push_host().await, Unconfirmed);
 }
 
 /// Why it matters: the helm gives up on a request at the pass deadline, but
@@ -4098,14 +4109,14 @@ async fn a_delivery_abandoned_at_the_deadline_is_resent_when_the_save_returns() 
     f.choose(Some("https://second.example/v1"), true, false)
         .await;
     let read_before = *f.supervisor.read.borrow();
-    let push = f.spawn_push_host();
+    let push = f.spawn_push_host().await;
     f.supervisor.await_read(read_before + 1).await;
     // The request is applied and the pass now only waits for its answer,
     // with nothing on the blocking pool, so the paused clock can run
     // straight on to the reply bound and then the pass deadline.
     tokio::time::pause();
     f.await_warning(Some(TIMED_OUT)).await;
-    assert_eq!(push.await.unwrap(), Some(still_delivering()));
+    assert_eq!(push.await.unwrap(), Failed(still_delivering()));
     tokio::time::resume();
     assert_eq!(
         agent_document(
@@ -4131,7 +4142,7 @@ async fn a_delivery_abandoned_at_the_deadline_is_resent_when_the_save_returns() 
     f.supervisor.answer(Answer::Synced);
     f.choose(Some("https://first.example/v1"), true, false)
         .await;
-    assert_eq!(f.push_host().await, None);
+    assert_eq!(f.push_host().await, Confirmed);
     let requests = f.supervisor.take();
     assert_eq!(requests.len(), 1, "{requests:?}");
     assert_eq!(requests[0].0, CredentialFileSlot::AgentCredentials);
@@ -4155,7 +4166,8 @@ async fn a_delivery_abandoned_at_the_deadline_is_resent_when_the_save_returns() 
 /// Specified: a host connected with GitHub token `git-work` has the token
 /// stamped. Withdrawing it while the supervisor applies requests without
 /// answering sends the removal; ending the connection then cancels the push,
-/// which reports nothing, the file is gone and the GitHub stamp is unknown.
+/// which reports unconfirmed delivery even though the file is gone.
+/// The GitHub stamp is unknown.
 /// Choosing the token again and reconnecting sends the token alone (the
 /// launch credentials' stamp was never touched), and the file holds it.
 #[farhelm_testtrace::test]
@@ -4178,14 +4190,10 @@ async fn a_delivery_abandoned_with_its_connection_is_resent_on_reconnect() {
     f.supervisor.answer(Answer::AppliedUnanswered);
     f.choose(None, false, false).await;
     let read_before = *f.supervisor.read.borrow();
-    let push = f.spawn_push_host();
+    let push = f.spawn_push_host().await;
     f.supervisor.await_read(read_before + 1).await;
     drop(lease);
-    assert_eq!(
-        push.await.unwrap(),
-        None,
-        "a push cancelled with its connection reports nothing"
-    );
+    assert_eq!(push.await.unwrap(), Unconfirmed);
     assert_eq!(
         f.supervisor.take(),
         [(CredentialFileSlot::GithubToken, None)]
@@ -4373,7 +4381,7 @@ async fn a_newer_connection_ending_hands_delivery_back_to_the_older_one() {
     f.choose(None, false, true).await;
     assert_eq!(
         f.push_host().await,
-        None,
+        Confirmed,
         "a newer connection that never delivered leaves the older one usable"
     );
     assert_eq!(
@@ -4383,7 +4391,7 @@ async fn a_newer_connection_ending_hands_delivery_back_to_the_older_one() {
 
     let (newer, newer_sent) = connect().await;
     f.choose(None, false, false).await;
-    assert_eq!(f.push_host().await, None);
+    assert_eq!(f.push_host().await, Confirmed);
     assert!(
         newer_sent.credential_request(),
         "the newer connection delivered, so the recording sees a request when one is sent"
@@ -4398,7 +4406,7 @@ async fn a_newer_connection_ending_hands_delivery_back_to_the_older_one() {
     assert!(f.holds_client(), "the older connection is still live");
     f.choose(None, false, true).await;
     let failure = "could not install the GitHub token";
-    assert_eq!(f.push_host().await.as_deref(), Some(failure));
+    assert_eq!(f.push_host().await, Failed(failure.into()));
     assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(failure));
     assert_eq!(f.delivery.read_record(&f.row).await.unwrap().github, None);
     assert_eq!(supervisor.token(), None);
@@ -4413,12 +4421,10 @@ async fn a_newer_connection_ending_hands_delivery_back_to_the_older_one() {
 /// failure vanished from the host's details although the host still held
 /// the content the failure was about.
 ///
-/// Specified: after a refused delivery leaves a warning, a lease with no
-/// supervisor client (as when the connection carrying the client has ended
-/// but another lease is still current) runs each kind of pass with no route,
-/// a host save's push, a connect pass and a credential replacement's push,
-/// and every one leaves the warning as it was, reports no failure and sends
-/// nothing.
+/// After a refused delivery, the lease carrying the supervisor client can
+/// end while another lease stays current. With no route left, a save skips
+/// delivery and reports it as unconfirmed. The save, a connect pass and a
+/// credential replacement must all leave the earlier warning in place.
 #[farhelm_testtrace::test]
 async fn a_pass_with_no_route_leaves_an_earlier_warning_in_place() {
     let f = SshFixture::new().await;
@@ -4436,7 +4442,7 @@ async fn a_pass_with_no_route_leaves_an_earlier_warning_in_place() {
         !f.holds_client(),
         "premise: the current lease carries no route"
     );
-    assert_eq!(f.push_host().await, None);
+    assert_eq!(f.push_host().await, Unconfirmed);
     assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(failure));
 
     f.delivery.connect(&f.row, &f.events).await;
@@ -4576,7 +4582,7 @@ async fn a_second_behind_answer_is_reported_as_a_failed_delivery() {
     f.supervisor.answer(Answer::Behind(AHEAD));
     f.save(None, false, true).await;
     let failure = "could not install the GitHub token";
-    assert_eq!(f.push_host().await.as_deref(), Some(failure));
+    assert_eq!(f.push_host().await, Failed(failure.into()));
     assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(failure));
     assert_eq!(
         f.supervisor.take(),
@@ -4601,7 +4607,7 @@ async fn a_second_behind_answer_is_reported_as_a_failed_delivery() {
 
     f.supervisor.answer(Answer::Synced);
     f.save(None, false, true).await;
-    assert_eq!(f.push_host().await, None);
+    assert_eq!(f.push_host().await, Confirmed);
     assert_eq!(f.delivery.warning(f.row.id), None);
     assert_eq!(
         f.supervisor
@@ -4638,7 +4644,7 @@ async fn a_behind_at_the_largest_order_fails_without_raising() {
     f.supervisor.answer(Answer::Behind(u64::MAX));
     f.save(None, false, true).await;
     let failure = "could not install the GitHub token";
-    assert_eq!(f.push_host().await.as_deref(), Some(failure));
+    assert_eq!(f.push_host().await, Failed(failure.into()));
     assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(failure));
     assert_eq!(
         f.supervisor.take(),
@@ -4653,7 +4659,7 @@ async fn a_behind_at_the_largest_order_fails_without_raising() {
     f.supervisor.answer(Answer::Synced);
     let read_before = f.supervisor.orders.lock().unwrap().len();
     f.save(None, false, true).await;
-    assert_eq!(f.push_host().await, None);
+    assert_eq!(f.push_host().await, Confirmed);
     assert_eq!(f.delivery.warning(f.row.id), None);
     let orders = f.supervisor.orders.lock().unwrap()[read_before..].to_vec();
     assert_eq!(orders.len(), 1, "{orders:?}");
@@ -4698,7 +4704,7 @@ async fn a_replaced_answer_on_the_newest_lease_is_a_failed_push() {
     f.supervisor.answer(Answer::Replaced);
     f.save(None, false, true).await;
     let failure = "could not install the GitHub token";
-    assert_eq!(f.push_host().await.as_deref(), Some(failure));
+    assert_eq!(f.push_host().await, Failed(failure.into()));
     assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(failure));
     assert_eq!(
         f.supervisor.take(),
@@ -4721,7 +4727,7 @@ async fn a_replaced_answer_on_the_newest_lease_is_a_failed_push() {
     f.supervisor.take();
 
     f.supervisor.answer(Answer::Synced);
-    assert_eq!(f.push_host().await, None);
+    assert_eq!(f.push_host().await, Confirmed);
     assert_eq!(f.delivery.warning(f.row.id), None);
     assert_eq!(
         by_slot(f.supervisor.take())
@@ -4750,7 +4756,7 @@ async fn a_replaced_answer_on_the_newest_lease_is_a_failed_push() {
 /// and GitHub token `git-work` starts its push, and the stand-in reads the
 /// launch credentials and holds its Replaced answer. A newer lease over a
 /// second stand-in registers while the push is held. Once the answer is
-/// released, the push reports no failure, publishes no warning and sends
+/// released, the push is unconfirmed, publishes no warning and sends
 /// nothing more over the older connection (the pass stops at the first
 /// slot). The newer lease's connect pass then sends both files over the newer
 /// connection, and the host still shows no warning.
@@ -4764,7 +4770,7 @@ async fn a_replaced_answer_on_an_older_lease_leaves_the_slot_to_the_newer_one() 
     f.supervisor.hold(true);
     f.save(Some("https://first.example/v1"), false, true).await;
     let read_before = *f.supervisor.read.borrow();
-    let push = f.spawn_push_host();
+    let push = f.spawn_push_host().await;
     f.supervisor.await_read(read_before + 1).await;
 
     let newer_supervisor = StandInSupervisor::start().await;
@@ -4788,7 +4794,7 @@ async fn a_replaced_answer_on_an_older_lease_leaves_the_slot_to_the_newer_one() 
     .await;
     f.supervisor.hold(false);
 
-    assert_eq!(push.await.unwrap(), None, "not a failed save");
+    assert_eq!(push.await.unwrap(), Unconfirmed);
     assert_eq!(
         f.supervisor
             .take()
@@ -4839,7 +4845,7 @@ async fn forgetting_a_host_starts_its_delivery_orders_from_the_clock() {
         .orders = DeliveryOrders::new(test_clock(&micros));
     let lease = f.connect().await;
     f.save(None, false, true).await;
-    assert_eq!(f.push_host().await, None);
+    assert_eq!(f.push_host().await, Confirmed);
     let &(slot, before) = f
         .supervisor
         .orders
@@ -4856,7 +4862,7 @@ async fn forgetting_a_host_starts_its_delivery_orders_from_the_clock() {
     let _lease = f.connect().await;
     f.supervisor.take();
     f.save(None, false, false).await;
-    assert_eq!(f.push_host().await, None);
+    assert_eq!(f.push_host().await, Confirmed);
     assert_eq!(
         f.supervisor.orders.lock().unwrap().last(),
         Some(&(CredentialFileSlot::GithubToken, 10)),

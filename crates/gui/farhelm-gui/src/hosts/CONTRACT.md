@@ -27,7 +27,7 @@ reason = "sign-in tests; move with sign_in.rs"
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "22 rule summaries come to 3.7 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "22 rule summaries come to 4.2 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Hosts in the GUI: contract

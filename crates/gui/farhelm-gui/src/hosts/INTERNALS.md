@@ -55,10 +55,13 @@ these rules add to.
 
 - R-G409B: In host settings, saving an untouched alias closes its editor without writing.
 - R-VJ0D4: The Credentials section is offered by `HostKind::offers_credentials`, sits after Permissions, saves as
-  `Work::Save` under the host's key (busy, not disabled), holds the dialog on Close and Escape while that save runs,
-  asks once before a close discards changed unsaved choices, and words a done save from the returned host's connection
-  state. Host pushes update untouched choices and leave touched ones alone. An open field's typed draft (on a close
-  control) and the checkout folder's unsaved draft still go without asking (known gap against R-DBKX9).
+  `Work::Save` under the host's key (busy, not disabled), holds the dialog on Close and Escape while that save runs, and
+  asks once before a close discards changed unsaved choices. Report a committed save separately from delivery. Say sent
+  only on confirmed delivery, show any failure reason and make unconfirmed delivery explicit even on a connected host or
+  an unreadable reply. Outside a running save, host pushes update untouched choices and leave touched ones alone. Each
+  save is bound to the host identity the section opened with; once a push shows another identity, Save sends nothing and
+  the section says to reopen Host settings. An open field's typed draft (on a close control) and the checkout folder's
+  unsaved draft still go without asking (known gap against R-DBKX9).
 
 **The local host without a supervisor**
 
@@ -212,9 +215,15 @@ the dialog and its drafts, Discard closes it. Two other drafts still go without 
 control passes an open Destination or Alias field and drops what was typed there, and the checkout folder field drops
 its unsaved draft. Both are a known gap against R-DBKX9 (an editor leaving an unsaved draft asks first), not intended
 behavior: they predate the Credentials section and are left for a separate decision. Each choice is its own draft, so a
-host push replaces the choices the user has not touched and keeps the ones they have (R-67WK1). A done save words its
-confirmation from the connection state of the host the reply returns, not from its `delivery_failure`, which is also
-absent when the host was not connected and nothing was sent (R-KRECB).
+host push replaces the choices the user has not touched and keeps the ones they have (R-67WK1). While a save is out the
+drafts stay the ones being sent and its reply reloads them. The section sends as `expected_identity` the
+`HostView.identity` it opened with, never a later push's (R-KRECB). Once a push shows a different identity, Save sends
+nothing for the rest of that opening, even if the first identity returns, and the outcome line says to reopen Host
+settings; a save already out still reports its own result (R-97RYH).
+
+Report a committed save separately from its delivery result (R-KRECB). Say sent only on confirmed delivery, show the
+reason when an attempt fails and leave pending or unconfirmed delivery explicit regardless of the current connection
+state. A successful reply with an unreadable body confirms only the save.
 
 enforced_by: test:offers/tests.rs::each_kind_decides_its_own_offers,
 test:settings/tests.rs::credentials_follow_permissions_on_an_ssh_host_only,
@@ -223,7 +232,11 @@ test:settings/tests.rs::the_close_controls_pass_an_open_field_but_not_its_save,
 test:settings/tests.rs::unsaved_credential_choices_ask_before_a_close_discards_them,
 test:settings/tests.rs::an_open_field_takes_escape_before_unsaved_choices_ask,
 test:settings/tests.rs::a_done_save_says_whether_the_host_received_it,
-test:settings/tests.rs::untouched_choices_follow_pushes_and_touched_ones_stay, review
+test:settings/tests.rs::an_unreadable_save_reply_confirms_only_the_save,
+test:settings/tests.rs::untouched_choices_follow_pushes_and_touched_ones_stay,
+test:settings/tests.rs::a_credential_draft_cannot_follow_a_host_to_a_new_installation,
+test:settings/tests.rs::a_save_refusal_keeps_the_instruction_to_reopen_after_first_contact,
+test:settings/tests.rs::save_credentials_waits_for_a_pushed_choice_to_be_shown, review
 
 ### R-PJQMQ: The app's sentence is the local host's only remedy
 
