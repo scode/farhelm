@@ -84,9 +84,10 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
   removal is best effort.
 - R-76Y51: A leaked credential must still be revoked with the vendor even after removing it from Farhelm.
 - R-VRQS8: Upgrading drops saved Claude and Codex login entries and strips them from recipes (switching those agents to
-  None without changing snapshots); connected hosts clear Farhelm-managed Claude OAuth tokens on next connect (deferred
-  past a failed credential lookup; detail), while any Codex auth.json already on the host stays until signed out in
-  Codex.
+  None without changing snapshots). On the next connection, refresh credentials once for recipe hosts that may still
+  have a Farhelm-managed Claude OAuth token, including hosts already upgraded and deliveries Farhelm did not record. A
+  failed lookup defers removal until the next successful connection. Failed cleanup of previously marked Claude settings
+  warns and retries on reconnect or applicable credential replacement. Leave existing Codex logins alone.
 
 **Where credentials live and who owns them**
 
@@ -358,18 +359,20 @@ enforced_by: review
 
 ### R-VRQS8: Upgrading drops saved agent logins
 
-The upgrade deletes the login entries rather than keeping data Farhelm does not deliver (R-RCF9H). A failed helm
-credential lookup preserves the shared launch-credentials file (R-JGYNP), which defers removing the old Claude
-subscription token until the next successful connection. A Codex auth.json a host already received belongs to Codex:
-removing it is not among the configuration edits R-AHMF8 allows.
+The refresh removes the old Claude token from Farhelm's launch credentials file (R-RCF9H). If either agent's lookup
+fails, the shared file stays intact (R-JGYNP), so new sessions can still get the token until the refresh succeeds.
 
-Coverage: the schema-107 tests pin login removal and next-connect clearing, and the lookup-failure test pins shared-file
-preservation; their combined interaction is review.
+Only a prior settings stamp authorizes cleanup of `~/.claude/settings.json` (R-3TB7V, R-9VSKP). A failure can leave the
+token there. The host warning names Claude. Replacing a token the connection uses also retries cleanup (R-JP9V3).
+
+Codex's `~/.codex/auth.json` stays until the user signs out in Codex. R-XM628 covers endpoint settings only.
 
 enforced_by:
 test:crates/farhelm-helm/src/credentials_tests.rs::schema_107_drops_subscription_logins_and_preserves_everything_else,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_107_upgrade_clears_subscription_delivery_on_next_connect,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_109_clears_an_unrecorded_claude_login_once_lookup_recovers,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::endpoint_lookup_failures_preserve_the_shared_file_and_fail_dependent_pushes,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::stamped_claude_cleanup_gates_only_its_launch_environment,
 review
 
 ### R-F1MV9: Agent credentials stay on the agent's host

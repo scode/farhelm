@@ -4,14 +4,12 @@ Reviewed commit: 0707b8918569d7e6cbfe7be26310413179fc1784
 
 ## TLDR
 
-Spec text only; the code is right today. These helm module rules say something false or incomplete. The two with the
-most weight: R-7D4YH's list of trust revocations that must reach FULL sync leaves out the own-host session grant (the
-code and its test do it), and R-FZTH7 says only the delivery component touches the delivery record, while the schema 107
-migration rewrites it with hard-coded JSON paths.
+Several helm module rules give incomplete lists. In particular, R-7D4YH leaves the own-host session grant out of the
+trust revocations that must reach FULL sync. The code and its test include it.
 
 ## Details
 
-Bucket: `other`. From the trailing review of `b2d540a8..0707b891` (run bfc60e63-3574-41fe-ad2f-3f5afa0bed46). The 6
+Bucket: `other`. From the trailing review of `b2d540a8..0707b891` (run bfc60e63-3574-41fe-ad2f-3f5afa0bed46). The 5
 sections below are the reviewers' records, copied from their findings logs; line numbers are against the reviewed commit
 each names (the tip above unless a section says otherwise).
 
@@ -53,44 +51,6 @@ Confidence: confirmed.
 proposed_drop: none.
 
 possible_cover: none.
-
-### The subscription-login upgrade breaks R-FZTH7's 'only the delivery component' ownership of the delivery record without the spec admitting it.
-
-Reviewer record `m05/f4` (finding); location: crates/farhelm-helm/src/store.rs:432-492 (REMOVE_SUBSCRIPTION_LOGINS),
-5470-5477; crates/farhelm-helm/src/credentials/CONTRACT.md:99-100,309-313 (R-FZTH7).
-
-Reviewer's TLDR: The credentials spec tells a reader that each host's record of what credentials Farhelm delivered there
-is read and written only by the delivery code. Since the subscription-login removal, the database upgrade also rewrites
-those records with SQL JSON edits, and neither the credentials nor the store spec says so. A maintainer who changes the
-record's JSON shape, relying on R-FZTH7, would not know that a migration step hard-codes the old shape
-(`$.claude_environment.Subscription`, `$.codex_auth` and so on). Upgrading through schema 107 against a changed shape
-could then miss stamps and leave a host whose launch credentials file keeps the Claude OAuth token, which R-VRQS8
-promises to clear.
-
-credentials/CONTRACT.md:99-100 summary: 'Each host's nonsecret delivery record (`hosts.tensorlake_credential_delivery`)
-is read and written only by the delivery component'; :309-313 detail adds no exception (enforced_by: review).
-store.rs:432-492 `REMOVE_SUBSCRIPTION_LOGINS` (added by df29491ef) runs five UPDATEs on
-`hosts.tensorlake_credential_delivery` (json_set of claude_environment/codex_environment to null, claude/codex
-Subscription to 'Absent', json_remove of codex_auth), applied in the schema 106->107 step at store.rs:5470-5477. Before
-df29491ef the store only added or dropped the column (the column-add migration around store.rs:5102-5104, and test
-fixtures). df29491ef edited credentials/CONTRACT.md but left R-FZTH7 unchanged
-(`git show df29491ef -- crates/farhelm-helm/src/credentials/CONTRACT.md` touches no R-FZTH7 line). store/CONTRACT.md and
-store/INTERNALS.md mention neither schema 107 nor R-VRQS8; the only spec of the step is product rule R-VRQS8
-(CONTRACT/environments-credentials.md:73-75, 308-316), which the store's manifest now lists in `implements`
-(environments-credentials, harness-claude, added by the same commit). Which side is wrong: the code's choice is
-reasonable (an upgrade has to rewrite stored records without a connection), so the rule is the side to fix. Fix: give
-R-FZTH7 an explicit exception for schema migrations (naming the 107 step and R-VRQS8), and have the store's INTERNALS
-name the migration and the record fields it depends on, so a change to the delivery record's shape is checked against
-it.
-
-Reviewer's suggested bucket: other (spec soundness; today's code is consistent, the risk is a future shape change).
-
-Confidence: confirmed.
-
-proposed_drop: none.
-
-possible_cover: the group reviewing the credentials module or the df29491ef code (m04/m06 or a code group) may report
-the same R-FZTH7 conflict.
 
 ### The accepted-form command list is incomplete (the Podman check refresh answers 202).
 

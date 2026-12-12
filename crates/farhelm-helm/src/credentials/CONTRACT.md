@@ -2,7 +2,7 @@
 summary = "Named write-only credential catalog and per-host credential delivery: immutable name and kind, revisions, recipe and ordinary SSH host references protecting deletion, host credential saves, nonsecret delivery stamps, slot ordering, connect-hook leases deciding which connections a replacement pushes to, secrets never in Debug, argv or logs."
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm-supervisor","crates/farhelm-supervisor/src/service"]
-implements = ["environments-credentials","environments-recipes","harness-codex","harness-claude","sessions-restart","tensorlake-hosts","hosts-connection","hosts-ui","settings-and-preferences"]
+implements = ["environments-credentials","environments-recipes","environments-containers","harness-codex","harness-claude","session-creation","sessions-restart","tensorlake-hosts","hosts-connection","hosts-ui","settings-and-preferences"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/credentials_tests.rs"
@@ -111,8 +111,9 @@ R-..." adds only what this module does past that product rule.
   releasing the actor hold.
 - R-AY2M8: During host setup, a failed Claude credential lookup is returned to setup, which shows it as a notice on its
   completed credentials step.
-- R-FZTH7: Each host's nonsecret delivery record (`hosts.tensorlake_credential_delivery`) is read and written only by
-  the delivery component, except that identity adoption removes its state-file stamps.
+- R-FZTH7: Each host's nonsecret delivery record (`hosts.tensorlake_credential_delivery`) is read and written at runtime
+  only by the delivery component, except that identity adoption removes its state-file stamps. A schema upgrade may
+  rewrite or remove stamps for retired credentials or invalidate stamps to force reconciliation (R-VRQS8).
 
 **Connections and replacement pushes**
 
@@ -408,7 +409,19 @@ The record is the nullable `hosts.tensorlake_credential_delivery` JSON column; i
 Ordinary SSH hosts keep their record in the same column. Identity adoption removes the record's state-file stamps in the
 adoption's own transaction (R-KYHFQ), because they describe files written to the install being replaced.
 
-enforced_by: review
+Two schema upgrades in `store.rs` depend on the record's JSON field names (R-VRQS8).
+
+- Schema 107 (`REMOVE_SUBSCRIPTION_LOGINS`) sets `Subscription` stamps at `$.claude_environment` and
+  `$.codex_environment` to null (unknown). At `$.claude` and `$.codex` it changes `Subscription` to `Absent`, which
+  still authorizes Claude settings cleanup and leaves Codex settings alone (R-Q15H7). It removes `$.codex_auth` without
+  touching `~/.codex/auth.json` on the host.
+- Schema 109 sets every known `$.claude_environment` stamp on a recipe host to null. Even a `Cleared` stamp can predate
+  a delivery the helm never recorded. This forces a refresh of the shared launch file without changing either agent's
+  settings stamps.
+
+enforced_by:
+test:/crates/farhelm-helm/src/credentials_tests.rs::schema_107_drops_subscription_logins_and_preserves_everything_else,
+test:/crates/farhelm-helm/src/store.rs::schema_109_refreshes_a_container_once_and_leaves_its_ssh_place_alone, review
 
 ### R-XVWGW: The connection's lifetime lease
 

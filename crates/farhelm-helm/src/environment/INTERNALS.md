@@ -29,8 +29,6 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
 - R-X5N7Y: Exec into an environment container requires its canonical container ID and the complete login identity.
 - R-CGHWG: The place-host foreign key has no cascade: deleting a place host never silently deletes the environment rows
   that refer to it.
-- R-2TAVV: The credential SQL guard on a non-null `tensorlake_sandbox` admits environment credential delivery for both
-  providers.
 - R-KTG9B: Sandbox-session ownership is one durable marker on the existing Tensorlake host row.
 
 **The seal and environment Delete**
@@ -262,12 +260,6 @@ enforced_by: review
 ### R-CGHWG: No cascade from a place host
 
 enforced_by: test:crates/farhelm-helm/src/store/podman.rs::place_removal_and_retarget_name_all_referring_containers,
-review
-
-### R-2TAVV: The credential guard serves both providers
-
-enforced_by:
-test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::container_connections_resolve_shared_recipe_selections_and_delivery_records,
 review
 
 ### R-KTG9B: Sandbox-session ownership

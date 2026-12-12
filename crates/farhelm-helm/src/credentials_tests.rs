@@ -419,13 +419,13 @@ async fn raw_upgrade_state(
 /// definitions (null-valued ones included, which is how a schema 106 helm
 /// saved every recipe without a login), keeping their other fields, and
 /// leaves recipes without them, malformed definitions and every `state_json`
-/// byte for byte; in delivery records drops `codex_auth` (again null-valued
-/// included, as every schema 106 record carried it), turns Claude and Codex
-/// launch Subscription stamps into null and legacy Subscription stamps into
-/// `"Absent"`, keeping the home, Endpoint, Cleared, GitHub and onboarding
-/// fields, and leaves records without any removed key or stamp, null and
-/// malformed records byte for byte.
-/// Replaying the step through a version-only rewind changes nothing.
+/// byte for byte. In delivery records schema 107 drops `codex_auth` (even
+/// when null), turns launch Subscription stamps into null and legacy
+/// Subscription stamps into `"Absent"`. Schema 109 also invalidates Cleared
+/// and Endpoint Claude launch stamps on recipe hosts, since either could
+/// predate an unrecorded subscription delivery. Unrelated fields survive,
+/// and records needing no change, null and malformed records stay byte for
+/// byte. Replaying the steps through a version-only rewind changes nothing.
 #[farhelm_testtrace::test]
 async fn schema_107_drops_subscription_logins_and_preserves_everything_else() {
     let (dir, store) = store().await;
@@ -514,8 +514,8 @@ async fn schema_107_drops_subscription_logins_and_preserves_everything_else() {
 
     // Delivery records: every Subscription shape, an endpoint-only record as a
     // schema 106 helm wrote it (with a null `codex_auth`), the same record
-    // without that key (untouched), a host never delivered to, and a corrupt
-    // record.
+    // without that key, two already unknown Claude launch stamps (null and
+    // missing), a host never delivered to, and a corrupt record.
     let subscription = serde_json::json!({"Subscription": {"name": "claude-work", "revision": 2, "incarnation": "fixture-claude"}});
     let endpoint = serde_json::json!({"Endpoint": {"base_url": "https://codex.example/v1", "credential": ["api-work", 1, "fixture-api"]}});
     let subscribed_record = serde_json::json!({
@@ -548,6 +548,8 @@ async fn schema_107_drops_subscription_logins_and_preserves_everything_else() {
         Some(codex_shaped_record.to_string()),
         Some(endpoint_record.to_string()),
         Some(modern_record.to_string()),
+        Some(r#"{ "claude_environment": null, "claude": "Cleared" }"#.into()),
+        Some(r#"{ "claude": "Cleared" }"#.into()),
         None,
         Some("{\"codex_auth\": not JSON".to_string()),
     ];
@@ -584,6 +586,13 @@ async fn schema_107_drops_subscription_logins_and_preserves_everything_else() {
         .await
         .unwrap();
     let (catalog_before, recipes_before, hosts_before) = raw_upgrade_state(&store).await;
+    for host in &hosts {
+        assert!(
+            hosts_before.contains(host),
+            "premise: record for host {}",
+            host.0
+        );
+    }
     assert_eq!(
         catalog_before.len(),
         4,
@@ -663,16 +672,21 @@ async fn schema_107_drops_subscription_logins_and_preserves_everything_else() {
     fields.remove("codex_auth");
     fields.insert("codex".into(), "Absent".into());
     fields.insert("codex_environment".into(), serde_json::Value::Null);
+    fields.insert("claude_environment".into(), serde_json::Value::Null);
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&record(1).unwrap()).unwrap(),
         expected
     );
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&record(2).unwrap()).unwrap(),
-        serde_json::from_str::<serde_json::Value>(modern_record).unwrap(),
-        "only the null codex_auth key goes"
-    );
-    for (index, planted) in records.iter().enumerate().skip(3) {
+    let mut expected = serde_json::from_str::<serde_json::Value>(modern_record).unwrap();
+    expected["claude_environment"] = serde_json::Value::Null;
+    for index in [2, 3] {
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&record(index).unwrap()).unwrap(),
+            expected,
+            "record {index}"
+        );
+    }
+    for (index, planted) in records.iter().enumerate().skip(4) {
         assert_eq!(&record(index), planted, "record {index}");
     }
     assert_eq!(records_after.len(), hosts_before.len());
