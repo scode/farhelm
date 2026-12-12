@@ -75,9 +75,10 @@
 //!   marks cleared once it finishes. A row shows "Restarting…" or "Replacing…" once its request has waited two seconds
 //!   ([`super::outcome::row_wait_line`]), and a Replace's YOLO question asks on its row ([`super::replace_yolo`]).
 //! - **What it leaves out.** A retired containerized session, silently and keeping its mark, as Stop leaves it.
-//!   A session that needs a launch edit keeps its mark too but gets a line pointing to Replace with. Other omissions
-//!   include a session whose environment is being deleted, with that reason; one suspended, stopped or changing, with
-//!   [`ENVIRONMENT_FROZEN`]'s line; one already starting (a second press), silently; and, at its turn, one whose
+//!   A session that needs a launch edit keeps its mark too but gets a line pointing to Replace with. An environment
+//!   can exclude a row both when the bar draws and when the press arrives. Show the deletion reason or, for a
+//!   suspended, stopped or changing environment, [`ENVIRONMENT_FROZEN`]. Keep the drawn reason if it reconnected.
+//!   Other omissions include a row already starting (a second press), silently, and, at its turn, one whose
 //!   commands are refused ([`not_started`]), one that changed since the press ([`CHANGED_WHILE_WAITING`]), or any row
 //!   while a host change is in flight ([`super::menu::refuse_for_host_change`]). While a host change is in flight the
 //!   bar draws it busy with that reason ([`super::menu::launch_wait`]), and while no target could start it draws it
@@ -493,9 +494,9 @@ struct StartTarget {
     host: i64,
     /// Rows the batch can't replace keep their marks and show the reason alongside the row.
     how: Result<How, CannotStart>,
-    /// Whether its environment was frozen or being deleted when the bar drew ([`frozen_or_deleting`]), so that the bar
-    /// can tell whether any target can start at all ([`DrawnStart::unavailable`]). The press reads it again.
-    held_back: bool,
+    /// [`DrawnStart::unavailable`] counts this row as unavailable, but another row can enable the button.
+    /// Keep the reason for staying out even if the environment reconnects before the click reaches the bar.
+    environment_refusal: Option<&'static str>,
 }
 
 /// A held or sent row of a bulk Restart/Replace: a [`StartTarget`] that gets a request, with what its turn needs to
@@ -552,10 +553,13 @@ const MIXED_REFUSALS: &str = "None of the marked sessions can start from here. U
 pub(super) const ENVIRONMENT_FROZEN: &str =
     "not started, its environment is suspended, stopped or changing. Resume it, then try again.";
 
-/// Whether the environment of the session `collections` files under `row` is being deleted, or is suspended, stopped
-/// or changing ([`super::environment::Environment::frozen`]): the supervisor's lifecycle verbs are withheld there.
-fn frozen_or_deleting(row: &SessionRow, collections: &Collections) -> bool {
-    Environment::of(row, collections).is_some_and(|environment| environment.frozen())
+/// Why Restart/Replace leaves this environment out. Deletion counts as frozen too, but telling the user to
+/// resume an environment being deleted would be wrong.
+fn start_refusal(environment: Environment<'_>) -> Option<&'static str> {
+    if let Some(deleting) = environment.deleting() {
+        return Some(deleting.help);
+    }
+    environment.frozen().then_some(ENVIRONMENT_FROZEN)
 }
 
 /// Whether `row` is a session a bulk Restart/Replace is for: its status is an ended one (stopped, exited, interrupted
@@ -591,7 +595,7 @@ impl DrawnStart {
                     key: key.clone(),
                     host: row.host,
                     how: How::of(row, skipped),
-                    held_back: frozen_or_deleting(row, collections),
+                    environment_refusal: Environment::of(row, collections).and_then(start_refusal),
                 })
             })
             .collect();
@@ -607,10 +611,10 @@ impl DrawnStart {
     pub(super) fn unavailable(&self) -> Option<&'static str> {
         let mut reason = None;
         for target in &self.targets {
-            let why = match (target.held_back, target.how) {
-                (false, Ok(_)) => return None,
-                (false, Err(CannotStart::NeedsEdit(why))) => why,
-                (true, _) | (false, Err(CannotStart::WouldEnd)) => NONE_CAN_START,
+            let why = match (target.environment_refusal, target.how) {
+                (None, Ok(_)) => return None,
+                (None, Err(CannotStart::NeedsEdit(why))) => why,
+                (Some(_), _) | (None, Err(CannotStart::WouldEnd)) => NONE_CAN_START,
             };
             reason = Some(match reason {
                 Some(previous) if previous != why => MIXED_REFUSALS,
@@ -1213,13 +1217,11 @@ impl SessionList {
                 Ok(how) => (how.work(), how.label()),
                 Err(_) => (Work::Replace, How::REPLACE),
             };
-            // Read now rather than when the bar drew: an environment that began deleting, suspended or started
-            // changing since would refuse the request anyway, and its line says why where the helm's would not.
-            let refusal = super::environment::deleting_reason(key, cx).or_else(|| {
-                super::environment::of_key(key, cx)
-                    .is_some_and(|environment| environment.frozen())
-                    .then_some(ENVIRONMENT_FROZEN)
-            });
+            // The live registry can still rule a row out, but it can't add one to the batch the user saw.
+            // Prefer current advice when both exclude it. Deletion may have started since suspension.
+            let refusal = super::environment::of_key(key, cx)
+                .and_then(start_refusal)
+                .or(target.environment_refusal);
             match (refusal, target.how) {
                 (Some(reason), _) => leave_line(key, work, label, reason, cx),
                 (None, Err(CannotStart::WouldEnd)) => {

@@ -9,7 +9,10 @@
 //! means to answer, and never answers one past a request it is holding.
 
 use farhelm_helm_client::Method;
+use farhelm_helm_client::collections::decode_changes;
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
+use farhelm_proto::ProviderKind;
+use farhelm_proto::ui_channel::{CollectionChanges, HostStateView};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -17,14 +20,17 @@ use super::bulk::{
     CHANGED_WHILE_WAITING, DELETE_ID, ENVIRONMENT_FROZEN, NONE_CAN_START, REPLACE_WOULD_END,
     START_HELP, START_ID, START_LABEL, STOP_ID,
 };
-use super::environment_tests::{Provider, environment_host, registry, suspended_at};
+use super::environment_tests::{
+    Provider, connected, deleting, environment_host, registry, suspended_at,
+};
 use super::host_rail::tests::hover_help;
 use super::lifecycle_tests::{PERMANENT_REPLACE_ANSWER, drawn_inside, refuse_for_yolo};
 use super::marking::COUNT_ID;
-use super::marking_tests::{click_with, count, ctrl, open_list, requests, start_rename};
+use super::marking_tests::{click_with, count, ctrl, markers, open_list, requests, start_rename};
 use super::menu_tests::{drawn, ended, label_of, snapshot};
 use super::retired_tests::retired;
 use super::tests::{change, listing_meta, selected, session};
+use crate::environment_ui::ProviderUi;
 use crate::launcher::launch_tests::{HostChange, start_host_change};
 use crate::session_list::outcome::PROGRESS_SHOWS_AFTER;
 use crate::test_support::{self, focused_id};
@@ -574,6 +580,112 @@ fn a_session_in_a_frozen_environment_is_left_out_with_its_reason(cx: &mut TestAp
         label_of(cx, "session-outcome-a").as_deref(),
         Some(format!("Restart: {ENVIRONMENT_FROZEN}").as_str())
     );
+}
+
+/// Exercise R-QJK5S and R-2TZ5M by delivering a click to the old bar after the registry changes but before redraw.
+/// Session b keeps the button enabled throughout. Only its Restart should go out. Session a should stay marked
+/// with the reason its Replace was skipped.
+fn start_during_environment_change(
+    cx: &mut TestAppContext,
+    shown: HostStateView,
+    live: HostStateView,
+    skip: bool,
+    reason: &str,
+) {
+    // With confirmations on, an open tab would itself exclude session a. With Skip on, Replace would close it.
+    let tabs = usize::from(skip);
+    let mut state = snapshot(&[(unresumable("a"), tabs), (ended("b").host(1), 0)], skip);
+    state.push(registry(&environment_host(
+        Provider::Sandbox,
+        shown.clone(),
+    )));
+    let (mut fake, _list, cx) = open_list(cx, state);
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    test_support::show_next_frame(cx);
+    assert_eq!(markers(cx), ["a", "b"]);
+    let position = test_support::center(cx, START_ID);
+
+    // push_host would settle the window and replace the listener we want to exercise.
+    let updated = registry(&environment_host(Provider::Sandbox, live.clone()));
+    let changes = decode_changes(CollectionChanges {
+        collection: updated.collection,
+        meta: updated.meta,
+        upsert: updated.entries,
+        remove: Vec::new(),
+    })
+    .unwrap();
+    cx.update(|window, cx| {
+        assert_eq!(
+            super::environment::of_key("a", cx).unwrap().host.state,
+            shown
+        );
+        let store = crate::session::current_store(cx).unwrap();
+        store.update(cx, |store, cx| store.apply(&changes, cx));
+        assert_eq!(
+            super::environment::of_key("a", cx).unwrap().host.state,
+            live
+        );
+        test_support::click_before_redraw(position, window, cx);
+    });
+    test_support::settle(cx);
+    let sent = settle_queries(&mut fake);
+    assert_eq!(paths(&sent), ["/api/sessions/b/restart"]);
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!("Replace: {reason}"))
+    );
+    fake.reply(sent[0].id, 200, Some(json!({})));
+    test_support::settle(cx);
+    assert_eq!(markers(cx), ["a"]);
+}
+
+/// A sandbox can reconnect without a user action in Farhelm. Its ended session must stay out of the
+/// displayed batch even when nothing else would prevent Replace.
+#[gpui::test]
+fn a_reconnect_before_redraw_cannot_add_a_replace(cx: &mut TestAppContext) {
+    start_during_environment_change(cx, suspended_at(0), connected(), false, ENVIRONMENT_FROZEN);
+}
+
+/// Skipping confirmations lets Replace close an open tab only on a session the bar offered to replace.
+#[gpui::test]
+fn a_reconnect_before_redraw_cannot_add_a_replace_with_confirmations_skipped(
+    cx: &mut TestAppContext,
+) {
+    start_during_environment_change(cx, suspended_at(0), connected(), true, ENVIRONMENT_FROZEN);
+}
+
+/// Use a synthetic reversal of deletion to distinguish the saved deletion message from the generic advice
+/// to resume a frozen sandbox. Even without a live refusal the marked session must keep the deletion message.
+#[gpui::test]
+fn a_reconnect_before_redraw_keeps_the_deletion_reason(cx: &mut TestAppContext) {
+    start_during_environment_change(
+        cx,
+        deleting(None),
+        connected(),
+        false,
+        ProviderUi(ProviderKind::Tensorlake).session_deleting_help(false),
+    );
+}
+
+/// A user can't resume a sandbox once deletion starts. If both frames exclude the session, its row should
+/// explain the deletion even though the button was drawn while the sandbox was suspended.
+#[gpui::test]
+fn deletion_before_redraw_supersedes_the_advice_to_resume(cx: &mut TestAppContext) {
+    start_during_environment_change(
+        cx,
+        suspended_at(0),
+        deleting(None),
+        false,
+        ProviderUi(ProviderKind::Tensorlake).session_deleting_help(false),
+    );
+}
+
+/// A session the bar offered to replace still has to pass the live check if its sandbox suspends before
+/// the click. The other session can restart independently.
+#[gpui::test]
+fn a_suspension_before_redraw_still_prevents_replace(cx: &mut TestAppContext) {
+    start_during_environment_change(cx, connected(), suspended_at(0), false, ENVIRONMENT_FROZEN);
 }
 
 /// Why this matters: Restart and Replace start a session, and R-0762X says launches and changes to the host registry

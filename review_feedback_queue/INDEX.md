@@ -143,9 +143,6 @@ consequences.
   ignores the supervisor's `screen_yolo` latch for Antigravity (ACP), leaving a green Guarded shield on rows and on
   prompt approval cards targeting an escalated session (borderline `highest`/`high`).
 
-- [`trailing-bulk-held-back-replace.md`](trailing-bulk-held-back-replace.md) — Bulk Restart/Replace can delete a session
-  shown as excluded if its sandbox reconnects before the click takes effect.
-
 - [`trailing-clear-mode-reply.md`](trailing-clear-mode-reply.md) — A malformed mode reply can release queued prompts
   without confirmation that Guarded mode took effect.
 
