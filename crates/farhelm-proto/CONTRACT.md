@@ -1,7 +1,7 @@
 +++
 summary = "The helm-supervisor wire protocol (hello and skew, framing, multiplexing and flow control, request/reply and upcall vocabulary, TCP relay and file-read channels, session identity types, the rule that every wire type exists once, here) and the disposable-environment vocabulary (ProviderKind static policy, recipe shapes and validation grammar)."
 exports = ["crates/farhelm-proto/src/grid","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
-implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","security","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core","direct-agents","session-view","sessions-restart","harness-grok","agent-integration","notifications-notices"]
+implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","security","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core","direct-agents","session-view","sessions-restart","session-list","sessions-delete","destructive-consent","harness-grok","agent-integration","notifications-notices"]
 mixed = ["crates/farhelm-proto/src","crates/farhelm-proto/src/ui_channel"]
 
 [[owns]]
@@ -146,6 +146,10 @@ on them.
 
 **Session fields**
 
+- R-M429Y: Marked Restart and both halves of marked Replace carry the batch precondition through every YOLO answer.
+  Omission means an individual action. The supervisor refuses a changed action at dispatch. Before each half of Replace
+  it drains pending reports and refuses a resumable or unverifiable source. Require the same Delete guard before
+  creation and enforce that guard at deletion (fields and version gate in detail).
 - R-5T2HF: SessionInfo.last_activity_at is unix seconds of the last observed agent terminal change, or protocol event
   for a directly integrated agent; absent decodes to 0, meaning unknown, never 1970, and a receiver then falls back to
   `created_at` for the displayed age.
@@ -461,6 +465,27 @@ This is separate from a terminal's pause deadline and from an upload's progress 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/connection.rs::drain_writer_aborts_and_awaits_on_sustained_no_progress,
 test:crates/farhelm-supervisor/src/service/connection.rs::drain_writer_waits_through_progress_and_returns_on_completion,
+review
+
+### R-M429Y: Restart/Replace on marked sessions
+
+For R-CH7N8 and R-T6SEX, `bulk` on the restart or replace body survives a YOLO answer, including a guarded Replace that
+supplies a new launch. The helm sets `RestartSession.bulk` for Restart. For Replace, `CreateSession.bulk_replace` names
+the source on that supervisor and carries its Delete guard. `DeleteSession.bulk_replace` asks for the eligibility check
+again alongside the ordinary guard on that source. Omission means an individual action.
+
+The supervisor checks the marked session is still eligible at dispatch. Before each half of Replace it drains pending
+conversation reports and refuses a resumable or unverifiable source. Before creation the Delete guard must still match.
+After creation the original guard limits what Delete can stop. A tab closing in the meantime need not leave two
+sessions. The hello excludes older peers (R-BHMV9) because one ignoring these fields could erase a resumable session.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::bulk_replace_checks_the_live_offer_before_creating,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_forwards_its_source_delete_precondition,
+test:crates/farhelm-helm/src/sessions_tests.rs::restart_session_conflict_reaches_the_caller_as_409_with_its_message,
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::bulk_replace_keeps_a_session_whose_first_report_is_waiting_at_exit,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::bulk_replace_keeps_the_source_on_a_retry_and_on_a_late_resume,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::bulk_restart_refuses_a_live_idle_agent,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_that_can_continue_nothing_withdraws_restart_and_keeps_the_capture,
 review
 
 ### R-5T2HF: Last activity

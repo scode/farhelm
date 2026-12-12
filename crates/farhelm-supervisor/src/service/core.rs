@@ -4878,7 +4878,8 @@ pub(crate) fn notification_cell()
 /// | 6 | `sessions` |
 ///
 /// The create chain: `intent_locks` (intent key), then
-/// `working_copy_operations`; then, when retrying an earlier attempt, the created session's own lifecycle
+/// `working_copy_operations`, then the source lifecycle claim for a bulk
+/// replacement check (released before create), or on a retry the created session's own lifecycle
 /// claim (for a takeover, through the takeover transaction and its map
 /// removal; for a refusal the retry's validation retains, through that
 /// refusal's settlement and publication); then rows 5 and 6 above. Directory admission comes before any lifecycle
@@ -4891,8 +4892,8 @@ pub(crate) fn notification_cell()
 ///
 /// Branches off the chains, each ordered only against what it names:
 ///
-/// - A lifecycle claim before `capture.lock`, the capture pass's own mutex
-///   (restart asks for an immediate capture). A pass then takes `sessions`
+/// - A lifecycle claim before `report_drain` (Restart and bulk Replace
+///   wait for pending reports). A drain then takes `sessions`
 ///   and per-session `capture_locks`. Lifecycle work may also take a
 ///   `capture_locks` claim directly, briefly; report and capture work never
 ///   takes a lifecycle claim, so those edges only run one way.
@@ -4913,7 +4914,7 @@ pub(crate) fn notification_cell()
 ///   alongside `admission`.
 /// - `sampling_admission`: taken at the top of a ticker pass with nothing
 ///   else held, and kept across the pass, which takes `sessions`, lifecycle
-///   claims (work-start persistence, tab reaping), and `capture.lock`.
+///   claims (work-start persistence, tab reaping), and `report_drain`.
 /// - `host_scan`, in the create chain after `working_copy_operations` and
 ///   before `sessions`: a create starting its agent in a terminal host
 ///   holds it shared from just before the host's first stage starts until
@@ -5390,6 +5391,8 @@ pub struct Supervisor {
     /// that republishes or removes the same entry (see
     /// [`Supervisor::rename_session`]).
     ///
+    /// A bulk Replace's create claims the source while checking that
+    /// session's offer and releases it before creating the new session.
     /// A CREATE takes one on the session it creates only when retrying an
     /// earlier attempt, in two cases. On the takeover path it covers the two
     /// steps that reclaim an existing session's identities: the takeover
@@ -5569,6 +5572,8 @@ pub struct Supervisor {
     /// the same slot, and a drain can treat a taken slot it finds at its
     /// start as a leftover of a supervisor that died mid-drain. Ordinary
     /// passes skip the drain while another holds this rather than waiting.
+    /// Bulk Replace retains it across its source's offer read, so a
+    /// concurrent drain cannot hide a pending report in a private slot.
     pub(super) report_drain: tokio::sync::Mutex<()>,
     /// The sole sender is owned here: its closure wakes the report watcher when
     /// the last supervisor reference disappears, even with no filesystem events.
@@ -8767,7 +8772,8 @@ impl Supervisor {
         let guards = self
             .admit_create(claim.as_ref().map(|claim| claim.intent_key.as_str()))
             .await?;
-        self.create_session_admitted(inputs, claim, guards).await
+        self.create_session_admitted(inputs, claim, guards, None)
+            .await
     }
 
     /// Acquire create admission: the request's intent key, then the host-wide
@@ -9221,6 +9227,7 @@ impl Supervisor {
                 dedup_scope: reservation.dedup_scope,
             }),
             guards,
+            None,
         )
         .await
         .map(|session| (Some(session), None))
@@ -9241,6 +9248,37 @@ impl Supervisor {
         Ok(())
     }
 
+    /// Check a create that would actually launch, with directory admission
+    /// held. A keyed replay can still answer after the environment seals.
+    /// For a launch, the seal must win over a missing source. A concurrent
+    /// last-session Delete can have both sealed and removed it, and only
+    /// Sealed tells the helm the environment is being destroyed.
+    async fn check_create_launch(
+        &self,
+        bulk_replace: Option<farhelm_proto::BulkReplace>,
+    ) -> anyhow::Result<()> {
+        self.refuse_when_sealed()?;
+        if let Some(source) = bulk_replace {
+            // Release this claim before the new session's launch. Delete
+            // takes it again to check the source just before teardown.
+            let _source = self.lifecycle_locks.claim(&source.session_id).await;
+            let entry = self
+                .sessions
+                .lock()
+                .await
+                .get(&source.session_id)
+                .cloned()
+                .ok_or_else(|| {
+                    RequestError::new(
+                        ErrorKind::Conflict,
+                        "The original session is no longer available. Check the session list.",
+                    )
+                })?;
+            self.check_bulk_replace(&entry, Some(source.guard)).await?;
+        }
+        Ok(())
+    }
+
     /// Resolve or launch under admission already held by the caller.
     /// The wire path constructs its fingerprint only after protected inherited
     /// resolution; internal callers use `create_session` to acquire the same
@@ -9250,6 +9288,7 @@ impl Supervisor {
         inputs: CreateInputs<'_>,
         claim: Option<IntentClaim>,
         guards: CreateGuards,
+        bulk_replace: Option<farhelm_proto::BulkReplace>,
     ) -> anyhow::Result<SessionInfo> {
         // Recovery callers share this gate with direct creates. An accepted
         // old reservation is no longer authority to launch the retired model.
@@ -9269,10 +9308,7 @@ impl Supervisor {
         // digest of the agent's request, before any resolution at all.)
         let fresh = inputs.github_checkout.is_some();
         let Some(claim) = claim else {
-            // The one create door every create passes (the helm's own,
-            // Replace's replacement, agent spawns and creates, checkout
-            // recovery), with directory admission already held.
-            self.refuse_when_sealed()?;
+            self.check_create_launch(bulk_replace).await?;
             let request = self
                 .validate_create(inputs)
                 .await
@@ -9300,10 +9336,20 @@ impl Supervisor {
                 identity: new_session_identity(),
             },
         };
-        // After resolution, so a keyed replay that only answers a session
-        // that already exists still answers; anything that would launch,
-        // a first attempt or a retry's relaunch, is refused.
-        self.refuse_when_sealed()?;
+        // A retry that would relaunch needs the same checks as a fresh
+        // create, even though its earlier attempt passed them.
+        if let Err(refusal) = self.check_create_launch(bulk_replace).await {
+            // A bulk source conflict spends a new key just like any other
+            // validation refusal. Sealed records nothing. Leave a pending
+            // retry alone too. Rolling it back here could erase a checkout
+            // before validate_retry has established what must be retained.
+            if matches!(&reserved, Reserved::New { .. })
+                && error_kind(&refusal) == ErrorKind::Conflict
+            {
+                return self.record_refused_create(&reserved, refusal).await;
+            }
+            return Err(refusal);
+        }
         let validated = match &reserved {
             Reserved::Retry(reservation) => self.validate_retry(inputs, reservation).await,
             _ => self.validate_create(inputs).await,
@@ -12795,6 +12841,7 @@ impl Supervisor {
     ) -> anyhow::Result<SessionInfo> {
         self.restart_session_named(
             session_id,
+            false,
             stop_if_running,
             restart_with,
             expected_launch,
@@ -12813,6 +12860,7 @@ impl Supervisor {
     pub(crate) async fn restart_session_named(
         self: &Arc<Self>,
         session_id: &str,
+        bulk: bool,
         stop_if_running: bool,
         restart_with: Option<SessionLaunch>,
         expected_launch: Option<SessionLaunch>,
@@ -12970,6 +13018,16 @@ impl Supervisor {
             )
             .into());
         };
+        // An idle session can restart unasked on its own. A batch never
+        // included a live, idle session, so refuse if one started while
+        // this row waited, even when that agent is doing no work.
+        if bulk && !super::status::entry_info(&entry).bulk_startable() {
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                "The session changed while it waited. Check its status before restarting.",
+            )
+            .into());
+        }
         // A directly integrated agent whose current run is known to continue
         // no conversation is not offered Restart (R-3XDE5), as the listing
         // says (`status::entry_restart_offer`). Every Restart of the same
@@ -14159,6 +14217,86 @@ impl Supervisor {
         }
     }
 
+    /// A bulk Replace is conditional on the source still having no Resume
+    /// offer. The caller holds its lifecycle claim. That keeps the launch
+    /// stable, but reports can still commit while the claim is held.
+    /// Check once at create admission and again at the last point where
+    /// Delete can leave the source untouched. Only create passes the
+    /// displayed guard for an exact match. Delete has already checked
+    /// the upper bound on what it can stop under this same claim.
+    pub(super) async fn check_bulk_replace(
+        &self,
+        entry: &Arc<SessionEntry>,
+        guard: Option<farhelm_proto::DeleteGuard>,
+    ) -> Result<(), RequestError> {
+        let uncertain = || {
+            RequestError::new(
+                ErrorKind::Conflict,
+                "Farhelm couldn't verify whether the original session can resume. Check the session list and try again.",
+            )
+        };
+        let id = &entry.info.id;
+        let _drain = self.report_drain.lock().await;
+        let dir = self.drain_before_bulk_replace(entry).await?;
+        self.commit_direct_conversation(entry).await;
+
+        // Both admissions above take the capture claim themselves. Take
+        // it only now, to read the same durable offer Restart would use
+        // and the current listing without a commit between them.
+        let _capture = self.capture_locks.claim(id).await;
+        let snapshot = self.session_snapshot(id).await.map_err(|error| {
+            warn!(session = %id, %error, "could not check the original session's restart offer");
+            uncertain()
+        })?.filter(|row| row.generation == entry.generation)
+            .ok_or_else(uncertain)?;
+        if !super::report_files::reports_settled(&dir).await || !self.may_record() {
+            return Err(uncertain());
+        }
+        if let Some(direct) = &entry.direct {
+            // Without a link or a known exit, the host could still
+            // have a conversation the supervisor hasn't seen.
+            // A runtime withholds its conversation during replay. A
+            // failed write or a report arriving during the store read
+            // can also leave an accepted identity ahead of the row.
+            // Error by itself is fine, even with a live process, when
+            // the displayed Delete guard allows stopping it.
+            let run = direct.carried_run();
+            let status = direct.status();
+            if direct_agent_running(&status).is_none()
+                || (run.replaying && !status.host_missing())
+                || run.conversation.as_deref().is_some_and(|conversation| {
+                    snapshot.captured_conversation.as_deref() != Some(conversation)
+                        && crate::agent_kind::accepts_reported_conversation(
+                            entry.snapshot.kind,
+                            conversation,
+                        )
+                })
+            {
+                return Err(uncertain());
+            }
+        }
+        let mut info = super::status::entry_info(entry);
+        // A missing terminal usually means an ended session. An
+        // unconfirmed launch can also have no terminal, and its agent
+        // may still be running even though the listing has no handle.
+        if info.status == SessionStatus::Unknown && terminal_less_launch_may_be_live(entry) {
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                "Farhelm couldn't confirm the original session's launch. Check the session before replacing it.",
+            ));
+        }
+        // A direct agent can rule out continuing a conversation an
+        // earlier run captured. Its stored offer alone would say Resume.
+        if snapshot.restart_offer.can_restart() && !super::status::continues_no_conversation(entry)
+        {
+            info.restart_offer = snapshot.restart_offer;
+        }
+        if let Some(reason) = info.bulk_replace_refusal(guard) {
+            return Err(RequestError::new(ErrorKind::Conflict, reason));
+        }
+        Ok(())
+    }
+
     /// What of this session is still alive right now beyond what `guard`
     /// allows a delete to stop, phrased as the reason the delete refuses, or
     /// `None` when nothing is.
@@ -14193,7 +14331,7 @@ impl Supervisor {
     ///
     /// Returns the settled hosts with a `None` answer only, for the teardown
     /// to use as the delete goes ahead
-    /// (`Supervisor::teardown_session_with_hosts`), so that one delete
+    /// (`Supervisor::prepare_teardown`), so that one delete
     /// settles each record once and its budget runs from that settling;
     /// `None` with a refusal, or when nothing was settled.
     pub(crate) async fn still_alive_for_delete(
@@ -21862,6 +22000,7 @@ pub(crate) mod tests {
             async move {
                 sup.restart_session_named(
                     &id,
+                    false,
                     true,
                     Some(replacement),
                     None,
@@ -22123,6 +22262,7 @@ pub(crate) mod tests {
             // it. Establish the positive case before disabling this same asset.
             sup.restart_session_named(
                 &created.id,
+                false,
                 true,
                 Some(launch.clone()),
                 None,
@@ -22192,6 +22332,7 @@ pub(crate) mod tests {
         let error = sup
             .restart_session_named(
                 &created.id,
+                false,
                 true,
                 Some(launch.clone()),
                 None,
@@ -22235,6 +22376,7 @@ pub(crate) mod tests {
         std::fs::remove_file(&obstruction).expect("remove the deliberate collision");
         sup.restart_session_named(
             &created.id,
+            false,
             true,
             Some(launch),
             None,
@@ -23765,6 +23907,7 @@ pub(crate) mod tests {
                 let refusal = sup
                     .restart_session_named(
                         id,
+                        false,
                         true,
                         new_launch,
                         Some(launch.clone()),
@@ -28288,6 +28431,7 @@ exit 1
         handle_control(
             &sup,
             ControlMsg::CreateSession {
+                bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
                 prompt: None,
@@ -29520,6 +29664,7 @@ exit 1
                 },
                 Some(retry_claim),
                 guards,
+                None,
             )
             .await
             .expect_err("a retired pending retry must be refused without ordinary rollback");
@@ -29962,6 +30107,7 @@ exit 1
         let mut tasks = tokio::task::JoinSet::new();
         let launch_dir = state.path().join("launch");
         let request = |req_id: u64, yolo: bool| ControlMsg::CreateSession {
+            bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
             prompt: None,
@@ -30344,6 +30490,7 @@ exit 1
         let other = "b".repeat(64);
         let request = |req_id: u64, command: &str, key: Option<&str>, digest: &str| {
             ControlMsg::CreateSession {
+                bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
                 prompt: None,
@@ -31056,6 +31203,7 @@ exit 1
             handle_control(
                 &sup,
                 ControlMsg::CreateSession {
+                    bulk_replace: None,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
                     prompt: None,
@@ -31111,6 +31259,7 @@ exit 1
         handle_control(
             &sup,
             ControlMsg::CreateSession {
+                bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
                 prompt: None,
@@ -31177,6 +31326,7 @@ exit 1
         handle_control(
             &sup,
             ControlMsg::CreateSession {
+                bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
                 prompt: None,
@@ -31259,6 +31409,7 @@ exit 1
         let mut channels = ConnectionChannels::default();
         let mut tasks = tokio::task::JoinSet::new();
         let request = |req_id: u64, title: &str| ControlMsg::CreateSession {
+            bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
             prompt: None,

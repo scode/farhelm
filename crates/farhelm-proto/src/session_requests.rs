@@ -124,6 +124,10 @@ pub struct EnvironmentCreateBody {
 /// assertion); a plain Restart sets neither.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RestartSessionBody {
+    /// Identifies a Restart from the marked bar even when the queued row
+    /// has since left the list (R-M429Y, R-3V5KZ).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bulk: bool,
     /// Restart with pins each dispatch to the connection it was prepared against. A plain Restart omits this guard.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_incarnation: Option<u64>,
@@ -146,6 +150,10 @@ pub struct RestartSessionBody {
 /// sends the launcher's edited create in `with`, on the source's own host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReplaceSessionBody {
+    /// Identifies a Replace from the marked bar. A guarded YOLO answer
+    /// also supplies `with`, so its presence cannot tell us this (R-M429Y).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bulk: bool,
     /// As [`CreateSessionBody::confirm_yolo`]. For Replace with the helm also
     /// counts `with.confirm_yolo` (either place confirms), so a builder sets
     /// this one and leaves the inner one false.

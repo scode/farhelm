@@ -63,8 +63,8 @@
 //!
 //! - **Restart when possible, Replace when not**, its hover help. Each eligible session gets its own Restart when its
 //!   conversation can be resumed ([`super::restart::offered`]), and its own Replace otherwise ([`How::of`]), so a
-//!   session that can resume is never started over. Each is the request its row's action sends when it asks nothing:
-//!   Restart with the consent of a click that asked nothing, and Replace with the drawn row's Delete guard.
+//!   session that can resume is never started over. Each request carries the consent of a click that asked nothing
+//!   (the drawn row's Delete guard for Replace) and asks the host to check that the batch still offers that action.
 //! - **Asks nothing.** The press runs at once, as a Restart of an ended session does. Since Replace's own question is
 //!   skipped, a row whose Replace would end something it still shows running (a terminal tab, or a live agent beside a
 //!   missing terminal) is left out with [`REPLACE_WOULD_END`]'s line, unless Skip session confirmations is on, when the
@@ -566,7 +566,7 @@ fn frozen_or_deleting(row: &SessionRow, collections: &Collections) -> bool {
 /// confirmations on a Replace that would end it is left out ([`REPLACE_WOULD_END`]). The bar offers the action only while
 /// every marked session it would act on is one ([`super::marking::Projection`]'s `start`).
 pub(super) fn startable(row: &SessionRow) -> bool {
-    row.info.status.has_ended() || row.info.terminal_missing
+    row.info.bulk_startable()
 }
 
 /// The marked bar's authority for one Restart/Replace, as [`DrawnAction`] is for a Stop or a Delete: the store that
@@ -698,11 +698,12 @@ impl Queued {
         }
     }
 
-    /// Whether a start's row changed while it waited for its turn so that it would get something else now (a session
-    /// that resumes now, or runs again, say): then it is not sent and its row says why ([`CHANGED_WHILE_WAITING`]). A
-    /// row that no longer counts as ended or as missing its terminal ([`startable`]), or whose [`How::of`] differs
-    /// from the press's, has changed; a row the store no longer holds is sent all the same, for the helm to answer. A Stop or a Delete
-    /// carries its own preconditions to the helm instead, so it never changes here.
+    /// Refuse locally if the listing already shows that this row would get a different action or guard. This also
+    /// checks the first row, whose offer may have changed since the bar drew.
+    ///
+    /// A filter or a failed listing can hide an admitted row (R-7VQSH). Send its original host-qualified key and
+    /// require the same live check as for a visible row. Even a visible row may still be missing a conversation
+    /// report that's waiting at the supervisor.
     fn changed_since_press(&self, cx: &App) -> bool {
         let Queued::Start(start) = self else {
             return false;
@@ -714,7 +715,11 @@ impl Queued {
             .read(cx)
             .collections()
             .get::<SessionRow>(&start.key)
-            .is_some_and(|row| !startable(row) || How::of(row, start.skipped) != Ok(start.how))
+            .is_some_and(|row| {
+                row.host != start.host
+                    || !startable(row)
+                    || How::of(row, start.skipped) != Ok(start.how)
+            })
     }
 
     /// Refuse a start while a host change is in flight, leaving the row the reason ([`menu::refuse_for_host_change`]),
@@ -740,7 +745,7 @@ impl Queued {
             Queued::Lifecycle(target) => target.start(then, cx),
             Queued::Start(start) => match start.how {
                 How::Restart { stop_if_running } => {
-                    restart::start(&start.key, stop_if_running, |cx| then(false, cx), cx)
+                    restart::start(&start.key, stop_if_running, true, |cx| then(false, cx), cx)
                 }
                 How::Replace(guard) => replace::start(
                     &start.key,

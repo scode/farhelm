@@ -91,10 +91,11 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 - R-NNPK9: Restart, Restart with, Replace and Replace with stay in the existing sandbox.
 - R-9XTR3: Replace in a sandbox creates the replacement first; removing the source is session-only and never destroys
   the sandbox or files.
-- R-MSM0D: A failed or ambiguous sandbox Replace keeps the sandbox and reports what is known; leftovers or manual
-  recovery are accepted.
-- R-SQ92G: Replace vs Delete race: if the replacement is admitted first, Delete removes only the source; otherwise the
-  seal refuses Replace's create.
+- R-MSM0D: A failed or ambiguous sandbox Replace keeps the sandbox, names it and reports what is known. Leftovers or
+  manual recovery are accepted.
+- R-SQ92G: If the replacement is admitted first, Delete removes only the source and Replace succeeds even if it finds
+  the source already gone. If Delete seals the sandbox first, creation fails and Replace reports the sandbox is being
+  deleted.
 - R-KCWCF: Save as template from an environment launch and bulk Suspend/Resume/Stop and suspend are deferred (not
   offered).
 

@@ -1,6 +1,6 @@
 +++
 summary = "Session routes and per-session byte paths: owner routing with uniform refusal, create (managed checkouts, one-time initial prompt), Restart with, Replace, Delete, best-effort recording of mutation results, browse-directory; the terminal WebSocket relay, attachment uploads, file stat/download/save/open, and desktop loopback tunnel listeners with consent."
-depends = ["crates/farhelm-common","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
+depends = ["crates/farhelm-common","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 implements = ["session-creation","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","checkouts","terminal-core","attachments","file-links","open-url-and-tunnels","session-identity","host-operation-waits","session-list","notifications-notices","session-view","environments-sandbox-sessions","session-status-row","helm-connection","direct-agents","notifications-alerts","harness-cursor","harness-grok","agent-integration","launcher-flow","launch-agent-options","environments-containers","agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","durability-and-upgrades"]
 mixed = ["crates/farhelm-helm/src/sessions"]
 
@@ -105,8 +105,9 @@ The merged list and the viewer marks are the session list module's.
 
 - R-FG7RX: If Replace's create returns the source row itself (an idempotency replay), the route refuses with `Conflict`
   before any bookkeeping.
-- R-WBB7X: A delete failing after a successful create is reported by definiteness: both exist, or the source's fate is
-  unknown; never rolled back or claimed as success.
+- R-WBB7X: If Delete fails after Replace creates, name both sessions by ID. A refused or unsent Delete leaves both.
+  After a lost or unclear reply, say the replacement exists and the original must be checked before another Delete or
+  retry. Never roll back creation or claim success.
 - R-APG16: A Replace's reply carries its source Delete's notice, shown wherever that Delete's result is.
 - R-43TD4: Replace with uses the replace endpoint's optional `with` (a whole `CreateReq`, resolved like a create body);
   absent, it is exactly plain Replace.

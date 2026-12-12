@@ -1118,6 +1118,9 @@ struct UploadProgress {
 /// create in every respect.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CreateExtras {
+    /// A condition on admitting this create on behalf of a marked row.
+    /// The new session never inherits its source's bulk action.
+    pub bulk_replace: Option<farhelm_proto::BulkReplace>,
     /// Helm policy for this start. The supervisor keeps the accepted choice across retries of a pending create.
     pub setup_persistent_hooks: bool,
     /// Instructions for the agent at this start (`ControlMsg::CreateSession::extra_instructions`).
@@ -3293,6 +3296,7 @@ impl SupervisorClient {
             .request(
                 req_id,
                 ControlMsg::CreateSession {
+                    bulk_replace: extras.bulk_replace,
                     setup_persistent_hooks: extras.setup_persistent_hooks,
                     extra_instructions: extras.extra_instructions,
                     named_start: extras.named_start,
@@ -3808,6 +3812,7 @@ impl SupervisorClient {
     ) -> anyhow::Result<SessionInfo> {
         self.restart_session_with_hook_setup(
             id,
+            false,
             stop_if_running,
             with,
             expected_launch,
@@ -3824,6 +3829,7 @@ impl SupervisorClient {
     pub(crate) async fn restart_session_with_hook_setup(
         &self,
         id: &str,
+        bulk: bool,
         stop_if_running: bool,
         with: Option<farhelm_proto::SessionLaunch>,
         expected_launch: Option<farhelm_proto::SessionLaunch>,
@@ -3836,6 +3842,7 @@ impl SupervisorClient {
             .request(
                 req_id,
                 ControlMsg::RestartSession {
+                    bulk,
                     setup_persistent_hooks,
                     extra_instructions,
                     named_start,
@@ -3931,23 +3938,27 @@ impl SupervisorClient {
         id: &str,
         guard: farhelm_proto::DeleteGuard,
     ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
-        self.delete_session_fenced(id, guard, false).await
+        self.delete_session_fenced(id, guard, false, false).await
     }
 
     /// The shared deletion exchange, optionally refusing an active target
     /// request instead of waiting. Agent deletes use this to break crossing
     /// deletes without weakening the credential fence or delaying either reply.
+    /// A batch's Replace also requires that this source still qualifies for
+    /// Replace after the new session started.
     pub(crate) async fn delete_session_fenced(
         &self,
         id: &str,
         guard: farhelm_proto::DeleteGuard,
         refuse_if_agent_request_in_flight: bool,
+        bulk_replace: bool,
     ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
         let req_id = self.req_id();
         match self
             .request(
                 req_id,
                 ControlMsg::DeleteSession {
+                    bulk_replace,
                     req_id,
                     session_id: id.to_string(),
                     only_if_nothing_alive: guard.only_if_nothing_alive(),
@@ -7868,6 +7879,7 @@ mod tests {
                     named_start: None,
                     req_id: 7,
                     session_id: "restarted".to_string(),
+                    bulk: false,
                     stop_if_running: false,
                     with: None,
                     expected_launch: None,

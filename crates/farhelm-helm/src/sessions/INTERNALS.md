@@ -19,8 +19,8 @@ one-time initial prompt, open saved files and keep tunnel listeners.
 
 - R-QT4W7: Replace composes create and delete on one route: live source read, launch copied via `mode_from_source`, one
   `(claim, client)` for both calls.
-- R-JA8WQ: Replace treats `NotFound` from its source removal as success and reports `ErrorKind::Sealed` on its create as
-  "the environment is being deleted".
+- R-JA8WQ: In a session-owned environment, Replace accepts the supervisor's `NotFound` on source removal and reports
+  `Sealed` on create as “being deleted”.
 - R-D3VHJ: UI and agent deletes share the helm's approval denial, teardown and best-effort local cleanup; Replace shares
   the successful local cleanup after inheriting its pin.
 - R-2MM5W: The initial prompt travels beside the reusable launch through `CreateExtras` and `CreateSession` to the

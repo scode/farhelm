@@ -1,5 +1,5 @@
 //! The supervisor's lifecycle verbs with a host terminal behind a session,
-//! against a stand-in host in this test process
+//! usually against a stand-in host in this test process
 //! (`hosts::terminal::test_host`): status and exit recording, the
 //! never-started excerpt, an unreadable host, the ticker's wake on a host
 //! exit, the hook anchor, the hold wait, prompt delivery, Stop of a child
@@ -13,8 +13,9 @@
 //! The stand-in's child is a `sleep` the stand-in owns, so a verb that
 //! kills from the terminal's root reaches only that. The full lifecycle
 //! against real hosts, started from the real `farhelm` binary, is in the
-//! e2e suite (`crates/farhelm/tests/e2e/host_terminals.rs`), since a host
-//! forks and is never started inside a test process.
+//! e2e suite (`crates/farhelm/tests/e2e/host_terminals.rs`). A unit test
+//! that needs to confirm a real host's exit starts a separate process
+//! from the test binary, since a host forks.
 
 use super::*;
 use crate::hosts::terminal::test_host::{
@@ -476,6 +477,240 @@ async fn a_host_agents_hook_anchor_is_its_child() {
         .await
         .expect_err("a row of the old kind");
     assert_eq!(ended.kind, ErrorKind::Conflict, "{}", ended.message);
+}
+
+/// A session that can resume as soon as the supervisor drains its first
+/// report. Record the ancestry while the host's child still runs, so the
+/// ordinary admission path can verify it even after the exit.
+async fn reporting_host(sup: &Arc<Supervisor>) -> (Arc<SessionEntry>, TestHost) {
+    let (host, test_host) = adopt_test_host(None).await;
+    let mut row = host_row("s1", test_host.socket());
+    row.launch = declared_command(
+        "goose {farhelm_args}",
+        LaunchHarness::Goose,
+        Some("goose session --resume --session-id {conversation} {farhelm_args}"),
+    );
+    let mut entry = entry_with(Some(host), LastOutcome::Running);
+    entry.snapshot = IntegrationSnapshot::of(&row.launch);
+    entry.info.launch = row.launch.clone();
+    entry.info.agent_kind = entry.snapshot.kind;
+    let entry = Arc::new(entry);
+    sup.store.insert_session(row, None).await.unwrap();
+    sup.sessions
+        .lock()
+        .await
+        .insert("s1".into(), Arc::clone(&entry));
+    let child = ProcessIdentity::read(test_host.child_pid()).expect("live host child");
+    let report = recorded_report(
+        farhelm_proto::ReportVendor::Goose,
+        TEST_CONVERSATION.into(),
+        "startup",
+        Some(child),
+    );
+    crate::hook_report::write_report(&sup.state_dir, "s1", &report).expect("drop first report");
+    (entry, test_host)
+}
+
+/// A report that arrived after create admission must still save the
+/// source. Fail its first write to distinguish a failed drain from an
+/// empty one, then check that the next Delete finds the report intact,
+/// commits Resume and refuses again.
+#[farhelm_testtrace::test]
+async fn bulk_replace_keeps_the_source_on_a_retry_and_on_a_late_resume() {
+    use crate::service::status::entry_info;
+    use std::sync::atomic::AtomicBool;
+
+    let state = StateDir::new();
+    let fail = Arc::new(AtomicBool::new(true));
+    let first = Arc::clone(&fail);
+    let mut seams = SupervisorSeams::default();
+    seams.faults.capture_store_fault = Some(Arc::new(move |_, _| {
+        anyhow::ensure!(!first.swap(false, Ordering::SeqCst), "first write fails");
+        Ok(())
+    }));
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        dummy_exe(),
+        SupervisorTimeouts::default(),
+        seams,
+    )
+    .await
+    .expect("supervisor");
+    let (entry, test_host) = reporting_host(&sup).await;
+    test_host.exit(0);
+    wait_for(entry.terminal.as_ref().unwrap(), "the agent exit", |host| {
+        matches!(host.liveness(), Liveness::Exited { .. })
+    })
+    .await;
+    let shown = entry_info(&entry);
+    let guard = farhelm_proto::DeleteGuard::NothingAlive;
+    assert_eq!(shown.restart_offer, RestartOffer::NotCaptured);
+    assert_eq!(shown.bulk_replace_refusal(Some(guard)), None);
+    let delete = || {
+        control_reply(
+            &sup,
+            ControlMsg::DeleteSession {
+                req_id: 1,
+                session_id: "s1".into(),
+                bulk_replace: true,
+                only_if_nothing_alive: true,
+                only_if_agent_ended: false,
+                refuse_if_agent_request_in_flight: false,
+            },
+        )
+    };
+    let first = refusal(delete().await, "could not commit the report");
+    assert!(!fail.load(Ordering::SeqCst), "Delete did try the write");
+    assert!(first.contains("conversation reports"), "{first}");
+    assert_eq!(entry_info(&entry).restart_offer, RestartOffer::NotCaptured);
+
+    let second = refusal(delete().await, "the original session can resume");
+    let kept = sup.sessions.lock().await["s1"].clone();
+    let now = entry_info(&kept);
+    assert_eq!(now.restart_offer, RestartOffer::Resume);
+    assert_eq!(Some(second.as_str()), now.bulk_replace_refusal(None));
+    let row = sup.store.session("s1").await.unwrap().unwrap();
+    assert_eq!(
+        row.captured_conversation.as_deref(),
+        Some(TEST_CONVERSATION)
+    );
+}
+
+/// The replacement already exists by the time Delete runs. Closing the
+/// tab shown at admission must not strand the source beside it. A tab
+/// the user didn't agree to stop must still block that same Delete.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn bulk_replace_finishes_when_the_last_tab_closed_after_admission() {
+    use crate::service::status::entry_info;
+    use farhelm_proto::DeleteGuard;
+
+    // A real host can confirm its own shutdown. The stand-in hosts used
+    // for the refusal cases have this test runner's process identity.
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        long_lived_launcher(&state),
+        SupervisorTimeouts::default(),
+        scopeless_seams(),
+    )
+    .await
+    .unwrap();
+    let session = sup
+        .create_session_without_overrides(
+            state.path().to_str().unwrap(),
+            "agent",
+            None,
+            80,
+            24,
+            None,
+        )
+        .await
+        .unwrap();
+    let id = session.id;
+    let host = own_agent_host(&sup, &id, 0).await;
+    assert!(matches!(host.liveness(), Liveness::Running { .. }));
+    let stopped = control_reply(
+        &sup,
+        ControlMsg::StopSession {
+            req_id: 1,
+            session_id: id.clone(),
+            refuse_if_tabs_open: true,
+            refuse_if_agent_running: false,
+        },
+    )
+    .await;
+    assert!(
+        matches!(stopped, ControlMsg::SessionStopped { .. }),
+        "{stopped:?}"
+    );
+    wait_for(&host, "the agent exit", |host| {
+        matches!(host.liveness(), Liveness::Exited { .. })
+    })
+    .await;
+    let entry = sup.sessions.lock().await[&id].clone();
+    let before_tab = DeleteGuard::for_session(&entry_info(&entry));
+    assert_eq!(before_tab, DeleteGuard::NothingAlive);
+    let tab = sup.open_tab(&id).await.unwrap();
+    let shown = entry_info(&entry);
+    let with_tab = DeleteGuard::for_session(&shown);
+    assert_eq!(with_tab, DeleteGuard::AgentEnded);
+    assert_eq!(shown.bulk_replace_refusal(Some(with_tab)), None);
+    {
+        let _lifecycle = sup.lifecycle_locks.claim(&id).await;
+        sup.check_bulk_replace(&entry, Some(with_tab))
+            .await
+            .expect("eligible at admission");
+    }
+    let delete = |guard: DeleteGuard| {
+        control_reply(
+            &sup,
+            ControlMsg::DeleteSession {
+                req_id: 2,
+                session_id: id.clone(),
+                bulk_replace: true,
+                only_if_nothing_alive: guard.only_if_nothing_alive(),
+                only_if_agent_ended: guard.only_if_agent_ended(),
+                refuse_if_agent_request_in_flight: false,
+            },
+        )
+    };
+    let blocked = refusal(delete(before_tab).await, "the tab opened after the press");
+    assert!(blocked.contains("1 terminal tab open"), "{blocked}");
+
+    sup.close_tab(&id, &tab.id).await.unwrap();
+    let now = entry_info(&entry);
+    assert_eq!(DeleteGuard::for_session(&now), before_tab);
+    assert!(
+        now.bulk_replace_refusal(Some(with_tab)).is_some(),
+        "a new create would be refused"
+    );
+    let deleted = delete(with_tab).await;
+    assert!(
+        matches!(deleted, ControlMsg::SessionDeleted { .. }),
+        "{deleted:?}"
+    );
+    assert!(sup.store.session(&id).await.unwrap().is_none());
+    assert!(!sup.sessions.lock().await.contains_key(&id));
+}
+
+/// An idle agent can be restarted individually without a question. If it
+/// came back while waiting for a bulk Restart, it must keep running even
+/// with the originally requested conversation still resumable.
+#[farhelm_testtrace::test]
+async fn bulk_restart_refuses_a_live_idle_agent() {
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let (entry, _test_host) = reporting_host(&sup).await;
+    sup.capture_pass(true).await;
+    entry.run.activity.lock().unwrap().reading.state =
+        crate::agent_kind::screen_reader::ScreenState::Idle;
+    let info = crate::service::status::entry_info(&entry);
+    assert_eq!(info.status, SessionStatus::Idle);
+    assert_eq!(info.restart_offer, RestartOffer::Resume);
+    let reply = control_reply(
+        &sup,
+        ControlMsg::RestartSession {
+            req_id: 1,
+            session_id: "s1".into(),
+            bulk: true,
+            stop_if_running: false,
+            with: None,
+            named_start: None,
+            extra_instructions: None,
+            expected_launch: None,
+            setup_persistent_hooks: Default::default(),
+        },
+    )
+    .await;
+    let message = refusal(reply, "the agent came back");
+    assert!(message.contains("changed while it waited"), "{message}");
+    assert_eq!(session_status(&entry).0, SessionStatus::Idle);
+    assert_eq!(
+        sup.store.session("s1").await.unwrap().unwrap().generation,
+        0
+    );
 }
 
 /// An orderly stop waits for a new host-backed session to hold its version,
@@ -1044,6 +1279,7 @@ async fn delete_s1(sup: &Arc<Supervisor>, guard: farhelm_proto::DeleteGuard) -> 
     control_reply(
         sup,
         ControlMsg::DeleteSession {
+            bulk_replace: false,
             req_id: 1,
             session_id: "s1".to_string(),
             only_if_nothing_alive: guard.only_if_nothing_alive(),

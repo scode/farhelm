@@ -794,6 +794,7 @@ impl LaunchDraft {
     ) -> Option<ReplaceSessionBody> {
         let with = self.create_body(target)?;
         Some(ReplaceSessionBody {
+            bulk: false,
             confirm_yolo: false,
             with: Some(with),
             only_if_nothing_alive: guard.only_if_nothing_alive(),
@@ -821,6 +822,7 @@ impl LaunchDraft {
             RestartBaseline::Command(command) => (None, Some(command)),
         };
         Some(RestartSessionBody {
+            bulk: false,
             expected_incarnation: Some(host.incarnation),
             conversation: self.active_conversation().map(str::to_owned),
             stop_if_running,

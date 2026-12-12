@@ -74,24 +74,16 @@ use crate::session::{self, PerSession};
 
 // ---- What a Delete of a row asks and sends ---------------------------------------------------------------------------
 
-/// Whether `row` shows nothing of the session still running: its agent has ended and it lists no terminal tab. Only
-/// then does Delete go ahead without asking.
+/// An ended agent with no terminal tabs needs no warning about stopping a program. A batch can Replace it
+/// even when confirmations are on.
 pub(super) fn shows_nothing_alive(row: &SessionRow) -> bool {
-    super::stop::shows_agent_ended(row) && row.info.tabs.is_empty()
+    guard(row) == DeleteGuard::NothingAlive
 }
 
-/// The precondition a Delete sends when it goes ahead on `row` as drawn: what the question drawn from that row (or the
-/// absence of one) told the user would be stopped. Nothing alive is [`DeleteGuard::NothingAlive`]; an ended agent with
-/// tabs, a question that warned only about the tabs, is [`DeleteGuard::AgentEnded`]; an agent that has not ended, or
-/// whose status is unknown, is [`DeleteGuard::Unconditional`].
+/// Freeze the guard from the row that supplied the warning, even if the user skipped that warning. Bulk Replace
+/// uses the same rule on the host to check whether the live session would still get this guard.
 pub(super) fn guard(row: &SessionRow) -> DeleteGuard {
-    if shows_nothing_alive(row) {
-        DeleteGuard::NothingAlive
-    } else if super::stop::shows_agent_ended(row) {
-        DeleteGuard::AgentEnded
-    } else {
-        DeleteGuard::Unconditional
-    }
+    DeleteGuard::for_session(&row.info)
 }
 
 /// The question names what Delete will do to the session's terminal tabs and its agent or shell. The three live

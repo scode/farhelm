@@ -1557,6 +1557,7 @@ mod tests {
                 None,
                 farhelm_proto::DeleteGuard::Unconditional,
                 false,
+                false,
             )
             .await
         });

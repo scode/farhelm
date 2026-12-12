@@ -100,6 +100,8 @@ possible_cover: none
 
 ### Modules that hold session-identity promises do not declare that they implement the part.
 
+Remaining scope for `p05/f3` below is (1), (3) and (4). The GUI session list now declares `session-identity`.
+
 Reviewer record `p05/f3` (finding); location: CONTRACT/session-identity.md;
 crates/gui/farhelm-gui/src/approvals/CONTRACT.md:5; crates/farhelm-helm/src/store/CONTRACT.md.
 

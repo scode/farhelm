@@ -19,8 +19,8 @@
 //! anything comes back for it; and the row goes last because a crash that
 //! leaves a listed-but-dead session is recoverable while an unlisted-but-
 //! running agent is not (lore/2026-07-27-m2-process-tree-stop.md). Keeping
-//! the whole sequence in one function is what keeps that ordering
-//! reviewable as a unit instead of interleaved with reply plumbing.
+//! the preflight and teardown together here lets readers check that
+//! ordering without following the reply plumbing.
 //!
 //! What this module deliberately does NOT own is the REQUEST: no reply
 //! channel reaches it, and no reply message is built here. Failures come
@@ -172,9 +172,8 @@ impl ArchiveSkipped {
 }
 
 impl Supervisor {
-    /// [`Self::teardown_session_with_hosts`] settling the session's recorded
-    /// terminal hosts itself, as an unconditional Delete does: for tests,
-    /// which drive the teardown without the request around it.
+    /// Tests drive the two phases together. The request handlers can
+    /// refuse between them.
     #[cfg(test)]
     pub(crate) async fn teardown_session(
         &self,
@@ -182,13 +181,29 @@ impl Supervisor {
         session_id: &str,
         directory_admission: tokio::sync::OwnedMutexGuard<()>,
     ) -> Result<farhelm_proto::SessionDeleteOutcome, TeardownError> {
-        self.teardown_session_with_hosts(entry, session_id, directory_admission, None)
-            .await
+        let prepared = self.prepare_teardown(entry, session_id, None).await?;
+        self.finish_teardown(
+            entry,
+            session_id,
+            directory_admission,
+            prepared,
+            CheckoutDisposition::Archive,
+        )
+        .await
     }
 
-    /// Tear this session down completely: cancel its transfers, kill
-    /// everything it launched, remove its terminal, its files, and its
-    /// row.
+    /// Finish the Delete under the same claims as [`Self::prepare_teardown`].
+    /// Cancel the session's transfers, kill everything it launched, end
+    /// its terminals, settle its checkouts by `disposition`, and remove
+    /// its files and row.
+    ///
+    /// An `Err` from here on is a Delete that failed closed: the row and the
+    /// map entry stay for a retry, even though some processes or files may
+    /// already be gone. A directly integrated agent's runtime, which the
+    /// teardown closes so it can end the agent's host, is then started
+    /// again on the same host, so the kept session can still be watched,
+    /// stopped and deleted again rather than read as a closed runtime until
+    /// the next supervisor start.
     ///
     /// Called under the session's lifecycle claim (the caller's, held
     /// across this whole call) — which is what keeps a concurrent restart
@@ -212,7 +227,8 @@ impl Supervisor {
     /// admission; the cost is that concurrent fresh creates wait, and the
     /// alternative is archiving a directory a create just attached to.
     ///
-    /// The archival contract (Design E): for each working-copy membership
+    /// The archival contract (Design E, [`CheckoutDisposition::Archive`])
+    /// applies to an ordinary Delete. For each working-copy membership
     /// of the deleted session, if OTHER retained member rows remain, the
     /// delete proceeds normally and only the membership is removed. If
     /// this session is the LAST reference, the checkout is archived —
@@ -250,40 +266,41 @@ impl Supervisor {
     /// it resolved to. Both are passed rather than one derived from the
     /// other because the caller has already done that lookup and its
     /// failure (no such session) is a different reply than anything here.
-    ///
-    /// `found` is the session's recorded terminal hosts as a guarded
-    /// delete's guard already settled them (`still_alive_for_delete`), under
-    /// this same lifecycle claim and directory admission, so that one Delete
-    /// settles each record once; `None` settles them here.
-    pub(crate) async fn teardown_session_with_hosts(
+    pub(crate) async fn finish_teardown(
         &self,
         entry: &SessionEntry,
         session_id: &str,
         directory_admission: tokio::sync::OwnedMutexGuard<()>,
-        found: Option<SessionHosts>,
+        prepared: PreparedTeardown<'_>,
+        disposition: CheckoutDisposition,
     ) -> Result<farhelm_proto::SessionDeleteOutcome, TeardownError> {
-        let prepared = self.prepare_teardown(entry, session_id, found).await?;
-        self.finish_teardown(
-            entry,
-            session_id,
-            directory_admission,
-            prepared,
-            CheckoutDisposition::Archive,
-        )
-        .await
+        let finished = self
+            .finish_teardown_steps(
+                entry,
+                session_id,
+                directory_admission,
+                prepared,
+                disposition,
+            )
+            .await;
+        if finished.is_err() {
+            self.reopen_closed_direct_runtime(entry).await;
+        }
+        finished
     }
 
-    /// The first half of [`Self::teardown_session_with_hosts`]: every
-    /// refusal-prone, read-only preflight (the roots of every process to
-    /// sweep, the session's terminal hosts, scope enumeration), with
-    /// nothing changed yet. An `Err` here means nothing was touched and the
+    /// Gather the sweep roots, terminal hosts and scopes for a Delete
+    /// before committing to it. An `Err` here means nothing was touched and the
     /// session is intact. Called under the same lifecycle claim and directory
-    /// admission as the second half, which must follow it under those same
-    /// holds: what this gathered is only true while they are held.
+    /// admission as the second half. If the caller goes ahead, it must
+    /// keep both held or these findings could already be stale.
+    /// `found` carries the hosts a Delete guard already settled under
+    /// those holds so each record is settled once. Otherwise settle them here.
     ///
     /// Split from [`Self::finish_teardown`] so that a caller can decide
     /// something between the two that has to come after every refusal and
-    /// before anything destructive. The environment Delete
+    /// before anything destructive. Bulk Replace checks for a late
+    /// conversation report here. The environment Delete
     /// (`DeleteSessionOrSeal`) records its seal there: a seal written before a
     /// preflight refused would close the environment over a session that then
     /// stays, and one written after the sweep began could be lost to a
@@ -472,42 +489,6 @@ impl Supervisor {
             units,
             container_runtime,
         })
-    }
-
-    /// The second half of [`Self::teardown_session_with_hosts`]: cancel the
-    /// session's transfers, kill everything it launched, end its terminals,
-    /// settle its checkouts by `disposition`, and remove its files and row.
-    /// See that method's docs for the locking, archival and notice contracts,
-    /// which all hold here unchanged.
-    ///
-    /// An `Err` from here on is a Delete that failed closed: the row and the
-    /// map entry stay for a retry, even though some processes or files may
-    /// already be gone. A directly integrated agent's runtime, which the
-    /// teardown closes so it can end the agent's host, is then started
-    /// again on the same host, so the kept session can still be watched,
-    /// stopped and deleted again rather than read as a closed runtime until
-    /// the next supervisor start.
-    pub(crate) async fn finish_teardown(
-        &self,
-        entry: &SessionEntry,
-        session_id: &str,
-        directory_admission: tokio::sync::OwnedMutexGuard<()>,
-        prepared: PreparedTeardown<'_>,
-        disposition: CheckoutDisposition,
-    ) -> Result<farhelm_proto::SessionDeleteOutcome, TeardownError> {
-        let finished = self
-            .finish_teardown_steps(
-                entry,
-                session_id,
-                directory_admission,
-                prepared,
-                disposition,
-            )
-            .await;
-        if finished.is_err() {
-            self.reopen_closed_direct_runtime(entry).await;
-        }
-        finished
     }
 
     /// [`Self::finish_teardown`]'s steps, in order.
@@ -4235,10 +4216,13 @@ mod tests {
             .await;
             let (created, deleted) =
                 tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                    tokio::join!(sup.create_session_admitted(inputs, None, guards), async {
-                        sup.teardown_session(&entry, "s-race", admission.await)
-                            .await
-                    })
+                    tokio::join!(
+                        sup.create_session_admitted(inputs, None, guards, None),
+                        async {
+                            sup.teardown_session(&entry, "s-race", admission.await)
+                                .await
+                        }
+                    )
                 })
                 .await
                 .expect("create and Delete complete");

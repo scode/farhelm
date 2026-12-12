@@ -3252,6 +3252,7 @@ async fn dispatch_agent_create(
             &claim,
             &client,
             crate::sessions::CreateSpec {
+                bulk_replace: None,
                 prompt: resolution.prompt,
                 named_start: dispatch.named_start,
                 cwd: resolution.cwd,
@@ -4321,6 +4322,7 @@ async fn clone_for_agent(
             &claim,
             &client,
             crate::sessions::CreateSpec {
+                bulk_replace: None,
                 prompt: None,
                 named_start: None,
                 cwd,
@@ -8378,6 +8380,7 @@ mod tests {
                 .unwrap();
             let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
             let ControlMsg::DeleteSession {
+                bulk_replace: false,
                 req_id,
                 session_id,
                 only_if_nothing_alive,

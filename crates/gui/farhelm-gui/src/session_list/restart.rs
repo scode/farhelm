@@ -459,11 +459,15 @@ pub(crate) fn confirm(frozen: Frozen, _: &mut Window, cx: &mut App) {
 }
 
 /// The session's plain Restart, `POST /api/sessions/{id}/restart`, whose body is the route's shared client body
-/// ([`RestartSessionBody`], which the helm's tests decode into its own request type) with only the consent set: no
-/// changed launch (that is Restart with), no named conversation and no YOLO consent, which a plain Restart never needs
-/// (it relaunches a choice already made).
-pub(crate) fn command(session: &str, stop_if_running: bool) -> Result<Command, PathError> {
+/// ([`RestartSessionBody`], which the helm's tests decode into its own request type). Only a batch requires the
+/// session still to have ended or lost its terminal. An individual Restart can deliberately stop a running agent.
+pub(crate) fn command(
+    session: &str,
+    stop_if_running: bool,
+    bulk: bool,
+) -> Result<Command, PathError> {
     let request = RestartSessionBody {
+        bulk,
         expected_incarnation: None,
         conversation: None,
         stop_if_running,
@@ -475,7 +479,7 @@ pub(crate) fn command(session: &str, stop_if_running: bool) -> Result<Command, P
         Work::Restart,
         Method::Post,
         ApiPath::api(&["sessions", session, "restart"])?,
-        // Two booleans and unset options always encode, so `json!` (which panics on a failed encode) cannot fail here.
+        // Booleans and unset options always encode, so `json!` (which panics on a failed encode) cannot fail here.
         Some(json!(request)),
         "POST /api/sessions/[session]/restart",
     ))
@@ -488,16 +492,15 @@ pub(crate) fn send(key: &str, stop_if_running: bool, cx: &mut App) {
     if menu::refuse_for_host_change(key, Work::Restart, cx) {
         return;
     }
-    match start(key, stop_if_running, |_| {}, cx) {
+    match start(key, stop_if_running, false, |_| {}, cx) {
         Ok(()) | Err(NotStarted::Retired | NotStarted::Path(_)) => {}
         Err(refused) => tracing::debug!(?refused, "a Restart was not sent"),
     }
 }
 
-/// [`send`] for a caller that has to know what happened: the bulk Restart/Replace of the marked sessions
-/// (`super::bulk`), which shows a refused start on the row and moves its host's queue on when each Restart settles.
-/// Says why nothing was sent, and otherwise starts the wait's clock and runs `then` once the Restart has settled; a
-/// reset drops `then` with the Restart's own waiting.
+/// Start a Restart for [`send`] or the marked sessions (`super::bulk`). The latter sets `bulk` even for a
+/// one-row batch, shows a refused start on the row and advances its host's queue once each Restart settles.
+/// Returns the reason if nothing was sent. Otherwise the reply runs `then` unless a reset drops the wait.
 ///
 /// Unlike [`send`] it does not check for a host change in flight: the caller does, with
 /// [`menu::refuse_for_host_change`], since that refusal leaves its own line on the row and must not be mistaken for the
@@ -505,6 +508,7 @@ pub(crate) fn send(key: &str, stop_if_running: bool, cx: &mut App) {
 pub(super) fn start(
     key: &str,
     stop_if_running: bool,
+    bulk: bool,
     then: impl FnOnce(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<(), NotStarted> {
@@ -513,7 +517,7 @@ pub(super) fn start(
     let session = key.to_owned();
     let started = super::start_request(
         &OpKey::session(key),
-        command(key, stop_if_running),
+        command(key, stop_if_running, bulk),
         cx,
         move |settled, cx| {
             if let Outcome::Done(body) = &settled.outcome {
@@ -796,7 +800,7 @@ mod tests {
     #[test]
     fn a_restart_goes_to_its_sessions_restart_route() {
         for consent in [false, true] {
-            let built = command("a", consent).unwrap();
+            let built = command("a", consent, false).unwrap();
             assert_eq!(built.work(), Work::Restart);
             assert_eq!(built.path().as_str(), "/api/sessions/a/restart");
         }
