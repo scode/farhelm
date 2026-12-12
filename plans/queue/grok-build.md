@@ -2040,3 +2040,84 @@ This does not relax who may report for a session or which conversation a report 
 where 2.x puts it, in addition to what was already required. Restart stays unavailable whenever verification fails, and
 when Grok changes its database or process layout until Farhelm catches up; say so where the user sees Restart withheld.
 Keep all old Grok checks and the separate requirement for proving 1.x compatibility, which this test did not establish.
+
+## Blocked
+
+Blocked on 2026-12-12 (claim 33d6db).
+
+### May Farhelm follow a new conversation Grok opens after showing a Restart error?
+
+You chose a separate Grok Build 2.x agent. Restart must reopen the session's own conversation. You also approved
+checking the reporting process, the exact transcript and both saved session records before stopping the agent. The
+checks can all pass and Grok can still open a new conversation.
+
+On signed-in 2.0.15 I reopened a conversation by its exact ID, including from a clean profile with only those three
+conversation files. When I pointed Grok at a different data directory without that conversation, leaving the original
+files intact, the identical command in the same project showed a lookup error and a picker. Before I touched the picker,
+Grok reported a new conversation with a different ID. Switching back restored the original history. Grok also documents
+this behavior on a lookup timeout. I didn't reproduce a timeout.
+
+The error is visible in Grok. The surprising part is what happens to the **next** Restart. The new report looks just
+like starting a new conversation on purpose. Under the usual rules it displaces the previous target right away. Restart
+becomes unavailable until Grok reports a verifiable conversation again. If the user continues in the new conversation,
+Restart will follow that one. The original files stay on disk but the user may need to reopen the original conversation
+in Grok themselves. A caller restarting from an agent or a marked batch may never see the error in the terminal.
+
+I recommend accepting that narrow limitation and explaining it in the Grok guide. Keep every check before stopping the
+agent. Refuse if Farhelm knows the target is unavailable. Never run a fresh command or retry on a different target. An
+error inside Grok after it starts is the only case at issue. No change to old Grok compatibility. I verified that
+Guarded still asked before an edit on reopening a previously unrestricted conversation under a permissive default. That
+doesn't establish that any old 1.x command works.
+
+The alternative is to defer the switch until Grok has an interactive option that exits on lookup failure. I found none.
+Checking for a changed data directory alone can't prevent a timeout. Ignoring new reports would break tracking when a
+user deliberately changes conversations. No code has shipped.
+
+#### Proposed exception in the Grok rules
+
+No current rule covers this. Add the following, using its assigned ID for “Grok lookup failure” below.
+
+> After Farhelm checks the saved target and invokes Grok Build 2.x with its exact UUID, Grok may visibly report failure
+> and open a new conversation itself. Farhelm follows the usual accepted reports even then. A new selection supersedes
+> the previous target and stays pending until verified. Farhelm never retries with a fresh command or another target.
+> This exception does not apply to old Grok.
+
+#### Changes to the Restart promises
+
+Only the following clauses change. Keep the existing tracking gaps and the missing Claude transcript behavior.
+
+- R-75ND8 currently says “always preserves the conversation, except R-KFY26's missing Claude transcript”. Replace with
+  “always preserves the conversation, except R-KFY26's missing Claude transcript and Grok lookup failure”. In detail
+  replace “The one exception is a Claude session whose reported transcript does not exist, which has nothing to resume
+  and starts fresh (R-KFY26).” with “A Claude session whose reported transcript does not exist has nothing to resume and
+  starts fresh (R-KFY26). Grok Build 2.x itself can open a new conversation after a visible failure (Grok lookup
+  failure).”
+- R-3XDE5 currently says “the one fresh start is R-KFY26's” and “The only case in which Restart starts fresh is
+  R-KFY26's.” Replace with “only R-KFY26 runs a fresh command, see also Grok lookup failure” and “Only R-KFY26 runs a
+  fresh command. Grok Build 2.x may itself open a new conversation after a visible failure (Grok lookup failure).”
+- R-KFY26 currently says “this is the only case in which Restart starts fresh”. Replace with “this is the only case in
+  which Farhelm runs a fresh command on Restart (see also Grok lookup failure)”.
+- R-3VMY2 currently says “(Claude exception in R-KFY26)”. Replace with “(exceptions in R-KFY26 and Grok lookup
+  failure)”. After “Restart resumes exactly that conversation (for example `claude --resume <conversation-id>`).” add
+  “The exceptions are R-KFY26 and Grok lookup failure.”
+- R-NWSAY currently says “R-KFY26's missing Claude transcript is the only case in which Restart starts fresh.” Replace
+  with “Only R-KFY26's missing Claude transcript makes Farhelm run a fresh command. Grok lookup failure is visible.” In
+  detail replace “and that is the only case in which it does” with “and that is the only case in which Farhelm runs a
+  fresh command. Grok lookup failure is visible”.
+
+#### What the warning and Restart should say
+
+On fresh starts Grok reported the ID by the first prompt. The first submission still had no transcript path. The first
+report with the path arrived after the reply. A successful load included the path immediately. Keep the missing-report
+warning a minute after the first qualifying Enter when setup was verified and no ID arrived. A long turn with an ID
+already reported should never cause that warning.
+
+- R-S249S currently says “or says that an installed hook normally reports after the first prompt while the agent is
+  still running.” Replace with “or explains the normal timing while the agent is still running. Antigravity (TUI)
+  normally reports after the first prompt. Grok Build 2.x normally reports its ID at startup. Restart needs the saved
+  records too, normally after the first reply for a new conversation or on load for a saved one.” Keep the approved old
+  Grok exception.
+- R-TPNTJ currently says “The warning names the agent and when it normally reports its conversation, using the same
+  timing as Restart's explanation, and says Restart cannot resume until that report arrives.” Append “For Grok Build 2.x
+  both explanations distinguish the ID from the saved records (R-S249S). Only a missing ID report triggers this
+  warning.”
