@@ -51237,3 +51237,17 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: implemented in `nznvqtxwrzorxxxltsrkzqvmpzptyrlw` on `plan/host-credentials-and-cleanup/04-mac-mounts`
   ([#5322](https://github.com/scode/farhelm/pull/5322/changes)).
+
+## trailing-reused-ssh-master-port-forwards-reason-unstated.md
+
+- Outcome: `fix spec`.
+- Assessment: Reopening within a minute can reuse an old SSH connection. Its existing port forwards persist until it
+  closes, potentially much longer than a minute. Confirmed omission. R-X13TX labels reuse accepted but only ssh.rs
+  explains the socket length tradeoff. New connections disable forwarding. That protection shipped in v0.22.0, before
+  the v0.23.0 upgrade floor (R-Q1FGJ).
+- Decision: Explain which upgrades could do this and why Farhelm kept the same connection name. New connections already
+  disable this feature.
+- Completion criteria: Explain in R-X13TX that renaming the socket would permanently consume another path character, and
+  qualify which old connections could carry forwards.
+- Execution: implemented in `tlpprmyvllvumvqmstwsoumqvvvyrkpl` on `plan/host-credentials-and-cleanup/05-ssh-forwards`
+  ([#5326](https://github.com/scode/farhelm/pull/5326/changes)).
