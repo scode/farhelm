@@ -948,14 +948,6 @@ type CacheLocks = HashMap<HostId, HostLocks>;
 struct HostLocks {
     write: Arc<tokio::sync::Mutex<()>>,
     ssh_route: Arc<tokio::sync::RwLock<()>>,
-    /// The host's take-over settlement still owed ([`HostActor::settle_pending`]).
-    /// Not a lock, but kept here for the same reason the locks are: it must
-    /// outlive any one actor. A Retry of a dead or retired actor, or a
-    /// registry sync, replaces the actor; an obligation stored on the actor
-    /// would start false again, and the replacement's connection (whose
-    /// hello carries no take-over, the approval being spent) would never
-    /// settle. Dropped with the rest of the entry when the host is removed.
-    settle_pending: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// A held per-host provisioning lock (`ConnectionManager::host_provision_lock`).
@@ -1491,9 +1483,7 @@ pub struct ConnectionManager {
     wake_outcomes: Mutex<HashMap<HostId, farhelm_proto::ui_channel::WakeOutcome>>,
     /// Per-host cache-write locks shared by every actor incarnation. Keeping
     /// these outside the actor handles preserves write serialization while a
-    /// dead connection worker is replaced. Each entry also carries the host's
-    /// owed take-over settlement flag ([`HostLocks::settle_pending`]), for the
-    /// same reason. Spawning takes the actor-map mutex
+    /// dead connection worker is replaced. Spawning takes the actor-map mutex
     /// before this map's mutex; never acquire them in the opposite order.
     cache_locks: Mutex<CacheLocks>,
     /// Serializes [`Self::sync_registry`] end to end — the registry READ
@@ -2357,7 +2347,6 @@ impl ConnectionManager {
             events: Arc::clone(&self.events),
             agent_requests: Arc::clone(&self.agent_requests),
             foreign_seal: std::sync::atomic::AtomicBool::new(false),
-            settle_pending: self.settle_pending_entry(row.id),
         };
         // One span per actor, entered for the task's whole life: R-X0VQ2
         // wants a reconnection trail whose every line names the host, and
@@ -2959,18 +2948,6 @@ impl ConnectionManager {
             .entry(host)
             .or_default()
             .write
-            .clone()
-    }
-
-    /// The host's owed take-over settlement flag, shared by every actor
-    /// incarnation for the host ([`HostLocks::settle_pending`]).
-    fn settle_pending_entry(&self, host: HostId) -> Arc<std::sync::atomic::AtomicBool> {
-        self.cache_locks
-            .lock()
-            .expect("cache lock map mutex poisoned")
-            .entry(host)
-            .or_default()
-            .settle_pending
             .clone()
     }
 
@@ -4019,22 +3996,6 @@ struct HostActor {
     /// legitimately (it is not a disposable environment); the serve loop
     /// shows it as a failed refresh. See `ConnectionManager::note_sealed`.
     foreign_seal: std::sync::atomic::AtomicBool,
-    /// A take-over hello succeeded and its credential settlement (R-VFXDK)
-    /// has not finished yet.
-    ///
-    /// Set by the dial the moment the take-over hello succeeds and cleared
-    /// only when [`Self::connected_resources`] has run the settlement. The
-    /// approval is spent at that hello, so the next connection's hello
-    /// carries no take-over; were the obligation tied to the attempt, a
-    /// nudge, a failed setup step or a cancelled connected hook between the
-    /// hello and the settlement's end would lose it, and this helm would
-    /// keep trusting stamps another helm may have made untrue.
-    ///
-    /// Shared with the manager and every later actor for the host
-    /// ([`HostLocks::settle_pending`]), so replacing the actor keeps it. Held
-    /// in memory only: a helm restart drops it, and removing the host drops
-    /// it with the host's other per-host state.
-    settle_pending: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// An actor episode owns one automatic attempt, never a timed retry loop.
@@ -5398,23 +5359,16 @@ impl HostActor {
     /// until serving ends. The service decides which ordinary hosts take part
     /// (the local host does not).
     ///
-    /// A take-over still to be settled ([`Self::settle_pending`]) is settled
-    /// first (R-VFXDK), before any delivery pass reads the stamps, and only
-    /// its completion clears the obligation: this hook is cancellable, and a
-    /// cancelled settle must fall to the next connected pass. Managers
-    /// assembled without delivery (plain test managers) settle nothing.
+    /// Give delivery a chance to finish an earlier Take over before a
+    /// lease can use this connection's stamps (R-VFXDK). A replacement
+    /// actor shares the same delivery service and picks up the same work.
     async fn connected_resources(
         &self,
         row: &HostRow,
         client: Arc<SupervisorClient>,
     ) -> ConnectedResources {
-        if self.settle_pending.load(Ordering::SeqCst) {
-            if let Some(delivery) = &self.credential_delivery {
-                // Returns on success and on its own bounded, logged failure
-                // alike; either way the step has had its one try.
-                delivery.settle_take_over(row, &client).await;
-            }
-            self.settle_pending.store(false, Ordering::SeqCst);
+        if let Some(delivery) = &self.credential_delivery {
+            delivery.settle_take_over(row, &client, &self.events).await;
         }
         let Some(kind) = row.kind.environment_provider() else {
             let Some(delivery) = &self.credential_delivery else {
@@ -5653,14 +5607,12 @@ impl HostActor {
             }
         };
 
-        // The hello carried `take_over` exactly when an approval was in hand,
-        // and it succeeded, so the supervisor now answers to this helm after
-        // answering to another, and the approval is spent. Recorded on the
-        // actor rather than carried in this attempt's outcome: everything
-        // from here to the connected hook can still be interrupted or fail,
-        // and the next connection's hello will not carry a take-over.
-        if takeover.is_some() {
-            self.settle_pending.store(true, Ordering::SeqCst);
+        // The successful hello spent the approval. Remember the cleanup
+        // now, before any setup failure or nudge can cut this attempt short.
+        if takeover.is_some()
+            && let Some(delivery) = &self.credential_delivery
+        {
+            delivery.took_over(row);
         }
 
         // Identity recording can wait on the database before browser-link setup even

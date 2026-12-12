@@ -104,10 +104,11 @@ R-..." adds only what this module does past that product rule.
   host's first pass writes or removes both files, removing both when nothing is selected), at credential replacement and
   at an ordinary SSH host's credentials save; Update relies on reconnection to apply recipe changes; failures are
   nonfatal warnings.
-- R-VFXDK: A connection made through Take over (or, if it ends before this step finishes, the host's next connection
-  while this helm process runs and the host stays added) drops the host's state-file stamps before its delivery pass, so
-  the pass rewrites or removes both files, or on the local host sends removals of both files; this is best effort and
-  bounded by one command timeout, and a failure or timeout is logged without failing the connection.
+- R-VFXDK: After Take over, drop the host's state-file stamps before delivery so it rewrites or removes both files. On
+  the local host send both removals instead. Bound each attempt by one command timeout. A failure, interruption or
+  timeout leaves the work pending for the next connection while this helm runs and the host stays added. Keep the
+  connection usable. Log failures and timeouts, and on managed hosts keep a warning until reconciliation succeeds. Local
+  failures stay log-only. See detail for worker replacement and retries on a connected host.
 - R-2VEEA: The production delivery backend and payload are chosen before manager startup; provisioning, environment
   providers and the connection manager share one delivery object, which reaches ordinary SSH hosts over their supervisor
   connection.
@@ -378,21 +379,22 @@ before the connection's delivery pass, so the pass writes or removes both files 
 has no managed credentials and no record, so the helm instead sends removals of both files over the new connection
 (R-QXX9C).
 
-The take-over approval is spent at that hello, so a later hello carries none. If the connection ends before the step
-finishes (a Retry or an edit interrupts it, or a setup step after the hello fails), the host's next connection performs
-it instead, take-over or not, including when the host's connection worker was replaced in between (a Retry of a worker
-that stopped, or a registry change). The helm keeps that obligation in memory only: a helm restarted in between does not
-perform it, and removing the host drops it.
+The successful hello spends the approval. A later hello carries none. If setup after the hello fails, the step fails or
+times out, or a Retry or an edit interrupts it, the next connection takes up the unfinished work even if a new
+connection worker has replaced the old one. The obligation lasts only while this helm runs and the host stays added.
+Identity adoption also drops it along with the old installation's stamps and warnings (R-GNCXH).
 
 Either step is best effort and bounded by the command timeout of one delivery pass, because it runs before the host is
 shown connected: the stamp reset, its wait for the host's delivery lock included, or the two removals together, which
-are sent side by side so one that is never answered does not keep the other from being tried. A failure or a timeout is
-logged with fixed text and does not fail the connection, and leaves the old stamps (so the pass may skip a file it
-should have rewritten) or the old file in place.
+are sent side by side so one that is never answered does not keep the other from being tried. Log a failure or timeout
+with fixed text and keep the connection usable. A local removal needs both replies to confirm success (R-YRX91). Local
+failures stay log-only.
 
 The step runs before the connection's lease is registered. A host credentials save or a credential replacement committed
-in that window finds no lease and pushes nothing there, but the delivery pass that follows registers first and then
-reads the committed choices, so the host still converges.
+in that window finds no lease and pushes nothing there. The delivery pass still registers first and reads the committed
+choices. If the reset failed, keep the managed host's warning and retry the reset before using any stamps on the next
+connection or an intervening save or replacement push (R-HK5RP). Once reset, retry only unfinished slots (R-0FYHC).
+Neither a skipped pass nor a match against the old stamps clears the warning.
 
 Why: until the take-over another helm owned the supervisor and may have changed or removed those files, so this helm's
 stamps may not say what is on disk, and a stamp match would skip a file that needs rewriting. This helm never delivers
@@ -405,6 +407,8 @@ test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::settlin
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::take_over_steps_that_cannot_finish_give_up_at_the_command_timeout,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_take_over_settlement_cut_short_is_finished_by_the_next_connection,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_take_over_settlement_survives_the_actor_being_replaced,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_take_over_reset_warns_and_retries_on_reconnect,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_take_over_removal_retries_locally_without_a_warning,
 review
 
 ### R-2VEEA: One delivery object

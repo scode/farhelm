@@ -51296,3 +51296,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: implemented in `wprzpmyvsrwqpyztrvsvuqzkykxlzzww` on
   `plan/host-credentials-and-cleanup/08-delivery-receipt` ([#5336](https://github.com/scode/farhelm/pull/5336/changes)).
+
+## trailing-ssh-creds-takeover-settle-not-retried.md
+
+- Outcome: `fix spec+code`.
+- Assessment: If credential cleanup fails or times out during Take over, later connections can keep using the previous
+  helm’s files without warning. Confirmed. The helm clears its retry flag whenever cleanup returns, even on failure.
+  R-VFXDK allows a bounded attempt. R-QXX9C accepts logging alone locally. On managed hosts stale delivery records can
+  suppress further writes and the warnings expected under R-WTKZZ and R-JP9V3.
+- Decision: Retry on later connections while the helm runs. Show a warning for managed hosts until cleanup succeeds.
+  Keep local failures in the log. The maintainer requires “a gate on actual complexity”.
+- Completion criteria: Require retry on reconnect in R-VFXDK and R-QXX9C while the helm runs. Keep local failures
+  log-only and warn on managed hosts until reconciled. If execution reveals significant complexity the plan didn’t
+  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: implemented in `vrplkvnouwtzvmwxmqsspvrlqnvkqkvq` on
+  `plan/host-credentials-and-cleanup/09-takeover-cleanup` ([#5339](https://github.com/scode/farhelm/pull/5339/changes)).
