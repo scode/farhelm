@@ -51072,3 +51072,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   input and when it dismisses instead.
 - Execution: change `mnpxktlrxqvx` on `plan/visible-control-actions/02-retry`,
   [#5311](https://github.com/scode/farhelm/pull/5311/changes).
+
+## trailing-restart-template-enter.md
+
+- Outcome: `fix code`.
+- Assessment: With a valid edit in Restart with, narrowing the window just as you press Enter on a highlighted template
+  can stop a working agent. Confirmed. The launcher skips its displayed-choice check only in Restart with. Losing the
+  highlight submits the edit with the existing stop permission. CONTRACT/sessions-lifecycle.md R-V600X says “The
+  launcher's ordinary controls, templates, validation and Enter rules apply in restart mode.” R-X617Z makes Enter apply
+  the template.
+- Decision: Recorded without asking under the clearly settled rule. The maintainer subsequently replaced the size gate
+  with a complexity gate.
+- Completion criteria: Use the same displayed-choice check as the other modes. Test that only a fresh Enter after the
+  resize can restart. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
+  plan, explain the cause and continue the drain. No line-count gate.
+- Execution: change `ymwswyzluszn` on `plan/visible-control-actions/03-restart`,
+  [#5320](https://github.com/scode/farhelm/pull/5320/changes).
