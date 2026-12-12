@@ -90,31 +90,24 @@ fn stop(key: &str, refuse_if_tabs_open: bool, refuse_if_agent_running: bool) -> 
     )
 }
 
-/// A plain Replace of `key` with these flags of its source's Delete guard, as the window sends it: the shared client
-/// body with nothing else set, so no Replace with, no YOLO consent and no retry key (the body has no field for one).
-pub(crate) fn replace(
-    key: &str,
-    only_if_nothing_alive: bool,
-    only_if_agent_ended: bool,
-) -> (String, Value) {
-    (
-        format!("/api/sessions/{key}/replace"),
-        json!({
-            "confirm_yolo": false,
-            "with": null,
-            "only_if_nothing_alive": only_if_nothing_alive,
-            "only_if_agent_ended": only_if_agent_ended,
-        }),
-    )
+/// The exact plain Replace request expected for the source's guard. Spell out the fields independently of the
+/// builder so dropping a precondition or adding one to an all-tabs warning fails the window tests.
+pub(crate) fn replace(key: &str, guard: DeleteGuard) -> (String, Value) {
+    let mut body = json!({
+        "confirm_yolo": false,
+        "with": null,
+        "only_if_nothing_alive": guard == DeleteGuard::NothingAlive,
+        "only_if_agent_ended": guard == DeleteGuard::AgentEnded,
+    });
+    if guard == DeleteGuard::NoTabs {
+        body["refuse_if_tabs_open"] = json!(true);
+    }
+    (format!("/api/sessions/{key}/replace"), body)
 }
 
 /// [`replace`] sent again with the user's YOLO consent: the same body with `confirm_yolo` set and nothing else changed.
-pub(crate) fn consented(
-    key: &str,
-    only_if_nothing_alive: bool,
-    only_if_agent_ended: bool,
-) -> (String, Value) {
-    let (path, mut body) = replace(key, only_if_nothing_alive, only_if_agent_ended);
+pub(crate) fn consented(key: &str, guard: DeleteGuard) -> (String, Value) {
+    let (path, mut body) = replace(key, guard);
     body["confirm_yolo"] = json!(true);
     (path, body)
 }
@@ -221,14 +214,19 @@ fn stop_asks_only_about_tabs_and_carries_what_its_row_showed(cx: &mut TestAppCon
 /// nothing alive; and the source's removal carries Delete's precondition for what the question showed. Cancel must send
 /// nothing. Specified: Replace on a running row asks with the old consequence and the quoted title, focus on Confirm
 /// and Cancel's help "Cancel: keep this session as it is" (the old row's), and Cancel sends nothing; asked again and
-/// confirmed, and then on an ended row with a tab and an ended row without one (each asking too), the three Replaces
-/// carry no flag, `only_if_agent_ended`, and `only_if_nothing_alive`.
+/// confirmed, and then on each remaining combination of ended agent and open tabs, the requests guard exactly the
+/// processes the question left out. Only a warning about both the agent and the tabs allows an unconditional Delete.
 #[gpui::test]
 fn replace_always_asks_and_carries_the_delete_guard_of_its_row(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(
         cx,
         snapshot(
-            &[(session("a"), 0), (ended("b"), 1), (ended("c"), 0)],
+            &[
+                (session("a"), 0),
+                (ended("b"), 1),
+                (ended("c"), 0),
+                (session("d"), 1),
+            ],
             false,
         ),
     );
@@ -261,13 +259,17 @@ fn replace_always_asks_and_carries_the_delete_guard_of_its_row(cx: &mut TestAppC
     choose(cx, "session-menu-c", "session-menu-replace");
     assert!(drawn(cx, "prompt"), "so does a row with nothing alive");
     test_support::click(cx, "prompt-confirm");
+    choose(cx, "session-menu-d", "session-menu-replace");
+    assert!(drawn(cx, "prompt"), "a running row with a tab asks");
+    test_support::click(cx, "prompt-confirm");
 
     assert_eq!(
         answered(&mut fake),
         [
-            replace("a", false, false),
-            replace("b", false, true),
-            replace("c", true, false),
+            replace("a", DeleteGuard::NoTabs),
+            replace("b", DeleteGuard::AgentEnded),
+            replace("c", DeleteGuard::NothingAlive),
+            replace("d", DeleteGuard::Unconditional),
         ]
     );
 }
@@ -288,7 +290,10 @@ fn skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards(
     assert!(!any_layer(cx));
     assert_eq!(
         answered(&mut fake),
-        [stop("a", false, false), replace("b", false, true)]
+        [
+            stop("a", false, false),
+            replace("b", DeleteGuard::AgentEnded)
+        ]
     );
 }
 
@@ -297,7 +302,7 @@ fn skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards(
 /// with no redraw between them runs. Each question here is opened on a running row, then the helm pushes that row with
 /// its agent ended and no tabs, which would have given other preconditions. Specified: Stop's Cancel then Confirm sends
 /// nothing; Stop's Confirm then Cancel sends the Stop of the row as asked (tabs shown, a live agent); the same two
-/// orders on Replace send nothing, then the Replace with no flag.
+/// orders on Replace send nothing, then the Replace guarded against new tabs.
 #[gpui::test]
 fn an_answer_sends_the_preconditions_its_question_was_drawn_from(cx: &mut TestAppContext) {
     let rows = [
@@ -336,7 +341,7 @@ fn an_answer_sends_the_preconditions_its_question_was_drawn_from(cx: &mut TestAp
             "session-menu-d",
             "session-menu-replace",
             ["prompt-confirm", "prompt-cancel"],
-            vec![replace("d", false, false)],
+            vec![replace("d", DeleteGuard::NoTabs)],
         ),
     ] {
         choose(cx, button, item);
@@ -613,7 +618,7 @@ fn a_pending_stop_or_replace_holds_no_automatic_choice_back(cx: &mut TestAppCont
     choose(cx, "session-menu-c", "session-menu-replace");
     assert_eq!(
         requests(pending(&mut fake)),
-        [stop("a", true, false), replace("c", false, false)],
+        [stop("a", true, false), replace("c", DeleteGuard::NoTabs)],
     );
     assert!(
         cx.update(|_, cx| super::stop::in_flight("a", cx) && super::replace::in_flight("c", cx)),
@@ -1108,7 +1113,7 @@ fn the_one_off_answer_replaces_again_with_consent_exactly_once(cx: &mut TestAppC
     let [(again, _, _)] = sent[..] else {
         panic!("one Replace was sent again, not {}", sent.len());
     };
-    assert_eq!(requests(sent), [consented("a", true, false)]);
+    assert_eq!(requests(sent), [consented("a", DeleteGuard::NothingAlive)]);
     assert!(!drawn(cx, "prompt-confirm"), "the question went");
     the_helm_replaces_a_with_n(&mut fake, cx, again, "a");
     assert_eq!(selected(cx).as_deref(), Some("n"));
@@ -1266,7 +1271,8 @@ fn in_row(cx: &mut VisualTestContext, id: &str, key: &str) -> Option<gpui::Bound
 /// refusal comes first (the old case released the second source's first). Specified: with a's and then b's Replace
 /// confirmed from their rows' menus and both out, YOLO refusals of both draw a question in each row; b's one-off answer
 /// sends one Replace, of b with consent, takes b's question away and leaves a's; the helm's refusal of that Replace
-/// shows on b's row, a's question still drawn; a's one-off answer then sends one Replace, of a with consent.
+/// shows on b's row, a's question still drawn. Both retries keep the guard against new tabs, even though a tab
+/// appeared on b while the questions were open.
 #[gpui::test]
 fn two_sources_yolo_questions_wait_and_answer_independently(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
@@ -1286,6 +1292,8 @@ fn two_sources_yolo_questions_wait_and_answer_independently(cx: &mut TestAppCont
     assert!(in_row(cx, "prompt-confirm", "a").is_some(), "a's question");
     assert!(in_row(cx, "prompt-confirm", "b").is_some(), "b's question");
 
+    push(&mut fake, &["a", "b"], &[(session("b"), 1)], cx);
+    assert_eq!(guard_now(cx, "b"), Some(DeleteGuard::Unconditional));
     let answer = in_row(cx, "prompt-confirm", "b").expect("b's question");
     cx.simulate_click(answer.center(), Modifiers::none());
     test_support::check(cx);
@@ -1293,7 +1301,7 @@ fn two_sources_yolo_questions_wait_and_answer_independently(cx: &mut TestAppCont
     let [(again, _, _)] = sent[..] else {
         panic!("one Replace was sent, not {}", sent.len());
     };
-    assert_eq!(requests(sent), [consented("b", false, false)]);
+    assert_eq!(requests(sent), [consented("b", DeleteGuard::NoTabs)]);
     assert!(in_row(cx, "prompt-confirm", "b").is_none(), "b's went");
     assert!(in_row(cx, "prompt-confirm", "a").is_some(), "a's stays");
 
@@ -1306,7 +1314,10 @@ fn two_sources_yolo_questions_wait_and_answer_independently(cx: &mut TestAppCont
     let answer = in_row(cx, "prompt-confirm", "a").expect("a's question survives b's refusal");
     cx.simulate_click(answer.center(), Modifiers::none());
     test_support::check(cx);
-    assert_eq!(requests(pending(&mut fake)), [consented("a", false, false)]);
+    assert_eq!(
+        requests(pending(&mut fake)),
+        [consented("a", DeleteGuard::NoTabs)]
+    );
 }
 
 /// While the permanent answer's host write is out (the launcher's to send and test), the question must stay up with
@@ -1346,7 +1357,10 @@ fn the_permanent_answer_writes_the_host_setting_then_replaces_with_consent(
 
     fake.reply(write.id, 200, Some(json!({})));
     test_support::settle(cx);
-    assert_eq!(requests(pending(&mut fake)), [consented("a", false, false)]);
+    assert_eq!(
+        requests(pending(&mut fake)),
+        [consented("a", DeleteGuard::NoTabs)]
+    );
 }
 
 /// Where a test asks a plain Replace, which is where its YOLO question shows and where its refusal is read.
@@ -1392,8 +1406,8 @@ fn guard_now(cx: &mut VisualTestContext, key: &str) -> Option<DeleteGuard> {
 ///
 /// Specified, on an ended a without tabs beside a running b (b open for a Replace from a's row, a open for one from the
 /// header): the Replace question says nothing is alive; the helm refuses the confirmed Replace for YOLO and the YOLO
-/// question is drawn; the helm then pushes a running, so that its row now gives no guard, and the question is still
-/// drawn; `consent` (the permanent answer once its host write succeeds) sends one Replace of a with `confirm_yolo` and
+/// question is drawn. The helm then lists a running with a tab, so its row now gives no guard. The question stays
+/// open. `consent` (the permanent answer once its host write succeeds) sends one Replace of a with `confirm_yolo` and
 /// `only_if_nothing_alive` set; the helm's refusal saying both sessions still exist shows as "Replace: …" where the
 /// Replace was asked (a's row line, or the header's); and the refusal moves nothing: the open session stays the same
 /// and a is still listed.
@@ -1447,9 +1461,8 @@ pub(crate) fn nothing_alive_guard_survives(
         "the premise: the YOLO question is drawn"
     );
 
-    // a comes back to life from outside the window while the question is open, as a Restart from the command line
-    // would bring it back. A guard read again at the answer would now send no precondition.
-    push(&mut fake, &order, &[(session("a"), 0)], cx);
+    // Both the agent and a tab appear while the question is open. Recomputing at the answer would drop both checks.
+    push(&mut fake, &order, &[(session("a"), 1)], cx);
     assert_eq!(
         guard_now(cx, "a"),
         Some(DeleteGuard::Unconditional),
@@ -1478,7 +1491,7 @@ pub(crate) fn nothing_alive_guard_survives(
     };
     assert_eq!(
         requests(sent),
-        [consented("a", true, false)],
+        [consented("a", DeleteGuard::NothingAlive)],
         "the question's guard, with consent"
     );
 

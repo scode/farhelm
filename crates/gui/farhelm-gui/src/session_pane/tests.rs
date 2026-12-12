@@ -980,7 +980,10 @@ fn the_delete_shortcut_from_a_focused_terminal_asks_and_never_reaches_the_progra
         "the question waits for consent"
     );
     keys(fleet.cx, "enter");
-    assert_eq!(deletes(&mut fleet.helm), ["/api/sessions/a"]);
+    assert_eq!(
+        deletes(&mut fleet.helm),
+        ["/api/sessions/a?refuse_if_tabs_open=true"]
+    );
     assert!(
         terminal_focused(fleet.cx),
         "closing the question gave focus back"
@@ -991,8 +994,8 @@ fn the_delete_shortcut_from_a_focused_terminal_asks_and_never_reaches_the_progra
 /// open session". The chord is the header's Delete "with its ordinary confirmation" (R-X3S14),
 /// and Skip session confirmations is part of that: a chord that still asked would make the setting useless from the
 /// terminal, where the user's hands are. Specified: with Skip on and a's terminal live and focused, the chord sends
-/// exactly one Delete, of a, opens no question and reaches the program with nothing; a's row stays drawn while the
-/// Delete is unanswered; once the helm removes a and answers, b is open.
+/// one Delete of a guarded against new tabs, opens no question and reaches the program with nothing. The row stays
+/// drawn while the Delete is unanswered. Once the helm removes a and answers, b is open.
 #[gpui::test]
 fn the_delete_shortcut_with_questions_skipped_deletes_the_open_session_at_once(
     cx: &mut TestAppContext,
@@ -1030,7 +1033,7 @@ fn the_delete_shortcut_with_questions_skipped_deletes_the_open_session_at_once(
     let [delete] = &deletes[..] else {
         panic!("one Delete was sent, not {}", deletes.len());
     };
-    assert_eq!(delete.path.split('?').next(), Some("/api/sessions/a"));
+    assert_eq!(delete.path, "/api/sessions/a?refuse_if_tabs_open=true");
     assert!(fleet.cx.debug_bounds("prompt").is_none(), "nothing asked");
     assert_eq!(fleet.input(0), [], "the chord never reached the program");
     assert!(

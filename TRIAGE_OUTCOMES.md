@@ -1,19 +1,5 @@
 # Triage outcomes
 
-## trailing-delete-guard-ends-unseen-tab.md
-
-- Outcome: `fix spec+code`.
-- Assessment: An ordinary Delete or Replace showing a live agent and no tabs can close a shell the question never
-  mentioned, even with confirmations on. Confirmed. New terminal blocks Delete while pending, but its reply can precede
-  the updated list. The request then permits everything. R-7KJS4 covers only questions already naming tabs. R-MSEN9
-  protects this case, but R-9BG71 omits it.
-- Decision: Refuse if the screen showed no tabs and a tab is now open. Apply this to groups and to skipped confirmations
-  too. The maintainer requires “a gate on actual complexity”.
-- Completion criteria: Explicitly add the no-tabs case to R-9BG71. Carry it through single and bulk actions and refuse
-  before teardown, including when the supervisor cannot enforce it. If execution reveals significant complexity the plan
-  didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/safe-session-replacement.md`.
-
 ## trailing-upgrade-leaves-claude-oauth-token-on-host.md
 
 - Outcome: `fix spec+code`.

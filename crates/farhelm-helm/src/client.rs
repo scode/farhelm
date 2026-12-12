@@ -3925,11 +3925,8 @@ impl SupervisorClient {
             .map(|_notice| ())
     }
 
-    /// [`Self::delete_session`] with the precondition the client derived
-    /// from the confirmation it showed: under any guard but
-    /// `Unconditional`, the supervisor refuses with `Conflict` instead of
-    /// deleting if more is alive at handling time than the guard allows (see
-    /// `farhelm_proto::DeleteGuard`).
+    /// Like [`Self::delete_session`], forwarding the displayed action's guard
+    /// unchanged even if the user skipped confirmation (R-9BG71, R-399SH).
     ///
     /// The outcome distinguishes a completed archive from a preserved folder.
     /// A notice must reach the user even though the session Delete succeeded.
@@ -3961,8 +3958,7 @@ impl SupervisorClient {
                     bulk_replace,
                     req_id,
                     session_id: id.to_string(),
-                    only_if_nothing_alive: guard.only_if_nothing_alive(),
-                    only_if_agent_ended: guard.only_if_agent_ended(),
+                    guard,
                     refuse_if_agent_request_in_flight,
                 },
             )

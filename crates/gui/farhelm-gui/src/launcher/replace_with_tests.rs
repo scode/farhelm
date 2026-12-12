@@ -235,9 +235,9 @@ fn replace_with_of_an_unmanaged_source_has_no_checkout_hint(cx: &mut TestAppCont
 /// The launch button is the confirmation of the source's delete, so it must say what that delete stops, and the request
 /// must authorize only that (R-2PHC8; the old `replace_with_warning`). Specified: with a running, the
 /// launcher shows Replace's warning ending "the session launched here takes its place.", and Launch sends one
-/// `POST /api/sessions/a/replace` whose create targets host9 in a's folder and whose guard is unconditional (neither
-/// precondition flag), the progress pill then saying "Replacing". If the helm asks about YOLO, the permanent answer
-/// takes the warning from that press so a later restart cannot broaden what the host-setting reply authorizes.
+/// `POST /api/sessions/a/replace` whose create targets host9 in a's folder and whose guard is unconditional (both
+/// the agent and a tab were shown), the progress pill then saying "Replacing". If the helm asks about YOLO, the
+/// permanent answer takes the warning from that press so a later restart cannot broaden what the host write authorizes.
 #[gpui::test]
 fn replace_with_warns_about_a_running_source_and_sends_its_guard(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
@@ -256,6 +256,7 @@ fn replace_with_warns_about_a_running_source_and_sends_its_guard(cx: &mut TestAp
     assert_eq!(body["with"]["cwd"], json!("/home/user/src/a"));
     assert_eq!(body["only_if_nothing_alive"], json!(false));
     assert_eq!(body["only_if_agent_ended"], json!(false));
+    assert!(body.get("refuse_if_tabs_open").is_none());
     test_support::advance(cx, std::time::Duration::from_millis(2_100));
     assert_eq!(
         name_of(cx, "launch-progress").as_deref(),
@@ -300,6 +301,35 @@ fn replace_with_warns_about_a_running_source_and_sends_its_guard(cx: &mut TestAp
         retry.body.as_ref().unwrap()["only_if_nothing_alive"],
         json!(true)
     );
+}
+
+/// The source's last tab closes while the launcher is open. The new warning covers the running agent alone,
+/// so launching from it cannot authorize closing another tab that opens during replacement.
+#[gpui::test]
+fn replace_with_guards_against_new_tabs_when_the_warning_names_only_the_agent(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    let warning = name_of(cx, "launcher-source-warning").expect("the source is running");
+    assert!(warning.contains("terminal tab"), "{warning}");
+    let mut update = change(
+        listing_meta(&["a", "b", "c", "d"], 5, false),
+        &[session("a").host(9)],
+        &[],
+    );
+    update.upsert[0].value["host_identity"] = json!("identity9");
+    helm.push(update);
+    settle(cx);
+    let warning = name_of(cx, "launcher-source-warning").expect("the agent still runs");
+    assert!(warning.contains("replacing kills the agent"), "{warning}");
+    assert!(!warning.contains("terminal tab"), "{warning}");
+    let body = pressed(&mut helm, cx)
+        .body
+        .expect("a Replace carries a body");
+    assert_eq!(body["only_if_nothing_alive"], json!(false));
+    assert_eq!(body["only_if_agent_ended"], json!(false));
+    assert_eq!(body["refuse_if_tabs_open"], json!(true));
 }
 
 /// The warning follows the source while the launcher stays open, and the guard matches what is drawn at the press, so a

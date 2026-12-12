@@ -1220,13 +1220,14 @@ impl From<ConnectError> for AdoptError {
 /// a restarted supervisor's reload makes one for every host row whose host
 /// it finds again (`service::core::host_handover`): adopted, or, for a host
 /// it cannot read, a handle that answers as unavailable
-/// ([`Self::unavailable`]). A host that cannot be read
-/// ([`Liveness::Unavailable`]) answers every question about its process as "could not
-/// tell": an error from the probes, no evidence for status, and nothing done
-/// to it, except by an unconditional Delete, which ends the session for good
-/// and the host with it (`service::session_hosts`). Attach's revalidation
-/// uses `PartialEq` (one runtime) to ask whether a session still has the
-/// terminal it resolved before taking its lock.
+/// ([`Self::unavailable`]). An unreadable host ([`Liveness::Unavailable`])
+/// fails probes and provides no status evidence. An unconditional Delete
+/// can still end it. A Delete requiring only that no tabs be open can
+/// also end an adopted main terminal through its pinned host identity.
+/// For a main placeholder, that Delete checks what serves its socket
+/// now (R-NNGTQ). Attach's revalidation uses `PartialEq` (one runtime)
+/// to ask whether a session still has the terminal it resolved before
+/// taking its lock.
 #[derive(Clone)]
 pub struct HostTerminal {
     inner: Arc<Inner>,

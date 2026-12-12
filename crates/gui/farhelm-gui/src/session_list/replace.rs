@@ -11,10 +11,9 @@
 //! - **Individual Replace asks** whatever the agent is doing, unless Skip session confirmations is on. An individual
 //!   Replace can deliberately start over a resumable session. A batch ([`super::bulk`]) has no such consent, so
 //!   every request it sends carries the batch marker (R-M429Y), including a retry after a YOLO question.
-//! - **Removal uses Delete's guard.** The source's removal is a Delete, so the request carries the guard of the row the
-//!   question (or the skipped click) was drawn from ([`delete::guard`]): a question that said nothing was alive is
-//!   refused if something runs by then, and one that warned only about tabs is refused if the agent runs again. A
-//!   refused removal still leaves the replacement, which the helm's words name.
+//! - **Removal uses Delete's guard.** Freeze [`delete::guard`] from the row that supplied the question, or the
+//!   row on screen at the click if the question was skipped. A row with no tabs gives the request a tab precondition
+//!   even for a running agent (R-9BG71). Keep that guard through a YOLO retry. See R-5ET5A for refusal after creation.
 //! - **No retry key.** The GUI writes no retry keys (R-B403W), so the request carries no `intent_key`. It sets
 //!   `confirm_yolo` only when it is sent again after the user confirmed the YOLO question ([`super::replace_yolo`]): a
 //!   host that asks before YOLO launches refuses a YOLO launch's Replace without it, and that refusal asks the
@@ -214,6 +213,7 @@ pub(crate) fn command(
         with,
         only_if_nothing_alive: guard.only_if_nothing_alive(),
         only_if_agent_ended: guard.only_if_agent_ended(),
+        refuse_if_tabs_open: guard.refuse_if_tabs_open(),
     };
     Ok(Command::new(
         Work::Replace,
@@ -571,6 +571,7 @@ mod tests {
     fn a_replace_goes_to_its_sources_replace_route() {
         for guard in [
             DeleteGuard::Unconditional,
+            DeleteGuard::NoTabs,
             DeleteGuard::AgentEnded,
             DeleteGuard::NothingAlive,
         ] {

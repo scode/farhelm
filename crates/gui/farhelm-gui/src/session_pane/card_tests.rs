@@ -12,8 +12,8 @@
 use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::terminal::FakePhase;
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
-use farhelm_proto::SessionStatus;
 use farhelm_proto::ui_channel::SessionRow;
+use farhelm_proto::{DeleteGuard, SessionStatus};
 use gpui::TestAppContext;
 use serde_json::{Value, json};
 
@@ -790,7 +790,10 @@ fn the_cards_replace_asks_inline_and_sends_the_guard_it_froze(cx: &mut TestAppCo
     test_support::click(main.cx, "session-card-replace");
     assert_eq!(focused_id(main.cx).as_deref(), Some("prompt-confirm"));
     test_support::keys(main.cx, "enter");
-    assert_eq!(sent(&mut main.helm), [replace("a", true, false)]);
+    assert_eq!(
+        sent(&mut main.helm),
+        [replace("a", DeleteGuard::NothingAlive)]
+    );
 }
 
 /// R-CR7XB: Skip session confirmations skips "interrupted-card Replace" too
@@ -802,7 +805,10 @@ fn skipped_confirmations_replace_from_the_card_at_once(cx: &mut TestAppContext) 
     let mut main = open_main(cx, snapshot(&[(interrupted("a"), 0)], true));
     lifecycle(&mut main.helm);
     test_support::click(main.cx, "session-card-replace");
-    assert_eq!(sent(&mut main.helm), [replace("a", true, false)]);
+    assert_eq!(
+        sent(&mut main.helm),
+        [replace("a", DeleteGuard::NothingAlive)]
+    );
     assert!(!drawn(main.cx, "prompt-confirm"));
 }
 
@@ -828,7 +834,10 @@ fn a_yolo_refused_replace_from_the_card_asks_in_the_card(cx: &mut TestAppContext
     assert_eq!(questions, 1, "one question");
     assert!(drawn_inside(main.cx, "prompt-confirm", CARD));
     test_support::click(main.cx, "prompt-confirm");
-    assert_eq!(sent(&mut main.helm), [consented("a", true, false)]);
+    assert_eq!(
+        sent(&mut main.helm),
+        [consented("a", DeleteGuard::NothingAlive)]
+    );
 }
 
 /// R-DK175: closing something returns focus to where it was before it opened, "on every platform,

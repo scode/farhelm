@@ -1171,7 +1171,7 @@ fn session_shortcuts_act_on_the_open_session_while_another_is_marked(cx: &mut Te
         .filter(|(method, _, _)| *method == Method::Delete)
         .map(|(_, path, _)| path)
         .collect();
-    assert_eq!(deletes, ["/api/sessions/a"]);
+    assert_eq!(deletes, ["/api/sessions/a?refuse_if_tabs_open=true"]);
     assert!(stored(&list, "b", cx));
 }
 

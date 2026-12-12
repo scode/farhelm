@@ -208,12 +208,10 @@ enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_superseded_connec
 
 ### R-1QASV: One path with REST
 
-Each of these verbs is routed and recorded through the same functions the corresponding REST route uses (in
-`crates/farhelm-helm/src/sessions.rs`): `route_session`, the client call and `record_session` for the four lifecycle
-verbs, and `do_create_session` (the shared internal function `POST /api/sessions` uses) for create and clone. A refusal
-that comes out of the shared operation (an unknown session, a disconnected host, a title the owning supervisor rejects)
-is the identical sentence the UI would have shown, and a session an agent creates is seeded into the helm's cache and
-published exactly as one the create dialog made.
+Each verb uses the corresponding REST operation's routing, supervisor call and result handling (R-86HKJ, R-D3VHJ). A
+refusal that comes out of the shared operation (an unknown session, a disconnected host, a title the owning supervisor
+rejects) is the identical sentence the UI would have shown, and a session an agent creates is seeded into the helm's
+cache and published exactly as one the create dialog made.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::rename_refusal_reaches_the_agent_verbatim,
 test:crates/farhelm-helm/src/agent_requests.rs::a_create_refusal_from_the_target_reaches_the_agent_verbatim,

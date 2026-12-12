@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-delete-guard-ends-unseen-tab.md`](trailing-delete-guard-ends-unseen-tab.md) — Deleting (or Replacing) a
-  session whose row shows a running agent and no shell tabs authorizes ending everything, so a tab opened after the row
-  was drawn is ended unasked, with or without the Delete question; R-MSEN9 says such a Delete should be refused.
-
 - [`trailing-upgrade-leaves-claude-oauth-token-on-host.md`](trailing-upgrade-leaves-claude-oauth-token-on-host.md) —
   After the upgrade that removed subscription logins, the Claude OAuth token Farhelm delivered can stay on a host and
   keep reaching new Claude launches: a delivery whose success was never recorded is never rewritten, and a legacy

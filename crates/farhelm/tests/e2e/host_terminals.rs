@@ -1019,10 +1019,10 @@ async fn delete_ends_another_generations_recorded_host_and_no_other_sessions() {
 /// must end it, by the process its connection named, or keep the session.
 /// Spec: with the session's own agent stopped and a host tagged and
 /// recorded as the session's agent of generation 2, stopped with SIGSTOP
-/// (premise checked), a delete guarded on the agent having ended is refused
-/// because the recorded host cannot be read, and the host is still there,
-/// stopped; an unconditional delete succeeds and the host is gone when it
-/// returns.
+/// (premise checked), Delete requiring either an ended agent or no open
+/// tabs refuses because the host cannot be read. Its record alone cannot
+/// establish its role. The host stays stopped until an unconditional
+/// Delete succeeds, with the host gone when it returns.
 #[farhelm_testtrace::test]
 async fn a_stopped_recorded_host_is_guarded_and_then_signalled() {
     let h = harness().await;
@@ -1041,20 +1041,25 @@ async fn a_stopped_recorded_host_is_guarded_and_then_signalled() {
     let _guard = PidKillGuard::arm(leftover.pid);
     stop_process(leftover.pid).await;
 
-    let refused = h
-        .client
-        .delete_session_with(&session.id, farhelm_proto::DeleteGuard::AgentEnded)
-        .await
-        .expect_err("the stopped host cannot be read");
-    assert!(
-        format!("{refused:#}").contains("cannot be read"),
-        "{refused:#}"
-    );
-    assert_eq!(
-        process_state(leftover.pid),
-        Some('T'),
-        "a refused delete leaves the host as it was"
-    );
+    for guard in [
+        farhelm_proto::DeleteGuard::AgentEnded,
+        farhelm_proto::DeleteGuard::NoTabs,
+    ] {
+        let refused = h
+            .client
+            .delete_session_with(&session.id, guard)
+            .await
+            .expect_err("the stopped host cannot be read");
+        assert!(
+            format!("{refused:#}").contains("cannot be read"),
+            "{guard:?}: {refused:#}"
+        );
+        assert_eq!(
+            process_state(leftover.pid),
+            Some('T'),
+            "a refused delete leaves the host as it was"
+        );
+    }
 
     h.client.delete_session(&session.id).await.expect("delete");
     assert!(
@@ -1077,11 +1082,23 @@ async fn a_stopped_recorded_host_is_guarded_and_then_signalled() {
 /// the session's agent in a host whose socket file is replaced by another
 /// session's host (renamed over it) before the agent's host is killed with
 /// SIGKILL, and the runtime reporting the socket replaced (premise
-/// checked), an unconditional delete succeeds and the session is no longer
-/// listed; the replacement still runs and answers at that socket with its
-/// own tag.
+/// checked), an unconditional Delete and one requiring no open tabs
+/// both succeed. The replacement still runs and answers at that socket
+/// with its own tag.
 #[farhelm_testtrace::test]
 async fn delete_ends_the_adopted_host_and_never_one_that_replaced_it() {
+    for guard in [
+        farhelm_proto::DeleteGuard::Unconditional,
+        farhelm_proto::DeleteGuard::NoTabs,
+    ] {
+        delete_after_socket_replacement(guard).await;
+    }
+}
+
+/// Reproduce the unreadable main terminal that needs Delete for recovery.
+/// The supervisor still knows which host to end, even though another
+/// session now owns the socket.
+async fn delete_after_socket_replacement(guard: farhelm_proto::DeleteGuard) {
     let h = harness().await;
     let (session, _work) = basic_session(&h).await;
     let installed = install_host(&h, &session.id, "printf 'ready\\n'; exec sleep 1000").await;
@@ -1116,7 +1133,18 @@ async fn delete_ends_the_adopted_host_and_never_one_that_replaced_it() {
     )
     .await;
 
-    h.client.delete_session(&session.id).await.expect("delete");
+    assert_eq!(installed.host.adopted_process().unwrap().pid, installed.pid);
+    let shown = listed_info(&h, &session.id).await;
+    assert_eq!(shown.status, SessionStatus::Unknown);
+    assert!(shown.tabs.is_empty());
+    assert_eq!(
+        farhelm_proto::DeleteGuard::for_session(&shown),
+        farhelm_proto::DeleteGuard::NoTabs
+    );
+    h.client
+        .delete_session_with(&session.id, guard)
+        .await
+        .expect("delete through the adopted host identity");
     assert!(!is_listed(&h, &session.id).await, "the session is deleted");
     assert!(
         !process_is_gone(replacement.pid),

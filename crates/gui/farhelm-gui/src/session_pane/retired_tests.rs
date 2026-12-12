@@ -78,9 +78,8 @@ fn a_retired_session_opens_on_its_card_with_no_terminal(cx: &mut TestAppContext)
 /// The old header drew Delete alone for a retired session (no Stop, Restart, Replace or Clone, and no text size for a
 /// terminal it does not have), and its Delete asked first like any session's; the old spec answered with a refusal and
 /// found its words on the row or the header. Specified: the header draws Delete and none of the other actions, carets
-/// or the text size group; Delete asks and sends nothing before the answer; Confirm delete sends the one unguarded
-/// `DELETE /api/sessions/a`; the helm's refusal shows under the top row with its words, Delete comes back, and the card
-/// stays.
+/// or the text size group. Delete waits for confirmation, then sends one Delete guarded against new tabs. The
+/// helm's refusal shows under the top row with its words, Delete comes back, and the card stays.
 #[gpui::test]
 fn the_header_offers_delete_alone_and_shows_its_refusal(cx: &mut TestAppContext) {
     let mut main = open_main(cx, snapshot(&[(retired("a"), 0), (session("b"), 0)], false));
@@ -101,7 +100,11 @@ fn the_header_offers_delete_alone_and_shows_its_refusal(cx: &mut TestAppContext)
     assert!(drawn(main.cx, "prompt"), "Delete asks first");
     assert!(main.helm.commands().is_empty(), "nothing before the answer");
     test_support::click(main.cx, "prompt-confirm");
-    let (id, _) = test_support::one_command(&mut main.helm, Method::Delete, "/api/sessions/a");
+    let (id, _) = test_support::one_command(
+        &mut main.helm,
+        Method::Delete,
+        "/api/sessions/a?refuse_if_tabs_open=true",
+    );
     main.helm
         .reply(id, 409, Some(json!("retired fixture retained for retry")));
     test_support::settle(main.cx);

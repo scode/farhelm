@@ -221,9 +221,9 @@
 //! so a runtime that becomes unavailable is scheduled without waiting for a
 //! periodic tick. A reason that will not pass on its own (a protocol,
 //! snapshot format or tag of a newer release, a launch record that cannot be
-//! read) is never retried. A failed unconditional Delete may have aborted a
-//! runtime whose last liveness was unavailable; it can be adopted again by
-//! the same rule, and the Delete's retry ends it through the new runtime.
+//! read) is never retried. A failed Delete may have aborted a runtime
+//! whose last liveness was unavailable. The same rule allows re-adoption,
+//! and a retry of Delete ends the host through the new runtime.
 //!
 //! An orderly stop sets [`Supervisor::stopping`] under the session map as
 //! it gathers the host terminals to close, so no retry installs a runtime

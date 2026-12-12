@@ -63,9 +63,9 @@ orphaned hosts may and may not end, and what happens to sessions that ran in the
 
 **Hosts that cannot be used**
 
-- R-6EKEX: A host that may run but cannot be used is never treated as gone: the session gets an unavailable handle that
-  records nothing durable, lists an unsettled session as unknown and makes verbs refuse, except that an unconditional
-  Delete ends it (R-NNGTQ).
+- R-6EKEX: A host that may run but cannot be used is never treated as gone. Its unavailable handle records nothing
+  durable, lists an unsettled session as unknown and makes verbs refuse. A no-tabs Delete checks a main placeholder's
+  socket afresh (Delete rules in R-NNGTQ).
 - R-06A3M: Reload finds each stored session's tab hosts by tab record; a usable live host tagged for that session and
   tab is adopted; a host that may run but cannot be used, a tag naming anything else or an unreadable record leaves a
   placeholder that lists the tab and refuses its close (an empty socket in detail).
@@ -130,12 +130,15 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_
 
 ### R-6EKEX: Unusable hosts get an unavailable handle
 
-Beyond R-NNGTQ (an unreadable host records nothing durable, lists an unsettled session as unknown, and makes Stop,
-Restart, a guarded Delete and prompt delivery refuse, while an unconditional Delete ends it): at reload the causes are
-no answer, another protocol version, busy, a tag this build cannot read, a tag naming another launch, a socket directory
-that cannot be scanned, or a launch record that cannot be read. Such a host is left as it is. The session holds a handle
-that answers as unavailable, never as no terminal, and that handle records nothing durable, not even a launch sentinel,
-also in later observations.
+At reload the causes are no answer, another protocol version, busy, a tag this build cannot read, a tag naming another
+launch, a socket directory that cannot be scanned, or a launch record that cannot be read. Such a host is left as it is.
+The session holds a handle that answers as unavailable, never as no terminal, and that handle records nothing durable,
+not even a launch sentinel, also in later observations.
+
+R-NNGTQ allows an unconditional Delete to end the host. A Delete requiring only that no tabs be open can end an
+unreadable main terminal through its adopted runtime and pinned host identity. For a main placeholder after reload or a
+failed retry, that Delete must settle its socket (R-DMQQK). A live tab there or an unreadable host still refuses, even
+if the placeholder kept a process identity.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_host_records_nothing_and_its_verbs_refuse,

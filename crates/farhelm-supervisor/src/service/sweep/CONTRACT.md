@@ -1,6 +1,6 @@
 +++
 summary = "Ending sessions: Delete's ordered teardown (every recorded host via records only, never a scan; 60 s budgets per step; viewer verdict ordering; residuals; DeleteSessionOrSeal admission) and process-tree cleanup (marker-union sweep with start-time validation, Stop guards, systemd scopes and their limits, Podman reaping, legacy container removal)."
-depends = ["crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store"]
+depends = ["crates/farhelm-proto","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/store"]
 implements = ["process-cleanup","sessions-delete","sessions-lifecycle","destructive-consent","terminal-tabs","environments-containers","environments-sandbox-sessions","attachments"]
 
 [[owns]]
@@ -221,9 +221,9 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_
 
 ### R-PEZB3: A host of this session
 
-A host at a recorded socket whose tag names the session: Delete's guard counts it (its program running is a live agent,
-of whatever launch generation), its child is pinned over the connection as a sweep root, and it is ended over that same
-connection.
+When the tag at a recorded socket names the session, Delete's guard counts a running program according to the tag's
+role, as a live agent (of any launch generation) or an open terminal tab. Delete pins the child as a sweep root and ends
+the host over that same connection.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_another_generations_recorded_host_and_no_other_sessions,
@@ -332,6 +332,10 @@ Known gap: these keep a session undeletable until a person deals with them: a re
 record whose socket serves another terminal's host; a recorded host whose process is not known, whose command line the
 verified signal rejects (it does not end with `--socket` and that socket's path), or that survives SIGKILL; and a
 recorded host whose child runs but cannot be read to pin it.
+
+Even where unconditional Delete could end a known process, the app's Delete or Replace showing no tabs can keep refusing
+while a recorded host is unreadable (R-JTD92, R-9BG71). This includes a main placeholder after a supervisor restart.
+Retrying with the same evidence still cannot rule out a tab.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_record_naming_another_sessions_host_refuses_and_touches_nothing,

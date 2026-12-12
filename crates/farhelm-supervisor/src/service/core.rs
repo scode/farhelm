@@ -88,11 +88,11 @@ use super::launch_artifacts::{
     read_launch_sentinel, sentinel_could_still_apply, stopped_before_start, sweep_launch_dir,
     wrapper_failure_detail,
 };
-use super::session_hosts::SessionHosts;
 use super::sweep::{
     Reaped, ScopeKillFailure, ScopeUnits, StopFailure, SweepTarget, TabReapAnchor,
     launch_scope_unit, reap_process_tree, stop_live_agent,
 };
+use super::teardown::{GuardedDelete, can_defer_main_probe};
 use super::terminals::{
     ActiveAttach, AttachmentKey, TerminalId, join_forwarder, resolve_terminal_for_close,
 };
@@ -14297,52 +14297,41 @@ impl Supervisor {
         Ok(())
     }
 
-    /// What of this session is still alive right now beyond what `guard`
-    /// allows a delete to stop, phrased as the reason the delete refuses, or
-    /// `None` when nothing is.
+    /// Return the reason Delete would stop more than the user agreed to,
+    /// or `None` when it can proceed. The caller holds the session's
+    /// lifecycle claim through teardown so no tab or run can start in
+    /// between.
     ///
-    /// Serves `ControlMsg::DeleteSession`'s preconditions (see
-    /// `farhelm_proto::DeleteGuard`). A live agent here is a live pane owned
-    /// by this session, or a launch not yet confirmed that has no terminal to
-    /// probe; unlike Restart, which asks only about a working agent, a
-    /// guarded delete refuses on any of them. Under
-    /// [`DeleteGuard::NothingAlive`](farhelm_proto::DeleteGuard) any open
-    /// terminal tab counts too, because a delete closes tabs and whatever
-    /// runs in them; [`DeleteGuard::AgentEnded`](farhelm_proto::DeleteGuard)
-    /// asks only about the agent, and an unconditional delete asks nothing.
-    /// Every "cannot tell" answers alive (a host that could not be read) or
-    /// fails (a read error): the question exists to avoid
-    /// killing something nobody agreed to kill, so uncertainty must never
-    /// read as "safe".
+    /// Permission to stop the agent and permission to close tabs are
+    /// independent. When the agent must have ended, even an unconfirmed
+    /// launch with no terminal to probe refuses. When the screen showed
+    /// no tabs, any open tab refuses, even beside a running agent the
+    /// user agreed to stop. That Delete can still recover an unreadable
+    /// main terminal whose runtime knows the host process it adopted.
+    /// For a main placeholder, check what serves its socket now.
+    /// Uncertainty about any tab or recorded host still refuses.
     ///
-    /// The session's recorded terminal hosts that no runtime here holds
-    /// count too, since Delete ends them (`session_hosts`), so every guarded
-    /// delete settles them once the recorded terminal's own probe has not
-    /// already refused: an agent host of any launch generation still
-    /// running its program is a live agent (a leftover of an earlier
-    /// generation included, which a delete whose confirmation said the agent
-    /// had ended must not kill), a tab host still running its program is an
-    /// open tab (so is a tab runtime the session holds
-    /// whose shell runs, `SessionCells::host_tabs`), and a recorded host that
-    /// does not answer usefully, or a tab runtime that can no longer read its
-    /// host, is "cannot tell". A record that cannot be settled
-    /// (one that does not decode, a socket serving another terminal's host,
-    /// a first stage that could not be fenced) fails the check.
+    /// The listing alone misses recorded hosts no runtime holds. Delete
+    /// ends those too, including an earlier generation's agent and a tab
+    /// whose launch the supervisor never finished. Count each by its
+    /// role, and refuse if we can't settle a record.
     ///
-    /// Returns the settled hosts with a `None` answer only, for the teardown
-    /// to use as the delete goes ahead
-    /// (`Supervisor::prepare_teardown`), so that one delete
-    /// settles each record once and its budget runs from that settling;
-    /// `None` with a refusal, or when nothing was settled.
+    /// A successful guarded Delete passes the settled hosts to
+    /// [`Self::prepare_teardown`] so it keeps the very connections it
+    /// checked. An unconditional Delete leaves settling to teardown.
     pub(crate) async fn still_alive_for_delete(
         &self,
         entry: &SessionEntry,
         guard: farhelm_proto::DeleteGuard,
-    ) -> anyhow::Result<(Option<String>, Option<SessionHosts>)> {
-        if guard == farhelm_proto::DeleteGuard::Unconditional {
-            return Ok((None, None));
-        }
-        if terminal_less_launch_may_be_live(entry) {
+    ) -> anyhow::Result<(Option<String>, Option<GuardedDelete>)> {
+        use farhelm_proto::DeleteGuard;
+        let (require_ended, require_no_tabs) = match guard {
+            DeleteGuard::Unconditional => return Ok((None, None)),
+            DeleteGuard::AgentEnded => (true, false),
+            DeleteGuard::NoTabs => (false, true),
+            DeleteGuard::NothingAlive => (true, true),
+        };
+        if require_ended && terminal_less_launch_may_be_live(entry) {
             return Ok((
                 Some(
                     "this session's launch was never confirmed and it has no known terminal, so \
@@ -14352,23 +14341,29 @@ impl Supervisor {
                 None,
             ));
         }
-        if let Some(terminal) = entry.terminal.as_ref() {
+        // A placeholder can still report unavailable long after the host
+        // starts answering. With consent to end the agent, let session_hosts
+        // settle its socket and count any tab there.
+        if let Some(terminal) = entry.terminal.as_ref()
+            && !can_defer_main_probe(guard, terminal)
+        {
             match terminal
                 .probe()
                 .context("checking whether this session's agent is still running")?
             {
-                TerminalProbe::Running(_) => {
+                TerminalProbe::Running(_) if require_ended => {
                     return Ok((
                         Some("this session's agent is still running".to_string()),
                         None,
                     ));
                 }
-                TerminalProbe::Dead | TerminalProbe::Gone => {}
+                TerminalProbe::Running(_) | TerminalProbe::Dead | TerminalProbe::Gone => {}
             }
         }
-        // A direct agent's runtime answers for its agent, as a terminal's
-        // probe does; one that cannot tell may still run it.
-        if let Some(direct) = entry.direct.as_ref() {
+        // Delete is also the recovery path for a direct agent whose
+        // checkpoint we can't read. With consent to end it, teardown
+        // verifies its host independently of the runtime's status.
+        if require_ended && let Some(direct) = entry.direct.as_ref() {
             match direct_agent_running(&direct.status()) {
                 Some(false) => {}
                 Some(true) => {
@@ -14401,11 +14396,11 @@ impl Supervisor {
         if let Some(untold) = hosts.untold() {
             return Ok((Some(untold), None));
         }
-        if let Some(alive) = hosts.agent_alive() {
+        if require_ended && let Some(alive) = hosts.agent_alive() {
             return Ok((Some(alive), None));
         }
-        if guard == farhelm_proto::DeleteGuard::AgentEnded {
-            return Ok((None, Some(hosts)));
+        if !require_no_tabs {
+            return Ok((None, Some(GuardedDelete { guard, hosts })));
         }
         if let Some(gate) = self.seams.faults.delete_tab_count_gate() {
             gate().await;
@@ -14418,7 +14413,7 @@ impl Supervisor {
             return Ok((Some(untold), None));
         }
         Ok(match live_tabs {
-            0 => (None, Some(hosts)),
+            0 => (None, Some(GuardedDelete { guard, hosts })),
             1 => (
                 Some("this session has 1 terminal tab open".to_string()),
                 None,

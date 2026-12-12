@@ -271,8 +271,7 @@ declare_execution_classes! {
             bulk_replace: false,
             req_id: c.req_id,
             session_id: c.session_id.into(),
-            only_if_nothing_alive: false,
-            only_if_agent_ended: false,
+            guard: farhelm_proto::DeleteGuard::Unconditional,
             refuse_if_agent_request_in_flight: false,
         };
         DeleteSessionOrSeal => OwnedDelete => |c| ControlMsg::DeleteSessionOrSeal {

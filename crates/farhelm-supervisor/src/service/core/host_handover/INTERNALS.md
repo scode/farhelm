@@ -60,8 +60,8 @@ contract; how Restart replaces a host is `crates/farhelm-supervisor/src/service/
   at the handle's socket, and never installs after an orderly stop began.
 - R-HVSQB: A handle whose reason will not pass on its own is not retried, and a failed try's new reason can stop the
   retries.
-- R-3EY1R: An unconditional Delete that aborts an unavailable runtime without finishing may leave it eligible for
-  re-adoption; Delete's retry then acts through the replacement runtime.
+- R-3EY1R: A Delete that aborts an unavailable runtime without finishing may leave it eligible for re-adoption. Delete's
+  retry then acts through the replacement runtime.
 - R-NN9S9: A tab re-adoption checks the cell still holds that exact tab handle with no failed close; a tab runtime that
   ran keeps its stamp, scope and adopted process through retries, a startup placeholder learns its stamp and scope from
   the tag, and an `Unidentified` startup placeholder is never retried (details in detail).

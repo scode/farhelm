@@ -3167,8 +3167,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             bulk_replace,
             req_id,
             session_id,
-            only_if_nothing_alive,
-            only_if_agent_ended,
+            guard,
             refuse_if_agent_request_in_flight,
         } => {
             handle_delete_session(
@@ -3177,7 +3176,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
                 ctx.tasks,
                 req_id,
                 session_id,
-                farhelm_proto::DeleteGuard::from_flags(only_if_nothing_alive, only_if_agent_ended),
+                guard,
                 refuse_if_agent_request_in_flight,
                 bulk_replace,
             )
@@ -6402,8 +6401,7 @@ mod tests {
                 bulk_replace: false,
                 req_id: 1,
                 session_id: "s1".to_string(),
-                only_if_nothing_alive: false,
-                only_if_agent_ended: false,
+                guard: farhelm_proto::DeleteGuard::Unconditional,
                 refuse_if_agent_request_in_flight: false,
             },
         )
@@ -6469,8 +6467,7 @@ mod tests {
                     bulk_replace: false,
                     req_id: 1,
                     session_id: target.into(),
-                    only_if_nothing_alive: false,
-                    only_if_agent_ended: false,
+                    guard: farhelm_proto::DeleteGuard::Unconditional,
                     refuse_if_agent_request_in_flight: true,
                 },
             )
@@ -6513,8 +6510,7 @@ mod tests {
                         bulk_replace: false,
                         req_id,
                         session_id: "s1".to_string(),
-                        only_if_nothing_alive: false,
-                        only_if_agent_ended: false,
+                        guard: farhelm_proto::DeleteGuard::Unconditional,
                         refuse_if_agent_request_in_flight: false,
                     },
                 )
@@ -6833,8 +6829,7 @@ mod tests {
                 bulk_replace: false,
                 req_id: 2,
                 session_id: "asker".to_string(),
-                only_if_nothing_alive: false,
-                only_if_agent_ended: false,
+                guard: farhelm_proto::DeleteGuard::Unconditional,
                 refuse_if_agent_request_in_flight: false,
             },
         )

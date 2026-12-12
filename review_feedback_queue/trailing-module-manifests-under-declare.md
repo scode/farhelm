@@ -100,7 +100,8 @@ possible_cover: none
 
 ### Modules that hold session-identity promises do not declare that they implement the part.
 
-Remaining scope for `p05/f3` below is (1), (3) and (4). The GUI session list now declares `session-identity`.
+Remaining scope for `p05/f3` below is (3) and (4). The GUI approvals and session list modules declare
+`session-identity`.
 
 Reviewer record `p05/f3` (finding); location: CONTRACT/session-identity.md;
 crates/gui/farhelm-gui/src/approvals/CONTRACT.md:5; crates/farhelm-helm/src/store/CONTRACT.md.
@@ -137,6 +138,8 @@ manifests too.
 ### Three modules enforce agent-cli-approvals / agent-cli-core rules but do not declare those parts in `implements`
 
 Reviewer record `p01/f3` (finding, narrowed); location: crates/farhelm-helm/src/manager/CONTRACT.md:5.
+
+Only the manager and GUI hosts entries remain. The GUI approvals module now declares `agent-cli-core`.
 
 Title: Three modules enforce agent-cli-approvals / agent-cli-core rules but do not declare those parts in `implements`
 
@@ -710,6 +713,8 @@ possible_cover: none
 ### The sweep module under-declares the modules its Delete teardown calls into.
 
 Reviewer record `m12/f12` (finding); location: crates/farhelm-supervisor/src/service/sweep/CONTRACT.md:3.
+
+Only the capture dependency remains. The sweep now declares both core and its exported host launch module.
 
 Reviewer's TLDR: An agent changing Delete's teardown is not routed to the conversation-capture contract, although Delete
 removes the session's waiting conversation reports. They are also not routed to the supervisor core contract whose
