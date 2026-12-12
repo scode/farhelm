@@ -74,3 +74,88 @@ or uses in a saved conversation.
 Opus 5.5 at high effort approved the fix after the label and release wording changes and checked the Cursor rebase. All
 three PR spec reviewers and all three whole-stack reviewers passed the change. The reviews confirmed that the five
 product changes match the approved wording. The catalog count and blank-model label issues above predate this fix.
+
+### Landing
+
+#### What landed with it
+
+This plan was the round's only one. Since the plan's PR was built, main gained one change: a TODO entry recording the
+landing monitor's call on the Grok Build 2.x Restart rules (#5303). It touches nothing this plan relies on, and the
+rebase applied without conflicts, leaving the plan's change byte for byte as reviewed.
+
+The Grok Build plan, unblocked and back in the queue, lists four of the product rules this plan rewords (the direct-exec
+rule, the literal selector rule, and the two agent-integration rules on vendor configuration and visible failures) as
+rules it must keep. Its executor will meet the new wording and the changed OpenCode launch code when it rebases; nothing
+contradicts its plan today.
+
+#### Fixes made at landing
+
+None.
+
+#### Review
+
+The three spec-compliance reviewers each checked the change against a third of the rules it touches and found it clean:
+
+- The five product rule changes match the wording you approved at planning, word for word.
+- The plan also rewrote two desktop rule summaries you did not approve separately: the quick switcher's row (hover help
+  names the agent and gives the status details and last activity time) and the rename editor's layout (the line under
+  the title names the agent, host, directory and status). Both now say what each rule's detail already said, so their
+  meaning did not change. They back the fix that names an OpenCode session with a chosen model "OpenCode" in the actions
+  menu, the quick switcher and Rename, where it would otherwise show `sh`.
+
+One record-only finding needs no action: an explicit model now needs `/bin/sh` on the session's host, while the product
+rules name only Bash as a requirement. Every supported host has `/bin/sh`, so this is a gap in the rules' wording, not a
+practical one; a host without it would show the session as Error, naming the program, as for any missing program.
+
+#### Possible follow-ups
+
+- Optional: the rules on how a failed launch shows (Error for a missing program, Exited once something started) could
+  point to the new OpenCode rule, which states its exception (the model guard, which stops the launch when
+  `OPENCODE_CONFIG_CONTENT` is already set).
+- Optional: no test is cited for the two rewritten desktop rules; citing the new menu test that checks the agent's name
+  would make that naming checked.
+- The report's open questions stand: a wrapped launch with Model blank can still show the wrapper's name, and the counts
+  of suggested OpenCode models in the model catalog rules still disagree with the catalog.
+
+#### Checks
+
+The plan's PR was checked at its rebased tip (`5e3f5873`). The head that merged (`93ebf3c2`, squashed into main as
+`9285d165`) differs from it only in queue bookkeeping under `plans/`. The landing changed nothing in the plan's code.
+
+Run on the maintainer's SSH test worker, an arm64 (aarch64) Ubuntu machine:
+
+- `cargo clippy -p farhelm-helm -p farhelm -p farhelm-gui --all-targets` and `cargo clippy -p farhelm --bins`: passed.
+  They ran without denying warnings, because main already carries one: the helm's unused `save_ntfy_config` method, the
+  only warning;
+- the helm's launch-command tests, through the recorder
+  (`cargo nextest run -p farhelm-helm --lib -E 'test(/launches::/)'`): run 9f83c965-6fef-41a0-9826-608c6bceb7e5, 49
+  passed. They cover model spellings, literal arguments, named starts, and the place after a wrapper of the OpenCode
+  model guard (the check that stops the launch when `OPENCODE_CONFIG_CONTENT` is already set);
+- the end-to-end structured-launch tests and the offline checks of the real-agent drift tests, through the recorder
+  (`cargo nextest run -p farhelm --test e2e` with
+  `-E 'test(/^structured_launches::/) | test(/^real_agent_capture::drift::/)'`): run
+  cc50e839-1ae5-4809-99de-d582322539fd, 114 passed. They start OpenCode stand-ins through the real launcher and check
+  what reaches them: with and without a model and a wrapper, an empty and a set `OPENCODE_CONFIG_CONTENT`, prompts, and
+  a missing program;
+- the desktop app's session list tests, through the recorder
+  (`cargo nextest run -p farhelm-gui --lib -E 'test(/session_list::/)'`): run cbbb56c8-60b3-41f8-9987-7412e1e65610, 596
+  passed, including the new menu tests for OpenCode's name with and without a wrapper.
+
+No test printed a runtime `SKIPPED`.
+
+Run locally at the same tip: the docs website build (`bun install --frozen-lockfile` and `bun run build`), since the
+plan rewrites the OpenCode docs page: passed; `python3 -B scripts/spec-for check`: 0 errors;
+`cargo fmt --all -- --check`, `dprint check` on every changed Markdown, MDX, JSON and TOML file,
+`python3 releasing/check-changelog.py format` and the test-sleep check (`python -B scripts/check-test-sleeps.py`):
+passed; `python3 scripts/check-agents-md.py`, since the plan edits a page the agent instructions cite: 0 errors and the
+one warning main already has.
+
+Reused: nothing from the plan's own report. Its runs were made before the plan's last rebases. The runs above cover its
+launcher selection and a wider desktop selection (the whole session list rather than its three menu tests). The
+end-to-end selection is narrower than the report's 121 tests: it leaves out the agent-wrapper tests, none of which
+involve OpenCode or changed in this plan, and the saved Cursor command test the report ran after the Cursor rebase.
+
+Skipped: the rest of the Rust workspace tests, since the plan changes only how the helm builds an OpenCode launch and
+how the desktop names the session; the screenshot goldens and the desktop app's end-to-end smoke, since no drawing or
+layout changed; and live agent runs, which spend vendor turns and are opt-in, so nothing here shows which model a real
+OpenCode 2.x picks up.
