@@ -140,9 +140,6 @@ consequences.
 - [`trailing-slash-recovery-notice.md`](trailing-slash-recovery-notice.md) — A refused setting change can erase the last
   readable copy of a prompt if it fit on one line.
 
-- [`trailing-tunnel-normalized-length.md`](trailing-tunnel-normalized-length.md) — A link that grows during URL
-  normalization can open a service on the Mac instead of the remote host.
-
 - [`trailing-checkpoint-permission-details.md`](trailing-checkpoint-permission-details.md) — Recovery can restore an
   approval question without the command or diff saved alongside it.
 

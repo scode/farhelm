@@ -3946,6 +3946,113 @@ fn a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here(
     assert_eq!(h.helm.commands(), [], "a plain click asks the helm nothing");
 }
 
+/// **Why** Losing a tunnel offer to percent encoding would turn Cmd-click into a local open.
+///
+/// **Spec** A 4096-byte printed address still gets the offer when its serialization is longer. A roomy
+/// window shows the whole target and Cmd-click sends the printed address to the helm. In a window too
+/// short for the display, the visibility check fails and neither click opens anything.
+#[test]
+fn a_tunnel_at_the_printed_byte_limit_needs_the_whole_encoded_display() {
+    // Use a link that would fit the terminal's 2048-unit search too, so the same text qualifies in both.
+    let printed = format!("http://localhost:5173/{}", "€".repeat(1358));
+    let encoded = format!("http://localhost:5173/{}", "%E2%82%AC".repeat(1358));
+    assert_eq!(printed.len(), 4096);
+    assert!(printed.encode_utf16().count() < 2048);
+    assert!(encoded.len() > 4096);
+
+    for (clipped, modifiers) in [(false, cmd()), (true, Modifiers::none()), (true, cmd())] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            let (width, height) = if clipped {
+                (960., 600.)
+            } else {
+                (2400., 1800.)
+            };
+            h.cx.simulate_resize(gpui::size(px(width), px(height)));
+            h.on_a_mac();
+            h.tunnel_consent(true);
+            let on = h.reply_printing(&[&printed])[0];
+            h.rest_on(on);
+            assert!(h.points_at(0));
+            h.answer_tunnel_read(true);
+            test_support::show_next_frame(h.cx);
+            let panel = test_support::bounds(h.cx, "terminal-link-disclosure");
+            let view = h.view.clone();
+            let (area, visibility) = h.cx.update(|window, cx| {
+                (
+                    crate::desktop::linux_title_bar::content_area(window),
+                    view.read(cx).links.hover_visibility(window, cx),
+                )
+            });
+            if clipped {
+                assert!(
+                    panel.size.height > area.size.height,
+                    "{panel:?} in {area:?}"
+                );
+                assert_eq!(
+                    visibility,
+                    Err(crate::terminal::disclosure::Hidden::NotVisible)
+                );
+                // A display clamped over the pointer takes the click itself. Only a press that reaches
+                // the link can produce the refusal line, as the short-link tests below check separately.
+                h.click_with(on, modifiers);
+                assert_eq!(h.cx.opened_url(), None);
+                assert!(h.helm.commands().is_empty());
+                if !panel.contains(&on) {
+                    assert_eq!(h.refusal().as_deref(), Some(NOT_VISIBLE));
+                }
+                return;
+            }
+            assert_eq!(visibility, Ok(()), "{panel:?} in {area:?}");
+            assert_eq!(h.hint().as_deref(), Some(LOOPBACK_HINT));
+            // Some of the transcript itself can wrap behind the display. Count only the display's own text.
+            let target = test_support::bounds(h.cx, "terminal-link-disclosure-target");
+            let painted: String = crate::session_list::tests::texts_within(
+                &test_support::frame(h.cx),
+                "terminal-link-disclosure",
+            )
+            .into_iter()
+            .filter(|line| target.contains(&line.bounds.center()))
+            .map(|line| line.text.to_string())
+            .collect();
+            assert_eq!(painted, encoded);
+            h.click_with(on, modifiers);
+            assert_eq!(h.cx.opened_url(), None);
+            let (_, body) = test_support::one_command(
+                &mut h.helm,
+                farhelm_helm_client::Method::Post,
+                "/api/sessions/s1/tunnels/open",
+            );
+            assert_eq!(body, serde_json::json!({ "url": printed }));
+        });
+    }
+}
+
+/// **Why** Resolving `..` can shrink a URL enough to offer a tunnel the helm would refuse.
+///
+/// **Spec** A 4097-byte address with a short serialization gets no tunnel offer. An ordinary click
+/// still opens the parsed browser target.
+#[test]
+fn a_shorter_serialization_cannot_qualify_an_overlong_link_for_a_tunnel() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.on_a_mac();
+        let printed = format!("http://localhost:5173/{}/../end", "€".repeat(1356));
+        assert_eq!(printed.len(), 4097);
+        let on = h.reply_printing(&[&printed])[0];
+        h.rest_on(on);
+        assert!(h.points_at(0));
+        assert!(h.helm.commands().is_empty());
+        assert_eq!(h.hint(), None);
+        h.click_at(on);
+        assert_eq!(
+            h.cx.opened_url().as_deref(),
+            Some("http://localhost:5173/end")
+        );
+        assert!(h.helm.commands().is_empty());
+    });
+}
+
 /// **Why** A loopback address cut short at a style change could offer a tunnel to the wrong port.
 ///
 /// **Spec** An escape touching either edge across styles leaves the address inert even with consent. The clean
