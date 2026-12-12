@@ -126,12 +126,22 @@ reason = "checkpoint format 2 golden's expected view (never regenerated)"
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "sixteen rule summaries come to 4.4 KB: R-S4ME6's names the holds its detail explains, and R-A6JEC's must carry what its detail adds for R-3XDE5 (nothing new captured, an earlier capture kept, and no Restart of the launch offered while the run's agent can continue no conversation), which a reader of the summaries alone would otherwise miss"
+reason = "Sixteen summaries come to about 5.1 KB. R-S4ME6 names the holds on prompts. R-BWGME and R-650Q4 distinguish a queue discard from a new conversation and cover recovery. R-A6JEC spells out what R-3XDE5 means for an agent that cannot continue a conversation (nothing new captured, an earlier capture kept, and no Restart of the launch offered)."
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
 reason = "sixteen rules for a runtime other modules consume, whose details state the bounds and exceptions they rely on: status precedence, checkpoint formats and slot, write-ahead delivery, refused requests, the snapshot's prompt-queue and permission budgets, what a conversation clear keeps and resets, and when a prompt goes during a turn"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "summary"
+reason = "R-05KGH needs to name a queue discard separately from a transcript reset because either can end a viewer's receiver on its own. That puts the summary just over 3 KB."
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "size"
+reason = "The viewer replacement rule and its tests cover both a queue discard and a fresh transcript. Keeping them with the rules for checkpointing the same state and recovering it on adoption takes the file just over 20 KB."
 +++
 
 # Directly integrated agents in the supervisor
@@ -169,7 +179,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 **What the user does reaches the agent once**
 
 - R-650Q4: A prompt, permission answer, cancel or conversation clear is checkpointed with its input position before it
-  is sent; a new runtime sends again only what the host never accepted.
+  is sent; a new runtime sends again only what the host never accepted. Uncheckpointed actions, including a queue
+  discard, can be lost (detail). A discard alone requests an immediate checkpoint and warns on possible loss during live
+  core replacement (detail).
 - R-2G0T3: A pending permission request survives viewers leaving and supervisor restarts, and is answered by the option
   shown (bounds in detail); one lost in an output gap (journal eviction included) is withdrawn.
 
@@ -183,29 +195,32 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   request is refused (detail).
 - R-3CZP5: An unrestricted mode latches YOLO for the run, which a conversation clear keeps; a Guarded launch that cannot
   be guarded fails before its first turn, or before a cleared conversation's first (detail).
-- R-BWGME: A viewer's conversation clear (`/clear`) opens a fresh conversation in the running agent only while it is
-  idle and ready, else it is refused; the initial prompt is not sent again, the transcript and viewers reset only once
-  the agent names a new conversation, a prompt sent meanwhile waits for the conversation the clear leaves, and a
-  permission request meanwhile, or from another conversation, is cancelled (detail).
+- R-BWGME: A viewer's `/clear` on a ready run discards prompts still queued at the agent, even if a new conversation is
+  refused or fails. Only an idle, ready run opens a fresh conversation, never resending the initial prompt. The
+  transcript resets only once the agent names a new conversation. Viewers refresh then and on a nonempty discard, which
+  is reported with counts. Prompts sent while a fresh conversation opens wait for the one the clear leaves. Permission
+  requests meanwhile or from another conversation are cancelled (detail).
 
 **Viewers and other agents**
 
 - R-ZE9PQ: An attach is served by the runtime: one snapshot, `ReplayComplete`, then live events; one it cannot serve yet
-  is refused before it takes anything over; a viewer whose transcript is replaced (detail) is detached to attach again;
-  the snapshot carries the agent's phase, whose changes are live events never checkpointed, each told ahead of its
-  step's events except the move to ready, told after its own step's events and before any later step's; a step that
-  detaches the viewers leaves its change to their next snapshot (detail).
+  is refused before it takes anything over; a viewer whose transcript is replaced or whose supervisor discards queued
+  prompts for `/clear` is detached to attach again (detail); the snapshot carries the agent's phase, whose changes are
+  live events never checkpointed, each told ahead of its step's events except the move to ready, told after its own
+  step's events and before any later step's; a step that detaches the viewers leaves its change to their next snapshot
+  (detail).
 - R-HCKBW: A viewer's input the runtime refuses is shown to that viewer as a warning (past a small backlog of waiting
   refusals, later ones are dropped: R-1RGP7) and keeps its attachment; a message that is not direct-agent input ends the
   attachment.
 - R-D4659: (Dormant: R-JWP00) A prompt another agent delivers is sent as the agent's next turn: at once, ending the open
   turn, to an agent that takes a prompt mid-turn and whose session is open, unless R-S4ME6 or a conversation clear
-  (R-BWGME) holds it; otherwise queued behind a running one (up to 16 prompts and 128 KiB; a prompt the agent can never
-  take is dropped with a warning, detail); it is refused past that, while the agent waits on the user, has ended, is not
-  reading its input (R-PS4ZX), or cannot be read.
+  (R-BWGME) holds it; otherwise queued behind a running one unless discarded by `/clear` (up to 16 prompts and 128 KiB;
+  a prompt the agent can never take is dropped with a warning, detail); it is refused past that, while the agent waits
+  on the user, has ended, is not reading its input (R-PS4ZX), or cannot be read.
 - R-S4ME6: To an agent that takes a prompt mid-turn, a prompt sent during a turn (a viewer's or a delivered one) goes at
   once: the open turn ends as finished in the same step the new one starts, its running tool calls carry over, and its
-  later answer is ignored; never while a permission request is pending or after a cancel was sent (detail).
+  later answer is ignored; never while a permission request is pending or after a cancel was sent. A clear can discard a
+  prompt still held (detail).
 
 ## Rules
 
@@ -325,8 +340,13 @@ the host reports: a message wholly written is done; one the host never accepted 
 has not yet written is waited on, not sent again, unless the agent's stdin has closed, which loses it with a notice. An
 orderly supervisor stop leaves the host running with its unwritten input (R-4TAK1); a host's own shutdown, at Delete or
 Restart, drops it. A runtime replaced after a lost connection is rebuilt from the stored checkpoint, so what the user
-did that no accepted checkpoint holds yet (a message, or a prompt queued behind a turn) may be gone: each such one is a
-warning to send it again if the agent did not act on it.
+did that no accepted checkpoint holds yet (a message, or a prompt queued behind a turn) may be gone: each lost message
+or queued prompt gets a warning.
+
+A queue discard can also be undone before the checkpoint is accepted. A warning about a lost clear must not advise
+repeating it without checking what is now queued. On replacement of a live core whose discard may be unsaved, warn that
+waiting prompts may still go and to check before clearing again. This covers a discard with no outgoing message. After
+process restart only the accepted checkpoint and journal remain. Never repeat a discard on replay.
 
 A conversation clear's request (R-BWGME) is one of these messages: it asks for a checkpoint at once, and lost (to a
 broken stdin, an agent that ended, or a replacement that never held it) it is a warning like a lost prompt's. A clear
@@ -335,6 +355,8 @@ whose request, or setup step, is lost to a broken stdin, seen live or by an adop
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::reconciliation_settles_each_message_against_the_hosts_positions,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_learns_what_no_accepted_checkpoint_holds,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_warns_about_an_unrecorded_discard,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replayed_opening_keeps_the_lost_discard_warning,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_agent_ending_while_clearing_is_an_ordinary_exit,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_the_host_discards_ends_in_the_old_conversation
@@ -482,15 +504,24 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct
 
 ### R-BWGME: A fresh conversation in the running agent
 
-A conversation clear is the viewer's `NewConversation` input (`crates/farhelm-proto/src/direct_agent`). It is refused,
-with nothing sent and a warning to that viewer (R-HCKBW), while a turn runs, a permission request is pending, prompts
-are queued, a mode or setting change is unanswered, another clear is under way, or the protocol session is not open
-(still starting, or failed). Otherwise the runtime asks the agent for a new conversation (Antigravity (ACP):
-`session/new`) within the same process and protocol session, carrying the Farhelm instructions the launch carried
-(R-A6JEC). It never sends the launch's initial prompt again (R-JE2Q9). The session stays Idle meanwhile (R-N0Z5E); a
-prompt sent meanwhile waits and goes to whichever conversation the clear leaves, unless the clear fails the run.
+A conversation clear is the viewer's `NewConversation` input (`crates/farhelm-proto/src/direct_agent`). On a ready run,
+including a clear in progress, each such input reaching the driver first discards all prompts still queued there,
+including prompts from other agents. A nonempty discard is an accepted queue change that requests a checkpoint at once.
+Report counts of discarded prompts and attachment references. A successful fresh transcript carries no old conversation
+text.
 
-Once the agent names the new conversation, the transcript starts empty with no earlier events marked omitted, the plan,
+The runtime sends nothing to the agent while a turn runs, a permission request is pending, a mode or setting change is
+unanswered, another clear is under way, or the session is not ready. In those cases, warn that the conversation remains
+and explain why. With nothing discarded this is an ordinary refusal (R-HCKBW). When the session is not ready, the input
+is always refused before discarding anything.
+
+When no such condition holds, the runtime asks the agent for a new conversation (Antigravity (ACP): `session/new`)
+within the same process and protocol session, carrying the Farhelm instructions the launch carried (R-A6JEC). It never
+sends the launch's initial prompt again (R-JE2Q9). The session stays Idle meanwhile (R-N0Z5E); a prompt sent meanwhile
+waits and goes to whichever conversation the clear leaves, unless another clear discards it or the run fails.
+
+Once the agent names the new conversation, the transcript starts with no old conversation events or omission marker,
+retaining only discard counts from this opening in this runtime (including a further discard during opening). The plan,
 open tool calls and advertised commands are dropped, every viewer is detached to attach again (R-ZE9PQ), and the new
 conversation is the run's: the one prompts go to and the one reported for capture (R-A6JEC). A Guarded launch's asking
 mode, then the model and effort, are applied to it (R-A6JEC); Guarded failing fails the run (R-3CZP5), and a model or
@@ -500,12 +531,14 @@ answered cancelled at once with a warning, never shown: the user has left that c
 one yet.
 
 When the agent refuses, or answers without naming a conversation, naming the one it already had, or naming one Farhelm
-cannot record as the captured conversation (R-K32D7), a warning says the conversation was not cleared, and everything
-stays as it was: the conversation, its transcript and viewers, its settings and the captured conversation. Output lost
-while a clear runs (R-2G0T3) ends it where it stood, unless the request the clear waits for had not yet been handed to
-the agent, whose answer the lost output cannot have held: before the agent named a conversation, the old one goes on,
-with a warning; after, the new one goes on with a warning that its model or effort may not be the old ones, unless
-Guarded was not yet confirmed and the new conversation is not already in an asking mode, or the agent reported it
+cannot record as the captured conversation (R-K32D7), a warning says the conversation was not cleared. Its transcript,
+settings and captured conversation remain, apart from notices. No discarded prompt is restored and there is no further
+viewer replacement for the failed attempt.
+
+Output lost while a clear runs (R-2G0T3) ends it where it stood, unless the request the clear waits for had not yet been
+handed to the agent, whose answer the lost output cannot have held: before the agent named a conversation, the old one
+goes on, with a warning; after, the new one goes on with a warning that its model or effort may not be the old ones,
+unless Guarded was not yet confirmed and the new conversation is not already in an asking mode, or the agent reported it
 switched to a mode that does not ask, either of which fails the run (R-3CZP5). The answer the clear waits for, as the
 first whole line after lost output, is still read (R-2G0T3). A clear request or setup step lost to a broken stdin
 (R-650Q4) ends the clear the same way, without failing the run, since nothing can reach the agent any more, and drops
@@ -516,6 +549,10 @@ R-AE47K), so a supervisor that adopts the host mid-clear finishes it.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_is_refused_unless_the_session_is_idle_and_ready,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_discards_only_prompts_waiting_at_each_request,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_busy_clear_discards_without_ending_the_turn,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_transcript_keeps_only_the_openings_discard_counts,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_opens_a_fresh_conversation_without_a_second_startup,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_the_agent_does_not_complete_keeps_the_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_reapplies_guarded_and_the_model_and_effort_the_conversation_had,
@@ -538,11 +575,12 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversati
 ### R-ZE9PQ: Serving viewers
 
 The snapshot and the live events after it are taken together, so nothing falls between them. A viewer that falls more
-than the runtime's backlog behind, whose runtime re-adopts its host, or whose transcript a `session/load` replay or a
-conversation clear (R-BWGME) replaces, is detached and attaches again for a fresh snapshot. An attach to a session whose
-agent host has ended, or that no runtime here drives, is refused as not found, with the way out, like an attach to a
-missing terminal; one the runtime cannot serve yet is refused as unavailable, to retry. The agent exiting ends no
-attachment. Takeover, pause and stall work as for a terminal's attachment (R-CQ5K5).
+than the runtime's backlog behind, whose runtime re-adopts its host, whose transcript a `session/load` replay or a
+conversation clear (R-BWGME) replaces, or whose supervisor discards a nonempty queue for that clear, is detached and
+attaches again for a fresh snapshot. An attach to a session whose agent host has ended, or that no runtime here drives,
+is refused as not found, with the way out, like an attach to a missing terminal; one the runtime cannot serve yet is
+refused as unavailable, to retry. The agent exiting ends no attachment. Takeover, pause and stall work as for a
+terminal's attachment (R-CQ5K5).
 
 The snapshot carries where the agent's protocol session stands (R-MG4R6's phase): starting until the session opens and
 its startup configuration steps finish (a model or effort the agent refuses or does not offer is a warning, not a
@@ -568,6 +606,7 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_viewer_attaches_a_direct_agent_and_drives_it,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_attach_without_a_runtime_or_with_the_wrong_stream_is_refused,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::closing_the_runtime_ends_its_viewers,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_transcript_replay_ends_the_viewers_attached_before_it,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_viewer_attached_before_a_load_replay_attaches_again,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
@@ -592,11 +631,11 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refuse
 Such a prompt is a `PromptDelivery::Direct`, and goes the way a viewer's prompt does. A prompt the agent cannot take yet
 waits in the runtime's queue: one sent while the session starts, one sent while a conversation clear runs (R-BWGME), and
 one sent during a turn the agent cannot take a prompt in (it takes none mid-turn, or R-S4ME6 holds it), sent in order as
-the agent becomes able to take each. The queue holds up to 16 prompts and 128 KiB, so the snapshot listing them
-(R-6A50T) fits the stream's bound; a prompt past either is refused, and one the agent can never take (it ended, or its
-session never opened) is dropped with a warning. This queue is the one exception to R-E4NJS's "no queue", which covers
-prompts typed into a terminal. Delivery holds the session's lifecycle claim (R-5AZYG) and, as R-E4NJS says, has no
-receipt store or idempotency key, so a retry is a new prompt.
+the agent becomes able to take each unless discarded by a subsequent clear (R-BWGME). The queue holds up to 16 prompts
+and 128 KiB, so the snapshot listing them (R-6A50T) fits the stream's bound; a prompt past either is refused, and one
+the agent can never take (it ended, or its session never opened) is dropped with a warning. This queue is the one
+exception to R-E4NJS's "no queue", which covers prompts typed into a terminal. Delivery holds the session's lifecycle
+claim (R-5AZYG) and, as R-E4NJS says, has no receipt store or idempotency key, so a retry is a new prompt.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed,
@@ -617,23 +656,25 @@ as finished (`end_turn`) in the step that sends the prompt, right before the pro
 cue. The open turn's running tool calls are not reported cancelled: the agent keeps the commands it left running, and
 their end arrives under the new turn. The agent's own later answer to the ended turn's prompt is ignored.
 
-Nothing goes mid-turn while a permission request is pending, since the user answers it first and nobody has checked what
-an agent does with a prompt during one; held prompts go as soon as no request is pending (answered, or withdrawn by an
-output gap). Nothing goes after a cancel was sent on the turn either: the turn must end as cancelled when the agent says
-so, not as finished under a newer prompt; held prompts go when it has. An uncertain turn (R-2G0T3) takes a prompt like
-any other: ending it locally is what a cancel already does to one, and its late answer is ignored either way. Prompts
-that arrive while the session starts are held and go, oldest first, right after the initial prompt or as soon as the
-session is ready, and those that arrive while a conversation clear runs wait for the conversation it leaves, then go the
-same way (R-BWGME).
+Delivery of held prompts below excludes any discarded by a later clear (R-BWGME). Nothing goes mid-turn while a
+permission request is pending, since the user answers it first and nobody has checked what an agent does with a prompt
+during one; held prompts go as soon as no request is pending (answered, or withdrawn by an output gap). Nothing goes
+after a cancel was sent on the turn either: the turn must end as cancelled when the agent says so, not as finished under
+a newer prompt; held prompts go when it has. An uncertain turn (R-2G0T3) takes a prompt like any other: ending it
+locally is what a cancel already does to one, and its late answer is ignored either way. Prompts that arrive while the
+session starts are held and go, oldest first, right after the initial prompt or as soon as the session is ready, and
+those that arrive while a conversation clear runs wait for the conversation it leaves, then go the same way (R-BWGME).
 
 Whether a request is pending is decided on what the runtime has read when it takes the prompt. The agent may ask in the
 moment before the prompt reaches it (the request is on its way, or arrives while the prompt waits for its checkpoint to
 be accepted, R-650Q4); the prompt then reaches the agent with the request open, and the request stays shown until the
-user answers it. The runtime does not reorder or take back a prompt it has taken (R-PXT0D).
+user answers it. A later clear can discard any of these prompts while still queued (R-BWGME). The runtime never reorders
+or takes back a prompt already taken for delivery to the agent (R-PXT0D).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_gap_releases_held_prompts_and_an_uncertain_turn_takes_one,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_held_while_the_session_starts_follow_the_initial_prompt_in_order,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_session_restored_from_before_the_flag_keeps_queueing,

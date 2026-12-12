@@ -58,7 +58,14 @@
 //! delivered if it is the rebuilt transcript's last prompt; the supervisor holds it if the snapshot's queued prompts do
 //! (every prompt the supervisor holds is drawn as `queued at the agent`); and otherwise its fate is unknown, so the
 //! view puts its text back in an empty editor (or names it, if the editor holds a new draft) and leaves the choice to
-//! the user. Once the agent takes no more prompts (it exited, or its run failed or lost its session) nothing can reach
+//! the user. A send outstanding at `/clear` is an exception. The supervisor could have discarded it. Name it as
+//! uncertain even when the editor is empty (R-A70GF).
+//!
+//! Each end discards its own queue when it handles Farhelm's `/clear` (R-QHC43). The local queue goes at dispatch.
+//! Only an echo or a new snapshot settles a prompt already on its way, and only the supervisor knows which held
+//! prompts it discarded. Neither the request nor a notice about it opens the gate for a later prompt.
+//!
+//! Once the agent takes no more prompts (it exited, or its run failed or lost its session) nothing can reach
 //! it, so the local queue and the prompt in flight are dropped, and a note names the first of them; a prompt cut off by
 //! a reattach is settled against the snapshot first, and is dropped rather than put back in an editor that is no longer
 //! drawn.
@@ -301,6 +308,10 @@ pub(crate) const UNSENT_TEXT: &str =
 pub(crate) const UNSENT_NAMED_TEXT: &str =
     "The connection dropped before this prompt was confirmed: ";
 
+/// Falling back to the draft could run Farhelm's `/clear` in place of another pick, or send a partial
+/// filter and its chips as a prompt in place of the agent's `/clear`.
+const PICK_GONE_TEXT: &str = "That command is no longer shown. Choose again.";
+
 /// The note naming the first prompt the agent's exit left unsent (see "Prompts and the queue").
 pub(crate) const ENDED_UNSENT_TEXT: &str = "The agent ended before this prompt was sent: ";
 
@@ -351,6 +362,9 @@ pub(crate) const SENDING_ID: &str = "direct-agent-sending";
 pub(crate) const HELD_ID: &str = "direct-agent-held";
 pub(crate) const TRANSCRIPT_STOP_ID: &str = "direct-agent-transcript-stop";
 pub(crate) const NOTE_ID: &str = "direct-agent-note";
+pub(crate) const DISCARD_ID: &str = "direct-agent-discard";
+pub(crate) const CLEAR_REFUSAL_ID: &str = "direct-agent-clear-refusal";
+pub(crate) const UNCERTAIN_ID: &str = "direct-agent-clear-uncertain";
 pub(crate) const STATUS_ID: &str = "direct-agent-status";
 pub(crate) const EXP_ID: &str = "direct-agent-exp";
 pub(crate) const NEW_LINES_ID: &str = "direct-agent-new-lines";
@@ -401,6 +415,9 @@ struct Sending {
     text: String,
     /// Sent under an attachment that has since ended, so only the next snapshot can say whether it arrived.
     stale: bool,
+    /// A dispatched clear could have discarded this send at the supervisor. The next send, even of the same text,
+    /// has no such history.
+    before_clear: bool,
 }
 
 /// The dim note under the transcript about a prompt that did not go as the user may think.
@@ -580,6 +597,13 @@ pub struct DirectAgentView {
     restore: Option<String>,
     /// The dim note under the transcript about the last prompt that did not go as the user may think.
     unsent: Option<Unsent>,
+    /// What the last dispatched clear did here. The next prompt or setting the user submits retires the note.
+    /// A stream refresh can replace the entire transcript but says nothing about the local discard.
+    discard: Option<HostSentence>,
+    /// A locally refused clear must leave an existing upload warning and any earlier discard visible.
+    clear_refusal: Option<&'static str>,
+    /// A send missing on reattach after a clear. Keep it beside the editor, clear of the upload strip.
+    uncertain_before_clear: Option<HostSentence>,
     /// The rows as last laid out, for the model's generation then.
     cache: Option<RowCache>,
     /// The editor's refusal of the last submission or command, as the note's sentence: a host sentence, since a
@@ -716,6 +740,9 @@ impl DirectAgentView {
             turn_pending: false,
             restore: None,
             unsent: None,
+            discard: None,
+            clear_refusal: None,
+            uncertain_before_clear: None,
             cache: None,
             refusal: None,
             slash: Slash::default(),
@@ -1079,10 +1106,13 @@ impl DirectAgentView {
         // The still-starting refusal is stale once the agent is ready or the pane has closed (it exited, or its setup
         // failed or lost its session), by a live change or a reattach's snapshot: left up, it would contradict the
         // header and the failure line beside it. Every other refusal still says what is wrong.
-        if (self.ready() || self.closed().is_some())
-            && self.refusal.as_ref() == Some(&note(NOT_READY_TEXT))
-        {
-            self.refusal = None;
+        if self.ready() || self.closed().is_some() {
+            if self.refusal.as_ref() == Some(&note(NOT_READY_TEXT)) {
+                self.refusal = None;
+            }
+            if self.clear_refusal == Some(NOT_READY_TEXT) {
+                self.clear_refusal = None;
+            }
         }
         if let Some(pending) = pending {
             self.seen_end = self
@@ -1101,12 +1131,10 @@ impl DirectAgentView {
         }
     }
 
-    /// The attachment went live: settle a prompt sent under an earlier one from the snapshot, the only evidence there
-    /// is, since the catch-up replays nothing after it (see "Prompts and the queue" in the module docs). Delivered, or
-    /// held by the supervisor (drawn among its held prompts), it is done; once the agent takes no more prompts (it
-    /// exited, or its run failed or lost its session: [`DirectAgentView::closed`]) it is left to
-    /// [`DirectAgentView::drop_unsendable`], since an editor put back would not be drawn; otherwise its fate is unknown
-    /// and it goes back to the editor.
+    /// Only the new attachment's snapshot can settle a send cut off by reattachment (R-A70GF). A prompt it
+    /// shows delivered or held needs no recovery. A missing one could have been discarded by a subsequent clear,
+    /// in which case even an empty editor must stay empty. Otherwise the editor offers the prompt back unless
+    /// the run closed, in which case [`DirectAgentView::drop_unsendable`] accounts for it.
     fn settle_stale(&mut self) {
         let Some(sending) = self.sending.take_if(|sending| sending.stale) else {
             return;
@@ -1118,6 +1146,14 @@ impl DirectAgentView {
             .iter()
             .any(|held| held.text == sending.text);
         if delivered || held {
+            return;
+        }
+        if sending.before_clear {
+            self.uncertain_before_clear = Some(
+                HostSentence::new(UNCERTAIN_ID)
+                    .text("Delivery uncertain for the prompt before /clear — ")
+                    .host(&HostText::from_host(first_line(&sending.text))),
+            );
             return;
         }
         if self.closed().is_some() {
@@ -1375,7 +1411,11 @@ impl DirectAgentView {
                 attachments,
             }],
         );
-        self.sending = Some(Sending { text, stale: false });
+        self.sending = Some(Sending {
+            text,
+            stale: false,
+            before_clear: false,
+        });
     }
 
     /// Drop an answer the supervisor has resolved, so its request no longer reads as being answered.
@@ -1386,10 +1426,9 @@ impl DirectAgentView {
         }
     }
 
-    /// The editor's Enter: run the slash-command menu's highlighted row while it is open, run a built-in command the
-    /// text names, or otherwise send the text and attachments as a prompt ([`DirectAgentView::send_prompt`]). In an
-    /// empty editor it answers a waiting request with the option Up and Down picked instead (see "Answering by
-    /// key").
+    /// Enter runs the visible choice or reads the draft as a command or prompt. Never substitute Farhelm's
+    /// `/clear` for a different pick or submit the draft for a hidden or withdrawn agent `/clear` (R-51AQN).
+    /// In an empty editor Enter answers a waiting request with the option Up and Down picked.
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(composer) = &self.composer else {
             return;
@@ -1402,16 +1441,38 @@ impl DirectAgentView {
             }
             return;
         }
-        // The open menu's highlighted row runs. With the menu closed, or open with no row highlighted (nothing matches
-        // any more, or the row the user picked was withdrawn), the typed text is read as it stands: a built-in command
-        // runs or is refused with the draft kept, and anything else, an unrecognized `/command` included, is a prompt
-        // (R-QHC43).
+        // A visible selection wins. Otherwise read the typed text, subject to the stale pick exception below.
+        // An unrecognized `/command` is a prompt (R-QHC43).
         let selected = self
             .slash_shown_open(window, cx)
             .and_then(|shown| shown.selected().cloned());
         let run = match selected {
             Some(entry) => entry.run(self.transcript.meta()),
-            None => slash::typed(&text, self.transcript.meta()),
+            None => {
+                let typed = slash::typed(&text, self.transcript.meta());
+                // The agent can withdraw a picked row or the menu can run out of room. Down alone can pick
+                // the agent's `/clear` while the draft still says `/cl`. Don't send that fragment and its
+                // chips, or substitute Farhelm's `/clear` for any other pick (R-51AQN). A dismissal counts
+                // even before the next draw drops the highlight.
+                if let Some(picked) = &self.slash.highlighted
+                    && self.slash.is_open(window, cx)
+                {
+                    let clear = slash::Builtin::Clear;
+                    let agent_clear = Entry::Agent {
+                        name: clear.name().into(),
+                        description: None,
+                    };
+                    if *picked == slash::row_id(&agent_clear)
+                        || (typed == Run::NewConversation
+                            && *picked != slash::row_id(&Entry::Builtin(clear)))
+                    {
+                        self.clear_refusal = Some(PICK_GONE_TEXT);
+                        cx.notify();
+                        return;
+                    }
+                }
+                typed
+            }
         };
         match run {
             Run::Prompt(text) => self.send_prompt(text, &state, window, cx),
@@ -1463,6 +1524,9 @@ impl DirectAgentView {
         self.follow_slash(false, window, cx);
         self.refusal = None;
         self.unsent = None;
+        self.clear_refusal = None;
+        self.discard = None;
+        self.uncertain_before_clear = None;
         self.queued.push_back(Queued { text, attachments });
         self.flush();
         // Sending is the user looking at the newest rows: follow them again.
@@ -1683,6 +1747,7 @@ impl DirectAgentView {
         // The open slash-command menu takes the arrows ahead of the prompt history: its draft is one line, where Up
         // would otherwise start a walk.
         if let Some(shown) = self.slash_shown_open(window, cx) {
+            self.clear_refusal = None;
             self.slash.highlighted = slash::step(shown.highlighted, vertical, shown.entries.len())
                 .map(|index| slash::row_id(&shown.entries[index]));
             cx.notify();
@@ -1767,6 +1832,7 @@ impl DirectAgentView {
         self.history = None;
         self.keep_draft(cx);
         self.slash.dismissed = false;
+        self.clear_refusal = None;
         self.slash.highlighted = None;
         self.follow_slash(true, window, cx);
         // The ask bar's key hints follow whether the editor is empty.
@@ -1812,8 +1878,8 @@ impl DirectAgentView {
 
     /// [`DirectAgentView::slash_shown`], only while the menu is open and drawn: what Enter, Tab and the arrows act on.
     /// A menu the room above the editor cannot show one row of is not drawn ([`slash::MENU_MIN_ROOM`]), so these keys
-    /// treat it as closed rather than acting on rows the user cannot see. Escape is the layer manager's and still
-    /// closes it.
+    /// treat it as closed rather than acting on rows the user cannot see. This does not dismiss the user's pick
+    /// (`submit` still checks it before falling back to the draft). Escape is the layer manager's and still closes it.
     fn slash_shown_open(&self, window: &Window, cx: &App) -> Option<Shown> {
         if !self.slash.is_open(window, cx) || self.slash.lacks_room(window) {
             return None;
@@ -1857,7 +1923,7 @@ impl DirectAgentView {
 
     /// Run a command that is not a prompt (see [`slash`]'s "What a command does"). A command reaches the agent only
     /// while the surface is live and connected (not ended, failed or lost, not inert) and the agent is ready; a running
-    /// turn does not hold it back, since the supervisor itself refuses a `/clear` mid-turn (R-BWGME). It is never
+    /// turn still permits a discard at both ends, even though the conversation stays open (R-BWGME). It is never
     /// queued as a prompt is. One that ran clears the draft but keeps the attachment chips, which belong to the next
     /// prompt; one refused keeps the draft and says why.
     ///
@@ -1893,42 +1959,66 @@ impl DirectAgentView {
                 Some(DirectAgentInput::SetConfigOption { option_id, value })
             }
         };
-        if let Some(closed) = self.closed() {
-            self.refusal = Some(note(closed.line()));
+        let clear = input == Some(DirectAgentInput::NewConversation);
+        let refuse = |view: &mut Self, reason: &'static str, cx: &mut Context<Self>| {
+            if clear {
+                view.clear_refusal = Some(reason);
+            } else {
+                view.refusal = Some(note(reason));
+            }
             cx.notify();
-            return;
+        };
+        if let Some(closed) = self.closed() {
+            return refuse(self, closed.line(), cx);
         }
         let (Some(handle), Some(attachment), true) =
             (&self.handle, self.attachment, self.is_live() && !self.inert)
         else {
-            self.refusal = Some(note(NOT_CONNECTED_TEXT));
-            cx.notify();
-            return;
+            return refuse(self, NOT_CONNECTED_TEXT, cx);
         };
         // A built-in needs the agent's protocol session ready, as a prompt does (`can_send`), but is never queued.
         if !self.ready() {
-            self.refusal = Some(note(NOT_READY_TEXT));
-            cx.notify();
-            return;
+            return refuse(self, NOT_READY_TEXT, cx);
         }
         // A refusal on a ready, open agent was said above.
         let Some(input) = input else {
             return;
         };
-        // A new conversation is the user asking to see what comes next: the next draw follows the newest rows, and
-        // the cleared conversation's snapshot, which holds next to nothing, clamps the reader onto its bottom. A
-        // snapshot itself never sets following, so an ordinary reattach keeps a reader who scrolled up where they were
-        // (R-Q76YA).
-        if input == DirectAgentInput::NewConversation {
+        if clear {
+            // A TurnFinished can flush the queue in the very next stream update. Discard here, after every
+            // local refusal and before giving the event loop another turn. Leave the send gate shut (R-89Q4W).
+            let prompts = self.queued.len();
+            let files: usize = self
+                .queued
+                .drain(..)
+                .map(|prompt| prompt.attachments.len())
+                .sum();
+            self.discard = Some(HostSentence::new(DISCARD_ID).text(format!(
+                "Discarded {prompts} prompt{} and {files} attachment{} here. /clear discards waiting prompts at the agent on receipt.",
+                if prompts == 1 { "" } else { "s" },
+                if files == 1 { "" } else { "s" },
+            )));
+            if let Some(sending) = &mut self.sending {
+                sending.before_clear = true;
+            }
+            // Retire refusals that belong to the old draft. The chips stay, so keep the warning about a file
+            // that didn't fit alongside them.
+            self.refusal
+                .take_if(|reason| *reason != note(too_many_files_text()));
+            // Follow on dispatch. An ordinary reattach still preserves the reader's place (R-Q76YA).
             self.jump = true;
+        } else {
+            self.discard = None;
+            self.uncertain_before_clear = None;
+            self.refusal = None;
+            self.unsent = None;
         }
+        self.clear_refusal = None;
         handle.input(attachment, vec![input]);
         state.set_text("", window, cx);
         self.history = None;
         self.keep_draft(cx);
         self.follow_slash(false, window, cx);
-        self.refusal = None;
-        self.unsent = None;
         cx.notify();
     }
 
@@ -3042,6 +3132,28 @@ impl DirectAgentView {
         Some(HostText::from_host(name))
     }
 
+    /// A queue refresh can replace every transcript row and the upload strip can cover the last few. Keep the
+    /// clear's counts, refusal and uncertain send beside the editor, each with its own accessible name. The
+    /// prompt can be arbitrarily long, so cut its preview at the edge as the status line does (R-67S0N).
+    fn clear_notes(&self) -> impl Iterator<Item = gpui::Div> + use<> {
+        let line = || {
+            div()
+                .flex_none()
+                .px(px(PANE_PADDING))
+                .text_color(tone_color(Tone::Warning))
+        };
+        [
+            self.discard.clone().map(|note| line().child(note)),
+            self.clear_refusal
+                .map(|reason| line().child(HostSentence::new(CLEAR_REFUSAL_ID).text(reason))),
+            self.uncertain_before_clear
+                .clone()
+                .map(|note| line().truncate().child(note)),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
     /// The rows after the transcript's own: the `Agent ready` cue ([`DirectAgentView::shows_ready_cue`]), the prompts
     /// the supervisor holds, the prompt in flight, the local queue, and the note about a prompt that did not go as the
     /// user may think.
@@ -3521,6 +3633,19 @@ impl Render for DirectAgentView {
         // request's details or options (R-N40W8); the anchor is drawn only with the editor, so the menu closes when
         // the editor goes (inert, ended).
         self.slash.follow(window, cx);
+        // A resize or a change to the advertised rows can bring the pick back without an edit. Retire
+        // the warning as soon as Enter would run that row again.
+        if self.clear_refusal == Some(PICK_GONE_TEXT)
+            && (self.slash.highlighted.is_none()
+                || self
+                    .slash_shown_open(window, cx)
+                    .is_some_and(|shown| shown.selected().is_some()))
+        {
+            self.clear_refusal = None;
+        }
+        // Keep the notes inside the anchor too, so a short window hides the menu before it covers a warning.
+        // As with the ask bar, a closed pane still draws them even though it has no editor to anchor to.
+        let mut notes = self.clear_notes();
         let prompt_area = composer.map(|composer| {
             div()
                 .id(slash::ANCHOR_ID)
@@ -3531,6 +3656,7 @@ impl Render for DirectAgentView {
                 .flex_col()
                 .child(self.slash.track_anchor(window, cx))
                 .children(ask.take())
+                .children(notes.by_ref())
                 .child(composer)
         });
         let strip = self.attachments.read(cx).strip(cx);
@@ -3620,6 +3746,7 @@ impl Render for DirectAgentView {
                     .children(connecting),
             )
             .children(ask)
+            .children(notes)
             .children(prompt_area)
             .children(ended)
             .child(self.status_line_element())

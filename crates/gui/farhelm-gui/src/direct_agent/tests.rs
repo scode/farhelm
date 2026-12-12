@@ -35,9 +35,10 @@ use gpui::{
 
 use super::transcript::Tone;
 use super::view::{
-    ASK_BAR_ID, ASK_DETAILS_ID, ASK_GUARD, CLOSED_UNSENT_TEXT, COMPOSER_ID, ENDED_ID, EXP_ID,
-    FAILED_TEXT, HEADER_CONNECTING, HEADER_FAILED, HEADER_LOST, HEADER_READY, HEADER_STARTING,
-    LOST_TEXT, NOT_READY_TEXT, NOTE_ID, READY_TEXT, UNSENT_TEXT, VIEW_ID, elapsed,
+    ASK_BAR_ID, ASK_DETAILS_ID, ASK_GUARD, CLEAR_REFUSAL_ID, CLOSED_UNSENT_TEXT, COMPOSER_ID,
+    DISCARD_ID, ENDED_ID, EXP_ID, FAILED_TEXT, HEADER_CONNECTING, HEADER_FAILED, HEADER_LOST,
+    HEADER_READY, HEADER_STARTING, LOST_TEXT, NOT_READY_TEXT, NOTE_ID, READY_TEXT, UNCERTAIN_ID,
+    UNSENT_TEXT, VIEW_ID, elapsed,
 };
 use super::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
 use crate::session::Connection;
@@ -3809,7 +3810,7 @@ fn typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type(
     assert_eq!(
         h.menu_rows(),
         [
-            "/clear — Start a new conversation",
+            "/clear — Discard queued prompts and start a new conversation if idle",
             "/model — Choose the agent's model",
             "/effort — Choose the agent's reasoning effort",
             "/compact — Summarize the conversation",
@@ -4033,9 +4034,8 @@ fn a_restored_draft_and_a_history_walk_do_not_open_the_menu(cx: &mut TestAppCont
     assert!(!h.menu_open(), "the history entry opened no menu");
 }
 
-/// Why: R-QHC43: `/clear` is a request for a new conversation, which the supervisor carries out (or refuses while the
-/// agent is busy), never a prompt the agent would read; the files the user attached are meant for the next prompt, so
-/// clearing must not drop them.
+/// A clear discards the attachments on queued prompts. The chips still in the editor belong to the next prompt
+/// (R-QHC43).
 ///
 /// Spec: with a chip attached, `/clear` and Enter send exactly `NewConversation`, empty the editor, keep the chip and
 /// close the menu.
@@ -4051,6 +4051,306 @@ fn clear_asks_for_a_new_conversation_and_keeps_the_attachments(cx: &mut TestAppC
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
     assert!(!h.menu_open());
+}
+
+/// A TurnFinished reaching the editor just after dispatch could send old work into the new conversation.
+/// Even before the supervisor can reply, the old prompts and their files must be gone. A fresh snapshot keeps
+/// the local counts, and a new prompt with the same text gets only the chip still in the editor (R-QHC43).
+#[gpui::test]
+fn clear_discards_waiting_prompts_before_the_turn_can_finish(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    assert!(h.editor_focused());
+    h.attach_file(real_file(), "/srv/old");
+    h.submit("same");
+    h.submit("second");
+    h.attach_file(real_file(), "/srv/new");
+    assert_eq!(h.read(|view, _| view.queued()), ["same", "second"]);
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/new"]);
+    h.type_in("/cl");
+    assert_eq!(h.menu_rows().len(), 1);
+    h.click_row("direct-agent-slash-clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    assert_eq!(h.read(|view, _| view.transcript().turn()), turn_one());
+    h.send(turn_one_done());
+    assert!(h.sent().is_empty());
+    let counts = "Discarded 2 prompts and 1 attachment here. /clear discards waiting prompts at the agent on receipt.";
+    assert_eq!(
+        test_support::label(h.cx, DISCARD_ID).as_deref(),
+        Some(counts)
+    );
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    assert_eq!(
+        test_support::label(h.cx, DISCARD_ID).as_deref(),
+        Some(counts)
+    );
+    assert!(h.editor_focused());
+    keys(h.cx, "up");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    h.submit("same");
+    assert_eq!(
+        h.sent(),
+        [(
+            DirectAgentInput::SendPrompt {
+                text: "same".into(),
+                attachments: vec!["/srv/new".into()],
+            },
+            true
+        )]
+    );
+}
+
+/// Dispatch proves nothing about a prompt already on its way (R-89Q4W). A reconnect can still find it held,
+/// and a second clear cannot erase that held row by itself. In the absence of a delivery event, only a snapshot
+/// without that row lets the later prompt go.
+#[gpui::test]
+fn clear_keeps_the_send_gate_until_the_snapshot_settles_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    assert!(h.editor_focused());
+    h.submit("same");
+    assert_eq!(h.sent(), [send_prompt("same")]);
+    h.submit("/clear");
+    h.submit("later");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert_eq!(
+        h.read(|view, _| view.sending().map(str::to_owned))
+            .as_deref(),
+        Some("same")
+    );
+    assert_eq!(h.read(|view, _| view.queued()), ["later"]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(holding(snapshot(Vec::new(), None, Vec::new()), &["same"]));
+    assert!(h.read(|view, _| view.sending().is_none()));
+    assert!(!h.has_element(UNCERTAIN_ID));
+    assert_eq!(h.read(|view, _| view.queued()), ["later"]);
+    assert!(h.sent().is_empty());
+    let held = format!("same{}", super::view::HELD_SUFFIX);
+    assert!(h.painted().1.contains(&held));
+    assert!(h.editor_focused());
+    h.submit("/clear");
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    assert!(h.painted().1.contains(&held));
+    h.submit("same");
+    assert_eq!(h.read(|view, _| view.queued()), ["same"]);
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    assert!(!h.painted().1.contains(&held));
+    assert_eq!(h.sent(), [send_prompt("same")]);
+}
+
+/// A clear can account for a missing send. Restoring it to an empty editor would invite sending it again.
+/// The exception belongs to that one send, so the next send of the same text still gets ordinary recovery.
+#[gpui::test]
+fn clear_leaves_a_missing_send_out_of_an_empty_editor(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    assert!(h.editor_focused());
+    h.submit("same");
+    assert_eq!(h.sent(), [send_prompt("same")]);
+    h.submit("/clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    assert!(h.read(|view, _| view.sending().is_none()));
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert_eq!(
+        test_support::label(h.cx, UNCERTAIN_ID).as_deref(),
+        Some("Delivery uncertain for the prompt before /clear — same")
+    );
+    assert!(h.sent().is_empty());
+    assert!(h.editor_focused());
+    h.submit("same");
+    assert_eq!(h.sent(), [send_prompt("same")]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    assert!(!h.has_element(UNCERTAIN_ID));
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("same"));
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT)
+    );
+    assert!(h.sent().is_empty());
+}
+
+impl Harness<'_> {
+    /// Leave a real upload failure in the strip over the transcript, including host text that must be escaped.
+    /// The failure must survive both a refused clear and a successful dispatch.
+    fn fail_upload(&mut self) {
+        self.drop_file(&real_file());
+        let uploads = self.transfers.take();
+        assert_eq!(uploads.len(), 1);
+        let Some(FakeTransfer::Upload { answer, .. }) = uploads.into_iter().next() else {
+            panic!("the drop must start an upload");
+        };
+        answer.answer(Err(farhelm_helm_client::TransferError::Refused {
+            status: 413,
+            message: "no\u{202e}space".into(),
+        }));
+        settle(self.cx);
+        let label = test_support::label(self.cx, crate::terminal::attachments::STRIP_ID).unwrap();
+        assert!(label.contains("no<U+202E>space"), "{label}");
+    }
+}
+
+/// A local refusal has no discard to report (R-QHC43). The draft, chips and queue survive startup, and the
+/// refusal must be readable alongside an existing upload failure. Only the queued prompt goes on Ready.
+#[gpui::test]
+fn a_refused_clear_keeps_the_queue_and_the_upload_warning(cx: &mut TestAppContext) {
+    use crate::terminal::attachments::STRIP_ID;
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    assert!(h.editor_focused());
+    h.submit("keep");
+    h.attach_file(real_file(), "/srv/keep");
+    h.fail_upload();
+    assert_eq!(h.read(|view, _| view.queued()), ["keep"]);
+    let upload = test_support::label(h.cx, STRIP_ID).unwrap();
+    assert!(h.editor_focused());
+    h.type_in("/clear");
+    assert!(h.editor_focused());
+    keys(h.cx, "escape enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, _| view.queued()), ["keep"]);
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    assert_eq!(
+        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+        Some(NOT_READY_TEXT)
+    );
+    assert_eq!(test_support::label(h.cx, STRIP_ID), Some(upload));
+    assert!(!h.has_element(DISCARD_ID));
+    h.send(phase_changed(DirectAgentPhase::Ready));
+    assert!(!h.has_element(CLEAR_REFUSAL_ID));
+    assert_eq!(h.sent(), [send_prompt("keep")]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+}
+
+/// The attachment limit warns in the editor itself. Both a refusal and a dispatch of `/clear` need their own
+/// line even with that warning up, or the user can't tell why the extra file never became a chip.
+#[gpui::test]
+fn clear_keeps_the_attachment_limit_warning(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.remount_with_chips("/clear", 32);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    assert_eq!(h.read(|view, _| view.chips().len()), 32);
+    h.drop_file(&real_file());
+    let warning = super::view::too_many_files_text();
+    assert_eq!(test_support::label(h.cx, NOTE_ID).as_ref(), Some(&warning));
+    assert!(h.editor_focused());
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert!(h.has_element(CLEAR_REFUSAL_ID));
+    assert_eq!(test_support::label(h.cx, NOTE_ID).as_ref(), Some(&warning));
+    h.send(phase_changed(DirectAgentPhase::Ready));
+    assert!(h.editor_focused());
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert!(h.has_element(DISCARD_ID));
+    assert_eq!(test_support::label(h.cx, NOTE_ID), Some(warning));
+    assert_eq!(h.read(|view, _| view.chips().len()), 32);
+}
+
+/// Reattach can replace every transcript row while the upload strip covers the bottom ones. In a short pane,
+/// the failed upload, discard count and escaped uncertain prompt must all stay visible without displacing a
+/// later draft or taking focus. Check the actual positions in one frame, as labels alone survive occlusion.
+#[test]
+fn clear_counts_and_an_uncertain_send_stay_visible_beside_an_upload_failure() {
+    use crate::terminal::attachments::STRIP_ID;
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut meta = settings();
+        meta.commands.push(command("evil\u{202e}cmd", None));
+        h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+        h.choose();
+        assert!(h.editor_focused());
+        h.type_in("/ev");
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt("/evil\u{202e}cmd")]);
+        h.submit("discard");
+        assert_eq!(h.read(|view, _| view.queued()), ["discard"]);
+        h.attach_file(real_file(), "/srv/keep");
+        h.fail_upload();
+        assert!(h.editor_focused());
+        h.submit("/clear");
+        assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+        let counts = test_support::label(h.cx, DISCARD_ID).unwrap();
+        assert!(
+            counts.starts_with("Discarded 1 prompt and 0 attachments here."),
+            "{counts}"
+        );
+        h.type_in("next");
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        h.resize(230.);
+        assert!(h.editor_focused());
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("next"));
+        assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+        assert!(h.sent().is_empty());
+        assert_eq!(test_support::label(h.cx, DISCARD_ID), Some(counts));
+        assert_eq!(
+            test_support::label(h.cx, UNCERTAIN_ID).as_deref(),
+            Some("Delivery uncertain for the prompt before /clear — /evil<U+202E>cmd")
+        );
+        assert!(
+            test_support::label(h.cx, STRIP_ID)
+                .unwrap()
+                .contains("no<U+202E>space")
+        );
+        let nodes = test_support::frame(h.cx);
+        let mut end = px(0.);
+        for id in [
+            STRIP_ID,
+            DISCARD_ID,
+            UNCERTAIN_ID,
+            "direct-agent-chip-0",
+            COMPOSER_ID,
+        ] {
+            let bounds = nodes
+                .iter()
+                .find(|node| node.element_id.as_deref() == Some(id))
+                .unwrap_or_else(|| panic!("{id} missing"))
+                .bounds;
+            assert!(
+                bounds.top() >= end && bounds.size.height > px(0.) && bounds.bottom() <= px(230.),
+                "{id} at {bounds:?} should fit below {end:?}"
+            );
+            end = bounds.bottom();
+        }
+        let (texts, labels) = h.painted();
+        assert!(
+            texts.iter().any(|text| text.contains("/evil<U+202E>cmd")),
+            "{texts:?}"
+        );
+        assert!(
+            texts
+                .iter()
+                .chain(&labels)
+                .all(|text| !text.contains('\u{202e}'))
+        );
+        h.type_in("!");
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("next!"));
+    });
 }
 
 /// Why: R-Q76YA: following is the reader's, and a snapshot is not the reader asking for the newest rows. A `/clear`
@@ -4141,6 +4441,7 @@ fn model_and_effort_drill_down_in_place_and_set_the_advertised_option(cx: &mut T
 /// Spec: with no option advertised, `/effort` and Enter send nothing, keep the draft and note that the agent offers no
 /// effort setting. With the model advertised, `/model nope<U+202E>x` and Enter send nothing and note `This agent
 /// offers no model called nope<U+202E>x. Type /model to see its choices.`, never with the character itself.
+/// A subsequent `/clear` leaves no refusal for the old draft next to the new discard count.
 #[gpui::test]
 fn a_value_command_the_agent_does_not_offer_is_refused_with_a_note(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -4166,6 +4467,12 @@ fn a_value_command_the_agent_does_not_offer_is_refused_with_a_note(cx: &mut Test
         test_support::label(h.cx, NOTE_ID).as_deref(),
         Some("This agent offers no model called nope<U+202E>x. Type /model to see its choices.")
     );
+    assert!(h.editor_focused());
+    keys(h.cx, "ctrl-c");
+    h.submit("/clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert!(h.has_element(DISCARD_ID));
+    assert!(!h.has_element(NOTE_ID));
 }
 
 /// Why: R-QHC43: Farhelm recognizes only its own few commands; everything else typed after a slash is the user's to
@@ -4900,6 +5207,199 @@ fn an_agent_command_named_as_a_built_in_is_listed_and_sent_to_the_agent(cx: &mut
         [(DirectAgentInput::NewConversation, true)],
         "with the menu closed the typed name runs the built-in"
     );
+}
+
+/// A screen reader has the whole label. Check what someone looking at the fixed-width menu actually sees
+/// with the bundled font. Any cut must fall after the warning about lost work (R-569FE).
+#[test]
+fn the_clear_menu_warns_about_discard_before_the_cut() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        h.choose();
+        assert!(h.editor_focused());
+        h.type_in("/clear");
+        let full = "/clear — Discard queued prompts and start a new conversation if idle";
+        assert_eq!(h.menu_rows(), [full]);
+        let nodes = test_support::frame(h.cx);
+        let id = "direct-agent-slash-clear";
+        let words = crate::session_list::tests::texts_within(&nodes, id);
+        let [line] = words.as_slice() else {
+            panic!("expected one line for /clear, got {words:?}");
+        };
+        let row = test_support::bounds(h.cx, id);
+        assert!(
+            line.text.starts_with("/clear — Discard queued prompts"),
+            "{line:?}"
+        );
+        assert!(line.text == full || line.text.ends_with('…'), "{line:?}");
+        assert!(
+            line.bounds.left() >= row.left()
+                && line.bounds.right() <= row.right()
+                && line.visible_bounds.size.width + px(0.5) >= line.bounds.size.width,
+            "{line:?} in {row:?}"
+        );
+    });
+}
+
+impl Harness<'_> {
+    /// Filter to Farhelm's `/clear` and one agent command, then pick the latter without completing it.
+    /// Falling back to the draft could discard the queued prompt or send the chip with part of a command.
+    fn pick_agent_command(&mut self, command_name: &str, draft: &str) {
+        let mut meta = settings();
+        meta.commands.push(command(command_name, None));
+        self.attach(advertising(
+            snapshot(Vec::new(), turn_one(), Vec::new()),
+            meta,
+        ));
+        self.choose();
+        assert!(self.editor_focused());
+        self.submit("keep");
+        assert_eq!(self.read(|view, _| view.queued()), ["keep"]);
+        self.attach_file(real_file(), "/srv/keep");
+        assert_eq!(self.read(|view, _| view.chips()), ["/srv/keep"]);
+        assert!(self.editor_focused());
+        self.type_in(draft);
+        assert_eq!(self.menu_rows().len(), 2);
+        assert!(self.editor_focused());
+        keys(self.cx, "down");
+        assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some(draft));
+        assert!(
+            matches!(self.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name == command_name)
+        );
+    }
+
+    /// After Tab the same pick stands, but the text alone would now run Farhelm's destructive command.
+    fn complete_agent_clear(&mut self) {
+        self.pick_agent_command("clear", "/cl");
+        keys(self.cx, "tab");
+        assert_eq!(
+            self.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("/clear")
+        );
+        assert!(
+            matches!(self.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name == "clear")
+        );
+    }
+
+    /// A second Enter is still the same pick. Neither press may run the built-in or consume the draft, whether
+    /// the editor still holds the filter or Tab has completed it.
+    fn check_stale_clear(&mut self, draft: &str) {
+        assert!(self.editor_focused());
+        assert!(self.menu_open());
+        keys(self.cx, "enter enter");
+        assert!(self.sent().is_empty());
+        assert_eq!(self.read(|view, _| view.queued()), ["keep"]);
+        assert_eq!(self.read(|view, _| view.chips()), ["/srv/keep"]);
+        assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some(draft));
+        assert!(!self.has_element(DISCARD_ID));
+        assert_eq!(
+            test_support::label(self.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some("That command is no longer shown. Choose again.")
+        );
+        assert!(self.editor_focused());
+    }
+}
+
+/// Enter on a missing agent `/clear` pick must never submit the partial filter as a prompt, even with chips
+/// attached. Restoring the menu dismisses the warning but keeps the pick, so withdrawing the row must
+/// bring the warning back on Enter. An explicit edit ends the pick (R-51AQN).
+#[test]
+fn a_missing_agent_clear_never_submits_the_partial_draft() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.pick_agent_command("clear", "/cl");
+        let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
+        h.resize(PANE.1 - f32::from(anchor.top()) + 40.);
+        assert!(!test_support::drawn(h.cx, super::slash::MENU_ID));
+        h.check_stale_clear("/cl");
+
+        h.resize(PANE.1);
+        assert_eq!(h.menu_rows().len(), 2);
+        assert!(
+            matches!(h.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name == "clear")
+        );
+        assert!(!h.has_element(CLEAR_REFUSAL_ID));
+        h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
+        assert_eq!(h.menu_rows().len(), 1);
+        assert_eq!(h.highlighted(), None);
+        h.check_stale_clear("/cl");
+
+        h.type_in("ear");
+        assert!(!h.has_element(CLEAR_REFUSAL_ID));
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+        assert!(h.read(|view, _| view.queued().is_empty()));
+        assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+    });
+}
+
+/// The filter can spell Farhelm's destructive command even when the user picked a longer name. Withdrawing
+/// that row must leave the queue and draft untouched on Enter (R-51AQN).
+#[gpui::test]
+fn a_withdrawn_agent_command_never_falls_back_to_clear(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.pick_agent_command("clearer", "/clear");
+    h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
+    assert_eq!(h.menu_rows().len(), 1);
+    assert_eq!(h.highlighted(), None);
+    h.check_stale_clear("/clear");
+}
+
+/// Withdrawing a command leaves only the destructive row, which must still take an explicit choice (R-51AQN).
+#[gpui::test]
+fn a_withdrawn_agent_clear_never_runs_the_builtin(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.complete_agent_clear();
+    h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
+    assert_eq!(h.menu_rows().len(), 1);
+    assert_eq!(h.highlighted(), None);
+    h.check_stale_clear("/clear");
+    keys(h.cx, "down");
+    assert_eq!(
+        h.highlighted(),
+        Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear))
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+}
+
+/// The choice still exists when a question and the editor's chips leave no room for the menu. Enter must
+/// refuse the hidden choice until dismissal, then honor the typed command without answering the question.
+#[test]
+fn a_hidden_agent_clear_never_runs_the_builtin() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.complete_agent_clear();
+        let ask = three_way_ask("waiting", None);
+        h.send(DirectAgentOutput::PermissionRequested(ask.clone()));
+        assert_eq!(h.menu_rows().len(), 2);
+        let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
+        let below = PANE.1 - f32::from(anchor.top());
+        h.resize(below + 40.);
+        assert!(!test_support::drawn(h.cx, super::slash::MENU_ID));
+        assert!(
+            matches!(h.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name == "clear")
+        );
+        h.check_stale_clear("/clear");
+        assert_eq!(
+            h.read(|view, _| view.transcript().ask().cloned()),
+            Some(ask.clone())
+        );
+        keys(h.cx, "escape");
+        assert!(!h.menu_open());
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+        assert_eq!(
+            h.read(|view, _| view.transcript().ask().cloned()),
+            Some(ask)
+        );
+        assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+        assert!(!h.has_element(CLEAR_REFUSAL_ID));
+        assert!(h.editor_focused());
+    });
 }
 
 // ---- Startup, the ready cue and a closed agent ---------------------------------------------------------------------

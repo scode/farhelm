@@ -138,7 +138,7 @@ fn a_replacement_learns_what_no_accepted_checkpoint_holds() {
         3,
     );
     assert_eq!(core.status().phase, DriverPhase::Ready);
-    let before = core.intent_mark();
+    let before = core.input_mark();
     let prompt = |text: &str| DirectAgentInput::SendPrompt {
         text: text.to_string(),
         attachments: Vec::new(),
@@ -150,7 +150,7 @@ fn a_replacement_learns_what_no_accepted_checkpoint_holds() {
         [OutboundKind::Prompt],
         "a checkpoint taken before the prompt does not record it"
     );
-    let mark = core.intent_mark();
+    let mark = core.input_mark();
     let body = core.checkpoint_body();
     core.recorded_through(mark);
     assert!(core.unrecorded_user_messages().is_empty());
@@ -160,14 +160,7 @@ fn a_replacement_learns_what_no_accepted_checkpoint_holds() {
     stdout(&mut core, PERMISSION_REQUEST, 5);
     core.on_input(prompt("second"), 5)
         .expect("held behind the permission request");
-    let restored = checkpoint::decode(&checkpoint::encode(body)).expect("decodes");
-    let (driver, protocol) = crate::direct_agent::restore_driver(
-        AgentKind::AntigravityAcp,
-        &restored.protocol,
-        restored.driver.clone(),
-    )
-    .expect("a driver");
-    let replacement = Core::restore(restored, core.offset(), driver, protocol);
+    let replacement = from_checkpoint(body, core.offset());
     assert_eq!(core.queued_prompts_missing_from(&replacement), 1);
     assert_eq!(replacement.queued_prompts_missing_from(&core), 0);
 }
@@ -192,8 +185,8 @@ const PERMISSION_REQUEST: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":\"ask-1\",\"meth
 /// has no event of its own until it goes to the agent, so a viewer that
 /// attaches (or reconnects, not knowing whether its send arrived) finds it
 /// only in the snapshot; one missing from both the snapshot and the
-/// transcript is one the viewer offers to send again, which would run it
-/// twice.
+/// transcript without an intervening clear is one the viewer offers to
+/// send again, which would run it twice.
 ///
 /// Specified: a prompt sent while the turn waits on a permission answer
 /// (Antigravity takes prompts mid-turn otherwise) is listed in the next
@@ -1149,6 +1142,12 @@ fn idle_with_history() -> Core {
     }
     let mut body = core.checkpoint_body();
     body.runtime.earlier_omitted = true;
+    from_checkpoint(body, core.offset())
+}
+
+/// Rebuild from just what the host would store, without carrying over
+/// the old core's transient knowledge of input or checkpoint acceptance.
+fn from_checkpoint(body: CheckpointV1Out, offset: u64) -> Core {
     let restored = checkpoint::decode(&checkpoint::encode(body)).expect("decodes");
     let (driver, protocol) = crate::direct_agent::restore_driver(
         AgentKind::AntigravityAcp,
@@ -1156,10 +1155,7 @@ fn idle_with_history() -> Core {
         restored.driver.clone(),
     )
     .expect("a driver");
-    let mut core = Core::restore(restored, core.offset(), driver, protocol);
-    core.take_fresh();
-    core.take_urgent();
-    core
+    Core::restore(restored, offset, driver, protocol)
 }
 
 /// [`idle_with_history`] as the runtime's shared state, its viewers brought
@@ -1199,9 +1195,281 @@ fn viewer_ended(viewer: &mut broadcast::Receiver<DirectAgentOutput>) -> bool {
     }
 }
 
+/// A prompt held only because of an open question. It would otherwise
+/// go straight to this agent mid-turn (R-S4ME6).
+fn queue_behind_question(core: &mut Core) {
+    core.on_input(
+        DirectAgentInput::SendPrompt {
+            text: "working".into(),
+            attachments: vec![],
+        },
+        5,
+    )
+    .expect("active turn");
+    stdout(core, PERMISSION_REQUEST, 6);
+    core.on_input(
+        DirectAgentInput::SendPrompt {
+            text: "held".into(),
+            attachments: vec!["/one".into(), "/two".into()],
+        },
+        7,
+    )
+    .expect("queued");
+    assert_eq!(listed(core), SessionStatus::Waiting);
+    assert_eq!(snapshot_queue(core), ["held"]);
+    assert!(core.status().turn.is_some());
+}
+
+/// A held prompt disappears without a delivery event (R-6A50T). A
+/// replacement snapshot must lose just that row and explain why, keeping
+/// the question, its option IDs, the turn and the conversation intact.
+#[test]
+fn a_discard_refreshes_the_queue_and_keeps_the_question() {
+    let mut state = shared_with_history();
+    queue_behind_question(state.core.as_mut().expect("core"));
+    sync_viewers(&mut state);
+    let mut viewer = state.viewers.subscribe();
+    let core = state.core.as_mut().expect("core");
+    let DirectAgentOutput::Snapshot(mut before) = core.snapshot() else {
+        panic!("expected a snapshot");
+    };
+    assert_eq!(before.pending_permissions[0].options[0].id, "o0");
+    let intents = core.intents.clone();
+    core.take_urgent();
+    core.on_input(DirectAgentInput::NewConversation, 8)
+        .expect("discard only");
+    assert!(core.take_urgent(), "checkpoint even with no message");
+    assert_eq!(core.intents, intents, "nothing sent or recalled");
+    assert_eq!(listed(core), SessionStatus::Waiting);
+    assert_eq!(core.status().conversation.as_deref(), Some("s1"));
+    sync_viewers(&mut state);
+    assert!(viewer_ended(&mut viewer));
+    let mut replacement = state.viewers.subscribe();
+    let core = state.core.as_mut().expect("core");
+    let DirectAgentOutput::Snapshot(mut after) = core.snapshot() else {
+        panic!("expected a snapshot");
+    };
+    let notice = after.transcript.pop().expect("discard notice");
+    let notices = warnings(&[notice]);
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("1 queued prompt at the agent (2 attachments)"));
+    assert!(notices[0].contains("permission answer"));
+    before.queued_prompts.clear();
+    assert_eq!(after, before);
+
+    core.on_input(DirectAgentInput::NewConversation, 9)
+        .expect_err("nothing left to discard");
+    assert!(!core.take_urgent());
+    sync_viewers(&mut state);
+    assert!(!viewer_ended(&mut replacement), "ordinary refusal");
+}
+
+/// The first `/clear` after [`idle_with_history`] has request ID 3.
+/// The same answer can arrive live or in the host's replay.
+fn first_clear_answer(opens: bool) -> &'static [u8] {
+    if opens {
+        b"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"sessionId\":\"s2\"}}\n"
+    } else {
+        b"{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32603,\"message\":\"no\"}}\n"
+    }
+}
+
+/// A viewer need not have read any of the discard notices before a
+/// `session/new` answer arrives. Carry their totals into the new transcript
+/// without the old text. A failed opening leaves the notices where they
+/// are and has no further reason to replace viewers (R-BWGME).
+#[test]
+fn a_fresh_transcript_keeps_only_the_openings_discard_counts() {
+    for opens in [true, false] {
+        let mut state = shared_with_history();
+        let core = state.core.as_mut().expect("core");
+        core.on_input(DirectAgentInput::NewConversation, 5)
+            .expect("open");
+        let mut viewer = state.viewers.subscribe();
+        for count in [1, 2] {
+            let core = state.core.as_mut().expect("core");
+            for _ in 0..count {
+                core.on_input(
+                    DirectAgentInput::SendPrompt {
+                        text: "old prompt".into(),
+                        attachments: vec!["/one".into(), "/two".into()],
+                    },
+                    6,
+                )
+                .expect("queued");
+            }
+            assert_eq!(snapshot_queue(core).len(), count);
+            core.on_input(DirectAgentInput::NewConversation, 7)
+                .expect("discard only");
+            assert_eq!(
+                core.unrecorded_user_messages(),
+                [OutboundKind::NewConversation]
+            );
+            assert!(snapshot_queue(core).is_empty());
+            sync_viewers(&mut state);
+            assert!(viewer_ended(&mut viewer));
+            viewer = state.viewers.subscribe();
+        }
+        let core = state.core.as_mut().expect("core");
+        let notices = warnings(&transcript_of(&core.snapshot()));
+        assert_eq!(notices.len(), 2);
+        assert!(notices[0].contains("1 queued prompt at the agent (2 attachments)"));
+        assert!(notices[1].contains("2 queued prompts at the agent (4 attachments)"));
+        assert!(notices.iter().all(|s| s.contains("already being started")));
+        stdout(core, first_clear_answer(opens), 8);
+        sync_viewers(&mut state);
+        assert_eq!(viewer_ended(&mut viewer), opens);
+        let core = state.core.as_ref().expect("core");
+        let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+            panic!("expected a snapshot");
+        };
+        assert!(snapshot.queued_prompts.is_empty());
+        assert_eq!(listed(core), SessionStatus::Idle);
+        let after = warnings(&snapshot.transcript);
+        if opens {
+            assert_eq!(core.status().conversation.as_deref(), Some("s2"));
+            assert!(!snapshot.earlier_omitted);
+            assert!(said(&snapshot.transcript).is_empty());
+            assert_eq!(
+                after,
+                ["Discarded 3 queued prompts at the agent (6 attachments)."]
+            );
+        } else {
+            assert_eq!(core.status().conversation.as_deref(), Some("s1"));
+            assert!(said(&snapshot.transcript).contains("old reply"));
+            assert!(after.starts_with(&notices));
+            assert!(after.last().expect("failure").contains("not cleared"));
+        }
+    }
+}
+
+/// A checkpoint accepted after the discard may have been taken before
+/// it. Only acceptance of a body that includes the removal ends the risk
+/// of sending that prompt after re-adoption, even with no new intent.
+#[test]
+fn a_replacement_warns_about_an_unrecorded_discard() {
+    let mut core = idle_with_history();
+    queue_behind_question(&mut core);
+    let mark = core.input_mark();
+    let mut before = from_checkpoint(core.checkpoint_body(), core.offset());
+    core.on_input(DirectAgentInput::NewConversation, 8)
+        .expect("discard");
+    core.recorded_through(mark);
+    assert!(core.unrecorded_user_messages().is_empty());
+    assert_eq!(snapshot_queue(&before), ["held"]);
+    before.warn_about_lost_input(&core);
+    let notices = warnings(&before.take_fresh());
+    assert_eq!(notices.len(), 1, "no lost addition");
+    assert!(
+        notices[0].contains("may still be sent") && notices[0].contains("Check the current queue")
+    );
+
+    let mut after = from_checkpoint(core.checkpoint_body(), core.offset());
+    core.recorded_through(core.input_mark());
+    after.warn_about_lost_input(&core);
+    assert!(after.take_fresh().is_empty());
+    assert!(snapshot_queue(&after).is_empty());
+    assert!(
+        warnings(&transcript_of(&after.snapshot()))
+            .iter()
+            .any(|text| text.contains("Discarded 1"))
+    );
+
+    // Even a clear that found nothing to discard could erase later work
+    // if repeated on the strength of a lost-message warning.
+    let mut idle = idle_with_history();
+    let mut replacement = from_checkpoint(idle.checkpoint_body(), idle.offset());
+    idle.on_input(DirectAgentInput::NewConversation, 5)
+        .expect("open");
+    replacement.warn_about_lost_input(&idle);
+    let notices = warnings(&replacement.take_fresh());
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("Check the conversation and queue"));
+    assert!(!notices[0].contains("again if the agent"));
+}
+
+/// The stored queue can still hold the prompt a second `/clear` discarded.
+/// When replay answers the first clear, it releases that prompt and can
+/// replace the only transcript carrying the warning before anyone sees it.
+/// The replacement snapshot must warn too. An unrelated later opening
+/// gets no such warning, even when replay refused the first clear.
+#[test]
+fn a_replayed_opening_keeps_the_lost_discard_warning() {
+    for opens in [true, false] {
+        let mut core = idle_with_history();
+        core.on_input(DirectAgentInput::NewConversation, 5)
+            .expect("open");
+        // The first request reached the agent before the connection
+        // was lost. Only the second clear, which sent nothing, is at risk.
+        core.assign(1_000);
+        let (start, bytes) = core.next_unsent().expect("session/new");
+        core.recorded_through(core.input_mark());
+        core.mark_sent(start);
+        core.acknowledged(
+            start + bytes.len() as u64,
+            agent_host::protocol::InputOutcome::Written,
+        );
+        core.on_input(
+            DirectAgentInput::SendPrompt {
+                text: "held".into(),
+                attachments: vec![],
+            },
+            6,
+        )
+        .expect("queued");
+        assert!(core.delivered());
+        let mut restored = from_checkpoint(core.checkpoint_body(), core.offset());
+        assert_eq!(snapshot_queue(&restored), ["held"]);
+        core.on_input(DirectAgentInput::NewConversation, 7)
+            .expect("discard only");
+        assert!(snapshot_queue(&core).is_empty());
+        assert!(core.delivered());
+
+        let answer = first_clear_answer(opens);
+        restored.replay_until(restored.offset() + answer.len() as u64);
+        restored.warn_about_lost_input(&core);
+        assert!(restored.replaying());
+        stdout(&mut restored, answer, 8);
+        assert!(!restored.replaying());
+        let target = if opens { "s2" } else { "s1" };
+        assert_eq!(restored.status().conversation.as_deref(), Some(target));
+        assert!(snapshot_queue(&restored).is_empty());
+        let transcript = transcript_of(&restored.snapshot());
+        assert!(transcript.iter().any(|event| matches!(
+            event, DirectAgentOutput::UserPrompt { text, .. } if text == "held"
+        )));
+        let notices = warnings(&transcript);
+        assert_eq!(
+            notices
+                .iter()
+                .filter(|notice| notice.contains("may still be sent")
+                    && notice.contains("Check the current queue"))
+                .count(),
+            1,
+            "{notices:?}"
+        );
+
+        stdout(
+            &mut restored,
+            b"{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"stopReason\":\"end_turn\"}}\n",
+            9,
+        );
+        restored
+            .on_input(DirectAgentInput::NewConversation, 10)
+            .expect("unrelated clear");
+        stdout(
+            &mut restored,
+            b"{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"sessionId\":\"s3\"}}\n",
+            11,
+        );
+        assert_eq!(restored.status().conversation.as_deref(), Some("s3"));
+        assert!(warnings(&transcript_of(&restored.snapshot())).is_empty());
+    }
+}
+
 /// Why: R-05KGH's mid-run clear: the old conversation's transcript is no
 /// longer what the agent has, and no live event can take it back from a
-/// viewer, so the viewers must attach again to an empty one; and a clear is
+/// viewer. With nothing discarded, viewers reattach to an empty one. A clear is
 /// a reset, not a launch, so the session must read Idle throughout (no
 /// Running flicker in the session list) and stderr meanwhile is the
 /// agent's logging, not a checkout's progress. The request is a user's
@@ -1283,9 +1551,8 @@ fn a_clear_starts_an_empty_transcript_and_stays_idle() {
     );
 }
 
-/// Why: a clear refused, or one the agent does not complete, must leave
-/// the conversation exactly as it was: ending the viewers or dropping the
-/// transcript then would lose what the user still has with the agent.
+/// Without a discard, only a successful opening calls for ending the
+/// viewers. A refusal must leave the transcript the agent still has.
 ///
 /// Specified: a clear while a turn runs is refused with nothing sent; a
 /// clear the agent answers with an error leaves a warning that the

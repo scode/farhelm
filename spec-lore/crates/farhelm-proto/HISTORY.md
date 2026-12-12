@@ -73,6 +73,11 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   not hold. A viewer at 98 cannot decode the new tag and lacks the field, so the bump is an ordinary incompatible
   change. The agent host's protocol and the supervisor's checkpoint formats are unchanged: the phase is derived from
   state the checkpoint already held; source: PR 1 of the `acp-agent-ready-cue` plan
+- 2026-12-11 (R-119V8, R-MG4R6, R-6A50T, R-BHMV9): protocol 100 changes what the fieldless `new_conversation` input
+  does. A supervisor at 99 refuses it with prompts queued. At 100 a ready driver discards those prompts even if it
+  cannot open a conversation. The same bytes can now discard work, so the peers have to agree on the version. The next
+  snapshot replaces the held rows without a delivery event for the discarded prompts. The agent host's protocol and the
+  supervisor's checkpoint formats are unchanged. Source is the `acp-clear-queue` plan.
 
 ## Recipe schema changes
 

@@ -32,8 +32,10 @@
 //! never saw them, so this is no duplicate), accepted ones still being
 //! written are watched until they are, and one lost to a broken stdin is
 //! shown to the user as a notice, and handed to the driver to settle what
-//! waited for its answer (a clear, R-BWGME). Nothing is sent twice and
-//! nothing goes missing silently.
+//! waited for its answer (a clear, R-BWGME). Input changes that never
+//! made it into an accepted checkpoint can be lost, including a discard
+//! with no outbound message. Only a live replacement has the old core
+//! to warn from ([`Core::warn_about_lost_input`]).
 //!
 //! ## Adoption
 //!
@@ -349,17 +351,24 @@ pub(crate) struct Core {
     told_phase: DirectAgentPhase,
     /// Something a checkpoint carries changed since the last one.
     dirty: bool,
-    /// The user changed something the next checkpoint must carry before
-    /// anything else happens (a queued prompt, an answered request): the
-    /// task checkpoints at once rather than on its interval.
+    /// The next flush should checkpoint at once, even when the input
+    /// changed only the queue (adding a prompt or discarding it).
     urgent: bool,
-    /// The transcript was replaced since viewers were last brought up to
-    /// date (a `session/load` replay began or failed, or the user cleared
-    /// the conversation): what a viewer holds may no longer match it, so
-    /// every viewer must attach again from a snapshot (`sync_viewers`).
+    /// The transcript was replaced or queued prompts discarded since
+    /// viewers last caught up. Either needs a new snapshot (`sync_viewers`).
     reset_viewers: bool,
-    /// The sequence number the next intent gets ([`Intent::seq`]).
-    next_intent_seq: u64,
+    /// Local order for checkpoint acceptance ([`Self::recorded_through`]).
+    /// A discard shares this order with intents but takes no position in
+    /// the host's input stream.
+    next_input_seq: u64,
+    /// Sequence of the latest discard still awaiting checkpoint acceptance.
+    /// Its checkpoint covers all earlier ones too. After a restart the
+    /// stored queue alone is authoritative.
+    unrecorded_discard: Option<u64>,
+    /// If an opening inherited on adoption replaces the transcript,
+    /// issue the recovery warning there too. Its answer can be in the
+    /// journal or still to come. A new opening here ends that possibility.
+    repeat_discard_warning: bool,
 }
 
 impl std::fmt::Debug for Core {
@@ -425,7 +434,9 @@ impl Core {
             dirty: false,
             urgent: false,
             reset_viewers: false,
-            next_intent_seq: 0,
+            next_input_seq: 0,
+            unrecorded_discard: None,
+            repeat_discard_warning: false,
         };
         core.told_phase = core.direct_agent_phase();
         core
@@ -452,7 +463,7 @@ impl Core {
                 seq,
             })
             .collect();
-        let next_intent_seq = intents.len() as u64;
+        let next_input_seq = intents.len() as u64;
         let mut core = Core {
             plan: restored.plan,
             protocol,
@@ -485,7 +496,9 @@ impl Core {
             dirty: false,
             urgent: false,
             reset_viewers: false,
-            next_intent_seq,
+            next_input_seq,
+            unrecorded_discard: None,
+            repeat_discard_warning: false,
         };
         core.told_phase = core.direct_agent_phase();
         core
@@ -780,7 +793,7 @@ impl Core {
     // ---- Input -------------------------------------------------------------
 
     /// What a viewer (or a prompt delivered for another agent) asks of the
-    /// agent. An `Err` is a refusal with nothing sent.
+    /// agent. An `Err` is a refusal with nothing sent or discarded.
     pub(crate) fn on_input(&mut self, input: DirectAgentInput, now_ms: u64) -> Result<(), String> {
         if self.ended() {
             return Err("the agent is no longer running".to_string());
@@ -841,20 +854,68 @@ impl Core {
             .count()
     }
 
-    /// The checkpoint whose body was taken when [`Self::intent_mark`] was
-    /// `mark` was accepted: every intent it held is recorded.
+    /// Warn from the live core we replaced (R-650Q4). Even if the host
+    /// stored the checkpoint, its reply may have been lost. In particular
+    /// a retry of `/clear` could discard prompts sent since the first try.
+    fn warn_about_lost_input(&mut self, old: &Core) {
+        for kind in old.unrecorded_user_messages() {
+            let advice = if kind == OutboundKind::NewConversation {
+                "Check the conversation and queue before using /clear again."
+            } else {
+                "Send it again if the agent did not act on it."
+            };
+            self.notice(
+                NoticeKind::Warning,
+                format!(
+                    "{} may not have been delivered. The connection to the agent's host was lost. {advice}",
+                    capitalized(kind.noun())
+                ),
+            );
+        }
+        for _ in 0..old.queued_prompts_missing_from(self) {
+            self.notice(
+                NoticeKind::Warning,
+                "A queued prompt may not have been delivered. The connection to the agent's \
+                 host was lost. Send it again if the agent did not act on it."
+                    .to_string(),
+            );
+        }
+        if old.unrecorded_discard.is_some() {
+            self.repeat_discard_warning = true;
+            self.warn_about_discard();
+        }
+    }
+
+    /// An older checkpoint can put a discarded prompt back in the queue.
+    /// The user needs this warning even if replay immediately sends the
+    /// prompt into a fresh conversation (R-650Q4).
+    fn warn_about_discard(&mut self) {
+        self.notice(
+            NoticeKind::Warning,
+            "The connection to the agent's host was lost. Prompts discarded by /clear may still \
+             be sent. Check the current queue before using /clear again."
+                .to_string(),
+        );
+    }
+
+    /// The host accepted the checkpoint taken at [`Self::input_mark`].
+    /// Input can arrive while it is being encoded or sent, so neither an
+    /// intent nor a discard at or after `mark` is covered.
     pub(crate) fn recorded_through(&mut self, mark: u64) {
         for intent in &mut self.intents {
             if intent.seq < mark {
                 intent.recorded = true;
             }
         }
+        if self.unrecorded_discard.is_some_and(|seq| seq < mark) {
+            self.unrecorded_discard = None;
+        }
     }
 
-    /// Where the intents a checkpoint taken now holds end, for
-    /// [`Self::recorded_through`] once the host accepts it.
-    pub(crate) fn intent_mark(&self) -> u64 {
-        self.next_intent_seq
+    /// The first sequence number outside a checkpoint taken now. Take it
+    /// under the same lock as the body for [`Self::recorded_through`].
+    pub(crate) fn input_mark(&self) -> u64 {
+        self.next_input_seq
     }
 
     /// The host's client refused to send the intent starting at `start` (a
@@ -918,7 +979,13 @@ impl Core {
             events,
             rehydrate,
             fresh_transcript,
+            discarded_prompts,
         } = out;
+        if discarded_prompts {
+            self.unrecorded_discard = Some(self.next_input_seq);
+            self.next_input_seq += 1;
+            self.reset_viewers = true;
+        }
         // A cleared conversation starts an empty transcript, with no mark
         // of earlier events omitted, before this step's events: they are
         // the new conversation's first. What viewers hold is the old
@@ -928,6 +995,9 @@ impl Core {
             self.transcript = Transcript::default();
             self.set_aside = None;
             self.reset_viewers = true;
+            if std::mem::take(&mut self.repeat_discard_warning) {
+                self.warn_about_discard();
+            }
         }
         // Only a replay's start and a failed replay replace what viewers
         // hold; one that finishes keeps the transcript viewers re-attached
@@ -965,6 +1035,12 @@ impl Core {
             self.emit(event);
         }
         for message in outbound {
+            // Only one opening can be in flight (R-BWGME). Issuing
+            // our own means any inherited one is over. A discard alone
+            // doesn't tell us that.
+            if message.kind == OutboundKind::NewConversation {
+                self.repeat_discard_warning = false;
+            }
             self.intents.push_back(Intent {
                 start: None,
                 bytes: message.bytes,
@@ -972,9 +1048,9 @@ impl Core {
                 sent: false,
                 inherited: false,
                 recorded: false,
-                seq: self.next_intent_seq,
+                seq: self.next_input_seq,
             });
-            self.next_intent_seq += 1;
+            self.next_input_seq += 1;
         }
         // The move to ready is told after the events of the step that made
         // it ([`Self::emit`]); every later step's events follow it.
@@ -1683,10 +1759,9 @@ impl DirectAgentHandle {
     }
 
     /// A viewer's catch-up snapshot and the live events after it. The
-    /// receiver closes when the runtime re-adopts its host, when the
-    /// transcript is replaced under it (a `session/load` replay, or the
-    /// user clearing the conversation; the viewer attaches again in each
-    /// case) or when the runtime is closed.
+    /// receiver closes on re-adoption, transcript replacement, a `/clear`
+    /// discarding queued prompts or runtime closure. Reattach for the
+    /// current transcript and queue (R-ZE9PQ).
     pub(crate) fn attach(
         &self,
     ) -> Result<(DirectAgentOutput, broadcast::Receiver<DirectAgentOutput>), NotServing> {
@@ -1810,15 +1885,13 @@ fn publish(core: &mut Core, viewers: &broadcast::Sender<DirectAgentOutput>) {
 /// Bring the viewers up to date with the core; the caller holds the state
 /// lock, so an attach pairs its snapshot with exactly the events after it.
 ///
-/// When the transcript was replaced since the last call (a `session/load`
-/// replay began or failed, or the user cleared the conversation), the
-/// viewers are ended instead, as a re-adoption ends them: what they hold is
-/// the transcript before the replacement, and the fresh events alone cannot
-/// turn it into the one after (a failed replay restores the earlier
-/// transcript wholesale, a clear empties it), so each attaches again from a
-/// snapshot. An attach calls this under the same hold of the state lock as
-/// it takes its snapshot, so no viewer pairs a snapshot of the replaced
-/// transcript with the receiver of the channel that served the old one.
+/// A `session/load` replay starting or failing and a fresh conversation
+/// replace the transcript. A discard can leave the conversation intact
+/// but removes held prompts that will never get a `UserPrompt` event.
+/// Neither change can reach a viewer through live events alone (R-6A50T).
+/// End the old receivers so each viewer attaches again. Taking the
+/// snapshot under this same lock keeps a new viewer from subscribing
+/// to the channel that served the old state (R-05KGH).
 fn sync_viewers(state: &mut SharedState) {
     let Some(core) = state.core.as_mut() else {
         return;
@@ -2128,29 +2201,8 @@ async fn serve(
         state.viewers = viewers;
         core.take_fresh();
         core.take_reset_viewers();
-        // What the replaced core accepted that the stored checkpoint does
-        // not hold is gone with it: messages no accepted checkpoint carried,
-        // and prompts queued after the last one was taken. Say so rather
-        // than let them vanish.
         if let Some(old) = state.core.take() {
-            for kind in old.unrecorded_user_messages() {
-                core.notice(
-                    NoticeKind::Warning,
-                    format!(
-                        "{} may not have been delivered: the connection to the agent's host was \
-                         lost; send it again if the agent did not act on it",
-                        capitalized(kind.noun())
-                    ),
-                );
-            }
-            for _ in 0..old.queued_prompts_missing_from(&core) {
-                core.notice(
-                    NoticeKind::Warning,
-                    "A queued prompt may not have been delivered: the connection to the agent's \
-                     host was lost; send it again if the agent did not act on it"
-                        .to_string(),
-                );
-            }
+            core.warn_about_lost_input(&old);
         }
         state.core = Some(core);
     }
@@ -2329,10 +2381,11 @@ fn on_event(shared: &Shared, event: AgentEvent, last_seq: u64) -> Option<Ended> 
     }
 }
 
-/// Send what the core has to send: a checkpoint first when new messages
-/// were given positions, then the next message, if the connection may send
-/// one (one `Input` unacknowledged at a time, R-2EFTN's recipe, which
-/// `hosts::agent_client` documents). The checkpoint's acceptance is awaited
+/// Checkpoint when new messages were given positions or the user changed
+/// state, including a discard alone (R-QNCX4). Then send the next message
+/// if the connection may send one (one `Input` unacknowledged at a time,
+/// R-2EFTN's recipe, which `hosts::agent_client` documents).
+/// The checkpoint's acceptance is awaited
 /// before any `Input` goes out, never pipelined ahead of it: a rejected
 /// checkpoint would leave input accepted that no stored checkpoint records
 /// (`crates/agent-host/CONTRACT.md`, R-P9XSW).
@@ -2405,7 +2458,7 @@ async fn publish_checkpoint(
     last_seq: &mut u64,
 ) -> Result<u64, Ended> {
     let Some((offset, body, mark)) = with_core(shared, |core| {
-        (core.offset(), core.checkpoint_body(), core.intent_mark())
+        (core.offset(), core.checkpoint_body(), core.input_mark())
     }) else {
         return Ok(0);
     };
