@@ -146,9 +146,6 @@ consequences.
 - [`trailing-approval-previous-run.md`](trailing-approval-previous-run.md) — After Restart, an approval can show a
   command or diff from the previous run.
 
-- [`trailing-tunnel-mixed-gestures.md`](trailing-tunnel-mixed-gestures.md) — Changing Control mid-click on a Mac can
-  combine two separate gestures into one unintended tunnel open.
-
 - [`trailing-carried-tool-identity.md`](trailing-carried-tool-identity.md) — If distinct tool IDs collapse to the same
   displayed ID, an approval can show the wrong command. Ordinary vendor use is unconfirmed.
 

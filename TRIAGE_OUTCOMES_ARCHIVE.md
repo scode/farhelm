@@ -51387,3 +51387,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: change `lvykvrqnyzxrwvvtxzzsyrtyokpooyqt`, bookmark `plan/link-and-tunnel-consent/05-visible-preview`,
   [#5337](https://github.com/scode/farhelm/pull/5337/changes).
+
+## trailing-tunnel-mixed-gestures.md
+
+- Outcome: `fix code`.
+- Assessment: Changing Control mid-click on a Mac can leave a transcript link pressed. A later secondary click ending
+  with Cmd on the same link can open a tunnel. Confirmed in source for those modifier changes. The Mac maps
+  Control-click separately at press and release. The transcript ignores secondary releases and retains the first press's
+  preview check across another press. R-99F5K requires one Cmd-click. Native timing untested.
+- Decision: Cancel an unfinished click if another starts or the mouse buttons don’t match. The maintainer requires “a
+  gate on actual complexity”.
+- Completion criteria: Cancel the old press and drag on mismatched releases or intervening presses. Test translated
+  button pairs and ordinary clicks. If execution reveals significant complexity the plan didn’t anticipate, use
+  `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: change `xxlmpvvmmoymlyvpxskmyzsywoxwuwum`, bookmark `plan/link-and-tunnel-consent/06-separate-clicks`,
+  [#5338](https://github.com/scode/farhelm/pull/5338/changes).

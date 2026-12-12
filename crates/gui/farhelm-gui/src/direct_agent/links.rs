@@ -27,9 +27,10 @@
 //!   file gets the underline, the pointing hand and the disclosure, drawn by the pointer through the same popover as a
 //!   terminal's; a click is judged on that painted disclosure; the status line and a refused click's explanation sit
 //!   over the top of the transcript.
-//! - **A click is a press and a release on the same link** within the terminal's jitter (R-Y6G4A), with no drag
-//!   selection in between. A press on a link still starts a row selection (R-D132T): a drag from a link selects rows
-//!   and opens nothing. A hidden transcript misses moves and releases, so a switch to a shell tab ends any press.
+//! - **A click needs a primary press and release on the same link** within the terminal's jitter (R-Y6G4A), with
+//!   no other press or release in between. A press on a link still starts a row selection (R-D132T). A drag from a
+//!   link selects rows and opens nothing. A hidden transcript misses moves and releases, so a switch to a shell tab
+//!   ends any press.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -39,8 +40,8 @@ use farhelm_helm_client::Transfers;
 use farhelm_input_mapping::Platform;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, DispatchPhase, Entity, IntoElement,
-    Modifiers, MouseButton, MouseMoveEvent, ParentElement, Pixels, Point, SharedString, Styled,
-    Subscription, WeakEntity, Window, div, px,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    Point, SharedString, Styled, Subscription, WeakEntity, Window, div, px,
 };
 
 use super::view::DirectAgentView;
@@ -67,7 +68,7 @@ const DISCLOSURE_BELOW: f32 = 12.;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum LinkTarget {
     /// The exact text [`web_target`] accepted. The terminal and the helm count these UTF-8 bytes for the
-    /// tunnel limit. Percent encoding can make a path longer, and resolving `..` can make it shorter.
+    /// tunnel limit (R-NFHM0). Percent encoding can make a path longer, and resolving `..` can make it shorter.
     Web(String),
     /// A printed path, checked and acted on by the file links.
     File(LinkRange),
@@ -711,13 +712,28 @@ impl TranscriptLinks {
         }
     }
 
-    /// A canvas that, each frame, has the window report every pointer move to [`TranscriptLinks::press_moved`],
-    /// wherever the pointer is: GPUI hands an element's move listeners only the moves over its own hitbox, and a
-    /// drag can leave the transcript altogether. Registered at paint, as the terminal registers its own.
+    /// Follow a press anywhere in the window, even after a drag leaves the transcript's hitbox.
+    /// Register on every frame since the whole gesture can arrive before the next paint.
     pub(super) fn press_follower(view: WeakEntity<DirectAgentView>) -> impl IntoElement {
         gpui::canvas(
             |_, _, _| (),
             move |_, (), window, _| {
+                // On macOS GPUI maps Control-left to right separately on down and up. Changing Control
+                // mid-click can give us Left/Right followed by Right/Left. Neither the disclosure nor
+                // the selection drag from the first press belongs to the second release. Capture runs
+                // before the row starts a new gesture in the bubble phase.
+                let down = view.clone();
+                window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let _ = down.update(cx, DirectAgentView::cancel_gesture);
+                    }
+                });
+                let up = view.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && event.button != MouseButton::Left {
+                        let _ = up.update(cx, DirectAgentView::cancel_gesture);
+                    }
+                });
                 let view = view.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase == DispatchPhase::Bubble {
@@ -736,10 +752,11 @@ impl TranscriptLinks {
         self.press.is_some()
     }
 
-    /// The press became a drag (a row selection), or its release landed off every row: it opens nothing. A press left
-    /// standing would keep a closed file display counted as pressed, so it would not come back until the next press.
-    pub(super) fn dropped(&mut self) {
-        self.press = None;
+    /// Cancel any pending click. Return whether there was one, since dropping it can let a display
+    /// closed by the press come back on the next draw. Leave `press_visibility` alone. Capture may
+    /// already have recorded the display for the new press that interrupted this one.
+    pub(super) fn dropped(&mut self) -> bool {
+        self.press.take().is_some()
     }
 
     /// The primary button came up over row `row`. A release on the pressed link, near the press, is a click: a web

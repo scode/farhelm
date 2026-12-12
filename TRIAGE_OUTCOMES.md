@@ -512,20 +512,6 @@
   plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: planned in `plans/queue/permission-request-integrity.md`.
 
-## trailing-tunnel-mixed-gestures.md
-
-- Outcome: `fix code`.
-- Assessment: Changing Control mid-click on a Mac can leave a transcript link pressed. A later secondary click ending
-  with Cmd on the same link can open a tunnel. Confirmed in source for those modifier changes. The Mac maps
-  Control-click separately at press and release. The transcript ignores secondary releases and retains the first press's
-  preview check across another press. R-99F5K requires one Cmd-click. Native timing untested.
-- Decision: Cancel an unfinished click if another starts or the mouse buttons don’t match. The maintainer requires “a
-  gate on actual complexity”.
-- Completion criteria: Cancel the old press and drag on mismatched releases or intervening presses. Test translated
-  button pairs and ordinary clicks. If execution reveals significant complexity the plan didn’t anticipate, use
-  `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/link-and-tunnel-consent.md`.
-
 ## trailing-carried-tool-identity.md
 
 - Outcome: `fix code`.
