@@ -4631,6 +4631,63 @@ fn a_cmd_press_pending_when_the_view_goes_inert_opens_nothing(cx: &mut TestAppCo
     assert_eq!(h.cx.opened_url(), None, "and opens nothing");
 }
 
+/// GPUI on macOS turns Control-left into Right and clears Control on each event separately. Pressing
+/// Control during one click and trading it for Cmd during the next must never pair the first press's
+/// visible offer with the second release's Cmd. A fresh Cmd-click on the same link still works.
+#[gpui::test]
+fn changing_control_mid_click_cannot_join_two_clicks_into_a_tunnel(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.tunnel_consent(true);
+    let on = h.tunnel_offered();
+
+    // Send the buttons the Mac backend delivers to the view. The test platform does no translation.
+    h.cx.simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
+    assert_eq!(h.read(|view, _| view.pending_gestures()), (true, true));
+    h.cx.simulate_mouse_up(on, MouseButton::Right, Modifiers::none());
+    assert_eq!(h.read(|view, _| view.pending_gestures()), (false, false));
+    h.cx.simulate_mouse_down(on, MouseButton::Right, Modifiers::none());
+    h.cx.simulate_mouse_up(on, MouseButton::Left, cmd());
+    settle(h.cx);
+    assert_eq!(h.refusal(), None);
+    assert!(h.cx.debug_bounds("prompt").is_none());
+    assert_eq!(h.helm.commands(), []);
+    assert_eq!(h.cx.opened_url(), None);
+
+    test_support::show_next_frame(h.cx);
+    assert_eq!(h.hover_visibility(), Ok(()));
+    h.click_with(on, cmd());
+    let (_, body) = test_support::one_command(
+        &mut h.helm,
+        farhelm_helm_client::Method::Post,
+        "/api/sessions/s1/tunnels/open",
+    );
+    assert_eq!(body, serde_json::json!({ "url": LOOPBACK_URL }));
+    assert_eq!(h.cx.opened_url(), None);
+}
+
+/// A second press outside the transcript must end the pending click and drag. Otherwise a later
+/// release with Cmd could open a tunnel using the first press's disclosure. Deliver no move or
+/// mismatched release that could cancel the first press on its own.
+#[gpui::test]
+fn another_press_anywhere_ends_the_transcript_click_and_drag(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.tunnel_consent(true);
+    let on = h.tunnel_offered();
+    let away = test_support::center(h.cx, AFTER_ID);
+    assert!(!test_support::bounds(h.cx, super::view::TRANSCRIPT_ID).contains(&away));
+
+    h.cx.simulate_mouse_down(on, MouseButton::Left, cmd());
+    assert_eq!(h.read(|view, _| view.pending_gestures()), (true, true));
+    h.cx.simulate_mouse_down(away, MouseButton::Right, cmd());
+    assert_eq!(h.read(|view, _| view.pending_gestures()), (false, false));
+    h.cx.simulate_mouse_up(on, MouseButton::Left, cmd());
+    h.cx.simulate_mouse_up(away, MouseButton::Right, cmd());
+    settle(h.cx);
+    assert!(h.cx.debug_bounds("prompt").is_none());
+    assert_eq!(h.helm.commands(), []);
+    assert_eq!(h.cx.opened_url(), None);
+}
+
 /// Why: R-Y6G4A: dragging never opens a link, in a terminal or (R-Z6HX9's "as in a terminal") a transcript, and a
 /// terminal counts any move past the click jitter as a drag wherever the pointer goes. The transcript's rows only hear
 /// moves over themselves, so a press dragged off every row and back to where it started used to count as a click,

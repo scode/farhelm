@@ -68,9 +68,10 @@ copy holds, and how a row's links are found and followed.
 **Links**
 
 - R-NFHM0: Apply the terminal's strict printed-link rules to whole displayed host text across styles. Exclude ambiguous
-  fragments and links touching or containing escapes. Use the painted layout and the terminal's file links by row and
-  range. Cancel on drag, motion past click jitter anywhere in the window or going inert. Require the same link at
-  release and any required disclosure visible at press (refusals and tunnels in detail).
+  fragments and links touching or containing escapes. Use painted layout and terminal file links by row and range.
+  Require one primary press and release on the same link, with any required disclosure visible at press (refusals and
+  tunnels in detail). Drag, motion past jitter anywhere in the window or going inert cancels the click. Another press, a
+  mismatched release or choosing a shell tab cancels both click and unfinished selection.
 
 ## Rules
 
@@ -449,8 +450,12 @@ frame), never by measuring the monospace face, so wrapping and emphasis cannot s
 probe answers nothing until its row has been painted. A hover is the row, the link's number in the row and what it does;
 a redraw in which the row does not hold that link at that number ends it.
 
-A press on a link still starts a row selection. A drag past the selection threshold, movement past the click jitter
-anywhere in the window or going inert cancels the press. Release must land on the same link.
+A click needs one primary press and its matching release on the same link. The press also starts a row selection.
+Another press or a release of a different button anywhere in the window cancels both the pending click and the
+unfinished selection. So does the set choosing a shell tab, which also withdraws the row probes until the next draw, so
+a press dispatched to the old frame starts nothing. A completed selection survives the switch while its rows stay the
+same. A drag past the selection threshold, movement past the click jitter anywhere in the window or going inert cancels
+the click.
 
 The terminal's file links take the row, byte range in the row's shown text and path as printed. They handle the check,
 display, click, refusals, save, copy and status line. The display opens by the pointer. A display drawn over the pointer
@@ -461,18 +466,26 @@ loopback address (R-RN9SB's set) reads the session's tunnels through the termina
 destination display shows the terminal's tunnel hint. No program owns a transcript's clicks (R-XVKZJ). A changed hint
 after a fresh read reopens the display with the new words, even for the same link. Refuse either click with the
 terminal's explanation unless the display was visible at the press. The terminal's gesture test sends a click with Cmd
-alone through the session's tunnel with the address accepted by `web_target`, subject to consent. Other clicks use the
-app's browser opener. Other web addresses have no display. The tunnel notice sits under the links' message line in the
-transcript's top overlay, hidden while the surface is inert.
+alone through the session's tunnel, subject to consent. The tunnel offer's length check and the tunnel request both use
+the address as printed, the UTF-8 bytes a shell tab and the helm count, never its parsed serialization, so encoding
+cannot move a link across the limit. Other clicks open the parsed serialization (R-MFT3Y) through the app's browser
+opener. Other web addresses have no display. The tunnel notice sits under the links' message line in the transcript's
+top overlay, hidden while the surface is inert.
 
 enforced_by: test:tests.rs::a_printed_web_address_opens_on_click,
 test:tests.rs::markdown_styles_do_not_cut_web_addresses_or_paths_short,
 test:tests.rs::a_cmd_click_needs_the_whole_unescaped_markdown_address,
 test:tests.rs::a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here,
 test:tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm,
+test:tests.rs::changing_control_mid_click_cannot_join_two_clicks_into_a_tunnel,
+test:tests.rs::another_press_anywhere_ends_the_transcript_click_and_drag,
 test:tests.rs::an_open_display_takes_the_new_hint_when_the_tunnels_are_read_again,
 test:tests.rs::the_tunnel_notice_is_not_drawn_while_the_view_is_inert,
 test:tests.rs::a_local_sessions_loopback_address_gets_no_hover_and_no_tunnel,
 test:tests.rs::a_hovered_path_shows_the_file_display_once_the_host_vouches_for_it,
 test:tests.rs::a_click_on_a_checked_path_saves_the_disclosed_file,
-test:tests.rs::a_link_inside_escaped_text_stays_escaped_and_plain
+test:tests.rs::a_link_inside_escaped_text_stays_escaped_and_plain,
+test:tests.rs::a_tunnel_at_the_printed_byte_limit_needs_the_whole_encoded_display,
+test:tests.rs::a_shorter_serialization_cannot_qualify_an_overlong_link_for_a_tunnel,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::switching_to_a_shell_tab_cancels_a_transcript_link_press,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_late_press_on_a_hidden_transcript_leaves_the_selection_alone

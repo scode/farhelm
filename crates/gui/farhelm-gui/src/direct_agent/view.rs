@@ -862,7 +862,7 @@ impl DirectAgentView {
     /// The set chose a shell tab. Withdraw the row probes until the next draw so even a press dispatched to
     /// the old frame cannot start another gesture. The agent and its prompt queue stay live in the background.
     pub(crate) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
-        self.cancel_gesture();
+        self.cancel_gesture(cx);
         self.links.drawn(Vec::new(), cx);
     }
 
@@ -2295,9 +2295,12 @@ impl DirectAgentView {
 
     /// A press can still become either a link click or a row selection. Cancel both without copying anything.
     /// Rows selected by a completed drag stay selected for Copy.
-    fn cancel_gesture(&mut self) {
-        self.links.dropped();
-        self.selection.take_if(|selection| selection.dragging);
+    pub(super) fn cancel_gesture(&mut self, cx: &mut Context<Self>) {
+        let pressed = self.links.dropped();
+        let drag = self.selection.take_if(|selection| selection.dragging);
+        if pressed || drag.is_some() {
+            cx.notify();
+        }
     }
 
     /// A press on row `index` starts a selection there; it selects only once it travels past [`DRAG_SLOP`].
