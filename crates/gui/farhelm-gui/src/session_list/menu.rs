@@ -1548,10 +1548,9 @@ pub(super) fn agent_name(row: &SessionRow, collections: Option<&Collections>) ->
             |collections| crate::harness::custom_name(id, collections),
         ));
     }
-    let name = row
-        .info
-        .agent_kind
-        .display_name()
+    // The integration kind alone can't tell apart two generations of the same agent.
+    let name = launch
+        .integration_display_name()
         .or_else(|| launch.agent_selection().and_then(generic_agent_name));
     match name {
         Some(agent) => AgentName::Known(agent),
@@ -1577,6 +1576,7 @@ fn generic_agent_name(selection: &LaunchSelection) -> Option<&'static str> {
         | LaunchHarness::Pi
         | LaunchHarness::Omp
         | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
         | LaunchHarness::Antigravity
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Bash
@@ -1600,6 +1600,29 @@ mod tests {
 
     use super::*;
     use crate::session_list::tests::session;
+
+    /// The menu, quick switcher and Rename must not relabel saved Grok sessions after an upgrade.
+    /// All four rows have the same integration kind, including the one that predates launch kinds.
+    #[test]
+    fn the_saved_launch_distinguishes_grok_generations() {
+        let build = session("a").grok_agent("grok-build").row();
+        assert!(matches!(
+            agent_name(&build, None),
+            AgentName::Known("Grok Build 2.x")
+        ));
+        for old in [
+            session("a").grok_agent("grok"),
+            session("a").old_grok_command(),
+            session("a").legacy_grok(),
+        ] {
+            let old = old.row();
+            assert_eq!(old.info.agent_kind, build.info.agent_kind);
+            assert!(matches!(
+                agent_name(&old, None),
+                AgentName::Known("Grok (old)")
+            ));
+        }
+    }
 
     /// Keep the displayed invocation in sync with the saved launch. Only the leading words matter here, so the
     /// fixture leaves out the body of the guard and its arguments.

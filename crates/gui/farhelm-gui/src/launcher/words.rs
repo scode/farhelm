@@ -17,7 +17,7 @@ pub(crate) const HARNESS_PICKER_ORDER: [LaunchHarness; 12] = [
     LaunchHarness::Antigravity,
     LaunchHarness::AntigravityAcp,
     LaunchHarness::Muse,
-    LaunchHarness::Grok,
+    LaunchHarness::GrokBuild,
     LaunchHarness::Goose,
     LaunchHarness::Pi,
     LaunchHarness::Omp,
@@ -74,7 +74,7 @@ pub(super) const HARNESS_SEARCH_ORDER: [LaunchHarness; 12] = [
     LaunchHarness::Pi,
     LaunchHarness::Omp,
     LaunchHarness::OpenCode,
-    LaunchHarness::Grok,
+    LaunchHarness::GrokBuild,
     LaunchHarness::Bash,
     LaunchHarness::Zsh,
 ];

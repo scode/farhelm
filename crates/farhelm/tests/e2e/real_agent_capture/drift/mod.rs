@@ -164,11 +164,12 @@ fn profile(kind: LaunchHarness) -> Option<Harness> {
             false,
             None,
         ),
-        Grok => (
+        GrokBuild => (
             "grok",
             None,
             None,
-            &["grok", "❯"][..],
+            // Grok Build 2.0.15's boxed input. Its name alone can match the welcome banner.
+            &["│ ❯"][..],
             Some(HookWitness::CommittedIdentity {
                 resumed_generation: None,
             }),
@@ -235,7 +236,7 @@ fn profile(kind: LaunchHarness) -> Option<Harness> {
             false,
             None,
         ),
-        Cursor | Bash | Zsh | Custom | AntigravityAcp => return None,
+        Cursor | Grok | Bash | Zsh | Custom | AntigravityAcp => return None,
     };
     Some(Harness {
         binary,
@@ -302,6 +303,8 @@ fn auth_block(text: &str) -> Option<&'static str> {
         // Grok 1.0.106's device sign-in screen, drawn in place of the composer once its login has lapsed: "Approve
         // in your browser to finish signing in." above a pairing code and "Waiting for approval…".
         "finish signing in",
+        // Grok Build 2.0.15 offers an offline composer. It cannot perform the signed-in recall check.
+        "continue signed out",
     ]
     .into_iter()
     .find(|marker| text.contains(marker))
@@ -387,8 +390,8 @@ async fn untracked_selector(env: &DriftEnv<'_>, profile: &Harness) -> Result<Str
             "--max-count",
             "32",
         ],
-        Cursor | Claude | Codex | Antigravity | Goose | Grok | Muse | Pi | Omp | Bash | Zsh
-        | Custom | AntigravityAcp => {
+        Cursor | Claude | Codex | Antigravity | Goose | GrokBuild | Grok | Muse | Pi | Omp
+        | Bash | Zsh | Custom | AntigravityAcp => {
             return Err(anyhow::anyhow!(
                 "no way to find an uncaptured conversation for {:?}",
                 env.harness
@@ -493,9 +496,8 @@ fn trust_dialog_waiting(text: &str, composer: &[&str]) -> bool {
 
 /// Compare the selected option before answering a known workspace question in the test's empty directory.
 fn trust_answer(text: &str) -> Option<&'static [u8]> {
-    // Grok Build 1.0.92 marks the selection by colour alone, which the screen text does not carry, and gives each
-    // answer its own key ("Yes, proceed   y"). The key answers regardless of the selection. Grok asks only once a
-    // hook is installed, so its case first reached this question when it began setting up its hooks.
+    // Grok Build 2.0.15 asked in an empty project with a SessionStart hook. The text shows a key per answer
+    // ("Yes, proceed   y") and no selection glyph. Pressing y alone reached the composer.
     if text
         .lines()
         .map(str::trim)
@@ -1100,8 +1102,8 @@ fn hook_protocol_reply(harness: LaunchHarness) -> Option<&'static str> {
     match harness {
         // Antigravity's hook answers on stdout with `{}`.
         Antigravity => Some("{}"),
-        Claude | Codex | Goose | Grok | Muse | Pi | Omp | Cursor | OpenCode | Bash | Zsh
-        | Custom | AntigravityAcp => None,
+        Claude | Codex | Goose | GrokBuild | Grok | Muse | Pi | Omp | Cursor | OpenCode | Bash
+        | Zsh | Custom | AntigravityAcp => None,
     }
 }
 
@@ -1130,6 +1132,82 @@ fn acknowledged_reports(log: &str) -> impl Iterator<Item = HookLogLine<'_>> {
     log.lines()
         .filter_map(parse_log_line)
         .filter(|entry| entry.word == "acked" && entry.about.is_some())
+}
+
+/// Only a committed acknowledgment proves that the supervisor selected this runtime ID. A hook may have written
+/// a report the supervisor ignored, and the locator in the log may be truncated before its path ends.
+fn committed_report(log: &str, runtime: &str, source: Option<&str>) -> bool {
+    acknowledged_reports(log).any(|entry| {
+        matches!(entry.admission, Some(ReportAdmission::Committed { .. }))
+            && entry
+                .identity()
+                .is_some_and(|reported| hook_log_names_identity(reported, runtime))
+            && source
+                .is_none_or(|expected| entry.about.is_some_and(|(_, source)| source == expected))
+    })
+}
+
+/// A fresh Grok Build conversation reports its ID before it has saved anything. On load the same event already
+/// supplies the evidence needed for Restart. Check both boundaries before any input could trigger another report.
+enum GrokStart<'a> {
+    Fresh,
+    NewAfter(&'a str),
+    Load(&'a str),
+}
+
+/// Wait for Grok's own selection. The caller compares its UUID to the one available for Restart after the turn.
+/// Fresh and named launches each have a new session log. After `/new` the previous ID cannot count as evidence.
+async fn wait_for_grok_start(
+    env: &DriftEnv<'_>,
+    term: &mut Terminal<'_>,
+    id: &str,
+    log: &Path,
+    start: GrokStart<'_>,
+) -> Result<String, DriftError> {
+    let deadline = tokio::time::Instant::now() + START_LIMIT;
+    let (source, offer) = match start {
+        GrokStart::Fresh | GrokStart::NewAfter(_) => ("new", RestartOffer::NotCaptured),
+        GrokStart::Load(_) => ("load", RestartOffer::Resume),
+    };
+    loop {
+        term.check(
+            &term.host.screen_tail(SCREEN_BYTES).to_lowercase(),
+            !matches!(start, GrokStart::Fresh),
+        )
+        .await?;
+        let reports = std::fs::read_to_string(log).unwrap_or_default();
+        let row = env
+            .sup
+            .session_snapshot(id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("Grok session vanished before input"))?;
+        if let Some(locator) = row.captured_conversation.as_deref() {
+            let uuid = reported_runtime_identity(locator);
+            let selected = match start {
+                GrokStart::Fresh => true,
+                GrokStart::NewAfter(previous) => previous != uuid,
+                GrokStart::Load(target) => target == uuid,
+            };
+            if selected && committed_report(&reports, &uuid, Some(source)) {
+                if row.restart_offer != offer {
+                    return Err(anyhow::anyhow!(
+                        "Grok reported {source} but Restart was {:?}, expected {offer:?}",
+                        row.restart_offer
+                    )
+                    .into());
+                }
+                return Ok(uuid);
+            }
+        }
+        if tokio::time::Instant::now() >= deadline {
+            let tail: Vec<_> = reports.lines().rev().take(8).collect();
+            return Err(anyhow::anyhow!(
+                "no matching Grok {source} report before input (offer {:?}, recent hook log {tail:?})\n{}",
+                row.restart_offer, term.diagnostics()
+            ).into());
+        }
+        pace().await;
+    }
 }
 
 /// The hook log belongs to this new session only. A startup hook can fire before the prompt, so both an accepted
@@ -1476,8 +1554,8 @@ fn drift_launch_env(harness: LaunchHarness, model: Option<&str>) -> Vec<String> 
             let entry = format!("OPENCODE_CONFIG_CONTENT={config}");
             vec![shell_words::quote(&entry).into_owned()]
         }
-        OpenCode | Claude | Codex | Antigravity | Goose | Grok | Muse | Pi | Omp | Cursor
-        | Bash | Zsh | Custom | AntigravityAcp => Vec::new(),
+        OpenCode | Claude | Codex | Antigravity | Goose | GrokBuild | Grok | Muse | Pi | Omp
+        | Cursor | Bash | Zsh | Custom | AntigravityAcp => Vec::new(),
     }
 }
 
@@ -1992,11 +2070,9 @@ mod tests {
         assert!(refusal(screen, "", true).is_none());
     }
 
-    /// A lapsed Grok login is a missing prerequisite, not drift, yet the base case reported Grok 1.0.106's device
-    /// sign-in screen as FAILED ("interactive screen did not become ready") because no marker matched it. Specified:
-    /// that screen, lowercased as the checks read it, is CouldNotRun before a turn, its reason quotes the matched
-    /// screen line (so a reader can tell a vendor prompt from user text that happens to hold a marker), and after a
-    /// turn it is no verdict of its own.
+    /// A lapsed login must report a missing prerequisite before the first turn. Recognize both Grok Build's
+    /// signed-out option and the device prompt, even if the CLI stays open. Quote the line so a reader can spot
+    /// a marker in ordinary user text. Once a turn has worked, neither prompt excuses a later failure.
     #[farhelm_testtrace::test]
     fn a_device_sign_in_screen_could_not_run_and_names_its_line() {
         let screen = "  /t/fh-it.x/d\n\n              approve in your browser to finish signing in.\n\n            \
@@ -2009,6 +2085,11 @@ mod tests {
             "vendor login or credentials needed (finish signing in): approve in your browser to finish signing in."
         );
         assert!(refusal(screen, "", true).is_none());
+        assert!(matches!(
+            refusal("continue signed out", "", false),
+            Some(DriftError::CouldNotRun(_))
+        ));
+        assert!(refusal("continue signed out", "", true).is_none());
     }
 
     /// OpenCode 2.5.1's resumed conversation draws each earlier reply's footer ("Build · GPT Luna Latest · 824ms")

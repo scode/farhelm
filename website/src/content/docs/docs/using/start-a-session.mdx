@@ -84,7 +84,8 @@ To get a family's latest model without looking up its full name, type the family
 `sol`, `fable` or `glm`) and press Enter. If you have not chosen an agent yet and only one
 offers that family, Farhelm chooses it for you; otherwise it asks you to choose one first. Earlier versions of each
 family are listed under **Older models**. Typing the same short name in the launcher's command field highlights that latest
-model too.
+model too. With no agent selected, typing `grok` there highlights [Grok Build 2.x](/docs/agents/grok/).
+Use `model:grok` to search for a Grok model instead.
 
 <Screenshot
   name="start-a-session/effort-and-permissions"
@@ -196,8 +197,9 @@ shows up to three, from the chosen host and from your new sandboxes and containe
 With the command field empty, you can press ↓ to move into the list, then Enter on a recent setup to launch it. Type
 `recent:` to find older setups or to reach them when the window is too narrow to show the list.
 
-The launcher hides Cursor setups. You can still search your recent directories.
-See [Existing Cursor sessions](/docs/agents/cursor/) to reuse a session's other choices.
+The launcher hides [Cursor](/docs/agents/cursor/) and [Grok (old)](/docs/agents/grok/#existing-grok-sessions)
+setups. You can still search your recent directories. Use **Clone** to reuse a session's other choices and
+pick another agent or command.
 
 A setup that made a new sandbox or container names the recipe and where it runs, such as "web container on build1".
 Matching setups can show even when the selected host is disconnected or you already have a recipe selected. Choosing
@@ -408,6 +410,8 @@ configuration. The switches apply to the launcher's **Agent** tab. [Custom comma
 supply their own arguments.
 
 See [Antigravity workspace trust](/docs/agents/antigravity/#workspace-trust) for that agent's switch.
+[Grok Build 2.x](/docs/agents/grok/#setup) can ask about directory trust in the terminal. Farhelm has no switch to
+answer it for you.
 
 The destination's trust policy applies when you start a session or use **Clone**, **Restart with** or **Replace with**.
 Plain **Restart** and **Replace** reuse the trust carried by the saved launch. See

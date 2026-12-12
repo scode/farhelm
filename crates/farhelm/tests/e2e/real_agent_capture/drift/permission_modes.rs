@@ -30,7 +30,7 @@ fn modes(harness: LaunchHarness) -> Vec<Mode> {
             vec![choice(Yolo, &["--dangerously-skip-permissions"])]
         }
         LaunchHarness::Codex | LaunchHarness::Muse => vec![choice(Yolo, &["--yolo"])],
-        LaunchHarness::Grok => vec![choice(Yolo, &["--always-approve"])],
+        LaunchHarness::GrokBuild => vec![choice(Yolo, &["--always-approve"])],
         LaunchHarness::Omp => vec![
             choice(Yolo, &["--approval-mode", "yolo"]),
             choice(Approve, &["--approval-mode", "always-ask"]),
@@ -41,6 +41,7 @@ fn modes(harness: LaunchHarness) -> Vec<Mode> {
             choice(Chat, &["GOOSE_MODE=chat"]),
         ],
         LaunchHarness::Cursor
+        | LaunchHarness::Grok
         | LaunchHarness::Pi
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash
@@ -56,10 +57,11 @@ fn modes(harness: LaunchHarness) -> Vec<Mode> {
             LaunchHarness::Antigravity => &["--mode", "auto", "--settings", "{}"][..],
             LaunchHarness::Claude => &["--permission-mode", "manual"][..],
             LaunchHarness::Codex => &["-a", "on-request", "-s", "read-only"][..],
-            LaunchHarness::Grok => &["--permission-mode", "default"][..],
+            LaunchHarness::GrokBuild => &["--permission-mode", "default"][..],
             LaunchHarness::Muse => &["--approval-mode", "untrusted"][..],
             LaunchHarness::Omp => &["--approval-mode", "always-ask"][..],
             LaunchHarness::Cursor
+            | LaunchHarness::Grok
             | LaunchHarness::Goose
             | LaunchHarness::Pi
             | LaunchHarness::OpenCode
@@ -197,8 +199,8 @@ fn delimited_custom(harness: LaunchHarness) -> Option<DelimitedCustom> {
             words: &["--mode", "auto", "--settings", "{}", "--"],
             selector: "--conversation",
         }),
-        Claude | Codex | Muse | Grok | Omp | Goose | Cursor | Pi | OpenCode | Bash | Zsh
-        | Custom | AntigravityAcp => None,
+        Claude | Codex | Muse | GrokBuild | Grok | Omp | Goose | Cursor | Pi | OpenCode | Bash
+        | Zsh | Custom | AntigravityAcp => None,
     }
 }
 
@@ -362,7 +364,7 @@ drift_cases! {
     drift_claude => Claude,
     drift_codex => Codex,
     drift_antigravity => Antigravity,
-    drift_grok => Grok,
+    drift_grok => GrokBuild,
     drift_muse => Muse,
     drift_omp => Omp,
     drift_goose => Goose,

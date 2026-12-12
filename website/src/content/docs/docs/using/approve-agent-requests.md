@@ -38,10 +38,14 @@ It does not work for a custom command, a new managed checkout, or a spawn that r
 its `--prompt` message becomes its first prompt. A `--command` launch cannot declare `antigravity-acp` as its agent
 type; use `--agent antigravity-acp` without `--command`.
 
-Farhelm refuses `--agent cursor` before asking for approval, even from an agent started before you updated. An agent
-can't copy an [existing Cursor session](/docs/agents/cursor/) with `farhelm agent clone` or reuse its settings with
-`farhelm spawn --inherit-agent`. This includes commands that declared Cursor. Have it start a new session with an agent
-from `farhelm agent agents`, or use **Replace with…** yourself.
+Use `--agent grok-build` for [Grok Build 2.x](/docs/agents/grok/). This selects the built-in agent even if you
+[registered a custom agent with that ID](/docs/agents/custom-agents/#using-a-custom-agent) before the update.
+
+Farhelm refuses `--agent cursor` and `--agent grok` before asking for approval, even from an agent started before you
+updated. An agent can't copy a [Cursor](/docs/agents/cursor/) or [Grok (old)](/docs/agents/grok/#existing-grok-sessions)
+session with `farhelm agent clone`, reuse its settings with `farhelm spawn --inherit-agent` or restart it. This includes
+commands that declared either agent. Have it start a new session with an agent from `farhelm agent agents`, or use
+**Replace with…** yourself.
 
 ## The card
 

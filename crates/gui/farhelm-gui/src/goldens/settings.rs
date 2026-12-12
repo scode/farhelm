@@ -1063,7 +1063,7 @@ pub(super) fn settings_antigravity_setup(state: &SceneState, window: &mut Window
 pub(super) fn settings_grok_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
     settings_scene(
         state,
-        crate::settings::Section::Agent(farhelm_proto::LaunchHarness::Grok),
+        crate::settings::Section::Agent(farhelm_proto::LaunchHarness::GrokBuild),
         window,
         cx,
     );

@@ -599,6 +599,47 @@ fn a_saved_cursor_template_stays_visible_until_repaired(cx: &mut TestAppContext)
     );
 }
 
+/// A command's declaration is a choice in its own right. Keep the saved choice visible and refuse
+/// unrelated edits until the user repairs it, even if the same program could run unified Grok.
+#[gpui::test]
+fn an_old_grok_declaration_needs_explicit_repair(cx: &mut TestAppContext) {
+    let command = "grok  --no-leader {farhelm_args}";
+    let saved = template(
+        "old",
+        TemplateFields {
+            kind: Some(LauncherKind::Command),
+            agent: Some(LaunchHarness::Grok),
+            command: Some(command.into()),
+            yolo: Some(false),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = open_header(cx, &[saved], Some("old"));
+    open_editor(&mut helm, "template-open-old", cx);
+    assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::Grok));
+    assert!(painted(cx).contains("Grok (old) (not offered)"));
+    assert!(drawn(cx, "templates-agent-refusal"));
+    assert!(painted(cx).contains("Quick launch is still marked"));
+    click(cx, "templates-remove-yolo");
+    assert_eq!(draft(cx).fields.yolo, None);
+    click(cx, "templates-save");
+    assert!(painted(cx).contains("Change or remove the agent type"));
+    assert!(saves(&mut helm).is_empty());
+
+    click(cx, "templates-agent");
+    click(cx, "templates-agent-option-Grok Build 2.x");
+    assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::GrokBuild));
+    assert!(!drawn(cx, "templates-agent-refusal"));
+    click(cx, "templates-save");
+    assert_eq!(
+        saves(&mut helm),
+        vec![(
+            "/api/templates/old".into(),
+            json!({"kind": "command", "agent": "grok-build", "command": command})
+        )]
+    );
+}
+
 /// Only the retired agent needs repair here. Telling the user to remove the other fields would lose
 /// the wrapper, prompt and reset, which can all stay when the user chooses a compatible replacement.
 #[gpui::test]
@@ -711,6 +752,7 @@ fn a_command_templates_agent_type_offers_only_declarable_types(cx: &mut TestAppC
         "the premise: the list is open"
     );
     assert!(!drawn(cx, "templates-agent-option-Cursor"));
+    assert!(!drawn(cx, "templates-agent-option-Grok (old)"));
     for &harness in LaunchHarness::BUILT_INS {
         let option = format!(
             "templates-agent-option-{}",

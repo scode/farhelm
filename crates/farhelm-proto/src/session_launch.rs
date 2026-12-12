@@ -22,7 +22,7 @@
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 
-use crate::{AgentKind, LaunchHarness, LaunchSelection};
+use crate::{AgentKind, LaunchHarness, LaunchSelection, launch::LaunchCompatibility};
 
 /// Stands for the session's working directory, as a whole argument, in a
 /// start or resume command.
@@ -113,8 +113,8 @@ pub enum SessionLaunch {
     Command(CommandLaunch),
     /// A session created before launch kinds existed (R-H7DBX, R-XAK2B): its
     /// stored command, integration and resume command, untouched. Restart
-    /// runs the stored resume command; plain Replace, agent clone, inheritance
-    /// and Restart with refuse it.
+    /// needs a usable stored resume command, including compatibility for old
+    /// Grok. Plain Replace, agent clone, inheritance and Restart with refuse it.
     Legacy {
         invocation: String,
         agent_kind: AgentKind,
@@ -419,6 +419,81 @@ impl SessionLaunch {
         }
     }
 
+    /// Only the original choice or declaration can select a version-specific
+    /// contract. Neither a command's program nor a custom agent's ID can do so.
+    fn compatibility(&self) -> LaunchCompatibility {
+        match self {
+            Self::Agent { .. } | Self::Command(_) => self
+                .agent_type()
+                .map_or(LaunchCompatibility::Ordinary, LaunchHarness::compatibility),
+            Self::Legacy { agent_kind, .. } => agent_kind.legacy_compatibility(),
+        }
+    }
+
+    /// Session labels must distinguish launch choices that share an integration.
+    /// Legacy Grok sessions keep their original identity too.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub fn integration_display_name(&self) -> Option<&'static str> {
+        match self.compatibility() {
+            LaunchCompatibility::OldGrok => Some(LaunchHarness::Grok.display_name()),
+            LaunchCompatibility::Ordinary
+            | LaunchCompatibility::Retired
+            | LaunchCompatibility::UnifiedGrok => self.agent_kind().display_name(),
+        }
+    }
+
+    /// Check an interrupted create before starting a process. Replaying a
+    /// completed result needs no such check. A retired Cursor request can
+    /// still finish, but starting old Grok could run the wrong CLI.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub fn require_start_supported(&self) -> Result<(), String> {
+        match self.compatibility() {
+            LaunchCompatibility::OldGrok => LaunchHarness::Grok.require_offered(),
+            LaunchCompatibility::Ordinary
+            | LaunchCompatibility::Retired
+            | LaunchCompatibility::UnifiedGrok => Ok(()),
+        }
+    }
+
+    /// A missing command takes precedence over a compatibility failure. No old
+    /// Grok invocation has been verified to reopen the same conversation with
+    /// the same permissions under 2.x. Other launches still need the ordinary
+    /// Restart checks.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub fn restart_compatibility_refusal(&self) -> Option<&'static str> {
+        match self.compatibility() {
+            LaunchCompatibility::OldGrok if !self.has_resume() => {
+                Some("Restart unavailable. This session has no stored resume command.")
+            }
+            LaunchCompatibility::OldGrok => Some(crate::OLD_GROK_RESTART_UNAVAILABLE),
+            LaunchCompatibility::Ordinary
+            | LaunchCompatibility::Retired
+            | LaunchCompatibility::UnifiedGrok => None,
+        }
+    }
+
+    /// An ID can arrive before the records needed for Restart. This matters
+    /// for hook warnings during a long first turn and for the Restart explanation.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub fn reports_before_records(&self) -> bool {
+        match self.compatibility() {
+            LaunchCompatibility::UnifiedGrok => true,
+            LaunchCompatibility::Ordinary
+            | LaunchCompatibility::Retired
+            | LaunchCompatibility::OldGrok => false,
+        }
+    }
+
+    /// Old Grok callbacks must keep the original process and record checks.
+    pub fn is_old_grok(&self) -> bool {
+        self.compatibility().is_old_grok()
+    }
+
+    /// The unified Grok callback has its own process and record formats.
+    pub fn is_grok_build(&self) -> bool {
+        self.compatibility().is_grok_build()
+    }
+
     /// The stable catalog ID distinguishes custom agents that have separate conversation stores.
     /// A Command launch may declare an unnamed custom integration.
     pub fn custom_agent(&self) -> Option<&str> {
@@ -547,7 +622,9 @@ impl SessionLaunch {
     /// than shape (a model the catalog offers, a directory that exists) is
     /// checked where that knowledge lives. The helm checks [`LaunchHarness::is_retired`]
     /// before composing a new launch. Running that check here would also reject
-    /// a launch an older helm already composed on the same protocol.
+    /// a launch an older helm already composed, including the original request
+    /// a checkout reservation needs for replay. The supervisor separately refuses
+    /// to start old Grok.
     pub fn validate_new(&self) -> Result<(), String> {
         match self {
             SessionLaunch::Agent {
@@ -827,6 +904,68 @@ mod tests {
         })
     }
 
+    /// Old reservations must still match their launches when replayed. Even identical
+    /// commands and integration kinds cannot make one Grok choice stand for the other.
+    /// Only the unified choice can start again and report its ID before its records.
+    #[test]
+    fn the_stored_grok_choice_survives_on_both_launch_kinds() {
+        for (word, old) in [("grok", true), ("grok-build", false)] {
+            let agent = serde_json::json!({
+                "kind": "agent",
+                "selection": {"harness": word, "model": null, "effort": null, "permissions": "guarded"},
+                "start": ["grok", "--no-leader", "--permission-mode", "auto", "{farhelm_args}"],
+                "resume": ["grok", "--no-leader", "--permission-mode", "auto", "--resume", "{conversation}", "{farhelm_args}"],
+            });
+            let command = serde_json::json!({
+                "kind": "command", "agent": word, "command": "run {farhelm_args}",
+                "yolo": false, "resume": "run --resume {conversation} {farhelm_args}",
+            });
+            for json in [agent, command] {
+                let launch: SessionLaunch = serde_json::from_value(json.clone()).unwrap();
+                assert_eq!(launch.agent_kind(), AgentKind::Grok);
+                assert_eq!(launch.is_old_grok(), old);
+                assert_eq!(launch.is_grok_build(), !old);
+                assert_eq!(launch.yolo(), Some(false));
+                assert!(launch.has_resume());
+                assert_eq!(launch.require_start_supported().is_err(), old);
+                assert_eq!(
+                    launch.restart_compatibility_refusal(),
+                    old.then_some(crate::OLD_GROK_RESTART_UNAVAILABLE)
+                );
+                assert_eq!(launch.reports_before_records(), !old);
+                assert_eq!(
+                    launch.integration_display_name(),
+                    Some(if old { "Grok (old)" } else { "Grok Build 2.x" })
+                );
+                launch.validate_new().unwrap();
+                assert_eq!(serde_json::to_value(launch).unwrap(), json);
+            }
+        }
+        let legacy = SessionLaunch::Legacy {
+            invocation: "run".into(),
+            agent_kind: AgentKind::Grok,
+            resume_template: None,
+        };
+        assert!(legacy.is_old_grok());
+        assert!(!legacy.is_grok_build());
+        assert_eq!(legacy.integration_display_name(), Some("Grok (old)"));
+        assert_eq!(
+            legacy.require_start_supported(),
+            LaunchHarness::Grok.require_offered()
+        );
+        assert_eq!(
+            legacy.restart_compatibility_refusal(),
+            Some("Restart unavailable. This session has no stored resume command.")
+        );
+        assert!(!legacy.reports_before_records());
+        let plain = SessionLaunch::plain_command("grok");
+        assert!(!plain.is_old_grok());
+        assert!(!plain.is_grok_build());
+        assert_eq!(plain.require_start_supported(), Ok(()));
+        assert_eq!(plain.restart_compatibility_refusal(), None);
+        assert!(!plain.reports_before_records());
+    }
+
     /// A supervisor must still accept either form of Cursor launch from a same-protocol
     /// helm. The omitted agent permission counts as YOLO, while a command keeps the
     /// user's assertion even when its program happens to be the old launcher binary.
@@ -845,6 +984,7 @@ mod tests {
         for (json, yolo) in [(agent, true), (command, false)] {
             let launch: SessionLaunch = serde_json::from_value(json.clone()).unwrap();
             assert_eq!(launch.agent_type(), Some(LaunchHarness::Cursor));
+            assert_eq!(launch.require_start_supported(), Ok(()));
             assert_eq!(launch.agent_kind(), AgentKind::Generic);
             assert!(!launch.has_resume());
             assert!(!launch.is_retired_container());
@@ -1503,21 +1643,12 @@ mod tests {
         assert!(pty.validate_new().is_err());
     }
 
-    /// Spec: an agent launch and a command launch of a custom agent whose ID is `antigravity-acp`
-    /// pass the validation the supervisor re-runs on every stored row (`validate_new` for the
-    /// agent form, `validate_stored` for the command form), while a malformed ID still fails
-    /// both; a catalog write of that ID is still refused.
-    ///
-    /// Why: `antigravity-acp` was a valid custom ID until it became a built-in word, and every
-    /// later built-in word does the same to some ID. One stored row failing this check fails
-    /// the supervisor's whole session load, so the reservation must stay a catalog-write rule.
+    /// An existing custom agent keeps its ID when that word becomes a built-in.
+    /// Both launch forms must still validate on reload. A malformed ID fails
+    /// both checks. A single unreadable row would fail the whole session load,
+    /// so only new registrations are subject to the reservation.
     #[test]
     fn a_stored_custom_launch_keeps_an_id_a_later_built_in_reserved() {
-        let reserved = "antigravity-acp";
-        assert!(
-            crate::custom_agents::validate_id(reserved).is_err(),
-            "premise: the word is reserved for catalog writes"
-        );
         let agent = |id: &str| SessionLaunch::Agent {
             selection: LaunchSelection {
                 harness: LaunchHarness::Custom,
@@ -1536,8 +1667,19 @@ mod tests {
             agent: Some(LaunchHarness::Custom),
             resume: None,
         };
-        assert_eq!(agent(reserved).validate_new(), Ok(()));
-        assert_eq!(command(reserved).validate_stored(), Ok(()));
+        for reserved in ["antigravity-acp", "grok-build"] {
+            assert!(
+                crate::custom_agents::validate_id(reserved).is_err(),
+                "premise: the word is reserved for catalog writes"
+            );
+            assert_eq!(agent(reserved).validate_new(), Ok(()));
+            assert_eq!(command(reserved).validate_stored(), Ok(()));
+            for launch in [agent(reserved), SessionLaunch::Command(command(reserved))] {
+                assert_eq!(launch.agent_kind(), AgentKind::Custom);
+                assert!(!launch.is_grok_build());
+                assert!(!launch.is_old_grok());
+            }
+        }
         assert!(agent("Not-An-Id").validate_new().is_err());
         assert!(command("Not-An-Id").validate_stored().is_err());
     }

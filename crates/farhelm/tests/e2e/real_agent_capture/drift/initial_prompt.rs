@@ -294,7 +294,7 @@ drift_cases! {
     drift_claude => Claude,
     drift_codex => Codex,
     drift_antigravity => Antigravity,
-    drift_grok => Grok,
+    drift_grok => GrokBuild,
     drift_muse => Muse,
     drift_omp => Omp,
     drift_opencode => OpenCode,

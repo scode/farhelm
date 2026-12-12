@@ -88,7 +88,7 @@ are the child module `crates/farhelm-supervisor/src/service/core/host_handover`.
   conversation at once.
 - R-RAQ1G: A repeated Codex report keeps an established thread binding; writes compare the generation and the complete
   prior locator, including an absent one.
-- R-GPBTV: Restart verifies the Codex file, or Grok's record pair, once before mutating: missing withdraws (notifying
+- R-GPBTV: Restart verifies the Codex file or Grok's required records once before mutating. Missing withdraws (notifying
   only if its CAS wins), inconsistent withdraws silently, an I/O error refuses.
 
 **Grok**
@@ -97,12 +97,10 @@ are the child module `crates/farhelm-supervisor/src/service/core/host_handover`.
 - R-56DNJ: Grok commits the shared process pin and the proven locator at ownership version 1 under the capture claim.
 - R-X3NJF: An unpinned Grok launch can accept a nested Grok's selection first; a recorded ancestor's next `SessionStart`
   corrects it with a once-per-launch `GrokPinCorrected`.
-- R-8JX2B: Only Grok's `subagentType` maps to the shared child marker, so child-marked callbacks are refused at the
-  common doorway before vendor I/O.
 - R-P5SW6: On ancestor correction the new Grok `SessionStart` keeps its own timestamp and path even if older; ancestor
   enrichment while a child is pinned is acknowledged without changing the selection.
-- R-WAVPT: Grok's record pair is verified at admission (publishing only the matching generation) and again just before
-  Resume, which substitutes the UUID, never a path.
+- R-WAVPT: Grok's required records are verified at admission (publishing only the matching generation) and again just
+  before Resume, which substitutes the UUID, never a path.
 - R-PHNHV: Grok finds its reporter in its own configuration; the per-launch opt-in decides whether the supervisor sets
   up Farhelm's file there.
 
@@ -438,7 +436,7 @@ enforced_by: review
 Beyond R-816JY (the outcomes of Restart's exact-target check): Restart verifies once, before any launch mutation. A
 missing file persists withdrawal through the exact-locator and generation CAS and notifies only when that write wins.
 Inconsistent metadata withdraws without a notification. An OS read error refuses with a retry message without changing
-the binding. Grok uses the same verdict policy for its exact pair.
+the binding. Grok uses the same verdict policy for its exact records.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::codex_app_server_transcripts_are_admitted_and_pass_restarts_check,
@@ -462,10 +460,6 @@ notification is written in the same transaction as the correction.
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::grok_parent_corrects_a_child_first_selection,
 test:crates/farhelm-supervisor/src/procs.rs::grok_attributes_the_nested_reporter_and_keeps_its_ancestors
 
-### R-8JX2B: Grok's child marker
-
-enforced_by: review
-
 ### R-P5SW6: Grok ancestor correction and ordering
 
 Beyond R-AZTQ6: the correcting `SessionStart` starts its own selection with its own timestamp and record path, even when
@@ -476,10 +470,13 @@ enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::grok_parent_correct
 
 ### R-WAVPT: When Grok's records are checked
 
-Beyond R-BJG3D: admission verifies the pair under the shared claim. No history scan or path derivation takes part.
-Restart's withdrawal, notification and read-error verdicts for the pair are R-GPBTV's.
+Beyond R-BJG3D, admission verifies the required records under the shared claim. Farhelm never scans history or derives a
+transcript path. It locates only the prescribed companion records relative to the reported path (R-MJ1HM). Restart's
+withdrawal, notification and read-error verdicts for that evidence are R-GPBTV's.
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::grok_resume_argv_fills_only_the_verified_uuid,
+test:crates/farhelm-supervisor/src/agent_kind/grok/evidence.rs::unified_records_must_agree_on_id_and_root,
+test:crates/farhelm-supervisor/src/agent_kind/grok/evidence.rs::committed_wal_updates_count_without_vendor_writes,
 test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_reconciles_and_file_loss_withdraws_resume
 
 ### R-PHNHV: Where Grok finds its reporter

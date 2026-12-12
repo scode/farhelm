@@ -81,6 +81,15 @@ From inside a Farhelm session, run `farhelm agent agents` to find the ID to pass
 built-in and custom agents, their names and which launch options they accept. Use `--json` for structured output. Your
 configured commands are omitted from both outputs.
 
+:::caution[Check scripts that use `--agent grok-build`]
+
+If you registered `grok-build` before Farhelm added [Grok Build 2.x](/docs/agents/grok/), both agents appear in the
+list. `--agent grok-build` now selects the built-in agent, even in an existing script. You can still edit your custom
+agent and launch it from the app. Its saved sessions and templates still refer to it. To select it by ID in scripts,
+register the command under another ID and update the scripts. You can't register `grok` or `grok-build` now.
+
+:::
+
 - **Model and effort**: both fields accept free-text strings using lowercase letters, digits, hyphens, and underscores
   (`[a-z0-9_-]`). Leave either blank to omit its flag and let your agent use its own default. Farhelm does not check
   model or effort names against a catalog. On the command line, a value that starts with a hyphen goes after `=`, as in

@@ -1707,7 +1707,7 @@ mod tests {
         for destination in [
             crate::LaunchHarness::Codex,
             crate::LaunchHarness::Goose,
-            crate::LaunchHarness::Grok,
+            crate::LaunchHarness::GrokBuild,
         ] {
             let (changed, _) =
                 super::reconcile_harness_selection(selection.clone(), None, destination, &[]);
@@ -1729,7 +1729,7 @@ mod tests {
         for harness in [
             crate::LaunchHarness::Claude,
             crate::LaunchHarness::Codex,
-            crate::LaunchHarness::Grok,
+            crate::LaunchHarness::GrokBuild,
             crate::LaunchHarness::Muse,
         ] {
             let before = crate::LaunchSelection {
@@ -1865,16 +1865,32 @@ mod tests {
     /// template changing the agent cannot make the original edit applicable.
     #[test]
     fn a_cursor_template_requires_repair_before_save_or_application() {
+        check_retired_template("cursor", LaunchHarness::Cursor, LaunchHarness::Claude);
+    }
+
+    /// Switching the installed Grok CLI cannot change what a saved template asks
+    /// for. Both tabs require an explicit repair, even in a quick-launch stack.
+    #[test]
+    fn an_old_grok_template_requires_repair_before_save_or_application() {
+        check_retired_template("grok", LaunchHarness::Grok, LaunchHarness::GrokBuild);
+    }
+
+    /// Decode the original stored words, then try the same change as a later
+    /// edit in the stack and as a repair of the saved template. Only the latter
+    /// may launch, with any user-authored command intact.
+    fn check_retired_template(word: &str, retired: LaunchHarness, offered: LaunchHarness) {
         let context = context(&[], &[], false);
         for json in [
-            r#"{"agent":"cursor","permissions":null}"#,
-            r#"{"kind":"command","agent":"cursor","command":"run {farhelm_args}","yolo":false}"#,
+            serde_json::json!({"agent": word, "permissions": null}),
+            serde_json::json!({
+                "kind": "command", "agent": word, "command": "run {farhelm_args}", "yolo": false
+            }),
         ] {
-            let mut saved = template("saved", serde_json::from_str(json).unwrap());
-            assert_eq!(saved.fields.agent, Some(LaunchHarness::Cursor));
+            let mut saved = template("saved", serde_json::from_value(json).unwrap());
+            assert_eq!(saved.fields.agent, Some(retired));
             let error = check_template_shape(&saved).unwrap_err();
             assert!(
-                error.contains("agent type") && error.contains("Cursor"),
+                error.contains("agent type") && error.contains(retired.display_name()),
                 "{error}"
             );
             assert!(!quick_launch_eligible(&saved.fields));
@@ -1882,7 +1898,8 @@ mod tests {
             let replacement = template(
                 "other",
                 TemplateFields {
-                    agent: Some(LaunchHarness::Claude),
+                    kind: saved.fields.kind,
+                    agent: Some(offered),
                     ..Default::default()
                 },
             );
@@ -1903,11 +1920,27 @@ mod tests {
             let repaired = apply_template(&LauncherState::default(), &saved, &context).unwrap();
             if let Some(command) = saved.fields.command {
                 assert_eq!(repaired.command, command);
-                assert_eq!(repaired.command_agent, Some(LaunchHarness::Claude));
+                assert_eq!(repaired.command_agent, Some(offered));
             } else {
-                assert_eq!(repaired.harness, Some(LaunchHarness::Claude));
+                assert_eq!(repaired.harness, Some(offered));
             }
         }
+    }
+
+    /// The new CLI word reserves future IDs. A template that already names a
+    /// custom registration separately must keep launching that registration.
+    #[test]
+    fn a_custom_grok_build_template_still_selects_the_registration() {
+        let saved = template(
+            "saved",
+            serde_json::from_str(r#"{"agent":"custom","custom_agent":"grok-build"}"#).unwrap(),
+        );
+        check_template_shape(&saved).unwrap();
+        assert!(quick_launch_eligible(&saved.fields));
+        let applied =
+            apply_template(&LauncherState::default(), &saved, &context(&[], &[], false)).unwrap();
+        assert_eq!(applied.harness, Some(LaunchHarness::Custom));
+        assert_eq!(applied.custom_agent.as_deref(), Some("grok-build"));
     }
 
     /// Even an old catalog must neither infer Cursor nor reserve its model IDs against
@@ -2025,8 +2058,8 @@ mod tests {
             Err("unknown built-in effort \"hgh\". The choices are off, minimal, low, medium, high, xhigh, max, ultra".into())
         );
         assert_eq!(
-            check_template_shape(&template("typo", fields(LaunchHarness::Grok))),
-            Err("grok does not accept --effort".into())
+            check_template_shape(&template("typo", fields(LaunchHarness::GrokBuild))),
+            Err("grok-build does not accept --effort".into())
         );
     }
 
@@ -2053,7 +2086,11 @@ mod tests {
                 Some("gpt-6-fixed"),
                 "is not accepted by codex for this model",
             ),
-            (LaunchHarness::Grok, None, "is not accepted by grok"),
+            (
+                LaunchHarness::GrokBuild,
+                None,
+                "is not accepted by grok-build",
+            ),
         ] {
             let edit = template(
                 "typo",
@@ -2415,7 +2452,7 @@ mod tests {
             let grok = template(
                 "grok",
                 TemplateFields {
-                    agent: Some(LaunchHarness::Grok),
+                    agent: Some(LaunchHarness::GrokBuild),
                     ..TemplateFields::default()
                 },
             );
@@ -2433,7 +2470,7 @@ mod tests {
             // choosing an unsupported harness must reconcile that state too.
             seeded.workspace_trust = Some(trust);
             let applied = apply_template(&seeded, &grok, &context(&catalog, &[], false)).unwrap();
-            assert_eq!(applied.harness, Some(LaunchHarness::Grok));
+            assert_eq!(applied.harness, Some(LaunchHarness::GrokBuild));
             assert_eq!(applied.workspace_trust, None);
             assert_eq!(applied.model, None);
             assert_eq!(applied.effort, None);

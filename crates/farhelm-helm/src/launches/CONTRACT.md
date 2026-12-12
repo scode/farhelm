@@ -175,11 +175,11 @@ R-..." adds only what this module promises on top of that product rule.
 - R-2ZF2Q: The retired `workspace_trust` template field stays readable but is ignored on apply, dropped on every save,
   cleared by the editor and never offered by Save as template.
 - R-MDN9D: Every template save checks a non-empty name of at most 128 bytes without surrounding spaces or control
-  characters, fields within 64 KiB, and standalone unquoted placeholders. A retired Cursor agent field fails the save
-  check (R-WQSFF).
+  characters, fields within 64 KiB, and standalone unquoted placeholders. A field selecting or declaring Cursor or old
+  Grok fails the save check (R-WQSFF and R-SN1KA).
 - R-QWZHF: An agent's template writes use the same store path as the GUI's, with a precondition and refusals of their
   own. Even a shortcut-only edit must pass the save check on the merged template before approval. If it still selects or
-  declares Cursor, the helm refuses the edit (R-WQSFF, R-WVMVV).
+  declares Cursor or old Grok, the helm refuses the edit (R-WQSFF, R-SN1KA, R-WVMVV).
 - R-Y9CTY: New-name whitespace checks are separate from the stored-shape check, which stays permissive so historical
   names with spaces still save and delete undo can recreate them (where each check runs in detail).
 
@@ -497,7 +497,8 @@ application. Placeholder counts and requirements that depend on the assembled la
 
 enforced_by: test:crates/farhelm-helm/src/templates.rs::a_template_write_with_a_bad_name_or_field_is_refused,
 test:crates/farhelm-helm/src/templates.rs::template_put_refuses_bad_placeholder_placement_without_writing,
-test:crates/farhelm-helm/src/templates.rs::saved_cursor_templates_stay_readable_until_repaired_or_deleted
+test:crates/farhelm-helm/src/templates.rs::saved_cursor_templates_stay_readable_until_repaired_or_deleted,
+test:crates/farhelm-helm/src/templates.rs::saved_grok_templates_stay_readable_until_repaired_or_deleted
 
 ### R-QWZHF: Agent template writes
 
@@ -505,12 +506,13 @@ Beyond R-EAS4J (an agent's template write lands only on the template its approva
 agent-only refusals sit on top of the GUI's store path.
 
 `agent template edit` accepts `--no-quick-launch` or `--no-key` alone (R-2AB7P), but saves the template and its bindings
-together (R-M2T0G). Omitting `--agent` keeps the saved choice (R-WVMVV), so a Cursor template still fails the save check
-(R-WQSFF). Clicking the lit bolt in Templates clears only the preference (R-KXXMT, R-W7W3F).
+together (R-M2T0G). Omitting `--agent` keeps the saved choice (R-WVMVV), so a Cursor or old Grok template still fails
+the save check (R-WQSFF, R-SN1KA). Clicking the lit bolt in Templates clears only the preference (R-KXXMT, R-W7W3F).
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::conditional_template_writes_refuse_any_other_template,
 test:crates/farhelm-helm/src/templates.rs::conditional_template_save_keeps_raw_legacy_precondition,
-test:crates/farhelm-helm/src/agent_requests.rs::clearing_a_cursor_templates_quick_launch_mark_requires_a_valid_agent_edit
+test:crates/farhelm-helm/src/agent_requests.rs::clearing_a_cursor_templates_quick_launch_mark_requires_a_valid_agent_edit,
+test:crates/farhelm-helm/src/agent_requests.rs::clearing_an_old_grok_templates_quick_launch_mark_requires_a_valid_agent_edit
 
 ### R-Y9CTY: Where name whitespace is checked
 

@@ -36,8 +36,8 @@ parts; the GUI launcher's own rules are the launcher parts.
 - R-P4V7C: A repeated flag (other than `--template`) or a contradictory one (`--yolo` with `--no-yolo`) is refused, not
   resolved by order.
 - R-BA5NJ: Removed selectors (`--profile`, `--profile-id`, `agent restart --mode`) are refused naming their replacement.
-  `--agent cursor` is refused with a remedy even for agents taught the old choice. An unknown `--agent` lists the agent
-  types.
+  `--agent cursor` and `--agent grok` are refused with a remedy even for agents taught the old choices. For Grok Build
+  2.x use `--agent grok-build`. An unknown `--agent` lists the agent types.
 - R-CYK8Y: A known model ID with a single owner supplies the agent type when none is chosen (current and older catalog
   models); a variant borrowing another agent type's catalog is not an owner (detail).
 - R-4R0NA: `--agent` accepts a registered custom agent's ID (except one a built-in type's word took over, R-8TTK1); a
@@ -80,10 +80,10 @@ parts; the GUI launcher's own rules are the launcher parts.
 
 **Clone**
 
-- R-P3M2C: `agent clone` refuses a source from before launch kinds or one that selected or declared Cursor, with a
-  remedy. Otherwise it copies the selected source's stored launch, changing only workspace trust (destination policy).
-  Name the source explicitly, and the destination host too for an ordinary source. For an environment source R-PQX7A
-  applies.
+- R-P3M2C: `agent clone` refuses a source from before launch kinds or one that selected or declared Cursor or old Grok
+  (`grok`), with a remedy. Otherwise it copies the selected source's stored launch, changing only workspace trust
+  (destination policy). Name the source explicitly, and the destination host too for an ordinary source. For an
+  environment source R-PQX7A applies.
 - R-FE9CH: Clone does no cross-host translation: the copied command may name a missing binary, another build, or one
   with different flags (accepted).
 
@@ -237,6 +237,7 @@ enforced_by: test:crates/farhelm/src/main.rs::contradicting_or_repeated_launch_f
 enforced_by: test:crates/farhelm/src/main.rs::removed_profile_selectors_are_refused_by_name,
 test:crates/farhelm/src/main.rs::agent_restart_refuses_the_removed_mode_flag_by_name,
 test:crates/farhelm/src/main.rs::an_unknown_launch_choice_lists_the_choices,
+test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::grok_generations_survive_adoption_without_permitting_old_launches,
 test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::retired_cursor_sessions_survive_adoption_without_permitting_new_launches
 
 ### R-CYK8Y: A model can choose the agent type
@@ -310,7 +311,8 @@ test:crates/farhelm-helm/src/agent_requests.rs::a_keyed_clone_sends_its_request_
 
 ### R-WAKXR: A retry that no longer resolves
 
-A template that no longer resolves was deleted or edited into something the CLI refuses.
+A template can stop resolving because it was deleted, edited into something the CLI refuses or left unchanged when its
+agent type was retired.
 
 enforced_by: review
 
@@ -361,6 +363,7 @@ enforced_by: review
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::clone_sends_the_source_launch_verbatim,
 test:crates/farhelm-helm/src/agent_requests.rs::clone_of_a_legacy_source_is_refused_with_a_remedy,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_clone_normalizes_trust_for_the_target_before_dispatch,
+test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::grok_generations_survive_adoption_without_permitting_old_launches,
 test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::retired_cursor_sessions_survive_adoption_without_permitting_new_launches
 
 ### R-FE9CH: Clone does not translate between hosts

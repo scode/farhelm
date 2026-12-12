@@ -1,18 +1,21 @@
-//! Grok's stateful supervisor behavior: exact record-pair admission and
-//! resume verification, and its proven report admission.
+//! Grok report admission and the final check of a saved Restart target.
+//!
+//! Both launch types use the same hook and pin. The launch on the
+//! generation-fenced row determines which process and file proofs apply.
 
 use super::super::*;
+use crate::agent_kind::grok::GrokLocator;
 use crate::agent_kind::report_pin::{PinDecision, ReportPin};
 use crate::hook_report::ReportAdmission;
-use crate::service::notifications::{GROK_PIN_CORRECTED_TEXT, NotificationKind};
+use crate::service::notifications::{
+    GROK_PIN_CORRECTED_TEXT, NotificationKind, OLD_GROK_PIN_CORRECTED_TEXT,
+};
 
 impl Supervisor {
-    /// Grok's half of `verify_report_only_resume`: re-verify the exact
-    /// record pair its stored locator names, and invalidate a stale locator
-    /// (only the exact locator and generation the caller read) when it no
-    /// longer checks out. OS read failures preserve the offer and refuse only
-    /// this attempt; missing evidence notifies after durable withdrawal, while
-    /// inconsistent evidence withdraws silently.
+    /// Recheck the exact Grok Build records before stopping anything. An
+    /// I/O failure leaves the offer intact for another attempt. Inconsistent
+    /// or missing evidence withdraws the offer only if the locator and
+    /// generation still match. The UUID and timestamp survive either way.
     pub(in crate::service::core) async fn verify_grok_resume(
         &self,
         session_id: &str,
@@ -21,23 +24,30 @@ impl Supervisor {
         let stored = snapshot.captured_conversation.as_deref().ok_or_else(|| {
             anyhow::anyhow!("a Grok resume offer has no durable conversation locator")
         })?;
-        let mut locator = crate::agent_kind::grok::GrokLocator::parse(stored)
-            .context("decoding the Grok resume locator")?;
-        let verdict = locator.verify_exact_files().await;
-        if let Err(error) = &verdict
-            && record_read_is_transient(error)
-        {
+        let mut locator = GrokLocator::parse(stored).context("decoding the Grok resume locator")?;
+        // Only a unified launch with proven ownership can have this
+        // offer. Checking old files here could withdraw a capture that
+        // an incompatible command is supposed to leave intact.
+        if snapshot.restart_offer != RestartOffer::Resume || !locator.is_unified() {
             return Err(RequestError::new(
                 ErrorKind::Conflict,
-                "the Grok conversation files could not be read; try Restart again",
+                "this session has no verified Grok Build 2.x Restart target",
             )
             .into());
         }
-        let definitive = verdict.is_ok();
-        locator.resumable = verdict.unwrap_or(false);
-        if locator.resume_id().is_some() {
-            return Ok(());
-        }
+        let missing = match locator.verify_exact_files().await {
+            Ok(true) => return Ok(()),
+            Ok(false) => true,
+            Err(error) if record_read_is_transient(&error) => {
+                return Err(RequestError::new(
+                    ErrorKind::Conflict,
+                    "Farhelm could not read the Grok Build 2.x conversation files. Please try Restart again.",
+                )
+                .into());
+            }
+            Err(_) => false,
+        };
+        locator.resumable = false;
         let replacement = locator.encode()?;
         let withdrawn = self
             .store
@@ -49,27 +59,29 @@ impl Supervisor {
             )
             .await
             .context("invalidating a stale Grok resume locator")?;
-        // Only a clean absence verdict notifies. A different conversation is
-        // an inconsistent binding, not an ordinary user deletion.
-        if withdrawn && definitive {
+        // A mismatched record gives us no reason to assume the user
+        // deleted the conversation. Only confirmed absence notifies.
+        if withdrawn && missing {
             self.notify_session(
                 session_id,
                 snapshot.generation,
-                crate::service::notifications::NotificationKind::ResumeWithdrawn,
-                &crate::service::notifications::resume_withdrawn_text("Grok"),
+                NotificationKind::ResumeWithdrawn,
+                &crate::service::notifications::resume_withdrawn_text(
+                    farhelm_proto::LaunchHarness::GrokBuild.display_name(),
+                ),
             )
             .await;
         }
         Err(RequestError::new(
             ErrorKind::Conflict,
-            "this session's restart offer changed while the restart was being prepared; its \
-             exact Grok record pair could not be verified, so nothing was relaunched — \
-             refresh the session and re-present the offer",
+            "This session's exact Grok Build 2.x records could not be verified, so nothing was \
+             relaunched. The conversation may be missing or Grok may have changed its file format.",
         )
         .into())
     }
 
-    /// Admit a Grok callback from the pinned reporter or an ancestor that can correct it.
+    /// Admit a Grok callback only after establishing the reporting process's
+    /// authority for this launch, including when replacing a dead pin.
     ///
     /// `SessionStart` is the only selecting event. Its vendor timestamp is
     /// compared while the capture claim is held, which keeps a delayed old
@@ -118,7 +130,7 @@ impl Supervisor {
                 "Grok SessionStart requires source new or load",
             ));
         }
-        let mut incoming = crate::agent_kind::grok::GrokLocator::parse(&conversation)
+        let incoming = GrokLocator::parse(&conversation)
             .map_err(|error| RequestError::new(ErrorKind::InvalidRequest, error.to_string()))?;
         if (event == "SessionStart") != incoming.selected_at.is_some() {
             return Err(RequestError::new(
@@ -157,7 +169,14 @@ impl Supervisor {
             ));
         }
 
-        let attribution = crate::procs::grok_corridor(&chain)
+        // Check the emitter for every report, including from a candidate
+        // replacing a dead pin. A shared hook and an old pending report
+        // can both outlive an upgrade of the supervisor.
+        let unified = row.launch.is_grok_build();
+        let mut incoming = incoming
+            .for_launch(unified)
+            .map_err(|error| RequestError::new(ErrorKind::InvalidRequest, error.to_string()))?;
+        let attribution = crate::procs::grok_corridor(&chain, unified)
             .map_err(|reason| RequestError::new(ErrorKind::Conflict, reason))?;
         let stored_pin = self.store.report_pin(id).await.map_err(|_| {
             RequestError::new(
@@ -192,7 +211,7 @@ impl Supervisor {
             let previous = row
                 .captured_conversation
                 .as_deref()
-                .map(crate::agent_kind::grok::GrokLocator::parse)
+                .map(GrokLocator::parse)
                 .transpose()
                 .map_err(|_| {
                     RequestError::new(
@@ -200,9 +219,8 @@ impl Supervisor {
                         "the durable Grok selection cannot be ordered safely",
                     )
                 })?;
-            incoming =
-                crate::agent_kind::grok::GrokLocator::merge_report(previous, incoming, event)
-                    .map_err(|error| RequestError::new(ErrorKind::Conflict, error.to_string()))?;
+            incoming = GrokLocator::merge_report(previous, incoming, event)
+                .map_err(|error| RequestError::new(ErrorKind::Conflict, error.to_string()))?;
         }
         // A correcting ancestor verifies its own locator. The child's ordering stamp and path
         // belong to the displaced selection, even if both processes report the same UUID.
@@ -244,7 +262,11 @@ impl Supervisor {
                         1,
                         correction.then_some((
                             NotificationKind::GrokPinCorrected.as_str(),
-                            GROK_PIN_CORRECTED_TEXT,
+                            if unified {
+                                GROK_PIN_CORRECTED_TEXT
+                            } else {
+                                OLD_GROK_PIN_CORRECTED_TEXT
+                            },
                         )),
                     )
                     .await

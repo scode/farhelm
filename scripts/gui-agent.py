@@ -290,10 +290,16 @@ def staged_record(record: dict) -> bool:
 def wrapper_script(name: str, fixtures: str) -> str:
     """The wrapper that stands in for the real `name` (a harness's program) in a staged run: it runs the session's
     STAGED_AGENT_SCRIPT when its working directory has one, and the fake agent's basic script otherwise, passing every
-    argument on. It never looks for another program of that name."""
+    launch argument on. It never looks for another program of that name. Answer the supervisor's Grok version
+    check here so it doesn't start the session's replay twice or wait for a fake agent that never exits."""
+    version_check = (
+        'if [ "$#" -eq 1 ] && [ "$1" = --version ]; then echo "grok 2.0.0"; exit 0; fi\n'
+        if name == "grok" else ""
+    )
     return (
         "#!/bin/sh\n"
         f"# A staged run's stand-in for `{name}` (scripts/gui-agent.py, \"Staged runs\"). It never runs the real one.\n"
+        f"{version_check}"
         f'if [ -f "$PWD/{STAGED_AGENT_SCRIPT}" ]; then\n'
         f'  exec /bin/sh "$PWD/{STAGED_AGENT_SCRIPT}" "$@"\n'
         "fi\n"
@@ -1176,7 +1182,7 @@ def plan_scenario(document, directory: Path, user: str | None, source: str) -> d
 # permissions on purpose: it needs its own flags, which a scenario has no field for. The `custom` harness is left out
 # for the same reason: it needs a registered custom agent's ID. Retired agents still decode on the wire, but
 # their setups never appear in the launcher, so a scenario cannot stage them as recent choices.
-LAUNCH_HARNESSES = ("codex", "claude", "muse", "goose", "pi", "omp", "open_code", "grok", "antigravity",
+LAUNCH_HARNESSES = ("codex", "claude", "muse", "goose", "pi", "omp", "open_code", "grok-build", "antigravity",
                     "antigravity-acp", "bash", "zsh")
 LAUNCH_EFFORTS = ("off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 LAUNCH_PERMISSIONS = ("guarded", "yolo", "approve", "smart_approve", "chat")

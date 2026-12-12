@@ -1107,6 +1107,70 @@ fn cursor_recovery_requires_replace_with(cx: &mut TestAppContext) {
     assert!(sent(&mut main.helm).is_empty());
 }
 
+/// Old Grok keeps its recorded resume command, so the ordinary named-conversation rule would enable Restart with.
+/// Both Restart choices must explain why they're disabled. Even with a stale Resume offer the only way to start
+/// over on either recovery card is to edit the saved choice.
+#[gpui::test]
+fn old_grok_recovery_explains_both_restart_refusals(cx: &mut TestAppContext) {
+    let mut main = open_main(
+        cx,
+        snapshot(
+            &[
+                (
+                    interrupted("a")
+                        .grok_agent("grok")
+                        .restart_offer("not_captured"),
+                    0,
+                ),
+                (
+                    missing_terminal("b")
+                        .old_grok_command()
+                        .restart_offer("resume"),
+                    0,
+                ),
+            ],
+            true,
+        ),
+    );
+    for (row, cause) in [
+        ("session-row-a", "host reboot"),
+        ("session-row-b", "terminal is gone"),
+    ] {
+        test_support::click(main.cx, row);
+        let explanation =
+            label_of(main.cx, CARD).expect("the open session shows its recovery card");
+        assert!(explanation.contains(cause), "{explanation}");
+        let reason =
+            hover(main.cx, "session-header-restart").expect("the header explains the refusal");
+        assert!(reason.contains("saved command and permissions"), "{reason}");
+        assert!(explanation.contains(&reason), "{explanation}");
+        assert!(!drawn(main.cx, "session-card-restart"));
+        assert!(!drawn(main.cx, "session-card-replace"));
+        assert!(takes_clicks(main.cx, "session-card-replace-with"));
+        test_support::click(main.cx, "session-header-restart-options");
+        for item in [
+            "session-header-restart-options-plain",
+            "session-header-restart-options-with",
+        ] {
+            let help =
+                hover(main.cx, item).expect("the disabled choice explains how to start over");
+            assert!(help.contains("Replace with"), "{help}");
+            assert!(!takes_clicks(main.cx, item), "{item}");
+        }
+        test_support::keys(main.cx, "escape");
+    }
+    test_support::click(main.cx, "session-card-replace-with");
+    assert!(launcher_drawn(main.cx));
+    let draft = crate::launcher::view_tests::draft(main.cx);
+    assert_eq!(draft.mode, Mode::ReplaceWith { source: "b".into() });
+    assert_eq!(draft.command.command, "wrapped-agent {farhelm_args}");
+    assert_eq!(
+        draft.command.agent,
+        Some(farhelm_proto::LaunchHarness::Grok)
+    );
+    assert!(sent(&mut main.helm).is_empty());
+}
+
 /// Skipping confirmations would otherwise send a Replace immediately. The disabled controls must say where to
 /// correct the saved choice, and leave both the row's launcher entries and the header's split menu reachable.
 #[gpui::test]

@@ -25,11 +25,15 @@ runner = runpy.run_path(str(Path(__file__).with_name("run-harness-drift.py")))
 # runpy returns a copy of the globals. Patch the actual function namespace so main uses the stand-ins.
 globals_of_runner = runner["main"].__globals__
 DRIFT_SOURCE = Path(__file__).resolve().parents[1] / "crates/farhelm/tests/e2e/real_agent_capture/drift"
+UNIFIED_GROK = "grok 2.0.15 (abc, public 1.0.106) [unified]"
 
 
 def no_upgrades(names, env, upgrade):
     """Stand in for the upgrade phase in runner tests that are about verdicts, so no vendor updater ever runs."""
-    return {name: harness_upgrades.Upgrade("current", "1.0", "1.0") for name in names}
+    versions = dict.fromkeys(names, "1.0")
+    if "grok" in versions:
+        versions["grok"] = UNIFIED_GROK
+    return {name: harness_upgrades.Upgrade("current", line, line) for name, line in versions.items()}
 
 
 class DriftRunnerTests(unittest.TestCase):
@@ -139,6 +143,39 @@ class DriftRunnerTests(unittest.TestCase):
             self.assertEqual(called, ["base/grok", "base/codex"] if requested else ["base/claude", "base/codex", "base/grok"])
             self.assertIn("COULD NOT RUN", output.getvalue())
             self.assertIn("PASSED", output.getvalue())
+
+    def test_grok_cases_require_a_leading_unified_version_before_spending_turns(self):
+        """Only the final probe's leading version qualifies, even when a release line names both channels.
+
+        An unavailable CLI must give each category a verdict without starting any of its cases.
+        """
+        cases = {("base", "grok"): "base", ("initial_prompt", "grok"): "prompt"}
+        for line, eligible in [
+            (UNIFIED_GROK, True),
+            ("2.1.0", True),
+            ("grok 1.0.106 (unified 2.0.15)", False),
+            ("unknown", False),
+            ("not installed", False),
+            ("grok 2.0.x", False),
+            ("grok 3.0.0", False),
+        ]:
+            calls = []
+            probe = harness_upgrades.Upgrade("upgraded", "1.0" if eligible else UNIFIED_GROK, line)
+            with (
+                self.subTest(version=line),
+                patch.dict(globals_of_runner, {
+                    "build_binary": lambda env: Path("/synthetic/e2e"),
+                    "discover": lambda binary, env: cases,
+                    "prepare": lambda *args, **kwargs: {"grok": probe},
+                    "recorded_case": lambda binary, test, name, env: calls.append(test) or runner["Result"]("passed", "ok"),
+                }),
+                contextlib.redirect_stdout(io.StringIO()) as output,
+            ):
+                self.assertEqual(runner["main"](["--harness", "grok", "--category", "all"]), int(not eligible))
+                self.assertEqual(calls, ["base", "prompt"] if eligible else [])
+                if not eligible:
+                    self.assertEqual(output.getvalue().count("COULD NOT RUN"), 2)
+                    self.assertIn("requires Grok Build 2.x", output.getvalue())
 
     def test_list_discovers_but_never_launches(self):
         """Listing the suite must spend zero vendor turns."""

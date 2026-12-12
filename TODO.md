@@ -234,12 +234,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   `medium` effort beat the profile's `high`, while `-c` won. The project could also override automatic review in the
   profile, but `--approve-for-me` kept it on.
 
-- **Replace Grok support with the unified Grok Build CLI.** Build support for the new Grok Build CLI (2.x, announced
-  2026-11-30: the Grok Build TUI's interface running Cursor's agent harness) as a replacement for the existing Grok
-  support, which was built against the 1.x CLI. Do not support both. Existing installs move with
-  `grok update --channel unified`, and a `grok --version` starting with `2.` is the new CLI
-  (https://docs.grok.com/build/whats-new). Plan: `plans/queue/grok-build.md`.
-
 - **Reconsider where ACP prompts queue.** I want a single queue in the helm and nothing else, unless there's an actual
   user experience reason we can't do that. Having separate queues in the desktop app and the supervisor makes things
   like `/clear` more complicated.

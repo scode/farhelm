@@ -251,7 +251,7 @@ fn hook_setup_launch_waits_for_consent_and_keeps_the_one_off_answer(cx: &mut Tes
     let (mut helm, cx) = launcher_on(cx, draft);
     assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
 
-    test_support::click(cx, "launcher-harness-Grok");
+    test_support::click(cx, "launcher-harness-Grok Build 2.x");
     settle(cx);
     let reads = helm.commands();
     let [read] = reads.as_slice() else {
@@ -263,6 +263,7 @@ fn hook_setup_launch_waits_for_consent_and_keeps_the_one_off_answer(cx: &mut Tes
     helm.reply(read.id, 200, Some(json!({ "enabled": false })));
     settle(cx);
     let consent = name_of(cx, "hook-setup-consent").expect("the first pick asks for consent");
+    assert!(consent.contains("Grok Build 2.x"), "{consent}");
     assert!(consent.contains("outside Farhelm"), "{consent}");
     assert!(consent.contains("every machine"), "{consent}");
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
@@ -302,7 +303,10 @@ fn hook_setup_launch_waits_for_consent_and_keeps_the_one_off_answer(cx: &mut Tes
     };
     assert_eq!(create.method, Method::Post);
     assert_eq!(create.path, "/api/sessions");
-    assert_eq!(create.body.as_ref().unwrap()["launch"]["harness"], "grok");
+    assert_eq!(
+        create.body.as_ref().unwrap()["launch"]["harness"],
+        "grok-build"
+    );
 }
 
 /// An unanswered setup offer belongs to the retained agent choice, whether its read is pending or its question is
@@ -323,11 +327,11 @@ fn an_unanswered_hook_offer_survives_tab_round_trips(cx: &mut TestAppContext) {
         assert_eq!(read.path, "/api/agent-hook-setup/grok");
         read.id
     };
-    test_support::click(cx, "launcher-harness-Grok");
+    test_support::click(cx, "launcher-harness-Grok Build 2.x");
     let initial = hook_read(&mut helm);
     test_support::click(cx, "launcher-tabs-Command");
     test_support::click(cx, "launcher-command-agent");
-    test_support::click(cx, "launcher-command-agent-option-Grok");
+    test_support::click(cx, "launcher-command-agent-option-Grok Build 2.x");
     let declared = hook_read(&mut helm);
     test_support::click(cx, "launcher-tabs-Agent");
     let restored = hook_read(&mut helm);
@@ -403,7 +407,7 @@ fn hook_setup_success_continues_the_launch_once(cx: &mut TestAppContext) {
     let draft = LaunchDraft::new(Some(1), "~".into(), None);
     let (mut helm, cx) = launcher_on(cx, draft);
     assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
-    test_support::click(cx, "launcher-harness-Grok");
+    test_support::click(cx, "launcher-harness-Grok Build 2.x");
     settle(cx);
     let reads = helm.commands();
     let [read] = reads.as_slice() else {
@@ -447,7 +451,7 @@ fn hook_setup_success_can_resume_the_shown_host(cx: &mut TestAppContext) {
     super::wake_tests::assert_published_host(cx, &host);
     assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
 
-    test_support::click(cx, "launcher-harness-Grok");
+    test_support::click(cx, "launcher-harness-Grok Build 2.x");
     let commands = helm.commands();
     let [read] = &commands[..] else {
         panic!("one hook setting read expected, got {commands:?}");
@@ -1524,6 +1528,49 @@ fn assert_missing_custom_on_both_tabs(cx: &mut TestAppContext, availability: Opt
     }
 }
 
+/// A registration saved before the built-in word was reserved keeps its own chip. Clicking it must
+/// send a custom launch even though the CLI now uses that word to select the built-in agent.
+#[gpui::test]
+fn a_saved_grok_build_registration_launches_as_custom(cx: &mut TestAppContext) {
+    let agent = farhelm_proto::custom_agents::CustomAgent {
+        id: "grok-build".into(),
+        ..acme_agent()
+    };
+    let (mut helm, cx) = launcher_over(
+        cx,
+        LaunchDraft::new(Some(1), "~".into(), None),
+        vec![
+            hosts(),
+            preferences(&[], None),
+            CollectionState {
+                collection: Collection::CustomAgents,
+                meta: meta(&[&agent.id]),
+                entries: vec![KeyedEntry {
+                    key: agent.id.clone(),
+                    value: serde_json::to_value(&agent).unwrap(),
+                }],
+            },
+        ],
+    );
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    assert!(has_node(cx, "launcher-harness-Grok Build 2.x"));
+    assert!(!has_node(cx, "launcher-harness-Grok (old)"));
+    assert_eq!(
+        name_of(cx, "launcher-custom-grok-build").as_deref(),
+        Some("Acme Code")
+    );
+    click_in_body(cx, "launcher-custom-grok-build");
+    assert_eq!(draft(cx).agent.custom_agent.as_deref(), Some("grok-build"));
+    test_support::click(cx, "launcher-launch");
+    let creates = super::launch_tests::creates(&mut helm, cx);
+    let [create] = &creates[..] else {
+        panic!("expected one custom launch, got {creates:?}");
+    };
+    let launch = &create.body.as_ref().unwrap()["launch"];
+    assert_eq!(launch["harness"], "custom");
+    assert_eq!(launch["custom_agent"], "grok-build");
+}
+
 /// A failed refresh leaves the last known entry usable, including the saved registration ID in the launch body.
 #[gpui::test]
 fn failed_custom_registration_refresh_keeps_entries_usable(cx: &mut TestAppContext) {
@@ -1892,20 +1939,32 @@ fn a_saved_cursor_choice_shows_the_reason_and_can_be_changed(cx: &mut TestAppCon
 /// The command remains theirs to edit, even when its executable happens to be cursor-agent.
 #[gpui::test]
 fn a_saved_cursor_command_shows_its_declaration_until_cleared(cx: &mut TestAppContext) {
-    let command = "cursor-agent {farhelm_args}";
+    check_retired_command(cx, LaunchHarness::Cursor, "cursor-agent {farhelm_args}");
+}
+
+/// The built-in agent shares the old program name. Only the user can decide whether a saved command should
+/// declare the new agent, and the old declaration must stay visible until then.
+#[gpui::test]
+fn a_saved_grok_command_shows_its_declaration_until_cleared(cx: &mut TestAppContext) {
+    check_retired_command(cx, LaunchHarness::Grok, "grok --no-leader {farhelm_args}");
+}
+
+/// A declaration that can't be picked again still has to be clearable without rewriting the command.
+fn check_retired_command(cx: &mut TestAppContext, retired: LaunchHarness, command: &str) {
+    let label = retired.display_name();
     let source =
         super::draft_tests::session(SessionLaunch::Command(farhelm_proto::CommandLaunch {
             custom_agent: None,
-            agent: Some(LaunchHarness::Cursor),
+            agent: Some(retired),
             command: command.into(),
             yolo: false,
             resume: None,
         }));
     let (mut helm, cx) = launcher_on(cx, LaunchDraft::clone_of(&source, Some(1)));
-    assert_eq!(draft(cx).command.agent, Some(LaunchHarness::Cursor));
-    assert!(painted(cx, "Cursor (not offered)"));
+    assert_eq!(draft(cx).command.agent, Some(retired));
+    assert!(painted(cx, &format!("{label} (not offered)")));
     test_support::click(cx, "launcher-launch");
-    assert!(shown_refusal(cx).unwrap().contains("Cursor"));
+    assert!(shown_refusal(cx).unwrap().contains(label));
     assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
     test_support::click(cx, "launcher-command-agent");
     test_support::click(cx, "launcher-command-agent-option-none");
@@ -1913,7 +1972,10 @@ fn a_saved_cursor_command_shows_its_declaration_until_cleared(cx: &mut TestAppCo
     assert_eq!(draft(cx).command.command, command);
     test_support::click(cx, "launcher-command-agent");
     assert!(has_node(cx, "launcher-command-agent-option-none"));
-    assert!(!has_node(cx, "launcher-command-agent-option-Cursor"));
+    assert!(!has_node(
+        cx,
+        &format!("launcher-command-agent-option-{label}")
+    ));
 }
 
 /// A deliberate choice mustn't disappear silently. Switching from Codex with High effort to OpenCode
@@ -2008,7 +2070,7 @@ fn each_agent_type_offers_its_own_permission_vocabulary(cx: &mut TestAppContext)
             true,
         ),
         (
-            "launcher-harness-Grok",
+            "launcher-harness-Grok Build 2.x",
             &["Guarded", "YOLO", "Custom"],
             "Guarded",
             false,
@@ -2063,7 +2125,7 @@ fn each_agent_type_offers_its_own_permission_vocabulary(cx: &mut TestAppContext)
             "{chip}: effort offered"
         );
         // Grok alone has no model choice, so its composer hides the model field (the old grok-composer spec).
-        let model = chip != "launcher-harness-Grok";
+        let model = chip != "launcher-harness-Grok Build 2.x";
         assert_eq!(
             drawn(cx, "launcher-model-row"),
             model,
@@ -3154,7 +3216,12 @@ fn prompt_and_conversation_rows_follow_the_agents_capabilities(cx: &mut TestAppC
             false,
         ),
         ("launcher-harness-Codex", LaunchHarness::Codex, true, false),
-        ("launcher-harness-Grok", LaunchHarness::Grok, true, false),
+        (
+            "launcher-harness-Grok Build 2.x",
+            LaunchHarness::GrokBuild,
+            true,
+            false,
+        ),
         ("launcher-harness-Muse", LaunchHarness::Muse, true, false),
         ("launcher-harness-OMP", LaunchHarness::Omp, true, false),
         // Goose can report after named start through the reporter saved with the conversation.

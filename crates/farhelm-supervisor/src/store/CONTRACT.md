@@ -1,7 +1,7 @@
 +++
 summary = "supervisor.db: schema ladder and downgrade fence, durability policy, host identity, create/checkout reservations and their frozen fingerprint encodings, over the SQLite plumbing in farhelm-common."
 depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts"]
-implements = ["durability-and-upgrades","session-creation","sessions-lifecycle","agent-cli-core","environments-sandbox-sessions","sessions-restart","notifications-notices","session-status-row","sessions-delete","agent-cli-launch","checkouts","harness-custom"]
+implements = ["durability-and-upgrades","session-creation","sessions-lifecycle","agent-cli-core","environments-sandbox-sessions","sessions-restart","notifications-notices","session-status-row","sessions-delete","agent-cli-launch","checkouts","harness-custom","harness-grok","hosts-connection","agent-integration"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/store.rs"
@@ -74,7 +74,9 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
 - R-C5NQ2: A fresh-checkout fingerprint includes the original client identity and the resolved configuration, and
   reconciliation looks up a retained original request before consulting mutable settings.
 - R-G2DD6: A fresh-checkout reservation stores the serialized create mode, so recovery can relaunch the accepted request
-  after a lost reply.
+  after a lost reply. For old Grok, recover an existing result but refuse any new start.
+- R-ZQ2KZ: The pending create row records hook-setup consent, so a keyed retry finishes the accepted create with the
+  same choice.
 - R-3DX2F: The fresh-checkout snapshot is `github_checkout_v4`, carrying the resolved launch; a `github_checkout_v3` row
   does not decode and is refused explicitly.
 - R-TWG51: A stored create mode that fails to decode is refused explicitly, never treated as an unknown key (which would
@@ -265,8 +267,16 @@ test:crates/farhelm-helm/src/sessions_tests.rs::fresh_rest_reconciliation_preced
 
 ### R-G2DD6: Fresh-checkout recovery
 
-enforced_by:
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::old_grok_checkout_retries_keep_the_original_allocation,
+test:crates/farhelm/tests/e2e/github_checkouts.rs::a_completed_old_grok_checkout_replays_without_another_launch,
 test:crates/farhelm-supervisor/src/service/core.rs::fresh_fingerprint_binds_and_recovers_the_resolved_launch
+
+### R-ZQ2KZ: Consent survives a keyed retry
+
+The consent is the create request's opt-in to writing the agent's persistent hook files (the Grok and Antigravity hook
+setup).
+
+enforced_by: review
 
 ### R-3DX2F: The fresh-checkout snapshot version
 

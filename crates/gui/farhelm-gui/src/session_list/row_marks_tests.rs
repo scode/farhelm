@@ -278,11 +278,15 @@ fn an_unplaced_row_draws_no_host_mark_and_keeps_its_slot(cx: &mut TestAppContext
 /// whose token is the harness's own wire name with its underscore dropped (`open_code` is the `opencode` mark). An
 /// experimental direct-integration variant is the same vendor's agent and draws the mark of the harness whose models it
 /// offers (`LaunchHarness::model_catalog`; Antigravity (ACP) draws the Antigravity mark), its experimental status
-/// being shown in words rather than by a picture of its own. Saved Cursor launches are covered separately below,
-/// since they no longer appear among the launcher's choices.
+/// being shown in words rather than by a picture of its own. Grok Build keeps the Grok mark. Saved Cursor and
+/// old Grok launches are covered separately below, since they no longer appear among the launcher's choices.
 #[test]
 fn every_agent_type_draws_the_mark_named_for_it() {
     for harness in LaunchHarness::BUILT_INS {
+        if harness.is_grok_build() {
+            assert_eq!(harness::glyph(*harness), HarnessGlyph::Grok);
+            continue;
+        }
         let wire = serde_json::to_value(harness.model_catalog()).unwrap();
         assert_eq!(
             harness::glyph(*harness).token(),
@@ -688,6 +692,10 @@ fn status_line_evidence_escalates_the_shield_and_keeps_the_launch_described() {
         ),
         (command("muse", false, json!("muse")), "YOLO"),
         (command("grok", false, json!("grok")), "always-approve"),
+        (
+            command("grok", false, json!("grok-build")),
+            "always-approve",
+        ),
         (
             command("wrapped-agent", false, json!("cursor")),
             "Run Everything",

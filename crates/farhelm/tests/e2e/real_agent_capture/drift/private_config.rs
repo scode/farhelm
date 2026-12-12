@@ -644,7 +644,14 @@ impl PrivateConfig {
         for mirror in &self.mirrors {
             match mirror.root {
                 Root::Home => seams.user_home = Some(mirror.private.clone()),
-                Root::GrokHome => seams.grok_home = Some(mirror.private.clone()),
+                Root::GrokHome => {
+                    seams.grok_home = Some(mirror.private.clone());
+                    // Keep both phases of the persistent-hooks case and any nested Grok on the version the
+                    // runner checked. The outside command also inherits this launch environment.
+                    seams
+                        .launch_env
+                        .push(("GROK_DISABLE_AUTOUPDATER".into(), "1".into()));
+                }
                 Root::ClaudeConfigDir => {}
             }
         }
@@ -793,6 +800,10 @@ mod tests {
                     plan(kind, &case).await.is_err(),
                     "{harness:?} plans hooks it does not offer"
                 );
+                continue;
+            }
+            // Old Grok and Grok Build share one integration. Only the offered type may start the vendor.
+            if harness.is_retired() {
                 continue;
             }
             assert!(

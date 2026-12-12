@@ -414,6 +414,43 @@ impl Supervisor {
         }
     }
 
+    /// Refuse Restart before the stop if the next structured Grok launch
+    /// would find an unsupported or unknown version. Use the replacement
+    /// launch for Restart with, since it can add or remove a wrapper. Only
+    /// run the login shell and version check here. Session and recipe
+    /// credentials are injected only on the normal launch path.
+    pub(super) async fn check_restart_version(
+        &self,
+        launch: &farhelm_proto::SessionLaunch,
+        argv: &[String],
+        cwd: &str,
+    ) -> Result<(), super::RequestError> {
+        use crate::launch::{GROK_BUILD_REQUIRED, grok_restart_version_ok, requires_grok_build};
+        if !requires_grok_build(launch.agent_selection()) {
+            return Ok(());
+        }
+        let shell = self.launch_shell().await;
+        let shell_variable = self.host_shell_variable(&shell).await;
+        let env = host_child_env(
+            std::env::vars_os(),
+            self.seams.session_start_path.as_deref(),
+            &self.seams.launch_env,
+            &shell_variable,
+            cwd,
+        );
+        let mut command = std::process::Command::new(shell);
+        command.current_dir(cwd).env_clear().envs(env);
+        if let Some(program) = argv.first()
+            && grok_restart_version_ok(command, cwd, self.session_bin_dir(), program).await
+        {
+            return Ok(());
+        }
+        Err(super::RequestError::new(
+            farhelm_proto::ErrorKind::Conflict,
+            GROK_BUILD_REQUIRED,
+        ))
+    }
+
     /// Start one launch's agent in a new terminal host, tagged with its
     /// session and launch generation, and adopt the host.
     ///

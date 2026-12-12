@@ -269,11 +269,12 @@ def launch_programs(source: str) -> list[str]:
     """The program names `fn program` in crates/farhelm-helm/src/launches.rs (`source`) maps the launch harnesses to,
     read from its same-line `LaunchHarness::X => "name"` arms. Fails when the function has an arm written any other way
     (a constant, a call, a value on the next line), so such an entry fails the wrapper test instead of being skipped.
-    Only Custom and the retired Cursor harness have no built-in program. A staged run registers no custom agents."""
+    Only Custom and the retired Cursor and Grok choices have no built-in program. Grok Build uses the same bare
+    program name as old Grok, so a staged run still has to wrap `grok`. It registers no custom agents."""
     body = source[source.index("fn program(harness: LaunchHarness)"):]
     body = body[: body.index("\n}\n")]
     programs = re.findall(r'LaunchHarness::\w+ => "([^"]+)"', body)
-    no_program = len(re.findall(r"LaunchHarness::(?:Custom|Cursor) => unreachable!\(", body))
+    no_program = len(re.findall(r"LaunchHarness::(?:Custom|Cursor|Grok) =>\s*(?:\{\s*)?unreachable!\(", body))
     arms = body.count("=>")
     if arms != len(programs) + no_program:
         raise AssertionError(f"{arms} arms but {len(programs)} same-line quoted names in `fn program`: {body}")
@@ -389,6 +390,16 @@ class StagedRunTest(unittest.TestCase):
         (session / gui_agent.STAGED_AGENT_SCRIPT).write_text('echo "staged: $*"\n')
         out = self.login_shell(self.env, "claude --settings x", session)
         self.assertEqual(out.strip(), "staged: --settings x")
+
+    def test_grok_version_check_does_not_start_the_scenario(self):
+        """The supervisor checks Grok Build before launch. Only that probe gets a version. The same word as a
+        prompt must reach the replay, or the wrapper would hide a change to the launch arguments."""
+        session = self.dir / "version"
+        session.mkdir()
+        (session / gui_agent.STAGED_AGENT_SCRIPT).write_text('echo "staged: $*"\n')
+        command = "grok --no-leader --permission-mode auto -- --version"
+        self.assertEqual(self.login_shell(self.env, command, session).strip(), f"staged: {command[5:]}")
+        self.assertEqual(self.login_shell(self.env, "grok --version", session).strip(), "grok 2.0.0")
 
     def test_the_staged_environment_points_at_nothing_of_the_callers(self):
         """Specified: HOME, PATH and SHELL are the run's (HOME and the wrappers inside the run directory, the wrappers
@@ -1425,7 +1436,7 @@ class ScenarioTest(unittest.TestCase):
     def test_the_launch_choices_are_the_wires(self):
         """The app reads staged history using the wire names from crates/farhelm-proto/src/launch.rs. A mismatch
         would break app startup. Include every `LaunchHarness` except `custom`, which needs a registered agent, and
-        `cursor`, whose saved setups are hidden. Include every `LaunchEffort` and every `LaunchPermission` except
+        the retired `cursor` and `grok`, whose setups are hidden. Include every `LaunchEffort` and `LaunchPermission` except
         `custom`, which needs flags a scenario cannot give. The wire uses snake_case unless the variant has a
         `#[serde(rename = "...")]` (Antigravity (ACP)'s `antigravity-acp`)."""
         source = (REPO / "crates/farhelm-proto/src/launch.rs").read_text()
@@ -1447,7 +1458,8 @@ class ScenarioTest(unittest.TestCase):
                     rename = None
             return names
 
-        self.assertEqual(sorted(gui_agent.LAUNCH_HARNESSES + ("custom", "cursor")), sorted(variants("LaunchHarness")))
+        omitted = ("custom", "cursor", "grok")
+        self.assertEqual(sorted(gui_agent.LAUNCH_HARNESSES + omitted), sorted(variants("LaunchHarness")))
         self.assertEqual(sorted(gui_agent.LAUNCH_EFFORTS), sorted(variants("LaunchEffort")))
         self.assertEqual(sorted(gui_agent.LAUNCH_PERMISSIONS + ("custom",)), sorted(variants("LaunchPermission")))
 
@@ -1474,6 +1486,7 @@ class ScenarioTest(unittest.TestCase):
              f"launch_history: [{setup.replace('local', 'nowhere')}]"),
             (r"harness must be one of", f"launch_history: [{setup.replace('claude', 'cursor-agent')}]"),
             (r"harness must be one of", f"launch_history: [{setup.replace('claude', 'cursor')}]"),
+            (r"harness must be one of", f"launch_history: [{setup.replace('claude', 'grok')}]"),
             (r"effort must be one of", f'launch_history: [{setup[:-2]}, effort: "huge" }}]'),
             (r"permissions must be one of", f'launch_history: [{setup[:-2]}, permissions: "custom" }}]'),
             (r"workspace_trust must be true or false", f"launch_history: [{setup[:-2]}, workspace_trust: 1 }}]"),

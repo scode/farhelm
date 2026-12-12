@@ -158,7 +158,7 @@ mod tests {
             supports_resumption: true,
             supports_reporting: false,
         };
-        for id in ["antigravity-acp", "codex", "custom"] {
+        for id in ["antigravity-acp", "grok", "grok-build", "codex", "custom"] {
             assert!(validate_id(id).is_err(), "{id}");
             assert!(agent(id).validate().is_err(), "{id}");
             assert_eq!(validate_id_shape(id), Ok(()), "{id}");

@@ -304,7 +304,7 @@ fn an_agent_create_body_carries_the_draft() {
 #[test]
 fn each_agent_types_create_carries_only_what_it_takes() {
     use LaunchEffort::{High, Max};
-    use LaunchHarness::{Codex, Goose, Grok, Omp, OpenCode, Pi};
+    use LaunchHarness::{Codex, Goose, GrokBuild, Omp, OpenCode, Pi};
     use LaunchPermission::{Approve, Guarded, Yolo};
     let hosts = hosts();
     let catalog = vec![LaunchCatalogModel {
@@ -346,15 +346,15 @@ fn each_agent_types_create_carries_only_what_it_takes() {
             launch(Codex, Some("composer-2.5"), None, Some(Yolo)),
         ),
         (
-            "Grok after Codex's typed model and High",
+            "Grok Build 2.x after Codex's typed model and High",
             |draft, catalog| {
                 draft.choose_harness(Codex, Some(catalog), None);
                 draft.choose_custom_model("stale-custom-model", Some(catalog));
                 draft.choose_effort(Some(High));
-                draft.choose_harness(Grok, Some(catalog), None);
+                draft.choose_harness(GrokBuild, Some(catalog), None);
                 draft.choose_permissions(Some(Guarded));
             },
-            launch(Grok, None, None, Some(Guarded)),
+            launch(GrokBuild, None, None, Some(Guarded)),
         ),
         (
             "OMP with a catalog model, Max and Approve",
@@ -507,30 +507,85 @@ fn a_saved_cursor_agent_requires_a_new_choice_on_the_active_tab() {
     assert_eq!(agent.wrapper_prefix, Some(vec!["new-wrapper".into()]));
 }
 
+/// A saved resume command and even a stale offer must never let Restart with change the launch type.
+/// Clone and Replace with can change it explicitly, but Custom words and the wrapper belong to the old type.
+#[test]
+fn switching_to_grok_build_requires_an_explicit_choice() {
+    let hosts = hosts();
+    let target = target(&hosts, None);
+    let stored = LaunchSelection {
+        harness: LaunchHarness::Grok,
+        permissions: Some(LaunchPermission::Custom),
+        permission_flags: Some(vec!["--old".into()]),
+        wrapper_prefix: Some(vec!["old-wrapper".into()]),
+        ..codex()
+    };
+    let source = session(agent_launch(stored.clone()), RestartOffer::Resume);
+    assert!(source.launch.has_resume());
+    assert!(LaunchDraft::restart_with("s1", &source, Some(1)).is_none());
+    let mut clone = LaunchDraft::clone_of(&source, Some(1));
+    let mut replace = LaunchDraft::replace_with("s1", &source, Some(1));
+    assert!(clone.create_body(target).is_none());
+    assert!(
+        replace
+            .replace_body(target, DeleteGuard::AgentEnded)
+            .is_none()
+    );
+    for draft in [&mut clone, &mut replace] {
+        assert_eq!(draft.agent_selection().as_ref(), Some(&stored));
+        assert!(draft.refusal(target, None).unwrap().contains("Grok"));
+        draft.choose_harness(LaunchHarness::GrokBuild, None, None);
+        assert_eq!(draft.agent.permission_flags, "");
+        assert_eq!(draft.agent.wrapper, "");
+    }
+    let replacement = replace
+        .replace_body(target, DeleteGuard::AgentEnded)
+        .unwrap();
+    assert!(replacement.only_if_agent_ended);
+    for body in [
+        clone.create_body(target).unwrap(),
+        replacement.with.unwrap(),
+    ] {
+        let selection = body.launch.unwrap();
+        assert_eq!(selection.harness, LaunchHarness::GrokBuild);
+        assert_eq!(selection.permissions, Some(LaunchPermission::Guarded));
+        assert_eq!(selection.permission_flags, None);
+        assert_eq!(selection.wrapper_prefix, None);
+    }
+}
+
 /// An authored command can still invoke the same program once its declaration is gone. Clearing it
 /// leaves the text for the user to repair and keeps Resume dormant. A switch to Agent ignores both.
 #[test]
 fn a_retired_declaration_leaves_command_repairs_to_the_user() {
+    check_command_repairs(LaunchHarness::Cursor, "cursor-agent");
+    check_command_repairs(LaunchHarness::Grok, "grok");
+}
+
+/// Using the same executable a new installation might run guards against inferring the type from its name.
+fn check_command_repairs(retired: LaunchHarness, program: &str) {
     let hosts = hosts();
     let target = target(&hosts, None);
     let saved = CommandLaunch {
         custom_agent: None,
-        command: "cursor-agent  {farhelm_args}".into(),
+        command: format!("{program}  {{farhelm_args}}"),
         yolo: false,
-        agent: Some(LaunchHarness::Cursor),
+        agent: Some(retired),
         resume: Some("my-resume {conversation} {farhelm_args}".into()),
     };
-    let source = session(
-        SessionLaunch::Command(saved.clone()),
-        RestartOffer::default(),
-    );
+    let source = session(SessionLaunch::Command(saved.clone()), RestartOffer::Resume);
     assert!(LaunchDraft::restart_with("s1", &source, Some(1)).is_none());
     let mut clone = LaunchDraft::clone_of(&source, Some(1));
     let mut replace = LaunchDraft::replace_with("s1", &source, Some(1));
     for draft in [&clone, &replace] {
         assert_eq!(draft.tab, Tab::Command);
         assert_eq!(draft.command_launch().as_ref(), Some(&saved));
-        assert!(draft.refusal(target, None).unwrap().contains("Cursor"));
+        assert!(
+            draft
+                .refusal(target, None)
+                .unwrap()
+                .contains(retired.display_name())
+        );
     }
     assert!(clone.create_body(target).is_none());
     assert!(
@@ -554,7 +609,7 @@ fn a_retired_declaration_leaves_command_repairs_to_the_user() {
             .unwrap()
             .contains("{farhelm_args}")
     );
-    replace.edit_command("cursor-agent  --mine".into());
+    replace.edit_command(format!("{program}  --mine"));
     let with = replace
         .replace_body(target, DeleteGuard::AgentEnded)
         .unwrap()
@@ -563,7 +618,7 @@ fn a_retired_declaration_leaves_command_repairs_to_the_user() {
     assert_eq!(
         with.command,
         Some(CommandLaunch {
-            command: "cursor-agent  --mine".into(),
+            command: format!("{program}  --mine"),
             agent: None,
             resume: None,
             yolo: false,

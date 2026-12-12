@@ -58,7 +58,8 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
   new composition uses true or omits the field.
 - R-BK5AV: Antigravity (TUI) trust true adds `--settings` with a canonical-directory JSON slot the supervisor fills, for
   plain folders and managed checkouts alike.
-- R-72T7N: For Antigravity (TUI) the compiler puts the trust option and the conversation selector before a bare `--`.
+- R-72T7N: The compiler puts the conversation selector before a bare `--` for Antigravity (TUI) and Grok Build 2.x.
+  Antigravity's trust option also goes before `--`.
 - R-B6R2W: Editing a stored launch's trust choice keeps its literal Custom tail and the selector placement already saved
   for that session.
 
@@ -310,11 +311,15 @@ checkouts. The supervisor resolves the directory when it fills the slot.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::workspace_trust_compiles_only_for_supported_harnesses, review
 
-### R-72T7N: Antigravity (TUI) options stay before `--`
+### R-72T7N: Antigravity (TUI) and Grok Build 2.x options stay before `--`
+
+Both agents read the words after `--` as operands. Putting the selector there could turn a request to resume a
+conversation into prompt text.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::helm_shaped_launches_get_the_restart_the_helm_composed_for,
-test:crates/farhelm-helm/src/launches.rs::antigravity_custom_delimiter_keeps_both_conversation_selectors_in_options
+test:crates/farhelm-helm/src/launches.rs::antigravity_custom_delimiter_keeps_both_conversation_selectors_in_options,
+test:crates/farhelm-helm/src/launches.rs::grok_build_custom_delimiter_never_turns_the_selector_into_prompt_text
 
 ### R-B6R2W: Editing a stored trust choice
 

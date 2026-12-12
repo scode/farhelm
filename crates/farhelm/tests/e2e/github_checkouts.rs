@@ -432,6 +432,19 @@ struct GitSource {
 }
 
 impl GitSource {
+    /// Keep clone attempts on the private bare repository across upgrades.
+    /// A regression that allocates again on retry must not reach GitHub.
+    fn supervisor_environment(&self, fake: &FakeHarness) -> [(&'static str, OsString); 6] {
+        [
+            ("HOME", self.home.as_os_str().to_os_string()),
+            ("SHELL", fake.bash_shell()),
+            ("GIT_CONFIG_GLOBAL", self.config.as_os_str().to_os_string()),
+            ("GIT_CONFIG_NOSYSTEM", OsString::from("1")),
+            ("GIT_TERMINAL_PROMPT", OsString::from("0")),
+            ("GIT_ALLOW_PROTOCOL", OsString::from("file")),
+        ]
+    }
+
     /// Build and prove the repository premise before any Farhelm process starts.
     fn new(home: &Path) -> Self {
         let storage = farhelm_teststate::tempdir().expect("Git source storage");
@@ -600,7 +613,7 @@ struct HostClaim {
 struct CheckoutStack {
     helm: Option<EmbeddedHelm>,
     supervisor: SupervisorProcess,
-    _fake: FakeHarness,
+    fake: FakeHarness,
     git: GitSource,
     root_a: farhelm_teststate::TestDir,
     root_b: farhelm_teststate::TestDir,
@@ -633,14 +646,7 @@ impl CheckoutStack {
         let inherited_git_environment = std::env::vars_os()
             .filter_map(|(key, _)| key.to_string_lossy().starts_with("GIT_").then_some(key));
         let supervisor = supervisor_process_with_env_removed(
-            [
-                ("HOME", home.into_os_string()),
-                ("SHELL", fake.bash_shell()),
-                ("GIT_CONFIG_GLOBAL", git.config.as_os_str().to_os_string()),
-                ("GIT_CONFIG_NOSYSTEM", OsString::from("1")),
-                ("GIT_TERMINAL_PROMPT", OsString::from("0")),
-                ("GIT_ALLOW_PROTOCOL", OsString::from("file")),
-            ],
+            git.supervisor_environment(&fake),
             inherited_git_environment,
         )
         .await;
@@ -652,7 +658,7 @@ impl CheckoutStack {
         let mut stack = Self {
             helm: Some(helm),
             supervisor,
-            _fake: fake,
+            fake,
             git,
             root_a,
             root_b,
@@ -1621,6 +1627,110 @@ async fn lost_fresh_checkout_success_replays_after_settings_change_and_helm_rest
     assert_process_argv(&fresh_case, &argv);
     assert_eq!(hook_count(&stack.hook_b(), &fresh.cwd), 1);
     assert_eq!(directory_names(stack.root_a.path()), expected_a);
+}
+
+/// A completed managed checkout can still answer a lost reply after its
+/// declaration is retired. Refusing that key would strand completed work,
+/// while admitting it afresh would clone again and run another agent.
+#[farhelm_testtrace::test]
+async fn a_completed_old_grok_checkout_replays_without_another_launch() {
+    let mut stack = CheckoutStack::start().await;
+    let title = "grok-replay";
+    let preview = preview(&stack, title).await;
+    let mut request: Value = serde_json::from_slice(&create_body(
+        &stack.claim,
+        &preview,
+        title,
+        "saved-checkout",
+        &Selector::Raw,
+    ))
+    .unwrap();
+    let executable = stack.fake.grok_program();
+    request["command"] = json!({
+        "command": format!("{} --no-leader {{farhelm_args}}", shell_words::quote(path_text(&executable))),
+        "agent": "grok-build", "yolo": false,
+    });
+    let (status, body) = post(
+        &stack.client,
+        &format!("{}/api/sessions", stack.helm().base),
+        request.clone(),
+    )
+    .await;
+    assert!(status.is_success(), "{body}");
+    let first: SessionInfo = serde_json::from_str(&body).unwrap();
+    assert!(first.launch.is_grok_build());
+    let hook = stack.hook_a();
+    assert_eq!(
+        await_prepared(&stack, &first, &hook, 1).await,
+        "--no-leader"
+    );
+    let id = bare_session_id(&first.id);
+    let files = directory_names(stack.root_a.path());
+    assert_eq!(files, [preview.binding.basename]);
+    assert!(first.working_copy.is_some());
+
+    // The user's command is unchanged across the upgrade. Restore the old
+    // declaration in every durable copy, including the original request
+    // identity nested in the checkout fingerprint. Replacing the one word
+    // keeps the rest of the byte-compared encodings intact.
+    stack.configure_b().await;
+    stack.helm.take().unwrap().stop().await;
+    // Drop the child handle (kill-on-drop) but keep its state and hosts.
+    let state = {
+        let predecessor = stack.supervisor;
+        predecessor.state
+    };
+    crate::create_idempotency::wait_for_state_dir_claim_release(
+        state.path(),
+        tokio::time::Instant::now() + REAL_STACK_SETTLE,
+    )
+    .await;
+    {
+        let db = farhelm_supervisor::db::open_private_existing(
+            &state.path().join("supervisor.db"),
+            "saved Grok checkout",
+        )
+        .unwrap();
+        for sql in [
+            "UPDATE sessions SET session_launch = replace(session_launch, 'grok-build', 'grok')
+             WHERE id = ?1 AND instr(session_launch, 'grok-build') > 0",
+            "UPDATE create_reservations SET fingerprint = replace(fingerprint, 'grok-build', 'grok')
+             WHERE session_id = ?1 AND state = 'created' AND instr(fingerprint, 'grok-build') > 0",
+            "UPDATE working_copies SET preparation_snapshot = replace(preparation_snapshot, 'grok-build', 'grok')
+             WHERE origin_session_id = ?1 AND instr(preparation_snapshot, 'grok-build') > 0",
+        ] {
+            assert_eq!(db.execute(sql, [&id]).unwrap(), 1, "{sql}");
+        }
+    }
+    let supervisor =
+        supervisor_process_on_state(state, stack.git.supervisor_environment(&stack.fake)).await;
+    let state = supervisor.state.path();
+    wait_for_supervisor_ready(state).await;
+    let helm = start_helm(state).await;
+    let client = helm.client();
+    assert_eq!(
+        await_local_claim(&client, &helm.base).await.identity,
+        stack.claim.identity
+    );
+    request["command"]["agent"] = json!("grok");
+    let (status, body) = post(&client, &format!("{}/api/sessions", helm.base), request).await;
+    assert!(status.is_success(), "replay: {status} {body}");
+    let replay: SessionInfo = serde_json::from_str(&body).unwrap();
+    assert_eq!(replay.id, first.id);
+    assert_eq!(replay.working_copy, first.working_copy);
+    assert_eq!(replay.invocation, first.invocation);
+    assert_eq!(replay.launch.agent_type(), Some(LaunchHarness::Grok));
+    assert_eq!(directory_names(stack.root_a.path()), files);
+    assert!(directory_names(stack.root_b.path()).is_empty());
+    assert_eq!(hook_count(&hook, &first.cwd), 1);
+
+    // Replay can finish while the successor still reports Unknown for
+    // the adopted terminal. Wait for its own sampler before attaching.
+    // The helm can show the cached status from before the upgrade.
+    let observer = supervisor_client(state).await;
+    let live = wait_for_live_status(&observer, &id, REAL_STACK_SETTLE.as_secs()).await;
+    assert_eq!(live.launch, replay.launch);
+    assert_eq!(observed_argv_in_state(state, &id, 1).await, "--no-leader");
 }
 
 /// Read the accepted snapshot without migration or new resolution. A public

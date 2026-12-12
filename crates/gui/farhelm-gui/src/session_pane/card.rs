@@ -269,6 +269,7 @@ fn offers_replace_with(row: &SessionRow) -> bool {
 
 /// Name the reason the pane has no terminal and what each recovery action does. An interrupted session keeps the
 /// explanation about a reboot or update. The missing-terminal report does not identify a cause.
+/// A saved Grok command gets the header's compatibility refusal before the general advice for retired agents.
 /// A hook setup error stays separate from the card's recovery instructions when it is drawn.
 fn text(row: &SessionRow) -> HostSentence {
     let lead = match row.info.status {
@@ -286,6 +287,9 @@ fn text(row: &SessionRow) -> HostSentence {
              never started, or could not be found on its host"
         }
     };
+    if let Some(reason) = restart::compatibility_refusal(row) {
+        return HostSentence::new("session-recovery-reason").text(format!("{lead}. {reason}"));
+    }
     if let Some(agent) = replace::retired_agent(row) {
         let name = agent.display_name();
         let reason = replace::RETIRED_AGENT_REASON;
@@ -308,6 +312,7 @@ fn text(row: &SessionRow) -> HostSentence {
     ));
     restart::offer_clause(sentence, row, true, false)
         .text(".")
+        .text(restart::verification_note(&row.info))
         .text(restart::feedback_note(&row.info, true))
 }
 

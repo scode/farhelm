@@ -2,7 +2,7 @@
 summary = "The helm's top of the agent relay: every verb an agent may ask, confinement of session-owned origins, idempotency keys and their digests, created-reference validation, clone and Restart verbs routed through the same session functions as REST, listing caps, agent create/spawn resolution through templates, environment verbs, host add/edit/remove verbs, notify."
 depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service","crates/farhelm/src/agent"]
-implements = ["agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","destructive-consent","sessions-delete","sessions-restart","environments-sandbox-sessions","hosts-connection","templates","templates-quick-launch","open-url-and-tunnels","session-creation","session-identity","launcher-flow","launch-agent-options","notifications-alerts","session-status-row","harness-cursor","environments-containers"]
+implements = ["agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","destructive-consent","sessions-delete","sessions-restart","environments-sandbox-sessions","hosts-connection","templates","templates-quick-launch","open-url-and-tunnels","session-creation","session-identity","launcher-flow","launch-agent-options","notifications-alerts","session-status-row","harness-cursor","harness-grok","environments-containers"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/agent_launch.rs"
@@ -83,8 +83,8 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
 - R-R1PFW: Agent discovery verbs answer from the helm's own listings, narrowed to what an agent can name and act on.
 - R-MTH87: The agent session listing is the UI's whole-fleet listing cut at `LIST_SESSIONS_CAP` and at 6 MiB (the only
   second cut in any listing path), with `truncated` set when either cuts.
-- R-Y95TV: The listing's per-session `agent` field is a closed-vocabulary label (agent kind or `custom`); nothing from
-  the command line crosses to agents.
+- R-Y95TV: The listing's per-session `agent` field is a closed-vocabulary label (agent kind, distinguished for Grok by
+  the recorded launch type, or `custom`). Nothing from the command line crosses to agents.
 - R-BHDF1: A template catalog too big for one 8 MiB agent reply (about 130 max-size templates) is unsupported; agent
   template listing may fail (known gap).
 - R-V03Z5: The agents listing is the built-in types then the helm's catalog in ID order, without configured commands;
@@ -354,13 +354,15 @@ test:crates/farhelm-helm/src/agent_requests.rs::a_fleet_past_the_row_cap_is_cut_
 ### R-Y95TV: The `agent` field is a closed vocabulary
 
 It is the word for the integrated agent kind the supervisor recorded for the session (carried on `SessionInfo`), or
-`custom` when there is none, and never text derived from the invocation. Even the program's basename is not safe, since
-a leading `NAME=secret` assignment is the first word.
+`custom` when there is none, and never text derived from the invocation. For Grok, use the stored selection or
+declaration to distinguish `grok-build` from `grok`. Only a recorded unified choice yields `grok-build`. Even the
+program's basename is not safe, since a leading `NAME=secret` assignment is the first word.
 
 Why: users put credentials in command lines, this listing is readable with any one attached session's credential, and
 its reader is a model that will quote what it read.
 
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_sessions_agent_is_its_agent_kind_or_custom
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_sessions_agent_is_its_agent_kind_or_custom,
+test:crates/farhelm-helm/src/agent_requests.rs::grok_session_labels_and_offers_follow_the_recorded_launch
 
 ### R-BHDF1: Template catalogs past one frame
 

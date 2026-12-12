@@ -46,8 +46,8 @@ async fn execute(harness: LaunchHarness) -> DriftResult {
     let profile = profile(harness).expect("an effort case must have a drift profile");
     let needs_openrouter = match harness {
         Goose | Pi | Omp => true,
-        Claude | Codex | Antigravity | Muse | Cursor | OpenCode | Grok | Bash | Zsh | Custom
-        | AntigravityAcp => false,
+        Claude | Codex | Antigravity | Muse | Cursor | OpenCode | GrokBuild | Grok | Bash | Zsh
+        | Custom | AntigravityAcp => false,
     };
     if needs_openrouter && std::env::var_os("OPENROUTER_API_KEY").is_none_or(|key| key.is_empty()) {
         return Err(DriftError::CouldNotRun(
@@ -214,8 +214,8 @@ fn effort_evidence(harness: LaunchHarness) -> EffortEvidence {
             variable: "GOOSE_THINKING_EFFORT",
             ready: |screen| screen.lines().any(|line| line.trim() == ">"),
         },
-        Claude | Codex | Antigravity | Muse | Pi | Omp | Cursor | OpenCode | Grok | Bash | Zsh
-        | Custom | AntigravityAcp => EffortEvidence::Displayed,
+        Claude | Codex | Antigravity | Muse | Pi | Omp | Cursor | OpenCode | GrokBuild | Grok
+        | Bash | Zsh | Custom | AntigravityAcp => EffortEvidence::Displayed,
     }
 }
 
@@ -226,8 +226,8 @@ fn effort_cols(harness: LaunchHarness) -> u16 {
     use LaunchHarness::*;
     match harness {
         Muse => 180,
-        Claude | Codex | Antigravity | Goose | Pi | Omp | Cursor | OpenCode | Grok | Bash | Zsh
-        | Custom | AntigravityAcp => COLS,
+        Claude | Codex | Antigravity | Goose | Pi | Omp | Cursor | OpenCode | GrokBuild | Grok
+        | Bash | Zsh | Custom | AntigravityAcp => COLS,
     }
 }
 
@@ -237,8 +237,8 @@ fn model_fallback_notice(harness: LaunchHarness) -> Option<&'static str> {
     use LaunchHarness::*;
     match harness {
         Claude => Some("switched to opus"),
-        Codex | Antigravity | Muse | Goose | Pi | Omp | Cursor | OpenCode | Grok | Bash | Zsh
-        | Custom | AntigravityAcp => None,
+        Codex | Antigravity | Muse | Goose | Pi | Omp | Cursor | OpenCode | GrokBuild | Grok
+        | Bash | Zsh | Custom | AntigravityAcp => None,
     }
 }
 
@@ -334,7 +334,9 @@ fn displayed_effort(harness: LaunchHarness, model: &str, screen: &str) -> Option
                 // OMP's ANSI renderer can place a theme glyph before the level word.
                 .split_whitespace()
                 .last()?,
-            Goose | Cursor | OpenCode | Grok | Bash | Zsh | Custom | AntigravityAcp => return None,
+            Goose | Cursor | OpenCode | GrokBuild | Grok | Bash | Zsh | Custom | AntigravityAcp => {
+                return None;
+            }
         };
         LaunchEffort::ALL
             .into_iter()

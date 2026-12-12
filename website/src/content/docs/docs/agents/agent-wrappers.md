@@ -134,8 +134,10 @@ a **Restart** before the switch would have resumed. If the followed Codex exits 
 terminal, Farhelm can follow the new one. A renamed Codex executable can still report the conversation **Restart**
 needs.
 
-Grok also works through wrappers that stay running, including a chain of wrappers. Pass through Grok's arguments and
-environment so [its hooks](/docs/agents/grok/#setup) can report from inside Farhelm.
+[Grok Build 2.x](/docs/agents/grok/#setup) works through wrappers that stay running, including a chain of wrappers.
+You're responsible for running the unified 2.x CLI. Farhelm doesn't run a wrapper to check the version. On both start
+and resume, pass through the environment and arguments, including `--no-leader`. Grok itself needs that flag before any
+`--` so Farhelm can tell the hook came from this session's own Grok backend.
 
 OMP accepts a prefix wrapper only when the wrapper `exec`s OMP, leaving no extra process between the session and OMP's
 own launcher. A resident wrapper can run OMP, but Farhelm will not follow its conversation, so **Restart** stays

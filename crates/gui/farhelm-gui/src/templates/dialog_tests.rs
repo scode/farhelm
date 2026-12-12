@@ -611,13 +611,24 @@ fn the_bolt_marks_and_clears_through_the_preferences(cx: &mut TestAppContext) {
     assert_eq!(body, serde_json::json!({"quick_launch_template": null}));
 }
 
-/// A stored Cursor binding is still visible and removable. Clearing it must never edit the template itself.
+/// A stored Grok binding must remain removable without silently switching it to Grok Build 2.x.
 #[gpui::test]
 fn a_retired_agents_quick_launch_mark_can_be_cleared(cx: &mut TestAppContext) {
+    check_unbinding(cx, LaunchHarness::Grok);
+}
+
+/// The same repair must stay available even for an agent retired without a successor.
+#[gpui::test]
+fn a_cursor_quick_launch_mark_can_be_cleared(cx: &mut TestAppContext) {
+    check_unbinding(cx, LaunchHarness::Cursor);
+}
+
+/// Clearing the binding writes just the preference. An obsolete choice cannot be marked anew.
+fn check_unbinding(cx: &mut TestAppContext, retired: LaunchHarness) {
     let saved = template(
         "old",
         TemplateFields {
-            agent: Some(LaunchHarness::Cursor),
+            agent: Some(retired),
             ..TemplateFields::default()
         },
     );

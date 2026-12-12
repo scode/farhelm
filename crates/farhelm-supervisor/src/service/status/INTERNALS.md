@@ -38,21 +38,13 @@ the activity throttle and its fleet-wide flush, the work-start write, and the st
 - R-JPCEW: `(session, generation, kind)` is unique: resolution keeps the row, recurrence reopens it with a new sequence,
   time and text, and an unresolved duplicate is ignored (exception: a Podman cleanup failure reporting different
   containers, R-XWYAY).
-- R-4WRGJ: The silent-hook kind is recorded by the capture pass's 65-second tripwire, only for agents due to report by
-  their first prompt and never after an OMP reporter mismatch notice.
-- R-Q5QBJ: The hook-not-added kind is recorded by the spawn, except when `FARHELM_AGENT_HOOKS` turned hooks off for that
-  agent or the agent kind adds no hook.
-- R-8CRM9: The Codex and Grok resume-withdrawn kind is recorded only after the withdrawal commits and only on a clean
-  verdict, by the background refresh or Grok's check before a Restart.
+- R-4WRGJ: The capture pass records the silent-hook notification only for launches with a resume command whose agent
+  should report by the first prompt, and never after an OMP reporter mismatch notice. A Grok ID suppresses the warning
+  even while records are pending. Use the stored launch to distinguish old Grok's timing (detail).
+- R-Q5QBJ: The spawn records the hook-not-added kind subject to R-QCJ51's capture check and persistent setup exception.
+  No notice when `FARHELM_AGENT_HOOKS` turned hooks off for that agent or the agent kind adds no hook.
 - R-KK4K6: The OMP reporter kind is recorded when the recorded reporter is older than this build's or the installed file
   differs; a missing or unreadable file records nothing.
-- R-CSH0B: Each agent's pin-corrected kind records a process pin corrected by a recorded ancestor's report; each
-  correction records the consequence for Restart before adoption and stays unresolved.
-- R-QCJ51: Silent-hook and hook-not-added notifications are refused when the launch's row holds a captured conversation,
-  checked in the insert's own statement.
-- R-WBQ3F: Each capture pass resolves the silent-hook and resume-withdrawn kinds only when the restart offer is Resume,
-  including for reports admitted before startup publishes the entry; a pass with nothing resolvable for the current
-  launch skips the store, and an eligible one resolves in one transaction.
 - R-JZAHN: The resolve statement matches the exact captured conversation and generation on the session row.
 - R-2Q321: Unresolved non-resolving kinds and earlier launches' warnings stay as history; the helm's clearing deletes
   nothing in the supervisor.
@@ -192,12 +184,14 @@ test:crates/farhelm-supervisor/src/store.rs::session_notifications_cap_once_per_
 
 ### R-4WRGJ: The silent-hook kind
 
-Beyond R-TPNTJ (the product's silent-hook notification and its wording): the 65-second tripwire is run, and the kind
-recorded, by the capture pass, only for an agent whose report is due by its first prompt
-(`RestartReadiness::due_by_first_prompt`), and not for a launch already told its OMP reporter does not match. Its text
-uses `AgentKind::display_name` and `RestartReadiness::clause(ToTheUser)` to name the agent and its usual timing, then
-explains the loss of Resume and suggests checking `{farhelm_args}` for custom commands or sending feedback from the help
-menu.
+The capture pass logs the 65-second diagnostic under R-JWRWJ. It records a silent-hook notification only for launches
+with a resume command (R-QCJFR) whose agent's report is due by its first prompt
+(`RestartReadiness::due_by_first_prompt`). It skips a launch already told its OMP reporter does not match. The text
+(R-TPNTJ) uses `AgentKind::display_name` and `RestartReadiness::clause(ToTheUser)` to name the agent and its usual
+timing, except for old Grok. That launch still names old Grok and the first prompt. A missing report prevents Resume
+even if the saved command also prevents it. Grok Build 2.x distinguishes the ID from the saved records (R-S249S). The
+warning suggests checking `{farhelm_args}` for custom commands that take hook arguments or sending feedback from the
+help menu.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_notifies_once_unless_the_store_holds_an_identity,
@@ -207,21 +201,10 @@ test:crates/farhelm-supervisor/src/service/notifications.rs::silent_hook_advice_
 
 ### R-Q5QBJ: The hook-not-added kind
 
-Beyond R-MN1BR (a launch Farhelm could not add its hook to is told so, unless the user turned hooks off): the spawn that
-decided it records the kind, except when `FARHELM_AGENT_HOOKS` turned hooks off for that agent, which is the user's own
-choice, and except for an agent kind that adds no hook at all.
+The spawn that could not add the hook records the notification (R-MN1BR), subject to R-QCJ51. The user's own choice to
+turn hooks off with `FARHELM_AGENT_HOOKS` never notifies, nor does an agent kind that adds no hook at all.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::hook_skips_notify_except_for_the_users_own_opt_out
-
-### R-8CRM9: The resume-withdrawn kind
-
-Beyond R-H13YT (a withdrawn resume offer is told to the user): a Codex or Grok record whose verification withdrew the
-resume offer is recorded only after the withdrawal is committed, and only on a clean verdict, not a read error. Both the
-background refresh and Grok's final check before a Restart record it.
-
-enforced_by:
-test:crates/farhelm-supervisor/src/service/core.rs::codex_record_restoration_resolves_and_reopens_its_notification,
-test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_reconciles_and_file_loss_withdraws_resume
 
 ### R-KK4K6: The OMP reporter kind
 
@@ -232,42 +215,6 @@ missing or unreadable reporter file records nothing.
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::omp_report_for_a_launch_without_provenance_fails_closed,
 test:crates/farhelm-supervisor/src/service/core.rs::omp_report_with_an_unverifiable_asset_file_fails_closed, review
-
-### R-CSH0B: The pin-corrected kinds
-
-Beyond R-VFKDN (a corrected conversation choice is told to the user): a Claude, Codex, Grok, Muse, Antigravity or custom
-agent's process pin corrected after a recorded ancestor replaces a child-first conversation (verified against the exact
-record for Codex) is recorded as its own kind: `ClaudePinCorrected`, `CodexPinCorrected`, `GrokPinCorrected`,
-`MusePinCorrected`, `AntigravityPinCorrected` or `CustomPinCorrected`. Each correction records the consequence for
-Restart before adoption and stays unresolved, giving one notification per launch.
-
-enforced_by:
-test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_pin_corrects_ancestors_once_and_keeps_version_zero_resume,
-test:crates/farhelm-supervisor/src/service/core.rs::codex_pin_ancestor_correction_is_verified_and_notified_once,
-test:crates/farhelm-supervisor/src/store.rs::report_pin_correction_notification_is_atomic_and_survives_reopen, review
-
-### R-QCJ51: No "cannot resume" over a captured conversation
-
-Beyond R-X8YP0 (a launch that still carries a captured conversation is never told Restart cannot resume it): the
-silent-hook and hook-not-added kinds are refused whenever the launch's row holds a captured conversation, and the check
-is in the same statement as the insert.
-
-Why: the single statement also closes the race between a report's commit and the tripwire.
-
-enforced_by:
-test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_is_not_recorded_over_a_stored_identity_or_a_reporter_mismatch
-
-### R-WBQ3F: Resolution follows the Resume offer
-
-Beyond R-W6C2T (these warnings resolve when Restart can resume the launch's conversation again): each capture pass
-resolves the silent-hook and resume-withdrawn kinds only when the generic restart offer is Resume, rather than merely
-when a captured conversation exists, including for reports admitted before startup publishes the entry. A pass with no
-unresolved resolving kind for the current launch skips the store; an eligible pass resolves with two indexed updates in
-one transaction.
-
-enforced_by:
-test:crates/farhelm-supervisor/src/service/capture.rs::a_late_report_resolves_silent_hook_history_across_supervisor_restart,
-test:crates/farhelm-supervisor/src/service/capture.rs::notification_resolution_skips_transactions_without_eligible_history
 
 ### R-JZAHN: The resolve is fenced by the exact conversation
 

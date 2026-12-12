@@ -2239,6 +2239,7 @@ mod tests {
         entry.info.id = id.to_string();
         entry.snapshot = IntegrationSnapshot {
             custom_reporting: None,
+            restart_compatibility_refusal: None,
             kind,
             wrapper_prefix_words: 0,
             resume_template: None,
@@ -5947,6 +5948,7 @@ mod tests {
         integrated.info = base.info.clone();
         integrated.snapshot = IntegrationSnapshot {
             custom_reporting: None,
+            restart_compatibility_refusal: None,
             kind: AgentKind::Claude,
             wrapper_prefix_words: 0,
             resume_template: None,

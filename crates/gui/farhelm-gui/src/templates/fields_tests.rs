@@ -186,12 +186,12 @@ fn incompatible_fields_refuse_saving_but_any_model_text_fits() {
     });
     assert_eq!(custom_model.refusal(Some(&[])), None);
     assert!(
-        !LaunchHarness::Grok.offers_model(),
-        "premise: Grok has no model choice"
+        !LaunchHarness::GrokBuild.offers_model(),
+        "premise: Grok Build 2.x has no model choice"
     );
     let grok_model = draft(TemplateFields {
         model: Some(Some("grok-anything".into())),
-        ..agent_fields(Some(LaunchHarness::Grok))
+        ..agent_fields(Some(LaunchHarness::GrokBuild))
     });
     assert!(
         !Field::Model.offered(&grok_model.fields),

@@ -125,7 +125,7 @@ use crate::components::{
 use crate::desktop::title_band::{self, Row};
 use crate::environment_ui::ProviderUi;
 use crate::focus::{self, Mark};
-use crate::host_text::Line;
+use crate::host_text::{HostSentence, Line};
 use crate::launcher::entry;
 use crate::layers::{self, Anchor, LayerId, Popover, Subject};
 use crate::operations::Work;
@@ -218,6 +218,16 @@ impl Action {
     }
 }
 
+/// The reason Restart is unavailable can run past the short tooltip's eight lines. Keep the verification
+/// requirements and feedback invitation at the end visible on the button and both menu items.
+fn restart_help(sentence: HostSentence, unavailable: bool) -> HoverHelp {
+    if unavailable {
+        HoverHelp::paragraphs([sentence])
+    } else {
+        HoverHelp::sentence(sentence)
+    }
+}
+
 /// The hover help of `action` on `row`, as listed and drawn now, with Skip session confirmations as `skipped`. Delete
 /// names the platform's Delete shortcut, and drops "after you confirm" only when the question is skipped: a session
 /// with open terminal tabs asks even then ([`delete::asks_despite_skipping`]). Restart's says whether the conversation
@@ -229,7 +239,10 @@ fn hover_help(action: Action, row: &SessionRow, skipped: bool) -> HoverHelp {
             crate::session_list::stop::program_word(row)
         ),
         Action::Restart => {
-            return HoverHelp::sentence(restart::hover_help(row, "header-restart-help"));
+            return restart_help(
+                restart::hover_help(row, "header-restart-help"),
+                !restart::offered(row),
+            );
         }
         Action::Replace => replace::menu_help(row).to_owned(),
         Action::Clone => menu::CLONE_HELP.to_owned(),
@@ -1490,9 +1503,10 @@ impl Render for CaretMenu {
             let item_id = format!("{id}-{}", if with { "with" } else { "plain" });
             let help = match &description {
                 Line::App(words) => HoverHelp::tooltip(words.clone()),
-                Line::Sentence(sentence) => {
-                    HoverHelp::sentence(sentence.clone().with_id(format!("{item_id}-help")))
-                }
+                Line::Sentence(sentence) => restart_help(
+                    sentence.clone().with_id(format!("{item_id}-help")),
+                    unavailable,
+                ),
             };
             let item = MenuItem::new(item_id, icon, label, help, Role::MenuItem);
             let item = match description {

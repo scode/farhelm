@@ -1,9 +1,10 @@
 //! A session's plain Restart: whether it is offered and why not, whether it asks, what the question says, the consent
 //! the request carries, and how its wait and its refusal show.
 //!
-//! R-75ND8, R-3XDE5: Restart relaunches the agent in the same directory and resumes the session's own conversation; it
-//! is offered only when Farhelm can resume it, and is unavailable rather than starting fresh otherwise. Ported from the
-//! old app's `restart_consequence`, `restart_prompt_stops_agent` (`status.rs`), the header's Restart button,
+//! R-75ND8, R-3XDE5: Restart asks the agent to resume the session's conversation in the same directory. The offer
+//! describes what Farhelm can request (see R-X7AK4 for the lookup exception).
+//!
+//! Ported from the old app's `restart_consequence`, `restart_prompt_stops_agent` (`status.rs`), the header's Restart button,
 //! `direct_restart_stops_agent`, `offer_clause`, `feedback_note`, `not_captured_clause` and `restart_button_label`
 //! (`session_view.rs`), and `restart_session` (`api.rs`) at the reference commit. The old row menu had no Restart, and
 //! neither does this app's: the open session's header and its interrupted card offer it for one session, and the marked
@@ -40,8 +41,8 @@ use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::session_requests::RestartSessionBody;
 use farhelm_proto::ui_channel::SessionRow;
 use farhelm_proto::{
-    AgentKind, LaunchKind, ReadinessWording, RestartHookBlocker, RestartOffer, SessionInfo,
-    SessionStatus, StreamKind,
+    AgentKind, LaunchKind, ReadinessWording, RestartHookBlocker, RestartOffer, RestartReadiness,
+    SessionInfo, SessionStatus, StreamKind,
 };
 use gpui::{App, Window};
 use serde_json::json;
@@ -54,9 +55,27 @@ use crate::prompt::{Answer, Question};
 
 // ---- Whether Restart is offered, and the words that say so -----------------------------------------------------------
 
-/// Restart needs both a conversation the supervisor can resume and an agent Farhelm still offers.
+/// Even a cached Resume offer from before the upgrade cannot establish that a saved Grok command still works.
+/// Legacy launches have no agent type for the ordinary retirement check.
 pub(crate) fn offered(row: &SessionRow) -> bool {
-    row.info.restart_offer.can_restart() && super::replace::retired_agent(row).is_none()
+    row.info.restart_offer.can_restart()
+        && row.info.launch.restart_compatibility_refusal().is_none()
+        && super::replace::retired_agent(row).is_none()
+}
+
+/// The header and recovery card must give the same reason even when hooks are off or a callback has arrived.
+/// The launch distinguishes a missing command from one whose compatibility Farhelm cannot verify.
+pub(crate) fn compatibility_refusal(row: &SessionRow) -> Option<String> {
+    let launch = &row.info.launch;
+    let reason = launch.restart_compatibility_refusal()?;
+    let feedback = if launch.has_resume() {
+        " If you expected Restart, please send feedback."
+    } else {
+        ""
+    };
+    Some(format!(
+        "{reason} Use Replace with… to start over.{feedback}"
+    ))
 }
 
 /// Restart's accessible name for `row`: the offer rather than the action, because "Restart" alone would leave the
@@ -72,11 +91,10 @@ pub(crate) fn offer_label(row: &SessionRow) -> &'static str {
 /// Restart's hover help begins with the offer name. The same sentence supplies the accessible description,
 /// with the host's error escaped separately from the words around it.
 pub(crate) fn hover_help(row: &SessionRow, id: &'static str) -> HostSentence {
-    let sentence = HostSentence::new(id).text(format!("{} — ", offer_label(row)));
-    offer_continuation(sentence, row, false)
+    offer_continuation(HostSentence::new(id), row, false)
 }
 
-/// The plain Restart menu item starts with sentence case and omits a final period.
+/// The plain Restart menu item omits the hover label unless it's part of the compatibility refusal.
 pub(crate) fn menu_description(row: &SessionRow) -> HostSentence {
     offer_continuation(HostSentence::new("restart-menu-reason"), row, true)
 }
@@ -84,6 +102,14 @@ pub(crate) fn menu_description(row: &SessionRow) -> HostSentence {
 /// The reason follows the conditions already visible in the header. Menu styling changes only app words, leaving
 /// the error's separately escaped value intact in both the tooltip and the menu.
 fn offer_continuation(sentence: HostSentence, row: &SessionRow, menu: bool) -> HostSentence {
+    if let Some(reason) = compatibility_refusal(row) {
+        return sentence.text(reason);
+    }
+    let sentence = if menu {
+        sentence
+    } else {
+        sentence.text(format!("{} — ", offer_label(row)))
+    };
     let status = &row.info.status;
     let ended = status.has_ended();
     let lead = match status {
@@ -111,11 +137,35 @@ fn offer_continuation(sentence: HostSentence, row: &SessionRow, menu: bool) -> H
         lead
     };
     let clause = offer_clause(sentence.text(lead), row, ended, capitalize_clause);
+    let verification = verification_note(&row.info);
     let note = feedback_note(&row.info, ended);
-    if menu && note.is_empty() {
+    if menu && note.is_empty() && verification.is_empty() {
         clause
     } else {
-        clause.text(".").text(note)
+        clause.text(".").text(verification).text(note)
+    }
+}
+
+/// Explain why a reported ID can still leave Restart unavailable. The readiness wording names the specific
+/// records and checks for the agent. Old launches can share the integration without using those checks.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn verification_note(info: &SessionInfo) -> &'static str {
+    if info.restart_offer != RestartOffer::NotCaptured || !info.launch.reports_before_records() {
+        return "";
+    }
+    match info.agent_kind.restart_readiness() {
+        Some(RestartReadiness::GrokBuild) => {
+            " Farhelm must verify the saved records and the reporting process. Changes to Grok’s database or process \
+             layout can keep Restart unavailable until Farhelm supports them."
+        }
+        None
+        | Some(
+            RestartReadiness::ShortlyAfterStart
+            | RestartReadiness::AtStart
+            | RestartReadiness::FirstPrompt
+            | RestartReadiness::FirstReply
+            | RestartReadiness::FirstPromptWithHooks(_),
+        ) => "",
     }
 }
 
@@ -216,6 +266,10 @@ fn not_captured_clause(
             .zip(kind.restart_readiness())
             .map(|(name, readiness)| (name, readiness.clause(ReadinessWording::ToTheUser)));
         match (readiness, ended) {
+            // When the ID arrives first, "until then" after its timing would suggest that the report suffices.
+            (Some((name, timing)), false) if info.launch.reports_before_records() => {
+                format!("for {name} sessions, Restart becomes available {timing}. {start_over}")
+            }
             (Some((name, timing)), false) => format!(
                 "for {name} sessions, Restart becomes available {timing}; until then, {start_over}"
             ),
@@ -633,24 +687,87 @@ mod tests {
         );
     }
 
-    /// Restart's tooltip uses the launch result so an off switch and a failed install never look like a normal wait.
+    /// Even a stale offer to resume a captured conversation can't establish compatibility. The refusal must
+    /// explain that separately from hook setup in both the tooltip and the menu, including on a legacy launch.
+    #[test]
+    fn old_grok_restart_refusal_does_not_promise_a_callback_will_help() {
+        use crate::session_list::tests::session;
+
+        let expected = "Restart unavailable. Farhelm can’t verify that Grok Build 2.x can reopen this conversation \
+                        with the saved command and permissions. Use Replace with… to start over. If you expected \
+                        Restart, please send feedback.";
+        for fixture in [
+            session("a").grok_agent("grok"),
+            session("a").old_grok_command(),
+            session("a").legacy_grok(),
+        ] {
+            let mut row = fixture
+                .waiting_for_hooks(farhelm_proto::PersistentHookSetup::NotRequested)
+                .row();
+            assert!(row.info.launch.has_resume());
+            for offer in [RestartOffer::NotCaptured, RestartOffer::Resume] {
+                row.info.restart_offer = offer;
+                assert!(!offered(&row));
+                assert_eq!(hover_help(&row), expected);
+                assert_eq!(
+                    menu_description(&row).accessible_name().to_string(),
+                    expected
+                );
+            }
+        }
+    }
+
+    /// An old command launch may have declared its agent without supplying a resume command. Give the
+    /// concrete reason and the editable way out, without suggesting verification of a nonexistent command.
+    #[test]
+    fn an_old_grok_declaration_without_a_resume_command_explains_what_is_missing() {
+        let row = crate::session_list::tests::session("a")
+            .launch(json!({
+                "kind": "command", "command": "wrapped-agent {farhelm_args}", "yolo": false,
+                "agent": "grok", "resume": null,
+            }))
+            .agent_kind("grok")
+            .restart_offer("no_resume_command")
+            .row();
+        assert!(!row.info.launch.has_resume());
+        assert_eq!(
+            hover_help(&row),
+            "Restart unavailable. This session has no stored resume command. Use Replace with… to start over."
+        );
+    }
+
+    /// An off switch and a failed install must not look like a normal wait. Even with working hooks the
+    /// startup ID isn't enough. Explain when the records normally arrive and what can keep verification from working.
     #[test]
     fn restart_hover_explains_grok_hook_setup_from_the_launch() {
         use farhelm_proto::PersistentHookSetup;
 
-        let mut row = row(json!({"state": "running"}), "not_captured", "grok");
-        row.info.persistent_hook_setup = PersistentHookSetup::NotRequested;
+        let mut row = crate::session_list::tests::session("a")
+            .grok_agent("grok-build")
+            .waiting_for_hooks(PersistentHookSetup::NotRequested)
+            .row();
         let missing = hover_help(&row);
-        assert!(missing.contains("Settings → Agents → Grok"));
+        assert!(
+            missing.contains("Settings → Agents → Grok Build 2.x"),
+            "{missing}"
+        );
         assert!(missing.contains("start a new session"));
         row.info.persistent_hook_setup = PersistentHookSetup::Failed {
             reason: "read-only directory".into(),
         };
         let failed = hover_help(&row);
         assert!(failed.contains("read-only directory"));
-        assert!(!failed.contains("after your first prompt"));
+        assert!(!failed.contains("after the first reply"));
         row.info.persistent_hook_setup = PersistentHookSetup::Installed;
-        assert!(hover_help(&row).contains("after your first prompt"));
+        let installed = hover_help(&row);
+        for words in [
+            "ID at startup",
+            "after the first reply",
+            "on load",
+            "database or process layout",
+        ] {
+            assert!(installed.contains(words), "{installed}");
+        }
     }
 
     /// R-ZHVGQ: a working agent's Restart confirms, and an idle, waiting or unknown one does not, "because a prompt

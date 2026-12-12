@@ -3361,65 +3361,112 @@ fn versioned_grok_image(dir: &std::path::Path) -> std::path::PathBuf {
     image
 }
 
-/// Start an owned-backend Grok fixture whose Resume exposes the chosen UUID.
+/// Re-create a command session that declared Grok before the upgrade. A
+/// current create must reject that declaration. Start the very same command
+/// without it, then put back the saved launch while no supervisor owns the
+/// store. The terminal host, launch credentials and reporting process survive.
 async fn grok_fixture_session(
-    h: &Harness,
+    h: Harness,
     cwd: &std::path::Path,
     records: &std::path::Path,
     image: &std::path::Path,
-) -> farhelm_proto::SessionInfo {
+    owned: bool,
+) -> (Harness, farhelm_proto::SessionInfo) {
     let invocation = format!(
-        "{} fake-agent --script grok-conversation --record-home {} --hook-binary {} --no-leader",
+        "{} fake-agent --script grok-conversation --record-home {} --hook-binary {}",
         shell_words::quote(&image.to_string_lossy()),
         shell_words::quote(&records.to_string_lossy()),
         shell_words::quote(farhelm_bin()),
     );
-    h.client
-        .create_session_with_extras(
-            &cwd.to_string_lossy(),
-            declared_command(
-                &format!("{invocation} {{farhelm_args}}"),
-                farhelm_proto::LaunchHarness::Grok,
-                Some(&format!(
-                    "{invocation} --resume {{conversation}} {{farhelm_args}}"
-                )),
-            ),
-            None,
-            WIDE_COLS,
-            ROWS,
-            farhelm_helm::CreateExtras::default(),
+    let invocation = if owned {
+        format!("{invocation} --no-leader")
+    } else {
+        // Only the resident wrapper has the option. The emitter sees those
+        // same bytes as a positional argument, after its option boundary.
+        format!(
+            r#"/bin/sh -c 'shift; "$@"; exit $?' wrapper --no-leader {invocation} -- --no-leader"#
         )
+    };
+    let session = h
+        .client
+        .create_session(&cwd.to_string_lossy(), &invocation, None, WIDE_COLS, ROWS)
         .await
-        .expect("create a Grok session")
+        .expect("start the old agent");
+    let old = declared_command(
+        &format!("{invocation} {{farhelm_args}}"),
+        farhelm_proto::LaunchHarness::Grok,
+        Some(&format!(
+            "{invocation} --resume {{conversation}} {{farhelm_args}}"
+        )),
+    );
+    let id = session.id;
+    let (_, mut seen, mut rx) = h.client.attach_live(&id, WIDE_COLS, ROWS).await.unwrap();
+    wait_for(&mut rx, &mut seen, "GROK-CONVERSATION READY", 20).await;
+    drop(rx);
+    let pid = agent_pid(&h, &id).await;
+    let rewritten = [serde_json::to_string(&old).unwrap(), id.clone()];
+    let h = h
+        .restart_supervisor(|state| async move {
+            let conn = farhelm_supervisor::db::open_private_existing(
+                &state.join("supervisor.db"),
+                "old Grok fixture",
+            )
+            .expect("open the stopped supervisor's store");
+            assert_eq!(
+                conn.execute(
+                    "UPDATE sessions SET session_launch = ?1 WHERE id = ?2",
+                    rewritten,
+                )
+                .unwrap(),
+                1
+            );
+            drop(conn);
+            successor(&state).await
+        })
+        .await;
+    let restored = listed(&h.client, &id).await;
+    assert_eq!(restored.launch, old);
+    assert_eq!(agent_pid(&h, &id).await, pid);
+    assert!(!process_is_gone(pid));
+    (h, restored)
 }
 
-/// Spec: when Grok selects a conversation and then enriches it twice while
-/// no supervisor is running, the next supervisor applies the selection
-/// before the latest enrichment, and the session becomes resumable to that
-/// conversation through its exact record.
+/// The offer alone can't distinguish a lost selection from a verified
+/// old conversation whose saved command Farhelm cannot safely run.
+fn grok_locator(snapshot: &SessionSnapshot) -> serde_json::Value {
+    serde_json::from_str(
+        snapshot
+            .captured_conversation
+            .as_deref()
+            .expect("selected conversation")
+            .strip_prefix(farhelm_proto::conversation::GROK_LOCATOR_PREFIX)
+            .expect("Grok locator"),
+    )
+    .expect("Grok locator JSON")
+}
+
+/// An old Grok selection and its last enrichment survive an outage. The
+/// successor verifies the record pair even though compatibility of the
+/// saved command with Grok Build 2.x remains unproven.
 ///
-/// Why: Grok is the one vendor whose reports depend on order — an
-/// enrichment is refused unless its selection came first — and it reports
-/// on every prompt, so a supervisor outage sees many enrichments after one
-/// selection. A drop directory that kept only the latest report would lose
-/// the selection to them; the separate selection slot is what prevents it.
+/// Enrichment is refused unless the selection came first. A drop directory
+/// that kept only the latest report would lose that selection to the very
+/// next prompt.
 #[farhelm_testtrace::test]
 async fn grok_selection_survives_enrichments_made_while_no_supervisor_runs() {
-    let (h, _fixtures, serving) = hook_harness().await;
+    let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
     let work = farhelm_teststate::tempdir().expect("workdir");
     let records = farhelm_teststate::tempdir().expect("private Grok records");
     let images = farhelm_teststate::tempdir().expect("Grok image directory");
     let grok = versioned_grok_image(images.path());
-    let session = grok_fixture_session(&h, work.path(), records.path(), &grok).await;
-    let (_chan, mut seen, mut rx) = h
-        .client
-        .attach_live(&session.id, WIDE_COLS, ROWS)
-        .await
-        .expect("attach");
-    wait_for(&mut rx, &mut seen, "GROK-CONVERSATION READY", 20).await;
-    drop(rx);
-
-    let (state, _slot) = stop_supervisor(h, serving).await;
+    let (h, session) = grok_fixture_session(h, work.path(), records.path(), &grok, true).await;
+    let Harness {
+        state,
+        _slot,
+        sup,
+        client,
+    } = h;
+    retire_supervisor(state.path(), sup, client).await;
     let uuid = "019a0000-0000-7000-8000-00000000c0de";
     type_without_supervisor(state.path(), &session.id, &format!("select {uuid}")).await;
     wait_for_hook_log_words(state.path(), &session.id, "written", 1).await;
@@ -3446,20 +3493,20 @@ async fn grok_selection_survives_enrichments_made_while_no_supervisor_runs() {
         .await
         .expect("snapshot")
         .expect("present");
+    let locator = grok_locator(&after);
+    assert_eq!(locator["version"], 1);
+    assert_eq!(locator["session_id"], uuid);
     assert_eq!(
-        after.restart_offer,
-        farhelm_proto::RestartOffer::Resume,
+        locator["resumable"],
+        true,
         "the selection and its enrichment were both applied; {}",
         hook_log_at(state.path(), &session.id)
     );
-    assert!(
-        after
-            .resume_argv
-            .as_ref()
-            .is_some_and(|argv| argv.iter().any(|arg| arg == uuid)),
-        "Resume targets the selected conversation: {:?}",
-        after.resume_argv
+    assert_eq!(
+        after.restart_offer,
+        farhelm_proto::RestartOffer::NotCaptured
     );
+    assert!(after.resume_argv.is_none());
     let acked = hook_log_at(state.path(), &session.id)
         .lines()
         .filter_map(parse_log_line)
@@ -3476,6 +3523,45 @@ async fn grok_selection_survives_enrichments_made_while_no_supervisor_runs() {
             .is_none(),
         "both reports are settled and removed"
     );
+}
+
+/// Reports written during an outage carry their own proof of ownership.
+/// A wrapper's option and an emitter's positional argument cannot combine
+/// to turn a delayed old Grok callback into proof of a private backend.
+#[farhelm_testtrace::test]
+async fn grok_delayed_selection_requires_the_emitters_own_option() {
+    let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
+    let work = farhelm_teststate::tempdir().unwrap();
+    let grok = versioned_grok_image(work.path());
+    let (h, session) = grok_fixture_session(h, work.path(), work.path(), &grok, false).await;
+    let Harness {
+        state,
+        _slot,
+        sup,
+        client,
+    } = h;
+    retire_supervisor(state.path(), sup, client).await;
+    type_without_supervisor(
+        state.path(),
+        &session.id,
+        "select-ready 019a0000-0000-7000-8000-00000000c0de",
+    )
+    .await;
+    wait_for_hook_log_words(state.path(), &session.id, "written", 1).await;
+    let restarted = successor(state.path()).await;
+    let after = restarted
+        .session_snapshot(&session.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let log = hook_log_at(state.path(), &session.id);
+    assert!(
+        log.lines()
+            .filter_map(parse_log_line)
+            .any(|entry| { entry.word == "refused" && entry.detail.contains("--no-leader") }),
+        "{log}"
+    );
+    assert!(after.captured_conversation.is_none());
 }
 
 /// Apply a real Grok hook after its fixture confirms the callback completed.
@@ -3497,9 +3583,11 @@ async fn grok_report(
     h.sup.reconcile_for_test().await;
 }
 
-/// A nested Grok can select first, but a recorded parent corrects that choice on SessionStart.
+/// A nested old Grok can select first, but a recorded parent corrects that choice on SessionStart.
 /// The child's timestamp is newer, so correcting the choice and keeping it when a second child
 /// reports both depend on the pin. A correction takes the parent's timestamp and record path.
+/// Even that verified selection cannot establish that the saved command still works. Restart
+/// must explain this before stopping anything and keep both the capture and the correction notice.
 #[farhelm_testtrace::test]
 async fn grok_parent_corrects_a_child_first_selection() {
     let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
@@ -3507,7 +3595,7 @@ async fn grok_parent_corrects_a_child_first_selection() {
     let records = farhelm_teststate::tempdir().expect("private Grok records");
     let images = farhelm_teststate::tempdir().expect("Grok image directory");
     let grok = versioned_grok_image(images.path());
-    let session = grok_fixture_session(&h, work.path(), records.path(), &grok).await;
+    let (h, session) = grok_fixture_session(h, work.path(), records.path(), &grok, true).await;
     let (chan, mut seen, mut rx) = h
         .client
         .attach_live(&session.id, WIDE_COLS, ROWS)
@@ -3525,17 +3613,6 @@ async fn grok_parent_corrects_a_child_first_selection() {
     let parent = "019a0000-0000-7000-8000-00000000c222";
     // The fixture's first plain select is 2026-10-01T00:00:01Z, one second before its child.
     const PARENT_SELECTED_AT: i64 = 1_790_812_801;
-    let locator_of = |snapshot: &SessionSnapshot| -> serde_json::Value {
-        serde_json::from_str(
-            snapshot
-                .captured_conversation
-                .as_deref()
-                .expect("selected conversation")
-                .strip_prefix(farhelm_proto::conversation::GROK_LOCATOR_PREFIX)
-                .expect("Grok locator"),
-        )
-        .expect("Grok locator JSON")
-    };
     grok_report(
         &h,
         chan,
@@ -3549,13 +3626,14 @@ async fn grok_parent_corrects_a_child_first_selection() {
     let initial = snapshot_of(&h, &session.id).await;
     assert_eq!(
         initial.restart_offer,
-        farhelm_proto::RestartOffer::Resume,
+        farhelm_proto::RestartOffer::NotCaptured,
         "{}",
         hook_log(&h, &session.id)
     );
-    assert_eq!(resumed_conversation(&initial.resume_argv), child);
+    assert_eq!(grok_locator(&initial)["session_id"], child);
+    assert_eq!(grok_locator(&initial)["resumable"], true);
     assert_eq!(
-        locator_of(&initial)["selected_at"]["seconds"],
+        grok_locator(&initial)["selected_at"]["seconds"],
         PARENT_SELECTED_AT + 1
     );
     assert!(
@@ -3600,7 +3678,7 @@ async fn grok_parent_corrects_a_child_first_selection() {
     )
     .await;
     let corrected = snapshot_of(&h, &session.id).await;
-    let locator = locator_of(&corrected);
+    let locator = grok_locator(&corrected);
     assert_eq!(
         locator["session_id"],
         parent,
@@ -3616,13 +3694,12 @@ async fn grok_parent_corrects_a_child_first_selection() {
     assert_eq!(corrected.capture_ownership_version, 1);
     let notices = listed(&h.client, &session.id).await.notifications;
     assert_eq!(notices.len(), 1, "{notices:?}");
-    assert!(notices[0].text.contains("Grok conversation"));
     assert!(
         notices[0]
             .text
-            .contains("could have resumed that conversation")
+            .contains("corrected the Grok (old) conversation")
     );
-    assert!(notices[0].text.contains("one of that process's ancestors"));
+    assert!(!notices[0].text.contains("could have resumed"));
     assert!(!notices[0].resolved);
 
     grok_report(
@@ -3650,8 +3727,26 @@ async fn grok_parent_corrects_a_child_first_selection() {
     )
     .await;
     let ready = snapshot_of(&h, &session.id).await;
-    assert_eq!(ready.restart_offer, farhelm_proto::RestartOffer::Resume);
-    assert_eq!(resumed_conversation(&ready.resume_argv), parent);
+    assert_eq!(grok_locator(&ready)["session_id"], parent);
+    assert_eq!(grok_locator(&ready)["resumable"], true);
+    assert_eq!(
+        ready.restart_offer,
+        farhelm_proto::RestartOffer::NotCaptured
+    );
+    assert!(ready.resume_argv.is_none());
+    let pid = agent_pid(&h, &session.id).await;
+    let error = h
+        .client
+        .restart_session(&session.id, true)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("Grok Build 2.x"), "{error:#}");
+    assert_eq!(agent_pid(&h, &session.id).await, pid);
+    assert!(!process_is_gone(pid));
+    let after = snapshot_of(&h, &session.id).await;
+    assert_eq!(after.generation, ready.generation);
+    assert_eq!(after.captured_conversation, ready.captured_conversation);
+    assert_eq!(listed(&h.client, &session.id).await.launch, session.launch);
     assert_eq!(listed(&h.client, &session.id).await.notifications, notices);
 }
 
@@ -3740,4 +3835,430 @@ async fn a_report_from_an_earlier_launch_is_discarded() {
         }),
         "the refusal names the launch check: {log}"
     );
+}
+
+/// Exercise the 2.x process and record layout through a declared command.
+/// The process tree and hook are real. Structured launch compilation and the
+/// version check have their own tests.
+mod grok_build {
+    use super::*;
+    use farhelm_proto::RestartOffer::{NotCaptured, Resume};
+    use farhelm_supervisor::agent_kind::write_grok_build_evidence;
+    use serde_json::{Value, json};
+    use std::path::Path;
+
+    const FIRST: &str = "019a0000-0000-7000-8000-00000000c111";
+    const SECOND: &str = "019a0000-0000-7000-8000-00000000c222";
+
+    /// Bash's exec -a gives the launcher and backend the argv seen by
+    /// the real ancestry reader. Keep the intervening sh alive by checking
+    /// its child's exit. Each "next" retires a backend under the same
+    /// launcher. The middle one names the wrong PID in its socket.
+    fn install_fixture(cwd: &Path) -> farhelm_proto::SessionLaunch {
+        std::fs::write(
+            cwd.join("launcher"),
+            r#"
+[[ $1 == --no-leader && $2 == --permission-mode && $3 == auto ]] || exit 1
+if [[ $# == 3 ]]; then
+    initial=fresh
+elif [[ $# == 5 && $4 == --resume ]]; then
+    initial=resume-$5
+else
+    exit 1
+fi
+export phase
+for phase in "$initial" foreign replacement; do
+    owner=$$
+    if [[ $phase == foreign ]]; then owner=$PPID; fi
+    /bin/sh -c '/bin/bash start-node "$@"; exit $?' grok-agent-host-supervisor \
+        --listen "unix://$PWD/agent-host/daemon-$owner.sock" --stop-on-stdin-close \
+        --local-loop --grok-host-server fixture --grok-client-hooks || exit 1
+done
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            cwd.join("start-node"),
+            r#"exec -a node /bin/bash backend "$@""#,
+        )
+        .unwrap();
+        std::fs::write(
+            cwd.join("backend"),
+            r#"
+printf 'BACKEND-%s:%s READY-%s\n' "$phase" "$$" "$phase"
+while read -r token payload; do
+    if [[ $token == next ]]; then exit 0; fi
+    "$hook" internal hook --vendor grok <<<"$payload" >"output-$$" 2>&1 || exit 1
+    [[ ! -s output-$$ ]] || exit 1
+    printf 'REPORTED-%s\n' "$token"
+done
+exit 1
+"#,
+        )
+        .unwrap();
+        let start = format!(
+            "export hook={}; exec -a grok /bin/bash launcher --no-leader --permission-mode auto",
+            shell_words::quote(farhelm_bin())
+        );
+        declared_command(
+            &format!("{start} {{farhelm_args}}"),
+            farhelm_proto::LaunchHarness::GrokBuild,
+            Some(&format!(
+                "{start} --resume {{conversation}} {{farhelm_args}}"
+            )),
+        )
+    }
+
+    /// No opt-in, so the only way to get a capture here is a manual hook
+    /// using the credentials of the session the host actually started.
+    async fn launch(h: &Harness, cwd: &Path, command: &farhelm_proto::SessionLaunch) -> String {
+        let session = h
+            .client
+            .create_session_with_extras(
+                &cwd.to_string_lossy(),
+                command.clone(),
+                None,
+                WIDE_COLS,
+                ROWS,
+                farhelm_helm::CreateExtras::default(),
+            )
+            .await
+            .unwrap();
+        assert!(session.persistent_hook_setup.is_not_requested());
+        assert_eq!(session.restart_offer, NotCaptured);
+        session.id
+    }
+
+    /// Distinguish the reporting backend from the terminal's root. A
+    /// restart can keep old screen history, so each launch and replacement
+    /// has a distinct readiness marker.
+    struct Backend {
+        channel: u32,
+        rx: TermStream,
+        pid: u32,
+    }
+
+    impl Backend {
+        /// Wait for the requested launch, including a resume's exact
+        /// selector, before taking the backend PID from the same line.
+        async fn attach(h: &Harness, id: &str, phase: &str) -> Self {
+            let (channel, mut seen, mut rx) =
+                h.client.attach_live(id, WIDE_COLS, ROWS).await.unwrap();
+            wait_for(&mut rx, &mut seen, &format!("READY-{phase}"), 20).await;
+            let pid = extract_pid(&seen, &format!("BACKEND-{phase}:"));
+            assert_ne!(pid, agent_pid(h, id).await);
+            assert!(!process_is_gone(pid));
+            Self { channel, rx, pid }
+        }
+
+        /// Await this callback's exit and require its own log verdict.
+        /// A redraw of an earlier marker or a parse error instead of an
+        /// ownership refusal would otherwise pass a negative test.
+        async fn report(
+            &mut self,
+            h: &Harness,
+            id: &str,
+            payload: Value,
+            verdict: &str,
+        ) -> SessionSnapshot {
+            let prior = hook_log(h, id).lines().filter_map(parse_log_line).count();
+            let token = uuid::Uuid::new_v4();
+            assert!(!process_is_gone(self.pid));
+            h.client
+                .send_keys(self.channel, format!("{token} {payload}\r").into_bytes())
+                .await;
+            wait_for(
+                &mut self.rx,
+                &mut Vec::new(),
+                &format!("REPORTED-{token}"),
+                30,
+            )
+            .await;
+            h.sup.reconcile_for_test().await;
+            let log = hook_log(h, id);
+            let last = log
+                .lines()
+                .filter_map(parse_log_line)
+                .skip(prior)
+                .last()
+                .unwrap_or_else(|| panic!("no new hook verdict for {payload}: {log}"));
+            assert_eq!(last.word, verdict, "{log}");
+            snapshot_of(h, id).await
+        }
+
+        /// Wait for the old emitter to exit before reporting through a
+        /// different one. This exercises replacement of a dead pin.
+        async fn next(&mut self, h: &Harness, phase: &str) {
+            assert!(!process_is_gone(self.pid));
+            h.client.send_keys(self.channel, b"next\r".to_vec()).await;
+            let mut seen = Vec::new();
+            wait_for(&mut self.rx, &mut seen, &format!("READY-{phase}"), 20).await;
+            wait_until_pid_gone(self.pid, 5).await;
+            self.pid = extract_pid(&seen, &format!("BACKEND-{phase}:"));
+            assert!(!process_is_gone(self.pid));
+        }
+    }
+
+    /// The pin shares its commit with the locator. A refusal must leave
+    /// both intact, even if a subsequent report could repair the damage.
+    fn pinned_pid(h: &Harness, id: &str) -> Value {
+        let conn = farhelm_supervisor::db::open_private_existing(
+            &h.state.path().join("supervisor.db"),
+            "Grok process pin",
+        )
+        .unwrap();
+        let pin: String = conn
+            .query_row(
+                "SELECT codex_report_pin FROM sessions WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        serde_json::from_str::<Value>(&pin).unwrap()["process"]["pid"].clone()
+    }
+
+    /// A load reports the transcript immediately. A new conversation can
+    /// report only its ID until a later turn.
+    fn selection(id: &str, second: u8, path: Option<&Path>) -> Value {
+        json!({
+            "hookEventName": "SessionStart", "sessionId": id,
+            "source": if path.is_some() {"load"} else {"new"},
+            "timestamp": format!("2026-10-01T00:00:{second:02}Z"),
+            "transcriptPath": path
+        })
+    }
+
+    /// Two sessions share the project and the vendor home. A manual hook
+    /// must bind each to its own backend and conversation, even across
+    /// reload. Stopping one must leave the other usable for Restart.
+    #[farhelm_testtrace::test]
+    async fn grok_build_restart_keeps_same_folder_sessions_independent() {
+        let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let command = install_fixture(cwd);
+        let a = launch(&h, cwd, &command).await;
+        let b = launch(&h, cwd, &command).await;
+        let mut first = Backend::attach(&h, &a, "fresh").await;
+        let mut second = Backend::attach(&h, &b, "fresh").await;
+        assert_ne!(first.pid, second.pid);
+
+        let pending = second
+            .report(&h, &b, selection(SECOND, 2, None), "acked")
+            .await;
+        assert_eq!(grok_locator(&pending)["session_id"], SECOND);
+        assert_eq!(pending.restart_offer, NotCaptured);
+        let prompt = second
+            .report(
+                &h,
+                &b,
+                json!({"hookEventName":"UserPromptSubmit","sessionId":SECOND}),
+                "acked",
+            )
+            .await;
+        assert_eq!(prompt.captured_conversation, pending.captured_conversation);
+        assert_eq!(prompt.restart_offer, NotCaptured);
+        let one = write_grok_build_evidence(cwd, FIRST);
+        let two = write_grok_build_evidence(cwd, SECOND);
+        let loaded = first
+            .report(&h, &a, selection(FIRST, 1, Some(&one)), "acked")
+            .await;
+        assert_eq!(loaded.restart_offer, Resume);
+        assert_eq!(resumed_conversation(&loaded.resume_argv), FIRST);
+        let ready = second
+            .report(
+                &h,
+                &b,
+                json!({"hookEventName":"Stop","sessionId":SECOND,"transcriptPath":two}),
+                "acked",
+            )
+            .await;
+        assert_eq!(ready.restart_offer, Resume);
+        assert_eq!(ready.capture_ownership_version, 1);
+        assert_eq!(grok_locator(&ready)["version"], 2);
+        assert_eq!(
+            grok_locator(&ready)["selected_at"],
+            grok_locator(&pending)["selected_at"]
+        );
+        assert_eq!(resumed_conversation(&ready.resume_argv), SECOND);
+        let (first_pid, second_pid) = (first.pid, second.pid);
+        drop((first, second));
+
+        let h = h
+            .restart_supervisor(|state| async move { successor(&state).await })
+            .await;
+        assert_eq!(pinned_pid(&h, &a), first_pid);
+        assert_eq!(pinned_pid(&h, &b), second_pid);
+        let root = agent_pid(&h, &a).await;
+        assert!(!process_is_gone(first_pid) && !process_is_gone(root));
+        h.client.stop_session(&a).await.unwrap();
+        wait_until_pid_gone(root, 5).await;
+        wait_until_pid_gone(first_pid, 5).await;
+        let mut second = Backend::attach(&h, &b, "fresh").await;
+        assert_eq!(second.pid, second_pid);
+        for delayed in [
+            selection(FIRST, 1, Some(&one)),
+            json!({"hookEventName":"Stop","sessionId":FIRST,"transcriptPath":one}),
+        ] {
+            let after = second.report(&h, &b, delayed, "refused").await;
+            assert_eq!(after.captured_conversation, ready.captured_conversation);
+            assert_eq!(after.restart_offer, Resume);
+        }
+        drop(second);
+
+        // A fresh launch cannot print this marker. The fixture checks the
+        // exact argv, including permission flags and a single UUID selector.
+        h.client.restart_session(&b, true).await.unwrap();
+        wait_until_pid_gone(second_pid, 5).await;
+        let mut resumed = Backend::attach(&h, &b, &format!("resume-{SECOND}")).await;
+        let again = resumed
+            .report(&h, &b, selection(SECOND, 3, Some(&two)), "acked")
+            .await;
+        assert_eq!(again.generation, ready.generation + 1);
+        assert_eq!(again.restart_offer, Resume);
+        assert_eq!(pinned_pid(&h, &b), resumed.pid);
+        assert_eq!(resumed_conversation(&again.resume_argv), SECOND);
+    }
+
+    /// Grok can open a new conversation itself on a failed lookup.
+    /// The first report after Restart can therefore be "new". That
+    /// selection displaces the previous target immediately. Only its
+    /// verified records can make Restart available again.
+    #[farhelm_testtrace::test]
+    async fn grok_build_follows_a_new_selection_on_the_resumed_launch() {
+        let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let id = launch(&h, cwd, &install_fixture(cwd)).await;
+        let mut initial = Backend::attach(&h, &id, "fresh").await;
+        let path = write_grok_build_evidence(cwd, FIRST);
+        let ready = initial
+            .report(&h, &id, selection(FIRST, 1, Some(&path)), "acked")
+            .await;
+        assert_eq!(ready.restart_offer, Resume);
+        drop(initial);
+        h.client.restart_session(&id, true).await.unwrap();
+        let mut resumed = Backend::attach(&h, &id, &format!("resume-{FIRST}")).await;
+        let next = resumed
+            .report(&h, &id, selection(SECOND, 2, None), "acked")
+            .await;
+        assert_eq!(next.generation, ready.generation + 1);
+        assert_eq!(grok_locator(&next)["session_id"], SECOND);
+        assert_eq!(next.restart_offer, NotCaptured);
+        let new_path = write_grok_build_evidence(cwd, SECOND);
+        let verified = resumed
+            .report(
+                &h,
+                &id,
+                json!({
+                    "hookEventName":"Stop","sessionId":SECOND,"transcriptPath":new_path,
+                }),
+                "acked",
+            )
+            .await;
+        assert_eq!(verified.generation, next.generation);
+        assert_eq!(verified.restart_offer, Resume);
+        assert_eq!(resumed_conversation(&verified.resume_argv), SECOND);
+        assert!(path.is_file());
+    }
+
+    /// A replacement backend has to prove whose socket it uses, even
+    /// when the pinned process is gone and the replacement has a newer
+    /// selection. A child marker also vetoes a well-formed selection.
+    #[farhelm_testtrace::test]
+    async fn grok_build_rechecks_ownership_when_the_pinned_backend_exits() {
+        let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let id = launch(&h, cwd, &install_fixture(cwd)).await;
+        let mut backend = Backend::attach(&h, &id, "fresh").await;
+        let selected = backend
+            .report(&h, &id, selection(FIRST, 1, None), "acked")
+            .await;
+        let original = backend.pid;
+        assert_eq!(pinned_pid(&h, &id), original);
+        let next = selection(SECOND, 2, None);
+        let mut child = next.clone();
+        child["subagentType"] = json!("worker");
+        let rejected = backend.report(&h, &id, child, "bad-payload").await;
+        assert_eq!(
+            rejected.captured_conversation,
+            selected.captured_conversation
+        );
+        backend.next(&h, "foreign").await;
+        let refused = backend.report(&h, &id, next.clone(), "refused").await;
+        assert_eq!(
+            refused.captured_conversation,
+            selected.captured_conversation
+        );
+        assert_eq!(pinned_pid(&h, &id), original);
+        backend.next(&h, "replacement").await;
+        let accepted = backend.report(&h, &id, next, "acked").await;
+        assert_eq!(grok_locator(&accepted)["session_id"], SECOND);
+        assert_eq!(pinned_pid(&h, &id), backend.pid);
+    }
+
+    /// A stored offer survives silent changes to the vendor files. Only
+    /// Restart rechecks them. Both mismatched and missing evidence must
+    /// stop Restart before teardown. Only missing evidence should notify.
+    #[farhelm_testtrace::test]
+    async fn grok_build_rechecks_the_saved_records_before_stopping() {
+        let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let id = launch(&h, cwd, &install_fixture(cwd)).await;
+        let mut backend = Backend::attach(&h, &id, "fresh").await;
+        let transcript = write_grok_build_evidence(cwd, FIRST);
+        let metadata = cwd
+            .join("agent-host/sessions")
+            .join(FIRST)
+            .join("meta.json");
+        let good = std::fs::read_to_string(&metadata).unwrap();
+        assert!(good.contains(FIRST));
+        let load = selection(FIRST, 1, Some(&transcript));
+        let pid = agent_pid(&h, &id).await;
+        // The transcript alone can't establish the UUID. A mismatched
+        // metadata record at admission leaves a pending selection.
+        std::fs::write(&metadata, good.replace(FIRST, SECOND)).unwrap();
+        let pending = backend.report(&h, &id, load.clone(), "acked").await;
+        assert_eq!(grok_locator(&pending)["session_id"], FIRST);
+        assert_eq!(pending.restart_offer, NotCaptured);
+        for missing in [false, true] {
+            std::fs::write(&metadata, &good).unwrap();
+            let ready = backend.report(&h, &id, load.clone(), "acked").await;
+            assert_eq!(ready.restart_offer, Resume);
+            if missing {
+                std::fs::remove_file(&metadata).unwrap();
+            } else {
+                std::fs::write(&metadata, good.replace(FIRST, SECOND)).unwrap();
+            }
+            h.sup.reconcile_for_test().await;
+            assert_eq!(listed(&h.client, &id).await.restart_offer, Resume);
+            let error = h.client.restart_session(&id, true).await.unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("exact Grok Build 2.x records could not be verified"),
+                "{error:#}"
+            );
+            let after = snapshot_of(&h, &id).await;
+            assert_eq!(after.restart_offer, NotCaptured);
+            assert_eq!(after.generation, ready.generation);
+            assert_eq!(grok_locator(&after)["session_id"], FIRST);
+            assert_eq!(
+                grok_locator(&after)["selected_at"],
+                grok_locator(&ready)["selected_at"]
+            );
+            assert_eq!(agent_pid(&h, &id).await, pid);
+            assert!(!process_is_gone(pid) && !process_is_gone(backend.pid));
+            let notices = listed(&h.client, &id).await.notifications;
+            if missing {
+                assert_eq!(notices.len(), 1, "{notices:?}");
+                assert!(notices[0].text.contains("Grok Build 2.x"));
+                assert!(!notices[0].resolved);
+            } else {
+                assert!(notices.is_empty(), "{notices:?}");
+            }
+        }
+    }
 }

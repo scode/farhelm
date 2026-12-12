@@ -25,6 +25,9 @@ nothing here is a current rule.
 - undated (R-2WM17, R-DGZFS): recording create and restart replies' `unknown` verbatim once answered a successful
   restart with a badge saying the helm had no idea, for a session it had definite knowledge about a moment earlier;
   source: I0541.3
+- 2026-12-12 (R-BW23J): the `grok-build` plan made the helm withdraw, on read, a cached Resume offer whose stored launch
+  fails the restart-compatibility check, so a host that was offline through the upgrade does not show an old Grok row as
+  resumable; the landing's spec review recorded the rule, which the plan had added without one.
 
 ## Viewer-state tables
 

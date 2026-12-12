@@ -358,6 +358,7 @@ fn required_conversation_help(harness: LaunchHarness) -> &'static str {
 }
 
 /// The selector's label uses the harness's own vocabulary, including when it is folded.
+#[warn(clippy::wildcard_enum_match_arm)]
 const fn conversation_label(harness: LaunchHarness) -> &'static str {
     match harness {
         LaunchHarness::Pi | LaunchHarness::Omp => "Session file",
@@ -368,7 +369,8 @@ const fn conversation_label(harness: LaunchHarness) -> &'static str {
         | LaunchHarness::Antigravity
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Custom
-        | LaunchHarness::Grok => "Conversation ID",
+        | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild => "Conversation ID",
         LaunchHarness::Cursor | LaunchHarness::Bash | LaunchHarness::Zsh => "Conversation ID",
     }
 }

@@ -160,7 +160,8 @@ bell, the host rail's notices panel, status sounds).
 - R-F4JWS: One tooltip shows at a time.
 - R-T3YQ8: With nested hover help, the innermost control under the pointer shows its help.
 - R-AVV1M: Short help is one line of wording on a card at most 280 px wide, cut at eight lines.
-- R-VVCRW: Paragraph help is drawn at most 440 px wide, a blank line between paragraphs, no clamp.
+- R-VVCRW: Help whose closing sentences matter is drawn in paragraphs at most 440 px wide, with a blank line between
+  paragraphs and no line clamp.
 - R-GQFTN: Card help draws a caller's view on a fixed-width card with caller-supplied accessible words.
 - R-FJ226: A costly card help view is made when the tooltip shows and dropped when it hides.
 - R-KYSGE: A re-render refreshes a hovered control's help but never makes the view or changes a showing tooltip.

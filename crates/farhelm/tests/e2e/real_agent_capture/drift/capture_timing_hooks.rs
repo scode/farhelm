@@ -160,6 +160,11 @@ fn checks(harness: LaunchHarness) -> HarnessChecks {
             restart_before_prompt: true,
             ..none
         },
+        // The backend must stay private even when there are no hook reports to expose a shared one.
+        GrokBuild => HarnessChecks {
+            hooks_off_child_words: &["--no-leader"],
+            ..none
+        },
         Antigravity | Muse | Grok | Pi | Cursor | OpenCode | Bash | Zsh | Custom
         | AntigravityAcp => none,
     }
@@ -231,13 +236,14 @@ fn check_omp_title(conversation: &str) -> anyhow::Result<()> {
 #[warn(clippy::wildcard_enum_match_arm)]
 fn turn_reports(harness: LaunchHarness) -> &'static [&'static str] {
     match harness {
-        LaunchHarness::Grok => &["event=UserPromptSubmit", "event=Stop"],
+        LaunchHarness::GrokBuild => &["event=UserPromptSubmit", "event=Stop"],
         LaunchHarness::Antigravity => &["event=SessionStart", "event=Stop"],
         LaunchHarness::Claude => &["event=Stop"],
         LaunchHarness::Codex | LaunchHarness::Muse => &["startup", "event=Stop"],
         LaunchHarness::Pi | LaunchHarness::Omp => &["agent_end"],
         LaunchHarness::Goose
         | LaunchHarness::Cursor
+        | LaunchHarness::Grok
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
@@ -326,7 +332,11 @@ async fn check_turn_reports(
         if missing.is_empty() {
             if matches!(
                 harness.agent_kind().restart_readiness(),
-                Some(RestartReadiness::FirstPrompt | RestartReadiness::FirstPromptWithHooks(_))
+                Some(
+                    RestartReadiness::FirstPrompt
+                        | RestartReadiness::FirstPromptWithHooks(_)
+                        | RestartReadiness::GrokBuild
+                )
             ) && !prompt_report_precedes_stop(fresh, &identity, expected[0])
             {
                 return Err(anyhow::anyhow!(
@@ -447,7 +457,13 @@ async fn enabled(
                 term.ready(profile, TrustPolicy::AutoAnswer, false).await?;
                 hook_invisible(harness, &term)?;
                 let log = env.state.join("hook-log").join(format!("{id}.log"));
+                let mut pending = None;
                 let premature = match readiness {
+                    RestartReadiness::GrokBuild => {
+                        pending = Some(wait_for_grok_start(&env, &mut term, id, &log, GrokStart::Fresh).await?);
+                        println!("Grok reported its ID before the first prompt, with Restart pending");
+                        early_capture(&env, &mut term, id, false, false).await?
+                    }
                     RestartReadiness::AtStart | RestartReadiness::ShortlyAfterStart => {
                         startup_capture(&env, &mut term, id, &log, None).await?;
                         println!("captured before the first prompt");
@@ -484,6 +500,9 @@ async fn enabled(
                         .await?;
                 check_turn_reports(harness, &mut term, &log, &baseline, &snapshot).await?;
                 let conversation = snapshot.captured_conversation.expect("an accepted turn has a conversation");
+                if pending.is_some_and(|id| id != reported_runtime_identity(&conversation)) {
+                    return Err(anyhow::anyhow!("the first turn changed Grok's conversation ID").into());
+                }
                 if checks(harness).title_slot_prelude {
                     check_omp_title(&conversation)?;
                 }
@@ -699,7 +718,7 @@ drift_cases! {
     drift_goose => Goose,
     drift_codex => Codex,
     drift_muse => Muse,
-    drift_grok => Grok,
+    drift_grok => GrokBuild,
     drift_antigravity => Antigravity,
     drift_pi => Pi,
     drift_omp => Omp,
@@ -777,7 +796,7 @@ fn prompt_timing_uses_the_first_matching_stop() {
         (LaunchHarness::Codex, "17 written conv-1 startup"),
         (LaunchHarness::Muse, "17 written conv-1 startup"),
         (
-            LaunchHarness::Grok,
+            LaunchHarness::GrokBuild,
             "17 written conv-1 -\tevent=UserPromptSubmit",
         ),
         (

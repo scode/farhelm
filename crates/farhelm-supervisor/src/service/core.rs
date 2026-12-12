@@ -3756,6 +3756,7 @@ pub(super) fn require_active_launch(launch: &SessionLaunch) -> Result<(), Reques
 fn validate_restart_with(launch: &SessionLaunch) -> Result<(), RequestError> {
     let invalid = |message: String| RequestError::new(ErrorKind::InvalidRequest, message);
     require_active_launch(launch)?;
+    launch.require_start_supported().map_err(invalid)?;
     // Create's byte bound, applied to the one field Restart with changes:
     // the launch is stored on success and echoed in every listing, which
     // is the reply growth `CREATE_FIELD_CAP` exists to keep bounded.
@@ -9505,6 +9506,10 @@ impl Supervisor {
     /// spawn bundles alike.
     async fn validate_create(&self, inputs: CreateInputs<'_>) -> anyhow::Result<LaunchRequest> {
         require_active_launch(&inputs.launch)?;
+        inputs
+            .launch
+            .require_start_supported()
+            .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))?;
         let CreateInputs {
             setup_persistent_hooks,
             prompt,
@@ -10267,6 +10272,12 @@ impl Supervisor {
         // the borrower rollback that deletes an unlaunched session.
         let retain_origin = origin.is_some();
         let validated = async {
+            // Check the launch that would actually run. By now a replay
+            // has already answered, and a refusal for a managed checkout
+            // will keep the original row and directory for Delete.
+            row.launch
+                .require_start_supported()
+                .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))?;
             if let Some(plan) = &origin
                 && plan.allocation_state == crate::working_copies::AllocationState::Planned
             {
@@ -12933,6 +12944,13 @@ impl Supervisor {
             )
             .into());
         }
+        // A named Restart with bypasses the offer check. Refuse the old
+        // launch itself, including a legacy row with no harness declaration.
+        // A launch with no resume command needs the same explanation as
+        // its listing, even when its conversation was captured.
+        if let Some(reason) = entry.snapshot.restart_compatibility_refusal {
+            return Err(RequestError::new(ErrorKind::Conflict, reason).into());
+        }
         // Decision-time capture for a directly integrated agent, as
         // `capture_pass` above is for reports: the conversation its protocol
         // reported may not be committed yet, and the offer below reads the
@@ -13201,6 +13219,8 @@ impl Supervisor {
         // refusal in the common case changes nothing; asked again after the
         // settle, which can take seconds (see `refuse_unconsented_stop`).
         refuse_unconsented_stop(alive_pid.is_some(), stop_if_running, &entry)?;
+        self.check_restart_version(executable_launch, &argv, &launch_cwd)
+            .await?;
         // A host start an earlier request (or supervisor) left behind can
         // still start an agent nothing below would reach: settled here, under
         // the claim and before anything is stopped, and any program found
@@ -15430,6 +15450,7 @@ impl Supervisor {
         // read this struct's own `status_file` field at all.
         let spec = LaunchSpec {
             container: None,
+            require_grok_build: crate::launch::requires_grok_build(selection),
             argv: executable_argv,
             working_directory: Some(PathBuf::from(cwd)),
             status_file: artifacts.status().to_path_buf(),
@@ -18634,6 +18655,7 @@ pub(crate) mod tests {
             _ => {
                 return IntegrationSnapshot {
                     custom_reporting: None,
+                    restart_compatibility_refusal: None,
                     kind: AgentKind::Generic,
                     wrapper_prefix_words: 0,
                     resume_template: None,
@@ -18645,6 +18667,7 @@ pub(crate) mod tests {
         resume.push(crate::agent_kind::CONVERSATION_PLACEHOLDER.to_string());
         IntegrationSnapshot {
             custom_reporting: None,
+            restart_compatibility_refusal: None,
             kind,
             wrapper_prefix_words: 0,
             resume_template: Some(resume),
@@ -20489,6 +20512,7 @@ pub(crate) mod tests {
             },
             snapshot: IntegrationSnapshot {
                 custom_reporting: None,
+                restart_compatibility_refusal: None,
                 kind: AgentKind::Generic,
                 wrapper_prefix_words: 0,
                 resume_template: None,
@@ -23036,8 +23060,7 @@ pub(crate) mod tests {
     /// manufacturing a process ancestry. Corridor tests own that proof;
     /// service tests use this seam to exercise reload and publication after
     /// the report's atomic store transaction has already succeeded.
-    async fn seed_grok_row(sup: &Arc<Supervisor>, id: &str, captured: &str) {
-        let integration = program_snapshot("grok");
+    async fn seed_grok_row(sup: &Arc<Supervisor>, id: &str, launch: SessionLaunch, captured: &str) {
         sup.store
             .insert_session(
                 StoredSession {
@@ -23058,11 +23081,7 @@ pub(crate) mod tests {
                     last_work_started_at: 0,
                     creation_seq: 0,
                     cwd: "/tmp".to_string(),
-                    launch: farhelm_proto::SessionLaunch::Legacy {
-                        invocation: "grok".to_string(),
-                        agent_kind: farhelm_proto::AgentKind::Grok,
-                        resume_template: integration.resume_template.clone(),
-                    },
+                    launch,
                     terminal_address: String::new(),
                     terminal_kind: crate::store::TerminalKind::Tmux,
                     outcome: LastOutcome::Exited {
@@ -23575,9 +23594,207 @@ pub(crate) mod tests {
             .expect("restored IO must allow retry");
     }
 
-    /// A ready Grok report that lands before the in-memory entry is published
+    /// Retired choices still pass shape validation for stored rows. Neither
+    /// a composed launch nor a declared command may use that fact to start
+    /// another old Grok session or install its hooks. An undeclared command
+    /// with the same program remains the user's own command.
+    #[farhelm_testtrace::test]
+    async fn a_new_old_grok_launch_is_refused_by_declaration() {
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        let mut old = named_test_launch();
+        let SessionLaunch::Agent { selection, .. } = &mut old else {
+            unreachable!()
+        };
+        selection.harness = LaunchHarness::Grok;
+        let inputs = |launch| CreateInputs {
+            extra_instructions: None,
+            setup_persistent_hooks: true,
+            prompt: None,
+            named_start: None,
+            cwd: state.path().to_str().unwrap(),
+            parent: None,
+            github_checkout: None,
+            launch,
+            title: None,
+            cols: 80,
+            rows: 24,
+        };
+        for launch in [
+            old,
+            declared_command(
+                "grok {farhelm_args}",
+                LaunchHarness::Grok,
+                Some("grok --resume {conversation} {farhelm_args}"),
+            ),
+        ] {
+            launch.validate_new().expect("stored launch stays readable");
+            let expected = LaunchHarness::Grok.require_offered().unwrap_err();
+            assert_eq!(
+                validate_restart_with(&launch).unwrap_err().message,
+                expected
+            );
+            let refusal = sup
+                .validate_create(inputs(launch))
+                .await
+                .err()
+                .expect("old choice must be refused");
+            assert_eq!(error_kind(&refusal), ErrorKind::InvalidRequest);
+            assert_eq!(refusal.to_string(), expected);
+        }
+        sup.validate_create(inputs(SessionLaunch::plain_command("grok")))
+            .await
+            .unwrap();
+        assert!(sup.store.load_all().await.unwrap().is_empty());
+    }
+
+    /// Even a proven 1.x locator and intact records don't establish that
+    /// 2.x can run the saved command with the same permissions. Reload all
+    /// three stored launch forms, including rows with no resume command.
+    /// Missing commands get their own refusal. Neither plain Restart nor a
+    /// named Restart with (which normally bypasses the offer) may trade in
+    /// the selection.
+    #[farhelm_testtrace::test]
+    async fn old_grok_keeps_its_capture_but_refuses_every_restart() {
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        let directory = state.path().join("old-session");
+        std::fs::create_dir(&directory).unwrap();
+        let updates = directory.join("updates.jsonl");
+        std::fs::write(
+            &updates,
+            "{\"method\":\"_x.ai/session/update\",\"params\":{\"sessionId\":\"grok-exact\"}}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            directory.join("summary.json"),
+            "{\"info\":{\"id\":\"grok-exact\"}}\n",
+        )
+        .unwrap();
+        let mut locator = crate::agent_kind::grok::GrokLocator::reported(
+            "grok-exact".into(),
+            Some(updates.to_string_lossy().into_owned()),
+            Some("2026-09-22T12:00:00Z"),
+        )
+        .unwrap();
+        locator.verify().await;
+        assert_eq!(locator.resume_id(), Some("grok-exact"));
+        assert!(!locator.is_unified());
+        let token = locator.encode().unwrap();
+
+        let mut old = named_test_launch();
+        let SessionLaunch::Agent { selection, .. } = &mut old else {
+            unreachable!()
+        };
+        selection.harness = LaunchHarness::Grok;
+        let command = declared_command(
+            "agent {farhelm_args}",
+            LaunchHarness::Grok,
+            Some("agent --resume {conversation} {farhelm_args}"),
+        );
+        let legacy = SessionLaunch::Legacy {
+            invocation: "grok".into(),
+            agent_kind: AgentKind::Grok,
+            resume_template: program_snapshot("grok").resume_template,
+        };
+        // The store requires a {conversation} template on integrated
+        // legacy rows. Only the agent and command forms can load without
+        // a resume command.
+        let mut agent_without_resume = old.clone();
+        let SessionLaunch::Agent { resume, .. } = &mut agent_without_resume else {
+            unreachable!()
+        };
+        *resume = None;
+        let launches = [
+            ("agent", old, RestartOffer::NotCaptured),
+            ("command", command, RestartOffer::NotCaptured),
+            ("legacy", legacy, RestartOffer::NotCaptured),
+            (
+                "command-off",
+                declared_command("agent {farhelm_args}", LaunchHarness::Grok, None),
+                RestartOffer::NoResumeCommand,
+            ),
+            (
+                "agent-off",
+                agent_without_resume,
+                RestartOffer::NoResumeCommand,
+            ),
+        ];
+        for (id, launch, _) in &launches {
+            seed_grok_row(&sup, id, launch.clone(), &token).await;
+        }
+        drop(sup);
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        let mut replacement = named_test_launch();
+        let SessionLaunch::Agent { selection, .. } = &mut replacement else {
+            unreachable!()
+        };
+        selection.harness = LaunchHarness::GrokBuild;
+        let conversation = uuid::Uuid::new_v4().to_string();
+        let named = farhelm_proto::NamedConversationStart {
+            argv: IntegrationSnapshot::of(&replacement)
+                .filled_named_resume_argv(&conversation)
+                .unwrap(),
+            conversation,
+        };
+        validate_named_start(&replacement, &named).expect("valid named replacement");
+        for (id, launch, expected_offer) in launches {
+            let before = sup.session_snapshot(id).await.unwrap().unwrap();
+            assert_eq!(
+                before.captured_conversation.as_deref(),
+                Some(token.as_str())
+            );
+            assert_eq!(before.restart_offer, expected_offer);
+            assert!(before.resume_argv.is_none());
+            let reason = if expected_offer == RestartOffer::NoResumeCommand {
+                "Restart unavailable. This session has no stored resume command."
+            } else {
+                farhelm_proto::OLD_GROK_RESTART_UNAVAILABLE
+            };
+            for (new_launch, target) in [
+                (None, None),
+                (Some(replacement.clone()), None),
+                (Some(replacement.clone()), Some(named.clone())),
+            ] {
+                let refusal = sup
+                    .restart_session_named(
+                        id,
+                        true,
+                        new_launch,
+                        Some(launch.clone()),
+                        target,
+                        Default::default(),
+                        None,
+                    )
+                    .await
+                    .expect_err("must not stop or relaunch an old Grok session");
+                assert_eq!(error_kind(&refusal), ErrorKind::Conflict, "{refusal:#}");
+                assert_eq!(refusal.to_string(), reason);
+            }
+            let after = sup.store.session(id).await.unwrap().unwrap();
+            assert_eq!(after.generation, before.generation);
+            assert_eq!(after.launch, launch);
+            assert_eq!(after.captured_conversation, before.captured_conversation);
+            assert_eq!(after.capture_ownership_version, 1);
+            assert!(
+                sup.store
+                    .session_notifications(id)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+
+    /// A ready Grok Build report that lands before the in-memory entry is published
     /// must become visible through the ordinary list projection. Later loss
-    /// of either exact file is noticed only at Restart, preserving the UUID
+    /// of a required file is noticed only at Restart, preserving the UUID
     /// and ordering timestamp. A read error remains retryable. An explicit
     /// verified report restores Resume and resolves the warning; another missing
     /// file at Restart reopens the same history row above old read/cleared marks.
@@ -23588,37 +23805,34 @@ pub(crate) mod tests {
             .await
             .expect("supervisor");
         let id = uuid::Uuid::new_v4().to_string();
-        let session_dir = state.path().join("grok-session");
-        std::fs::create_dir(&session_dir).expect("create Grok fixture directory");
-        let updates = session_dir.join("updates.jsonl");
-        let summary = session_dir.join("summary.json");
-        std::fs::write(
-            &updates,
-            "{\"method\":\"_x.ai/session/update\",\"params\":{\"sessionId\":\"grok-exact\"}}\n",
-        )
-        .expect("write Grok updates");
-        std::fs::write(&summary, "{\"info\":{\"id\":\"grok-exact\"}}\n")
-            .expect("write Grok summary");
+        let conversation = uuid::Uuid::new_v4().to_string();
+        let root = state.path().join("grok-session");
+        let transcript = crate::agent_kind::grok::test_helper(&root, &conversation);
+        let launch = declared_command(
+            "grok --no-leader {farhelm_args}",
+            LaunchHarness::GrokBuild,
+            Some("grok --no-leader {farhelm_args} --resume {conversation}"),
+        );
+        launch.validate_new().expect("valid Grok Build command");
         let mut locator = crate::agent_kind::grok::GrokLocator::reported(
-            "grok-exact".to_string(),
-            Some(updates.to_string_lossy().into_owned()),
+            conversation.clone(),
+            Some(transcript.to_string_lossy().into_owned()),
             Some("2026-09-22T12:00:00.123456789Z"),
         )
         .expect("reported Grok locator");
         locator.verify().await;
         assert_eq!(
             locator.resume_id(),
-            Some("grok-exact"),
+            Some(conversation.as_str()),
             "the fixture must establish ready exact evidence before persistence"
         );
         let token = locator.encode().expect("encode ready Grok locator");
-        seed_grok_row(&sup, &id, &token).await;
+        seed_grok_row(&sup, &id, launch.clone(), &token).await;
         assert!(
             !sup.sessions.lock().await.contains_key(&id),
             "the durable report precedes publication in this fixture"
         );
 
-        let integration = program_snapshot("grok");
         let mut entry = entry_with(
             None,
             LastOutcome::Exited {
@@ -23627,7 +23841,8 @@ pub(crate) mod tests {
             },
         );
         entry.info.id = id.clone();
-        entry.snapshot = integration;
+        entry.snapshot = IntegrationSnapshot::of(&launch);
+        entry.info.launch = launch;
         let entry = Arc::new(entry);
         sup.sessions
             .lock()
@@ -23650,12 +23865,13 @@ pub(crate) mod tests {
                 .as_deref()
                 .and_then(|argv| argv.last())
                 .map(String::as_str),
-            Some("grok-exact"),
+            Some(conversation.as_str()),
             "Resume substitutes the verified UUID rather than its file path"
         );
 
-        assert_resume_read_failure_is_retryable(&sup, &id, &session_dir).await;
-        std::fs::remove_file(&summary).expect("remove one half of the exact evidence");
+        assert_resume_read_failure_is_retryable(&sup, &id, &root).await;
+        let moved = transcript.with_extension("moved");
+        std::fs::rename(&transcript, &moved).expect("hide the verified transcript");
         sup.capture_now().await;
         assert_eq!(
             sup.session_snapshot(&id)
@@ -23668,12 +23884,12 @@ pub(crate) mod tests {
         );
         sup.verify_report_only_resume(&id, &ready)
             .await
-            .expect_err("Restart detects missing summary");
+            .expect_err("Restart detects missing transcript");
         sup.capture_now().await;
         assert_eq!(
             super::super::status::entry_info(&entry).restart_offer,
             RestartOffer::NotCaptured,
-            "losing either exact file must withdraw the public offer"
+            "losing a required file must withdraw the public offer"
         );
         let pending = sup
             .session_snapshot(&id)
@@ -23686,7 +23902,7 @@ pub(crate) mod tests {
             .as_deref()
             .and_then(|value| crate::agent_kind::grok::GrokLocator::parse(value).ok())
             .expect("the pending locator remains durable");
-        assert_eq!(persisted.session_id, "grok-exact");
+        assert_eq!(persisted.session_id, conversation);
         assert!(
             persisted.selected_at.is_some(),
             "readiness withdrawal must preserve the restart-stable ordering fence"
@@ -23705,11 +23921,13 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(
             texts,
-            vec![crate::service::notifications::resume_withdrawn_text("Grok")]
+            vec![crate::service::notifications::resume_withdrawn_text(
+                "Grok Build 2.x"
+            )]
         );
         let warning = sup.store.session_notifications(&id).await.unwrap();
         assert!(!warning[0].resolved);
-        std::fs::write(&summary, "{\"info\":{\"id\":\"grok-exact\"}}\n").unwrap();
+        std::fs::rename(&moved, &transcript).expect("restore transcript");
         drop(sup);
         let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
             .await
@@ -23720,10 +23938,8 @@ pub(crate) mod tests {
             RestartOffer::NotCaptured,
             "startup cannot rediscover a restored record without a report"
         );
-        assert!(
-            locator.verify().await && locator.resumable,
-            "the restored fixture really verifies"
-        );
+        locator.verify().await;
+        assert!(locator.resumable, "the restored fixture really verifies");
         sup.record_conversation_for_test(&id, &locator.encode().unwrap())
             .await;
         sup.capture_now().await;
@@ -23742,7 +23958,7 @@ pub(crate) mod tests {
             resolved
         );
         let ready = sup.session_snapshot(&id).await.unwrap().unwrap();
-        std::fs::remove_file(&summary).unwrap();
+        std::fs::remove_file(&transcript).unwrap();
         sup.verify_report_only_resume(&id, &ready)
             .await
             .expect_err("recurring missing file");
@@ -32147,6 +32363,7 @@ exit 1
                     rows: 24,
                     snapshot: IntegrationSnapshot {
                         custom_reporting: None,
+                        restart_compatibility_refusal: None,
                         kind: farhelm_proto::AgentKind::Generic,
                         wrapper_prefix_words: 0,
                         resume_template: None,
@@ -37923,6 +38140,96 @@ exit 1
         )
         .await
         .expect("supervisor")
+    }
+
+    /// An interrupted checkout may predate the retirement of its agent.
+    /// Reconciliation must keep the accepted directory available for Delete
+    /// and replay the refusal. The saved hook consent cannot authorize a
+    /// launch of the retired agent, or an installation on its behalf.
+    #[farhelm_testtrace::test]
+    async fn old_grok_checkout_retries_keep_the_original_allocation() {
+        let state = StateDir::new();
+        let root = state.path().join("checkouts");
+        std::fs::create_dir(&root).unwrap();
+        let checkout = checkout_fixture(&root);
+        let mut old = named_test_launch();
+        let SessionLaunch::Agent { selection, .. } = &mut old else {
+            unreachable!()
+        };
+        selection.harness = LaunchHarness::Grok;
+        let key = "old-grok";
+        let sup = checkout_crash_supervisor(&state, CreateStage::AfterCheckoutAllocation).await;
+        let claim = IntentClaim {
+            intent_key: key.into(),
+            fingerprint: checkout_fingerprint(&checkout),
+            dedup_scope: DedupScope::SessionLifetime,
+        };
+        let crash = fresh_create(&sup, &checkout, Some(claim))
+            .await
+            .unwrap_err();
+        assert!(crash.is::<SimulatedCrash>(), "{crash:#}");
+        let pending = sup.store.reservation(key).await.unwrap().unwrap();
+        assert_eq!(pending.outcome, ReservationOutcome::Pending);
+        let id = &pending.session_id;
+        let original = sup.store.origin_working_copy(id).await.unwrap().unwrap();
+        assert_eq!(checkout_directories(&root), 1);
+        // Seed the earlier build's launch on both sides of the durable
+        // agreement. Today's admission doesn't let us start that create.
+        let fingerprint = create_fingerprint(Some(&checkout), None, "", &old, None, None);
+        {
+            let conn = sup.store.conn.lock();
+            assert_eq!(conn.execute(
+                "UPDATE sessions SET session_launch = ?1, setup_persistent_hooks_on_create = 1 WHERE id = ?2",
+                rusqlite::params![serde_json::to_string(&old).unwrap(), id],
+            ).unwrap(), 1);
+            assert_eq!(
+                conn.execute(
+                    "UPDATE create_reservations SET fingerprint = ?1 WHERE intent_key = ?2",
+                    rusqlite::params![fingerprint, key],
+                )
+                .unwrap(),
+                1
+            );
+        }
+        drop(sup);
+        let home = state.path().join("private-home");
+        std::fs::create_dir(&home).unwrap();
+        let sup = Supervisor::new_with_seams(
+            state.path(),
+            dummy_exe(),
+            SupervisorTimeouts::default(),
+            SupervisorSeams {
+                user_home: Some(home.clone()),
+                ..scopeless_seams()
+            },
+        )
+        .await
+        .unwrap();
+        let row = sup.store.session(id).await.unwrap().unwrap();
+        assert!(row.setup_persistent_hooks_on_create);
+        assert_eq!(row.launch, old);
+        let expected = LaunchHarness::Grok.require_offered().unwrap_err();
+        for _ in 0..2 {
+            let refusal = sup
+                .reconcile_github_checkout(key.into(), &checkout.client_identity, 80, 24, false)
+                .await
+                .expect_err("neither recovery nor replay can start the old command");
+            assert!(format!("{refusal:#}").contains(&expected), "{refusal:#}");
+            let settled = sup.store.reservation(key).await.unwrap().unwrap();
+            assert!(matches!(settled.outcome, ReservationOutcome::Failed { .. }));
+            assert_eq!(settled.fingerprint, fingerprint);
+            assert_eq!(&settled.session_id, id);
+            let retained = sup.store.session(id).await.unwrap().unwrap();
+            assert!(matches!(retained.outcome, LastOutcome::Error { .. }));
+            assert_eq!(retained.launch, old);
+            assert_eq!(retained.generation, row.generation);
+            assert_eq!(
+                sup.store.origin_working_copy(id).await.unwrap().unwrap().id,
+                original.id
+            );
+            assert_eq!(checkout_directories(&root), 1);
+            assert!(!home.join(".grok").exists());
+        }
     }
 
     /// Each unambiguous pending boundary recovers the exact original plan

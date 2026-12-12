@@ -52,8 +52,8 @@ container and sandbox specifics are in the environments parts.
 - R-8D35C: An interrupted session's terminal contents are gone (there is no conversation history store), but the
   conversation itself is recoverable.
 - R-2DFP2: An interrupted session shows a centered neutral card explaining that a reboot or update ended the agent, with
-  no terminal. It offers Restart when resumable and Replace, otherwise only Replace with the reason (legacy and Cursor
-  exceptions in detail).
+  no terminal. It offers Restart when resumable and Replace, otherwise only Replace with the reason (legacy, Cursor and
+  old Grok exceptions in detail).
 - R-W0R12: Nothing respawns unattended: an agent restarts or is replaced only when the user chooses it; Restart asks
   first only about a working agent, so the interrupted card's Restart runs on one click.
 - R-M2A6W: The system never presumes the original OS process survived a reboot.
@@ -301,10 +301,11 @@ a Farhelm update ended the agent and that it needs an intentional restart. The t
 restarts the session or confirms replacement (Restart needs no confirmation there, R-W0R12). The card offers Restart
 when the session can resume its conversation (R-3XDE5), and Replace, which starts a fresh session under the same
 settings and keeps its inline destructive confirmation. A session that cannot resume offers only Replace and says why.
-For a legacy session that cannot restart (R-C6P0Z) or a session that selected or declared Cursor (R-HPYP7), the card
-offers Replace with in place of Replace.
+For a legacy session that cannot restart (R-C6P0Z) or a session that selected or declared Cursor (R-HPYP7) or old Grok,
+the card offers Replace with in place of Replace. An old Grok session can still offer Restart if resumable.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::cursor_recovery_requires_replace_with,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::old_grok_recovery_explains_both_restart_refusals,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::an_interrupted_session_opens_on_its_card_with_no_terminal,
 review
 

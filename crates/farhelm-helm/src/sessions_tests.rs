@@ -3917,7 +3917,7 @@ async fn hook_setup_consent_reaches_creates_restarts_and_replacements() {
     };
     use serde_json::json;
 
-    let grok: LaunchSelection = serde_json::from_value(json!({"harness": "grok"})).unwrap();
+    let grok: LaunchSelection = serde_json::from_value(json!({"harness": "grok-build"})).unwrap();
     let agy: LaunchSelection = serde_json::from_value(json!({"harness": "antigravity"})).unwrap();
     let stored_grok = crate::launches::compile(grok.clone()).unwrap();
     let stored_agy = crate::launches::compile(agy.clone()).unwrap();
@@ -3991,7 +3991,7 @@ async fn hook_setup_consent_reaches_creates_restarts_and_replacements() {
             true,
         ),
     ] {
-        assert_eq!(grok.harness, LaunchHarness::Grok);
+        assert_eq!(grok.harness, LaunchHarness::GrokBuild);
         let source = farhelm_proto::SessionInfo {
             launch: source.clone(),
             agent_kind: source.agent_kind(),
@@ -4983,21 +4983,47 @@ async fn plain_replace_of_a_legacy_session_is_refused_with_its_remedy() {
 /// so a check only in the compiler would let that request through.
 #[farhelm_testtrace::test]
 async fn cursor_requests_leave_the_source_and_launch_defaults_intact() {
+    check_retired_requests("cursor", "Cursor", "cursor-agent --force", None).await;
+}
+
+/// Even a named Restart with must not turn an old Grok session into a
+/// Grok Build session. A missing resume command still explains the refusal.
+#[farhelm_testtrace::test]
+async fn old_grok_requests_leave_the_source_and_launch_defaults_intact() {
+    check_retired_requests(
+        "grok",
+        "Grok (old)",
+        "grok --no-leader --always-approve",
+        Some("no stored resume command"),
+    )
+    .await;
+}
+
+/// Give the helm a connected supervisor that will fail the test on a
+/// mutation. A refusal must precede any side effect, including a change
+/// to launch history or a new host registration.
+async fn check_retired_requests(
+    harness: &str,
+    label: &str,
+    program: &str,
+    restart_reason: Option<&str>,
+) {
     use farhelm_proto::{Place, SessionInfo, SessionLaunch};
     use serde_json::json;
 
-    let selection = json!({"harness": "cursor"});
-    let command = json!({"agent": "cursor", "command": "wrapper {farhelm_args}", "yolo": false});
+    let selection = json!({"harness": harness});
+    let command = json!({"agent": harness, "command": "wrapper {farhelm_args}", "yolo": false});
+    let start = program
+        .split_ascii_whitespace()
+        .chain(["{farhelm_args}"])
+        .map(str::to_owned)
+        .collect();
     let saved = [
         (
             "selected",
             SessionLaunch::Agent {
                 selection: serde_json::from_value(selection.clone()).unwrap(),
-                start: vec![
-                    "cursor-agent".into(),
-                    "--force".into(),
-                    "{farhelm_args}".into(),
-                ],
+                start,
                 resume: None,
                 custom_reporting: None,
             },
@@ -5014,6 +5040,11 @@ async fn cursor_requests_leave_the_source_and_launch_defaults_intact() {
             SessionInfo {
                 invocation: launch.display_command(),
                 agent_kind: launch.agent_kind(),
+                restart_offer: if launch.is_old_grok() {
+                    farhelm_proto::RestartOffer::NoResumeCommand
+                } else {
+                    farhelm_proto::RestartOffer::NoConversationReporting
+                },
                 launch: launch.clone(),
                 ..rest_harness::session(id, 1)
             }
@@ -5042,30 +5073,52 @@ async fn cursor_requests_leave_the_source_and_launch_defaults_intact() {
                 "{path}: {text}"
             );
             assert!(
-                text.contains("Cursor") && text.contains("Change or remove"),
+                text.contains(label) && text.contains("Change or remove"),
                 "{path}: {text}"
             );
         }
     }
     for (id, launch) in saved {
         let cached = || h.store.cached_session(local, id);
-        assert_eq!(cached().await.unwrap().unwrap().launch, launch);
+        let source = cached().await.unwrap().unwrap();
+        assert_eq!(source.launch, launch);
+        if restart_reason.is_some() {
+            assert!(!source.launch.has_resume());
+            assert_eq!(
+                source.restart_offer,
+                farhelm_proto::RestartOffer::NoResumeCommand
+            );
+        }
         for (action, body) in [
             ("replace", json!({})),
             ("restart", json!({})),
             ("restart", json!({"with": {"harness": "codex"}})),
+            (
+                "restart",
+                json!({"with": {"harness": "grok-build"},
+                "conversation": "019a0000-0000-7000-8000-00000000c0de"}),
+            ),
         ] {
             let path = h.local_session_uri(&format!("/api/sessions/{id}/{action}"));
             let (status, text) = post_text(&h, &path, body).await;
-            assert_eq!(
-                status,
-                axum::http::StatusCode::BAD_REQUEST,
-                "{path}: {text}"
-            );
-            assert!(
-                text.contains("Cursor") && text.contains("Replace with"),
-                "{path}: {text}"
-            );
+            if let Some(reason) = restart_reason.filter(|_| action == "restart") {
+                assert_eq!(status, axum::http::StatusCode::CONFLICT, "{path}: {text}");
+                assert!(text.contains(reason), "{path}: {text}");
+                assert!(
+                    !text.contains("saved command and permissions"),
+                    "{path}: {text}"
+                );
+            } else {
+                assert_eq!(
+                    status,
+                    axum::http::StatusCode::BAD_REQUEST,
+                    "{path}: {text}"
+                );
+                assert!(
+                    text.contains(label) && text.contains("Replace with"),
+                    "{path}: {text}"
+                );
+            }
         }
         assert_eq!(cached().await.unwrap().unwrap().launch, launch);
     }
@@ -5085,6 +5138,62 @@ async fn cursor_requests_leave_the_source_and_launch_defaults_intact() {
             .iter()
             .any(|row| row.is_session_owned())
     );
+    observe.send(()).expect("start post-request observation");
+    peer.await.unwrap();
+}
+
+/// Legacy launches have only a recorded integration kind. The presence
+/// of the saved resume template still distinguishes an unverified command
+/// from a missing one. Neither case can authorize stopping the agent.
+#[farhelm_testtrace::test]
+async fn legacy_grok_restart_refuses_for_the_recorded_offer() {
+    use farhelm_proto::{AgentKind, RestartOffer, SessionInfo, SessionLaunch};
+    let sources = [
+        (
+            "without",
+            None,
+            RestartOffer::NoResumeCommand,
+            "no stored resume command",
+        ),
+        (
+            "with",
+            Some(vec![
+                "grok".into(),
+                "--no-leader".into(),
+                "--resume".into(),
+                "{conversation}".into(),
+            ]),
+            RestartOffer::NotCaptured,
+            farhelm_proto::OLD_GROK_RESTART_UNAVAILABLE,
+        ),
+    ];
+    let rows = sources
+        .iter()
+        .map(|(id, template, offer, _)| SessionInfo {
+            invocation: "grok --no-leader".into(),
+            agent_kind: AgentKind::Grok,
+            launch: SessionLaunch::Legacy {
+                invocation: "grok --no-leader".into(),
+                agent_kind: AgentKind::Grok,
+                resume_template: template.clone(),
+            },
+            restart_offer: *offer,
+            ..rest_harness::session(id, 1)
+        })
+        .collect();
+    let (client, peer) = tokio::io::duplex(64 * 1024);
+    let (h, local) = spliced_replace_harness(client, rows).await;
+    let (observe, peer) = silent_supervisor(peer);
+    h.await_refreshed(local).await;
+    for (id, _, offer, reason) in sources {
+        let cached = h.store.cached_session(local, id).await.unwrap().unwrap();
+        assert_eq!(cached.restart_offer, offer);
+        let path = h.local_session_uri(&format!("/api/sessions/{id}/restart"));
+        let (status, text) =
+            post_text(&h, &path, serde_json::json!({"stop_if_running": true})).await;
+        assert_eq!(status, axum::http::StatusCode::CONFLICT, "{path}: {text}");
+        assert!(text.contains(reason), "{path}: {text}");
+    }
     observe.send(()).expect("start post-request observation");
     peer.await.unwrap();
 }
@@ -7783,7 +7892,7 @@ async fn restart_with_an_invalid_selection_is_a_400_and_never_reaches_the_superv
         .header("content-type", "application/json")
         .body(axum::body::Body::from(
             serde_json::json!({
-                "with": {"harness":"grok","model":"x-ai/grok-4.5","effort":null,"permissions":null,"workspace_trust":null}
+                "with": {"harness":"grok-build","model":"x-ai/grok-4.5","effort":null,"permissions":null,"workspace_trust":null}
             })
             .to_string(),
         ))
@@ -12342,7 +12451,7 @@ async fn fresh_local_refusals_require_durable_proof() {
             // cause needs; the settings cause uses a valid raw command.
             if cause == "launch" {
                 request["launch"] = serde_json::json!({
-                    "harness": "grok", "model": "grok-x", "effort": null, "permissions": null
+                    "harness": "grok-build", "model": "grok-x", "effort": null, "permissions": null
                 });
             } else {
                 request["command"] = serde_json::json!({"command": "claude", "yolo": false});
@@ -12370,7 +12479,7 @@ async fn fresh_local_refusals_require_durable_proof() {
                 text.contains(if cause == "settings" {
                     "checkout settings changed"
                 } else {
-                    "Grok does not currently expose a verified model choice"
+                    "Grok Build 2.x does not currently expose a verified model choice"
                 }),
                 "{text}"
             );

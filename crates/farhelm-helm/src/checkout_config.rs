@@ -155,6 +155,7 @@ fn trust_column(harness: LaunchHarness) -> anyhow::Result<&'static str> {
         | LaunchHarness::Omp
         | LaunchHarness::OpenCode
         | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
@@ -189,6 +190,7 @@ fn agent_trust_state(
         | LaunchHarness::Omp
         | LaunchHarness::OpenCode
         | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
@@ -686,7 +688,15 @@ mod claude_trust_tests {
         assert!(snapshot.codex_trust && snapshot.muse_trust && snapshot.pi_trust);
         assert!(snapshot.antigravity_trust);
         assert_eq!(snapshot.revision, revision);
-        for agent in ["cursor", "goose", "omp", "open_code", "grok", "unknown"] {
+        for agent in [
+            "cursor",
+            "goose",
+            "omp",
+            "open_code",
+            "grok",
+            "grok-build",
+            "unknown",
+        ] {
             for method in ["GET", "PUT"] {
                 let response = harness
                     .router()

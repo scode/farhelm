@@ -57,8 +57,8 @@ export const agents = [
     tip: { perms: 'YOLO only: Pi has no approval prompts to turn on.', trust: 'An off-by-default setting approves project settings and extensions in any directory.', status: basic, resume: "Available after the agent's first reply.", warn: 'Warns when its reporter cannot be added, but not when it never reports.' } },
   { name: 'Muse', href: '/docs/agents/muse/', tier: 1, v: { launch: 'y', model: 'y', effort: 'y', perms: 'y', trust: 'p', status: 'y', waiting: 'p', blocked: 'y', resume: 'y', warn: 'y', farhelm: 'y' },
     tip: { trust: 'An off-by-default setting trusts any directory on a new launch. YOLO and Muse’s own settings can also grant trust.', status: 'Reads Muse’s working indicator and idle prompt.', waiting: 'Directory trust only. Questions and approvals during a conversation have not been verified.', resume: 'Muse 1.4.14 or later; available once you submit your first prompt. Older saved launches must be recreated.' } },
-  { name: 'Grok', href: '/docs/agents/grok/', tier: 1, v: { launch: 'y', model: 'n', effort: 'n', perms: 'y', trust: 'y', status: 'p', waiting: 'n', blocked: 'n', resume: 'p', warn: 'p', farhelm: 'n' },
-    tip: { trust: 'Never asks, so there is nothing to answer.', model: "Grok uses the model in its own settings.", status: basic, resume: 'Enable hook setup. Restart becomes available after your first prompt.', warn: 'Warns if automatic setup fails, a session with setup goes without a report after its first prompt, or a conversation file is missing at restart.' } },
+  { name: 'Grok Build 2.x', href: '/docs/agents/grok/', tier: 1, v: { launch: 'y', model: 'n', effort: 'n', perms: 'y', trust: 'n', status: 'p', waiting: 'n', blocked: 'n', resume: 'p', warn: 'p', farhelm: 'n' },
+    tip: { trust: 'Answer Grok’s directory-trust question in the terminal.', model: "Grok uses the model in its own settings.", status: basic, resume: 'Needs hooks and saved records, normally after the first reply or on load. Grok can open a new conversation after a lookup error.', warn: 'Warns if automatic setup fails, a session with setup goes without an ID report after its first prompt, or a conversation file is missing at restart.' } },
   { name: 'OpenCode', href: '/docs/agents/opencode/', tier: 2, v: { launch: 'y', model: 'y', effort: 'n', perms: 'p', trust: 'y', status: 'p', waiting: 'n', blocked: 'n', resume: 'n', warn: 'n', farhelm: 'n' },
     tip: { trust: 'Never asks, so there is nothing to answer.', perms: 'YOLO only.', status: basic, resume: 'Farhelm cannot follow its conversation, so the session cannot be restarted.' } },
   { name: 'Shells', href: '/docs/agents/shells/', head: 'Bash and Zsh in their own sessions.', tier: 3, v: { launch: 'y', model: 'n', effort: 'n', perms: 'n', trust: 'n', status: 'p', waiting: 'n', blocked: 'n', resume: 'n', warn: 'n', farhelm: 'n' },
@@ -139,7 +139,7 @@ and keeps their saved commands.
 | Antigravity | Auto mode: commands run in its sandbox and it evaluates requests to leave it; its default mode where your account or host lacks auto mode | `--mode auto` |
 | Antigravity (ACP) | The same modes as Antigravity, which Farhelm sets through the agent's protocol once it starts | None |
 | [Codex](/docs/agents/codex/) | New launches keep the workspace sandbox and ask Codex to review eligible actions for you | `-a on-request -s workspace-write -c approvals_reviewer="auto_review"` |
-| Grok | Auto-review: its classifier approves or blocks actions | `--permission-mode auto` |
+| [Grok Build 2.x](/docs/agents/grok/) | Auto-review can allow an action, refuse it or ask you | `--permission-mode auto` |
 | Muse | Auto-review: its AI reviewer checks eligible actions, with a workspace sandbox | `--permission-profile :auto-review` |
 | OMP | Write: workspace edits are approved automatically; other actions ask you | `--approval-mode write` |
 

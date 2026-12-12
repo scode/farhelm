@@ -39,7 +39,8 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 - R-96QQ9: Spawn requires `--cwd` (exception in detail), and its launch is either `--inherit-agent` or the launch flags
   `farhelm agent create` takes.
 - R-89YGK: `--inherit-agent` reuses the asking session's stored launch, supplied by its own supervisor. The helm
-  recomputes workspace trust for the destination. A session that selected or declared Cursor is refused with a remedy.
+  recomputes workspace trust for the destination. A session that selected or declared Cursor or old Grok (`grok`) is
+  refused with a remedy.
 - R-115XT: Spawn's launch flags are resolved by the helm, which owns templates and composes agent launches.
 - R-RG3RX: Spawn generates a title when none is given.
 - R-ZEPEX: An optional idempotency key makes spawn retries safe: re-running with the same key returns the existing child
@@ -302,6 +303,7 @@ The reuse is explicit: only `--inherit-agent` asks for it.
 enforced_by:
 test:crates/farhelm/tests/e2e/structured_launches.rs::explicit_spawn_inheritance_relays_the_parents_stored_launch,
 test:crates/farhelm-helm/src/agent_requests.rs::inherited_spawn_normalizes_trust_before_approval_and_dispatch,
+test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::grok_generations_survive_adoption_without_permitting_old_launches,
 test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::retired_cursor_sessions_survive_adoption_without_permitting_new_launches
 
 ### R-115XT: The helm resolves spawn's launch

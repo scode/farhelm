@@ -200,7 +200,17 @@ fn exact_family_words_preselect_current_models_without_reordering() {
         grok.rows.contains(&current),
         "the model family also matches"
     );
-    assert_eq!(grok.rows[grok.default], Row::Harness(LaunchHarness::Grok));
+    assert_eq!(
+        grok.rows[grok.default],
+        Row::Harness(LaunchHarness::GrokBuild)
+    );
+    assert_eq!(
+        grok.rows[grok.default]
+            .words("agent", &Default::default())
+            .accessible_name()
+            .as_ref(),
+        "Harness: Grok Build 2.x"
+    );
     for query in ["grok-", "grok-4.6", "model:grok"] {
         let result = draft.search(query);
         assert_eq!(result.rows[result.default], current, "{query}");
@@ -223,7 +233,7 @@ fn bare_grok_can_choose_its_agent_before_the_catalog_arrives() {
     let result = draft.search("grok");
     assert_eq!(
         result.rows[result.default],
-        Row::Harness(LaunchHarness::Grok)
+        Row::Harness(LaunchHarness::GrokBuild)
     );
     let model = draft.search("model:grok");
     assert!(model.rows.is_empty());
@@ -700,7 +710,7 @@ fn effort_rows_follow_the_agent_and_its_model() {
     };
     assert_eq!(no_catalog.rows("effort:"), efforts(&[None]));
     assert!(
-        Draft::agent(Some(LaunchHarness::Grok))
+        Draft::agent(Some(LaunchHarness::GrokBuild))
             .rows("effort:")
             .is_empty()
     );
@@ -786,7 +796,10 @@ fn every_agent_type_is_discoverable() {
         ]
     }));
     assert_eq!(draft.rows("omp"), vec![Row::Harness(LaunchHarness::Omp)]);
-    assert_eq!(draft.rows("grok"), vec![Row::Harness(LaunchHarness::Grok)]);
+    assert_eq!(
+        draft.rows("grok"),
+        vec![Row::Harness(LaunchHarness::GrokBuild)]
+    );
     assert_eq!(
         draft.rows("antigravity"),
         vec![

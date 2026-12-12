@@ -130,6 +130,7 @@ impl TrustAgent {
             | LaunchHarness::Omp
             | LaunchHarness::OpenCode
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom => None,

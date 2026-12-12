@@ -27,6 +27,10 @@ a category, repeat it to select several, or pass `--category all` to run every d
 `--harness <name>` to narrow the selection. Each named harness must have a case in at least one selected category. Each
 selected harness upgrades once, even when it runs in several categories.
 
+Use `--harness grok` for Grok Build 2.x. This is the drift runner's name. Farhelm's launch choice is
+`--agent grok-build`. To check all eight Grok cases on the installed version, run
+`python3 -B scripts/run-harness-drift.py --no-upgrade --harness grok --category all`.
+
 `--list` builds the e2e binary and prints the discovered `category/harness` pairs without starting agents or upgrading
 them. It lists all categories by default and accepts the same filters. These cases are ignored in normal nextest, CI,
 the release gate and the deflake sweep. The Rust entry points live in the category modules under
@@ -98,7 +102,9 @@ The `named_conversation` category seeds a conversation from each test workspace,
 other, and checks that a launch with an explicit ID or file recalls the seed. Pi and OMP exercise both absolute and
 relative file paths. Goose reopens a conversation with a reporter Farhelm saved when it started that conversation. Both
 named Create and named Restart must recall the seed, capture the selected conversation and make plain Restart available.
-The named Restart starts from a different captured conversation so the test can prove the previous capture is gone.
+The named Restart starts from a different captured conversation so the test can prove the previous capture is gone. Grok
+Build must report the seed's ID with source `load` and make Restart available before the recall prompt. The case stops
+the seed first because Grok can offer to fork a conversation still open in another window.
 
 The `initial_prompt` category starts each agent that accepts a launch prompt with a two-line prompt whose first line
 begins with `--`, checks that the process received it as one argument, and checks the reply, which needs both lines. For
@@ -113,8 +119,12 @@ reports at first prompt must show its matching prompt or start report before its
 reports its conversation as it starts but saves it only once a prompt is submitted, is also restarted at the idle
 composer before that prompt: the new Claude must start fresh instead of failing to resume, and report a conversation of
 its own before the first turn runs on it. That costs no extra turn. Each harness also gets a fresh supervisor with hooks
-disabled. Codex still needs its daemon-ownership option, and Goose's Restart must keep its reporter disabled even when
-the session already has a saved conversation.
+disabled. Both Codex and Grok Build still need their private backend options. Goose's Restart must keep its reporter
+disabled even when the session already has a saved conversation.
+
+Grok Build reports the new ID at startup. The case requires that report and checks that Restart is still unavailable. It
+then checks for `UserPromptSubmit` followed by `Stop` and a resumable capture of the same ID. On 2.0.15 that first
+`Stop` supplied the transcript path after the reply.
 
 The `workspace_trust` category launches each agent that offers a trust choice in a fresh directory with that choice and
 never answers a trust question: a trusted launch has to reach the composer on its own. Codex and Pi also get an explicit
@@ -135,15 +145,16 @@ conversation the previous Restart resumed. Claude covers `/clear`. It must repor
 before the first prompt, and the new one on the command itself, before any prompt. Codex covers `/new` and `/clear`.
 After `/new` the old conversation must stay the Restart target in the seconds after the command. Codex 0.172.0 reports a
 `/clear` with the next prompt, already resumable, so the pending path R-PBPAY and R-EFH4B describe is left to the
-supervisor's own tests. Muse covers `/clear` and `/new`, Grok `/new`, and Antigravity `/clear` (which its menu also
-offers as `/new`). Pi and OMP cover `/new`, `/resume` and `/fork`. The `/resume` runs after `/new`, with the session in
-its second conversation, and selects the first one by typing its code word into the agent's session picker. The capture
-must return to the first conversation before any prompt, and Restart must recall the first word. A fork starts with a
-copy of the parent's history, so the case waits for the agent's notice that the fork exists, seeds a new word in the
-fork, and the recall after Restart asks for the newest word, which only the fork knows. On Pi the case takes the latest
-message in the fork picker and empties the composer, which Pi refills with that message. A case spends one turn on the
-first seed, then a seed and a recall per command, except that `/resume` spends only its recall: three turns for Claude,
-Grok and Antigravity, five for Codex and Muse, six for Pi and OMP.
+supervisor's own tests. Grok Build's `/new` must select a new ID and withdraw Restart before the next prompt. That turn
+must make the new ID resumable. Muse covers `/clear` and `/new`, and Antigravity `/clear` (which its menu also offers as
+`/new`). Pi and OMP cover `/new`, `/resume` and `/fork`. The `/resume` runs after `/new`, with the session in its second
+conversation, and selects the first one by typing its code word into the agent's session picker. The capture must return
+to the first conversation before any prompt, and Restart must recall the first word. A fork starts with a copy of the
+parent's history, so the case waits for the agent's notice that the fork exists, seeds a new word in the fork, and the
+recall after Restart asks for the newest word, which only the fork knows. On Pi the case takes the latest message in the
+fork picker and empties the composer, which Pi refills with that message. A case spends one turn on the first seed, then
+a seed and a recall per command, except that `/resume` spends only its recall: three turns for Claude, Grok and
+Antigravity, five for Codex and Muse, six for Pi and OMP.
 
 The `persistent_hooks` category covers the hook files Farhelm leaves in Grok's and Antigravity's own configuration,
 which every later run of that agent executes, inside Farhelm or not. Each case works on one private copy of the vendor's
@@ -158,10 +169,8 @@ does have the copy's variable. The CLI then has to finish two short turns, the s
 hook let it carry on, and stay running for a few seconds after them, with no hook output on screen. The hooks write
 nothing when they run outside Farhelm, so that second part shows they stay silent and harmless, but cannot show that
 they ran; the first part, on the same files, is the evidence that the CLI reads them. Only Farhelm's own hook output and
-Antigravity's `{}` reply are recognized on screen, not a vendor's own wording for a failed hook. Grok's outside run
-passes `--no-leader`, so the case covers Grok's private backend running the hooks and not its default shared leader,
-which runs them in whatever environment it started with: the copy links Grok's real directory, so without the flag the
-test could reach a leader you run.
+Antigravity's `{}` reply are recognized on screen, not a vendor's own wording for a failed hook. Grok's outside run uses
+`grok --no-leader --permission-mode auto`. A shared backend could run the hooks with an earlier session's environment.
 
 The `screen_status` category checks the status Farhelm reads from an agent's screen against the live agent. Each poll
 reads the screen the way the supervisor's sampler does, and also asks the supervisor for the session's listed status and
@@ -195,18 +204,18 @@ own subagent tool, and besides the script's own trace the case requires evidence
 callback Farhelm's hook drops (Grok), the subagent's report refused as not a main conversation (Antigravity), the
 subagent's own transcript in the vendor's store (Claude and OMP), or the subagent tool's trace on screen (Codex and
 Muse). Next a script starts a second copy of the vendor's CLI carrying Farhelm's hook (`claude -p`, `codex exec`,
-`muse exec`, `grok --no-leader -p` or `agy -p`; for OMP an interactive `omp` on a pseudo-terminal of its own, since OMP
-reports only from its TUI). The supervisor must refuse that child's report, and by the rule the agent's capture relies
-on: the report pin, which turns away another process reporting while the first accepted one lives, such as one started
-below it, or for OMP the check that refuses an OMP started below the session's own. A refusal by another rule (one that
-would follow if the vendor moved the child out of the session's process tree, say) fails the case. Codex runs the script
-from its `!` shell mode, the others through their shell tool. Grok's and Antigravity's children read their hooks from
-the private copy of the configuration the session already uses (see below). The case ends by checking that the session
-still offers to resume exactly its first conversation, with the same resume command, no other conversation's report
-committed in the hook log and the session's notifications unchanged. It does not Stop and Restart: the `base` category
-already shows that Restart resumes what the session names. A case spends three of the agent's turns (two for Codex;
-Claude can add one when its background subagent finishes), the subagent's own turns, and one headless turn for the child
-(none for OMP's).
+`muse exec`, `grok --no-leader --permission-mode auto -p` or `agy -p`; for OMP an interactive `omp` on a pseudo-terminal
+of its own, since OMP reports only from its TUI). The supervisor must refuse that child's report, and by the rule the
+agent's capture relies on: the report pin, which turns away another process reporting while the first accepted one
+lives, such as one started below it, or for OMP the check that refuses an OMP started below the session's own. A refusal
+by another rule (one that would follow if the vendor moved the child out of the session's process tree, say) fails the
+case. Codex runs the script from its `!` shell mode, the others through their shell tool. Grok's and Antigravity's
+children read their hooks from the private copy of the configuration the session already uses (see below). The case ends
+by checking that the session still offers to resume exactly its first conversation, with the same resume command, no
+other conversation's report committed in the hook log and the session's notifications unchanged. It does not Stop and
+Restart: the `base` category already shows that Restart resumes what the session names. A case spends three of the
+agent's turns (two for Codex; Claude can add one when its background subagent finishes), the subagent's own turns, and
+one headless turn for the child (none for OMP's).
 
 The `prompt_delivery` category covers how Farhelm hands a prompt to an agent that is already running: one bracketed
 paste, then a submit key, Enter for Claude and Tab for Codex, the only agents it types prompts into (a directly
@@ -230,9 +239,9 @@ prompt reaches a working Claude.** Until that entry is settled, a drift run trea
 file it again in "Immediate". Any other failure in this category still gets triaged as usual, and so does a change in
 how Claude's busy check fails.
 
-An agent may save a trust choice for the temporary directory. Claude, the Muse launcher and OMP can update themselves
-during startup, so these cases disable their updaters for the test invocations using an environment variable for Claude
-and Muse and a temporary OMP configuration overlay.
+An agent may save a trust choice for the temporary directory. To keep the installed version under test, the cases
+disable automatic updates with an environment variable for Claude, Grok Build and Muse and a temporary configuration
+overlay for OMP.
 
 ## Upgrading the agents first
 
@@ -244,6 +253,12 @@ latest, not installed, or UPGRADE FAILED with the updater's last line. Where the
 recipe falls back to the vendor's documented installer. An agent with no recipe is an UPGRADE FAILED, so a new drift
 case also needs one. The summary names the version each case ran against, and a failed upgrade makes the run exit
 nonzero even when its case passed, because that pass is for a release users may no longer get.
+
+The runner uses `grok update` and leaves the choice of channel to you. To switch from 1.x, run
+`grok update --channel unified` yourself. The runner checks the leading version in `grok --version` after the update, or
+the installed version with `--no-upgrade`. A unified build can mention a public 1.x release on that same line. Without a
+recognizable 2.x version, every selected Grok case reports COULD NOT RUN before starting the test. There is no recorder
+directory for those cases.
 
 Each updater and fallback installer runs in a transient systemd user scope of its own, so a background worker it starts
 (even one that detaches with `setsid`) cannot replace the binary while the runner probes its version or a case runs.
@@ -305,8 +320,8 @@ COULD NOT RUN and reports an UPGRADE FAILED line with the agent and the updater'
   before the case's first successful turn counts as a missing prerequisite. The table gives the reason, such as a
   missing binary or a login screen. A model selection case reports it when any of its models could not run, even when
   the others were confirmed; the retained run names each model's outcome.
-- **UPGRADE FAILED** means the agent's updater (and its fallback installer, if it has one) failed. The case still ran,
-  against the version shown.
+- **UPGRADE FAILED** means the agent's updater (and its fallback installer, if it has one) failed. The runner still
+  tries the installed version if it meets the case's prerequisites.
 - **FAILED** means the CLI or test failed after starting. The retained run contains its output, source identity and
   `drift-verdict.json`. Keep that evidence before retrying.
 
@@ -323,12 +338,12 @@ The point of a drift run is a list of the real bugs that vendor drift has caused
 cases check. So a request to run the drift tests, in any category or harness selection, also asks the agent to carry the
 run through to that list without stopping to ask along the way:
 
-- Triage every FAILED, COULD NOT RUN and UPGRADE FAILED line from its retained run before deciding anything. Each is one
-  of three things. Drift: the upgraded agent now behaves in a way Farhelm's product code has to follow (a reworded
-  screen or footer, a changed flag, hook payload or conversation store). A test setup problem: the case's harness,
-  fixture, wait, expectation or upgrade recipe is wrong while the product would work. A missing prerequisite: a login, a
-  credential such as `OPENROUTER_API_KEY`, or a vendor account limit, which is reported and nothing more (never sign in
-  on the maintainer's behalf).
+- Triage every FAILED, COULD NOT RUN and UPGRADE FAILED line from its retained run or the version probe when the case
+  never started. Each is one of three things. Drift: the upgraded agent now behaves in a way Farhelm's product code has
+  to follow (a reworded screen or footer, a changed flag, hook payload or conversation store). A test setup problem: the
+  case's harness, fixture, wait, expectation or upgrade recipe is wrong while the product would work. A missing
+  prerequisite: a login, a credential such as `OPENROUTER_API_KEY`, or a vendor account limit, which is reported and
+  nothing more (never sign in on the maintainer's behalf).
 - Fix test setup problems in the drift tests or the upgrade recipes, then rerun only the cases that failed, with
   `--no-upgrade` and the same `--category` and `--harness` selection, until they pass or show the drift underneath. Each
   fix goes up as a draft PR through the `jjstack` skill, validated per `.agents/validation.md`. Do not change product

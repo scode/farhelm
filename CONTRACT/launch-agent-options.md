@@ -181,8 +181,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 ### R-GGZXH: What an agent launch carries
 
 The ten built-in agent types are Codex, Claude, Antigravity (TUI), the experimental Antigravity (ACP) (part
-`direct-agents`), Muse, Grok, Goose, Pi, OpenCode and OMP. Model, effort and permission are carried where that agent
-type supports them.
+`direct-agents`), Muse, Grok Build 2.x, Goose, Pi, OpenCode and OMP. Model, effort and permission are carried where that
+agent type supports them.
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::each_harness_offers_exactly_its_permissions, review
 
@@ -263,7 +263,7 @@ test:crates/farhelm-helm/src/launches.rs::request_defaults_compile_to_guarded_fl
 
 ### R-ANTM3: Guarded flags per harness
 
-Claude and Grok use `--permission-mode auto`, Codex
+Claude uses `--permission-mode auto`, Grok uses the unified CLI's Guarded flags (R-1HHAJ), Codex
 `-a on-request -s workspace-write -c approvals_reviewer="auto_review"`, Muse `--permission-profile :auto-review`,
 Antigravity (TUI) `--mode auto`, and OMP `--approval-mode write`. Antigravity (ACP)'s Guarded is a protocol mode the
 supervisor sets once the agent starts, with no flag (R-X38P6).

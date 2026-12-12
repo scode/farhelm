@@ -1,6 +1,6 @@
 +++
 kind = "harness"
-scope = "Grok: flags and --no-leader, no model/effort choice, report attribution and pinning, UUID selection, resumability checks, opt-in hooks"
+scope = "Grok Build 2.x and old Grok sessions: launch choices and permissions, opt-in hooks, backend ownership, report attribution and pinning, UUID selection, conversation records and Restart"
 +++
 
 # Grok
@@ -10,14 +10,32 @@ Antigravity) is in the agent-integration part; the cross-harness Restart promise
 
 ## Summary
 
+**Agent types and saved choices**
+
+- R-WCS3E: Grok means Grok Build 2.x for new launches. Farhelm offers it as a distinct agent type
+  (`--agent grok-build`). The old Grok type (`grok`) stays reserved. New launches cannot select or declare it. Launcher
+  search for Grok offers the new type by name. The existing hook setup preference still controls the same Grok hook
+  file.
+- R-SN1KA: Old Grok sessions and saved choices remain readable without conversion. Recent setups for old Grok are
+  hidden. Templates selecting or declaring it keep their bindings but must be edited to change or remove it before
+  saving or applying. An earlier request may recover its original result but cannot start old Grok.
+- R-FYFY9: Sessions that selected or declared old Grok cannot use Restart with, plain Replace, `agent clone` or
+  `spawn --inherit-agent`. Clone and Replace with require an explicit change or removal of the old choice. Where Replace
+  would be offered, offer Replace with instead. A retired containerized session still supports only Delete.
+- R-RQBTB: Plain Restart of an old Grok session requires verification that unified Grok can use the unchanged stored
+  resume command to reopen that exact conversation with the same permissions. Otherwise explain why Restart is
+  unavailable before stopping the session. Keep the saved command and capture. Never substitute a new conversation or
+  silently change Guarded to YOLO.
+
 **Launch**
 
-- R-1HHAJ: Grok runs the official `grok` CLI: Guarded is `grok --no-leader --permission-mode auto` (Grok's auto-review
-  classifier); YOLO is `grok --no-leader --always-approve`.
+- R-1HHAJ: Grok runs the official unified Grok Build 2.x `grok` CLI. Guarded explicitly enables a check that can refuse
+  an action or ask for approval even if the user's default is unrestricted. YOLO explicitly disables approval checks.
 - R-DGSFQ: Farhelm offers no Grok model picker and no effort picker, and refuses model and effort choices for Grok.
-- R-SJG9F: Every generated Grok command, fresh and resume, keeps `--no-leader`.
-- R-VCH5M: A Grok resume keeps the permission flags before `--resume <conversation-id>`, but Resume is not offered until
-  capture has verified an exact conversation.
+- R-SJG9F: Every generated Grok command, fresh and resume, keeps the backend inside the session's tracked process tree,
+  passing the private backend option when required.
+- R-VCH5M: A generated Grok resume keeps the permission flags before the unified CLI's exact conversation selector.
+  Resume requires a verified capture and passes only its UUID as one literal selector value.
 - R-R817Q: Grok uses generic activity status.
 
 **Hook files**
@@ -27,28 +45,64 @@ Antigravity) is in the agent-integration part; the cross-harness Restart promise
 
 **Conversation tracking**
 
-- R-ZWC3B: Grok uses the positional corridor, and its emitter, under the session's terminal, must carry a standalone
-  `--no-leader` in its option region (before any `--`).
+- R-ZWC3B: Grok uses positional attribution under the session's terminal. Old Grok requires the emitter's own
+  `--no-leader`. Grok Build 2.x requires proof from both the emitter and its immediate Grok launcher (detail). Missing
+  or ambiguous proof refuses the report, including on pin replacement.
 - R-5JY58: Farhelm pins the first admitted Grok reporter and its ancestors; a recorded ancestor's next `SessionStart`
   replaces a child-first selection with one notification per launch (known gaps in detail).
 - R-J5WYD: Only a Grok `SessionStart` with source `new` or `load` and an RFC3339 timestamp selects a UUID;
   `UserPromptSubmit` and `Stop` only enrich it, and child-marked callbacks never select.
 - R-AZTQ6: Grok ordering: a different UUID needs a strictly newer timestamp; the same UUID may advance but not lower it;
   enrichment inherits the selection's timestamp; the order survives a supervisor restart (ancestor correction in
-  R-P5SW6).
-- R-BJG3D: A Grok UUID is resumable only while its exact updates file starts with a matching record and its sibling
-  summary is a complete bounded document with the same UUID; a valid prefix is not enough.
-- R-MJ1HM: At Restart, missing or mismatched Grok evidence withdraws the offer but keeps the selected UUID; Farhelm
-  never derives a path, scans Grok history or picks another conversation.
+  R-P5SW6). An equal repeat of the same UUID preserves an established path and may fill an absent one.
+- R-BJG3D: At admission and immediately before Resume, bounded no-follow reads must verify the exact reported absolute
+  path and the selected UUID against the saved conversation. The existing locator requires the updates and summary pair.
+  For Grok Build 2.x the transcript lacks an embedded UUID, so the two saved session records must both verify it
+  (detail). A filename alone never suffices.
+- R-MJ1HM: At Restart, missing or mismatched Grok evidence withdraws the offer but keeps the selected UUID and
+  timestamp. Farhelm never scans Grok history, picks another conversation or derives a transcript path. Only the
+  companion records in R-BJG3D may be located relative to the exact reported path, solely to verify the reported UUID.
+- R-X7AK4: After Farhelm checks the saved target and invokes Grok Build 2.x with its exact UUID, Grok may visibly report
+  failure and open a new conversation itself. Farhelm follows the usual accepted reports even then. A new selection
+  supersedes the previous target and stays pending until verified. Farhelm never retries with a fresh command or another
+  target. This exception does not apply to old Grok.
 - R-YA6QK: A Grok `/new` stays pending until a later event supplies its path; if Grok exits first, the previous UUID can
   remain the last known selection (accepted).
 
 ## Rules
 
+### R-WCS3E: Grok Build 2.x for new launches
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::bare_grok_can_choose_its_agent_before_the_catalog_arrives,
+test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::grok_generations_survive_adoption_without_permitting_old_launches,
+review
+
+### R-SN1KA: Old Grok sessions, templates and saved choices
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/recents_tests.rs::a_retired_setup_keeps_its_folder_but_is_never_offered_again,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_retired_declaration_on_a_shortcut_never_wakes_the_host,
+review
+
+### R-FYFY9: Starting over from an old Grok session
+
+enforced_by:
+test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::grok_generations_survive_adoption_without_permitting_old_launches,
+test:crates/gui/farhelm-gui/src/launcher/request_tests.rs::switching_to_grok_build_requires_an_explicit_choice,
+test:crates/gui/farhelm-gui/src/launcher/request_tests.rs::a_retired_declaration_leaves_command_repairs_to_the_user,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::marked_old_grok_needs_an_edit_even_when_confirmations_are_skipped,
+review
+
+### R-RQBTB: Plain Restart of old Grok
+
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::old_grok_keeps_its_capture_but_refuses_every_restart,
+review
+
 ### R-1HHAJ: The Grok command
 
-Grok is both a structured harness and a durable agent kind. The flags are separate argv elements, and a resume keeps
-them before `--resume {conversation} {farhelm_args}` (R-VCH5M).
+Grok is both a structured harness and a durable agent kind. The permission flags are separate argv elements and precede
+the resume selector (R-VCH5M).
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::grok_compiles_native_launch_and_resume_template,
 test:crates/farhelm-helm/src/launches.rs::guarded_modes_pin_fresh_and_resume_argv
@@ -59,13 +113,12 @@ Why: those command-line contracts have not been verified.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::grok_rejects_unverified_model_choices, review
 
-### R-SJG9F: Always `--no-leader`
+### R-SJG9F: Keep the backend inside the session
 
-Why: the shared leader is outside the tracked process's ownership boundary, while a private leader still permits Grok's
-native subagents.
+A backend shared across sessions can issue callbacks from outside the session's tracked process tree.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::grok_compiles_native_launch_and_resume_template,
-test:crates/farhelm-supervisor/src/procs.rs::grok_requires_no_leader_before_the_option_boundary
+test:crates/farhelm-supervisor/src/procs.rs::grok_build_requires_both_option_sets_on_their_own_processes
 
 ### R-VCH5M: Resume keeps the flags, and waits for a verified conversation
 
@@ -88,11 +141,16 @@ review
 
 ### R-ZWC3B: The Grok corridor
 
-Farhelm attributes a Grok report to the process that ran the hook, after skipping hook trampolines. Missing emitter
-argv, or the option beyond the `--` boundary, cannot establish that the emitter uses an owned backend.
+Pin the process that ran the hook after skipping hook trampolines. For Grok Build 2.x require the emitter's own verified
+private backend options and a `--listen` socket bound by the verified CLI layout to the process ID of the Grok
+invocation that started it through its verified launcher. That invocation must itself carry `--no-leader`. Require each
+option as a standalone argument before any `--` on its own process. A wrapper's option or a more distant ancestor's
+option never counts. Never accept a shared backend.
 
 enforced_by: test:crates/farhelm-supervisor/src/procs.rs::grok_requires_no_leader_before_the_option_boundary,
-test:crates/farhelm-supervisor/src/procs.rs::grok_requires_the_emitters_own_backend_evidence
+test:crates/farhelm-supervisor/src/procs.rs::grok_requires_the_emitters_own_backend_evidence,
+test:crates/farhelm-supervisor/src/procs.rs::grok_build_binds_the_backend_socket_to_the_invoking_cli,
+test:crates/farhelm-supervisor/src/procs.rs::grok_build_requires_both_option_sets_on_their_own_processes
 
 ### R-5JY58: Grok's pin and ancestor correction
 
@@ -128,12 +186,21 @@ test:crates/farhelm/tests/e2e/hook_identity.rs::grok_selection_survives_enrichme
 
 ### R-BJG3D: Grok readiness
 
-Readiness requires the bounded no-follow first record of the exact reported absolute updates.jsonl to use the observed
+For the existing locator, the first record of the exact reported absolute updates.jsonl must use the
 `_x.ai/session/update` method and carry the UUID at `params.sessionId`. Its sibling summary.json must be a complete,
-bounded UTF-8 JSON document carrying the same UUID at `info.id`. Farhelm checks that pair at report admission and
-immediately before Resume (R-WAVPT).
+bounded UTF-8 JSON document carrying the same UUID at `info.id`.
 
-enforced_by: test:crates/farhelm-supervisor/src/agent_kind/grok.rs::exact_updates_and_sibling_summary_gate_resume
+For Grok Build 2.x require a readable, nonempty transcript in the verified format at the exact reported absolute path
+ending in `agent-host/projects/<project>/agent-transcripts/<UUID>/<UUID>.jsonl`. Both UUIDs must match the selected
+UUID. Only then may Farhelm check `sessions/<UUID>/meta.json` and `sessions/<UUID>/session.sqlite` under that same
+`agent-host` directory, including committed changes in the database's write-ahead log. The complete bounded metadata and
+database manifest must both name that UUID and agree on the saved root, which must exist in the database. Never modify
+vendor files, accept a prefix of a metadata document or retry a failed verification under another layout (R-WAVPT).
+
+enforced_by: test:crates/farhelm-supervisor/src/agent_kind/grok.rs::exact_updates_and_sibling_summary_gate_resume,
+test:crates/farhelm-supervisor/src/agent_kind/grok/evidence.rs::unified_records_must_agree_on_id_and_root,
+test:crates/farhelm-supervisor/src/agent_kind/grok/evidence.rs::committed_wal_updates_count_without_vendor_writes,
+test:crates/farhelm-supervisor/src/agent_kind/grok/evidence.rs::transcript_path_binds_both_ids_and_the_store
 
 ### R-MJ1HM: Restart's Grok evidence check
 
@@ -142,6 +209,10 @@ Missing or mismatched evidence withdraws the resume offer while preserving the s
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_reconciles_and_file_loss_withdraws_resume,
 review
+
+### R-X7AK4: Grok lookup failure
+
+enforced_by: review
 
 ### R-YA6QK: A `/new` delivery race
 

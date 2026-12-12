@@ -258,7 +258,7 @@ enum AgentCmd {
         #[arg(long)]
         json: bool,
     },
-    /// List built-in and registered custom agents that can be used with --agent.
+    /// List built-in and registered custom agents. If IDs coincide, --agent selects the built-in.
     Agents {
         /// Print the versioned machine-readable discovery envelope.
         #[arg(long)]
@@ -1113,7 +1113,8 @@ struct LaunchEditFlags {
     // would wait for stdin before a later flag's usage error could show.
     #[arg(long, value_name = "PATH", conflicts_with = "prompt")]
     prompt_file: Option<PathBuf>,
-    /// Built-in agent type, such as claude or codex, or a registered custom agent ID.
+    /// Built-in agent type or registered custom agent ID. A built-in takes precedence.
+    /// For Grok Build 2.x use grok-build. The old grok choice is retired.
     /// With --command, declares its agent type. The command needs {farhelm_args}.
     #[arg(long, value_name = "TYPE", value_parser = parse_agent_type)]
     agent: Option<AgentTypeChoice>,
@@ -3973,6 +3974,29 @@ mod tests {
 
         let refusal = parse_agent_type("Not An ID").expect_err("a display name is not an ID");
         assert!(refusal.contains("antigravity-acp"), "{refusal}");
+    }
+
+    /// Both Grok words have the shape of custom IDs. Keep sending each as
+    /// its own built-in so the helm can refuse an old script with a remedy
+    /// and a saved custom registration cannot intercept the new choice.
+    /// Only the new word belongs in the list of suggested choices.
+    #[farhelm_testtrace::test]
+    fn grok_built_in_words_remain_distinct() {
+        use farhelm_proto::LaunchHarness;
+
+        for (word, expected) in [
+            ("grok", LaunchHarness::Grok),
+            ("grok-build", LaunchHarness::GrokBuild),
+        ] {
+            let choice = parse_agent_type(word).expect("built-in agent word");
+            assert_eq!(choice.harness, expected);
+            assert_eq!(choice.custom_agent, None);
+        }
+
+        let refusal = parse_agent_type("Not An ID").expect_err("invalid agent ID");
+        let words = refusal.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        let grok_words: Vec<_> = words.filter(|word| word.starts_with("grok")).collect();
+        assert_eq!(grok_words, ["grok-build"], "{refusal}");
     }
 
     /// The agent ID and effort compose with templates, while the start selector travels only on Create.

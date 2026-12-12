@@ -58,3 +58,6 @@ together with the dormant helm path (R-H5FSH, R-JPYRV, R-4WWN3, R-04TZ5, R-VH0PT
   source's recipe and place with its launch and repository intent) and P0168.9 (clone keeps its existing-directory
   behavior, unqualified); source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question
   needing no product judgment
+- 2026-12-12 (R-Y95TV): the `grok-build` plan added a second launch type with the same Grok integration kind. The kind
+  alone could no longer tell an agent which launch the session used. Keeping `grok` for rows with only a kind avoids
+  presenting an earlier session as a unified one.

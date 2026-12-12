@@ -765,7 +765,7 @@ impl AgentRequestHandler for HelmAgentRequests {
                         mutating,
                     );
                 };
-                if let Err(error) = crate::sessions::require_reusable_launch(
+                if let Err(error) = crate::sessions::require_restartable_launch(
                     &shown,
                     "start a new session with another agent or command",
                 ) {
@@ -5167,7 +5167,7 @@ fn agent_host(view: &crate::hosts::HostView, asking: HostId) -> AgentHost {
 /// Project one merged session row down to what an agent is told about it.
 ///
 /// Pure, for [`agent_host`]'s reason. The substitutions it makes — the
-/// recorded agent kind's word standing in for the raw invocation, empty
+/// recorded agent label standing in for the raw invocation, empty
 /// string standing in for an unclassified status — are the parts a reader
 /// has to be able to check without standing up a fleet.
 ///
@@ -5208,9 +5208,10 @@ fn agent_session(
 
 /// The non-secret name for what is running in a session.
 ///
-/// The word for the integrated agent kind the supervisor recorded (`claude`,
-/// `codex`, `goose`, `pi`, `omp`, `grok`), or [`CUSTOM_AGENT_LABEL`] when
-/// there is no supported agent.
+/// Use the recorded integration kind's word, or [`CUSTOM_AGENT_LABEL`] when
+/// there is none. Both Grok launches use the same integration. Only a stored
+/// Grok Build selection or declaration can justify the newer word. A legacy
+/// row recording just the Grok kind keeps its original label.
 ///
 /// The invocation is never consulted, and that is the whole design. See
 /// [`AgentSession::agent`] for why this label must not carry a credential:
@@ -5221,11 +5222,44 @@ fn agent_session(
 /// launch as `env`. Parsing the command line more cleverly would only move
 /// the next such shape somewhere else; a label drawn from a closed vocabulary
 /// cannot leak anything, whatever the user typed.
+#[warn(clippy::wildcard_enum_match_arm)]
 fn agent_label(info: &farhelm_proto::SessionInfo) -> String {
-    match info.agent_kind {
-        farhelm_proto::AgentKind::Generic => CUSTOM_AGENT_LABEL.to_string(),
-        kind => kind.word().to_string(),
-    }
+    use farhelm_proto::{AgentKind, LaunchHarness};
+    let label = match info.agent_kind {
+        AgentKind::Generic => CUSTOM_AGENT_LABEL,
+        AgentKind::Grok => match info.launch.agent_type() {
+            Some(LaunchHarness::GrokBuild) => "grok-build",
+            // A missing selection is normal for a legacy row. Even a peer
+            // sending inconsistent fields cannot imply the new choice.
+            None
+            | Some(
+                LaunchHarness::Grok
+                | LaunchHarness::Codex
+                | LaunchHarness::Claude
+                | LaunchHarness::Muse
+                | LaunchHarness::Cursor
+                | LaunchHarness::OpenCode
+                | LaunchHarness::Goose
+                | LaunchHarness::Pi
+                | LaunchHarness::Omp
+                | LaunchHarness::Antigravity
+                | LaunchHarness::AntigravityAcp
+                | LaunchHarness::Bash
+                | LaunchHarness::Zsh
+                | LaunchHarness::Custom,
+            ) => info.agent_kind.word(),
+        },
+        AgentKind::Claude
+        | AgentKind::Codex
+        | AgentKind::Goose
+        | AgentKind::Pi
+        | AgentKind::Omp
+        | AgentKind::Antigravity
+        | AgentKind::AntigravityAcp
+        | AgentKind::Muse
+        | AgentKind::Custom => info.agent_kind.word(),
+    };
+    label.to_string()
 }
 
 /// The `agent` label for a session with no supported agent kind: a generic
@@ -6200,6 +6234,94 @@ mod tests {
         unrecognized.agent_kind = farhelm_proto::AgentKind::Generic;
         let row = session_row(unrecognized, "this machine");
         assert_eq!(projected(&row, 1, "s1").agent, "custom");
+    }
+
+    /// An offline host can still have a pre-upgrade Resume offer. On both
+    /// hosts keep the saved agent word and withhold that offer. The same
+    /// command text can describe either Grok and may contain credentials,
+    /// so only the typed choice can justify the new label.
+    #[farhelm_testtrace::test]
+    async fn grok_session_labels_and_offers_follow_the_recorded_launch() {
+        use farhelm_proto::{AgentKind, CommandLaunch, LaunchHarness, SessionLaunch};
+        let command = "KEY=secret-value wrapper {farhelm_args}";
+        let declared = |agent| {
+            SessionLaunch::Command(CommandLaunch {
+                agent: Some(agent),
+                command: command.into(),
+                custom_agent: None,
+                resume: Some("wrapper --resume {conversation} {farhelm_args}".into()),
+                yolo: false,
+            })
+        };
+        let legacy = SessionLaunch::Legacy {
+            invocation: "grok --no-leader".into(),
+            agent_kind: AgentKind::Grok,
+            resume_template: Some(vec![
+                "grok".into(),
+                "--resume".into(),
+                "{conversation}".into(),
+            ]),
+        };
+        let mut rows = Vec::new();
+        for (id, launch) in [
+            ("old", declared(LaunchHarness::Grok)),
+            ("new", declared(LaunchHarness::GrokBuild)),
+            ("legacy", legacy),
+        ] {
+            assert_eq!(launch.agent_kind(), AgentKind::Grok);
+            rows.push(SessionInfo {
+                agent_kind: launch.agent_kind(),
+                invocation: launch.display_command(),
+                launch,
+                restart_offer: RestartOffer::Resume,
+                ..session(id, 1)
+            });
+        }
+        let (builder, remote) = FleetBuilder::new()
+            .await
+            .local(HostScript {
+                identity: Some("identity-local".into()),
+                sessions: rows.clone(),
+                ..HostScript::default()
+            })
+            .await
+            .ssh(
+                "user@builder",
+                HostScript {
+                    identity: Some("identity-builder".into()),
+                    sessions: rows,
+                    ..HostScript::default()
+                },
+            )
+            .await;
+        let h = builder.start().await;
+        let local = local_id(&h.store).await;
+        h.await_refreshed(local).await;
+        h.await_refreshed(remote).await;
+        h.fleet.take_down(remote);
+        h.await_state(remote, |state| state.phase() != "connected")
+            .await;
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let sessions = agent_sessions(&handler, origin_of(&h, local), "new").await;
+        assert_eq!(sessions.len(), 6);
+        assert!(
+            !serde_json::to_string(&sessions)
+                .unwrap()
+                .contains("secret-value")
+        );
+        for (host, stale) in [(local, false), (remote, true)] {
+            for (id, label, offer) in [
+                ("old", "grok", RestartOffer::NotCaptured),
+                ("new", "grok-build", RestartOffer::Resume),
+                ("legacy", "grok", RestartOffer::NotCaptured),
+            ] {
+                let id = full_id(&h, host, id);
+                let row = sessions.iter().find(|row| row.id == id).unwrap();
+                assert_eq!(row.stale, stale, "{id}");
+                assert_eq!(row.agent, label, "{id}");
+                assert_eq!(row.restart_offer, offer, "{id}");
+            }
+        }
     }
 
     /// Duplicate host labels must not erase the identity an agent needs to
@@ -9160,7 +9282,7 @@ mod tests {
             farhelm_proto::launcher::TemplateFields {
                 host: Some("identity-builder".to_string()),
                 name: Some("from-template".to_string()),
-                agent: Some(farhelm_proto::LaunchHarness::Grok),
+                agent: Some(farhelm_proto::LaunchHarness::GrokBuild),
                 ..command_template("grok {farhelm_args}")
             },
         )
@@ -9196,7 +9318,7 @@ mod tests {
                     custom_agent: None,
                     command: "grok {farhelm_args}".to_string(),
                     yolo: false,
-                    agent: Some(farhelm_proto::LaunchHarness::Grok),
+                    agent: Some(farhelm_proto::LaunchHarness::GrokBuild),
                     resume: None,
                 }
             ))
@@ -10036,7 +10158,7 @@ mod tests {
             selection: farhelm_proto::LaunchSelection {
                 custom_agent: None,
                 permission_flags: None,
-                harness: farhelm_proto::LaunchHarness::Grok,
+                harness: farhelm_proto::LaunchHarness::GrokBuild,
                 model: None,
                 effort: None,
                 permissions: None,
@@ -10049,7 +10171,7 @@ mod tests {
                 .to_vec(),
             resume: None,
         };
-        for launch in [command, agent] {
+        for (launch, setup) in [(command, false), (agent, true)] {
             let (client_side, peer) = tokio::io::duplex(64 * 1024);
             let seen = spawn_create_responder(peer, None);
 
@@ -10135,10 +10257,7 @@ mod tests {
                 Some(launch.clone()),
                 "the launch reaches the target whole, with nothing added"
             );
-            assert_eq!(
-                seen[0].setup_persistent_hooks,
-                launch.agent_kind() == farhelm_proto::AgentKind::Grok
-            );
+            assert_eq!(seen[0].setup_persistent_hooks, setup);
             assert_eq!(
                 seen[0].cwd, "/srv/project",
                 "the clone copies the source's directory"
@@ -11447,12 +11566,12 @@ mod tests {
         );
     }
 
-    /// A saved command with no hint of Cursor in its text. Copy eligibility
+    /// A saved command with no hint of the agent in its text. Copy eligibility
     /// has to come from the declaration, even on an environment host.
-    fn cursor_source(id: &str) -> SessionInfo {
+    fn retired_source(id: &str, harness: farhelm_proto::LaunchHarness) -> SessionInfo {
         let launch = farhelm_proto::SessionLaunch::Command(farhelm_proto::CommandLaunch {
             command: "wrapper {farhelm_args}".into(),
-            agent: Some(farhelm_proto::LaunchHarness::Cursor),
+            agent: Some(harness),
             custom_agent: None,
             resume: None,
             yolo: false,
@@ -11462,6 +11581,12 @@ mod tests {
             .expect("valid pre-upgrade declaration");
         SessionInfo {
             invocation: launch.display_command(),
+            agent_kind: launch.agent_kind(),
+            restart_offer: if harness.is_old_grok() {
+                RestartOffer::NoResumeCommand
+            } else {
+                RestartOffer::NoConversationReporting
+            },
             launch,
             ..session(id, 2)
         }
@@ -11473,10 +11598,29 @@ mod tests {
     /// and keep the old template intact, even on a shortcut-only edit.
     #[farhelm_testtrace::test]
     async fn cursor_requests_are_refused_before_agent_approval() {
-        use farhelm_proto::launcher::{TemplateDestination, TemplateFields};
-        use farhelm_proto::{LaunchHarness, SpawnPlacement};
+        check_retired_requests(farhelm_proto::LaunchHarness::Cursor, "new session").await;
+    }
 
-        let source = cursor_source("source");
+    /// An explicit old Grok choice and an inherited declaration both have
+    /// to fail before approval. A command that never opted into Resume
+    /// must get that reason even though its agent is also retired.
+    #[farhelm_testtrace::test]
+    async fn grok_requests_are_refused_before_agent_approval() {
+        check_retired_requests(
+            farhelm_proto::LaunchHarness::Grok,
+            "no stored resume command",
+        )
+        .await;
+    }
+
+    /// Leave the UI seat occupied but never answer any card. A request
+    /// that reaches approval would otherwise look like an ordinary refusal
+    /// because there is no window.
+    async fn check_retired_requests(harness: farhelm_proto::LaunchHarness, restart_reason: &str) {
+        use farhelm_proto::SpawnPlacement;
+        use farhelm_proto::launcher::{TemplateDestination, TemplateFields};
+
+        let source = retired_source("source", harness);
         let launch = source.launch.clone();
         let (client, peer) = tokio::io::duplex(64 * 1024);
         let (observe, peer) = crate::rest_harness::silent_supervisor(peer);
@@ -11493,7 +11637,7 @@ mod tests {
             ..Default::default()
         };
         let flags = TemplateFields {
-            agent: Some(LaunchHarness::Cursor),
+            agent: Some(harness),
             ..folder.clone()
         };
         put_template(&h, "old", flags.clone()).await;
@@ -11546,7 +11690,7 @@ mod tests {
                     session_id: Some(full_id(&h, local, "source")),
                     stop_if_running: true,
                 },
-                "new session",
+                restart_reason,
             ),
             ("asker", template_create(&["old"], None), "Change or remove"),
             (
@@ -11564,8 +11708,8 @@ mod tests {
                 AgentVerb::TemplateCreate {
                     name: "command".into(),
                     fields: TemplateFields {
-                        agent: Some(LaunchHarness::Cursor),
-                        ..command_template("cursor-agent {farhelm_args}")
+                        agent: Some(harness),
+                        ..command_template("wrapper {farhelm_args}")
                     },
                     shortcuts: Default::default(),
                     host: None,
@@ -11587,6 +11731,8 @@ mod tests {
             ),
         ] {
             let request = format!("{verb:?}");
+            let old_grok_restart =
+                harness.is_old_grok() && matches!(&verb, AgentVerb::Restart { .. });
             let outcome =
                 tokio::time::timeout(RESPONDER_JOIN_BUDGET, handler.handle(origin, asker, verb))
                     .await
@@ -11594,11 +11740,20 @@ mod tests {
                         panic!("expected a refusal without approval for {request}")
                     });
             let (kind, message) = refused(outcome);
-            assert_eq!(kind, ErrorKind::InvalidRequest, "{request}: {message}");
-            assert!(
-                message.contains("Cursor") && message.contains(remedy),
-                "{request}: {message}"
-            );
+            if old_grok_restart {
+                assert_eq!(kind, ErrorKind::Conflict, "{request}: {message}");
+                assert!(
+                    !message.contains("saved command and permissions"),
+                    "{message}"
+                );
+            } else {
+                assert_eq!(kind, ErrorKind::InvalidRequest, "{request}: {message}");
+                assert!(
+                    message.contains(harness.display_name()),
+                    "{request}: {message}"
+                );
+            }
+            assert!(message.contains(remedy), "{request}: {message}");
             assert!(h.state.approvals.list().is_empty(), "{request}");
         }
         assert_eq!(h.store.launch_templates().await.unwrap(), before);
@@ -11613,10 +11768,23 @@ mod tests {
     /// Omitting --agent on edit would leave that declaration in place.
     #[farhelm_testtrace::test]
     async fn clearing_a_cursor_templates_quick_launch_mark_requires_a_valid_agent_edit() {
+        check_shortcut_only_edit(farhelm_proto::LaunchHarness::Cursor).await;
+    }
+
+    /// A shortcut-only edit writes the whole template. It cannot silently
+    /// remove or upgrade an old Grok declaration.
+    #[farhelm_testtrace::test]
+    async fn clearing_an_old_grok_templates_quick_launch_mark_requires_a_valid_agent_edit() {
+        check_shortcut_only_edit(farhelm_proto::LaunchHarness::Grok).await;
+    }
+
+    /// Store an incompatible template and its binding below the save checks
+    /// so the test can distinguish a refused edit from a partial unbind.
+    async fn check_shortcut_only_edit(harness: farhelm_proto::LaunchHarness) {
         let (h, local, _) = two_host_fleet().await;
         let fields = farhelm_proto::launcher::TemplateFields {
-            agent: Some(farhelm_proto::LaunchHarness::Cursor),
-            ..command_template("cursor-agent {farhelm_args}")
+            agent: Some(harness),
+            ..command_template("wrapper {farhelm_args}")
         };
         put_template(&h, "old", fields.clone()).await;
         h.store
@@ -11653,7 +11821,7 @@ mod tests {
         let (kind, message) = refused(outcome);
         assert_eq!(kind, ErrorKind::InvalidRequest);
         assert!(
-            message.contains("Cursor")
+            message.contains(harness.display_name())
                 && message.contains("remove the saved agent type in the Templates dialog"),
             "{message}"
         );
@@ -12690,6 +12858,39 @@ mod tests {
     /// command can catch that recovery would still start a YOLO session.
     #[farhelm_testtrace::test]
     async fn checkout_retry_recovers_the_accepted_cursor_launch_after_a_template_edit() {
+        check_retired_checkout_recovery(
+            serde_json::json!({
+                "kind": "agent",
+                "selection": {
+                    "harness": "cursor", "permissions": "yolo", "model": null, "effort": null
+                },
+                "start": ["cursor-agent", "--force", "{farhelm_args}"],
+                "resume": null
+            }),
+            "custom",
+        )
+        .await;
+    }
+
+    /// A changed template cannot turn a keyed retry into a launch of a new
+    /// agent. Only the supervisor can tell if the old Grok session started
+    /// and can be replayed, or if recovery must record a refusal.
+    #[farhelm_testtrace::test]
+    async fn checkout_retry_replays_the_accepted_grok_launch_after_a_template_edit() {
+        check_retired_checkout_recovery(serde_json::json!({
+            "kind": "agent",
+            "selection": {
+                "harness": "grok", "permissions": "yolo", "model": null, "effort": null
+            },
+            "start": ["grok", "--no-leader", "--always-approve", "{farhelm_args}"],
+            "resume": ["grok", "--no-leader", "--always-approve", "--resume", "{conversation}", "{farhelm_args}"]
+        }), "grok").await;
+    }
+
+    /// Inspect an accepted launch that today's helm cannot compile. The
+    /// supervisor returns the original session on exact reconciliation,
+    /// as it would if the first request had finished since inspection.
+    async fn check_retired_checkout_recovery(launch: serde_json::Value, label: &str) {
         use crate::rest_harness::FakeSupervisor;
         use farhelm_proto::launcher::{LauncherKind, TemplateDestination, TemplateFields};
         use farhelm_proto::{ControlMsg, GithubCheckoutRecovery, LaunchHarness, LaunchPermission};
@@ -12697,20 +12898,12 @@ mod tests {
         // The old helm compiled the launch. The supervisor owns the prompt
         // separately and binds both to the fingerprint it hands back.
         let pending = GithubCheckoutRecovery {
-            launch: serde_json::from_value(serde_json::json!({
-                "kind": "agent",
-                "selection": {
-                    "harness": "cursor", "permissions": "yolo", "model": null, "effort": null
-                },
-                "start": ["cursor-agent", "--force", "{farhelm_args}"],
-                "resume": null
-            }))
-            .unwrap(),
+            launch: serde_json::from_value(launch).unwrap(),
             prompt: Some("Review the original changes".into()),
             title: Some("review".into()),
             repo: farhelm_proto::parse_github_repo("owner/project").unwrap(),
             cwd: "/checkouts/project-review".into(),
-            fingerprint: "accepted Cursor launch and prompt".into(),
+            fingerprint: "accepted launch and prompt".into(),
             agent_wrapper_supplied: false,
             wrapper_approved: false,
         };
@@ -12720,6 +12913,15 @@ mod tests {
             .validate_initial_prompt(pending.prompt.as_deref(), false)
             .unwrap();
         assert_eq!(pending.launch.yolo(), Some(true));
+        // Even with a stored resume template the accepted launch cannot
+        // be selected for new work or for a one-time named start.
+        for refusal in [
+            crate::launches::compile(pending.launch.agent_selection().unwrap().clone())
+                .unwrap_err(),
+            crate::launches::named_start(&pending.launch, "saved-id".into()).unwrap_err(),
+        ] {
+            assert!(refusal.contains("no longer offered"), "{refusal}");
+        }
 
         let (client, peer) = tokio::io::duplex(64 * 1024);
         let ((h, local, remote), mut target) = tokio::join!(
@@ -12796,6 +12998,7 @@ mod tests {
                         snapshot: inspecting.then(|| Box::new(pending.clone())),
                         session: (!inspecting).then(|| SessionInfo {
                             launch: pending.launch.clone(),
+                            agent_kind: pending.launch.agent_kind(),
                             invocation: pending.launch.display_command(),
                             title: pending.title.clone().unwrap(),
                             cwd: pending.cwd.clone(),
@@ -12837,6 +13040,7 @@ mod tests {
                 panic!("expected the approved session: {recovered:?}");
             };
             assert_eq!(child.id, full_id(&h, remote, "original-child"));
+            assert_eq!(child.agent, label);
             assert_eq!(child.cwd, pending.cwd);
             assert!(h.state.approvals.list().is_empty());
         };
@@ -16707,7 +16911,10 @@ mod tests {
             &h,
             farhelm_proto::ProviderKind::Podman,
             client_side,
-            vec![cursor_source("contained")],
+            vec![
+                retired_source("contained", farhelm_proto::LaunchHarness::Cursor),
+                retired_source("old-grok", farhelm_proto::LaunchHarness::Grok),
+            ],
         )
         .await;
         let _gui = h.manager.ui_seat().hold();
@@ -16750,12 +16957,13 @@ mod tests {
             templates: Vec::new(),
             edits: environment_edits(),
         };
-        let retired = AgentVerb::CreateEnvironment {
+        let local_name = listed_name(&h, local).await;
+        let retired = |harness| AgentVerb::CreateEnvironment {
             recipe: "dev".into(),
-            container_host: Some(listed_name(&h, local).await),
+            container_host: Some(local_name.clone()),
             templates: Vec::new(),
             edits: farhelm_proto::launcher::TemplateFields {
-                agent: Some(farhelm_proto::LaunchHarness::Cursor),
+                agent: Some(harness),
                 command: Some("wrapper {farhelm_args}".into()),
                 ..environment_edits()
             },
@@ -16764,7 +16972,19 @@ mod tests {
         for (verb, expected) in [
             (keyed, "an idempotency key cannot be used"),
             (named, "--conversation cannot be used"),
-            (retired, "Cursor"),
+            (retired(farhelm_proto::LaunchHarness::Cursor), "Cursor"),
+            (retired(farhelm_proto::LaunchHarness::Grok), "Grok (old)"),
+            (
+                AgentVerb::Clone {
+                    source_session_id: Some(full_id(&h, owned, "old-grok")),
+                    host: None,
+                    cwd: None,
+                    title: None,
+                    intent_key: None,
+                    confirm_yolo: false,
+                },
+                "Grok (old)",
+            ),
             (clone(None, None, None), "Cursor"),
             (clone(Some(&remote_name), None, None), "takes no --host"),
             (clone(None, Some("/work"), None), "takes no --cwd"),

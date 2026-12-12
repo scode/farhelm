@@ -261,7 +261,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// remembered launcher defaults never travel here: the helm resolves them
 /// into a concrete launch bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_100` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_101` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -272,7 +272,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 100;
+pub const PROTOCOL_VERSION: u32 = 101;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -1575,14 +1575,11 @@ pub const RESUME_TEMPLATE_ELEMENT_CAP: usize = 64;
 /// session's snapshot and its captured conversation identity. Never
 /// re-derived by a client, which can see neither.
 ///
-/// R-75ND8: "Restart always means the conversation is preserved." Restart is
-/// offered only when the session can resume ([`RestartOffer::Resume`]);
-/// every other variant is a reason Restart and Restart with are
-/// unavailable, which the UI shows in their tooltips and the agent CLI shows
-/// in its listing. There is deliberately no variant for "restart, but
-/// fresh" or "restart into some other command": a restart that silently
-/// loses the conversation is a bug in R-75ND8's terms, so the shape cannot
-/// express one.
+/// R-75ND8 requires plain Restart to target the session's own conversation.
+/// Only [`RestartOffer::Resume`] offers it. The offer cannot promise that
+/// the vendor will actually reopen the target (R-X7AK4).
+/// Restart with has separate eligibility rules and can sometimes name a
+/// target even when plain Restart is unavailable.
 ///
 /// ## Design decision: on `SessionInfo`, not a dedicated query message
 ///
@@ -1611,18 +1608,17 @@ pub const RESUME_TEMPLATE_ELEMENT_CAP: usize = 64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RestartOffer {
-    /// The session's own conversation was captured and can be resumed:
-    /// Restart and Restart with are available, and restart fills the
-    /// session's resume command with that identity.
+    /// Plain Restart can resume the session's own conversation. Restart with
+    /// has its own restrictions, including the old Grok exclusion.
     Resume,
     /// The session's agent type reports conversations, but no conversation
     /// Farhelm can resume has been captured: the report never arrived, the
     /// harness was not set up to report, or what was captured cannot be
     /// verified as this session's own (an identity from before ownership
-    /// proofs, or a saved file that no longer matches). `#[default]` because
-    /// it is the safe reading for a session this build has not finished
-    /// classifying: defaulting toward `Resume` would risk exactly the
-    /// wrong-conversation resume R-3VMY2 forbids.
+    /// proofs, or a saved file that no longer matches). Also covers old Grok
+    /// when compatibility of the stored command is unproven, even with a
+    /// verified capture. Defaulting to a refusal until classification finishes
+    /// avoids the wrong-conversation resume R-3VMY2 forbids.
     #[default]
     NotCaptured,
     /// Farhelm has no conversation reporting for this session's agent: the
@@ -1635,8 +1631,14 @@ pub enum RestartOffer {
     NoResumeCommand,
 }
 
+/// An old Grok command can be incompatible even when the session has a capture.
+/// Keep the refusal independent of hook setup and timing. The app adds repair
+/// guidance where available and invites feedback.
+pub const OLD_GROK_RESTART_UNAVAILABLE: &str = "Restart unavailable. Farhelm can’t verify that Grok Build 2.x can reopen this conversation \
+     with the saved command and permissions.";
+
 impl RestartOffer {
-    /// Whether Restart (and Restart with) is available at all.
+    /// Whether plain Restart is available.
     pub fn can_restart(self) -> bool {
         matches!(self, RestartOffer::Resume)
     }
@@ -1676,6 +1678,8 @@ impl RestartOffer {
     /// conversation.
     ///
     /// The launch kind distinguishes a missing stored command from an explicit choice on a command launch.
+    /// Check the stored launch for old Grok first. Its shared integration kind cannot
+    /// distinguish a compatibility refusal ([`OLD_GROK_RESTART_UNAVAILABLE`]) from a missing report.
     pub fn unavailable_reason(
         self,
         kind: AgentKind,
@@ -1769,6 +1773,9 @@ pub enum RestartReadiness {
     FirstReply,
     /// After the first prompt with Farhelm's persistent hooks set up. Carries the name of the agent's Settings page.
     FirstPromptWithHooks(&'static str),
+    /// Unified Grok reports the ID at startup. The records needed for Restart
+    /// normally follow the first reply, or arrive at once on a successful load.
+    GrokBuild,
 }
 
 /// Who a [`RestartReadiness::clause`] is addressed to.
@@ -1788,13 +1795,15 @@ impl RestartReadiness {
     /// working. False for [`RestartReadiness::FirstReply`]: an agent's first
     /// reply can take as long as its first turn does, so no wait proves
     /// anything, and the supervisor's silent-hook notification (R-C7QWK)
-    /// is not recorded for such an agent.
+    /// is not recorded for such an agent. For Grok Build 2.x only the ID
+    /// is due by then, even during a long first turn.
     pub fn due_by_first_prompt(self) -> bool {
         match self {
             RestartReadiness::ShortlyAfterStart
             | RestartReadiness::AtStart
             | RestartReadiness::FirstPrompt
-            | RestartReadiness::FirstPromptWithHooks(_) => true,
+            | RestartReadiness::FirstPromptWithHooks(_)
+            | RestartReadiness::GrokBuild => true,
             RestartReadiness::FirstReply => false,
         }
     }
@@ -1817,6 +1826,17 @@ impl RestartReadiness {
             }
             (RestartReadiness::FirstReply, _) => {
                 "after the agent's first reply, once the conversation is saved"
+            }
+            (RestartReadiness::GrokBuild, _) => {
+                let timing = "once the saved records are verified, usually after the first reply for a new conversation \
+                              or on load for a saved one. Grok Build 2.x normally reports its ID at startup";
+                if wording == ReadinessWording::Neutral {
+                    return Cow::Owned(format!(
+                        "{timing} with Farhelm's hooks set up (Settings → Agents → {})",
+                        LaunchHarness::GrokBuild.display_name()
+                    ));
+                }
+                timing
             }
             (RestartReadiness::FirstPromptWithHooks(_), ReadinessWording::ToTheUser) => {
                 "after your first prompt"
@@ -1863,8 +1883,8 @@ crate::enum_with_all! {
         /// accepted for the other, and neither may pass as a plain conversation
         /// id for the id-reporting kinds.
         Omp,
-        /// Grok's tracked native launch kind. Capture policy is added separately,
-        /// but this identity must survive launch snapshots now.
+        /// Both Grok choices share the hook setup and vendor word. The saved
+        /// launch identifies which reporting and Restart rules apply.
         Grok,
         /// Antigravity CLI with conversation reports from user-installed hooks.
         Antigravity,
@@ -1903,6 +1923,25 @@ pub enum WaitingAlertSupport {
 }
 
 impl AgentKind {
+    /// A legacy session predates the unified Grok choice. Its recorded kind is
+    /// all we have, and a generic kind cannot identify a particular program.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub(crate) const fn legacy_compatibility(self) -> launch::LaunchCompatibility {
+        match self {
+            Self::Grok => launch::LaunchCompatibility::OldGrok,
+            Self::Claude
+            | Self::Codex
+            | Self::Goose
+            | Self::Pi
+            | Self::Omp
+            | Self::Antigravity
+            | Self::AntigravityAcp
+            | Self::Muse
+            | Self::Custom
+            | Self::Generic => launch::LaunchCompatibility::Ordinary,
+        }
+    }
+
     /// Whether the agent discovers Farhelm's conversation hooks from a dedicated file in its own configuration.
     /// The setting and launch prompt use this same answer for agent and declared command launches.
     ///
@@ -1978,6 +2017,8 @@ impl AgentKind {
     /// The agent's name as Farhelm shows it to people ("Claude", "Codex",
     /// "OMP", …), the one the session launcher and the documentation use, or
     /// `None` for [`AgentKind::Generic`], which names no particular agent.
+    /// Grok names the offered choice. Use [`SessionLaunch::integration_display_name`] for
+    /// a session label because the integration kind alone preserves no version.
     #[warn(clippy::wildcard_enum_match_arm)]
     pub fn display_name(self) -> Option<&'static str> {
         match self {
@@ -1986,7 +2027,7 @@ impl AgentKind {
             AgentKind::Goose => Some("Goose"),
             AgentKind::Pi => Some("Pi"),
             AgentKind::Omp => Some("OMP"),
-            AgentKind::Grok => Some("Grok"),
+            AgentKind::Grok => Some(LaunchHarness::GrokBuild.display_name()),
             AgentKind::Antigravity => Some("Antigravity"),
             AgentKind::AntigravityAcp => Some("Antigravity (ACP)"),
             AgentKind::Muse => Some("Muse"),
@@ -2009,7 +2050,9 @@ impl AgentKind {
     /// nothing in a session's listing tells those apart from waiting, which
     /// is why the app's wording invites feedback when Restart never comes.
     /// The timings come from each agent's reporter (see `agent_kind`'s
-    /// per-kind modules and its reporter assets).
+    /// per-kind modules and its reporter assets). Grok's timing applies
+    /// to the unified choice. An old Grok session needs a separate
+    /// compatibility decision before any timing can apply.
     #[warn(clippy::wildcard_enum_match_arm)]
     pub fn restart_readiness(self) -> Option<RestartReadiness> {
         match self {
@@ -2025,8 +2068,8 @@ impl AgentKind {
             AgentKind::Pi | AgentKind::Omp => Some(RestartReadiness::FirstReply),
             // The protocol names the conversation when the session is created, before any prompt.
             AgentKind::AntigravityAcp => Some(RestartReadiness::AtStart),
-            // Both manual integrations report on the first prompt when the user installed hooks.
-            AgentKind::Grok | AgentKind::Antigravity => self
+            AgentKind::Grok => Some(RestartReadiness::GrokBuild),
+            AgentKind::Antigravity => self
                 .display_name()
                 .map(RestartReadiness::FirstPromptWithHooks),
             // The custom agent's caller decides when to report.
@@ -3116,8 +3159,9 @@ pub struct AgentSession {
     pub title: String,
     pub cwd: String,
     /// What is running, as a DELIBERATELY NON-SECRET label: the word for
-    /// the integrated agent kind the supervisor recorded (`claude`,
-    /// `codex`, `goose`, `pi`, `omp`, `grok`); otherwise `custom`.
+    /// the integrated agent kind the supervisor recorded, or `custom`.
+    /// Only an explicit unified Grok selection or declaration yields `grok-build`.
+    /// A Grok kind on its own retains the old `grok` label.
     ///
     /// Nothing derived from the invocation ever appears here, and that is
     /// the field's whole contract rather than an economy of space. Users put
@@ -4304,10 +4348,10 @@ pub enum ControlMsg {
     /// copy: without `named_start`, anything but [`RestartOffer::Resume`] is refused with
     /// `Conflict` naming the reason, and the client is expected to refresh
     /// its `SessionInfo` and re-present the changed state rather than retry
-    /// blindly. An agent Restart with may instead explicitly name its target;
-    /// that target is validated as an argument, never as captured identity.
-    /// There is no fresh restart and no fallback command (protocol 37 removed the
-    /// `mode` field that once chose between them).
+    /// blindly. An eligible agent Restart with may instead explicitly name
+    /// its target. That target is validated as an argument, never as captured
+    /// identity. Old Grok cannot use this route to bypass compatibility checks.
+    /// The request cannot ask for a fresh start or a fallback command.
     ///
     /// The handler stops a still-running agent when this request carries
     /// consent, reaps the prior run's descendants, relaunches into the
@@ -6373,12 +6417,15 @@ mod tests {
         );
     }
 
-    /// A not-yet-captured launch distinguishes missing consent, a failed installation, and ordinary first-prompt
+    /// A not-yet-captured launch distinguishes missing consent, a failed installation, and ordinary per-agent
     /// readiness. Both persistent hook agents use the same Settings route in the supervisor's refusal, and the
     /// terminal keeps the escaped host error as part of the same plain-text explanation.
     #[farhelm_testtrace::test]
     fn persistent_hooks_explain_restart_readiness_from_the_launch_result() {
-        for kind in [AgentKind::Grok, AgentKind::Antigravity] {
+        for (kind, timing) in [
+            (AgentKind::Grok, "after the first reply"),
+            (AgentKind::Antigravity, "after the first prompt"),
+        ] {
             let reason = |setup| {
                 RestartOffer::NotCaptured
                     .unavailable_reason(kind, LaunchKind::Agent, false, setup)
@@ -6389,7 +6436,7 @@ mod tests {
             assert!(missing.contains(&format!("Settings → Agents → {agent}")));
             assert!(missing.contains("start a new session"));
             let installed = reason(&PersistentHookSetup::Installed);
-            assert!(installed.contains("after the first prompt"), "{installed}");
+            assert!(installed.contains(timing), "{installed}");
             let failed = reason(&PersistentHookSetup::Failed {
                 reason: "تعذّر\u{202e}".into(),
             });
@@ -6399,6 +6446,26 @@ mod tests {
                     "Farhelm could not set up its {agent} conversation hooks (تعذّر<U+202E>). Replace starts the session over"
                 )
             );
+        }
+    }
+
+    /// A long first turn can delay the saved records indefinitely. Only the ID
+    /// is due by the first prompt, and both audiences need to know when a new
+    /// or loaded conversation normally becomes resumable.
+    #[farhelm_testtrace::test]
+    fn grok_build_reports_its_id_before_a_new_conversation_can_resume() {
+        let timing = AgentKind::Grok.restart_readiness().unwrap();
+        assert!(timing.due_by_first_prompt());
+        for wording in [ReadinessWording::Neutral, ReadinessWording::ToTheUser] {
+            let clause = timing.clause(wording);
+            for fact in [
+                "ID at startup",
+                "saved records",
+                "after the first reply",
+                "on load",
+            ] {
+                assert!(clause.contains(fact), "{clause}");
+            }
         }
     }
 
@@ -6600,6 +6667,8 @@ mod tests {
     /// cannot decode the event's tag and lacks the field.
     /// Version 100 makes `new_conversation` discard queued prompts even when the conversation stays open. The bytes
     /// are unchanged, but a version 99 supervisor would refuse the same input and keep the prompts (R-BHMV9).
+    /// Version 101 adds the `grok-build` launch tag. Older peers cannot decode it
+    /// and an older supervisor can start the retired `grok` choice.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -6610,8 +6679,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_100() {
-        assert_eq!(PROTOCOL_VERSION, 100);
+    fn protocol_version_is_pinned_at_101() {
+        assert_eq!(PROTOCOL_VERSION, 101);
     }
 
     /// Discovery is a read-only relay with a fixed reply tag and only the fields needed to choose

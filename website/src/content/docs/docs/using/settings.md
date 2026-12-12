@@ -112,9 +112,10 @@ Choose your agent under **Agents**. Every agent has a page, including agents wit
 a directory-trust switch have it on their own page, alongside the switch for their hint above the terminal where
 available. [Workspace trust](/docs/using/start-a-session/#workspace-trust)
 
-[Grok](/docs/agents/grok/#setup) and [Antigravity](/docs/agents/antigravity/#set-up-restart) have their own **Set up
-conversation hooks on all hosts** switches. **Show the hook setup prompt and hint** restores the offer in the launcher
-and the hint above sessions started without setup.
+[Grok Build 2.x](/docs/agents/grok/#setup) and [Antigravity](/docs/agents/antigravity/#set-up-restart) have their own
+**Set up conversation hooks on all hosts** switches. Both start off. Turning setup off leaves installed hooks in place
+and they can still report. **Show the hook setup prompt and hint** restores the offer in the launcher and the hint above
+sessions started without setup. Grok Build 2.x keeps both choices from your previous Grok settings.
 
 The experimental [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) has a page of its own that says it is
 experimental and has nothing to set up: it needs neither conversation hooks nor a directory-trust switch.

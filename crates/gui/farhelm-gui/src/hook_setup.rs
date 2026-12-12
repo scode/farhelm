@@ -37,13 +37,19 @@ impl HookAgent {
         }
     }
 
+    /// The launcher can still hold an old Grok choice during repair. Sharing the hook file with
+    /// Grok Build doesn't make that choice eligible for a setup offer.
     pub(crate) fn for_harness(harness: LaunchHarness) -> Option<Self> {
+        if harness.is_retired() {
+            return None;
+        }
         Self::for_kind(harness.agent_kind())
     }
 
+    /// Settings has one page per offered agent. Both generations of Grok use the same route and dismissal.
     pub(crate) const fn harness(self) -> LaunchHarness {
         match self {
-            Self::Grok => LaunchHarness::Grok,
+            Self::Grok => LaunchHarness::GrokBuild,
             Self::Antigravity => LaunchHarness::Antigravity,
         }
     }

@@ -155,6 +155,55 @@ fn cursor_bulk_replace_is_refused_even_when_confirmations_are_skipped(cx: &mut T
     cursor_batch(cx, true);
 }
 
+/// An old session's missing capture mustn't turn into a batch Replace, nor a stale offer into a Restart.
+/// Only the resumable Grok Build session gets a request. The old rows keep their marks for individual repair.
+#[gpui::test]
+fn marked_old_grok_needs_an_edit_even_when_confirmations_are_skipped(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open_list(
+        cx,
+        snapshot(
+            &[
+                (
+                    ended("a").grok_agent("grok").restart_offer("not_captured"),
+                    0,
+                ),
+                (ended("b").old_grok_command().restart_offer("resume"), 0),
+                (ended("c").legacy_grok().restart_offer("resume"), 0),
+                (
+                    ended("d").grok_agent("grok-build").restart_offer("resume"),
+                    0,
+                ),
+            ],
+            true,
+        ),
+    );
+    requests(&mut fake);
+    mark(
+        cx,
+        &[
+            "session-row-a",
+            "session-row-b",
+            "session-row-c",
+            "session-row-d",
+        ],
+    );
+    assert_eq!(count(cx).as_deref(), Some("4 marked"));
+    test_support::click(cx, START_ID);
+    test_support::settle(cx);
+    let sent = settle_queries(&mut fake);
+    assert_eq!(paths(&sent), ["/api/sessions/d/restart"]);
+    fake.reply(sent[0].id, 200, Some(json!({})));
+    test_support::settle(cx);
+    assert!(settle_queries(&mut fake).is_empty());
+    assert!(!super::marking_tests::stored(&list, "d", cx));
+    for key in ["a", "b", "c"] {
+        let line =
+            label_of(cx, &format!("session-outcome-{key}")).expect("individual repair guidance");
+        assert!(line.contains("Replace with"), "{line}");
+        assert!(super::marking_tests::stored(&list, key, cx));
+    }
+}
+
 /// Skipping questions can't recover missing launch choices. Even then, a legacy session can resume if it kept
 /// a resume command and captured its conversation. Only that session should start and lose its mark.
 #[gpui::test]

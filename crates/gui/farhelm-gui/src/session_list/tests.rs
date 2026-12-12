@@ -226,6 +226,39 @@ impl Fixture {
         })
     }
 
+    /// Both generations use the same integration and program name. Keep even the stand-in resume command
+    /// identical so a test can distinguish them only by the stored selection.
+    pub(crate) fn grok_agent(self, harness: &str) -> Self {
+        self.launch(json!({
+            "kind": "agent",
+            "selection": {"harness": harness, "permissions": "guarded"},
+            "start": ["grok", "{farhelm_args}"],
+            "resume": ["grok", "--resume", "{conversation}", "{farhelm_args}"],
+        }))
+        .invocation("grok")
+        .agent_kind("grok")
+    }
+
+    /// The command's declaration is the only evidence of the selected agent behind this wrapper.
+    pub(crate) fn old_grok_command(self) -> Self {
+        self.launch(json!({
+            "kind": "command", "command": "wrapped-agent {farhelm_args}", "yolo": false,
+            "agent": "grok", "resume": "wrapped-agent --load {conversation} {farhelm_args}",
+        }))
+        .invocation("wrapped-agent")
+        .agent_kind("grok")
+    }
+
+    /// A legacy row can carry a resume command but only records the integration kind. It predates Grok Build.
+    pub(crate) fn legacy_grok(self) -> Self {
+        self.launch(json!({
+            "kind": "legacy", "invocation": "grok", "agent_kind": "grok",
+            "resume_template": ["grok", "--resume", "{conversation}"],
+        }))
+        .invocation("grok")
+        .agent_kind("grok")
+    }
+
     /// A stored Cursor launch with no recorded permission. The supervisor reports generic activity
     /// for both this launch and a command declaring Cursor, so only the launch itself can identify the agent.
     pub(crate) fn cursor_agent(self) -> Self {

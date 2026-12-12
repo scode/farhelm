@@ -32,8 +32,9 @@
 //! this file's second test, the three lifecycle verbs
 //! (`rename`/`stop`), each verified against the real,
 //! post-mutation state the desktop app's own REST call would see. The
-//! upgrade case seeds the supervisor directly with launches a previous
-//! helm could send, then starts the same real stack on its state.
+//! upgrade cases restore previous releases' launches before starting the
+//! same real stack on that state. Grok's old type is decode-only, so that
+//! case restores it on disk between supervisors.
 //!
 //! # Why no terminal is opened on the asking session
 //!
@@ -638,10 +639,11 @@ fn omit_saved_permission(state: &std::path::Path, session: &str) {
 
 /// Older instructions can still reach a running agent. Refuse with a remedy
 /// even if a GUI is available and nobody answers its approval cards.
-async fn assert_cursor_cli_refusal(
+async fn assert_cli_refusal(
     state: &std::path::Path,
     session: &str,
     args: &[&str],
+    reason: &str,
     remedy: &str,
 ) {
     let token = session_token(state, session).await;
@@ -655,10 +657,21 @@ async fn assert_cursor_cli_refusal(
     assert!(
         !output.status.success()
             && output.stdout.is_empty()
-            && refusal.contains("Cursor is no longer offered")
+            && refusal.contains(reason)
             && refusal.contains(remedy),
         "{args:?}: {output:?}",
     );
+}
+
+/// Cursor has one refusal across all verbs. Grok's Restart refusal also
+/// has to distinguish an unverified conversation from a retired choice.
+async fn assert_cursor_cli_refusal(
+    state: &std::path::Path,
+    session: &str,
+    args: &[&str],
+    remedy: &str,
+) {
+    assert_cli_refusal(state, session, args, "Cursor is no longer offered", remedy).await;
 }
 
 /// An old helm could start either kind of Cursor session. After the supervisor
@@ -882,6 +895,440 @@ async fn retired_cursor_sessions_survive_adoption_without_permitting_new_launche
     );
 }
 
+/// Prepare three live terminals with the same executable and three
+/// historical launches to restore between supervisors. Legacy rows have
+/// only the integration kind, and an integrated legacy row requires a
+/// resume template even though this release can't use it.
+async fn saved_grok_sessions(
+    h: &Harness,
+    fixture: &crate::structured_launches::FakeHarness,
+) -> Vec<SessionInfo> {
+    use farhelm_proto::{AgentKind, SessionLaunch};
+    use serde_json::json;
+
+    let executable = fixture.grok_program();
+    let program = shell_words::quote(executable.to_str().unwrap());
+    let start = format!("{program} --no-leader --permission-mode auto");
+    let authored = format!("SYNTHETIC_KEY=private-value {start}");
+    let mut saved = Vec::new();
+    for (invocation, launch) in [
+        (
+            &start,
+            serde_json::from_value(json!({
+                "kind": "agent", "selection": {"harness": "grok", "permissions": "guarded"},
+                "start": [executable, "--no-leader", "--permission-mode", "auto", "{farhelm_args}"],
+                "resume": [executable, "--no-leader", "--permission-mode", "auto",
+                           "--resume", "{conversation}", "{farhelm_args}"],
+            }))
+            .unwrap(),
+        ),
+        (
+            &authored,
+            declared_command(
+                &format!("{authored} {{farhelm_args}}"),
+                LaunchHarness::Grok,
+                Some(&format!(
+                    "{authored} --resume {{conversation}} {{farhelm_args}}"
+                )),
+            ),
+        ),
+        (
+            &start,
+            SessionLaunch::Legacy {
+                agent_kind: AgentKind::Grok,
+                invocation: start.clone(),
+                resume_template: Some(vec![
+                    executable.to_str().unwrap().into(),
+                    "--no-leader".into(),
+                    "--permission-mode".into(),
+                    "auto".into(),
+                    "--resume".into(),
+                    "{conversation}".into(),
+                ]),
+            },
+        ),
+    ] {
+        let mut session = h
+            .client
+            .create_session_with_extras(
+                fixture.work().to_str().unwrap(),
+                SessionLaunch::plain_command(invocation),
+                Some("saved".into()),
+                WIDE_COLS,
+                ROWS,
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        let argv =
+            crate::structured_launches::observed_argv(h, &session.id, saved.len() as u32 + 1).await;
+        assert_eq!(argv, "--no-leader --permission-mode auto");
+        session.launch = launch;
+        saved.push(session);
+    }
+    saved
+}
+
+/// Restore the pre-upgrade data only after the first supervisor has
+/// released the state directory. The live hosts keep serving those IDs.
+fn seed_grok_launches(state: &std::path::Path, saved: &[SessionInfo]) {
+    let db = farhelm_supervisor::db::open_private_existing(
+        &state.join("supervisor.db"),
+        "saved Grok launches",
+    )
+    .unwrap();
+    for session in saved {
+        let launch = serde_json::to_string(&session.launch).unwrap();
+        assert_eq!(
+            db.execute(
+                "UPDATE sessions SET session_launch = ?1 WHERE id = ?2",
+                [&launch, &session.id]
+            )
+            .unwrap(),
+            1
+        );
+    }
+}
+
+/// A registration predating the built-in is still distinct from it. A
+/// template that chose old Grok also predates the switch and must remain
+/// readable even though the current editor won't save it.
+async fn seed_grok_catalog(state: &std::path::Path) {
+    let path = state.join("helm.db");
+    drop(farhelm_helm::store::HelmStore::open(&path).await.unwrap());
+    let db = farhelm_supervisor::db::open_private_existing(&path, "saved Grok catalog").unwrap();
+    db.execute_batch(r#"
+        INSERT INTO custom_agents (id, spec_json, created_at, updated_at) VALUES
+            ('grok-build', '{"id":"grok-build","display_name":"Earlier custom","command":"/bin/false",
+             "supports_resumption":false,"supports_reporting":false}', 1, 1);
+        INSERT INTO launch_templates (name, fields_json, updated_at) VALUES
+            ('old', '{"kind":"agent","agent":"grok"}', 1),
+            ('current', '{"kind":"agent","agent":"grok-build"}', 2);
+    "#).unwrap();
+}
+
+/// Earlier instructions and stale clients can still ask for a retired
+/// choice. Even with a GUI present for approvals, refuse copies before
+/// asking and retain the original launch and terminal through the upgrade.
+/// A choice made explicitly with the new CLI word must start the built-in
+/// despite a registration with that ID.
+#[farhelm_testtrace::test]
+async fn grok_generations_survive_adoption_without_permitting_old_launches() {
+    use farhelm_proto::{AgentKind, RestartOffer, ui_channel::SessionList};
+    use serde_json::json;
+
+    let fixture = fake_harness();
+    let cwd = fixture.work().to_str().unwrap();
+    let h = harness_with_seams(SupervisorTimeouts::default(), scopeless_seams()).await;
+    let saved = saved_grok_sessions(&h, &fixture).await;
+    let Harness {
+        state,
+        client,
+        sup,
+        _slot,
+    } = h;
+    retire_supervisor(state.path(), sup, client).await;
+    seed_grok_launches(state.path(), &saved);
+    seed_grok_catalog(state.path()).await;
+    let supervisor = supervisor_process_on_state(state, fixture.grok_environment()).await;
+    let state = supervisor.state.path();
+    let helm = start_helm(state).await;
+    let client = helm.client();
+    await_local_host(&client, &helm.base).await;
+    let sessions = format!("{}/api/sessions", helm.base);
+    let listing = wait_for_listing_with(
+        || async { Ok(serde_json::from_value(get_json(&client, &sessions).await)?) },
+        45,
+        "three adopted Grok terminals",
+        |list: &SessionList| {
+            list.sessions.len() == saved.len()
+                && list.sessions.iter().all(|row| row.info.status.is_live())
+        },
+    )
+    .await;
+    let adopted = |id: &str| {
+        &listing
+            .sessions
+            .iter()
+            .find(|row| bare_session_id(&row.info.id) == id)
+            .unwrap()
+            .info
+    };
+    let asker = &adopted(&saved[2].id).id;
+    let store = SessionStore::open(&state.join("supervisor.db"), false)
+        .await
+        .unwrap();
+    let before = store.known_session_ids().await.unwrap();
+    let _gui = hold_gui_socket(&helm, &helm.secret, "/api/ui").await;
+    let retired = "Grok (old) is no longer offered";
+
+    for (index, original) in saved.iter().enumerate() {
+        let source = adopted(&original.id);
+        assert_eq!(source.launch, original.launch);
+        assert_eq!(source.launch.agent_kind(), AgentKind::Grok);
+        assert!(source.launch.has_resume());
+        assert_eq!(source.restart_offer, RestartOffer::NotCaptured);
+        let generation = store
+            .session(&original.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .generation;
+        // Legacy already refuses copies for a different reason. Require
+        // the retirement remedy specifically for selections and declarations.
+        if source.launch.agent_type().is_some() {
+            assert_cli_refusal(
+                state,
+                asker,
+                &[
+                    "agent",
+                    "restart",
+                    "--session",
+                    &source.id,
+                    "--stop-if-running",
+                ],
+                "Grok Build 2.x",
+                "saved command and permissions",
+            )
+            .await;
+            assert_cli_refusal(
+                state,
+                &source.id,
+                &[
+                    "agent",
+                    "clone",
+                    "--source-session",
+                    &source.id,
+                    "--host",
+                    "this machine",
+                ],
+                retired,
+                "Replace with",
+            )
+            .await;
+            assert_cli_refusal(
+                state,
+                &source.id,
+                &["spawn", "--cwd", cwd, "--inherit-agent"],
+                retired,
+                "--agent",
+            )
+            .await;
+            let url = format!("{sessions}/{}/replace", source.id);
+            let (status, body) = post(&client, &url, json!({"confirm_yolo":true})).await;
+            assert!(
+                status.is_client_error() && body.contains(retired),
+                "{url}: {status} {body}"
+            );
+        }
+
+        // The edit and selector are valid for a new launch. Even a named
+        // Restart must refuse the saved launch for compatibility before it
+        // can stop the old agent, including one with only a legacy kind.
+        let url = format!("{sessions}/{}/restart", source.id);
+        for request in [
+            json!({"stop_if_running": true}),
+            json!({
+                "stop_if_running": true,
+                "with": {"harness": "grok-build"},
+                "conversation": "32dd66fe-4d16-44be-9aef-781504c2191d"
+            }),
+        ] {
+            let (status, body) = post(&client, &url, request).await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{url}: {body}");
+            assert_eq!(body, farhelm_proto::OLD_GROK_RESTART_UNAVAILABLE, "{url}");
+        }
+        let row = store.session(&original.id).await.unwrap().unwrap();
+        assert_eq!(row.generation, generation);
+        assert_eq!(row.launch, original.launch);
+        observed_argv_in_state(state, &original.id, index as u32 + 1).await;
+    }
+
+    // A later template would override the field, but the whole sequence
+    // has to fail on the first unavailable choice.
+    let templates_url = format!("{}/api/templates", helm.base);
+    let templates = get_json(&client, &templates_url).await;
+    assert_eq!(templates["templates"][1]["fields"]["agent"], "grok");
+    for (args, remedy) in [
+        (
+            &[
+                "agent",
+                "create",
+                "--host",
+                "this machine",
+                "--cwd",
+                cwd,
+                "--agent",
+                "grok",
+                "--idempotency-key",
+                "old-key",
+            ][..],
+            "--agent grok-build",
+        ),
+        (
+            &["spawn", "--cwd", cwd, "--agent", "grok"],
+            "--agent grok-build",
+        ),
+        (
+            &["agent", "template", "create", "retired", "--agent", "grok"],
+            "Choose another --agent",
+        ),
+        (
+            &[
+                "agent",
+                "create",
+                "--host",
+                "this machine",
+                "--cwd",
+                cwd,
+                "--template",
+                "old",
+                "--template",
+                "current",
+            ],
+            "agent",
+        ),
+    ] {
+        assert_cli_refusal(state, asker, args, retired, remedy).await;
+    }
+    for body in [
+        json!({"cwd":cwd, "launch":{"harness":"grok"}, "confirm_yolo":true}),
+        json!({"cwd":cwd, "command":{"agent":"grok","command":"grok --no-leader {farhelm_args}","yolo":false}}),
+    ] {
+        let (status, body) = post(&client, &sessions, body).await;
+        assert!(
+            status.is_client_error() && body.contains(retired),
+            "{status}: {body}"
+        );
+    }
+    assert_eq!(store.known_session_ids().await.unwrap(), before);
+    assert_eq!(get_json(&client, &templates_url).await, templates);
+    let cards = get_json(&client, &format!("{}/api/approvals", helm.base)).await;
+    assert_eq!(cards["approvals"], json!([]));
+
+    let token = session_token(state, asker).await;
+    let socket = state.join("supervisor.sock");
+    let agents = agent_command_args(&["agents"], asker, &token, &socket).await;
+    assert!(!agents.contains("/bin/false"), "{agents}");
+    let rows: Vec<_> = agents
+        .lines()
+        .filter(|line| line.starts_with("grok-build "))
+        .collect();
+    assert_eq!(rows.len(), 2, "{agents}");
+    assert!(
+        rows[0].contains("built-in") && rows[0].contains("Grok Build 2.x"),
+        "{agents}"
+    );
+    assert!(
+        rows[1].contains("custom") && rows[1].contains("Earlier custom"),
+        "{agents}"
+    );
+    allow_agents_without_asking(&client, &helm.base).await;
+    let target = "32dd66fe-4d16-44be-9aef-781504c2191d";
+    let args = [
+        "create",
+        "--host",
+        "this machine",
+        "--cwd",
+        cwd,
+        "--agent",
+        "grok-build",
+        "--conversation",
+        target,
+        "--prompt=--literal prompt",
+        "--idempotency-key",
+        "new-key",
+    ];
+    let created = agent_command_args(&args, asker, &token, &socket).await;
+    let id = created.trim();
+    assert_eq!(
+        agent_command_args(&args, asker, &token, &socket).await,
+        created
+    );
+    let argv = observed_argv_in_state(state, &bare_session_id(id), 4).await;
+    assert_eq!(
+        shell_words::split(&argv).unwrap(),
+        [
+            "--no-leader",
+            "--permission-mode",
+            "auto",
+            "--resume",
+            target,
+            "--",
+            "--literal prompt"
+        ]
+    );
+
+    let (status, body) = post(
+        &client,
+        &sessions,
+        json!({
+            "cwd": cwd,
+            "title": "declared",
+            "command": {
+                "command": "SYNTHETIC_KEY=private-value grok --no-leader {farhelm_args}",
+                "agent": "grok-build",
+                "yolo": false
+            }
+        }),
+    )
+    .await;
+    assert!(status.is_success(), "{body}");
+    let command: SessionInfo = serde_json::from_str(&body).unwrap();
+    observed_argv_in_state(state, &bare_session_id(&command.id), 5).await;
+    let table = agent_command_args(&["sessions"], asker, &token, &socket).await;
+    let json = agent_command_args(&["sessions", "--json"], asker, &token, &socket).await;
+    assert!(!table.contains("private-value") && !json.contains("private-value"));
+    let listing: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(listing["schema_version"], 8);
+    let rows = listing["reply"]["sessions"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    for (session, label) in saved
+        .iter()
+        .map(|s| (adopted(&s.id).id.as_str(), "grok"))
+        .chain([(id, "grok-build"), (command.id.as_str(), "grok-build")])
+    {
+        let row = rows.iter().find(|row| row["id"] == session).unwrap();
+        assert_eq!(row["agent"], label, "{row}");
+        let line = table.lines().find(|line| line.contains(session)).unwrap();
+        // The live local host has a single STATUS word, then OFFER.
+        assert_eq!(line.split_whitespace().rev().nth(2), Some(label), "{line}");
+        let offer = if session == command.id {
+            "no-resume-command"
+        } else {
+            "not-captured"
+        };
+        assert_eq!(line.split_whitespace().next_back(), Some(offer), "{line}");
+    }
+
+    // The executable can change after a session starts. A named Restart
+    // with needs no capture, so a refusal here has to come from the probe.
+    let bare_id = bare_session_id(id);
+    let initial = store.session(&bare_id).await.unwrap().unwrap();
+    assert!(initial.launch.is_grok_build());
+    let probe = fixture.downgrade_grok();
+    let (status, body) = post(
+        &client,
+        &format!("{sessions}/{id}/restart"),
+        json!({
+            "stop_if_running":true,"with":{"harness":"grok-build"},"conversation":target,
+        }),
+    )
+    .await;
+    assert!(
+        status.is_client_error() && body.contains("Grok Build 2.x"),
+        "{status}: {body}"
+    );
+    assert!(
+        probe.try_exists().unwrap(),
+        "the replacement was never probed"
+    );
+    let retained = store.session(&bare_id).await.unwrap().unwrap();
+    assert_eq!(retained.generation, initial.generation);
+    assert_eq!(retained.launch, initial.launch);
+    assert_eq!(observed_argv_in_state(state, &bare_id, 4).await, argv);
+}
+
 /// The catalog supplies both start commands and the reporting flag. A CLI named start follows the host's YOLO
 /// rule, and after deletion only the already compiled session can restart on its reported conversation.
 #[farhelm_testtrace::test]
@@ -970,7 +1417,7 @@ while read -r ignored; do :; done
             "pi",
             "omp",
             "open_code",
-            "grok",
+            "grok-build",
             "antigravity",
             "antigravity-acp",
             "bash",
@@ -982,6 +1429,11 @@ while read -r ignored; do :; done
     assert!(built_ins.iter().all(|agent| agent["kind"] == "built_in"));
     assert_eq!(built_ins[0]["supports_named_conversation"], true);
     assert_eq!(built_ins[0]["supports_initial_prompt"], true);
+    assert_eq!(built_ins[7]["display_name"], "Grok Build 2.x");
+    assert_eq!(built_ins[7]["supports_named_conversation"], true);
+    assert_eq!(built_ins[7]["supports_initial_prompt"], true);
+    assert_eq!(built_ins[7]["supports_model"], false);
+    assert_eq!(built_ins[7]["supports_effort"], false);
     assert_eq!(
         custom,
         &serde_json::json!({

@@ -15,8 +15,8 @@ fn uses_openrouter(harness: LaunchHarness) -> bool {
     use LaunchHarness::*;
     match harness {
         Goose | Pi | Omp => true,
-        Claude | Codex | Antigravity | Muse | Cursor | OpenCode | Grok | Bash | Zsh | Custom
-        | AntigravityAcp => false,
+        Claude | Codex | Antigravity | Muse | Cursor | OpenCode | GrokBuild | Grok | Bash | Zsh
+        | Custom | AntigravityAcp => false,
     }
 }
 
@@ -139,8 +139,8 @@ fn model_cols(harness: LaunchHarness) -> u16 {
     use LaunchHarness::*;
     match harness {
         Muse => MUSE_MODEL_COLS,
-        Claude | Codex | Antigravity | Cursor | OpenCode | Goose | Pi | Omp | Grok | Bash | Zsh
-        | Custom | AntigravityAcp => COLS,
+        Claude | Codex | Antigravity | Cursor | OpenCode | Goose | Pi | Omp | GrokBuild | Grok
+        | Bash | Zsh | Custom | AntigravityAcp => COLS,
     }
 }
 
@@ -156,8 +156,8 @@ fn startup_interruption(
         Codex => model
             .is_some_and(|id| codex_retirement_prompt(screen, id))
             .then_some("Codex asks whether to switch models before drawing the composer"),
-        Claude | Antigravity | Muse | Cursor | OpenCode | Goose | Pi | Omp | Grok | Bash | Zsh
-        | Custom | AntigravityAcp => None,
+        Claude | Antigravity | Muse | Cursor | OpenCode | Goose | Pi | Omp | GrokBuild | Grok
+        | Bash | Zsh | Custom | AntigravityAcp => None,
     }
 }
 
@@ -221,7 +221,7 @@ fn screen_proves_model(harness: LaunchHarness, screen: &str, expected: Option<&s
                 })
                 .is_some_and(|model| display_matches(model, id))
         }),
-        Cursor | Grok | Bash | Zsh | Custom | AntigravityAcp => false,
+        Cursor | GrokBuild | Grok | Bash | Zsh | Custom | AntigravityAcp => false,
     })
 }
 

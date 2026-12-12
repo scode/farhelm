@@ -33,6 +33,53 @@ impl FakeHarness {
         self.work.path()
     }
 
+    /// A real helm compiles the bare name. Give both login and noninteractive
+    /// Bash the private profile in case the system login profile resets HOME.
+    /// Farhelm prepends its own directory, so check that one separately.
+    pub(crate) fn grok_environment(&self) -> [(&'static str, std::ffi::OsString); 4] {
+        assert!(
+            !std::path::Path::new(farhelm_bin())
+                .with_file_name("grok")
+                .try_exists()
+                .unwrap()
+        );
+        [
+            ("HOME", self.login_home_with_setup("unset BASH_ENV")),
+            ("SHELL", self.bash_shell()),
+            (
+                "BASH_ENV",
+                self.home.path().join(".bash_profile").into_os_string(),
+            ),
+            ("GROK_HOME", self.home.path().join(".grok").into_os_string()),
+        ]
+    }
+
+    /// An absolute path also works on a supervisor with no private PATH.
+    pub(crate) fn grok_program(&self) -> std::path::PathBuf {
+        self.bin.path().join("grok")
+    }
+
+    /// Replace the executable while its previous child is answering input.
+    /// Only a probe of this replacement leaves the returned marker, so an
+    /// unrelated refusal can't satisfy a pre-stop compatibility check.
+    pub(crate) fn downgrade_grok(&self) -> std::path::PathBuf {
+        let marker = self.bin.path().join("downgrade-probed");
+        assert!(!marker.try_exists().unwrap());
+        std::fs::write(
+            self.grok_program(),
+            format!(
+                r#"#!/bin/sh
+[ "$#" = 1 ] && [ "$1" = --version ] || exit 91
+: > {} || exit 92
+printf '%s\n' 'grok 1.0.106'
+"#,
+                shell_words::quote(marker.to_str().unwrap()),
+            ),
+        )
+        .unwrap();
+        marker
+    }
+
     /// Configure the fixture-owned login home to find these fake harnesses.
     ///
     /// The production launcher deliberately uses a login shell, which may
@@ -92,9 +139,10 @@ impl FakeHarness {
                     LaunchHarness::Pi => "pi",
                     LaunchHarness::Omp => "omp",
                     LaunchHarness::OpenCode => "opencode",
-                    LaunchHarness::Grok => "grok",
+                    LaunchHarness::GrokBuild => "grok",
                     LaunchHarness::Antigravity => "agy",
                     LaunchHarness::Cursor
+                    | LaunchHarness::Grok
                     | LaunchHarness::Bash
                     | LaunchHarness::Zsh
                     | LaunchHarness::Custom
@@ -113,7 +161,7 @@ impl FakeHarness {
             "--record-home".to_string(),
             self.home.path().to_string_lossy().into_owned(),
         ];
-        if selection.harness == LaunchHarness::Grok {
+        if selection.harness.is_grok_build() {
             // The compiler owns exact ordering; this process fixture pins the
             // ownership flag's survival through the supervisor boundary.
             argv.push("--no-leader".to_string());
@@ -138,6 +186,7 @@ impl FakeHarness {
                 LaunchHarness::Cursor
                 | LaunchHarness::OpenCode
                 | LaunchHarness::Grok
+                | LaunchHarness::GrokBuild
                 | LaunchHarness::Bash
                 | LaunchHarness::Zsh
                 | LaunchHarness::Custom
@@ -168,6 +217,7 @@ impl FakeHarness {
                 LaunchHarness::OpenCode => unreachable!("OpenCode has no supported effort"),
                 LaunchHarness::Cursor => unreachable!("Cursor has no supported effort"),
                 LaunchHarness::Grok
+                | LaunchHarness::GrokBuild
                 | LaunchHarness::Bash
                 | LaunchHarness::Zsh
                 | LaunchHarness::Custom
@@ -183,8 +233,9 @@ impl FakeHarness {
                     Some("--dangerously-skip-permissions")
                 }
                 LaunchHarness::OpenCode => Some("--auto"),
-                LaunchHarness::Grok => Some("--always-approve"),
+                LaunchHarness::GrokBuild => Some("--always-approve"),
                 LaunchHarness::Cursor
+                | LaunchHarness::Grok
                 | LaunchHarness::Goose
                 | LaunchHarness::Pi
                 | LaunchHarness::Omp
@@ -264,10 +315,21 @@ fi"#;
     ] {
         let executable = bin.path().join(name);
         let counter = bin.path().join(format!("{name}.generation"));
+        // A version probe precedes the first real invocation. Counting it
+        // as a launch would hide both missing and duplicate generations.
+        let probe = if name == "grok" {
+            r#"if [ "$#" = 1 ] && [ "$1" = --version ]; then
+  printf '%s\n' 'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]'
+  exit 0
+fi"#
+        } else {
+            ""
+        };
         std::fs::write(
             &executable,
             format!(
                 r#"#!/bin/sh
+{probe}
 counter={}
 generation=0
 if [ -f "$counter" ]; then
@@ -348,7 +410,7 @@ pub(crate) fn fake_agent_launch(
         LaunchHarness::Codex | LaunchHarness::Muse => Some(&["resume"]),
         LaunchHarness::Goose => Some(&["--resume", "--session-id"]),
         LaunchHarness::Pi => Some(&["--session"]),
-        LaunchHarness::Omp | LaunchHarness::Grok => Some(&["--resume"]),
+        LaunchHarness::Omp | LaunchHarness::Grok | LaunchHarness::GrokBuild => Some(&["--resume"]),
         LaunchHarness::Antigravity => Some(&["--conversation"]),
         LaunchHarness::Cursor
         | LaunchHarness::OpenCode
@@ -652,7 +714,7 @@ fn decode_generation_argv(observed: &[u8], session: &str, generation: u32) -> Ge
 /// unit tests own the exact vendor flag spellings and quoting grammar.
 fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
     let words = shell_words::split(argv).expect("fake executable printed shell-safe argv");
-    if selection.harness == LaunchHarness::Grok {
+    if selection.harness.is_grok_build() {
         assert!(
             words.iter().any(|word| word == "--no-leader"),
             "Grok's tracked ownership flag must reach the executable: {words:?}"
@@ -670,6 +732,7 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
             LaunchHarness::OpenCode
             | LaunchHarness::Cursor
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom
@@ -702,6 +765,7 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
             LaunchHarness::OpenCode => unreachable!("OpenCode has no supported effort"),
             LaunchHarness::Cursor => unreachable!("Cursor has no supported effort"),
             LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom
@@ -718,6 +782,7 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
             LaunchHarness::OpenCode => unreachable!("OpenCode has no supported effort"),
             LaunchHarness::Cursor => unreachable!("Cursor has no supported effort"),
             LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom
@@ -768,8 +833,9 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
             LaunchHarness::Codex | LaunchHarness::Muse => "--yolo",
             LaunchHarness::Claude | LaunchHarness::Antigravity => "--dangerously-skip-permissions",
             LaunchHarness::OpenCode => "--auto",
-            LaunchHarness::Grok => "--always-approve",
+            LaunchHarness::GrokBuild => "--always-approve",
             LaunchHarness::Cursor
+            | LaunchHarness::Grok
             | LaunchHarness::Goose
             | LaunchHarness::Pi
             | LaunchHarness::Omp
@@ -865,7 +931,7 @@ async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_gene
         LaunchHarness::Codex,
         LaunchHarness::Claude,
         LaunchHarness::Muse,
-        LaunchHarness::Grok,
+        LaunchHarness::GrokBuild,
         LaunchHarness::Antigravity,
     ];
 
@@ -900,7 +966,7 @@ async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_gene
         LaunchSelection {
             custom_agent: None,
             permission_flags: None,
-            harness: LaunchHarness::Grok,
+            harness: LaunchHarness::GrokBuild,
             model: None,
             effort: None,
             permissions: Some(LaunchPermission::Yolo),
@@ -975,10 +1041,7 @@ async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_gene
 
         // The Grok and Antigravity fixtures have a resume command but
         // have not reported an identity.
-        if matches!(
-            selection.harness,
-            LaunchHarness::Grok | LaunchHarness::Antigravity
-        ) {
+        if created.launch.agent_kind().offers_persistent_hooks() {
             assert_eq!(live.restart_offer, farhelm_proto::RestartOffer::NotCaptured);
             assert_restart_refused(&h, &created.id).await;
         }
@@ -1016,6 +1079,116 @@ async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_gene
         .expect("the explicitly created Muse session is listed");
     assert_eq!(muse.id, explicit_muse_id);
     assert_restart_refused(&h, &muse.id).await;
+}
+
+/// A crash between reservation and launch must not move hook consent in
+/// either direction. Retrying with the opposite setting makes the original
+/// decision observable in both the installed file and the stored outcome.
+#[farhelm_testtrace::test]
+async fn grok_build_retries_use_the_hook_consent_accepted_before_the_crash() {
+    use farhelm_proto::PersistentHookSetup;
+
+    for granted in [false, true] {
+        let fixture = fake_harness();
+        let home = fixture.home.path();
+        let grok = home.join("private-grok");
+        let hooks = grok.join("hooks/farhelm.json");
+        let seams = || SupervisorSeams {
+            user_home: Some(home.to_owned()),
+            grok_home: Some(grok.clone()),
+            ..scopeless_seams()
+        };
+        let h = harness_with_seams(
+            SupervisorTimeouts::default(),
+            SupervisorSeams {
+                faults: FaultHooks {
+                    create_crash: Some(crate::boot_id_durable_outcome::crash_at(
+                        CreateStage::AfterRecord,
+                    )),
+                    ..Default::default()
+                },
+                ..seams()
+            },
+        )
+        .await;
+        let launch = declared_command(
+            &format!(
+                "{} --no-leader {{farhelm_args}}",
+                shell_words::quote(fixture.grok_program().to_str().unwrap())
+            ),
+            LaunchHarness::GrokBuild,
+            None,
+        );
+        let extras = |consent| CreateExtras {
+            intent_key: Some("setup-retry".into()),
+            setup_persistent_hooks: consent,
+            ..Default::default()
+        };
+        let cwd = fixture.work().to_str().unwrap();
+        h.client
+            .create_session_with_extras(cwd, launch.clone(), None, WIDE_COLS, ROWS, extras(granted))
+            .await
+            .expect_err("crash before hook setup");
+        let store = SessionStore::open(&h.state.path().join("supervisor.db"), false)
+            .await
+            .unwrap();
+        let claim = store.reservation("setup-retry").await.unwrap().unwrap();
+        assert_eq!(claim.outcome, ReservationOutcome::Pending);
+        let row = store.session(&claim.session_id).await.unwrap().unwrap();
+        assert_eq!(row.outcome, LastOutcome::Launching);
+        assert_eq!(row.setup_persistent_hooks_on_create, granted);
+        assert!(!hooks.try_exists().unwrap());
+        drop(store);
+
+        let h = h
+            .restart_supervisor(|state| async move {
+                Supervisor::new_with_seams(
+                    &state,
+                    farhelm_bin().into(),
+                    SupervisorTimeouts::default(),
+                    seams(),
+                )
+                .await
+                .unwrap()
+            })
+            .await;
+        let retry = h
+            .client
+            .create_session_with_extras(
+                cwd,
+                launch.clone(),
+                None,
+                WIDE_COLS,
+                ROWS,
+                extras(!granted),
+            )
+            .await
+            .unwrap();
+        assert_eq!(retry.id, claim.session_id);
+        assert_eq!(retry.launch, launch);
+        assert_eq!(observed_argv(&h, &retry.id, 1).await, "--no-leader");
+        let stored = crate::host_restarts::stored_row(h.state.path(), &retry.id).await;
+        assert_eq!(stored.launch_hooked, granted);
+        assert_eq!(stored.setup_persistent_hooks_on_create, granted);
+        if granted {
+            assert_eq!(stored.persistent_hook_setup, PersistentHookSetup::Installed);
+            let config: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&hooks).unwrap()).unwrap();
+            let command = config["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+                .as_str()
+                .unwrap();
+            assert!(
+                command.ends_with("internal hook --vendor grok"),
+                "{command}"
+            );
+        } else {
+            assert_eq!(
+                stored.persistent_hook_setup,
+                PersistentHookSetup::NotRequested
+            );
+            assert!(!hooks.try_exists().unwrap());
+        }
+    }
 }
 
 /// A private login shell with no inherited inline setting. The wrapper

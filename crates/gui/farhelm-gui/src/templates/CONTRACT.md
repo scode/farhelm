@@ -2,7 +2,7 @@
 summary = "Launch templates in the GUI: one dispatcher for every origin, row search shared by the switcher and launcher, sequences and armed capture, batch application to the launcher's draft, save as template, the Templates dialog editor."
 depends = ["crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel"]
-implements = ["templates","templates-quick-launch","launcher-composer","keyboard-focus","desktop-chrome-and-ui","session-creation","settings-and-preferences","harness-shells","harness-cursor","launch-agent-options","helm-connection","hosts-ui","checkouts","environments-sandbox-sessions","environments-containers","launcher-flow","sessions-lifecycle"]
+implements = ["templates","templates-quick-launch","launcher-composer","keyboard-focus","desktop-chrome-and-ui","session-creation","settings-and-preferences","harness-shells","harness-cursor","harness-grok","launch-agent-options","helm-connection","hosts-ui","checkouts","environments-sandbox-sessions","environments-containers","launcher-flow","sessions-lifecycle"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/templates.rs"

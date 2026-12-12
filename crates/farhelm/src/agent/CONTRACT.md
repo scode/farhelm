@@ -2,7 +2,7 @@
 summary = "The CLI agents are taught: farhelm spawn and farhelm agent verbs, listings, instructions, the relay client."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor"]
 wire_depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-supervisor/src/service"]
-implements = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","open-url-and-tunnels","agent-integration","session-identity","sessions-restart","templates-quick-launch","harness-cursor","session-creation"]
+implements = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","open-url-and-tunnels","agent-integration","session-identity","sessions-restart","templates-quick-launch","harness-cursor","harness-custom","harness-grok","session-creation","session-view"]
 
 [[owns]]
 path = "crates/farhelm/src/agent_client.rs"
@@ -97,8 +97,8 @@ here add the command-line surface on top of them. Agents are taught this surface
   stays 8.
 - R-59EY3: Host rows carry an additive `tailscale` flag (schema stays 8); the table shows it as a last `TAILSCALE`
   column (`yes` or `no`), and `KIND` stays the host's kind.
-- R-7XYR0: A listed session's `agent` is its agent type's word (the one `--agent` takes, `antigravity-acp` included) or
-  `custom`, never a profile name.
+- R-7XYR0: A listed session's `agent` is its agent type's word (`antigravity-acp` included) or `custom`, never a profile
+  name. Unified Grok uses `grok-build`. Old Grok retains `grok`, which new launches refuse.
 - R-NW1CY: A session row's `OFFER` is `resume` or the reason Restart cannot resume (spellings in detail), and never
   discloses the template, the captured conversation locator or a live-stop recommendation.
 - R-Q21HW: The sessions listing's restart offer has no `fresh_only` or `fallback_template` value; `resume` keeps its
@@ -202,7 +202,8 @@ here add the command-line surface on top of them. Agents are taught this surface
 
 - R-ZZXEG: What agents were taught (`farhelm spawn`, the `farhelm agent` verbs, their flags and aliases, and the output
   agents are told to read) is part of the cross-version surface newer binaries keep accepting. The exceptions are the
-  refusals above, R-8TTK1 and the Cursor refusals in R-6W088. A new retirement is a decision to surface (R-V6CP2).
+  refusals above, R-8TTK1 and the Cursor and old Grok refusals in R-6W088. A new retirement is a decision to surface
+  (R-V6CP2).
 
 ## Rules
 
@@ -297,6 +298,7 @@ Antigravity (ACP)'s agent kind and launch harness share the word `antigravity-ac
 accepts.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_sessions_agent_is_its_agent_kind_or_custom,
+test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::grok_generations_survive_adoption_without_permitting_old_launches,
 test:crates/farhelm-proto/src/lib.rs::agent_kind_restart_and_terminal_selector_vocabulary_json_shapes_are_pinned
 
 ### R-NW1CY: The OFFER cell
@@ -641,7 +643,8 @@ type once a later release makes that ID a built-in type's word (R-8TTK1).
 Why: the instructions pointer and `farhelm agent instructions` put that text in the agent's context, and in a resumed
 conversation's, so the agent keeps typing and parsing what it was told after the binary behind it has changed.
 
-An agent taught to choose Cursor gets a refusal with a remedy, including when it tries to save that choice in a template
-(R-6W088).
+An agent taught to choose Cursor or old Grok gets a refusal with a remedy, including when it tries to save that choice
+in a template (R-6W088).
 
-enforced_by: review
+enforced_by: test:crates/farhelm/src/agent_instructions.rs::the_manual_distinguishes_grok_launch_and_restart_choices,
+review

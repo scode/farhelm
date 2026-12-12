@@ -29,8 +29,8 @@ seconds after it starts, and a Goose conversation as soon as it starts. If an
 [Antigravity (ACP)](#restart-an-antigravity-acp-session) agent can continue conversations at all, Farhelm captures its
 conversation as soon as the agent opens it, which it does as it starts. Claude saves nothing until your first prompt,
 so a Claude **Restart** before then starts Claude afresh in the same directory
-([Claude Code](/docs/agents/claude/#gotchas-and-quirks)). [Grok](/docs/agents/grok/#setup) and
-[Antigravity](/docs/agents/antigravity/#set-up-restart) report after your first prompt once Farhelm sets up their hooks.
+([Claude Code](/docs/agents/claude/#gotchas-and-quirks)). With hooks installed,
+[Antigravity](/docs/agents/antigravity/#set-up-restart) reports after your first prompt.
 A [custom agent](/docs/agents/custom-agents/) can be restarted once it reports its conversation, if it is registered
 with both **Supports session resumption** and **Supports session reporting**.
 When the tooltip directs you to **Settings → Agents**, turn on hook setup there and start a new session.
@@ -39,6 +39,12 @@ available. If it never comes, replace is how you start the session over. [Suppor
 agents Farhelm can resume, and a command you run yourself needs an agent and a resume command declared for it; see
 [Custom commands](/docs/agents/custom-commands/). These rules also apply inside
 [container sessions](/docs/agents/containerized-sessions/).
+
+[Grok Build 2.x](/docs/agents/grok/#setup) normally reports its ID through hooks at startup. **Restart** also needs
+the saved records, normally available after the first reply or on loading a saved conversation. Check the terminal
+after restarting, including when an agent or **Restart/Replace** did it for you. Grok itself can
+[show a lookup error and open a new conversation](/docs/agents/grok/#restarting-a-conversation). If you continue in
+it, **Restart** follows that one.
 
 [Bash and Zsh sessions](/docs/agents/shells/) have no conversation to resume, so **Restart** and **Restart with** are unavailable.
 
@@ -84,9 +90,10 @@ session's directory, and its managed checkout and your changes when it has one; 
 See [Start from a managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout). None of these sends an
 [initial prompt](/docs/using/start-a-session/#supply-the-first-message) again.
 
-For an [existing Cursor session](/docs/agents/cursor/), including a command that declared Cursor, **Restart**,
-**Restart with…** and plain **Replace** are unavailable. Open **Clone** or **Replace with…** and choose another
-agent or command, or clear the command's agent type.
+For [Cursor](/docs/agents/cursor/) and [Grok (old)](/docs/agents/grok/#existing-grok-sessions) sessions, including
+commands that declared either agent, **Restart**, **Restart with…** and plain **Replace** are unavailable. Farhelm
+can't verify that Grok Build 2.x can reopen an old conversation with the saved command and permissions. Open
+**Clone** or **Replace with…** and choose another agent or command, or clear the command's agent type.
 
 While the agent is working (its status is running), **Restart** asks you to confirm first, since restarting stops it.
 An agent that is idle or waiting for you is stopped and restarted without asking, and a session whose agent has already
@@ -171,7 +178,8 @@ going. A failure stays on that session's row, and the marks clear when the run f
 
 **Restart/Replace** shows only while every marked session has ended, as after a host reboot. It uses **Restart** when
 Farhelm can resume the conversation. Otherwise it uses plain **Replace** where available, without asking first. It leaves
-[Cursor sessions](/docs/agents/cursor/) alone even with **Skip session confirmations** on. A session whose Replace would end
+[Cursor](/docs/agents/cursor/) and [Grok (old)](/docs/agents/grok/#existing-grok-sessions) sessions alone even
+with **Skip session confirmations** on. A session whose Replace would end
 something that may still be running, such as an open shell tab, is left out with a note on its row, unless **Skip
 session confirmations** is on; its own **Replace** asks as usual.
 
@@ -205,7 +213,8 @@ which directory was left behind; Farhelm no longer manages it.
 When a host reboots, every session still running on it ends and shows as interrupted, and its terminal contents are
 gone, as is an Antigravity (ACP) session's transcript. Farhelm does not start them again by itself; opening one shows a
 card in place of its terminal, with **Restart** when Farhelm can resume its conversation, and **Replace**, which starts
-the session over. For [Cursor sessions](/docs/agents/cursor/) and sessions started from a profile or typed command
+the session over. For [Cursor](/docs/agents/cursor/) or [Grok (old)](/docs/agents/grok/#existing-grok-sessions)
+sessions and sessions started from a profile or typed command
 before Farhelm 0.22, the card offers **Replace with…** in place of **Replace**.
 To start several sessions again at once, mark them and use **Restart/Replace**
 ([Stop or delete](#stop-or-delete)).

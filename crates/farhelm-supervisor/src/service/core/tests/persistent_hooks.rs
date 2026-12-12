@@ -1,7 +1,7 @@
 use super::*;
 use farhelm_proto::PersistentHookSetup;
 
-/// Prepare a real Grok generation up to the point where its host can start. The row lets the tests check the same
+/// Prepare a Grok Build generation up to the point where its host can start. The row lets the tests check the same
 /// facts a supervisor would reload after an interruption, without running a vendor binary.
 async fn prepare_grok(
     state: &StateDir,
@@ -28,7 +28,7 @@ async fn prepare_grok(
         custom_agent: None,
         command: command.into(),
         yolo: false,
-        agent: Some(LaunchHarness::Grok),
+        agent: Some(LaunchHarness::GrokBuild),
         resume: None,
     });
     launch.validate_new().expect("valid declared Grok command");
@@ -92,7 +92,8 @@ async fn prepare_grok(
     (sup, prepared)
 }
 
-/// A declared Grok command needs the files before spawn. Its Farhelm argument slot expands to no hook flags.
+/// A declared Grok Build command needs the files before spawn. Its Farhelm argument slot expands to no hook flags
+/// and the shim must never probe the user's command, even when its program is literally `grok`.
 #[farhelm_testtrace::test]
 async fn persistent_hook_install_arms_the_launch_before_spawn() {
     let state = StateDir::new();
@@ -112,6 +113,7 @@ async fn persistent_hook_install_arms_the_launch_before_spawn() {
     assert_eq!(launch.persistent_hook_setup, PersistentHookSetup::Installed);
     let spec: crate::launch::LaunchSpec =
         serde_json::from_slice(&std::fs::read(launch.artifacts.spec()).unwrap()).unwrap();
+    assert!(!spec.require_grok_build);
     let [shell, flag, source] = spec.argv.as_slice() else {
         panic!("expected a shell command, got {:?}", spec.argv);
     };

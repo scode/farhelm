@@ -127,6 +127,8 @@ to a supervisor.
   decode it as false until refreshed.
 - R-PR742: For an `unknown` reply the helm keeps the prior status it has for that row and replaces the rest of the row;
   after a disconnect an identity-less host has none to keep.
+- R-BW23J: A cached row offering Resume that its stored launch's restart-compatibility check refuses (old Grok) is
+  served as `not_captured`; the stored row is unchanged.
 - R-66338: Listing and detail rows carry `blocked: bool`, read with the other viewer state; the mark never changes
   `status`.
 - R-F0H4X: The helm's Activity grouping, work-start key and `?status=` filter read status through
@@ -375,6 +377,17 @@ enforced_by: test:crates/farhelm-helm/src/session_cache.rs::unknown_keeps_the_pr
 test:crates/farhelm-helm/src/store.rs::provisional_refresh_keeps_status_until_a_definite_reply,
 test:crates/farhelm-helm/src/manager.rs::an_identity_less_refresh_keeps_only_a_provisional_status,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_reply_carrying_unknown_never_erases_a_known_status
+
+### R-BW23J: A cached Resume offer the stored launch cannot honor is withdrawn
+
+A host can be offline through an upgrade, so its cached rows can still carry a Resume offer an older supervisor made
+before restart compatibility was checked. Reading such a row, the helm serves `not_captured` in place of an offer to
+Resume when the row's stored launch fails its restart-compatibility check: today that is a launch that selected or
+declared old Grok, which no verified invocation resumes under Grok Build 2.x (R-RQBTB). Nothing else changes: the cached
+payload, the launch's command and permissions, and any more specific refusal the row already carries stay as they are,
+and the host's next reply replaces the row as usual.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::grok_session_labels_and_offers_follow_the_recorded_launch
 
 ### R-66338: The blocked field
 

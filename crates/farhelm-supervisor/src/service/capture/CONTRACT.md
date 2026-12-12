@@ -1,7 +1,7 @@
 +++
 summary = "Conversation capture framework: only accepted reports introduce identities, report files and their drain, the five-step admission and default process attribution, ownership provenance and the offer gate, the per-launch identity hook and instructions pointer, the silent-hook warning."
 depends = ["crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store"]
-implements = ["sessions-restart","agent-integration","session-status-row","durability-and-upgrades","notifications-notices","harness-claude","session-creation"]
+implements = ["sessions-restart","agent-integration","session-status-row","durability-and-upgrades","notifications-notices","harness-claude","harness-grok","session-creation"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/hook_report.rs"
@@ -90,8 +90,9 @@ accepted report (R-H4XZZ); this module is where reports are accepted. The user-f
 - R-G0FD4: Sessions launched before Stop was injected keep their old argv until relaunch: a Codex pending clear cannot
   be confirmed, and Claude's correction waits for another SessionStart (accepted).
 - R-CB872: For Grok's and Antigravity's hook files, the session hint and Restart wording use the per-generation setup
-  result (so they explain an earlier launch after the opt-in changes), and a capture from an existing callback makes a
-  launch with a resume command eligible for Restart at once.
+  result (so they explain an earlier launch after the opt-in changes), and a verified capture from an existing callback
+  makes a launch with a resume command eligible for Restart at once, subject to the old Grok compatibility check
+  (R-F9K19).
 - R-6K6BY: The helm resolves the blocked-agent instruction from its ntfy settings at each create and Restart and sends
   it as `extra_instructions`; it is never stored or fingerprinted.
 
@@ -110,8 +111,10 @@ accepted report (R-H4XZZ); this module is where reports are accepted. The user-f
 
 **The silent-hook warning**
 
-- R-JWRWJ: An injected launch holding no identity warns once, 65 s after the first post-handoff input frame holding an
-  Enter not preceded by ESC (exceptions in detail).
+- R-JWRWJ: An injected hook or verified persistent setup (R-1A9YK) arms the diagnostic. The supervisor logs once 65 s
+  after the first qualifying Enter following handoff if it has neither a captured identity nor a startup error. A
+  session notification also requires a resume command, a report due by the first prompt and no reporter mismatch notice
+  for that launch (detail).
 - R-SQ4MM: A bracketed paste never counts as an Enter for that clock, and the terminal's automatic replies to the agent
   never carry one.
 - R-RT1AZ: The silent-hook warning changes no Restart offer and no report admission rule.
@@ -238,8 +241,9 @@ enforced_by: review
 
 ### R-CB872: The per-generation setup result
 
-This concerns Grok's and Antigravity's persistent hook files. Beyond R-AHMF8 (their hook files are opt-in): a capture
-from an existing callback immediately makes such a launch eligible for Restart if it has a resume command.
+This concerns Grok's and Antigravity's persistent hook files. Beyond R-AHMF8 (their hook files are opt-in), a verified
+capture from an existing callback immediately makes such a launch eligible for Restart if it has a resume command and
+meets the old Grok check where applicable. A Grok ID alone is still pending until the required records verify (R-BJG3D).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/restart.rs::restart_hover_explains_grok_hook_setup_from_the_launch, review
@@ -307,7 +311,14 @@ counted from the first input frame queued for the agent's terminal after handoff
 newline), in a frame the grid input path queued for the agent's terminal host. Exceptions: R-SQ4MM, and an Enter that
 answers a recognized dialog (R-F0RZ4).
 
+If the launch still has no identity and no known startup error, the capture pass logs the diagnostic once, even with
+Resume off (R-KR6HV). Only a launch with a resume command (R-QCJFR) whose agent should have reported by the first prompt
+gets a session notification. An earlier reporter mismatch notice for that launch suppresses it (R-4WRGJ).
+
 enforced_by: test:crates/farhelm-supervisor/src/service/capture.rs::hooked_launches_warn_once_after_input,
+test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_notifies_once_unless_the_store_holds_an_identity,
+test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_does_not_notify_for_an_agent_that_reports_after_its_reply,
+test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_is_not_recorded_over_a_stored_identity_or_a_reporter_mismatch,
 test:crates/farhelm-supervisor/src/service/capture.rs::only_a_real_enter_submits_a_line
 
 ### R-SQ4MM: Pastes and terminal replies

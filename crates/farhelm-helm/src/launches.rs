@@ -508,14 +508,11 @@ pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, Strin
         }
     }
     argv.push(program(selection.harness).to_string());
-    if selection.harness == LaunchHarness::Grok {
-        // Grok's shared leader is outside Farhelm's tracked ownership
-        // boundary, so every supported launch opts into a private leader.
-        argv.push("--no-leader".to_string());
-    }
-    if selection.harness == LaunchHarness::Goose {
-        argv.push("session".to_string());
-    }
+    argv.extend(
+        program_arguments(selection.harness)
+            .iter()
+            .map(|word| word.to_string()),
+    );
     if let Some(model) = &selection.model {
         match selection.harness {
             LaunchHarness::Codex => argv.extend(["-m".to_string(), model.clone()]),
@@ -538,6 +535,7 @@ pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, Strin
             ]),
             LaunchHarness::Cursor
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom => {
@@ -569,6 +567,7 @@ pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, Strin
             }
             LaunchHarness::Cursor
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom => {
@@ -664,7 +663,7 @@ fn compile_direct(selection: LaunchSelection) -> SessionLaunch {
     let mut start = selection.wrapper_prefix.clone().unwrap_or_default();
     start.push(program(selection.harness).to_string());
     start.extend(
-        direct_protocol_arguments(selection.harness)
+        program_arguments(selection.harness)
             .iter()
             .map(|word| (*word).to_string()),
     );
@@ -681,12 +680,54 @@ fn compile_direct(selection: LaunchSelection) -> SessionLaunch {
     }
 }
 
-/// The words after a directly integrated agent's program that make it speak
-/// its protocol on its standard streams, or none for a terminal agent.
+/// Fixed words that belong to the program, including on Resume and with
+/// Custom permissions. Grok Build needs a private backend so its callbacks
+/// come from this session's process tree. A wrapper's own options cannot
+/// establish that. For Antigravity (ACP) the subcommand selects the
+/// protocol that the supervisor speaks over the program's standard streams.
 #[warn(clippy::wildcard_enum_match_arm)]
-fn direct_protocol_arguments(harness: LaunchHarness) -> &'static [&'static str] {
+fn program_arguments(harness: LaunchHarness) -> &'static [&'static str] {
     match harness {
+        LaunchHarness::GrokBuild => &["--no-leader"],
+        LaunchHarness::Goose => &["session"],
         LaunchHarness::AntigravityAcp => &["acp"],
+        LaunchHarness::Codex
+        | LaunchHarness::Claude
+        | LaunchHarness::Muse
+        | LaunchHarness::Cursor
+        | LaunchHarness::OpenCode
+        | LaunchHarness::Pi
+        | LaunchHarness::Omp
+        | LaunchHarness::Grok
+        | LaunchHarness::Antigravity
+        | LaunchHarness::Bash
+        | LaunchHarness::Zsh
+        | LaunchHarness::Custom => &[],
+    }
+}
+
+/// Reject Custom options that conflict with the program's fixed arguments.
+/// Only the user's option words can collide. A wrapper has its own options
+/// and words after a bare `--` are operands.
+#[warn(clippy::wildcard_enum_match_arm)]
+fn validate_custom_options(harness: LaunchHarness, words: &[String]) -> Result<(), String> {
+    match harness {
+        LaunchHarness::GrokBuild => {
+            // Backend ownership needs exactly one standalone --no-leader.
+            // A duplicate (even a joined spelling) or --leader would make
+            // every hook report fail that check.
+            if words
+                .iter()
+                .take_while(|word| word.as_str() != "--")
+                .any(|word| matches!(word.split('=').next(), Some("--leader" | "--no-leader")))
+            {
+                return Err(
+                    "Remove any --leader or --no-leader option from Custom permission flags. \
+                     Farhelm supplies --no-leader for Grok Build 2.x."
+                        .into(),
+                );
+            }
+        }
         LaunchHarness::Codex
         | LaunchHarness::Claude
         | LaunchHarness::Muse
@@ -697,10 +738,12 @@ fn direct_protocol_arguments(harness: LaunchHarness) -> &'static [&'static str] 
         | LaunchHarness::Omp
         | LaunchHarness::Grok
         | LaunchHarness::Antigravity
+        | LaunchHarness::AntigravityAcp
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
-        | LaunchHarness::Custom => &[],
+        | LaunchHarness::Custom => {}
     }
+    Ok(())
 }
 
 /// The flag a YOLO launch adds to bypass the agent's own permission checks,
@@ -715,8 +758,9 @@ fn yolo_flag(harness: LaunchHarness) -> Option<&'static str> {
             Some("--dangerously-skip-permissions")
         }
         LaunchHarness::OpenCode => Some("--auto"),
-        LaunchHarness::Grok => Some("--always-approve"),
+        LaunchHarness::GrokBuild => Some("--always-approve"),
         LaunchHarness::Cursor
+        | LaunchHarness::Grok
         | LaunchHarness::Goose
         | LaunchHarness::Pi
         | LaunchHarness::Omp
@@ -817,6 +861,7 @@ pub(crate) fn workspace_trust_enabled(
         LaunchHarness::Cursor
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
         | LaunchHarness::Goose
         | LaunchHarness::OpenCode
         | LaunchHarness::Omp
@@ -839,6 +884,7 @@ pub(crate) fn workspace_trust_pins_approval_cwd(harness: LaunchHarness) -> bool 
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Goose
         | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
         | LaunchHarness::Omp
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash
@@ -881,6 +927,7 @@ pub(crate) fn workspace_trust_blocked_by_selection(selection: &LaunchSelection) 
         | LaunchHarness::Cursor
         | LaunchHarness::Goose
         | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
         | LaunchHarness::Muse
         | LaunchHarness::Omp
         | LaunchHarness::OpenCode
@@ -928,7 +975,7 @@ fn custom_permission_words(selection: &LaunchSelection) -> &[String] {
 #[warn(clippy::wildcard_enum_match_arm)]
 fn custom_positional_tail_len(selection: &LaunchSelection) -> usize {
     match selection.harness {
-        LaunchHarness::Antigravity => {
+        LaunchHarness::Antigravity | LaunchHarness::GrokBuild => {
             let words = custom_permission_words(selection);
             words
                 .iter()
@@ -991,6 +1038,7 @@ fn workspace_trust_arguments(
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Cursor
         | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
         | LaunchHarness::Goose
         | LaunchHarness::OpenCode
         | LaunchHarness::Omp
@@ -1095,9 +1143,12 @@ fn resume_arguments(harness: LaunchHarness) -> Option<&'static [&'static str]> {
         LaunchHarness::Muse => Some(&["resume", CONVERSATION_PLACEHOLDER]),
         LaunchHarness::Goose => Some(&["--resume", "--session-id", CONVERSATION_PLACEHOLDER]),
         LaunchHarness::Pi => Some(&["--session", CONVERSATION_PLACEHOLDER]),
-        LaunchHarness::Omp | LaunchHarness::Grok => Some(&["--resume", CONVERSATION_PLACEHOLDER]),
+        LaunchHarness::Omp | LaunchHarness::GrokBuild => {
+            Some(&["--resume", CONVERSATION_PLACEHOLDER])
+        }
         LaunchHarness::Antigravity => Some(&["--conversation", CONVERSATION_PLACEHOLDER]),
         LaunchHarness::Cursor
+        | LaunchHarness::Grok
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash
@@ -1151,6 +1202,7 @@ pub(crate) fn named_start(
             | LaunchHarness::Pi
             | LaunchHarness::Omp
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
@@ -1203,12 +1255,14 @@ fn program(harness: LaunchHarness) -> &'static str {
         LaunchHarness::Codex => "codex",
         LaunchHarness::Claude => "claude",
         LaunchHarness::Muse => "muse",
-        LaunchHarness::Cursor => unreachable!("retired harnesses cannot be compiled"),
+        LaunchHarness::Cursor | LaunchHarness::Grok => {
+            unreachable!("retired harnesses cannot be compiled")
+        }
         LaunchHarness::OpenCode => "opencode",
         LaunchHarness::Goose => "goose",
         LaunchHarness::Pi => "pi",
         LaunchHarness::Omp => "omp",
-        LaunchHarness::Grok => "grok",
+        LaunchHarness::GrokBuild => "grok",
         LaunchHarness::Antigravity | LaunchHarness::AntigravityAcp => "agy",
         LaunchHarness::Bash => "bash",
         LaunchHarness::Zsh => "zsh",
@@ -1249,15 +1303,19 @@ fn validate_selection(selection: &LaunchSelection) -> Result<(), String> {
                 return Err("custom permission flags cannot contain Farhelm placeholders".into());
             }
         }
+        validate_custom_options(selection.harness, words)?;
     }
     if selection.workspace_trust.is_some() && !selection.harness.offers_workspace_trust() {
         return Err("workspace trust is not offered by this harness".to_string());
     }
-    if selection.harness == LaunchHarness::Grok && selection.model.is_some() {
-        return Err("Grok does not currently expose a verified model choice".to_string());
-    }
     if let Some(model) = &selection.model {
         if !selection.harness.offers_model() {
+            if !selection.harness.is_shell() {
+                return Err(format!(
+                    "{} does not currently expose a verified model choice",
+                    selection.harness.display_name()
+                ));
+            }
             return Err("a shell session does not accept a model choice".to_owned());
         }
         validate_model_id(model)?;
@@ -1381,14 +1439,15 @@ fn harness_efforts(harness: LaunchHarness) -> &'static [LaunchEffort] {
         LaunchHarness::Codex => CODEX_EFFORTS,
         LaunchHarness::Claude => CLAUDE_EFFORTS,
         LaunchHarness::Muse => MUSE_EFFORTS,
-        LaunchHarness::Cursor => &[],
+        LaunchHarness::Cursor | LaunchHarness::Grok => &[],
         LaunchHarness::OpenCode => OPENCODE_EFFORTS,
         LaunchHarness::Goose => GOOSE_EFFORTS,
         LaunchHarness::Pi => PI_EFFORTS,
         LaunchHarness::Omp => OMP_EFFORTS,
-        LaunchHarness::Grok | LaunchHarness::Bash | LaunchHarness::Zsh | LaunchHarness::Custom => {
-            &[]
-        }
+        LaunchHarness::GrokBuild
+        | LaunchHarness::Bash
+        | LaunchHarness::Zsh
+        | LaunchHarness::Custom => &[],
         LaunchHarness::Antigravity | LaunchHarness::AntigravityAcp => ANTIGRAVITY_EFFORTS,
     }
 }
@@ -1544,7 +1603,11 @@ mod tests {
         for (harness, prefix, suffix) in [
             (LaunchHarness::Claude, vec!["claude"], "--resume"),
             (LaunchHarness::Codex, vec!["codex"], "resume"),
-            (LaunchHarness::Grok, vec!["grok", "--no-leader"], "--resume"),
+            (
+                LaunchHarness::GrokBuild,
+                vec!["grok", "--no-leader"],
+                "--resume",
+            ),
             (LaunchHarness::Muse, vec!["muse"], "resume"),
             (LaunchHarness::Antigravity, vec!["agy"], "--conversation"),
             (LaunchHarness::Omp, vec!["omp"], "--resume"),
@@ -1881,9 +1944,11 @@ mod tests {
                 LaunchHarness::Muse => Some(&["resume"]),
                 LaunchHarness::Goose => Some(&["--resume", "--session-id"]),
                 LaunchHarness::Pi => Some(&["--session"]),
-                LaunchHarness::Omp | LaunchHarness::Grok => Some(&["--resume"]),
+                LaunchHarness::Omp | LaunchHarness::GrokBuild => Some(&["--resume"]),
                 LaunchHarness::Antigravity => Some(&["--conversation"]),
-                LaunchHarness::Cursor => unreachable!("retired agent in the built-in choices"),
+                LaunchHarness::Cursor | LaunchHarness::Grok => {
+                    unreachable!("retired agent in the built-in choices")
+                }
                 LaunchHarness::OpenCode | LaunchHarness::Bash | LaunchHarness::Zsh => None,
                 LaunchHarness::AntigravityAcp => unreachable!("direct agents are skipped above"),
                 LaunchHarness::Custom => unreachable!("only built-in choices are in this matrix"),
@@ -2352,7 +2417,7 @@ mod tests {
                 Some("resume"),
             ),
             (
-                LaunchHarness::Grok,
+                LaunchHarness::GrokBuild,
                 vec!["--no-leader", "--permission-mode", "auto"],
                 Some("--resume"),
             ),
@@ -3227,13 +3292,15 @@ mod tests {
         }
     }
 
-    /// Grok's tracked launch keeps each ownership and resume token explicit;
-    /// the permissive choice changes only the deliberate approval flag.
+    /// Both Grok Build modes need a private backend, including on Resume.
+    /// A user's permissive default makes it important to ask for auto-review
+    /// explicitly on every Guarded launch.
     #[test]
     fn grok_compiles_native_launch_and_resume_template() {
-        let fresh = compile(selection(LaunchHarness::Grok)).expect("compile Grok launch");
+        let fresh = compile(selection(LaunchHarness::GrokBuild)).expect("compile Grok launch");
         assert_eq!(fresh.invocation, "grok --no-leader --permission-mode auto");
         assert_eq!(fresh.agent_kind, AgentKind::Grok);
+        assert_eq!(fresh.selection.harness, LaunchHarness::GrokBuild);
         assert_eq!(
             fresh.resume_template,
             Some(vec![
@@ -3249,7 +3316,7 @@ mod tests {
         let permissive = compile(LaunchSelection {
             custom_agent: None,
             permission_flags: None,
-            harness: LaunchHarness::Grok,
+            harness: LaunchHarness::GrokBuild,
             model: None,
             effort: None,
             permissions: Some(LaunchPermission::Yolo),
@@ -3414,14 +3481,105 @@ mod tests {
         );
     }
 
-    /// An unverified Grok model remains outside the structured contract.
+    /// A Grok Build launch with an ambiguous private backend option would
+    /// silently lose Restart. Refuse those options before launch, keeping
+    /// the wrapper's words, literal operands and other agents' flags intact.
+    #[test]
+    fn grok_build_reserves_backend_options_before_the_custom_delimiter() {
+        for flag in [
+            "--no-leader",
+            "--no-leader=false",
+            "--leader",
+            "--leader=true",
+        ] {
+            let mut choice = selection(LaunchHarness::GrokBuild);
+            choice.permissions = Some(LaunchPermission::Custom);
+            choice.permission_flags = Some(vec!["--always-approve".into(), flag.into()]);
+            let error = super::compile(choice.clone()).unwrap_err();
+            assert!(
+                error.contains("Farhelm supplies --no-leader"),
+                "{flag}: {error}"
+            );
+
+            let mut other = choice.clone();
+            other.harness = LaunchHarness::Claude;
+            super::compile(other).expect("the backend option belongs only to Grok Build");
+
+            choice.wrapper_prefix = Some(vec!["wrapper".into(), flag.into()]);
+            choice.permission_flags =
+                Some(vec!["--always-approve".into(), "--".into(), flag.into()]);
+            let launch = super::compile(choice).unwrap();
+            assert_eq!(
+                launch.start_argv().unwrap(),
+                [
+                    "wrapper",
+                    flag,
+                    "grok",
+                    "--no-leader",
+                    "--always-approve",
+                    "--",
+                    flag,
+                    FARHELM_ARGS_PLACEHOLDER
+                ]
+            );
+        }
+    }
+
+    /// Grok treats words after `--` as prompt text. A selector there could
+    /// start a fresh conversation and send it the saved conversation ID.
+    /// Keep both named starts and Resume ahead of any such Custom operands.
+    #[test]
+    fn grok_build_custom_delimiter_never_turns_the_selector_into_prompt_text() {
+        let mut choice = selection(LaunchHarness::GrokBuild);
+        choice.permissions = Some(LaunchPermission::Custom);
+        choice.permission_flags = Some(
+            ["--permission-mode", "default", "--", "literal operand"]
+                .map(String::from)
+                .into(),
+        );
+        let launch = super::compile(choice).unwrap();
+        let expected = [
+            "grok",
+            "--no-leader",
+            "--permission-mode",
+            "default",
+            "--resume",
+            "saved-thread",
+            "--",
+            "literal operand",
+            FARHELM_ARGS_PLACEHOLDER,
+        ];
+        assert_eq!(
+            launch.resume_argv().unwrap().unwrap(),
+            expected.map(|word| if word == "saved-thread" {
+                CONVERSATION_PLACEHOLDER
+            } else {
+                word
+            })
+        );
+        assert_eq!(
+            super::named_start(&launch, "saved-thread".into())
+                .unwrap()
+                .argv,
+            expected
+        );
+    }
+
+    /// An unverified Grok model or effort remains outside the structured contract.
     #[test]
     fn grok_rejects_unverified_model_choices() {
-        let mut choice = selection(LaunchHarness::Grok);
+        let mut choice = selection(LaunchHarness::GrokBuild);
         choice.model = Some("grok-experimental".to_string());
         assert_eq!(
             compile(choice).unwrap_err(),
-            "Grok does not currently expose a verified model choice"
+            "Grok Build 2.x does not currently expose a verified model choice"
+        );
+        let mut choice = selection(LaunchHarness::GrokBuild);
+        choice.effort = Some(LaunchEffort::High.into());
+        assert!(
+            compile(choice)
+                .unwrap_err()
+                .contains("does not include effort")
         );
     }
 

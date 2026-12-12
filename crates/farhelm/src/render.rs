@@ -158,8 +158,8 @@ pub(crate) fn render_agent_reply(reply: &AgentReply) -> anyhow::Result<String> {
                     offered(agent.supports_effort),
                 ]
             }));
-            // The whole ID is the exact --agent selector. Display names use the usual
-            // escaping and width limit so they cannot change the table's structure.
+            // Keep the full ID even when a built-in now shadows a custom
+            // registration. The kind column distinguishes them.
             Ok(aligned(&rows, &[0]))
         }
         AgentReply::Templates { templates, .. } => {
@@ -200,9 +200,9 @@ pub(crate) fn render_agent_reply(reply: &AgentReply) -> anyhow::Result<String> {
 /// a template applies them, with its value, except a command line or resume
 /// command, which is listed as set without its text (R-W5QJT).
 ///
-/// Values are the spellings the CLI flags take (`--agent codex`,
-/// `--effort high`), so a row reads as the flags it stands for; a field the
-/// template resets is shown as `default`. The quick-launch mark and number
+/// Show the saved choices even when a retired agent or a custom ID that
+/// became a built-in means typing those flags would fail or pick another
+/// agent. Show a reset as `default`. The quick-launch mark and number
 /// key follow the fields because they select a template rather than set a
 /// launch field. Wrapper and custom-permission words retain shell argument
 /// boundaries inside a quoted value. Free text (a model, host name,
@@ -234,7 +234,7 @@ pub(crate) fn template_sets_cell(template: &farhelm_proto::AgentTemplate) -> Str
             LauncherKind::Command => "command launch".to_string(),
         });
     }
-    // A registered ID is the value the CLI accepts for this choice.
+    // Quoting distinguishes a saved custom choice from a built-in with the same ID.
     if let Some(Some(id)) = &fields.custom_agent {
         parts.push(format!("agent {}", quoted(id)));
     } else if let Some(agent) = fields.agent {
@@ -624,13 +624,30 @@ mod tests {
             cell(
                 TemplateFields {
                     agent: Some(farhelm_proto::LaunchHarness::Custom),
-                    custom_agent: Some(Some("acme-code".into())),
+                    custom_agent: Some(Some("grok-build".into())),
                     ..Default::default()
                 },
                 None,
             ),
-            "agent \"acme-code\""
+            "agent \"grok-build\""
         );
+        // A template can predate either the retirement or the reservation
+        // of the new built-in word. The listing must distinguish all three.
+        for (harness, expected) in [
+            (farhelm_proto::LaunchHarness::Grok, "agent grok"),
+            (farhelm_proto::LaunchHarness::GrokBuild, "agent grok-build"),
+        ] {
+            assert_eq!(
+                cell(
+                    TemplateFields {
+                        agent: Some(harness),
+                        ..Default::default()
+                    },
+                    None,
+                ),
+                expected
+            );
+        }
         assert_eq!(
             cell(
                 TemplateFields {
