@@ -141,3 +141,101 @@ reported one stale reference in the archive. The pushed tree matches the reviewe
 
 An earlier reviewer also spotted an unrelated OpenCode check in shared launch validation. It predates this work and
 could move to the existing per-agent handling separately.
+
+### Landing
+
+#### What landed with it
+
+This plan was the round's only one. Since the plan's PR was built, main gained one change: the trailing code review's
+latest batch of review-queue records (#5305). It changes no code or rule, and the rebase applied without conflicts,
+leaving the plan's change byte for byte as reviewed.
+
+Some of those new records may now reach old Grok too. Twelve are about how Farhelm handles a retired Cursor session or
+template: mostly wording (bulk refusals, Clone and Replace with, template repair, the agent manual's help), one behavior
+bug (Save as template drops a cloned session's Custom approvals), a few gaps in the rules and a few missing tests. This
+plan routes old Grok sessions and templates through the same retired-agent handling and leaves that code alone, so the
+wording and behavior problems likely show for old Grok as well; triage should check each one. Another new record says
+some module manifests under-declare which product parts they serve. For the supervisor's conversation capture, one of
+the modules it names, this plan declares the Grok part, which leaves only Codex missing there; the record's other
+findings stand.
+
+#### Fixes made at landing
+
+One spec addition, no code change. Old Grok sessions are not offered Resume or Restart. When a host was offline through
+the upgrade, though, the session list the helm last cached for it can still say an old Grok session is resumable. The
+plan makes the helm show such a session as not resumable when it reads the cached row, but no rule said so, and a later
+change could have removed it as redundant. The landing added that rule (R-BW23J) to the helm's session list module, with
+its history entry, citing the test that already pins the behavior. It is a module rule, which changes with the code and
+needs no approval, not a product rule.
+
+#### Review
+
+The three spec-compliance reviewers each checked the change against a third of the rules it touches:
+
+- Every product rule change matches wording that was approved: at planning, or in the two later answers the landing
+  monitor gave on your behalf (the report's process and saved-record checks, and its visible lookup failure exception,
+  each with its "Plan decisions to revisit" TODO entry).
+- The plan's other rule edits are module rules that may change with the code, and each is true of the code.
+- One reviewer found the missing rule fixed above. Nothing else needed a fix or your decision.
+
+#### Possible follow-ups
+
+- A queued review finding is now mostly fixed but still listed: "Grok Restart and named start put `--resume` after a
+  Custom `--` tail". Grok Build 2.x now puts the conversation selector before such a tail, and old Grok cannot Restart.
+  What remains is the initial prompt: a Grok Build launch whose Custom permission words end in `-- <words>` still passes
+  its first prompt after those words, behind a second `--`. Triage can narrow the finding to that.
+- The twelve new review-queue records about retired Cursor sessions and templates can be widened at triage to cover old
+  Grok where the problem carries over, and the record about under-declared manifests narrowed to what remains.
+- Optional: the Grok section of the product spec could say that Farhelm checks the version of a `grok` it starts
+  directly and refuses anything but 2.x, before starting it or before Restart stops anything. The guide says so, and a
+  module rule holds it today. Adding it to the product rules would need your approval.
+- Optional: the new rule above is checked only through the session listing the `farhelm agent` commands read; a test
+  through the desktop's session list and session details would check it where you see it.
+
+#### Checks
+
+The plan's PR was checked at its rebased tip (`966c18ed`), before the landing added one spec rule (above). The head that
+merged (`7c4e2b5f`, squashed into main as `65877eae`) differs from that tip only in that rule, its history entry and
+queue bookkeeping under `plans/`, none of which any test reads.
+
+Run on the maintainer's SSH test worker, an arm64 (aarch64) Ubuntu machine:
+
+- `cargo clippy --all-targets` and `cargo clippy -p farhelm --bins`: passed. They ran without denying warnings, because
+  main already carries one: the helm's unused `save_ntfy_config` method. Their output shows no other warning;
+- the unit tests of the four crates the plan changes, through the recorder
+  (`cargo nextest run -p farhelm-proto -p farhelm-helm -p farhelm-supervisor --lib -p farhelm --bin farhelm`): run
+  72268b5a-bd8f-43be-b8ec-00e2b7f923a3, 4,458 of 4,460 passed. The two failures were the helm's provisioning tests that
+  install the checkout's own `farhelm` binary and then connect to it. They failed on a protocol version mismatch (v100
+  against this plan's v101): that selection builds only test programs, so the installed binary was an older build from
+  before the plan's protocol bump. After `cargo build -p farhelm`, both passed in run
+  975aef9b-f45b-4612-bb5a-9534dda87236. The failure came from the selection, not from the plan; its run is kept;
+- the end-to-end modules the plan edits and the agent CLI tests, through the recorder (`cargo nextest run -p farhelm`
+  with `--test e2e --test agent_cli` and a filter selecting the agent CLI binary and the `structured_launches`,
+  `real_agent_capture`, `hook_identity`, `github_checkouts` and `agent_listing_real_stack` modules): run
+  a0db42bc-5c18-48e4-beef-da2104ae168e, 227 passed;
+- the desktop app's unit tests, through the recorder (`cargo nextest run -p farhelm-gui --lib`): run
+  41401266-9504-46d0-b6bc-52826dac2fe4, 3,918 passed;
+- the test harness checks the plan edits, through the recorder: `python3 -B scripts/test-gui-agent.py`, run
+  9ae24fd1-04a0-4de2-9229-9cc6adb957bd, 97 passed; `python3 -B scripts/test-run-harness-drift.py`, run
+  2d853422-a781-4ed3-a3bb-4557f41797df, 32 passed;
+- `python3 -B scripts/dependency-notices.py --check`, since the supervisor now ships the `tempfile` crate rather than
+  only testing with it: the notices are current.
+
+No test printed a runtime `SKIPPED`.
+
+Run locally at the same tip: the screenshot goldens (`python3 scripts/check-gui-goldens.py`), run
+8a5d5889-7962-4b50-bf65-51db44ae4b2c, matched; the docs website build (`bun install --frozen-lockfile` and
+`bun run build`), since the plan edits thirteen docs pages: passed; `python3 -B scripts/spec-for check`: 0 errors, also
+after the landing's rule was added; `cargo fmt --all -- --check`, `dprint check` on every changed Markdown, MDX, JSON
+and TOML file, `python3 releasing/check-changelog.py format`, the test-sleep check
+(`python -B scripts/check-test-sleeps.py`), `python3 -B scripts/check-crate-layering.py` and
+`cargo-deny --locked check licenses sources`: passed; `python3 scripts/check-agents-md.py`, since the plan edits the
+agent instructions' check inventory: 0 errors and the one warning main already has.
+
+Reused: the report's live Grok 2.0.15 runs (`scripts/run-harness-drift.py`, every category), which spend real vendor
+turns. They ran before the plan's commit `7d8f8625`; the report says nothing after it changes what runs in Grok, and the
+landing changed nothing that runs Grok, so they still apply.
+
+Skipped: the rest of the Rust workspace tests and the end-to-end modules the plan does not edit, since every changed
+path is covered above; the desktop app's end-to-end smoke and lifecycle runs, which the report ran (the landing changed
+no desktop code); and installer and provisioning runs on other systems, since installation did not change.
