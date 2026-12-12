@@ -206,6 +206,13 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
+- **Move Codex launches off the deprecated `-c` flag.** Use `--approve-for-me` for Guarded on start and resume. Move
+  Farhelm's other overrides (reasoning effort, workspace trust, hooks and custom endpoints) to a separate profile per
+  session. Codex takes a name with `--profile` and reads `$CODEX_HOME/<name>.config.toml`. Leave the user's own files
+  alone. Preserve the settings the user chose in Farhelm even in a trusted project. In Codex 0.177.1 the project's
+  `medium` effort beat the profile's `high`, while `-c` won. The project could also override automatic review in the
+  profile, but `--approve-for-me` kept it on.
+
 - **Replace Grok support with the unified Grok Build CLI.** Build support for the new Grok Build CLI (2.x, announced
   2026-11-30: the Grok Build TUI's interface running Cursor's agent harness) as a replacement for the existing Grok
   support, which was built against the 1.x CLI. Do not support both. Existing installs move with
