@@ -8,6 +8,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 2aa1d7] `permission-request-integrity.md` — Keep permission requests complete and answers deliberate
 - [complete] `link-and-tunnel-consent.md` — Show the right destination before opening a link
 - [pending] `clear-and-restart.md` — Keep the right conversation through clear and Restart (after `agent-run-cleanup.md`)
-- [pending] `queued-prompt-delivery.md` — Deliver waiting prompts to the intended run (after `safe-session-replacement.md`)
+- [in-flight 7c1e4d] `queued-prompt-delivery.md` — Deliver waiting prompts to the intended run (after `safe-session-replacement.md`)
 - [pending] `slash-command-selection.md` — Run only the command the user chose (after `permission-request-integrity.md`)
 - [pending] `prompt-history-drafts.md` — Restore commands, drafts and uploads correctly (after `slash-command-selection.md`)
