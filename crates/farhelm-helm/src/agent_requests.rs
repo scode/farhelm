@@ -645,8 +645,13 @@ impl AgentRequestHandler for HelmAgentRequests {
                     Ok(()) => crate::sessions::do_stop_session(
                         &state,
                         &target,
-                        false,
-                        false,
+                        // This card authorizes the program and all tabs.
+                        // It never describes a particular failed run.
+                        farhelm_proto::SessionStopRequest {
+                            refuse_if_tabs_open: false,
+                            refuse_if_agent_running: false,
+                            failed_run: None,
+                        },
                         Some(client.connection_id()),
                     )
                     .await
@@ -3100,7 +3105,8 @@ async fn agent_delete(
 /// does a directly integrated agent's Error, whose process may still run
 /// (`SessionInfo::agent_known_ended`). With stop permission the card for a
 /// possibly live program explicitly covers all tabs, even when the listing
-/// has none (R-9BG71).
+/// has none (R-9BG71). The card doesn't show Error, so the listing used
+/// to prepare it cannot bind consent to a failed run the user never saw.
 fn agent_delete_guard(
     info: &farhelm_proto::SessionInfo,
     stop_if_running: bool,
@@ -6215,6 +6221,7 @@ mod tests {
             "s2",
             SessionStatus::Error {
                 detail: "exec failed".to_string(),
+                failed_run: None,
             },
         );
         leading_secret.invocation = "ANTHROPIC_API_KEY=sk-secret-value claude".to_string();
@@ -6399,7 +6406,8 @@ mod tests {
         );
         assert_eq!(
             status_word(&SessionStatus::Error {
-                detail: "no such file".to_string()
+                detail: "no such file".to_string(),
+                failed_run: None,
             }),
             "error"
         );
@@ -8329,6 +8337,7 @@ mod tests {
                 session_id,
                 refuse_if_tabs_open,
                 refuse_if_agent_running,
+                failed_run: None,
             } = parse_control(&frame).expect("decode")
             else {
                 panic!("expected StopSession");
@@ -8757,6 +8766,7 @@ mod tests {
         // a terminal agent's Error is a program that never ran.
         let error = SessionStatus::Error {
             detail: "the agent ended before its session opened".into(),
+            failed_run: Some(farhelm_proto::FailedRun::Id([1; 16])),
         };
         let mut direct = session_info("target", error.clone());
         direct.agent_kind = farhelm_proto::AgentKind::AntigravityAcp;
@@ -19725,15 +19735,19 @@ mod tests {
                     if frame.kind != farhelm_proto::FrameKind::Control {
                         continue;
                     }
-                    let ControlMsg::DeleteSessionOrSeal { req_id, session_id } =
-                        parse_control(&frame).expect("decode request")
+                    let ControlMsg::DeleteSessionOrSeal {
+                        req_id,
+                        session_id,
+                        failed_run,
+                    } = parse_control(&frame).expect("decode request")
                     else {
                         continue;
                     };
-                    recorded
-                        .lock()
-                        .unwrap()
-                        .push(format!("seal-delete:{session_id}"));
+                    let request = match failed_run {
+                        Some(run) => format!("seal-delete:{session_id}:{run}"),
+                        None => format!("seal-delete:{session_id}"),
+                    };
+                    recorded.lock().unwrap().push(request);
                     arrivals.notify_one();
                     let reply = match answer {
                         Answer::Deleted(remaining) => ControlMsg::SessionDeletedOrSealed {
@@ -20110,9 +20124,46 @@ mod tests {
             assert!(registered(&h, owned).await);
         }
 
-        /// Neither environment Delete can honor a condition on the agent
+        /// Only the connected session Delete can ask the supervisor to
+        /// verify a displayed failed run. It must send the exact identity
+        /// through the seal request. The whole-resource route must refuse
+        /// it before any provider call, as that route cannot check it.
+        #[farhelm_testtrace::test]
+        async fn only_the_connected_environment_delete_can_check_a_failed_run() {
+            let (h, _, _, containers) = container_fleet().await;
+            let (client_side, peer) = tokio::io::duplex(64 * 1024);
+            let seen = spawn_seal_responder(peer, Answer::Deleted(1));
+            let owned = owned_environment(
+                &h,
+                farhelm_proto::ProviderKind::Podman,
+                client_side,
+                vec![session("one", 50), session("two", 51)],
+            )
+            .await;
+            let run = farhelm_proto::FailedRun::Id([0xab; 16]);
+            let whole = format!("?delete_sandbox=true&failed_run={run}");
+            let (status, unasked, text) = delete(&h, owned, "one", &whole).await;
+            assert_eq!(status, axum::http::StatusCode::CONFLICT, "{text}");
+            assert!(!unasked);
+            assert!(seen.lock().unwrap().is_empty());
+            assert_eq!(
+                containers
+                    .destroys
+                    .load(std::sync::atomic::Ordering::SeqCst),
+                0
+            );
+
+            let connected = format!("{ENVIRONMENT_DELETE}&failed_run={run}");
+            let (status, unasked, text) = delete(&h, owned, "one", &connected).await;
+            assert_eq!(status, axum::http::StatusCode::OK, "{text}");
+            assert!(!unasked);
+            assert_eq!(*seen.lock().unwrap(), [format!("seal-delete:one:{run}")]);
+            assert!(registered(&h, owned).await);
+        }
+
+        /// Neither environment Delete can honor a liveness condition on the agent
         /// or tabs. One can seal the environment and the other destroys
-        /// it outright. Any guard alongside either confirmation must give
+        /// it outright. Any liveness flag alongside either confirmation must give
         /// a definite 409 before asking a supervisor, leaving the
         /// environment intact and registered.
         #[farhelm_testtrace::test]

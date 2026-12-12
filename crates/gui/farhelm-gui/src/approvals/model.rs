@@ -712,6 +712,14 @@ fn deletion_scope(guard: DeleteGuard, kind: Option<ApprovalLaunchKind>) -> &'sta
         (NoTabs, Some(Agent)) => "the agent. Refuse if any terminal tab is open",
         (NoTabs, Some(Shell)) => "the shell. Refuse if any terminal tab is open",
         (NoTabs, _) => "the main program. Refuse if any terminal tab is open",
+        // Agent cards don't show Error. Only session controls currently use this guard.
+        (DeleteGuard::FailedRun { .. }, _) => {
+            if guard.refuse_if_tabs_open() {
+                "the failed agent. Refuse if the run changed or any terminal tab is open"
+            } else {
+                "the failed agent and all terminal tabs. Refuse if the run changed"
+            }
+        }
         (Unconditional, Some(Agent)) => "the agent and all terminal tabs",
         (Unconditional, Some(Shell)) => "the shell and all terminal tabs",
         (Unconditional, _) => "the main program and all terminal tabs",

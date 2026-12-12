@@ -107,7 +107,7 @@ fn stderr_is_shown_while_starting_and_excerpted_on_failure() {
         core: Some(core.status()),
     };
     match status.session_status() {
-        SessionStatus::Error { detail } => {
+        SessionStatus::Error { detail, .. } => {
             assert!(detail.contains("not signed in"), "{detail}");
         }
         other => panic!("expected an error, got {other:?}"),
@@ -379,7 +379,7 @@ fn an_overlong_last_stderr_line_is_cut_into_the_excerpt() {
             core: Some(core.status()),
         };
         match status.session_status() {
-            SessionStatus::Error { detail } => detail,
+            SessionStatus::Error { detail, .. } => detail,
             other => panic!("expected an error, got {other:?}"),
         }
     };
@@ -542,7 +542,10 @@ fn a_restart_that_cannot_continue_keeps_its_carried_transcript() {
             core: Some(status),
         }
         .session_status(),
-        SessionStatus::Error { detail: error }
+        SessionStatus::Error {
+            detail: error,
+            failed_run: None
+        }
     );
 }
 
@@ -590,7 +593,7 @@ fn a_failed_restarts_error_outlives_its_agents_exit() {
             .session_status()
         };
         let failed = match listed(&core) {
-            SessionStatus::Error { detail } => detail,
+            SessionStatus::Error { detail, .. } => detail,
             other => panic!("the premise: the Restart failed, got {other:?}"),
         };
         assert!(
@@ -602,7 +605,10 @@ fn a_failed_restarts_error_outlives_its_agents_exit() {
         core.on_exited(exit, 3);
         assert_eq!(
             listed(&core),
-            SessionStatus::Error { detail: failed },
+            SessionStatus::Error {
+                detail: failed,
+                failed_run: None
+            },
             "after {exit:?}"
         );
     }
@@ -2670,7 +2676,7 @@ done"#,
     .await;
     // Only a Restart's wording: a plan read without its `restart` field
     // would fail too, but as a named start.
-    let SessionStatus::Error { detail } = session(&handle.status()) else {
+    let SessionStatus::Error { detail, .. } = session(&handle.status()) else {
         panic!("the golden Restart failed: {:?}", handle.status());
     };
     assert!(
@@ -2783,6 +2789,38 @@ async fn format_two_golden_checkpoints_are_adopted() {
     drop(configuring.dir);
 }
 
+/// A previous core can still explain an Error while its reconnect
+/// fails. Its failure grants no consent to end another host, even
+/// when that host's checkpoint also can't be read.
+#[test]
+fn a_refused_reconnect_must_identify_the_same_run_as_the_retained_error() {
+    let id = FailedRun::Id([1; 16]);
+    let mut old = core().status();
+    old.error = Some("failed".into());
+    for (identity, expected) in [
+        (Some(id), Some(id)),
+        (Some(FailedRun::Id([2; 16])), None),
+        (None, None),
+    ] {
+        old.run_id = identity;
+        let status = DirectStatus {
+            link: Link::Unavailable {
+                stopped: Some(Stopped::Unusable),
+                reason: "corrupt checkpoint".into(),
+                run_id: Some(id),
+            },
+            core: Some(old.clone()),
+        };
+        assert_eq!(
+            status.session_status(),
+            SessionStatus::Error {
+                detail: "failed".into(),
+                failed_run: expected,
+            }
+        );
+    }
+}
+
 /// Why: R-HADPJ: a checkpoint this build cannot read must leave the live
 /// host exactly as it was: not stopped, not overwritten, so a build that
 /// can read it adopts it later.
@@ -2801,7 +2839,7 @@ async fn an_unreadable_checkpoint_leaves_the_host_alone() {
     until(&handle, "the refusal", |status| {
         matches!(
             &status.link,
-            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason } if reason.contains("format 9")
+            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 9")
         )
     })
     .await;
@@ -2833,7 +2871,7 @@ async fn a_closed_protocol_stream_is_an_error_with_an_excerpt() {
     until(&handle, "the error", |status| {
         matches!(
             session(status),
-            SessionStatus::Error { detail }
+            SessionStatus::Error { detail, .. }
                 if detail.contains("closed its output while still running")
                     && detail.contains("auth failed")
         )
@@ -2869,7 +2907,7 @@ async fn an_early_end_is_flagged_whatever_stderr_it_quotes() {
         flagged
             && matches!(
                 session(status),
-                SessionStatus::Error { detail }
+                SessionStatus::Error { detail, .. }
                     if detail.starts_with(super::ENDED_BEFORE_OPENING)
                         && detail.contains("zsh: killed before it opened")
             )

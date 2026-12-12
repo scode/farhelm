@@ -840,6 +840,27 @@ fn stop_and_suspend_asks_after_its_read_and_sends_the_clicked_guards(cx: &mut Te
     );
 }
 
+/// A later activity read decides whether to ask before suspension. It cannot authorize stopping a run that
+/// started after the Stop and suspend click, even if both runs failed the same way.
+#[gpui::test]
+fn stop_and_suspend_keeps_the_failed_run_across_the_activity_read(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let run = "ab".repeat(16);
+    let (mut fake, cx) = open(cx, &[(session("a").failed_direct(&run), 0)], true, &host);
+    pending(&mut fake);
+    choose(cx, "session-menu-a", "session-menu-stop-and-suspend");
+    let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+    let next = session("a").failed_direct(&"cd".repeat(16));
+    super::menu_tests::push(&mut fake, &["a"], &[(next.clone(), 0)], cx);
+    fake.reply(read, 200, Some(listing(&[next], false)));
+    test_support::settle(cx);
+    let (_, body) = one(&mut fake, Method::Post, "/api/sessions/a/stop-and-suspend");
+    assert_eq!(
+        body,
+        json!({"refuse_if_tabs_open": true, "refuse_if_agent_running": false, "failed_run": run})
+    );
+}
+
 /// The helm's wording is deliberately noncommittal about whether the work still runs. Keep the fixture long enough to
 /// exercise line wrapping in the sidebar and the menu as well as the selected session.
 pub(crate) const STOP_AND_SUSPEND_NOTICE: &str = "Stop and suspend did not finish within 20 seconds and may or may not still be running. \
@@ -1336,7 +1357,10 @@ fn only_conclusive_fresh_statuses_let_suspend_go_ahead() {
         SessionStatus::Waiting,
         SessionStatus::Idle,
         SessionStatus::Exited { exit_code: Some(0) },
-        SessionStatus::Error { detail: "x".into() },
+        SessionStatus::Error {
+            detail: "x".into(),
+            failed_run: None,
+        },
         SessionStatus::Interrupted,
     ] {
         assert!(!needs_confirmation(&status, false), "{status:?}");

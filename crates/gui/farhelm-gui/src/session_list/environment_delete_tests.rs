@@ -156,26 +156,52 @@ fn the_lane_is_whole_only_when_a_current_read_lists_the_host_not_connected() {
     assert_eq!(lane(&collections(vec![failed]), 2), Lane::Session, "failed");
 }
 
-/// The two lanes are two distinct opt-ins at the helm, and neither may carry the ordinary Delete's guard, which the
-/// helm refuses for an environment Delete. Specified: the session lane is `DELETE
-/// /api/sessions/a?delete_environment_session=true` and the whole lane `DELETE /api/sessions/a?delete_sandbox=true`,
-/// each as `Work::EnvironmentDelete`; that work creates no session and changes no registry entry, so launches and host
-/// changes do not wait for it.
+/// Only the session lane can limit Delete to the failed run. The separate whole-environment confirmation
+/// authorizes even unlisted sessions. Both use environment Delete work so launches and host changes needn't wait.
 #[test]
 fn each_lane_sends_its_own_flag_as_environment_delete_work() {
-    for (lane, path) in [
+    let run = Some(farhelm_proto::FailedRun::Id([0xab; 16]));
+    for (lane, failed, path) in [
         (
             Lane::Session,
+            None,
             "/api/sessions/a?delete_environment_session=true",
         ),
-        (Lane::Whole, "/api/sessions/a?delete_sandbox=true"),
+        (
+            Lane::Session,
+            run,
+            "/api/sessions/a?delete_environment_session=true&failed_run=abababababababababababababababab",
+        ),
+        (Lane::Whole, run, "/api/sessions/a?delete_sandbox=true"),
     ] {
-        let built = command("a", lane).unwrap();
+        let built = command("a", lane, failed).unwrap();
         assert_eq!(built.work(), Work::EnvironmentDelete);
         assert_eq!(built.path().as_str(), path, "{lane:?}");
     }
     assert!(!Work::EnvironmentDelete.creates_a_session());
     assert!(!Work::EnvironmentDelete.changes_host_registry());
+}
+
+/// The sandbox session warning covers all tabs independently of what the row lists. When the row showed a
+/// failed direct agent, the answer still has to carry that run even though the warning names no particular run.
+#[gpui::test]
+fn a_connected_session_delete_keeps_the_failed_run_only(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let run = "ab".repeat(16);
+    let (mut fake, cx) = open(cx, &[(session("a").failed_direct(&run), 0)], true, &host);
+    deletes(&mut fake);
+    choose_delete(cx, "session-menu-a");
+    assert_eq!(
+        label_of(cx, "session-delete-consequence-a").as_deref(),
+        Some(SANDBOX_SESSION_LINE)
+    );
+    assert!(deletes(&mut fake).is_empty());
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    one_delete(
+        &mut fake,
+        &format!("/api/sessions/a?delete_environment_session=true&failed_run={run}"),
+    );
 }
 
 /// The old app's e2e "a connected sandbox's Delete asks its Farhelm and reports the sandbox that stays": with Skip

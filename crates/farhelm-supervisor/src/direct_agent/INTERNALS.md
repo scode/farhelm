@@ -15,7 +15,8 @@ reclaim do with agent hosts.
 **Adoption and checkpoints**
 
 - R-KMFRF: Adopting a host asks `Info` first, treats checkpoint sequence 0 as no checkpoint (and does not adopt), then
-  reads from the checkpoint's offset; the first record must be the checkpoint.
+  reads from the checkpoint's offset; the first record must be the checkpoint. A validated tag and that record can
+  identify a failed run even if the checkpoint cannot be restored, but only if any retained core agrees (detail).
 - R-QNCX4: The runtime checkpoints when its state changed and 2 seconds passed or a quarter of the host's journal of
   output arrived, at once after the user's input, and in the order its states arose; encoding and decoding run on the
   blocking pool.
@@ -34,7 +35,8 @@ reclaim do with agent hosts.
 **The lifecycle side**
 
 - R-1PMHJ: A supervisor that starts with an `agent_host` row, and owns the state directory, starts a runtime on the
-  row's recorded socket; the runtime's evidence decides the row's liveness, never a guess.
+  row's recorded socket. A witnessed exit settles that launch's hold. After a permanent refusal it cannot establish
+  current liveness for Stop, Restart or a Delete requiring an ended agent (detail).
 - R-BQ832: Restart is refused while the run cannot be carried safely (an earlier launch's host that may still run, a
   runtime unsure whether its agent runs, still connecting or replaying, or done retrying its host, an unnamed Restart
   whose run is in another conversation; detail); else it settles earlier launches' agent hosts, stops the old agent's
@@ -74,8 +76,13 @@ launch generation or an earlier one: after a Restart that failed definitively, t
 while its address names the previous host (R-BQ832), as terminal rows adopt such a host. The runtime does not rely on
 the host answering two `Info`s around a `Read`.
 
+For a permanent checkpoint failure, keep the identity derived from that tag (R-JGQCF). A reconnect that retains an
+earlier core can use the identity only if both agree. A transient loss, a refused tag or a missing checkpoint supplies
+no identity. Identifying a launch says nothing about liveness (R-1PMHJ) and permits no input (R-HADPJ).
+
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_run_starts_its_protocol_and_serves_viewers,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_refused_reconnect_must_identify_the_same_run_as_the_retained_error,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_generation
 
@@ -129,6 +136,10 @@ exit the agent reported is the agent dead with its host owned, a host nothing se
 with state is the agent live, and anything else (connecting, unreadable, closed) is unattributed, which concludes
 nothing. A retried create reads the same evidence through the launch record (R-M9NRD).
 
+The observer keeps a witnessed exit and its code across a reconnect. That exit settles the launch's hold wait (R-PZH2F).
+After a permanent refusal the exit says nothing about the host now answering. Stop and Restart still refuse (R-BQ832),
+and the exit cannot satisfy Delete's ended-agent guard (R-JGQCF).
+
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_launch_record_round_trips_and_refuses_other_formats,
@@ -152,7 +163,8 @@ and the refusal names only what the user can do about the cause. Delete ends a r
 this session's, so a refusal names Delete exactly then: for a checkpoint a newer Farhelm wrote, updating Farhelm on that
 machine or deleting the session; for a tag of a newer version, updating Farhelm only; for another session's tag or one
 this build does not trust (not Farhelm's, malformed, version 0), the cause and that Farhelm leaves that host running,
-with no way out; for any other cause, deleting the session. Stop refuses it the same way.
+with no way out; for any other cause, deleting the session. Where the host belongs to this session but cannot identify
+the failed run, qualify the Delete advice. An Error row requires that identity (R-9BG71). Stop refuses it the same way.
 
 Before the old agent is stopped, every other agent host the session's launch records name (a failed earlier Restart's,
 R-SQ6T4, or after an ambiguous one the previous run's) is settled as Delete settles it: its start fenced and, if it

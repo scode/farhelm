@@ -12,7 +12,7 @@ comment came from the farhelm-common move (c12/f1).
 
 ## Details
 
-Bucket: `other`. From the trailing review of `b2d540a8..0707b891` (run bfc60e63-3574-41fe-ad2f-3f5afa0bed46). The 27
+Bucket: `other`. From the trailing review of `b2d540a8..0707b891` (run bfc60e63-3574-41fe-ad2f-3f5afa0bed46). The 26
 sections below are the reviewers' records, copied from their findings logs; line numbers are against the reviewed commit
 each names (the tip above unless a section says otherwise).
 
@@ -628,35 +628,6 @@ Confidence: confirmed.
 proposed_drop: none
 
 possible_cover: none known
-
-### Stop module docs credit R-9BG71 with an acceptance that lives in R-7KJS4.
-
-Reviewer record `r07/f1` (finding); location: crates/gui/farhelm-gui/src/session_list/stop.rs:15.
-
-Reviewed commit: b77af4809c9f8861d4b31ab427ddc0b5ef5b8c43
-
-Reviewer's TLDR: A reader of the Stop module's docs is told that a Stop question naming terminal tabs authorizes closing
-every tab, including one opened after the question, and that the spec accepts this "there", meaning R-9BG71. R-9BG71
-says nothing about tabs opened after the prompt; the accepted gap is R-7KJS4. A reader checking the rule finds no
-acceptance and may treat the behavior as a bug, or miss the rule that actually governs it.
-
-crates/gui/farhelm-gui/src/session_list/stop.rs:12-15 at the tip reads "... both frozen from the row the question, or
-the skipped click, was drawn from (R-9BG71). A question that named tabs authorizes closing every tab, one opened since
-included (accepted there)." Before b77af4809c the citation was spec-lore/frozen/SPEC.md, "Confirmed 2026-10-01", the old
-section that held both the precondition cases and the tabs-opened-since acceptance. The migration split them: R-9BG71
-(CONTRACT/destructive-consent.md:20, detail at its `### R-9BG71` section) lists the refusal cases (a Stop whose click
-showed no tabs is refused if any tab is open, and so on) and is silent on tabs opened after a tab-naming prompt; R-7KJS4
-(CONTRACT/destructive-consent.md:27 and its detail at about line 130: "Accepted gap: a tab opened after such a prompt
-was shown is closed without its own consent") is the acceptance. The rewrite kept "accepted there" but its antecedent is
-now R-9BG71. Verify: read both rules. Fix: cite R-7KJS4 for the second sentence, e.g. "(R-7KJS4, an accepted gap)".
-
-Reviewer's suggested bucket: other (a misleading citation in docs; no behavior is wrong).
-
-Confidence: confirmed.
-
-proposed_drop: none
-
-possible_cover: none
 
 ### Wrong rule ID for when attention counts against an ntfy alert.
 

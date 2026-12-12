@@ -1484,6 +1484,49 @@ fn skipped_delete_keeps_the_shown_guard_after_an_agent_restarts(cx: &mut TestApp
     assert_eq!(paths(&sent), ["/api/sessions/a?only_if_nothing_alive=true"]);
 }
 
+/// The process behind a displayed Error can be replaced by another failed process without changing a word in
+/// the menu. Skipping confirmation must send the original run and no-tabs guard through that race.
+#[gpui::test]
+fn skipped_delete_keeps_the_failed_run_after_an_unseen_restart(cx: &mut TestAppContext) {
+    let first = "ab".repeat(16);
+    let second = "cd".repeat(16);
+    let (mut fake, cx) = open_main(
+        cx,
+        snapshot(&[(session("a").failed_direct(&first), 0)], true),
+    );
+    deletes(&mut fake);
+    test_support::click(cx, "session-menu-a");
+    test_support::show_next_frame(cx);
+    let at = test_support::center(cx, "session-menu-delete");
+    let live = change(
+        listing_meta(&["a"], 1, false),
+        &[session("a").failed_direct(&second)],
+        &[],
+    );
+    let live = farhelm_helm_client::collections::decode_changes(live).unwrap();
+    cx.update(|window, cx| {
+        let store = session::current_store(cx).unwrap();
+        let row = store.read(cx).collections().get::<SessionRow>("a").unwrap();
+        assert_eq!(
+            row.info.failed_run_guard(),
+            Some(farhelm_proto::FailedRun::Id([0xab; 16]))
+        );
+        store.update(cx, |store, cx| store.apply(&live, cx));
+        let row = store.read(cx).collections().get::<SessionRow>("a").unwrap();
+        assert_eq!(
+            row.info.failed_run_guard(),
+            Some(farhelm_proto::FailedRun::Id([0xcd; 16]))
+        );
+        test_support::click_before_redraw(at, window, cx);
+    });
+    assert_eq!(
+        paths(&deletes(&mut fake)),
+        [format!(
+            "/api/sessions/a?refuse_if_tabs_open=true&failed_run={first}"
+        )]
+    );
+}
+
 /// The prompt's guarantee at the real question (R-CYFE7): the answer acts on what the question showed, and only the
 /// first answer runs, even when the session changes under the open question and both answers land before a redraw.
 /// While each question is open the agent exits and a tab appears. Cancel then Confirm on a sends nothing.

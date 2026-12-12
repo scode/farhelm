@@ -1,7 +1,7 @@
 +++
 summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity (ACP)), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host"]
-implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts"]
+implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts","destructive-consent"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/direct_agent.rs"
@@ -162,7 +162,7 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   turns and while a conversation clear runs, Exited on the agent's exit, Error once its protocol session could not be
   opened or kept (a failed start, R-8SQ2T's closed stdout, or a conversation clear that cannot be guarded, R-3CZP5),
   also after the exit (a user's Stop while it was still starting is Exited instead: detail); Unknown until the host is
-  adopted.
+  adopted, subject to the recorded launch error taking precedence (R-BDDCN).
 - R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
 - R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting the last stderr lines; stderr closing is
   not; while the protocol starts, stderr lines also show as checkout-preparation notices.
@@ -171,7 +171,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 - R-AE47K: Every checkpoint format, a launch's initial one included, stays readable by every later supervisor; each
   format keeps golden blobs adopted under test.
-- R-HADPJ: A checkpoint this build cannot read leaves the host running and untouched, and the session Unknown.
+- R-HADPJ: The runtime leaves a host with an unreadable checkpoint untouched. It reports Unknown unless a previous
+  reading applies. A recorded launch error still shows Error (R-BDDCN).
 - R-PS4ZX: A checkpoint fits the host's 16 MiB slot with room to spare: the transcript, bounded (2 MiB, 8192 events),
   drops its oldest events first, marking the drop, and is shed first; messages not yet written to the agent are bounded
   too, and new input is refused past the bound (detail).
@@ -232,8 +233,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 ### R-N0Z5E: Status
 
 The runtime's status takes the precedence terminals' does, with R-BDDCN's exception for its own failure report, so an
-exit keeps the stop annotation and exit code the session's record holds. A runtime whose host answers but cannot be used
-leaves the status Unknown, as an unreadable terminal host does.
+exit keeps the stop annotation and exit code the session's record holds. A runtime that cannot adopt a host has no fresh
+status to report. Without a previous reading or a settled outcome the session shows Unknown.
 
 Error is the product's Error for a directly integrated agent (R-NDD3T, R-158VX): the run could not open its protocol
 session (a failed start) or lost it (stdout closing with no exit, R-8SQ2T). Its failure report ranks above the agent's
@@ -303,10 +304,10 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_two_gol
 
 ### R-HADPJ: An unreadable checkpoint is left alone
 
-A newer supervisor may have written it, and the agent is still working for that supervisor's user. The session shows
-Unknown (R-N0Z5E); the runtime sends the host no input, writes no checkpoint over it and never shuts it down, until a
-supervisor that can read the checkpoint adopts the host. Restored blobs are untrusted (R-N3SAM, R-VTYRT, R-4QTDA): a
-malformed, truncated or hostile blob is refused without a panic, and an event inside it that this build cannot read
+A newer supervisor may have written it, and the agent may still be working. The runtime reports no new agent status
+(R-N0Z5E), sends the host no input, writes no checkpoint over it and never shuts it down. The host's tag can still
+identify the launch for an explicit Delete (R-KMFRF, R-JGQCF). Restored blobs are untrusted (R-N3SAM, R-VTYRT, R-4QTDA):
+a malformed, truncated or hostile blob is refused without a panic, and an event inside it that this build cannot read
 becomes one notice while the rest are kept.
 
 enforced_by:

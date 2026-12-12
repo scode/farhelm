@@ -245,13 +245,23 @@ pub(crate) fn session_status(entry: &SessionEntry) -> (SessionStatus, Option<Str
     // runtime, which cannot see the Stop. When the record holds that Stop,
     // the session is Exited with its annotation (R-158VX). A run that had
     // already failed before the Stop keeps its own report (R-N0Z5E).
-    if let Some(direct) = &entry.direct
-        && !matches!(&*recorded, LastOutcome::Error { .. })
-        && let Some(core) = direct.status().core
-        && let Some(detail) = core.error
+    // Take the run identity and the protocol failure from one publication.
+    // A reconnect can leave an old failure readable while the host cannot
+    // be identified. The failure stays visible without authorizing a Stop.
+    let direct = entry.direct.as_ref().map(|direct| direct.status());
+    if !matches!(&*recorded, LastOutcome::Error { .. })
+        && let Some(status) = &direct
+        && let Some(core) = &status.core
+        && let Some(detail) = &core.error
         && !(core.ended_before_opening && user_stopped(&recorded))
     {
-        return (SessionStatus::Error { detail }, None);
+        return (
+            SessionStatus::Error {
+                detail: detail.clone(),
+                failed_run: status.run_id(),
+            },
+            None,
+        );
     }
     let live = match entry_evidence(entry) {
         TerminalEvidence::Owned(state) => Some(state),
@@ -266,6 +276,17 @@ pub(crate) fn session_status(entry: &SessionEntry) -> (SessionStatus, Option<Str
     match (&*recorded, live) {
         (LastOutcome::Error { detail }, _) => (
             SessionStatus::Error {
+                failed_run: match &direct {
+                    // A reload or a retry after partial teardown can
+                    // reach Gone before adopting a core. The shim's
+                    // durable Error still identifies an ended attempt.
+                    Some(status) if status.host_missing() && status.core.is_none() => {
+                        ended_direct_attempt(entry)
+                    }
+                    Some(status) => status.run_id(),
+                    None if entry.terminal.is_none() => entry.run.retained_failure,
+                    None => None,
+                },
                 detail: detail.clone(),
             },
             None,
@@ -307,6 +328,18 @@ pub(crate) fn session_status(entry: &SessionEntry) -> (SessionStatus, Option<Str
             (SessionStatus::Exited { exit_code: None }, None)
         }
     }
+}
+
+/// Identify only a recorded launch failure whose host is known gone
+/// (R-1PMHJ). A failed Restart can restore an earlier host under the
+/// current generation, so include the recorded socket name too. This
+/// identity can never authorize stopping a live, adopted host.
+fn ended_direct_attempt(entry: &SessionEntry) -> Option<farhelm_proto::FailedRun> {
+    let address = entry.direct.as_ref()?.socket().file_name()?.to_str()?;
+    Some(crate::direct_agent::runtime::run_digest(
+        b"failed-host-gone\0",
+        format!("{}:{}:{address}", entry.info.id, entry.generation).as_bytes(),
+    ))
 }
 
 /// Whether the session's record holds a Stop the user asked for: its intent
@@ -575,6 +608,10 @@ pub(crate) fn entry_info(entry: &SessionEntry) -> SessionInfo {
         info.annotation = annotation;
     } else if let Some(detail) = launch_error {
         info.status = SessionStatus::Error {
+            failed_run: entry
+                .direct
+                .as_ref()
+                .and_then(|direct| direct.status().run_id()),
             detail: detail.detail,
         };
         info.annotation = None;
@@ -885,6 +922,7 @@ mod tests {
     fn cached_launch_error_respects_committed_outcome_fences() {
         let cached = "checkout preparation failed";
         let pending_error = SessionStatus::Error {
+            failed_run: None,
             detail: cached.into(),
         };
         let cases = [
@@ -913,6 +951,7 @@ mod tests {
                     detail: "durable failure".into(),
                 },
                 SessionStatus::Error {
+                    failed_run: None,
                     detail: "durable failure".into(),
                 },
                 None,
@@ -957,6 +996,7 @@ mod tests {
                     assert_eq!(
                         reply.status,
                         SessionStatus::Error {
+                            failed_run: None,
                             detail: "launch evidence".into()
                         }
                     );
@@ -1196,6 +1236,7 @@ mod tests {
             )),
             (
                 SessionStatus::Error {
+                    failed_run: None,
                     detail: "Permission denied".to_string()
                 },
                 None
@@ -1508,6 +1549,7 @@ mod tests {
             DirectAgentHandle::reporting(DirectStatus {
                 link: Link::Connected,
                 core: Some(CoreStatus {
+                    run_id: None,
                     phase: DriverPhase::Ready,
                     turn: None,
                     waiting: false,
@@ -1537,6 +1579,7 @@ mod tests {
             session_status(&with(exited.clone(), Some("the agent closed its output"))),
             (
                 SessionStatus::Error {
+                    failed_run: None,
                     detail: "the agent closed its output".to_string()
                 },
                 None
@@ -1552,6 +1595,7 @@ mod tests {
             )),
             (
                 SessionStatus::Error {
+                    failed_run: None,
                     detail: "the launch failed".to_string()
                 },
                 None
@@ -1597,6 +1641,7 @@ mod tests {
             entry.direct = Some(DirectAgentHandle::reporting(DirectStatus {
                 link: Link::Connected,
                 core: Some(CoreStatus {
+                    run_id: None,
                     phase: DriverPhase::Failed(error.to_string()),
                     turn: None,
                     waiting: false,
@@ -1640,6 +1685,7 @@ mod tests {
         assert_eq!(
             session_status(&with(plain, &early_end)).0,
             SessionStatus::Error {
+                failed_run: None,
                 detail: early_end.clone()
             },
             "an agent that ended on its own before opening is a failed start"
@@ -1648,6 +1694,7 @@ mod tests {
         assert_eq!(
             session_status(&with(stopped, failed)).0,
             SessionStatus::Error {
+                failed_run: None,
                 detail: failed.to_string()
             },
             "a run that had failed before the Stop keeps its own report"

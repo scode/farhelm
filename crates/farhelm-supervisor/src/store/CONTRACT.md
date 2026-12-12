@@ -63,6 +63,13 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
 - R-BP4V9: `SessionInfo`'s `invocation` (the launch's display command) and `agent_kind` (its integration kind) are
   derived from the stored launch; no column of their own stores them.
 
+**Session launches**
+
+- R-HSF8C: For a `host` or `agent_host` row the address is that host's socket name, and an empty address means "launch
+  not confirmed" for every kind.
+- R-D2PVJ: A relaunch writes its new launch's kind as it opens the generation and saves the previous kind; an abort
+  restores the kind together with the address.
+
 **Create fingerprints and what a reservation keeps**
 
 - R-MD34X: An ordinary create fingerprints as `("session_launch_v1", parent, cwd, title, launch)`, with the resolved
@@ -236,6 +243,21 @@ The `invocation`, `agent_kind`, `resume_template` and `launch` columns are gone;
 `agent_kind` as derived conveniences for its readers.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::reload_reports_the_stored_agent_kind, review
+
+### R-HSF8C: An empty address means not confirmed
+
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::confirming_a_launch_fills_in_the_pane_and_moves_the_outcome,
+test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_and_survives_an_aborted_relaunch
+
+### R-D2PVJ: A relaunch and its abort carry the kind
+
+A Restart that moves an old tmux session into a terminal host writes `host` when it opens the generation, and a directly
+integrated agent's Restart writes `agent_host`. The previous kind is saved with the rest of the relaunch's prior state,
+so a restored address is read the way it was written.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/store.rs::a_relaunch_into_a_host_writes_the_kind_and_an_abort_restores_tmux,
+test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_and_survives_an_aborted_relaunch
 
 ### R-MD34X: The ordinary create fingerprint
 

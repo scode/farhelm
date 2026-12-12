@@ -220,9 +220,8 @@ impl Lifecycle {
 ///
 /// Compared whole to decide a reword: the open question rewords when the same session frozen afresh differs in
 /// anything, which covers every field its row draws (status words included, as the old question compared) and the
-/// precondition its answer authorizes. Whether its own row would ask follows from that precondition, so it never
-/// changes alone; the one field that can differ while every drawn word stays the same is the host's registry id, which
-/// its row does not draw, and a reword then shows the same words, which costs nothing, since it is in place.
+/// precondition its answer authorizes. A different host registry id or a new failed run can leave every word
+/// unchanged. Reword even then so the earlier answer cannot authorize the new target.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Target {
     pub(super) key: String,
@@ -257,7 +256,7 @@ enum Status {
     Unknown,
 }
 
-/// The precondition a target's request carries: Stop's two refusals or Delete's guard (see [`super::stop::guard`] and
+/// The preconditions from a target's row for Stop or Delete (see [`super::stop::guard`] and
 /// [`super::delete::guard`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Guard {
@@ -311,8 +310,7 @@ impl Target {
                 Guard::Stop(stop::guard(row)),
                 stop::asks(row, false),
             ),
-            // An environment Delete states its lane's consequence and always asks; its request carries no guard, so the
-            // one kept here only fills the shape the question's answer hands back.
+            // Both environment lanes always ask and cover all tabs. Session Delete still requires the failed run.
             (Lifecycle::Delete, Some(asked)) => (
                 asked.lane_consequence().to_owned(),
                 Guard::Delete(delete::guard(row)),

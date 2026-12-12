@@ -115,7 +115,7 @@ async fn unexecutable_invocation_lists_as_error_and_outranks_a_reboot() {
     h.sup.reconcile_for_test().await;
     let before = wait_for_non_live_status(&h.client, &session.id, 30).await;
     let detail = match before.status {
-        SessionStatus::Error { detail } => detail,
+        SessionStatus::Error { detail, .. } => detail,
         other => panic!("expected Error, an exec failure must never read as {other:?}"),
     };
     assert!(
@@ -136,6 +136,7 @@ async fn unexecutable_invocation_lists_as_error_and_outranks_a_reboot() {
     assert_eq!(
         listed(&h.client, &session.id).await.status,
         SessionStatus::Error {
+            failed_run: None,
             detail: detail.clone()
         },
         "a durable error outcome survives a supervisor restart"
@@ -156,7 +157,10 @@ async fn unexecutable_invocation_lists_as_error_and_outranks_a_reboot() {
         .await;
     assert_eq!(
         listed(&h.client, &session.id).await.status,
-        SessionStatus::Error { detail },
+        SessionStatus::Error {
+            detail,
+            failed_run: None
+        },
         "an exec failure must classify error across a reboot, never interrupted"
     );
 }
@@ -296,6 +300,7 @@ async fn a_planted_malformed_spec_sentinel_classifies_error_with_its_detail() {
     assert_eq!(
         listed(&h.client, &session.id).await.status,
         SessionStatus::Error {
+            failed_run: None,
             detail: detail.clone()
         },
         "a planted sentinel must classify error with its exact detail, even against a pane \
@@ -617,7 +622,10 @@ async fn the_dead_or_absent_gate_ignores_a_sentinel_behind_a_live_pane_until_the
     let status = listed(&h.client, &session.id).await.status;
     assert_eq!(
         status,
-        SessionStatus::Error { detail },
+        SessionStatus::Error {
+            detail,
+            failed_run: None
+        },
         "once the terminal is gone, the planted sentinel classifies error: {status:?}"
     );
 }

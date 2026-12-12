@@ -3339,7 +3339,7 @@ mod tests {
         for _ in 0..2 {
             let reply = super::super::listing::list_all(&sup).await.unwrap();
             assert!(
-                matches!(&reply.sessions[0].status, SessionStatus::Error { detail }
+                matches!(&reply.sessions[0].status, SessionStatus::Error { detail, .. }
                 if detail.contains("exec_failed")),
                 "cached launch failure survives without a file"
             );

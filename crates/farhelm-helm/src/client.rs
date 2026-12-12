@@ -3676,7 +3676,7 @@ impl SupervisorClient {
     /// relaying this must be told its outcome is unknown. See
     /// [`wrong_reply`].
     pub async fn stop_session(&self, id: &str) -> anyhow::Result<()> {
-        let outcome = self.stop_session_guarded(id, false, false).await?;
+        let outcome = self.stop_session_guarded(id, false, false, None).await?;
         if let Some(notice) = outcome.notice {
             anyhow::bail!(notice);
         }
@@ -3684,16 +3684,18 @@ impl SupervisorClient {
     }
 
     /// Stop with consent from the caller's displayed agent and tab state.
-    /// `refuse_if_tabs_open` protects a display with no tabs;
+    /// `refuse_if_tabs_open` protects a display with no tabs.
     /// `refuse_if_agent_running` protects a display with an ended agent.
-    /// Either guard refuses the whole Stop before stopping either resource. A
-    /// successful outcome can still name tabs whose cleanup failed; callers
+    /// A direct Error instead binds Stop to the failed launch. A failed
+    /// check refuses the whole Stop before stopping either resource. A
+    /// successful outcome can still name tabs whose cleanup failed. Callers
     /// presenting Stop to a user must show that notice.
     pub async fn stop_session_guarded(
         &self,
         id: &str,
         refuse_if_tabs_open: bool,
         refuse_if_agent_running: bool,
+        failed_run: Option<farhelm_proto::FailedRun>,
     ) -> anyhow::Result<farhelm_proto::SessionStopOutcome> {
         let req_id = self.req_id();
         match self
@@ -3704,6 +3706,7 @@ impl SupervisorClient {
                     session_id: id.to_string(),
                     refuse_if_tabs_open,
                     refuse_if_agent_running,
+                    failed_run,
                 },
             )
             .await?
@@ -3989,6 +3992,7 @@ impl SupervisorClient {
     pub(crate) async fn delete_session_or_seal(
         &self,
         id: &str,
+        failed_run: Option<farhelm_proto::FailedRun>,
         receiver: &mut Option<oneshot::Receiver<ControlMsg>>,
     ) -> anyhow::Result<(farhelm_proto::SealOutcome, Option<String>)> {
         let req_id = self.req_id();
@@ -3998,6 +4002,7 @@ impl SupervisorClient {
                 ControlMsg::DeleteSessionOrSeal {
                     req_id,
                     session_id: id.to_string(),
+                    failed_run,
                 },
                 receiver,
             )

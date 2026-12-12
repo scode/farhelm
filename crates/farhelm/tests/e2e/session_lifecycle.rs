@@ -4944,7 +4944,7 @@ async fn a_failed_scope_wrapper_classifies_as_error_rather_than_a_plain_exit() {
     .into_iter()
     .find(|row| row.id == session.id)
     .expect("the error predicate matched this session");
-    let SessionStatus::Error { detail } = &found.status else {
+    let SessionStatus::Error { detail, .. } = &found.status else {
         panic!("a launch that never reached the shim must classify as error, got {found:?}");
     };
     assert!(
@@ -5033,7 +5033,7 @@ async fn an_unscoped_login_shell_startup_failure_classifies_as_error() {
     );
     assert!(launch_scope_of(&h, &session.id).await.is_none());
     let row = rows.iter().find(|row| row.id == session.id).unwrap();
-    let SessionStatus::Error { detail } = &row.status else {
+    let SessionStatus::Error { detail, .. } = &row.status else {
         panic!("{row:?}")
     };
     assert!(

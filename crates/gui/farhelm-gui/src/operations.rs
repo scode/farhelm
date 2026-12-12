@@ -87,12 +87,10 @@ pub enum Work {
     /// A title change, from the Rename editor.
     Rename,
     /// The session's Delete, after its confirmation, with the precondition that confirmation covered. The guard is
-    /// what lets the row say what is happening while the Delete runs (R-GDF5Z). Both [`DeleteGuard::Unconditional`]
-    /// and [`DeleteGuard::NoTabs`] can stop the main program. [`DeleteGuard::AgentEnded`] can stop only terminal
-    /// tabs, and [`DeleteGuard::NothingAlive`] has only state to remove ("deleting"). The old app chose
-    /// its in-progress label from the same status that chose the guard (`delete_guard` and `delete_progress_label` in
-    /// `status.rs` at reference commit `24bc0580`); here the row reads the guard back instead of recomputing it from a
-    /// status that may have moved since.
+    /// what lets the row say what is happening while the Delete runs (R-GDF5Z). [`DeleteGuard::Unconditional`],
+    /// [`DeleteGuard::NoTabs`] and [`DeleteGuard::FailedRun`] can stop the main program. [`DeleteGuard::AgentEnded`]
+    /// can stop only terminal tabs, and [`DeleteGuard::NothingAlive`] has only state to remove ("deleting"). Read the
+    /// guard back for this label because the row's status can change while the request is in flight.
     Delete(DeleteGuard),
     /// An editor's explicit save of its drafts ([`crate::drafts::save`]): a template, the preferences, a host's
     /// settings. One kind for every editor, because the store treats them alike: none is supersedable, and each is
@@ -211,9 +209,10 @@ pub enum Work {
     /// The user's Delete of a session in a disposable environment (`DELETE /api/sessions/{id}` with
     /// `delete_environment_session` or `delete_sandbox`, `session_list::environment_delete`), on the session's own
     /// key, so its other actions wait for it as they wait for an ordinary Delete. Not supersedable: each answer of its
-    /// question sends one. It carries no guard, since the helm refuses a guarded environment Delete. The
-    /// whole-environment lane destroys the environment through host removal's path, but it creates no session and adds
-    /// or replaces no registry entry, and the old app put neither lane through the launch and registry exclusion.
+    /// question sends one. Both warnings cover every tab. For a directly integrated agent showing Error, only the
+    /// session Delete request carries the displayed run (R-5939G, R-P529B). The whole-environment lane destroys
+    /// the environment through host removal's path, but it creates no session and adds or replaces no registry entry,
+    /// and the old app put neither lane through the launch and registry exclusion.
     EnvironmentDelete,
 }
 

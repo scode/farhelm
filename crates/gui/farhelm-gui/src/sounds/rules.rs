@@ -683,6 +683,7 @@ mod tests {
             SessionStatus::Exited { exit_code: Some(0) },
             SessionStatus::Error {
                 detail: "x".to_owned(),
+                failed_run: None,
             },
             SessionStatus::Interrupted,
         ] {

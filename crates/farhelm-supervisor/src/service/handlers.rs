@@ -814,8 +814,7 @@ async fn handle_stop_session(
     tasks: &mut tokio::task::JoinSet<()>,
     req_id: u64,
     session_id: String,
-    refuse_if_tabs_open: bool,
-    refuse_if_agent_running: bool,
+    guard: farhelm_proto::SessionStopRequest,
 ) {
     // Refused rather than waited for when every management slot is taken:
     // this runs in the connection's read loop, which must keep delivering
@@ -882,7 +881,7 @@ async fn handle_stop_session(
         // A no-tabs click authorizes stopping the agent only. Check before
         // recording intent or signalling anything, under the same claim
         // that every tab open takes; no new tab can slip past this boundary.
-        if refuse_if_tabs_open && sup.has_open_tabs_for_stop(&entry) {
+        if guard.refuse_if_tabs_open && sup.has_open_tabs_for_stop(&entry) {
             let message = "this session has terminal tabs open; Stop was requested from a \
                 display with no tabs, so nothing was stopped. Check the session or reload this \
                 window and try again";
@@ -934,10 +933,24 @@ async fn handle_stop_session(
             }
             None => false,
         };
+        // An unreadable host can leave the failed run unidentified.
+        // Give its specific refusal above priority over a generic one.
+        if let Some(run) = guard.failed_run
+            && let Err(reason) = super::core::check_failed_run(&entry, run)
+        {
+            reply_error(
+                &tx,
+                req_id,
+                ErrorKind::Conflict,
+                format!("{reason}. Nothing was stopped. Check the session and try again."),
+            )
+            .await;
+            return;
+        }
         // The authoritative probe above already refuses unreadable
         // terminals. Reuse that same liveness boundary for
         // ended-agent consent before intent, classification, or signals.
-        if refuse_if_agent_running && (alive_pid.is_some() || direct_running) {
+        if guard.refuse_if_agent_running && (alive_pid.is_some() || direct_running) {
             let message = "this session's agent is running again; Stop was requested from \
                     a display with an ended agent, so nothing was stopped. Check the session \
                     and try again";
@@ -1244,6 +1257,38 @@ async fn handle_stop_session(
     ));
 }
 
+/// Both session Delete routes check the displayed run before any
+/// teardown or seal. The lifecycle claim the caller holds until cleanup
+/// finishes keeps a Restart or tab open from slipping past this check.
+async fn prepare_session_delete<'a>(
+    sup: &'a Supervisor,
+    entry: &SessionEntry,
+    session_id: &str,
+    guard: farhelm_proto::DeleteGuard,
+) -> Result<super::teardown::PreparedTeardown<'a>, RequestError> {
+    let (alive, hosts) = sup
+        .still_alive_for_delete(entry, guard)
+        .await
+        .map_err(|error| {
+            RequestError::new(
+                ErrorKind::Internal,
+                format!(
+                    "could not check whether this session is still running, so \
+                     nothing was deleted: {error:#}"
+                ),
+            )
+        })?;
+    if let Some(alive) = alive {
+        return Err(RequestError::new(
+            ErrorKind::Conflict,
+            format!("{alive}, so nothing was deleted. Check the session and try again."),
+        ));
+    }
+    sup.prepare_teardown(entry, session_id, hosts)
+        .await
+        .map_err(|error| RequestError::new(ErrorKind::Internal, teardown_failure_message(error)))
+}
+
 /// Delete's mutation belongs to the supervisor, not to the connection that
 /// requested it. The connection-owned task waits only to deliver the reply;
 /// forced connection shutdown may abort that waiter, but cannot interrupt a
@@ -1331,36 +1376,8 @@ async fn handle_delete_session(
                         format!("no such session: {}", truncate_for_error(&mutation_id)),
                     )
                 })?;
-            // Checked under the lifecycle claim, so nothing can relaunch the
-            // agent or open a tab between this answer and the teardown it
-            // guards. See `farhelm_proto::DeleteGuard`.
-            let (alive, hosts) = mutation_sup
-                .still_alive_for_delete(&entry, guard)
-                .await
-                .map_err(|error| {
-                    RequestError::new(
-                        ErrorKind::Internal,
-                        format!(
-                            "could not check whether this session is still running, so \
-                             nothing was deleted: {error:#}"
-                        ),
-                    )
-                })?;
-            if let Some(alive) = alive {
-                return Err(RequestError::new(
-                    ErrorKind::Conflict,
-                    format!(
-                        "{alive}, which this delete was not confirmed to stop, so nothing was \
-                         deleted; the next attempt asks again from the current state"
-                    ),
-                ));
-            }
-            let failure =
-                |error| RequestError::new(ErrorKind::Internal, teardown_failure_message(error));
-            let prepared = mutation_sup
-                .prepare_teardown(&entry, &mutation_id, hosts)
-                .await
-                .map_err(failure)?;
+            let prepared =
+                prepare_session_delete(&mutation_sup, &entry, &mutation_id, guard).await?;
             // A first report can arrive during the replacement launch or
             // even while settling hosts. This is the last point where a
             // refusal keeps the whole source intact. Keep the ordinary
@@ -1378,7 +1395,9 @@ async fn handle_delete_session(
                     super::teardown::CheckoutDisposition::Archive,
                 )
                 .await
-                .map_err(failure)
+                .map_err(|error| {
+                    RequestError::new(ErrorKind::Internal, teardown_failure_message(error))
+                })
         }
         .await;
         (outcome, Some(permit))
@@ -1456,6 +1475,7 @@ async fn handle_delete_session_or_seal(
     tasks: &mut tokio::task::JoinSet<()>,
     req_id: u64,
     session_id: String,
+    failed_run: Option<farhelm_proto::FailedRun>,
 ) {
     let mutation_sup = Arc::clone(sup);
     let mutation_id = session_id;
@@ -1522,12 +1542,17 @@ async fn handle_delete_session_or_seal(
                         format!("no such session: {}", truncate_for_error(&mutation_id)),
                     )
                 })?;
-            let prepared = mutation_sup
-                .prepare_teardown(&entry, &mutation_id, None)
-                .await
-                .map_err(|error| {
-                    RequestError::new(ErrorKind::Internal, teardown_failure_message(error))
-                })?;
+            // The environment warning covers all tabs. The request still
+            // carries the failed run (R-5939G, R-P529B). Check it before
+            // sealing, since sealing commits to removing the environment.
+            let guard = failed_run.map_or(farhelm_proto::DeleteGuard::Unconditional, |run| {
+                farhelm_proto::DeleteGuard::FailedRun {
+                    run,
+                    refuse_if_tabs_open: false,
+                }
+            });
+            let prepared =
+                prepare_session_delete(&mutation_sup, &entry, &mutation_id, guard).await?;
             let count = mutation_sup
                 .store
                 .seal_unless_other_sessions(&mutation_id)
@@ -3151,6 +3176,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             session_id,
             refuse_if_tabs_open,
             refuse_if_agent_running,
+            failed_run,
         } => {
             handle_stop_session(
                 sup,
@@ -3158,8 +3184,11 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
                 ctx.tasks,
                 req_id,
                 session_id,
-                refuse_if_tabs_open,
-                refuse_if_agent_running,
+                farhelm_proto::SessionStopRequest {
+                    refuse_if_tabs_open,
+                    refuse_if_agent_running,
+                    failed_run,
+                },
             )
             .await
         }
@@ -3182,8 +3211,13 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             )
             .await
         }
-        ControlMsg::DeleteSessionOrSeal { req_id, session_id } => {
-            handle_delete_session_or_seal(sup, ctx.tx, ctx.tasks, req_id, session_id).await
+        ControlMsg::DeleteSessionOrSeal {
+            req_id,
+            session_id,
+            failed_run,
+        } => {
+            handle_delete_session_or_seal(sup, ctx.tx, ctx.tasks, req_id, session_id, failed_run)
+                .await
         }
         ControlMsg::Attach {
             req_id,
@@ -4364,6 +4398,7 @@ mod tests {
             let (mut tasks, mut rx) = dispatch_for_test(
                 &sup,
                 ControlMsg::StopSession {
+                    failed_run: None,
                     req_id,
                     session_id,
                     refuse_if_tabs_open: false,
@@ -4417,6 +4452,7 @@ mod tests {
         let (mut tasks, mut rx) = dispatch_for_test(
             &sup,
             ControlMsg::StopSession {
+                failed_run: None,
                 req_id: 71,
                 session_id: "panic-stop".to_string(),
                 refuse_if_tabs_open: false,
@@ -4964,6 +5000,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::StopSession {
+                failed_run: None,
                 req_id: 52,
                 session_id: session_id.to_string(),
                 refuse_if_tabs_open: false,
@@ -5058,6 +5095,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::StopSession {
+                failed_run: None,
                 req_id: 51,
                 session_id: session_id.to_string(),
                 refuse_if_tabs_open: false,
@@ -7916,6 +7954,7 @@ mod tests {
             // Sealing is the helm's to ask for, on the user's Delete; a
             // session could otherwise close its own environment for good.
             ControlMsg::DeleteSessionOrSeal {
+                failed_run: None,
                 req_id: 47,
                 session_id: "parent-session".into(),
             },
@@ -10185,6 +10224,7 @@ mod tests {
                 terminal: Some(super::super::core::tests::a_terminal()),
                 direct: None,
                 run: RunCells {
+                    retained_failure: None,
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -10380,6 +10420,7 @@ mod tests {
             terminal: None,
             direct: None,
             run: RunCells {
+                retained_failure: None,
                 launch_boot_ended: false,
                 launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -10692,6 +10733,7 @@ mod tests {
             self.stop_claim = Some(self.sup.lifecycle_locks.claim(BUSY_STOP_TARGET).await);
             for req_id in 1001..1001 + HANDLER_ADMISSION_PERMITS as u64 {
                 self.send(ControlMsg::StopSession {
+                    failed_run: None,
                     req_id,
                     session_id: BUSY_STOP_TARGET.into(),
                     refuse_if_tabs_open: false,
@@ -11516,6 +11558,7 @@ mod tests {
         let mut host = BusyHost::new().await;
 
         host.send(ControlMsg::StopSession {
+            failed_run: None,
             req_id: 2,
             session_id: "another-session".to_string(),
             refuse_if_tabs_open: false,
@@ -11661,6 +11704,7 @@ mod tests {
         assert_eq!(
             info.status,
             SessionStatus::Error {
+                failed_run: None,
                 detail: "uncommitted failure".into()
             }
         );
@@ -11671,6 +11715,7 @@ mod tests {
         assert_eq!(
             settled.status,
             SessionStatus::Error {
+                failed_run: None,
                 detail: "durable failure".into()
             },
             "durable Error outranks a stale fallback cache"
@@ -11721,6 +11766,7 @@ mod tests {
 
         fn seal_delete(req_id: u64, id: &str) -> ControlMsg {
             ControlMsg::DeleteSessionOrSeal {
+                failed_run: None,
                 req_id,
                 session_id: id.to_string(),
             }

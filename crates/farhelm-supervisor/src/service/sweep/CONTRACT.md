@@ -111,11 +111,14 @@ behind these promises are in this module's INTERNALS.
 
 **Stop**
 
-- R-JGQCF: Stop's tab and agent guards are checked before recording intent or signalling: no open tabs by a successful
-  listing, authoritative evidence the agent ended; uncertainty refuses.
+- R-JGQCF: Before recording intent or signalling, Stop checks each requested guard. Require a successful listing with no
+  open tabs for the tab guard and authoritative evidence of exit for the ended-agent guard. For a direct-agent Error,
+  Stop and Delete require the same failed run. Delete also requires proof of exit for a failed attempt without a host
+  (identity and host checks in detail). Uncertainty refuses.
 - R-2ABHP: Agent-approved Stop is otherwise unrestricted, but every Stop refuses an unconfirmed launch with no main
   terminal (`terminal_less_launch_may_be_live`).
-- R-EY962: Protocol 70 gates the Stop guard behavior between helm and supervisor; the change is not treated as additive.
+- R-EY962: Stop guards require compatible peers. Protocol 70 gates the tab and ended-agent flags and protocol 104 gates
+  `failed_run`.
 - R-R9KTJ: Stop includes dead-but-unreaped tabs, tries the remaining tabs after a close failure, and returns unresolved
   cleanup in `SessionStopped.notice`, shown by the GUI.
 - R-EJ80N: After a timed-out scope probe, Stop, Restart, Delete and tab close on a recorded scope refuse until the
@@ -335,7 +338,8 @@ recorded host whose child runs but cannot be read to pin it.
 
 Even where unconditional Delete could end a known process, the app's Delete or Replace showing no tabs can keep refusing
 while a recorded host is unreadable (R-JTD92, R-9BG71). This includes a main placeholder after a supervisor restart.
-Retrying with the same evidence still cannot rule out a tab.
+Retrying with the same evidence still cannot rule out a tab. A direct agent's Error whose failed run cannot be
+identified also keeps the app's Delete and Replace refusing (R-JGQCF).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_record_naming_another_sessions_host_refuses_and_touches_nothing,
@@ -355,15 +359,32 @@ review
 
 ### R-JGQCF: Stop's guards
 
-Beyond R-9BG71 (a Stop is refused when the session has more alive than its click showed):
-`StopSession.refuse_if_tabs_open` and `refuse_if_agent_running` are default-false fields, omitted on the wire when
-false. Before recording intent or signalling anything, the tab guard requires a successful tab listing with no open
-tabs, and the agent guard requires authoritative evidence that the agent has ended, including for an entry without a
-terminal. Failed discovery or uncertain agent liveness refuses too.
+Stop checks each requested guard under the lifecycle claim before recording intent or signalling anything (R-9BG71).
+`StopSession.refuse_if_tabs_open` requires a successful listing with no open tabs. `refuse_if_agent_running` requires
+authoritative evidence that the agent has ended, including for an entry without a terminal. Both default to false and
+are omitted on the wire when false.
+
+A direct agent can keep running after its protocol fails. `failed_run`, when present, requires the same identified
+failure as the one displayed. An unknown identity never matches. The identity follows the verified agent host tag
+(R-KMFRF), even after the agent exits or a failed Restart advances the row's generation and restores that host. An
+unreadable checkpoint can still leave that identity available for Delete. Stop refuses with the cause (R-BQ832). If the
+host has no checkpoint or its tag fails validation, a fresh listing can still lack that identity. In that case even a
+fresh Delete from the Error row stays blocked (R-9BG71).
+
+A retained create refusal without a host identifies only the failed attempt. So does a recorded launch error when the
+runtime finds the host gone before adoption (R-1PMHJ). In that case the session, generation and recorded socket name
+identify the ended attempt. Neither identity authorizes stopping a live agent. An unreadable host proves no absence.
+
+The run check is independent of the tab guard. For Delete, once the run matches, only a remaining liveness condition
+requires guarded host checks (R-JTD92). These include the ended-agent check for a failed attempt without a host.
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::stop_and_delete_json_shapes_are_pinned,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::stop_tab_consent_is_checked_for_host_tabs_and_for_an_ended_agent,
-test:crates/farhelm/tests/e2e/terminal_tabs.rs::ended_agent_stop_consent_refuses_a_restarted_host_agent, review
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::ended_agent_stop_consent_refuses_a_restarted_host_agent,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_failed_run_guard_spares_a_replacement_even_when_it_fails_the_same_way,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unreadable_checkpoint,
+review
 
 ### R-2ABHP: Every Stop refuses a terminal-less unconfirmed launch
 
@@ -377,11 +398,9 @@ test:crates/farhelm/tests/e2e/host_creates.rs::stop_refuses_an_unconfirmed_start
 
 ### R-EY962: Stop guards are not additive
 
-Protocol 70 gates the helm-to-supervisor Stop guard behavior. Although the guard fields have decode defaults and keep
-the empty success shape, the change is not treated as additive.
-
-Why: an older helm would send unrestricted Stop without asking about tabs; treating the change as additive would let
-that older helm close tabs it never received permission to close.
+Protocol 70 gates the tab and ended-agent flags on Stop. Protocol 104 gates `failed_run`. Neither change is additive
+despite the decode defaults. A peer that omits or ignores a guard can close tabs or stop a replacement the user never
+agreed to stop.
 
 enforced_by: review
 

@@ -8279,6 +8279,7 @@ if gate.exists():
         use farhelm_proto::SessionStatus;
         let failed = SessionStatus::Error {
             detail: "the agent ended before its session opened".into(),
+            failed_run: None,
         };
         let (_harness, host, _root, backend, service) = uninstall_fixture(
             vec![

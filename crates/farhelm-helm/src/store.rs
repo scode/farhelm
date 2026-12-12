@@ -25766,6 +25766,7 @@ mod tests {
             SessionStatus::Exited { exit_code: Some(3) },
             SessionStatus::Error {
                 detail: "no such file".to_string(),
+                failed_run: None,
             },
             SessionStatus::Interrupted,
         ] {

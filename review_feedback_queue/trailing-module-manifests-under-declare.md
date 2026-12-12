@@ -358,23 +358,16 @@ possible_cover: none known.
 
 ### Environment and Tensorlake manifests omit modules their code depends on
 
-Reviewer record `m07/f1` (finding); location: crates/farhelm-helm/src/environment/CONTRACT.md:3.
+Reviewer record `m07/f1` (finding, narrowed). The environment module now declares approvals, credentials and sessions.
+The remaining dependencies below still need checking.
 
-Reviewer's TLDR: Nothing changes for a user today. A future change to the approvals, credentials, sessions or
-recipe-vocabulary code that these modules rely on would not route a reviewer to the environment or Tensorlake rules it
-can break (for example the environment Delete's card denial, or the builder sandbox name that embeds the recipe name),
-so such a regression is more likely to pass spec review.
+Reviewer's TLDR: A future change to the host display name or recipe vocabulary can miss review against the environment
+or Tensorlake rules that depend on it. The builder sandbox name, for example, embeds the recipe name.
 
 `.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Manifest honesty), requires each module to declare
 the dependencies it uses.
 
-- crates/farhelm-helm/src/environment/CONTRACT.md:3 `depends` lists client, manager, provisioning, store, tensorlake,
-  farhelm-proto and gui_api. Code the module owns also uses: crates/farhelm-helm/src/credentials
-  (crates/farhelm-helm/src/tensorlake/recipes.rs:78,90,334 call `crate::credentials::has_kind` and
-  `crate::credentials::secret`; the module's own R-4NBG4 names credential delivery as what resolves its secret types);
-  crates/farhelm-helm/src/approvals (crates/farhelm-helm/src/sessions/sandbox.rs:186
-  `state.approvals.deny_session(key)`, the first step R-8KXJG promises); crates/farhelm-helm/src/sessions (sandbox.rs:15
-  `use super::*;`, the session routes it extends); crates/farhelm-helm/src/session_list
+- crates/farhelm-helm/src/environment/CONTRACT.md:3 `depends` still omits crates/farhelm-helm/src/session_list
   (crates/farhelm-helm/src/environment/podman_probe.rs:11 `crate::aggregate::host_display_name`).
 - crates/farhelm-helm/src/tensorlake/CONTRACT.md:3 `depends` lists client, environment, manager, provisioning, sessions,
   store and gui_api, but not the root crates/farhelm-proto, which owns `farhelm_proto::recipes` and
@@ -383,9 +376,9 @@ the dependencies it uses.
   them, and proto's R-8STPK (the recipe name grammar exists because the name is embedded verbatim in the builder's
   sandbox name) is a contract with this module's R-B0VDK and R-ZK4YA. The Tensorlake-claimed
   crates/farhelm-helm/src/provisioning/tensorlake_add.rs:400 also uses `crate::aggregate` (session_list). Verify: grep
-  `crate::credentials`, `state.approvals`, `crate::aggregate` and `farhelm_proto::recipes` in the files above;
-  `python3 -B scripts/spec-for --json <file>` names the owning modules. Fix: add the missing entries to each `depends`
-  (or move the code, such as the secret resolver in tensorlake/recipes.rs, to the module that should own it).
+  `crate::aggregate` and `farhelm_proto::recipes` in the files above; `python3 -B scripts/spec-for --json <file>` names
+  the owning modules. Fix: add the missing entries to each `depends` (or move the code to the module that should own
+  it).
 
 Reviewer's suggested bucket: other (routing completeness; no user-visible behavior).
 
@@ -783,8 +776,8 @@ possible_cover: none known
 ### Under-declared `implements` for the container and sandbox session parts
 
 Reviewer record `p04/f3` (finding, narrowed); location: crates/farhelm-helm/src/manager/CONTRACT.md:5;
-crates/gui/farhelm-gui/src/hosts/CONTRACT.md:5; crates/farhelm-supervisor/src/service/CONTRACT.md:6;
-crates/farhelm-helm/src/store/CONTRACT.md; crates/farhelm-helm/src/provisioning/CONTRACT.md:5.
+crates/gui/farhelm-gui/src/hosts/CONTRACT.md:5; crates/farhelm-helm/src/store/CONTRACT.md;
+crates/farhelm-helm/src/provisioning/CONTRACT.md:5.
 
 Title: Under-declared `implements` for the container and sandbox session parts
 
@@ -794,8 +787,8 @@ the module manifests were not extended to match)
 
 TLDR: The spec tree's routing decides which product promises a reviewer or agent must read before changing a file. For
 several modules that actually carry out container and sandbox-session behavior, the routing does not list those product
-parts, so a change to, say, the automatic restart of a stopped container, the Delete container question, or the
-sealed-sandbox refusals would not bring up the promises it can break.
+parts, so a change to the automatic restart of a stopped container or the Delete container question would not bring up
+the promises it can break.
 
 Details (module -> part rules its own code/tests enforce, per the parts' enforced_by lines at tip, all checked to
 resolve to that module with `scripts/spec-for <path>`):
@@ -807,8 +800,6 @@ resolve to that module with `scripts/spec-for <path>`):
   stopped_container_waits_for_its_place_connection_before_starting.
 - crates/gui/farhelm-gui/src/hosts (lacks environments-containers, environments-sandbox-sessions): R-0RC7R and R-G5AX6
   and R-HH78C (hosts/environment_tests.rs), R-9953G and R-0AT2H (hosts/environment_tests.rs, hosts/menu/tests.rs).
-- crates/farhelm-supervisor/src/service (lacks environments-sandbox-sessions): R-NE49M, R-GF2WF, R-TQ7SN, R-NZZMZ,
-  R-3XMAB, R-DVKFK are pinned by service/handlers.rs tests; handlers.rs (~line 605) carries the seal in listings.
 - crates/farhelm-helm/src/store (lacks environments-sandbox-sessions): R-QNERE, R-708AY, R-TDR5H (store.rs tests, schema
   89 seal memory).
 - crates/farhelm-helm/src/provisioning (lacks environments-containers): R-778KG, R-RQ73C, R-0Z07M
@@ -819,12 +810,12 @@ can change whether the part's promises hold and asks reviewers to report under-d
 other checks. How to verify: compare each module's `implements` with
 `grep -n 'enforced_by' -A4 CONTRACT/environments-*.md` and `scripts/spec-for <test path>`. Fix: add the missing part
 names to those manifests (or move the misplaced tests and record why the module cannot affect the promise). Checked
-against code for manager.rs and handlers.rs. The GUI row is inferred from test files named in enforced_by.
+against code for manager.rs. The GUI row is inferred from test files named in enforced_by.
 
 Suggested bucket: other (routing and documentation; no direct user-visible consequence).
 
-Confidence: confirmed for manager and supervisor service. Likely for the GUI hosts module (premise: the cited GUI tests
-exercise that module's own rendering, which their paths and names indicate).
+Confidence: confirmed for manager. Likely for the GUI hosts module (premise: the cited GUI tests exercise that module's
+own rendering, which their paths and names indicate).
 
 proposed_drop: none
 
@@ -1290,7 +1281,7 @@ scripts/spec-for:1849-1857,1898-1910 lists direct contracts and implementers, so
 launches/CONTRACT.md:3-5 does not supply these edges. Distinct from agents/l5 (compiler and agent approvals) and
 drift/d2 (supervisor fixture). Picker/p5 loses words before this storage boundary. No data loss in storage established.
 
-### Environment admission rule omits the module it relies on
+### Environment admission routing misses the retired harness
 
 Reviewer `retire/r6`, log line 25, reviewed `b6913e8adcae70703f332af438f55d705cdc6c78`.
 
@@ -1303,48 +1294,25 @@ Details: R-HGDWZ newly specifies validation of retired agents before registratio
 sessions/sandbox.rs:40,82-92 passes the sessions module’s CreateReq to the Tensorlake-owned
 provisioning/tensorlake_add.rs:346-359 (owner crates/farhelm-helm/src/tensorlake/CONTRACT.md:12-15), where
 prepare_sandbox_launch must precede register_session at 411-419. The launch check is in
-sessions.rs:1260-1278,2702-2729,2764-2773. The environment manifest depends on tensorlake but lacks a direct sessions
-dependency despite using its CreateReq and importing the parent module at sandbox.rs:15. It also omits harness-cursor
-even though R-HGDWZ explicitly commits that route to retirement before admission. Add the sessions dependency and map
-the responsible admission boundary to harness-cursor. Verify routing a change in the environment route alone.
+sessions.rs:1260-1278,2702-2729,2764-2773. The environment manifest now depends on both tensorlake and sessions. It
+still omits harness-cursor even though R-HGDWZ explicitly commits that route to retirement before admission. Map the
+responsible admission boundary to harness-cursor. Verify routing a change in the environment route alone.
 
 Bucket other.
 
-Confidence confirmed direct dependency missing, caveat which module should implement harness-cursor depends on whether
-the shared task is split out, actual ordering is correct and no billed resource leak shown.
+Which module should implement harness-cursor depends on whether the shared task is split out. The actual ordering is
+correct and no billed resource leak was shown.
 
 possible_cover: indirect route via Tensorlake and sessions. proposed_drop: no. Basis
-.agents/spec-compliance-review.md:196-202, manifest honesty. Synthesis at f677bd92fbe8e8a2e05117c293808c31e9ce5f61
-preserves the direct dependency finding. sessions/CONTRACT.md:3-4 names environment and harness-cursor,
-tensorlake/CONTRACT.md:3-4,12-15 names sessions and owns the shared orchestration. Neither gives environment the forward
-sessions dependency or automatically maps the admission contract to harness-cursor. scripts/spec-for:1849-1857,1898-1910
-checks each owner directly. The precise code distinction matters: sessions.rs:1263-1266 compiles a user request but
-receives an already approved agent launch.
+.agents/spec-compliance-review.md:196-202, manifest honesty. Synthesis at f677bd92fbe8e8a2e05117c293808c31e9ce5f61 notes
+that sessions/CONTRACT.md:3-4 names environment and harness-cursor, tensorlake/CONTRACT.md:3-4,12-15 names sessions and
+owns the shared orchestration. Neither automatically maps the admission contract to harness-cursor.
+scripts/spec-for:1849-1857,1898-1910 checks each owner directly. The precise code distinction matters:
+sessions.rs:1263-1266 compiles a user request but receives an already approved agent launch.
 
 R-HGDWZ concerns an environment create before registration. Picker/p3 instead concerns replacement in an existing
 reconnected environment (sessions.rs:4843-4846,4877-4891,5067-5074), where this admission step provides no veto. No new
 product failure alleged.
-
-### Direct-agent restart checks are missing from destructive-consent routing
-
-Reviewer `restore/r10`, log line 52, reviewed `5d78ce0a6053a5e9f9f6abd0e709742dcfd4f32f`.
-
-Location — `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:4,16-19`
-
-TLDR A future change to the safety check for stopping work on Restart can miss the product rule requiring consent. In
-crates/farhelm-supervisor/src/, direct_agent/CONTRACT.md:4,16-19 owns service/core/direct_agents.rs but omits
-destructive-consent from implements. At that commit service/core/direct_agents.rs:1731-1732,1754-1767 decides when to
-check permission and whether to stop the agent. CONTRACT/destructive-consent.md:85-96 R-9BG71 requires refusal “at the
-moment it acts” for an unconfirmed restart while working. Add destructive-consent to this owning module and verify
-routing from either end.
-
-Bucket other, confidence confirmed by source. Caveat existing omission, service/CONTRACT.md:6 lists the part and broader
-changes may still route it.
-
-possible_cover none. proposed_drop false. Basis .agents/spec-compliance-review.md:196-203 “report it even when the
-change itself complies”. Synthesis at f677bd92fbe8e8a2e05117c293808c31e9ce5f61: direct_agent/CONTRACT.md:4,16-19 still
-owns the stop decision in service/core/direct_agents.rs:1733-1734 without declaring destructive-consent. Separate from
-ready/r9 about the protocol module and restart separators. Keep other, manifest-only. proposed_drop false.
 
 ### Restart rule is missing from stream routing
 

@@ -33,9 +33,9 @@
 //!   managed-checkout line, since an environment's checkouts go with it or are discarded. The row menu's and the
 //!   header's Delete help name the lane a click would ask in ([`help`]).
 //! - **Sending.** One request on the session's own key, as [`Work::EnvironmentDelete`], so the row and the header show
-//!   it as a Delete in flight and the session's other commands wait. It carries no guard: the helm refuses a guarded
-//!   environment Delete, since the environment's Farhelm takes the session as the question described it. An answer
-//!   given once the environment started being deleted sends nothing, as the old answer was disabled then.
+//!   it as a Delete in flight and the session's other commands wait. Both warnings cover all tabs. A session Delete
+//!   still requires the displayed failed run (R-5939G). An answer given once the environment started being deleted
+//!   sends nothing, as the old answer was disabled then.
 //! - **Settling** ([`settle`]). A success records the Delete as this window's own (`super::delete::deleted_here`) and
 //!   puts the result in the Delete notice band: a session-lane reply with a count says the environment stays and how
 //!   many other sessions its Farhelm counted, and every other success retires an earlier count for the same host
@@ -70,6 +70,7 @@
 use std::rc::Rc;
 
 use farhelm_helm_client::{ApiPath, Collections, Method, PathError};
+use farhelm_proto::FailedRun;
 use farhelm_proto::ui_channel::{HostStateView, SessionRow};
 use gpui::{App, SharedString};
 
@@ -200,17 +201,22 @@ impl Asked {
 
 // ---- Sending and settling ---------------------------------------------------------------------------------------
 
-/// The command a Delete of `session` in `lane` sends: `DELETE /api/sessions/{id}` with the lane's own flag and no guard
-/// (the module docs' "Sending").
-pub(crate) fn command(session: &str, lane: Lane) -> Result<Command, PathError> {
-    let flag = match lane {
-        Lane::Session => "delete_environment_session",
-        Lane::Whole => "delete_sandbox",
+/// A connected session Delete can only stop the failed run the row showed. A separate whole-environment
+/// confirmation authorizes destroying even unlisted sessions and makes no promise about any single run.
+pub(crate) fn command(
+    session: &str,
+    lane: Lane,
+    failed_run: Option<FailedRun>,
+) -> Result<Command, PathError> {
+    let (flag, run) = match lane {
+        Lane::Session => ("delete_environment_session", failed_run),
+        Lane::Whole => ("delete_sandbox", None),
     };
+    let path = ApiPath::api(&["sessions", session])?.with_query(&[(flag, "true")])?;
     Ok(Command::new(
         Work::EnvironmentDelete,
         Method::Delete,
-        ApiPath::api(&["sessions", session])?.with_query(&[(flag, "true")])?,
+        delete::with_failed_run(path, run)?,
         None,
         format!("DELETE /api/sessions/[session]?{flag}=true"),
     ))
@@ -250,7 +256,7 @@ pub(super) fn start(
     };
     super::start_request(
         &OpKey::session(&frozen.key),
-        command(&frozen.key, asked.lane),
+        command(&frozen.key, asked.lane, frozen.guard.failed_run()),
         cx,
         move |settled, cx| {
             let carries_on = settle(frozen, asked, again, settled, cx);

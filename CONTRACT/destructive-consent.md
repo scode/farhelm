@@ -19,8 +19,9 @@ bulk bar and marks in the session-list part.
   authorizes only the state the screen showed (exception: R-A4QZ1).
 - R-9BG71: Destructive requests carry the shown state as a precondition. The supervisor refuses when the session has
   more alive than that. Delete and Replace (including Replace with) showing no tabs require verified absence of tabs
-  before teardown, even in bulk or with confirmations skipped. See detail for all-tab warnings, the Restart exception
-  and tab Close's exemption.
+  before teardown. For a directly integrated agent showing Error, Stop, session Delete and Replace (including Replace
+  with) require proof of the same run before teardown. Both checks apply in bulk and with confirmations skipped. See
+  detail for all-tab warnings, the Restart exception and tab Close's exemption.
 - R-T55JR: A destructive prompt names the processes that are still running and says which ones the action would stop; a
   tab Close's question names the shell and everything it started as a whole.
 - R-SBZ3E: A consent refusal deletes, replaces or stops nothing (a Replace's new session already exists), opens no
@@ -102,6 +103,10 @@ cannot verify that none are open, even if the agent was shown as running. This i
 individual and bulk actions and when confirmations are skipped. A warning that explicitly covers all tabs still covers
 them.
 
+A directly integrated agent showing Error can still be running. Stop, session Delete and Replace (including Replace
+with) may stop that displayed run only, including in a batch or when confirmation is skipped. If the run has changed or
+cannot be identified, refuse before teardown.
+
 A tab Close carries no such liveness precondition: its question says that closing kills the terminal's shell and every
 process it started, so the answer covers whatever runs in that tab at the click. What it must match is the tab
 (R-MSEN9).
@@ -109,6 +114,7 @@ process it started, so the answer covers whatever runs in that tab at the click.
 Why: these races are reachable in ordinary use because the command line and agents act on sessions while a GUI is open.
 
 enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::an_agent_only_confirmation_refuses_a_new_tab,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_failed_run_guard_spares_a_replacement_even_when_it_fails_the_same_way,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::marked_delete_sends_the_drawn_no_tabs_guard,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_guards_against_new_tabs_when_the_warning_names_only_the_agent,
 test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_tabs_only_confirmation_refuses_a_running_agent_but_closes_tabs,

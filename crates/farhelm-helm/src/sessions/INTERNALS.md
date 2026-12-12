@@ -17,8 +17,9 @@ one-time initial prompt, open saved files and keep tunnel listeners.
 
 **Replace and create plumbing**
 
-- R-QT4W7: Replace composes create and delete on one route: live source read, launch copied via `mode_from_source`, one
-  `(claim, client)` for both calls.
+- R-QT4W7: Replace reads the source live, copies its launch via `mode_from_source` and uses one `(claim, client)` for
+  create and delete. For a direct Error, the live read must confirm the displayed failed run before creation, including
+  on a YOLO answer. The same guard goes to the source Delete.
 - R-JA8WQ: In a session-owned environment, Replace accepts the supervisor's `NotFound` on source removal and reports
   `Sealed` on create as “being deleted”.
 - R-D3VHJ: UI and agent deletes share the helm's approval denial, teardown and best-effort local cleanup; Replace shares
@@ -79,7 +80,16 @@ stale list and is never a source for a fresh mutation. It copies the row's store
 `do_create_session` and a delete, reusing the one `(claim, client)` pair the owner lookup produced for both calls rather
 than re-routing before the delete.
 
+For a direct Error the helm checks the target before creation, including on a YOLO answer. If the live read cannot
+confirm the displayed failed run, the helm refuses the request without creating anything. A matching identity says
+nothing about which processes are alive.
+
+The run can still change during creation. The same guard goes to the source Delete (R-399SH), where the supervisor
+checks the run again and enforces any liveness conditions. If it refuses teardown, the replacement already exists and
+the helm reports both sessions (R-SBZ3E, R-2PHC8, R-WBB7X).
+
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::replace_of_an_agent_launch_copies_its_stored_launch,
+test:crates/farhelm-helm/src/sessions_tests.rs::replace_refuses_a_changed_failed_run_before_creating,
 test:crates/farhelm-helm/src/sessions_tests.rs::plain_replace_of_a_legacy_session_is_refused_with_its_remedy, review
 
 ### R-JA8WQ: Replace against a sealed environment

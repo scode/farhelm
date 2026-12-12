@@ -2115,6 +2115,7 @@ async fn stop_session_happy_path_returns_200_with_empty_object_body() {
                 session_id,
                 refuse_if_tabs_open,
                 refuse_if_agent_running,
+                failed_run: None,
             } = request
             else {
                 panic!("expected StopSession, got {request:?}");
@@ -2154,10 +2155,14 @@ async fn stop_session_happy_path_returns_200_with_empty_object_body() {
                 .newly_blocked
         );
         let other_connection = client.connection_id().wrapping_add(1);
-        let refusal =
-            super::do_stop_session(&harness.state, &key, true, false, Some(other_connection))
-                .await
-                .expect_err("the live route must refuse an unmatched approval");
+        let refusal = super::do_stop_session(
+            &harness.state,
+            &key,
+            farhelm_proto::SessionStopRequest::default(),
+            Some(other_connection),
+        )
+        .await
+        .expect_err("the live route must refuse an unmatched approval");
         assert_eq!(
             crate::error_kind(&refusal),
             farhelm_proto::ErrorKind::Conflict
@@ -2226,6 +2231,7 @@ async fn stop_session_forwards_tab_guard_and_cleanup_notice() {
             session_id,
             refuse_if_tabs_open,
             refuse_if_agent_running,
+            failed_run: None,
         } = request
         else {
             panic!("expected StopSession, got {request:?}");
@@ -2262,6 +2268,67 @@ async fn stop_session_forwards_tab_guard_and_cleanup_notice() {
         outcome.notice.as_deref(),
         Some("terminal tab t1 could not be closed")
     );
+    peer.await.unwrap();
+}
+
+/// A failed protocol session may have left a live agent. Stop must
+/// preserve its identity alongside a no-tabs condition. Mixing it with
+/// an ended-agent check is an invalid request and must send no Stop.
+#[farhelm_testtrace::test]
+async fn stop_forwards_the_failed_run_and_the_tab_guard_together() {
+    use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
+    use farhelm_proto::{ControlMsg, FailedRun};
+
+    let run = FailedRun::Id([3; 16]);
+    let (client, peer) = tokio::io::duplex(64 * 1024);
+    let peer = tokio::spawn(async move {
+        let (r, w) = tokio::io::split(peer);
+        let mut reader = FrameReader::new(r);
+        let mut writer = FrameWriter::new(w);
+        handshake(&mut reader, &mut writer, "supervisor")
+            .await
+            .unwrap();
+        let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
+        let ControlMsg::StopSession {
+            req_id,
+            session_id,
+            refuse_if_tabs_open: true,
+            refuse_if_agent_running: false,
+            failed_run: Some(expected),
+        } = request
+        else {
+            panic!("unexpected Stop request {request:?}");
+        };
+        assert_eq!(session_id, "sess-1");
+        assert_eq!(expected, run);
+        writer
+            .write_control(&ControlMsg::SessionStopped {
+                req_id,
+                notice: None,
+            })
+            .await
+            .unwrap();
+    });
+    let h = rest_harness::spliced_helm(client).await;
+    let path = h.local_session_uri("/api/sessions/sess-1/stop");
+    let (status, body) = post_text(
+        &h,
+        &path,
+        serde_json::json!({
+            "failed_run": run, "refuse_if_agent_running": true
+        }),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = post_text(
+        &h,
+        &path,
+        serde_json::json!({
+            "failed_run": run, "refuse_if_tabs_open": true
+        }),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{body}");
     peer.await.unwrap();
 }
 
@@ -2640,6 +2707,20 @@ async fn delete_session_forwards_its_precondition() {
             "/api/sessions/sess-1?only_if_agent_ended=true&refuse_if_tabs_open=true",
             DeleteGuard::NothingAlive,
         ),
+        (
+            "/api/sessions/sess-1?failed_run=abababababababababababababababab&refuse_if_tabs_open=true",
+            DeleteGuard::FailedRun {
+                run: farhelm_proto::FailedRun::Id([0xab; 16]),
+                refuse_if_tabs_open: true,
+            },
+        ),
+        (
+            "/api/sessions/sess-1?failed_run=unknown",
+            DeleteGuard::FailedRun {
+                run: farhelm_proto::FailedRun::Unknown,
+                refuse_if_tabs_open: false,
+            },
+        ),
         ("/api/sessions/sess-1", DeleteGuard::Unconditional),
     ] {
         let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
@@ -2676,6 +2757,41 @@ async fn delete_session_forwards_its_precondition() {
         assert_eq!(response.status(), axum::http::StatusCode::OK, "{uri}");
         assert_eq!(peer.await.unwrap(), expected, "{uri}");
     }
+}
+
+/// A request that combines incompatible checks must never reach the
+/// supervisor with only the weaker one. Exercise both HTTP decoders so
+/// ignoring a field in either one would send a mutation to the peer.
+#[farhelm_testtrace::test]
+async fn delete_and_replace_reject_conflicting_agent_conditions() {
+    use axum::http::StatusCode;
+    use tower::ServiceExt;
+    let (client, server) = tokio::io::duplex(64 * 1024);
+    let (observe, peer) = silent_supervisor(server);
+    let h = rest_harness::spliced_helm(client).await;
+    let run = farhelm_proto::FailedRun::Id([1; 16]);
+    for flag in ["only_if_agent_ended", "only_if_nothing_alive"] {
+        let uri = format!("/api/sessions/sess-1?{flag}=true&failed_run={run}");
+        let request = axum::http::Request::builder()
+            .method("DELETE")
+            .uri(h.local_session_uri(&uri))
+            .header("host", "127.0.0.1:7433")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = h.router().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{flag}");
+        let path = h.local_session_uri("/api/sessions/sess-1/replace");
+        let (status, reply) = post_text(
+            &h,
+            &path,
+            serde_json::json!({ (flag): true, "failed_run": run }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+        assert!(reply.contains("A request cannot ask for both"), "{reply}");
+    }
+    observe.send(()).unwrap();
+    peer.await.unwrap();
 }
 
 /// Deleting an unknown id must 404 from the helm's own owner lookup,
@@ -4467,6 +4583,61 @@ fn replace_source(id: &str, yolo: bool) -> farhelm_proto::SessionInfo {
     source
 }
 
+/// A protocol failure can recur with the exact same words on another
+/// launch. Keep everything except the run identity fixed across the race.
+fn failed_replace_source(run: farhelm_proto::FailedRun) -> farhelm_proto::SessionInfo {
+    let mut source = rest_harness::session("guarded-src", 1_700_000_000);
+    source.launch = crate::launches::compile(
+        serde_json::from_value(serde_json::json!({"harness": "antigravity-acp"})).unwrap(),
+    )
+    .unwrap();
+    source.agent_kind = source.launch.agent_kind();
+    source.invocation = source.launch.display_command();
+    source.status = farhelm_proto::SessionStatus::Error {
+        detail: "session failed".into(),
+        failed_run: Some(run),
+    };
+    source
+}
+
+/// If a fresh read cannot confirm the displayed run, even an intentional
+/// single Replace or a confirmed YOLO retry must leave the user with only
+/// the original session. A missing identity needn't mean the run changed.
+#[farhelm_testtrace::test]
+async fn replace_refuses_a_changed_failed_run_before_creating() {
+    use farhelm_proto::FailedRun;
+    let shown = FailedRun::Id([1; 16]);
+    let source = failed_replace_source(shown);
+    let (client, server) = tokio::io::duplex(64 * 1024);
+    let (h, local) = spliced_replace_harness(client, vec![source]).await;
+    let (observe, peer) = silent_supervisor(server);
+    h.await_refreshed(local).await;
+    let cached = h
+        .store
+        .cached_session(local, "guarded-src")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(cached.failed_run_guard(), Some(shown));
+    assert!(!cached.restart_offer.can_restart());
+    assert!(cached.tabs.is_empty());
+    for current in [FailedRun::Id([2; 16]), FailedRun::Unknown] {
+        h.fleet.edit(local, |script| {
+            script.sessions[0] = failed_replace_source(current);
+        });
+        for bulk in [false, true] {
+            let path = h.local_session_uri("/api/sessions/guarded-src/replace");
+            let (status, reply) = post_text(&h, &path, serde_json::json!({
+                "bulk": bulk, "failed_run": shown, "refuse_if_tabs_open": true, "confirm_yolo": true,
+            })).await;
+            assert_eq!(status, axum::http::StatusCode::CONFLICT, "{reply}");
+            assert!(reply.contains("same failed run"), "{reply}");
+        }
+    }
+    observe.send(()).unwrap();
+    peer.await.unwrap();
+}
+
 /// A queued Replace has only the action selected at the press. The owning
 /// host may have learned of a conversation while the row was off screen.
 /// A fresh Resume offer refuses even a confirmed YOLO retry and a guarded
@@ -4552,10 +4723,20 @@ async fn a_replace_forwards_its_source_delete_precondition() {
             DeleteGuard::NoTabs,
             true,
         ),
+        (
+            serde_json::json!({ "bulk": true, "failed_run": "abababababababababababababababab", "refuse_if_tabs_open": true }),
+            DeleteGuard::FailedRun {
+                run: farhelm_proto::FailedRun::Id([0xab; 16]),
+                refuse_if_tabs_open: true,
+            },
+            true,
+        ),
     ] {
         let mut source = replace_source("guarded-src", false);
         if bulk {
-            if expected == DeleteGuard::NoTabs {
+            if let Some(run) = expected.failed_run() {
+                source = failed_replace_source(run);
+            } else if expected == DeleteGuard::NoTabs {
                 // A missing terminal qualifies for a batch without proving exit.
                 source.status = farhelm_proto::SessionStatus::Unknown;
                 source.terminal_missing = true;
@@ -14410,6 +14591,13 @@ mod client_bodies {
                 DeleteGuard::AgentEnded,
             ),
             (Some(create(Some(selection()), None)), DeleteGuard::NoTabs),
+            (
+                Some(create(Some(selection()), None)),
+                DeleteGuard::FailedRun {
+                    run: farhelm_proto::FailedRun::Id([1; 16]),
+                    refuse_if_tabs_open: true,
+                },
+            ),
         ] {
             let body = ReplaceSessionBody {
                 bulk: true,
@@ -14418,6 +14606,7 @@ mod client_bodies {
                 only_if_nothing_alive: guard.only_if_nothing_alive(),
                 only_if_agent_ended: guard.only_if_agent_ended(),
                 refuse_if_tabs_open: guard.refuse_if_tabs_open(),
+                failed_run: guard.failed_run(),
             };
             let req: ReplaceReq = decode(&body);
             // Without `..`, so a new client field must be checked here.
@@ -14428,18 +14617,22 @@ mod client_bodies {
                 only_if_nothing_alive,
                 only_if_agent_ended,
                 refuse_if_tabs_open,
+                failed_run,
             } = &body;
             assert_eq!(&req.bulk, bulk);
             assert_eq!(&req.confirm_yolo, confirm_yolo);
             assert_eq!(&req.only_if_nothing_alive, only_if_nothing_alive);
             assert_eq!(&req.only_if_agent_ended, only_if_agent_ended);
             assert_eq!(&req.refuse_if_tabs_open, refuse_if_tabs_open);
+            assert_eq!(&req.failed_run, failed_run);
             assert_eq!(
-                DeleteGuard::from_flags(
+                super::super::delete_guard(
                     req.only_if_nothing_alive,
                     req.only_if_agent_ended,
                     req.refuse_if_tabs_open,
-                ),
+                    req.failed_run,
+                )
+                .unwrap(),
                 guard
             );
             assert_eq!(req.intent_key, None, "the GUI sends no launch request key");

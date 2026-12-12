@@ -157,7 +157,9 @@ pub(crate) const ENVIRONMENT_DELETE_REPLY_DEADLINE: std::time::Duration =
 /// whole-environment Delete answers "busy"; re-read the row under that lock
 /// and require a session-owned host whose removal deletes its machine; then,
 /// only while the helm is connected to the environment's supervisor, send
-/// `DeleteSessionOrSeal` with a reply deadline.
+/// `DeleteSessionOrSeal` with a reply deadline. The confirmation covers
+/// all tabs. Only the supervisor can verify the failed run shown for a
+/// direct Error, before it can seal the environment.
 ///
 /// `Deleted` forgets the session locally and reports the supervisor's own
 /// count; `Sealed` destroys the environment under the lock already held
@@ -173,6 +175,7 @@ pub(crate) const ENVIRONMENT_DELETE_REPLY_DEADLINE: std::time::Duration =
 pub(super) async fn delete_environment_session(
     state: &AppState,
     key: &store::SessionKey,
+    failed_run: Option<farhelm_proto::FailedRun>,
 ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
     if !crate::hosts::registry_row(state, key.host)
         .await?
@@ -228,7 +231,7 @@ pub(super) async fn delete_environment_session(
     let mut receiver = None;
     let reply = tokio::time::timeout(
         ENVIRONMENT_DELETE_REPLY_DEADLINE,
-        client.delete_session_or_seal(id, &mut receiver),
+        client.delete_session_or_seal(id, failed_run, &mut receiver),
     )
     .await;
     match reply {
@@ -579,14 +582,7 @@ async fn stop_then_suspend(
             "Stop and suspend is available only for environment sessions".into(),
         ));
     }
-    let outcome = do_stop_session(
-        state,
-        &key,
-        request.refuse_if_tabs_open,
-        request.refuse_if_agent_running,
-        None,
-    )
-    .await?;
+    let outcome = do_stop_session(state, &key, request, None).await?;
     if let Some(notice) = outcome.notice {
         return Err(anyhow::Error::new(SupervisorError::helm(
             ErrorKind::Conflict,

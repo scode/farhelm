@@ -928,7 +928,7 @@ async fn assert_stop_tab_consent(h: Harness) {
         .expect("tab opened after the display");
     let refused = h
         .client
-        .stop_session_guarded(&session.id, true, false)
+        .stop_session_guarded(&session.id, true, false, None)
         .await
         .expect_err("a no-tabs click cannot close a new tab");
     assert_eq!(
@@ -959,7 +959,7 @@ async fn assert_stop_tab_consent(h: Harness) {
     );
     let stopped = h
         .client
-        .stop_session_guarded(&session.id, false, false)
+        .stop_session_guarded(&session.id, false, false, None)
         .await
         .expect("confirmed Stop");
     assert_eq!(stopped.notice, None);
@@ -976,7 +976,7 @@ async fn assert_stop_tab_consent(h: Harness) {
     assert_eq!(listed_tabs(&h.client, &session.id).await, vec![reopened.id]);
     let stopped_again = h
         .client
-        .stop_session_guarded(&session.id, false, false)
+        .stop_session_guarded(&session.id, false, false, None)
         .await
         .expect("Stop an ended agent's tab");
     assert_eq!(stopped_again.notice, None);
@@ -1063,7 +1063,7 @@ async fn assert_ended_agent_stop_consent(h: Harness) {
         .await;
         let refused = h
             .client
-            .stop_session_guarded(&session.id, !with_tab, true)
+            .stop_session_guarded(&session.id, !with_tab, true, None)
             .await
             .expect_err("ended-agent consent cannot stop the restarted agent");
         assert_eq!(
@@ -1116,7 +1116,7 @@ async fn assert_ended_agent_stop_consent(h: Harness) {
         wait_for_exit_code(&h.client, &session.id, 0, 20).await;
         let stopped = h
             .client
-            .stop_session_guarded(&session.id, !with_tab, true)
+            .stop_session_guarded(&session.id, !with_tab, true, None)
             .await
             .expect("the same consent is valid once the agent has really ended");
         assert_eq!(stopped.notice, None);

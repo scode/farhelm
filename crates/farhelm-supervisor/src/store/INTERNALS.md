@@ -30,12 +30,8 @@ rows are in `crates/farhelm-supervisor/src/store.rs`. The connection and journal
 - R-BB46B: No session row stores a tmux concept for a terminal that is not a tmux one.
 - R-AK4Y0: One `terminal_address` column serves every kind and no row has a tmux name, so code reading a host row reads
   no tmux field.
-- R-HSF8C: For a `host` or `agent_host` row the address is that host's socket name, and an empty address means "launch
-  not confirmed" for every kind.
 - R-FBJMY: A session row's insert writes the terminal kind but never the confirmation; a create retry whose kind differs
   from the crashed attempt's replays instead of taking the row over.
-- R-D2PVJ: A relaunch writes its new launch's kind as it opens the generation and saves the previous kind; an abort
-  restores the kind together with the address.
 
 ## Rules
 
@@ -121,11 +117,6 @@ restored by an abort together with the kind, and empty meaning "launch not confi
 enforced_by:
 test:crates/farhelm-supervisor/src/store.rs::schema_34_drops_tmux_names_and_keeps_every_session_and_reservation, review
 
-### R-HSF8C: An empty address means not confirmed
-
-enforced_by: test:crates/farhelm-supervisor/src/store.rs::confirming_a_launch_fills_in_the_pane_and_moves_the_outcome,
-test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_and_survives_an_aborted_relaunch
-
 ### R-FBJMY: The kind is written before the confirmation
 
 Writing the kind at insert means a crash before the confirmation is reconciled against the right kind.
@@ -134,13 +125,3 @@ Why: the evidence that the crashed attempt started nothing covers its own kind o
 
 enforced_by:
 test:crates/farhelm-supervisor/src/store.rs::the_relaunch_takeover_refuses_a_retry_in_another_terminal_kind, review
-
-### R-D2PVJ: A relaunch and its abort carry the kind
-
-A Restart that moves an old tmux session into a terminal host writes `host` when it opens the generation, and a directly
-integrated agent's Restart writes `agent_host`. The previous kind is saved with the rest of the relaunch's prior state,
-so a restored address is read the way it was written.
-
-enforced_by:
-test:crates/farhelm-supervisor/src/store.rs::a_relaunch_into_a_host_writes_the_kind_and_an_abort_restores_tmux,
-test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_and_survives_an_aborted_relaunch

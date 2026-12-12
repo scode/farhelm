@@ -1,7 +1,7 @@
 +++
 summary = "The helm-supervisor wire protocol (hello and skew, framing, multiplexing and flow control, request/reply and upcall vocabulary, TCP relay and file-read channels, session identity types, the rule that every wire type exists once, here) and the disposable-environment vocabulary (ProviderKind static policy, recipe shapes and validation grammar)."
 exports = ["crates/farhelm-proto/src/grid","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
-implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","security","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core","direct-agents","session-view","sessions-restart","session-list","sessions-delete","destructive-consent","harness-grok","agent-integration","notifications-notices"]
+implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","security","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core","direct-agents","session-view","sessions-restart","sessions-lifecycle","session-list","session-status-row","sessions-delete","destructive-consent","harness-grok","agent-integration","notifications-notices"]
 mixed = ["crates/farhelm-proto/src","crates/farhelm-proto/src/ui_channel"]
 
 [[owns]]
@@ -146,9 +146,11 @@ on them.
 
 **Session fields**
 
-- R-399SH: `DeleteSession.guard` is required even for unconditional deletion. The guard can require an ended agent, no
-  open tabs, both or neither. The helm sends all checks from the displayed action together, including for the source of
-  a Replace (flag mapping in detail). The hello excludes peers that cannot enforce the guard.
+- R-399SH: `DeleteSession.guard` is required even for unconditional deletion. Stop and session Delete can require an
+  ended agent or the same failed run, independently of the no-tabs check. A displayed direct Error always requires its
+  failed run, `unknown` when it has none, and the helm refuses a run check combined with an ended-agent check. The helm
+  sends all checks from the displayed action together, including for the source of a Replace (flag mapping in detail).
+  The hello excludes peers that cannot enforce the guard.
 - R-M429Y: Marked Restart and both halves of marked Replace carry the batch precondition through every YOLO answer.
   Omission means an individual action. The supervisor refuses a changed action at dispatch. Before each half of Replace
   it drains pending reports and refuses a resumable or unverifiable source. Require the same Delete guard before
@@ -474,11 +476,22 @@ review
 
 The helm sends the guard from the displayed action (R-9BG71), including on the source Delete of a Replace. In the Delete
 query and Replace body, `only_if_agent_ended` requests `agent_ended` and `refuse_if_tabs_open` requests `no_tabs`. Both
-together, or `only_if_nothing_alive` alone or in combination, request `nothing_alive`. With no checks requested the helm
-sends `unconditional`. A supervisor that ignores the guard could close a newly opened tab, so support is required at the
-hello (R-BHMV9).
+together, or `only_if_nothing_alive` alone or with other liveness flags, request `nothing_alive`. With no checks
+requested the helm sends `unconditional`.
+
+A direct Error carries the supervisor's opaque `failed_run` (32 lowercase hexadecimal digits). A displayed direct Error
+without an identity, including one cached before the field existed, requires the check with `unknown`, which never
+matches. An omitted request field means no run check. Terminal errors keep their ended-agent check.
+
+Stop and connected environment session Delete send `failed_run` on `StopSession` and `DeleteSessionOrSeal` respectively.
+The ordinary Delete query and Replace body send it as `failed_run` too. The helm forwards it in `DeleteSession.guard` as
+`failed_run` with `run` and `refuse_if_tabs_open`. The helm refuses a run check combined with an ended-agent
+requirement. Support is required at the hello (R-BHMV9) because a peer ignoring a check could end a new run or tab.
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::stop_and_delete_json_shapes_are_pinned,
+test:crates/farhelm-proto/src/lib.rs::failed_run_uses_one_strict_spelling_for_query_and_json,
+test:crates/farhelm-proto/src/lib.rs::a_direct_error_requires_positive_evidence_of_the_same_failed_run,
+test:crates/farhelm-helm/src/sessions_tests.rs::delete_and_replace_reject_conflicting_agent_conditions,
 test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_forwards_its_precondition,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_forwards_its_source_delete_precondition,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_preserves_the_card_guard_and_checkout_notice,

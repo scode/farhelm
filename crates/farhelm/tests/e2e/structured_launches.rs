@@ -1388,7 +1388,7 @@ async fn missing_opencode_only_exits_once_the_model_guard_runs() {
     let h = opencode_harness(&fixture, None).await;
     let bare = launch_opencode(&h, &fixture, None, None, false).await;
     let (status, _) = opencode_failure(&h, &bare.id).await;
-    let SessionStatus::Error { detail } = status else {
+    let SessionStatus::Error { detail, .. } = status else {
         panic!("expected a shim exec failure, got {status:?}");
     };
     assert!(

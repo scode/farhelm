@@ -33,8 +33,8 @@
 //! session entry, started at create, at Restart and by the reload that finds
 //! an `agent_host` row. Beside it runs a watch of the runtime's status that
 //! marks a `SessionsChanged` hint whenever something a session list shows
-//! changes (status, `terminal_missing`, the YOLO latch, the conversation),
-//! and nothing else: the runtime's activity time moves on every line the
+//! changes (status, failed run, `terminal_missing`, the YOLO latch, the
+//! conversation), and nothing else. Activity time moves on every line the
 //! agent prints, and a hint per line would refresh every helm continuously.
 //! The ticker dates activity and commits the conversation the agent reported
 //! (`service::ticker`), as it does for terminals.
@@ -60,7 +60,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use farhelm_proto::direct_agent::DirectAgentOutput;
-use farhelm_proto::{AgentKind, StreamKind};
+use farhelm_proto::{AgentKind, FailedRun, StreamKind};
 use tracing::{info, warn};
 
 use super::host_launch::{HostLeft, HostSpawnFailure, host_child_env};
@@ -194,14 +194,49 @@ pub(crate) fn runs_direct(kind: AgentKind) -> bool {
     }
 }
 
-/// Whether a direct agent's runtime says its agent is still running: a core
-/// restored, no exit recorded, and a host that has not gone. `None` when the
-/// runtime cannot tell (connecting, or its host unreadable), which the
-/// guarded verbs treat as "may be running".
+/// A retained create refusal has a checkout to delete but no host to
+/// identify. The durable Error and empty address together distinguish
+/// that attempt from a launch whose host the runtime cannot read.
+pub(super) fn retained_failure(row: &crate::store::StoredSession) -> Option<FailedRun> {
+    (runs_direct(row.launch.agent_kind())
+        && row.terminal_kind == crate::store::TerminalKind::AgentHost
+        && row.terminal_address.is_empty()
+        && matches!(row.outcome, crate::store::LastOutcome::Error { .. }))
+    .then(|| failed_attempt(&row.id, row.generation))
+}
+
+/// The retained row itself identifies this failed attempt. A named
+/// Restart that rolls back to it can advance the generation. Derive
+/// the same value here that the next reload will derive from the row.
+pub(super) fn failed_attempt(id: &str, generation: i64) -> FailedRun {
+    crate::direct_agent::runtime::run_digest(
+        b"failed-before-host\0",
+        format!("{id}:{generation}").as_bytes(),
+    )
+}
+
+/// Check the actual listing under the lifecycle claim. A cached Error
+/// can outlast the run, and two consecutive failures can look identical.
+/// Failures without a host also require the ended-agent check on
+/// Delete. Stop already refuses an unconfirmed launch.
+pub(crate) fn check_failed_run(
+    entry: &SessionEntry,
+    expected: FailedRun,
+) -> Result<(), &'static str> {
+    expected.check(crate::service::status::entry_info(entry).failed_run_guard())
+}
+
+/// Whether a lifecycle operation can treat the direct agent as running
+/// or ended. A witnessed exit survives a transient loss. Once the runtime
+/// refuses a host for good, that exit still counts for the observer and
+/// the launch's hold wait, but the operation must treat the host as
+/// possibly running (R-BQ832).
 pub(crate) fn direct_agent_running(status: &DirectStatus) -> Option<bool> {
     match (&status.link, &status.core) {
         (Link::Gone, _) => Some(false),
-        (_, Some(core)) if core.exit.is_some() => Some(false),
+        (_, Some(core)) if core.exit.is_some() && direct_host_stopped(status).is_none() => {
+            Some(false)
+        }
         (Link::Connected, Some(_)) => Some(true),
         (Link::Connecting | Link::Unavailable { .. } | Link::Closed, _)
         | (Link::Connected, None) => None,
@@ -219,6 +254,7 @@ fn direct_host_stopped(status: &DirectStatus) -> Option<(Stopped, &str)> {
         Link::Unavailable {
             reason,
             stopped: Some(stopped),
+            ..
         } => Some((*stopped, reason)),
         Link::Unavailable { stopped: None, .. }
         | Link::Connecting
@@ -240,14 +276,21 @@ fn direct_host_stopped(status: &DirectStatus) -> Option<(Stopped, &str)> {
 /// - a tag that is not this session's, or not one this build trusts: the
 ///   cause, and that Farhelm leaves that host alone. Nothing the user can
 ///   do through Farhelm ends it, so no way out is named;
-/// - any other: deleting the session, which ends the host.
+/// - any other: deleting the session, which ends the host. A tag
+///   accepted by teardown can still fail to identify the particular
+///   agent on an Error row. Qualify the advice in that case.
 ///
 /// The reason the runtime reported is quoted where it tells the user
 /// something the wording does not (corrupt state, a host this session does
 /// not own). It never suggests restarting Farhelm: the supervisor outlives
 /// the desktop app, a remote host's has no restart control, and a
 /// supervisor that restarts reads the host the same way.
-fn stopped_direct_refusal(stopped: Stopped, reason: &str, verb: &str) -> String {
+fn stopped_direct_refusal(
+    status: &DirectStatus,
+    stopped: Stopped,
+    reason: &str,
+    verb: &str,
+) -> String {
     // The cause, and whether updating Farhelm lets a supervisor adopt the
     // host; whether Delete ends it comes from the cause's own predicate, so
     // the wording cannot drift from what Delete does.
@@ -279,7 +322,12 @@ fn stopped_direct_refusal(stopped: Stopped, reason: &str, verb: &str) -> String 
             "Farhelm leaves that host running and neither restarts, stops nor deletes through it"
         }
     };
-    format!("{cause}, so nothing was {verb}; {way_out}")
+    let caveat = if stopped.delete_ends_host() && status.run_id().is_none() {
+        ". If the session shows Error, deletion is blocked because the failed run can't be identified"
+    } else {
+        ""
+    };
+    format!("{cause}, so nothing was {verb}; {way_out}{caveat}")
 }
 
 /// Why [`Supervisor::end_agent_host`] refuses to end an agent host whose
@@ -330,7 +378,7 @@ pub(super) fn direct_restart_may_stop(
         None => match direct_host_stopped(status) {
             Some((stopped, reason)) => Err(RequestError::new(
                 ErrorKind::Conflict,
-                stopped_direct_refusal(stopped, reason, "restarted"),
+                stopped_direct_refusal(status, stopped, reason, "restarted"),
             )),
             None => Err(RequestError::new(
                 ErrorKind::Conflict,
@@ -443,7 +491,7 @@ pub(super) fn continues_none_refusal(captured: Option<&str>) -> String {
 /// refuses the same states the same way ([`direct_restart_may_stop`]).
 pub(crate) fn unreadable_direct_stop_refusal(status: &DirectStatus) -> String {
     match direct_host_stopped(status) {
-        Some((stopped, reason)) => stopped_direct_refusal(stopped, reason, "stopped"),
+        Some((stopped, reason)) => stopped_direct_refusal(status, stopped, reason, "stopped"),
         None => "this session's agent host cannot be read right now, so nothing was stopped; \
                  try again shortly"
             .to_string(),
@@ -507,6 +555,9 @@ fn listed_status(status: &DirectStatus) -> impl PartialEq + use<> {
     let core = status.core.as_ref();
     (
         status.session_status(),
+        // A durable launch error can gain its identity without a
+        // change in the runtime's own status (still Unknown).
+        status.run_id(),
         status.host_missing(),
         status.yolo_latched(),
         core.and_then(|core| core.conversation.clone()),
@@ -975,8 +1026,10 @@ impl Supervisor {
     pub(crate) fn watch_direct_status(&self, handle: &DirectAgentHandle) {
         let hints = Arc::clone(&self.change_hints);
         let mut watch = handle.subscribe_status();
+        // Start comparing before the handle is published. A permanent
+        // refusal can be the only change, even before this task runs.
+        let mut listed = listed_status(&watch.borrow_and_update());
         tokio::spawn(async move {
-            let mut listed = listed_status(&watch.borrow_and_update());
             while watch.changed().await.is_ok() {
                 let status = watch.borrow_and_update().clone();
                 let now = listed_status(&status);

@@ -262,6 +262,7 @@ declare_execution_classes! {
             },
         };
         StopSession => OwnedMutation => |c| ControlMsg::StopSession {
+            failed_run: None,
             req_id: c.req_id,
             session_id: c.session_id.into(),
             refuse_if_tabs_open: false,
@@ -275,6 +276,7 @@ declare_execution_classes! {
             refuse_if_agent_request_in_flight: false,
         };
         DeleteSessionOrSeal => OwnedDelete => |c| ControlMsg::DeleteSessionOrSeal {
+            failed_run: None,
             req_id: c.req_id,
             session_id: c.session_id.into(),
         };

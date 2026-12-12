@@ -1149,7 +1149,7 @@ async fn an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted() {
     let healthy_host = tab_host(&sup, &session.id, &healthy.id).await;
     let healthy_pid = host_process(healthy_host.socket()).expect("the healthy host runs");
     let stopped_outcome = client
-        .stop_session_guarded(&session.id, false, false)
+        .stop_session_guarded(&session.id, false, false, None)
         .await
         .expect("stop the agent and readable tabs");
     let notice = stopped_outcome
@@ -1189,6 +1189,34 @@ async fn an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted() {
     retire(stack.state.path(), sup, client).await;
 }
 
+/// Exhaust the runtime's reconnects by taking the host over. Leave
+/// the host running so Delete has to end it despite the lost link.
+pub(crate) async fn make_tab_unreadable(host: &HostTerminal) {
+    for taken in 1..=4u64 {
+        let connection = farhelm_supervisor::hosts::HostConnection::connect(host.socket())
+            .await
+            .expect("take the tab's host over");
+        if taken < 4 {
+            // Counted only once the runtime has connected again and
+            // resumed, so its connection has taken the host back from this
+            // one before the next takeover.
+            wait_for_condition("the runtime takes its host back", || async {
+                if host.reconnects() >= taken {
+                    Ok(())
+                } else {
+                    Err(format!("{} reconnects", host.reconnects()))
+                }
+            })
+            .await;
+        }
+        drop(connection);
+    }
+    wait_for_liveness(host, "the runtime giving up", |liveness| {
+        matches!(liveness, Liveness::Unavailable { .. })
+    })
+    .await;
+}
+
 /// A tab whose runtime can no longer read its host is "cannot tell" to a
 /// guarded Delete, refuses its close, and is ended by an unconditional
 /// Delete.
@@ -1211,29 +1239,7 @@ async fn a_tab_runtime_that_becomes_unreadable_is_untold_and_deleted() {
     let tab = h.client.open_tab(&session.id).await.expect("open a tab");
     let host = tab_host(&h.sup, &session.id, &tab.id).await;
     let tab_pid = host_process(host.socket()).expect("the tab's host runs");
-    for taken in 1..=4u64 {
-        let connection = farhelm_supervisor::hosts::HostConnection::connect(host.socket())
-            .await
-            .expect("take the tab's host over");
-        if taken < 4 {
-            // Counted only once the runtime has connected again and
-            // resumed, so its connection has taken the host back from this
-            // one before the next takeover.
-            wait_for_condition("the runtime takes its host back", || async {
-                if host.reconnects() >= taken {
-                    Ok(())
-                } else {
-                    Err(format!("{} reconnects", host.reconnects()))
-                }
-            })
-            .await;
-        }
-        drop(connection);
-    }
-    wait_for_liveness(&host, "the runtime giving up", |liveness| {
-        matches!(liveness, Liveness::Unavailable { .. })
-    })
-    .await;
+    make_tab_unreadable(&host).await;
 
     let refused = h
         .client
@@ -1249,7 +1255,7 @@ async fn a_tab_runtime_that_becomes_unreadable_is_untold_and_deleted() {
     );
     let stopped = h
         .client
-        .stop_session_guarded(&session.id, false, false)
+        .stop_session_guarded(&session.id, false, false, None)
         .await
         .expect("stop");
     let notice = stopped.notice.expect("Stop must report the unreadable tab");
