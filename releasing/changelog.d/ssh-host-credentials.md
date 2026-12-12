@@ -21,3 +21,6 @@ again even if nothing changed; on an environment host made from a recipe this in
 (`gh auth setup-git`) again, so seeing it run a second time is expected. Take over on this machine's local host
 removes the GitHub token and API endpoint files another Farhelm delivered here, so sessions started here afterwards no
 longer get them. The supervisor protocol version changes, so hosts must be updated with the helm.
+
+Farhelm waits for the disk to sync before confirming a change to an SSH host's credential choices. On a Mac, a
+sudden loss of power can still undo a change held in the drive's cache.

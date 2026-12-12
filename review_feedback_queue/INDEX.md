@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-ssh-creds-save-not-full-sync.md`](trailing-ssh-creds-save-not-full-sync.md) — Revoking or changing
-  credentials assigned to an ordinary SSH host commits under WAL/NORMAL instead of FULL sync, so power loss can restore
-  and re-deliver a revoked credential (bucket uncertain).
-
 - [`trailing-ssh-creds-reconnect-false-sent.md`](trailing-ssh-creds-reconnect-false-sent.md) — When an SSH host
   disconnects during Save credentials and immediately reconnects with a failed delivery, Host settings can report
   'Credentials saved and sent to this host' even though delivery failed (bucket uncertain).
@@ -641,8 +637,8 @@ consequences.
   numbers, and summaries claiming more than the detail (about 14 items).
 
 - [`trailing-spec-text-helm-modules.md`](trailing-spec-text-helm-modules.md) — Helm module rules that misstate the code:
-  R-7D4YH's FULL-sync revocations omit the own-sessions grant, and lists and descriptions in client, store and REST
-  rules miss cases.
+  incomplete lists of retries, host registration paths, REST replies and durable writes, and an outdated rule for
+  proving an environment was deleted.
 
 - [`trailing-spec-text-gui-modules.md`](trailing-spec-text-gui-modules.md) — GUI module rules that misstate the code:
   R-12H9H's closed list of waiting readers, R-VKBN0's create keys, R-BH250's template reread, R-AH1B8's Delete report,

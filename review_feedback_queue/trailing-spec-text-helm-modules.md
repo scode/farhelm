@@ -4,53 +4,24 @@ Reviewed commit: 0707b8918569d7e6cbfe7be26310413179fc1784
 
 ## TLDR
 
-Several helm module rules give incomplete lists. In particular, R-7D4YH leaves the own-host session grant out of the
-trust revocations that must reach FULL sync. The code and its test include it.
+Several helm module rules leave cases out of their descriptions of host registration, retries, REST replies and durable
+writes. The store's rule for proving an environment was deleted still names a type the store no longer takes.
 
 ## Details
 
-Bucket: `other`. From the trailing review of `b2d540a8..0707b891` (run bfc60e63-3574-41fe-ad2f-3f5afa0bed46). The 5
-sections below are the reviewers' records, copied from their findings logs; line numbers are against the reviewed commit
-each names (the tip above unless a section says otherwise).
+Bucket: `other`. From the trailing review of `b2d540a8..0707b891` (run bfc60e63-3574-41fe-ad2f-3f5afa0bed46). After the
+remaining note from m05/f3, the four reviewer records are copied from the findings logs. Line numbers are against the
+reviewed commit each names (the tip above unless a section says otherwise).
 
 NOTE: Bare mentions of the old root specs in the copied records are spelled here as their frozen copies' paths
 (`spec-lore/frozen/SPEC.md`, `spec-lore/frozen/SPEC_impl.md`), which the repository's spec checker requires; nothing
 else in them was changed.
 
-### R-7D4YH leaves the own-sessions permission out of the trust revocations written at FULL.
+### Sync when sealing an environment
 
-Reviewer record `m05/f3` (finding); location: crates/farhelm-helm/src/store/CONTRACT.md:38-39,73-80 (R-7D4YH).
-
-Reviewer's TLDR: The spec lists the writes that must reach FULL sync before a revocation is acknowledged as 'host
-removal, the host command permission, the YOLO setter, both browser-link permission setters, and preference patches that
-set or clear tunnel consent'. The host's separate grant letting agents manage sessions on their own host
-(own_sessions_without_asking, added by 35b04f124 before the range's base) is also a trust grant, is written at FULL, and
-is checked by the enforcing test. A reader taking the list as complete could move that setter to NORMAL, after which a
-power loss could bring back a grant the user had revoked; only the test stands in the way.
-
-store.rs:8626-8640 set_own_sessions_without_asking calls call_full_sync_if(true, ...), with the doc 'Full sync preserves
-an acknowledged revocation after power loss, as for fleet-wide authority'. The enforcing test
-trust_revocations_commit_with_full_sync (store.rs:20640-20714) says 'Triggers witness all five host permissions', and
-its trigger covers yolo_without_asking, commands_without_asking, own_sessions_without_asking, links_without_asking and
-local_links_without_asking. The spec's singular 'the host command permission' names four of them. No product part under
-CONTRACT/ states FULL sync for any permission (grep for 'power loss' / 'FULL'), so R-7D4YH is the only statement.
-Migration: the old spec-lore/frozen/SPEC_impl.md:5662 said 'Host removal, host command, YOLO and both browser-link
-permission setters'. There, 'host command ... permission setters' (plural) could be read as covering both command
-grants; the migrated singular narrows it. Secondary, same area: remember_environment_seal (store.rs:7266-7275) also
-writes at FULL, while R-ZVRRD (store/CONTRACT.md:36-37) names only R-7D4YH and R-P98PP as exceptions to NORMAL, and the
-seal rules (R-TKV17, R-J8BDP) do not mention its sync level. That durability is unspecified, not contradicted. Fix: name
-the own-sessions setter in R-7D4YH (or say 'all five host permission setters'), and optionally state the seal write's
-FULL in R-J8BDP.
-
-Reviewer's suggested bucket: other. The omission touches a consent grant, so highest was considered, but the code and an
-existing test both enforce FULL for it, so a reader cannot reach the unsafe state without also deleting a failing test
-assertion.
-
-Confidence: confirmed.
-
-proposed_drop: none.
-
-possible_cover: none.
+The secondary observation from `m05/f3` remains. `remember_environment_seal` writes at FULL. R-ZVRRD names only R-7D4YH
+and R-P98PP as exceptions to NORMAL. The seal rules R-TKV17 and R-J8BDP leave that durability unspecified. Consider
+documenting it in R-J8BDP.
 
 ### The accepted-form command list is incomplete (the Podman check refresh answers 202).
 
