@@ -206,11 +206,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
-- **Fix the misaligned prompt input area in experimental ACP sessions.** In the new experimental ACP session view, the
-  line editing area is misaligned: the `>` prompt indicator sits at the left on one line while the cursor sits on the
-  next line and indented, above the `mode Default` footer, so the input area looks broken. Plan:
-  `plans/queue/acp-prompt-alignment.md`.
-
 - **Replace Grok support with the unified Grok Build CLI.** Build support for the new Grok Build CLI (2.x, announced
   2026-11-30: the Grok Build TUI's interface running Cursor's agent harness) as a replacement for the existing Grok
   support, which was built against the 1.x CLI. Do not support both. Existing installs move with

@@ -122,3 +122,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   manifest now implements `sessions-restart`, since the surface reads the Restart separator and hides an earlier run's
   startup notices. No change of behavior; source: the landing spec-compliance review of the `acp-agent-ready-cue` plan,
   fixed by the landing monitor
+- 2026-12-11 (R-XJGTX): the summary now also says the text size shortcut never reaches the prompt editor, an obligation
+  only the detail had stated; no change of meaning; source: the landing spec-compliance review of the
+  `acp-prompt-alignment` plan, fixed by the landing monitor

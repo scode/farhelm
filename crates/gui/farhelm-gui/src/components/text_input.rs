@@ -61,6 +61,10 @@
 //! field that keeps line breaks, or GPUI would type the key's line feed into the box. A Shift+Enter is reported to no
 //! subscriber.
 //!
+//! The composer takes its surface and line height from its owner. Set the enclosing row's line height for the
+//! size passed to [`TextInput::line_text_size`]. Leave room in the gutter on the left for Kit's XSmall padding.
+//! The editor extends that far into the gutter so its first character lines up with the end of the gutter.
+//!
 //! Two keys belong to the composer's owner rather than to Kit: Escape with nothing in the box
 //! ([`TextInput::on_escape_when_empty`]), and Ctrl+C with nothing selected ([`TextInput::on_interrupt`]), the
 //! terminal's interrupt key, which an agent's composer turns into cancelling the turn. Both are caught on their way
@@ -1259,14 +1263,12 @@ impl RenderOnce for TextInput {
                     })
                     .child(input)
             }
-            // The old multi-line boxes' look (`.templates-field textarea`: the well, the small radius, 13-pixel text at
-            // a line height of 1.45); Kit sizes the box from its rows and that line height. Each old box had its own
-            // padding and minimum height (the launcher's first message: 8 by 12 pixels, at least 80 high); this kind
-            // has one look, and a consumer that needs its box's own adds a builder for it.
-            // Flat: no well, border or corner of its own, since the composer sits inside its owner's surface (the
-            // direct-agent view's terminal ground) and takes that surface's look. Drawn in the monospace face when asked,
-            // at the owner's type size when given.
+            // The prompt sits directly on the terminal background, so it needs no well or border of its own.
+            // Turning off Kit's appearance leaves padding inside the editor. XSmall has no vertical padding.
+            // Let its left padding sit in the prompt gutter so the text starts exactly where the gutter ends.
+            // Kit also sets its own line height, so give the editor the same one as the mark beside it.
             Field::Composer(area) => wrapper
+                .ml(-Size::XSmall.input_px())
                 // As for the field that keeps line breaks: plain Enter is Kit's submission, which lets the key go on, and
                 // its typed line feed must not reach the box. Shift+Enter's line break is Kit's own action, which stops
                 // the key itself.
@@ -1281,11 +1283,17 @@ impl RenderOnce for TextInput {
                         .aria_label(self.label)
                         .appearance(false)
                         .bordered(false)
+                        .with_size(Size::XSmall)
+                        .line_height(window.line_height())
                         .text_size(self.line_text_size.unwrap_or(metrics::TEXT_MD))
                         .when(self.monospace, |area| {
                             area.font_family(crate::assets::TERMINAL_FONT)
                         }),
                 ),
+            // The old multi-line boxes' look (`.templates-field textarea`: the well, the small radius, 13-pixel text at
+            // a line height of 1.45); Kit sizes the box from its rows and that line height. Each old box had its own
+            // padding and minimum height (the launcher's first message: 8 by 12 pixels, at least 80 high); this kind
+            // has one look, and a consumer that needs its box's own adds a builder for it.
             Field::Area(area) => wrapper.child(
                 Textarea::new(&area)
                     .readonly(self.state.2.get())

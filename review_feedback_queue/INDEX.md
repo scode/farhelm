@@ -571,7 +571,8 @@ consequences.
 - [`trailing-module-manifests-under-declare.md`](trailing-module-manifests-under-declare.md) — Across the GUI, helm,
   supervisor, CLI and proto modules (including modules updated for direct agents), manifests omit modules their code
   calls and product parts their code implements (some guarding credential, consent, direct-agent and session-identity
-  promises), so `spec-for` does not route those rules to changes there.
+  promises), so `spec-for` does not route those rules to changes there. The missing GUI dependencies in m01/f3 remain in
+  hosts, focus, desktop and approvals.
 
 - [`trailing-startup-sweep-approval-list-incomplete.md`](trailing-startup-sweep-approval-list-incomplete.md) — The root
   rule R-7NVTN requires maintainer approval for start-up sweeps and inter-process locks and lists those approved so far,

@@ -53,6 +53,9 @@ session's `localhost` address says whose port it is on hover, and Cmd-click open
 terminal); file paths offer the same checked download and copy as a path printed in a terminal. The transcript and the
 editor follow the terminal text size, and the transcript is a tab stop you can scroll with the keyboard.
 
+The cursor starts on the same line as the `›` prompt mark. When the prompt wraps or you press Shift+Enter, the next
+line starts under the first character.
+
 Typing `/` at the start of a prompt opens a menu of commands above the editor: `/clear` starts a new conversation,
 `/model` and `/effort` list the agent's models and efforts and switch to the one you pick, and the commands the agent
 offers follow, each sent as a prompt. The line under the editor shows the current model and effort beside the mode.

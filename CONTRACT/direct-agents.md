@@ -25,7 +25,8 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 **The surface**
 
 - R-P2FZ3: The surface is local and terminal-styled: flat monospace rows in the terminal palette, a 2-cell status
-  gutter, collapsible tool and thought rows, and a sticky turn header with the plan's progress (`plan n/m`).
+  gutter, collapsible tool and thought rows, and a sticky turn header with the plan's progress (`plan n/m`); a fold the
+  user changes stays as they left it.
 - R-0STE1: The direct-agent surface shows whether the agent is connecting, starting, ready for prompts, or failed to
   start, with a distinct visual transition once startup finishes (and a pre-first-turn ready cue that clears once the
   first turn begins) (a `/clear`, a failed one, a lost connection, and an accepted gap after a reconnect: detail).
@@ -105,7 +106,7 @@ the host. A fold the user changes stays as they left it.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
-review
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_prompt_caret_and_text_start_two_cells_after_the_mark, review
 
 ### R-0STE1: Startup and the ready cue
 

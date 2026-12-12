@@ -47,19 +47,22 @@ use crate::{focus, root};
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
-/// The pane the view is drawn in, in logical pixels: roomy enough that no row this file draws wraps.
+/// The default pane in logical pixels, roomy enough for the rows here to fit without wrapping.
+/// The prompt layout test narrows it to force a wrap.
 const PANE: (f32, f32) = (900., 560.);
 
 /// The id of the button the window draws after the view, a tab stop beyond the surface's own.
 const AFTER_ID: &str = "direct-agent-test-after";
 
-/// The window's root: the view in a pane of [`PANE`]'s width and `height`, wired through [`root`] as the app's root
+/// The window's root: the view in a resizable pane, wired through [`root`] as the app's root
 /// views are, and a button after it. The button is the window's next tab stop after the surface, as the session pane's
 /// bottom bar is in the app, so Tab leaving the surface is told apart from Tab wrapping round within it.
 struct Pane {
     view: Entity<DirectAgentView>,
     root: root::Attachment,
     after: gpui::FocusHandle,
+    /// The pane's width, [`PANE`]'s unless a test narrows it.
+    width: gpui::Pixels,
     /// The pane's height, [`PANE`]'s unless a test resizes it ([`Harness::resize`]).
     height: gpui::Pixels,
     /// Whether the view is drawn. Hidden, it is still alive and receiving its stream, as when a shell tab or another
@@ -69,7 +72,7 @@ struct Pane {
 
 impl Render for Pane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pane = div().w(px(PANE.0)).h(self.height);
+        let pane = div().w(self.width).h(self.height);
         let content = div()
             .size_full()
             .child(if self.shown {
@@ -163,6 +166,7 @@ fn harness(cx: &mut TestAppContext) -> Harness<'_> {
             view,
             root: root::attach(window, cx),
             after: cx.focus_handle().tab_stop(true),
+            width: px(PANE.0),
             height: px(PANE.1),
             shown: true,
         }
@@ -978,6 +982,91 @@ fn enter_sends_and_shift_enter_breaks_the_line(cx: &mut TestAppContext) {
     assert!(h.sent().is_empty());
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [send_prompt("one\ntwo")]);
+}
+
+/// Why: the editor and mark shared a row even when the editor's padding put the caret a line below the mark.
+///
+/// Spec: the empty caret and the first word line up with the mark after the two-cell gutter (R-P2FZ3).
+/// Shift+Enter and wrapping in a narrower pane with larger text (R-Q52B9) keep that column, the mark beside
+/// the first row and the caret at the end of the last.
+#[test]
+fn the_prompt_caret_and_text_start_two_cells_after_the_mark() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        h.choose();
+        assert!(h.editor_focused());
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+        check_prompt_rows(&mut h, 0);
+        h.type_in("hello");
+        check_prompt_rows(&mut h, 1);
+        keys(h.cx, "shift-enter");
+        h.type_in("a second line long enough to wrap");
+        check_prompt_rows(&mut h, 2);
+
+        let before = h.read(|view, _| view.text_size());
+        h.cx.update(|_, cx| {
+            h.pane.update(cx, |pane, cx| {
+                pane.width = px(320.);
+                cx.notify();
+            });
+            text_size::step(6, cx);
+        });
+        settle(h.cx);
+        assert!(h.read(|view, _| view.text_size()).points() > before.points());
+        check_prompt_rows(&mut h, 3);
+    });
+}
+
+/// Only the editor in this empty session paints a caret. Its thin rectangle is shorter than the line
+/// and centered in it, so compare centers vertically and left edges horizontally, allowing a pixel
+/// for rounding. The driver records the shaped lines themselves, including the editor's inner inset.
+fn check_prompt_rows(h: &mut Harness<'_>, rows: usize) {
+    assert!(h.editor_focused());
+    let nodes = test_support::frame(h.cx);
+    let mark = nodes
+        .iter()
+        .flat_map(|node| &node.texts)
+        .find(|line| line.text.as_ref() == "›")
+        .expect("prompt mark")
+        .bounds;
+    let metrics = h.read(|view, cx| CellMetrics::measure(view.text_size(), cx).unwrap());
+    let column = mark.left() + metrics.char_width() * 2.;
+    let lines = crate::session_list::tests::texts_within(&nodes, COMPOSER_ID);
+    let field = nodes
+        .iter()
+        .find(|node| node.element_id.as_deref() == Some(COMPOSER_ID))
+        .unwrap()
+        .bounds;
+    let (scale, quads) =
+        h.cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+    let carets: Vec<_> = quads
+        .iter()
+        .map(|q| q.bounds)
+        .filter(|b| b.size.width == px(1.).scale(scale) && field.scale(scale).contains(&b.center()))
+        .collect();
+    let [caret] = carets.as_slice() else {
+        panic!("expected one caret in {field:?}, found {carets:?}")
+    };
+    // Kit paints an empty line too. All input here is ASCII and the caret is at the end of the draft.
+    assert_eq!(lines.len(), rows.max(1), "{lines:?}");
+    assert_eq!(lines[0].text.as_ref(), if rows == 0 { "" } else { "hello" });
+    let last = lines.last().unwrap().bounds;
+    assert!(
+        (px(caret.left().0 / scale) - last.right()).abs() <= px(1.)
+            && (px(caret.center().y.0 / scale) - last.center().y).abs() <= px(1.),
+        "caret {caret:?} should follow the last character on {last:?}"
+    );
+    // GPUI rounds the line height before stepping to the next row. Rounding after multiplying
+    // would accumulate half a pixel per row at some text sizes.
+    for (i, line) in lines.iter().enumerate() {
+        let y = mark.center().y + metrics.line_height().round() * i as f32;
+        assert!(
+            (line.bounds.left() - column).abs() <= px(1.)
+                && (line.bounds.center().y - y).abs() <= px(1.),
+            "row {i} should start at {column:?} beside {mark:?}, got {line:?}"
+        );
+    }
 }
 
 // ---- Folding, the end, the catch-up --------------------------------------------------------------------------------
