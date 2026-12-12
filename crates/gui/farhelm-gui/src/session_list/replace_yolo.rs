@@ -25,7 +25,8 @@
 //! - **The answer.** The one-off answer, or the permanent answer once its host write has succeeded, sends the same
 //!   Replace again with `confirm_yolo` set: the source and the Delete guard the user's Replace question froze, on the
 //!   session's own key, at most once per question. The guarded answer carries the same guard and source key with a
-//!   guarded launch in the Replace-with body. Success opens the replacement under Replace's own rule, counting
+//!   guarded launch in the Replace-with body. All three answers keep a batch's eligibility check, even after
+//!   the batch has cleared its marks. Success opens the replacement under Replace's own rule, counting
 //!   "moved on" from that answer's press rather than from the original Replace (`super::replace`).
 //! - **While it is open** ([`open`]), the session's other lifecycle actions (Stop, Restart, Replace, Delete and Rename)
 //!   are refused and drawn unavailable, as for any open lifecycle confirmation (R-DEXZZ: an open lifecycle confirmation
@@ -46,9 +47,9 @@
 
 use std::collections::HashMap;
 
+use farhelm_proto::LaunchPermission;
 use farhelm_proto::session_requests::CreateSessionBody;
 use farhelm_proto::ui_channel::{HostView, SessionRow};
-use farhelm_proto::{DeleteGuard, LaunchPermission};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Entity, Global, IntoElement,
     ParentElement as _, Styled as _, Window, div, px,
@@ -180,19 +181,17 @@ pub(super) fn take_reveal(cx: &mut App) -> Option<String> {
     })
 }
 
-/// The helm refused `source`'s plain Replace, asked on `surface` with `guard` at the user's answer `mark`, because its
-/// host asks before YOLO launches: ask the launcher's question in `window` and keep it for `surface` to draw. Its
-/// answer uses [`replace::send_after_yolo_question`]. Returns whether it was asked: not when
-/// the store holds no row for the source any more (its host and stored launch are what the question names) or the
-/// window is gone.
+/// A YOLO refusal asks the launcher's question where the original Replace was asked. Each answer carries `sent`
+/// back to [`replace::send_after_yolo_question`] so even a Guarded answer keeps the original preconditions.
+/// Return false to leave the refusal on the session if the window or the row is gone. The question needs the row's
+/// host and stored launch.
 pub(crate) fn ask(
     source: &str,
-    guard: DeleteGuard,
-    surface: Surface,
-    mark: Mark,
+    sent: replace::Sent,
     window: AnyWindowHandle,
     cx: &mut App,
 ) -> bool {
+    let (surface, mark) = (sent.surface, sent.mark);
     let Some(store) = session::current_store(cx) else {
         return false;
     };
@@ -244,15 +243,7 @@ pub(crate) fn ask(
                 Some(guarded)
             }
         };
-        replace::send_after_yolo_question(
-            &key,
-            guard,
-            surface,
-            answer,
-            with,
-            window.window_handle(),
-            cx,
-        );
+        replace::send_after_yolo_question(&key, sent, answer, with, window.window_handle(), cx);
     };
     let asked = window.update(cx, |_, window, cx| {
         entry::ask_yolo_for_replace(host, host_name, &launch, &mark, send_again, window, cx)

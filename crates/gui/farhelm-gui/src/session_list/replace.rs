@@ -8,9 +8,10 @@
 //!
 //! - **Only copy a launch that's still offered.** A legacy launch or a retired agent requires editing in Replace
 //!   with, even when confirmations are skipped ([`unavailable`]).
-//! - **Always ask.** Replace asks whatever the agent is doing, unless Skip session confirmations is on ("Replace keeps
-//!   its confirmation whatever the agent is doing"); then the click goes ahead with the guard of what the row showed.
-//! - **The precondition is Delete's.** The source's removal is a Delete, so the request carries the guard of the row the
+//! - **Individual Replace asks** whatever the agent is doing, unless Skip session confirmations is on. An individual
+//!   Replace can deliberately start over a resumable session. A batch ([`super::bulk`]) has no such consent, so
+//!   every request it sends carries the batch marker (R-M429Y), including a retry after a YOLO question.
+//! - **Removal uses Delete's guard.** The source's removal is a Delete, so the request carries the guard of the row the
 //!   question (or the skipped click) was drawn from ([`delete::guard`]): a question that said nothing was alive is
 //!   refused if something runs by then, and one that warned only about tabs is refused if the agent runs again. A
 //!   refused removal still leaves the replacement, which the helm's words name.
@@ -198,17 +199,17 @@ pub(crate) fn question(
         .keeps_focus_on_empty_click()
 }
 
-/// The session's plain Replace, `POST /api/sessions/{id}/replace`, as the route's shared client body
-/// ([`ReplaceSessionBody`], which the helm's tests decode into its own request type) with the source's Delete guard as
-/// its two flags, and `confirm_yolo` as `consent` says: set only for the Replace sent again after the user confirmed
-/// the YOLO question. A guarded answer supplies a new launch through `with`.
+/// Send the source's Delete guard and, for a batch, require that it still qualifies for Replace. A Guarded answer
+/// supplies a new launch through `with` instead of YOLO consent. Both answers use the same [`ReplaceSessionBody`].
 pub(crate) fn command(
     session: &str,
     guard: DeleteGuard,
+    bulk: bool,
     consent: bool,
     with: Option<CreateSessionBody>,
 ) -> Result<Command, PathError> {
     let body = ReplaceSessionBody {
+        bulk,
         confirm_yolo: consent,
         with,
         only_if_nothing_alive: guard.only_if_nothing_alive(),
@@ -218,7 +219,6 @@ pub(crate) fn command(
         Work::Replace,
         Method::Post,
         ApiPath::api(&["sessions", session, "replace"])?,
-        // Two booleans and unset options always encode, so `json!` (which panics on a failed encode) cannot fail here.
         Some(json!(body)),
         "POST /api/sessions/[session]/replace",
     ))
@@ -315,14 +315,31 @@ pub(crate) fn confirm(frozen: Frozen, window: &mut Window, cx: &mut App) {
     );
 }
 
-/// One Replace as it was sent, for its completion: the guard it carried, the surface it was asked on, the mark of the
-/// user's answer it counts "moved on" from, and whether it carried YOLO consent.
+/// A YOLO answer can outlive the batch that prompted it. Keep the original guard and batch marker here so
+/// the retry still has both after the batch clears its marks.
 #[derive(Clone, Copy)]
-struct Sent {
+pub(crate) struct Sent {
     guard: DeleteGuard,
-    surface: Surface,
-    mark: Mark,
+    bulk: bool,
+    /// Where to draw the question if the host asks for YOLO consent.
+    pub(super) surface: Surface,
+    /// Which press to count focus movement from, including across a host setting write.
+    pub(super) mark: Mark,
     consent: bool,
+}
+
+impl Sent {
+    /// An individual Replace can deliberately discard a resumable conversation. It still carries the displayed
+    /// Delete guard, and needs a separate answer if the host asks for YOLO consent.
+    pub(crate) fn single(guard: DeleteGuard, surface: Surface, mark: Mark) -> Self {
+        Self {
+            guard,
+            bulk: false,
+            surface,
+            mark,
+            consent: false,
+        }
+    }
 }
 
 /// Send `key`'s plain Replace with `guard`, asked on `surface` in `window`, for the user's answer now. A YOLO question an
@@ -336,32 +353,25 @@ pub(crate) fn send(
     window: AnyWindowHandle,
     cx: &mut App,
 ) {
-    let sent = Sent {
-        guard,
-        surface,
-        mark: Mark::take(cx),
-        consent: false,
-    };
+    let sent = Sent::single(guard, surface, Mark::take(cx));
     send_as(key, sent, None, window, cx);
 }
 
 /// Settle the YOLO question by sending a guarded replacement or confirming
-/// the original launch. Both preserve the source's Delete guard and count
-/// focus movement from this answer's press.
+/// the original launch. Both preserve the source's Delete guard and the batch's
+/// eligibility check, and count focus movement from this answer's press.
 pub(super) fn send_after_yolo_question(
     key: &str,
-    guard: DeleteGuard,
-    surface: Surface,
+    original: Sent,
     answer: Mark,
     guarded: Option<CreateSessionBody>,
     window: AnyWindowHandle,
     cx: &mut App,
 ) {
     let sent = Sent {
-        guard,
-        surface,
         mark: answer,
         consent: guarded.is_none(),
+        ..original
     };
     send_as(key, sent, guarded, window, cx);
 }
@@ -406,6 +416,7 @@ pub(super) fn start(
 ) -> Result<(), NotStarted> {
     let sent = Sent {
         guard,
+        bulk: true,
         surface: Surface::Row,
         mark,
         consent: false,
@@ -427,7 +438,7 @@ fn start_sent(
     let source = key.to_owned();
     let started = super::start_request(
         &OpKey::session(key),
-        command(key, sent.guard, sent.consent, with),
+        command(key, sent.guard, sent.bulk, sent.consent, with),
         cx,
         move |settled, cx| {
             settle_sent(&source, sent, window, settled, cx);
@@ -455,7 +466,7 @@ fn start_sent(
 fn settle_sent(source: &str, sent: Sent, window: AnyWindowHandle, settled: &Settled, cx: &mut App) {
     if let Outcome::Refused(refusal) = &settled.outcome {
         if refusal.has(HelmMarker::YoloConfirmation)
-            && replace_yolo::ask(source, sent.guard, sent.surface, sent.mark, window, cx)
+            && replace_yolo::ask(source, sent, window, cx)
             && let Some(operations) = session::current_operations(cx)
         {
             // Called from the refusal's own completion, so the record is still this refusal's.
@@ -563,7 +574,7 @@ mod tests {
             DeleteGuard::AgentEnded,
             DeleteGuard::NothingAlive,
         ] {
-            let built = command("a", guard, false, None).unwrap();
+            let built = command("a", guard, false, false, None).unwrap();
             assert_eq!(built.work(), Work::Replace);
             assert_eq!(
                 built.path().as_str(),

@@ -1864,6 +1864,7 @@ async fn create_session_request(
         &claim,
         &client,
         CreateSpec {
+            bulk_replace: None,
             prompt: req.prompt,
             named_start,
             cwd: req.cwd,
@@ -1954,6 +1955,7 @@ async fn do_create_session_with_environment(
     environment_target: Option<farhelm_proto::LaunchTarget>,
 ) -> anyhow::Result<farhelm_proto::SessionInfo> {
     let CreateSpec {
+        bulk_replace,
         prompt,
         named_start,
         cwd,
@@ -2051,6 +2053,7 @@ async fn do_create_session_with_environment(
             cols,
             rows,
             CreateExtras {
+                bulk_replace,
                 setup_persistent_hooks,
                 extra_instructions,
                 prompt,
@@ -2265,6 +2268,9 @@ async fn record_created_history(
 /// would be a second shape to keep in step with the supervisor's create
 /// message, which is the drift this function exists to prevent.
 pub(crate) struct CreateSpec {
+    /// Keep a marked session's Replace conditional on what its owner
+    /// finds after draining pending conversation reports.
+    pub(crate) bulk_replace: Option<farhelm_proto::BulkReplace>,
     /// One-time literal message, transported beside the reusable launch.
     pub(crate) prompt: Option<String>,
     /// Resolved transient argv; the mode remains the ordinary stored launch.
@@ -2573,6 +2579,7 @@ async fn create_fresh_session_resolved(
         claim,
         client,
         CreateSpec {
+            bulk_replace: None,
             prompt: req.prompt,
             named_start: None,
             cwd: req.cwd,
@@ -3367,6 +3374,9 @@ pub(crate) async fn get_session(
 /// or hand-written body never kills a live agent by omission.
 #[derive(Deserialize)]
 pub(crate) struct RestartReq {
+    /// A row the marked bar queued must still be eligible at its turn.
+    #[serde(default)]
+    bulk: bool,
     /// The connection the edited launch was sent for. It also fences the request that asks for approval, so the
     /// refusal can witness which connection asked.
     #[serde(default)]
@@ -3429,6 +3439,7 @@ pub(crate) async fn restart_session(
             &state,
             RestartTarget {
                 key: &key,
+                bulk: req.bulk,
                 expected_incarnation: req.expected_incarnation,
             },
             req.stop_if_running,
@@ -3468,6 +3479,7 @@ pub(crate) async fn do_restart_session(
         state,
         RestartTarget {
             key,
+            bulk: false,
             expected_incarnation: None,
         },
         stop_if_running,
@@ -3482,6 +3494,7 @@ pub(crate) async fn do_restart_session(
 /// A session key survives reconnects. An optional incarnation keeps a connection-scoped decision from doing so.
 struct RestartTarget<'a> {
     key: &'a store::SessionKey,
+    bulk: bool,
     expected_incarnation: Option<u64>,
 }
 
@@ -3503,6 +3516,7 @@ async fn resolve_and_restart_session(
 ) -> anyhow::Result<(manager::SessionClaim, farhelm_proto::SessionInfo)> {
     let RestartTarget {
         key,
+        bulk,
         expected_incarnation,
     } = target;
     let id = key.session_id.as_str();
@@ -3561,6 +3575,7 @@ async fn resolve_and_restart_session(
         &client,
         id,
         RestartSpec {
+            bulk,
             stop_if_running,
             with,
             confirm_yolo,
@@ -3578,6 +3593,7 @@ async fn resolve_and_restart_session(
 /// is instead the stored launch shown on an agent's approval card: it remains
 /// raw because the supervisor compares it, rather than starting it as an edit.
 struct RestartSpec {
+    bulk: bool,
     stop_if_running: bool,
     with: Option<TrustResolvedLaunch>,
     confirm_yolo: bool,
@@ -3599,6 +3615,7 @@ async fn do_restart_session_named(
     spec: RestartSpec,
 ) -> anyhow::Result<farhelm_proto::SessionInfo> {
     let RestartSpec {
+        bulk,
         stop_if_running,
         with,
         confirm_yolo,
@@ -3617,6 +3634,7 @@ async fn do_restart_session_named(
     let session = client
         .restart_session_with_hook_setup(
             id,
+            bulk,
             stop_if_running,
             with.map(TrustResolvedLaunch::into_launch),
             expected_launch,
@@ -4203,7 +4221,7 @@ async fn delete_session_teardown(
     }
     let _deleting = state.approvals.deny_session(key);
     let outcome = client
-        .delete_session_fenced(id, guard, agent_connection.is_some())
+        .delete_session_fenced(id, guard, agent_connection.is_some(), false)
         .await?;
     // An archived checkout is new Trash content. Windows whose listing cannot
     // prove the session vanished (a filter, a truncated fleet) learn of it only
@@ -4624,6 +4642,10 @@ async fn raise_notification_marks(
 /// doc for what a retry after a fully successful replace answers instead.
 #[derive(Deserialize)]
 pub(crate) struct ReplaceReq {
+    /// Marks a batch request independently of the launch override a
+    /// guarded YOLO answer can supply (R-M429Y).
+    #[serde(default)]
+    bulk: bool,
     intent_key: Option<String>,
     /// Start a YOLO replacement even though its host asks before YOLO launches; see
     /// [`CreateReq`]'s field of the same name.
@@ -4683,8 +4705,8 @@ pub(crate) struct ReplaceReq {
     /// the guard of the warning it showed about the source at the press
     /// (`only_if_nothing_alive` if the source is no longer listed). A refusal
     /// lands in the existing "the replacement was created, the source could
-    /// not be deleted, both sessions exist" reply; nothing is rolled back and
-    /// no separate liveness check runs before the create.
+    /// not be deleted, both sessions exist" reply. Nothing is rolled back.
+    /// A batch also checks the drawn guard before creating.
     #[serde(default)]
     only_if_nothing_alive: bool,
     /// See `only_if_nothing_alive`.
@@ -4759,8 +4781,10 @@ pub(crate) async fn do_replace_session(
     with: Option<CreateReq>,
     guard: farhelm_proto::DeleteGuard,
     confirm_yolo: bool,
+    bulk: bool,
 ) -> anyhow::Result<Replaced> {
-    let result = replace_session_inner(state, key, intent_key, with, guard, confirm_yolo).await;
+    let result =
+        replace_session_inner(state, key, intent_key, with, guard, confirm_yolo, bulk).await;
     match result {
         Err(error) => {
             let row = crate::hosts::registry_row(state, key.host).await.ok();
@@ -4801,6 +4825,7 @@ async fn replace_session_inner(
     with: Option<CreateReq>,
     guard: farhelm_proto::DeleteGuard,
     confirm_yolo: bool,
+    bulk: bool,
 ) -> anyhow::Result<Replaced> {
     let id = key.session_id.as_str();
     // A replace-with body may carry the confirmation itself (it is an
@@ -4903,6 +4928,12 @@ async fn replace_session_inner(
             ))
         })?;
     refuse_retired_source(&source)?;
+    // Avoid asking about YOLO if the original host's list already rules
+    // out Replace, even for a filtered-out row. The list can lag the
+    // agent's final conversation report (see R-M429Y for the supervisor checks).
+    if bulk && let Some(reason) = source.bulk_replace_refusal(Some(guard)) {
+        return Err(SupervisorError::helm(ErrorKind::Conflict, reason.to_owned()).into());
+    }
     // "Replace with" keeps the source's folder as well as its host, so the
     // body's cwd must name the folder this live row says the source is in.
     // Compared as exact text, with no path normalization: both desktop
@@ -4988,6 +5019,10 @@ async fn replace_session_inner(
         &claim,
         &client,
         CreateSpec {
+            bulk_replace: bulk.then(|| farhelm_proto::BulkReplace {
+                session_id: id.to_owned(),
+                guard,
+            }),
             prompt,
             named_start,
             cwd,
@@ -5023,7 +5058,7 @@ async fn replace_session_inner(
         },
     )
     .await?;
-    finish_replacement(state, &claim, &client, id, created, guard).await
+    finish_replacement(state, &claim, &client, id, created, guard, bulk).await
 }
 
 /// A replacement must leave a different session alive. Run this check through
@@ -5057,6 +5092,7 @@ async fn finish_replacement(
     id: &str,
     created: farhelm_proto::SessionInfo,
     guard: farhelm_proto::DeleteGuard,
+    bulk: bool,
 ) -> anyhow::Result<Replaced> {
     // As for an ordinary delete: requests the source has waiting for the
     // user, or on their way to a card, would otherwise hold the delete behind
@@ -5084,7 +5120,7 @@ async fn finish_replacement(
     // shows a checkout notice wherever a Delete's result is
     // shown, so whatever the host reports is passed on rather than assumed
     // away.
-    let delete_notice = match client.delete_session_with(id, guard).await {
+    let delete_notice = match client.delete_session_fenced(id, guard, false, bulk).await {
         Ok(outcome) => {
             // As for Delete: an archived source checkout is new Trash content.
             if outcome.archived {
@@ -5201,6 +5237,7 @@ pub(crate) async fn replace_session(
                 req.only_if_agent_ended,
             ),
             req.confirm_yolo,
+            req.bulk,
         )
         .await
         {

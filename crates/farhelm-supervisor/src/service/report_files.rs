@@ -4,7 +4,9 @@
 //! (`crate::hook_report` owns the format and the layout). This module is the
 //! supervisor's half: a recursive file watcher runs this drain promptly, and
 //! every reconciliation pass (`Supervisor::capture_now`: the two-second ticker,
-//! startup, reload and Restart) runs it as well. Each drain takes every waiting
+//! startup, reload and Restart) runs it as well. Bulk Replace drains only
+//! its source, before creating the replacement and again before deleting
+//! the source. Each drain takes every waiting
 //! report, runs it through admission (the per-kind attribution and the
 //! five-step capture transaction, `Supervisor::report_conversation`), and
 //! deletes it once the outcome is settled.
@@ -104,6 +106,32 @@ pub(crate) enum Disposition {
 }
 
 impl Supervisor {
+    /// Bulk Replace needs a definite verdict for every published report
+    /// in this session. A timer pass can leave a retry for the next tick,
+    /// but deleting the source would remove the only copy of that report.
+    /// The caller holds `report_drain` through the offer decision, then
+    /// checks the returned directory for refills before releasing it.
+    pub(super) async fn drain_before_bulk_replace(
+        &self,
+        entry: &SessionEntry,
+    ) -> Result<std::path::PathBuf, RequestError> {
+        let uncertain = || {
+            RequestError::new(
+                ErrorKind::Conflict,
+                "Farhelm couldn't check the original session's conversation reports. It may still be resumable. Check the session list before trying again. Replace from the session's menu discards its Resume link.",
+            )
+        };
+        let dir =
+            hook_report::session_dir(&self.state_dir, &entry.info.id).ok_or_else(uncertain)?;
+        if !self.may_record()
+            || drain_session_dir(&dir, |report| self.admit_report_file(entry, report)).await
+                == Disposition::Retry
+        {
+            return Err(uncertain());
+        }
+        Ok(dir)
+    }
+
     /// Apply every waiting report of the published `entries`, and remove the
     /// drop directories of sessions that no longer exist. See the module docs
     /// for the order and the settle/retry rule.
@@ -444,25 +472,20 @@ pub(crate) fn check_hook_report(
 ///
 /// Generic over `apply` so the file handling can be tested without a
 /// supervisor, a store, or a pane.
-pub(crate) async fn drain_session_dir<F, Fut>(dir: &Path, mut apply: F)
+pub(crate) async fn drain_session_dir<F, Fut>(dir: &Path, mut apply: F) -> Disposition
 where
     F: FnMut(Result<HookReport, hook_report::ReadError>) -> Fut,
     Fut: std::future::Future<Output = Disposition>,
 {
     let names = match dir_entry_names(dir).await {
         Ok(names) => names,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Disposition::Settled,
         Err(error) => {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                warn!(path = %dir.display(), %error, "could not list a session's waiting conversation reports");
-            }
-            return;
+            warn!(path = %dir.display(), %error, "could not list a session's waiting conversation reports");
+            return Disposition::Retry;
         }
     };
-    let mut has_report = names.iter().any(|name| {
-        Slot::TAKE_ORDER
-            .into_iter()
-            .any(|slot| *name == slot.file_name())
-    });
+    let mut has_report = names.iter().any(|name| is_report_slot(name));
     for name in &names {
         let path = dir.join(name);
         if let Some(rest) = name.strip_prefix(hook_report::TAKEN_PREFIX) {
@@ -486,7 +509,7 @@ where
     // Once any slot was observed or recovered, take ALL slots in the existing
     // order: selecting only listed slots can lose a concurrently written pair.
     if !has_report {
-        return;
+        return Disposition::Settled;
     }
     let mut taken = Vec::new();
     for slot in Slot::TAKE_ORDER {
@@ -508,7 +531,7 @@ where
                 for (slot, private) in taken {
                     put_back(&private, &dir.join(slot.file_name())).await;
                 }
-                return;
+                return Disposition::Retry;
             }
         }
     }
@@ -535,10 +558,31 @@ where
                 for (slot, private) in pending {
                     put_back(&private, &dir.join(slot.file_name())).await;
                 }
-                return;
+                return Disposition::Retry;
             }
         }
     }
+    Disposition::Settled
+}
+
+/// A hook can refill a slot while the supervisor waits for capture or
+/// reads the store. A failed recovery can also leave a taken file behind.
+/// In either case bulk Replace refuses instead of draining in a loop.
+pub(super) async fn reports_settled(dir: &Path) -> bool {
+    match dir_entry_names(dir).await {
+        Ok(names) => !names
+            .iter()
+            .any(|name| name.starts_with(hook_report::TAKEN_PREFIX) || is_report_slot(name)),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Only a rename into a public slot publishes a report. A temporary
+/// file may still be incomplete, or left by a hook that died.
+fn is_report_slot(name: &str) -> bool {
+    Slot::TAKE_ORDER
+        .into_iter()
+        .any(|slot| name == slot.file_name())
 }
 
 /// The wire spelling of an [`ErrorKind`], for the hook log: routed through

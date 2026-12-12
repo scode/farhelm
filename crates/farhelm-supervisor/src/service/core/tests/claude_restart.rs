@@ -245,6 +245,7 @@ async fn restart(session: &ClaudeSession, launch: Launch, how: How) -> anyhow::R
             };
             sup.restart_session_named(
                 id,
+                false,
                 true,
                 Some(launch),
                 None,

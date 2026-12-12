@@ -210,6 +210,7 @@ declare_execution_classes! {
         };
         AbortDownload => InlineControl => |c| ControlMsg::AbortDownload { channel: c.channel };
         CreateSession => OwnedMutation => |c| ControlMsg::CreateSession {
+            bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
             prompt: None,
@@ -267,6 +268,7 @@ declare_execution_classes! {
             refuse_if_agent_running: false,
         };
         DeleteSession => OwnedDelete => |c| ControlMsg::DeleteSession {
+            bulk_replace: false,
             req_id: c.req_id,
             session_id: c.session_id.into(),
             only_if_nothing_alive: false,
@@ -278,6 +280,7 @@ declare_execution_classes! {
             session_id: c.session_id.into(),
         };
         RestartSession => OwnedMutation => |c| ControlMsg::RestartSession {
+            bulk: false,
             extra_instructions: None,
             setup_persistent_hooks: Default::default(),
             req_id: c.req_id,

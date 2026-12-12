@@ -12,8 +12,8 @@
 //! touch — the bundle stops here deliberately, so a handler's signature
 //! still says what it is allowed to reach. The heavier arms delegate
 //! their substance too: `ListSessions` to `listing::list_all` and
-//! `DeleteSession` to `Supervisor::teardown_session`, leaving the handler
-//! with validation on the way in and reply shaping on the way out.
+//! `DeleteSession` to `Supervisor::prepare_teardown` and `finish_teardown`.
+//! The handler checks the preconditions and shapes the reply.
 
 use super::channels::ConnectionChannels;
 use super::connection::{
@@ -230,6 +230,8 @@ fn create_launch(
 /// a field that widens what replays, be honored here without an authority
 /// check of its own.
 struct CreateRequest {
+    /// Only the marked bar chooses Replace from a missing Resume offer.
+    bulk_replace: Option<farhelm_proto::BulkReplace>,
     setup_persistent_hooks: bool,
     prompt: Option<String>,
     /// This start's extra instructions from the helm; see `ControlMsg::CreateSession::extra_instructions`.
@@ -281,6 +283,7 @@ async fn handle_create_session(
     request: CreateRequest,
 ) {
     let CreateRequest {
+        bulk_replace,
         setup_persistent_hooks,
         prompt,
         extra_instructions,
@@ -477,6 +480,7 @@ async fn handle_create_session(
                 },
                 idempotency,
                 guards,
+                bulk_replace,
             )
             .await
         {
@@ -1249,6 +1253,7 @@ async fn handle_stop_session(
 /// acquires admission. A retained agent mutation can hold that fence for ten
 /// minutes, and parking eight deletes on the common admission semaphore would
 /// prevent the reply that releases the fence from being dispatched.
+#[allow(clippy::too_many_arguments)]
 async fn handle_delete_session(
     sup: &Arc<Supervisor>,
     tx: &mpsc::Sender<Frame>,
@@ -1257,6 +1262,7 @@ async fn handle_delete_session(
     session_id: String,
     guard: farhelm_proto::DeleteGuard,
     refuse_if_agent_request_in_flight: bool,
+    bulk_replace: bool,
 ) {
     let mutation_sup = Arc::clone(sup);
     let mutation_id = session_id.clone();
@@ -1301,8 +1307,8 @@ async fn handle_delete_session(
         // BEFORE the lifecycle claim, and held across the whole teardown.
         // Lock order is agent fence → admission permit → directory
         // admission → lifecycle claim (the table on `Supervisor`), matching
-        // every create's intent → directory → lifecycle sequence; `teardown_session` itself never
-        // acquires the mutex (it would order lifecycle → directory and
+        // every create's intent → directory → lifecycle sequence. Neither
+        // teardown phase acquires it (that would order lifecycle → directory and
         // cycle against a create). Holding it across the slow
         // sweep is deliberate: the last-reference archival decision and
         // the final membership-removing transaction must see the same
@@ -1349,12 +1355,30 @@ async fn handle_delete_session(
                     ),
                 ));
             }
-            mutation_sup
-                .teardown_session_with_hosts(&entry, &mutation_id, _directory_admission, hosts)
+            let failure =
+                |error| RequestError::new(ErrorKind::Internal, teardown_failure_message(error));
+            let prepared = mutation_sup
+                .prepare_teardown(&entry, &mutation_id, hosts)
                 .await
-                .map_err(|error| {
-                    RequestError::new(ErrorKind::Internal, teardown_failure_message(error))
-                })
+                .map_err(failure)?;
+            // A first report can arrive during the replacement launch or
+            // even while settling hosts. This is the last point where a
+            // refusal keeps the whole source intact. Keep the ordinary
+            // guard above. Requiring an exact match again would strand
+            // both sessions if a tab closed during the launch.
+            if bulk_replace {
+                mutation_sup.check_bulk_replace(&entry, None).await?;
+            }
+            mutation_sup
+                .finish_teardown(
+                    &entry,
+                    &mutation_id,
+                    _directory_admission,
+                    prepared,
+                    super::teardown::CheckoutDisposition::Archive,
+                )
+                .await
+                .map_err(failure)
         }
         .await;
         (outcome, Some(permit))
@@ -2249,6 +2273,8 @@ async fn handle_resize(
 /// Keeping the optional bundle together makes an ordinary restart's absent
 /// fields explicit while preserving the protocol's partial-bundle refusal.
 struct RestartSessionRequest {
+    /// A marked session must still qualify when its turn comes.
+    bulk: bool,
     setup_persistent_hooks: farhelm_proto::PersistentHookOptIns,
     /// The relaunch's extra instructions from the helm; see `ControlMsg::RestartSession::extra_instructions`.
     extra_instructions: Option<String>,
@@ -2392,6 +2418,7 @@ async fn handle_restart_session(
             panic();
         }
         let RestartSessionRequest {
+            bulk,
             setup_persistent_hooks,
             extra_instructions,
             named_start,
@@ -2404,6 +2431,7 @@ async fn handle_restart_session(
         let result = sup
             .restart_session_named(
                 &session_id,
+                bulk,
                 stop_if_running,
                 with,
                 expected_launch,
@@ -2862,6 +2890,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             send_reply(ctx.tx, &ControlMsg::BrowserForwardingSet { req_id }).await;
         }
         ControlMsg::CreateSession {
+            bulk_replace,
             setup_persistent_hooks,
             prompt,
             extra_instructions,
@@ -2895,6 +2924,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             // refused by the HELM, which owns raw repo text; the
             // supervisor sees only resolved payloads.)
             let request = CreateRequest {
+                bulk_replace,
                 setup_persistent_hooks,
                 prompt,
                 extra_instructions,
@@ -3134,6 +3164,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             .await
         }
         ControlMsg::DeleteSession {
+            bulk_replace,
             req_id,
             session_id,
             only_if_nothing_alive,
@@ -3148,6 +3179,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
                 session_id,
                 farhelm_proto::DeleteGuard::from_flags(only_if_nothing_alive, only_if_agent_ended),
                 refuse_if_agent_request_in_flight,
+                bulk_replace,
             )
             .await
         }
@@ -3212,6 +3244,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             // kill the connection over it.
         }
         ControlMsg::RestartSession {
+            bulk,
             setup_persistent_hooks,
             extra_instructions,
             named_start,
@@ -3226,6 +3259,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
                 ctx.tx,
                 ctx.tasks,
                 RestartSessionRequest {
+                    bulk,
                     setup_persistent_hooks,
                     extra_instructions,
                     named_start,
@@ -4439,6 +4473,7 @@ mod tests {
         let (mut tasks, mut rx) = dispatch_for_test(
             &sup,
             ControlMsg::RestartSession {
+                bulk: false,
                 extra_instructions: None,
                 setup_persistent_hooks: Default::default(),
                 named_start: None,
@@ -4783,6 +4818,7 @@ mod tests {
             handle_control(
                 &sup,
                 ControlMsg::CreateSession {
+                    bulk_replace: None,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
                     prompt: None,
@@ -5178,6 +5214,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::RestartSession {
+                bulk: false,
                 extra_instructions: None,
                 setup_persistent_hooks: Default::default(),
                 named_start: None,
@@ -5398,6 +5435,7 @@ mod tests {
     /// the combined cap that deliberately runs only after create admission.
     fn queued_create(cwd: &std::path::Path, key: &str, oversized: bool) -> ControlMsg {
         ControlMsg::CreateSession {
+            bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
             prompt: None,
@@ -6361,6 +6399,7 @@ mod tests {
         let (mut delete_tasks, mut delete_rx) = dispatch_for_test(
             &sup,
             ControlMsg::DeleteSession {
+                bulk_replace: false,
                 req_id: 1,
                 session_id: "s1".to_string(),
                 only_if_nothing_alive: false,
@@ -6427,6 +6466,7 @@ mod tests {
             let (mut tasks, mut rx) = dispatch_for_test(
                 &sup,
                 ControlMsg::DeleteSession {
+                    bulk_replace: false,
                     req_id: 1,
                     session_id: target.into(),
                     only_if_nothing_alive: false,
@@ -6470,6 +6510,7 @@ mod tests {
                 dispatch_for_test(
                     &sup,
                     ControlMsg::DeleteSession {
+                        bulk_replace: false,
                         req_id,
                         session_id: "s1".to_string(),
                         only_if_nothing_alive: false,
@@ -6789,6 +6830,7 @@ mod tests {
         let (mut delete_tasks, mut delete_rx) = dispatch_for_test(
             &sup,
             ControlMsg::DeleteSession {
+                bulk_replace: false,
                 req_id: 2,
                 session_id: "asker".to_string(),
                 only_if_nothing_alive: false,
@@ -7946,6 +7988,7 @@ mod tests {
         handle_restricted_control(
             &sup,
             ControlMsg::CreateSession {
+                bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
                 prompt: None,
@@ -8080,6 +8123,7 @@ mod tests {
         handle_restricted_control(
             &sup,
             ControlMsg::CreateSession {
+                bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
                 prompt: None,
@@ -8172,6 +8216,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::CreateSession {
+                bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
                 prompt: None,
@@ -9442,6 +9487,7 @@ mod tests {
             handle_control(
                 &sup,
                 ControlMsg::CreateSession {
+                    bulk_replace: None,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
                     prompt: None,
@@ -9513,6 +9559,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::RestartSession {
+                bulk: false,
                 extra_instructions: None,
                 setup_persistent_hooks: Default::default(),
                 named_start: None,
@@ -9647,6 +9694,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::CreateSession {
+                bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
                 prompt: None,
@@ -9717,6 +9765,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::CreateSession {
+                bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
                 prompt: None,
@@ -9783,6 +9832,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::CreateSession {
+                bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
                 prompt: None,
@@ -9878,6 +9928,7 @@ mod tests {
             handle_control(
                 &sup,
                 ControlMsg::CreateSession {
+                    bulk_replace: None,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
                     prompt: None,
@@ -9945,6 +9996,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::CreateSession {
+                bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
                 prompt: None,
@@ -10016,6 +10068,7 @@ mod tests {
             handle_control(
                 &sup,
                 ControlMsg::CreateSession {
+                    bulk_replace: None,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
                     prompt: None,
@@ -11523,6 +11576,7 @@ mod tests {
         let mut host = BusyHost::new().await;
 
         host.send(ControlMsg::RestartSession {
+            bulk: false,
             extra_instructions: None,
             setup_persistent_hooks: Default::default(),
             named_start: None,
@@ -11731,6 +11785,7 @@ mod tests {
                 unreachable!("queued_create builds a create");
             };
             ControlMsg::CreateSession {
+                bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
                 req_id: 42,
@@ -11749,6 +11804,19 @@ mod tests {
                 key_lives_with_session,
                 request_fingerprint,
             }
+        }
+
+        /// The create half of a bulk Replace of the ended, tabless source
+        /// these tests plant. The source can be gone by admission time.
+        fn replacing_source(mut request: ControlMsg) -> ControlMsg {
+            let ControlMsg::CreateSession { bulk_replace, .. } = &mut request else {
+                unreachable!("the fixture builds a create");
+            };
+            *bulk_replace = Some(farhelm_proto::BulkReplace {
+                session_id: "s1".into(),
+                guard: farhelm_proto::DeleteGuard::NothingAlive,
+            });
+            request
         }
 
         /// Why: deleting a finished helper session must not destroy the
@@ -11813,7 +11881,8 @@ mod tests {
         /// is durable, reported on every listing, and refuses a create with
         /// and without an intent key, a Restart, a Restart with and a tab
         /// open as `Sealed`; a repeat of the Delete, for any session, answers
-        /// `Sealed` again.
+        /// `Sealed` again. A bulk Replace must hear `Sealed` even though
+        /// its source is gone, or the helm says the environment was kept.
         #[farhelm_testtrace::test]
         async fn the_last_sessions_delete_seals_and_refuses_every_new_session_or_run() {
             let state = StateDir::new();
@@ -11856,10 +11925,29 @@ mod tests {
                 &ask(&sup, queued_create(state.path(), "after-the-seal", false)).await,
                 "a keyed create",
             );
+            assert!(!sup.sessions.lock().await.contains_key("s1"));
+            for request in [
+                unkeyed_create(state.path()),
+                queued_create(state.path(), "bulk-after-the-seal", false),
+            ] {
+                let refused = ask(&sup, replacing_source(request)).await;
+                assert_sealed_refusal(&refused, "bulk Replace after the source was deleted");
+                assert!(
+                    matches!(
+                        refused,
+                        ControlMsg::Error {
+                            create_unaccepted: false,
+                            ..
+                        }
+                    ),
+                    "a sealed refusal records nothing: {refused:?}"
+                );
+            }
             assert_sealed_refusal(
                 &ask(
                     &sup,
                     ControlMsg::RestartSession {
+                        bulk: false,
                         extra_instructions: None,
                         setup_persistent_hooks: Default::default(),
                         req_id: 3,
@@ -11877,6 +11965,7 @@ mod tests {
                 &ask(
                     &sup,
                     ControlMsg::RestartSession {
+                        bulk: false,
                         extra_instructions: None,
                         setup_persistent_hooks: Default::default(),
                         req_id: 4,
@@ -11908,6 +11997,108 @@ mod tests {
                     "a repeat for {id} must answer sealed: {again:?}"
                 );
             }
+        }
+
+        /// Refusing a fresh key because the source is missing must spend
+        /// the key for the usual refusal window. Otherwise a retry after
+        /// the source returns could silently create a replacement.
+        #[farhelm_testtrace::test]
+        async fn a_bulk_replace_replays_the_missing_source_refusal() {
+            let state = StateDir::new();
+            let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+                .await
+                .unwrap();
+            let key = "missing-source";
+            let request = replacing_source(queued_create(state.path(), key, false));
+            assert!(sup.store.reservation(key).await.unwrap().is_none());
+            assert!(!sup.sessions.lock().await.contains_key("s1"));
+            let refused = ask(&sup, request.clone()).await;
+            assert!(
+                matches!(&refused, ControlMsg::Error {
+                    kind: ErrorKind::Conflict, message, create_unaccepted: true, ..
+                } if message.contains("original session is no longer available")),
+                "{refused:?}"
+            );
+            let recorded = sup
+                .store
+                .reservation(key)
+                .await
+                .unwrap()
+                .expect("the refusal");
+            assert!(
+                sup.store
+                    .session(&recorded.session_id)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+
+            plant(&sup, "s1").await;
+            let source = sup.sessions.lock().await["s1"].clone();
+            assert_eq!(
+                entry_info(&source)
+                    .bulk_replace_refusal(Some(farhelm_proto::DeleteGuard::NothingAlive)),
+                None,
+                "premise: a fresh request could now replace this session"
+            );
+            assert_eq!(ask(&sup, request).await, refused);
+            assert_eq!(sup.store.reservation(key).await.unwrap(), Some(recorded));
+        }
+
+        /// A missing source prevents another launch. A retry asking only
+        /// for the existing replacement's id must still get it, even after
+        /// the environment seals, so the helm can tell what ran.
+        #[farhelm_testtrace::test]
+        async fn a_sealed_supervisor_still_answers_a_replayed_bulk_create() {
+            let state = StateDir::new();
+            let sup = host_supervisor(state.path(), dummy_exe()).await.unwrap();
+            plant(&sup, "s1").await;
+            let request = replacing_source(queued_create(state.path(), "replacement", false));
+            let created = ask(&sup, request.clone()).await;
+            let ControlMsg::SessionCreated {
+                session: replacement,
+                ..
+            } = created
+            else {
+                panic!("premise: expected a replacement, got {created:?}");
+            };
+            assert_ne!(replacement.id, "s1");
+            let deleted = ask(&sup, seal_delete(2, "s1")).await;
+            assert!(
+                matches!(
+                    deleted,
+                    ControlMsg::SessionDeletedOrSealed {
+                        outcome: farhelm_proto::SealOutcome::Deleted { remaining: 1 },
+                        ..
+                    }
+                ),
+                "premise: only the replacement remains: {deleted:?}"
+            );
+            assert!(!sup.sessions.lock().await.contains_key("s1"));
+            assert!(!listing_says_sealed(&sup).await);
+            let fresh = ask(&sup, replacing_source(unkeyed_create(state.path()))).await;
+            assert!(
+                matches!(&fresh, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
+                    if message.contains("original session is no longer available")),
+                "a new launch needs its source: {fresh:?}"
+            );
+
+            // A second Delete can seal the environment and then fail
+            // during teardown, leaving this session and its reservation.
+            assert!(matches!(
+                sup.store
+                    .seal_unless_other_sessions(&replacement.id)
+                    .await
+                    .unwrap(),
+                crate::store::SealCount::Sealed
+            ));
+            sup.sealed.store(true, Ordering::SeqCst);
+            assert!(listing_says_sealed(&sup).await);
+            let replay = ask(&sup, request).await;
+            assert!(
+                matches!(&replay, ControlMsg::SessionCreated { session, .. } if session.id == replacement.id),
+                "a pure replay must answer with the existing replacement: {replay:?}"
+            );
         }
 
         /// Why: a supervisor restart between the seal and the environment's
@@ -12396,6 +12587,7 @@ mod tests {
                 &ask(
                     &sup,
                     ControlMsg::RestartSession {
+                        bulk: false,
                         extra_instructions: None,
                         setup_persistent_hooks: Default::default(),
                         req_id: 2,

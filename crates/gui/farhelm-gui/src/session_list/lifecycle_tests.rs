@@ -1123,6 +1123,7 @@ fn the_one_off_answer_replaces_again_with_consent_exactly_once(cx: &mut TestAppC
 /// mode. Tab reaches that answer before the host setting, and answering sends
 /// one guarded Replace with the original deletion precondition and choices.
 /// A rename received while the question is open carries into the new session.
+/// This is an intentional individual Replace of a resumable source, so the batch check would refuse it.
 #[gpui::test]
 fn guarded_answer_replaces_with_the_saved_choices_and_delete_guard(cx: &mut TestAppContext) {
     let source = ended("a")
@@ -1168,6 +1169,7 @@ fn guarded_answer_replaces_with_the_saved_choices_and_delete_guard(cx: &mut Test
     assert_eq!(command.method, Method::Post);
     assert_eq!(command.path, "/api/sessions/a/replace");
     let body = command.body.as_ref().expect("the Replace body");
+    assert!(body.get("bulk").is_none());
     assert_eq!(body["confirm_yolo"], json!(false));
     assert_eq!(body["only_if_nothing_alive"], json!(true));
     assert_eq!(body["only_if_agent_ended"], json!(false));

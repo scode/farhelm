@@ -1,7 +1,7 @@
 +++
 summary = "Conversation capture framework: only accepted reports introduce identities, report files and their drain, the five-step admission and default process attribution, ownership provenance and the offer gate, the per-launch identity hook and instructions pointer, the silent-hook warning."
 depends = ["crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store"]
-implements = ["sessions-restart","agent-integration","session-status-row","durability-and-upgrades","notifications-notices","harness-claude","harness-grok","session-creation"]
+implements = ["sessions-restart","session-list","agent-integration","session-status-row","durability-and-upgrades","notifications-notices","harness-claude","harness-grok","session-creation"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/hook_report.rs"
@@ -58,8 +58,8 @@ accepted report (R-H4XZZ); this module is where reports are accepted. The user-f
 
 - R-FEZ5T: Report files sit in the supervisor's private state directory, and the supervisor checks the reporting
   process's ancestry before using one.
-- R-NMAB1: Each session has fixed report slots replaced by rename: latest.json, or selection.json plus enrichment.json
-  for Codex and Grok; at most two files, no queue.
+- R-NMAB1: Each session has fixed report slots replaced by rename (latest.json, or selection.json plus enrichment.json
+  for Codex and Grok). Drain selection first and refuse enrichment without its selection. At most two files, no queue.
 - R-0ZHE4: Two hooks firing at once race for a report slot, and the later rename wins (accepted).
 - R-H7ARM: An unmarked nested runtime or an Antigravity subagent can take a report slot; the pin, the transcript check
   or ancestor correction deal with it (accepted gap in detail).

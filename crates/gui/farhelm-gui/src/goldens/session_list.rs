@@ -42,24 +42,18 @@ pub(super) fn session_list_setup(state: &SceneState, _: &mut Window, cx: &mut Ap
 /// Show the real inline question on the Codex row. The sidebar width pins
 /// the wrapping and order of the new guarded answer beside the YOLO answers.
 pub(super) fn session_list_guarded_replace_setup(state: &SceneState, _: &mut Window, cx: &mut App) {
+    use crate::session_list::replace::Sent;
     use crate::session_list::replace_yolo::{Surface, ask};
 
     session_list_then(
         state,
         |_, _, window, cx| {
-            let mark = Mark::take(cx);
+            let sent = Sent::single(DeleteGuard::Unconditional, Surface::Row, Mark::take(cx));
             let window = window.window_handle();
             // The refusal callback reopens the window once this draw's update
             // has returned it to the app.
             cx.defer(move |cx| {
-                assert!(ask(
-                    "b",
-                    DeleteGuard::Unconditional,
-                    Surface::Row,
-                    mark,
-                    window,
-                    cx
-                ));
+                assert!(ask("b", sent, window, cx));
             });
         },
         cx,

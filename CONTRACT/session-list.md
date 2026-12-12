@@ -87,7 +87,8 @@ sessions-lifecycle, and the main pane in session-view.
 - R-QJK5S: Restart/Replace silently leaves out retired containerized sessions (marks kept) and sessions already
   restarting or being replaced, and leaves out with a line saying so a session whose environment is busy.
 - R-T6SEX: Restart/Replace is unavailable with a reason while no marked session could start, and waits during a host
-  change; rows that changed meanwhile are not sent.
+  change. A row reached while the host change is in flight is not sent, and a row that would now get a different action
+  is skipped with a line saying why.
 - R-E517W: Restart/Replace rows show the ordinary progress and refusals, a Replace's YOLO question asks on its row, and
   a keyboard press moves focus to the marked count.
 

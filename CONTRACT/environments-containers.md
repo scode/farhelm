@@ -99,8 +99,9 @@ credentials in the environments-credentials part.
 
 - R-AZ03K: Container Clone creates a new container from the recipe at its selected place, carrying repository intent,
   never copying the disk.
-- R-ZKWC6: Container Restart and Replace stay in the existing container; Replace creates first and removes only its
-  source; a failed Replace keeps the container.
+- R-ZKWC6: Container Restart and Replace stay in the existing container. Replace creates first and removes only its
+  source. A failed or ambiguous Replace keeps the container and its files, identifies the container and reports what is
+  known.
 
 **Delete**
 

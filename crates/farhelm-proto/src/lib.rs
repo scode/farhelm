@@ -261,7 +261,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// remembered launcher defaults never travel here: the helm resolves them
 /// into a concrete launch bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_101` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_102` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -272,7 +272,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 101;
+pub const PROTOCOL_VERSION: u32 = 102;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -1467,6 +1467,35 @@ pub fn effective_activity(last_activity_at: i64, created_at: i64) -> i64 {
 }
 
 impl SessionInfo {
+    /// Restart/Replace can act on an ended session or one that has lost
+    /// its terminal. This includes a directly integrated agent's Error,
+    /// which alone cannot authorize stopping the agent on Replace.
+    pub fn bulk_startable(&self) -> bool {
+        self.status.has_ended() || self.terminal_missing
+    }
+
+    /// Refuse a marked Replace if the session can resume or no longer
+    /// qualifies for Restart/Replace (R-M429Y).
+    ///
+    /// Before creation, pass the queued guard to check that the row would
+    /// still get the same action (R-T6SEX). Pass `None` only at teardown,
+    /// after checking actual liveness against the original guard (R-9BG71).
+    /// A tab closing during creation leaves less to stop and is no reason
+    /// to keep both sessions.
+    pub fn bulk_replace_refusal(&self, queued_guard: Option<DeleteGuard>) -> Option<&'static str> {
+        if self.restart_offer.can_restart() {
+            Some("This session can now resume. Use Restart to keep its conversation.")
+        } else if !self.bulk_startable() {
+            Some("Farhelm can't confirm this session has ended or lost its terminal.")
+        } else if queued_guard.is_some_and(|guard| DeleteGuard::for_session(self) != guard) {
+            Some(
+                "The session's running program or open tabs changed. Check the session and try again.",
+            )
+        } else {
+            None
+        }
+    }
+
     /// Whether this listing proves the session's agent has ended: the one
     /// answer consent that promises nothing of the agent runs may rest on (a
     /// Delete or Replace that stops nothing, Stop's ended-agent guard, the
@@ -3242,6 +3271,21 @@ pub enum ReportVendor {
     Custom,
 }
 
+/// The source of a bulk Replace and the consent the marked row supplied.
+///
+/// An agent's exit can reach the list before its first conversation report.
+/// Only the owning supervisor can drain that report and recheck the offer
+/// before admitting the create. The later delete rechecks the offer and
+/// enforces the original guard against what's still alive.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BulkReplace {
+    /// Bare id on the supervisor receiving both requests.
+    pub session_id: String,
+    /// Creation requires the live source to yield the same guard as the
+    /// marked row. The later Delete carries its own flags (R-M429Y).
+    pub guard: DeleteGuard,
+}
+
 /// How much of a session a delete may find still alive and go ahead anyway:
 /// the precondition a client derives from the confirmation it showed, or
 /// from showing none.
@@ -3260,7 +3304,7 @@ pub enum ReportVendor {
 /// - [`DeleteGuard::Unconditional`]: a prompt that warned the agent was
 ///   running. Nothing refuses.
 ///
-/// It travels as `ControlMsg::DeleteSession`'s two flags rather than as one
+/// On `ControlMsg::DeleteSession` it travels as two flags rather than as one
 /// field, so the two levels that predate this type keep the wire shape they
 /// already had. `AgentEnded` is what moved the protocol
 /// to version 35: a supervisor that ignored its flag would delete
@@ -3279,6 +3323,19 @@ pub enum DeleteGuard {
 }
 
 impl DeleteGuard {
+    /// What the row warned could be running, including the agent behind a
+    /// directly integrated session's Error. A batch checks this same choice
+    /// against the source again even when the queued row has left the list.
+    pub fn for_session(info: &SessionInfo) -> Self {
+        if !info.agent_known_ended() {
+            Self::Unconditional
+        } else if info.tabs.is_empty() {
+            Self::NothingAlive
+        } else {
+            Self::AgentEnded
+        }
+    }
+
     /// The guard a `DeleteSession`'s two flags ask for; the stricter wins
     /// when both are set.
     pub fn from_flags(only_if_nothing_alive: bool, only_if_agent_ended: bool) -> Self {
@@ -3829,6 +3886,11 @@ pub enum ControlMsg {
     /// the helm fingerprints by the request the agent sent instead
     /// (`request_fingerprint`).
     CreateSession {
+        /// Present only for Restart/Replace on marked sessions. Refuse before
+        /// creating if the source can now resume or no longer qualifies for
+        /// the same Replace. A deliberate single Replace can discard Resume.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bulk_replace: Option<BulkReplace>,
         /// Helm consent for the supervisor to set up the supported agent's configuration before this start.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         setup_persistent_hooks: bool,
@@ -4207,6 +4269,10 @@ pub enum ControlMsg {
     DeleteSession {
         req_id: u64,
         session_id: String,
+        /// Recheck the bulk Replace offer under the source's deletion claim.
+        /// This is in addition to the caller's ordinary delete guards.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        bulk_replace: bool,
         /// Refuse, with `Conflict`, instead of deleting when anything of the
         /// session is still alive at handling time: an agent that has not
         /// ended (a program still running in its terminal, or a launch not
@@ -4360,6 +4426,10 @@ pub enum ControlMsg {
     /// conversation, a working agent without consent, a vanished or
     /// repointed working directory — leaves the session untouched.
     RestartSession {
+        /// A queued Restart/Replace must still find the session ended or
+        /// missing its terminal. A single Restart can also act on live rows.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        bulk: bool,
         /// Use current consent for the session's resolved agent. A saved launch does not own the opt-in.
         #[serde(default, skip_serializing_if = "PersistentHookOptIns::is_empty")]
         setup_persistent_hooks: PersistentHookOptIns,
@@ -6167,6 +6237,57 @@ mod tests {
         );
     }
 
+    /// A missing terminal is positive evidence for a batch. An unknown
+    /// status alone is insufficient even with confirmations skipped. The
+    /// drawn guard must match before creation. Once teardown has checked
+    /// liveness, a closed tab is harmless but a new Resume offer still
+    /// rules out Replace.
+    #[farhelm_testtrace::test]
+    fn bulk_replace_requires_current_eligibility_and_the_drawn_guard() {
+        let mut row: SessionInfo = serde_json::from_value(serde_json::json!({
+            "id": "s", "title": "demo", "cwd": "/work", "invocation": "agent",
+            "launch": SessionLaunch::plain_command("agent")
+        }))
+        .unwrap();
+        assert_eq!(row.status, SessionStatus::Unknown);
+        assert_eq!(DeleteGuard::for_session(&row), DeleteGuard::Unconditional);
+        assert!(
+            row.bulk_replace_refusal(Some(DeleteGuard::Unconditional))
+                .is_some()
+        );
+        assert!(row.bulk_replace_refusal(None).is_some());
+        row.terminal_missing = true;
+        assert_eq!(
+            row.bulk_replace_refusal(Some(DeleteGuard::Unconditional)),
+            None
+        );
+
+        row.terminal_missing = false;
+        row.status = SessionStatus::Interrupted;
+        assert_eq!(
+            row.bulk_replace_refusal(Some(DeleteGuard::NothingAlive)),
+            None
+        );
+        assert!(
+            row.bulk_replace_refusal(Some(DeleteGuard::AgentEnded))
+                .is_some()
+        );
+        row.tabs.push(TabInfo { id: "t".into() });
+        assert_eq!(
+            row.bulk_replace_refusal(Some(DeleteGuard::AgentEnded)),
+            None
+        );
+        assert!(
+            row.bulk_replace_refusal(Some(DeleteGuard::NothingAlive))
+                .is_some()
+        );
+
+        row.tabs.clear();
+        assert_eq!(row.bulk_replace_refusal(None), None);
+        row.restart_offer = RestartOffer::Resume;
+        assert!(row.bulk_replace_refusal(None).is_some());
+    }
+
     /// The GitHub-checkout vocabulary is protocol 24's surface, so its wire
     /// JSON is golden-pinned like every request/reply pair before it: a
     /// serde-attribute change here would compile and pass a round-trip
@@ -6320,6 +6441,7 @@ mod tests {
             },
         };
         let with_payload = ControlMsg::CreateSession {
+            bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
             prompt: None,
@@ -6669,6 +6791,9 @@ mod tests {
     /// are unchanged, but a version 99 supervisor would refuse the same input and keep the prompts (R-BHMV9).
     /// Version 101 adds the `grok-build` launch tag. Older peers cannot decode it
     /// and an older supervisor can start the retired `grok` choice.
+    /// Version 102 guards a batch's Restart and both halves of its Replace.
+    /// An older supervisor could ignore those fields and erase a session
+    /// whose conversation became resumable after the batch started.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -6679,8 +6804,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_101() {
-        assert_eq!(PROTOCOL_VERSION, 101);
+    fn protocol_version_is_pinned_at_102() {
+        assert_eq!(PROTOCOL_VERSION, 102);
     }
 
     /// Discovery is a read-only relay with a fixed reply tag and only the fields needed to choose
@@ -6926,6 +7051,7 @@ mod tests {
             })
         );
         let message = ControlMsg::DeleteSession {
+            bulk_replace: false,
             req_id: 3,
             session_id: "target".into(),
             only_if_nothing_alive: true,
@@ -7264,6 +7390,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn create_request_fingerprint_is_omitted_when_unset() {
         let create = |request_fingerprint: Option<String>| ControlMsg::CreateSession {
+            bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
             prompt: None,
@@ -7622,6 +7749,7 @@ mod tests {
         );
 
         let delete = ControlMsg::DeleteSession {
+            bulk_replace: false,
             req_id: 12,
             session_id: "s1".to_string(),
             only_if_nothing_alive: false,
@@ -7641,6 +7769,7 @@ mod tests {
         // without it (every sender before the field existed) decodes as the
         // unconditional delete.
         let guarded = ControlMsg::DeleteSession {
+            bulk_replace: false,
             req_id: 13,
             session_id: "s1".to_string(),
             only_if_nothing_alive: true,
@@ -7723,6 +7852,7 @@ mod tests {
                 notice: None,
             },
             ControlMsg::DeleteSession {
+                bulk_replace: false,
                 req_id: 2,
                 session_id: "s1".to_string(),
                 only_if_nothing_alive: false,
@@ -9124,6 +9254,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn create_session_agent_launch_json_shape_is_pinned() {
         let msg = ControlMsg::CreateSession {
+            bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
             prompt: None,
@@ -9203,10 +9334,15 @@ mod tests {
     /// through the real frame parser: the user's command text, the YOLO
     /// assertion the user made about it, the declared agent type, and the
     /// resume command all travel verbatim, since the supervisor (not the
-    /// helm) shell-splits and validates them.
+    /// helm) shell-splits and validates them. A marked Replace must also
+    /// identify its source and guard before the supervisor starts the command.
     #[farhelm_testtrace::test]
     fn create_session_command_launch_json_shape_is_pinned() {
         let msg = ControlMsg::CreateSession {
+            bulk_replace: Some(BulkReplace {
+                session_id: "source".into(),
+                guard: DeleteGuard::NothingAlive,
+            }),
             extra_instructions: None,
             setup_persistent_hooks: false,
             prompt: None,
@@ -9234,6 +9370,7 @@ mod tests {
         let expected = serde_json::json!({
             "type": "create_session",
             "req_id": 2,
+            "bulk_replace": {"session_id": "source", "guard": "nothing_alive"},
             "parent": null,
             "inherit_agent": false,
             "cwd": "/some/dir",
@@ -9268,6 +9405,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn create_session_inherited_spawn_json_shape_is_pinned() {
         let msg = ControlMsg::CreateSession {
+            bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
             prompt: None,
@@ -9324,6 +9462,7 @@ mod tests {
             (None, false),
         ] {
             let msg = ControlMsg::CreateSession {
+                bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
                 prompt: None,
@@ -9377,6 +9516,7 @@ mod tests {
         });
         let decoded: ControlMsg = serde_json::from_value(minimal).unwrap();
         let ControlMsg::CreateSession {
+            bulk_replace: None,
             prompt: None,
             named_start: None,
             parent,
@@ -9411,6 +9551,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn restart_session_roundtrips_through_frames() {
         let msg = ControlMsg::RestartSession {
+            bulk: false,
             extra_instructions: None,
             setup_persistent_hooks: PersistentHookOptIns {
                 grok: true,
@@ -9556,6 +9697,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn restart_session_json_shape_is_pinned() {
         let msg = ControlMsg::RestartSession {
+            bulk: false,
             extra_instructions: None,
             setup_persistent_hooks: Default::default(),
             named_start: None,
@@ -9623,6 +9765,7 @@ mod tests {
         assert!(with.is_none());
 
         let msg = ControlMsg::RestartSession {
+            bulk: false,
             extra_instructions: None,
             setup_persistent_hooks: Default::default(),
             named_start: None,
@@ -9741,6 +9884,7 @@ mod tests {
         assert_eq!(
             msg,
             ControlMsg::RestartSession {
+                bulk: false,
                 extra_instructions: None,
                 setup_persistent_hooks: Default::default(),
                 named_start: None,

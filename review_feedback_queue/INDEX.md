@@ -13,11 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-bulk-replace-before-first-report-drained.md`](trailing-bulk-replace-before-first-report-drained.md) — A
-  marked-bar Restart/Replace pressed within about a second (up to two with the report watcher off) of an agent's first
-  report and exit, or reaching a queued row hidden from the list, starts over a session that could have resumed; bucket
-  uncertain, the sub-second rule (R-5NHH8) may cover part.
-
 - [`trailing-delete-guard-ends-unseen-tab.md`](trailing-delete-guard-ends-unseen-tab.md) — Deleting (or Replacing) a
   session whose row shows a running agent and no shell tabs authorizes ending everything, so a tab opened after the row
   was drawn is ended unasked, with or without the Delete question; R-MSEN9 says such a Delete should be refused.

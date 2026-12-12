@@ -2039,7 +2039,9 @@ fn restart_of_c1() -> Vec<u8> {
 /// in its row and in memory) whose Restart run fails because its agent
 /// advertises neither keeps `c-1` in both after a commit, and lists a
 /// Restart offer of NotCaptured; one whose agent advertises load and fails
-/// it keeps `c-1` in both and lists Resume.
+/// it keeps `c-1` in both and lists Resume. A bulk Replace from the Error
+/// row, with consent to stop that agent, can proceed only in the first
+/// case. Checking the stored capture alone would refuse both.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn an_agent_that_can_continue_nothing_withdraws_restart_and_keeps_the_capture() {
@@ -2101,6 +2103,23 @@ done
             }
         );
 
+        {
+            let _lifecycle = stored.sup.lifecycle_locks.claim(&stored.id).await;
+            let info = crate::service::status::entry_info(&entry);
+            assert!(matches!(info.status, SessionStatus::Error { .. }));
+            let guard = Some(farhelm_proto::DeleteGuard::for_session(&info));
+            let result = stored.sup.check_bulk_replace(&entry, guard).await;
+            if offered {
+                let refusal = result.expect_err("the captured conversation can resume");
+                assert_eq!(refusal.kind, ErrorKind::Conflict);
+                assert_eq!(
+                    Some(refusal.message.as_str()),
+                    info.bulk_replace_refusal(guard)
+                );
+            } else {
+                result.expect("the agent cannot continue any conversation");
+            }
+        }
         runtime.close();
         stored
             .sup

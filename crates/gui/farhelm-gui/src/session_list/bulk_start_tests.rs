@@ -19,7 +19,7 @@ use super::bulk::{
 };
 use super::environment_tests::{Provider, environment_host, registry, suspended_at};
 use super::host_rail::tests::hover_help;
-use super::lifecycle_tests::{drawn_inside, refuse_for_yolo};
+use super::lifecycle_tests::{PERMANENT_REPLACE_ANSWER, drawn_inside, refuse_for_yolo};
 use super::marking::COUNT_ID;
 use super::marking_tests::{click_with, count, ctrl, open_list, requests, start_rename};
 use super::menu_tests::{drawn, ended, label_of, snapshot};
@@ -348,9 +348,10 @@ fn restart_replace_is_offered_only_while_every_marked_session_has_ended(cx: &mut
 /// asks, so a Replace must not end what the user was not told about: the helm makes the replacement before it removes
 /// the source, so a guard refusing that removal would leave two sessions. Specified: with a exited and resumable, b
 /// exited and not resumable, and c exited, not resumable and listing a tab, all on one host, a press asks nothing,
-/// moves focus to the marked count, and sends a's plain Restart; c's row says [`REPLACE_WOULD_END`]'s line and nothing
+/// moves focus to the marked count, and sends a's Restart; c's row says [`REPLACE_WOULD_END`]'s line and nothing
 /// goes to c; once a's Restart is answered, b's Replace goes with the nothing-alive guard and no YOLO consent; once
-/// that is refused, b's row says so, and the batch has cleared a's and b's marks while c stays marked.
+/// that is refused, b's row says so, and the batch has cleared a's and b's marks while c stays marked. Both the
+/// first and the queued request must ask the host to check eligibility even when the listing hasn't changed.
 #[gpui::test]
 fn each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs(
     cx: &mut TestAppContext,
@@ -374,6 +375,7 @@ fn each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs(
     assert_eq!(focused_id(cx).as_deref(), Some(COUNT_ID));
     let first = settle_queries(&mut fake);
     assert_eq!(paths(&first), ["/api/sessions/a/restart"]);
+    assert_eq!(field(&first[0], "bulk"), json!(true));
     assert_eq!(field(&first[0], "stop_if_running"), json!(false));
     assert_eq!(
         label_of(cx, "session-outcome-c").as_deref(),
@@ -384,6 +386,7 @@ fn each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs(
     test_support::settle(cx);
     let second = settle_queries(&mut fake);
     assert_eq!(paths(&second), ["/api/sessions/b/replace"]);
+    assert_eq!(field(&second[0], "bulk"), json!(true));
     assert_eq!(field(&second[0], "only_if_nothing_alive"), json!(true));
     assert_eq!(field(&second[0], "only_if_agent_ended"), json!(false));
     assert_eq!(field(&second[0], "confirm_yolo"), json!(false));
@@ -421,7 +424,7 @@ fn each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs(
 /// the bulk action must not be more cautious than the row it stands in for once the user chose that. Specified: with
 /// Skip on, a exited, not resumable and listing a tab, and b running, resumable and with no terminal, a press sends a's
 /// Replace with the agent-ended guard (its tab authorized) and no nothing-alive guard; once that is answered, b's
-/// Restart consents to stop its working agent.
+/// Restart consents to stop its working agent. Skipping confirmations keeps both live checks.
 #[gpui::test]
 fn with_confirmations_skipped_each_request_carries_the_drawn_rows_consent(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
@@ -437,12 +440,14 @@ fn with_confirmations_skipped_each_request_carries_the_drawn_rows_consent(cx: &m
     test_support::settle(cx);
     let sent = settle_queries(&mut fake);
     assert_eq!(paths(&sent), ["/api/sessions/a/replace"]);
+    assert_eq!(field(&sent[0], "bulk"), json!(true));
     assert_eq!(field(&sent[0], "only_if_agent_ended"), json!(true));
     assert_eq!(field(&sent[0], "only_if_nothing_alive"), json!(false));
     fake.reply(sent[0].id, 409, Some(json!("refused")));
     test_support::settle(cx);
     let next = settle_queries(&mut fake);
     assert_eq!(paths(&next), ["/api/sessions/b/restart"]);
+    assert_eq!(field(&next[0], "bulk"), json!(true));
     assert_eq!(field(&next[0], "stop_if_running"), json!(true));
 }
 
@@ -630,6 +635,80 @@ fn a_row_that_changes_while_it_waits_is_not_sent(cx: &mut TestAppContext) {
     );
 }
 
+/// The list can lose track of a queued session just as its first conversation report reaches the supervisor.
+/// Keep the hidden row's original target and guards, show the host's refusal when it returns, and let the rest of
+/// the queue proceed. A visible row that gained Resume in the meantime must get neither Replace nor a new Restart.
+#[gpui::test]
+fn a_hidden_row_keeps_its_bulk_check_and_a_changed_offer_is_refused_locally(
+    cx: &mut TestAppContext,
+) {
+    // Use the full reference here. With the row missing, the only route back to its host is the key in the queue.
+    const B: &str = "11111111-1111-4111-8111-111111111111:fh-0123abcd";
+    const ROW: &str = "session-row-11111111-1111-4111-8111-111111111111:fh-0123abcd";
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(
+            &[
+                (ended("a"), 0),
+                (unresumable(B).title("b"), 0),
+                (unresumable("c"), 0),
+                (ended("d"), 0),
+            ],
+            false,
+        ),
+    );
+    requests(&mut fake);
+    mark(
+        cx,
+        &["session-row-a", ROW, "session-row-c", "session-row-d"],
+    );
+    assert_eq!(count(cx).as_deref(), Some("4 marked"));
+    test_support::click(cx, START_ID);
+    test_support::settle(cx);
+    let first = settle_queries(&mut fake);
+    assert_eq!(paths(&first), ["/api/sessions/a/restart"]);
+
+    fake.push(change(
+        listing_meta(&["a", "c", "d"], 4, true),
+        &[ended("c")],
+        &[B],
+    ));
+    test_support::settle(cx);
+    assert!(!drawn(cx, ROW));
+    assert!(drawn(cx, "session-row-c"));
+    fake.reply(first[0].id, 200, Some(json!({})));
+    test_support::settle(cx);
+    let hidden = settle_queries(&mut fake);
+    assert_eq!(
+        paths(&hidden),
+        ["/api/sessions/11111111-1111-4111-8111-111111111111%3Afh-0123abcd/replace"]
+    );
+    assert_eq!(field(&hidden[0], "bulk"), json!(true));
+    assert_eq!(field(&hidden[0], "only_if_nothing_alive"), json!(true));
+    let reason = "This session can now resume. Use Restart to keep its conversation.";
+    fake.reply(hidden[0].id, 409, Some(json!(reason)));
+    test_support::settle(cx);
+    let last = settle_queries(&mut fake);
+    assert_eq!(paths(&last), ["/api/sessions/d/restart"]);
+    assert_eq!(
+        label_of(cx, "session-outcome-c").as_deref(),
+        Some(format!("Replace: {CHANGED_WHILE_WAITING}").as_str())
+    );
+    fake.reply(last[0].id, 200, Some(json!({})));
+    test_support::settle(cx);
+    fake.push(change(
+        listing_meta(&["a", B, "c", "d"], 4, false),
+        &[ended(B).title("b")],
+        &[],
+    ));
+    test_support::settle(cx);
+    assert_eq!(
+        label_of(cx, &format!("session-outcome-{B}")),
+        Some(format!("Replace: {reason}"))
+    );
+    assert!(settle_queries(&mut fake).is_empty());
+}
+
 /// Why this matters: the plan offers the action only while "at least one marked session can be restarted or replaced";
 /// a button that looks ready but starts nothing would leave the user guessing. Specified: with a and b exited, not
 /// resumable and each listing a tab, both marked, the bar draws Restart/Replace with [`NONE_CAN_START`] as its help, and
@@ -739,7 +818,7 @@ fn a_replace_that_succeeds_opens_its_replacement_and_the_batch_goes_on(cx: &mut 
 /// row's own Replace then asks the YOLO question on its row (R-QK6P5); in a batch the question must ask on that row
 /// too, and the host's queue must still move on. Specified: with a and b exited and not resumable on one host and
 /// marked, a press sends a's Replace; once the helm refuses it for YOLO, the YOLO question's Confirm is drawn in a's
-/// row and b's Replace goes.
+/// row and b's Replace goes. The one-off answer must still request the batch's eligibility check after b settles.
 #[gpui::test]
 fn a_yolo_refusal_asks_on_its_row_and_the_queue_moves_on(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
@@ -752,11 +831,68 @@ fn a_yolo_refusal_asks_on_its_row_and_the_queue_moves_on(cx: &mut TestAppContext
     test_support::settle(cx);
     let first = settle_queries(&mut fake);
     assert_eq!(paths(&first), ["/api/sessions/a/replace"]);
+    assert_eq!(field(&first[0], "bulk"), json!(true));
     refuse_for_yolo(&mut fake, cx, first[0].id);
     assert!(
         drawn_inside(cx, "prompt-confirm", "session-item-a"),
         "the YOLO question asks on a's row"
     );
-    let next: Vec<FakeCommand> = fake.commands().into_iter().filter(starts).collect();
+    let next = settle_queries(&mut fake);
     assert_eq!(paths(&next), ["/api/sessions/b/replace"]);
+    fake.reply(next[0].id, 409, Some(json!("refused")));
+    test_support::settle(cx);
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    let retry = settle_queries(&mut fake);
+    assert_eq!(paths(&retry), ["/api/sessions/a/replace"]);
+    assert_eq!(field(&retry[0], "bulk"), json!(true));
+    assert_eq!(field(&retry[0], "confirm_yolo"), json!(true));
+    assert_eq!(field(&retry[0], "only_if_nothing_alive"), json!(true));
+}
+
+/// Answer the YOLO question after a one-row batch has finished. Either alternative can outlive the batch, so the
+/// question itself needs to retain the guard. The permanent answer also has to keep it across the setting write.
+fn retry_bulk_replace(cx: &mut TestAppContext, answer: &'static str) -> FakeCommand {
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(unresumable("a"), 0)], false));
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    test_support::click(cx, START_ID);
+    test_support::settle(cx);
+    let first = settle_queries(&mut fake);
+    assert_eq!(paths(&first), ["/api/sessions/a/replace"]);
+    refuse_for_yolo(&mut fake, cx, first[0].id);
+    assert_eq!(count(cx), None);
+    assert!(drawn_inside(cx, answer, "session-item-a"));
+    test_support::click(cx, answer);
+    test_support::settle(cx);
+    if answer == PERMANENT_REPLACE_ANSWER {
+        let write = fake.commands();
+        assert_eq!(paths(&write), ["/api/hosts/2/yolo-without-asking"]);
+        fake.reply(write[0].id, 200, Some(json!({})));
+        test_support::settle(cx);
+    }
+    let retry = settle_queries(&mut fake);
+    assert_eq!(paths(&retry), ["/api/sessions/a/replace"]);
+    assert_eq!(field(&retry[0], "bulk"), json!(true));
+    assert_eq!(field(&retry[0], "only_if_nothing_alive"), json!(true));
+    retry.into_iter().next().expect("the one Replace above")
+}
+
+/// A Guarded answer changes the replacement launch. Its source still belongs to the batch and must be checked.
+#[gpui::test]
+fn guarded_replace_keeps_the_batch_check(cx: &mut TestAppContext) {
+    let retry = retry_bulk_replace(cx, "prompt-alternative-0");
+    assert_eq!(field(&retry, "confirm_yolo"), json!(false));
+    assert_eq!(
+        field(&retry, "with")["launch"]["permissions"],
+        json!("guarded")
+    );
+}
+
+/// Saving permission for future YOLO launches mustn't turn this retry into an individual Replace.
+#[gpui::test]
+fn permanent_yolo_answer_keeps_the_batch_check(cx: &mut TestAppContext) {
+    let retry = retry_bulk_replace(cx, PERMANENT_REPLACE_ANSWER);
+    assert_eq!(field(&retry, "confirm_yolo"), json!(true));
+    assert_eq!(field(&retry, "with"), Value::Null);
 }

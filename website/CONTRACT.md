@@ -154,7 +154,7 @@ parts = ["launcher-composer","launcher-flow","launch-agent-options","session-cre
 
 [[docs]]
 page = "website/src/content/docs/docs/using/stop-restart-resume.mdx"
-parts = ["environments-sandbox-sessions","durability-and-upgrades","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","process-cleanup","environments-containers","terminal-tabs","direct-agents","session-view","harness-cursor","harness-grok"]
+parts = ["environments-sandbox-sessions","durability-and-upgrades","sessions-lifecycle","session-list","sessions-restart","sessions-delete","destructive-consent","process-cleanup","environments-containers","terminal-tabs","direct-agents","session-view","harness-cursor","harness-grok"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/tensorlake-sandboxes.md"

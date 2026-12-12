@@ -1,19 +1,5 @@
 # Triage outcomes
 
-## trailing-bulk-replace-before-first-report-drained.md
-
-- Outcome: `fix code`.
-- Assessment: Pressing Restart/Replace just after an agent first reports its conversation and exits can erase the
-  session, scrollback and Resume link. Confirmed in source. The exit wakes the list before reports drain. Even the first
-  row gets a local check, but missing rows pass and Replace ignores Resume on its fresh host read. R-5NHH8 cannot cover
-  the two-second fallback when the watcher fails. Timing unmeasured.
-- Decision: Check again before replacing. Skip a session if Farhelm can’t confirm its status or it turns out to be
-  resumable. The maintainer requires “a gate on actual complexity”.
-- Completion criteria: Enforce R-CH7N8 and R-T6SEX. Check pending reports before bulk replacement, refuse changed offers
-  and skip unverifiable queued rows with a reason. If execution reveals significant complexity the plan didn’t
-  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/safe-session-replacement.md`.
-
 ## trailing-delete-guard-ends-unseen-tab.md
 
 - Outcome: `fix spec+code`.

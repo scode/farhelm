@@ -42,9 +42,11 @@ reclaim do with agent hosts.
   continue, publishes it, and ends the old host; shell tabs stay.
 - R-BYFGV: Stop ends the agent's process tree and keeps its host, so the final transcript stays viewable; Delete closes
   the runtime, sweeps the processes, then ends every agent host the session's launch records name.
-- R-K32D7: The conversation the agent's protocol reports is committed as the session's captured identity, and the
-  runtime's activity time dates the session, by the ticker as for a sampled screen; hook reports are refused. An agent
-  that advertised no way to continue a conversation reports none, and a capture an earlier run made is kept (detail).
+- R-K32D7: The ticker captures the conversation the protocol reports and dates the session by runtime activity. Restart
+  also commits before deciding, waiting for an in-flight commit of the same value. Re-read under the capture claim,
+  fence by generation and update the shared mirror. Try each value once per runtime, retrying only store failures.
+  Suppress reports until replay catches up after reconnect. Refuse hook reports. An agent unable to continue reports no
+  conversation. Keep any earlier capture but refuse Restart of that launch (detail).
 
 **Supervisor stop and start**
 

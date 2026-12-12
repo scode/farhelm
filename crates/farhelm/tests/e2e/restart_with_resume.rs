@@ -1,7 +1,6 @@
-//! `RestartSession` against a real client and a real supervisor: what a
-//! Restart resumes, what Restart with changes, and what it refuses, in
-//! terminal hosts; a reboot is simulated by ending every terminal host
-//! (`end_all_terminals`).
+//! What Restart resumes, what Restart with changes and when Restart/Replace
+//! must keep a session. The tests use a real supervisor and terminal hosts.
+//! Ending every terminal host (`end_all_terminals`) simulates a reboot.
 
 use crate::harness::*;
 
@@ -340,6 +339,115 @@ async fn captured_claude_conversation(h: &Harness, session: &SessionInfo) -> Str
     );
     assert_eq!(snapshot.restart_offer, farhelm_proto::RestartOffer::Resume);
     conversation.to_string()
+}
+
+/// An exit can reach the list while the first conversation report is still on disk.
+/// A marked Replace must pick up that report and leave the resumable session and
+/// its terminal intact. Choosing Replace on the same row still starts over.
+#[farhelm_testtrace::test]
+async fn bulk_replace_keeps_a_session_whose_first_report_is_waiting_at_exit() {
+    use crate::agent_listing_real_stack::{await_local_host, bare_session_id};
+    use crate::hook_identity::hook_session;
+    use farhelm_proto::{RestartOffer, ui_channel::SessionList};
+    use serde_json::json;
+
+    // A failed watch leaves periodic reconciliation as the backstop. Keep
+    // that first tick out of the test so the request has to drain the report.
+    let interval = Duration::from_secs(600);
+    let (h, fixtures) = fixture_harness_with_seams(|seams| {
+        seams.ticker_interval = interval;
+        seams.faults.report_watch_creation = Some(Arc::new(|| anyhow::bail!("watch unavailable")));
+    })
+    .await;
+    let started = tokio::time::Instant::now();
+    let serving = ServeTask::spawn(&h.sup, h.state.path()).await;
+    let helm = start_helm(h.state.path()).await;
+    let client = helm.client();
+    await_local_host(&client, &helm.base).await;
+    let work = farhelm_teststate::tempdir().unwrap();
+    let source = hook_session(&h, &fixtures, work.path()).await;
+    let (channel, mut stream, mut seen) = attach_ready(&h, &source).await;
+    let conversation = "conv-bulk-replace";
+    // The usual report helper would reconcile before the agent exits.
+    write_hook_report_client(
+        &h.client,
+        channel,
+        &mut stream,
+        &mut seen,
+        "report",
+        conversation,
+    )
+    .await;
+    h.client.send_keys(channel, b"quit\r".to_vec()).await;
+
+    let sessions = format!("{}/api/sessions", helm.base);
+    let listing = wait_for_listing_with(
+        || async { Ok(serde_json::from_value(get_json(&client, &sessions).await)?) },
+        45,
+        "the helm lists the hook-reporting agent's clean exit",
+        |list: &SessionList| {
+            list.sessions.len() == 1
+                && list.sessions[0].info.status == SessionStatus::Exited { exit_code: Some(0) }
+        },
+    )
+    .await;
+    let shown = &listing.sessions[0].info;
+    assert_eq!(bare_session_id(&shown.id), source.id);
+    assert_eq!(shown.restart_offer, RestartOffer::NotCaptured);
+    assert!(shown.tabs.is_empty());
+    let terminal = agent_terminal_identity(&h, &source.id).await;
+    let pending = farhelm_supervisor::hook_report::session_dir(h.state.path(), &source.id)
+        .unwrap()
+        .join("latest.json");
+    assert!(pending.is_file(), "{}", hook_log(&h, &source.id));
+    let before = snapshot_of(&h, &source.id).await;
+    assert_eq!(before.captured_conversation, None);
+    assert_eq!(before.restart_offer, RestartOffer::NotCaptured);
+
+    let url = format!("{sessions}/{}/replace", shown.id);
+    let (status, body) = post(
+        &client,
+        &url,
+        json!({"bulk": true, "only_if_nothing_alive": true}),
+    )
+    .await;
+    assert!(
+        started.elapsed() < interval,
+        "a periodic tick could have drained the report"
+    );
+    assert_eq!(
+        status,
+        reqwest::StatusCode::CONFLICT,
+        "{body}, {}",
+        hook_log(&h, &source.id)
+    );
+    assert!(body.contains("Use Restart"), "{body}");
+    let kept = h.client.list_sessions().await.unwrap().sessions;
+    assert_eq!(kept.len(), 1, "refuse before creating a replacement");
+    assert_eq!(kept[0].id, source.id);
+    assert_eq!(kept[0].status, shown.status);
+    assert_eq!(kept[0].restart_offer, RestartOffer::Resume);
+    assert_eq!(agent_terminal_identity(&h, &source.id).await, terminal);
+    assert_eq!(
+        snapshot_of(&h, &source.id)
+            .await
+            .captured_conversation
+            .as_deref(),
+        Some(conversation),
+        "{}",
+        hook_log(&h, &source.id)
+    );
+
+    // Repeat with the same Delete guard and the user's explicit choice to start over.
+    let (status, body) = post(&client, &url, json!({"only_if_nothing_alive": true})).await;
+    assert!(status.is_success(), "{body}");
+    let replacement: SessionInfo = serde_json::from_str(&body).unwrap();
+    assert_ne!(replacement.id, shown.id);
+    let remaining = h.client.list_sessions().await.unwrap().sessions;
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, bare_session_id(&replacement.id));
+    helm.stop().await;
+    serving.stop().await;
 }
 
 /// The user-visible bug this guards: Claude reports its conversation as it starts but saves it only once a prompt is
@@ -700,6 +808,7 @@ async fn raw_restart_with(
         .expect("handshake");
     writer
         .write_control(&ControlMsg::RestartSession {
+            bulk: false,
             extra_instructions: None,
             setup_persistent_hooks: Default::default(),
             named_start: None,

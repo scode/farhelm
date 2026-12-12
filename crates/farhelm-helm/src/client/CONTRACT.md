@@ -2,7 +2,7 @@
 summary = "Reaching supervisors: one host-access route shared by transport, provisioning and environment-host credential delivery; system ssh with shared masters, the -- guard, bounded stderr relay and pre-hello diagnoses; interactive SSH sign-in via askpass; Tailscale SSH; Podman exec layering; and the helm's client half of the protocol (one multiplexed connection per supervisor, the 64-frame writer FIFO, bulk permits, answer slots, relay and download channels)."
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/store","crates/farhelm-proto"]
 wire_depends = ["crates/farhelm","crates/farhelm-supervisor","crates/farhelm-supervisor/src/service"]
-implements = ["hosts-connection","security","file-links","open-url-and-tunnels","environments-containers","tensorlake-hosts","agent-cli-core","agent-cli-environments","sessions-restart","sessions-delete","environments-sandbox-sessions","agent-cli-approvals","environments-credentials"]
+implements = ["hosts-connection","durability-and-upgrades","security","file-links","open-url-and-tunnels","environments-containers","tensorlake-hosts","agent-cli-core","agent-cli-environments","sessions-restart","sessions-delete","session-list","destructive-consent","environments-sandbox-sessions","agent-cli-approvals","environments-credentials"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/access.rs"

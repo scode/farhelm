@@ -4453,6 +4453,65 @@ async fn a_replace_reply_carries_the_source_deletes_notice() {
     );
 }
 
+/// Give the source a command whose conversation can become resumable.
+/// The generic fixture command has no reporting integration or resume command.
+fn replace_source(id: &str, yolo: bool) -> farhelm_proto::SessionInfo {
+    let mut source = rest_harness::session(id, 1_700_000_000);
+    source.invocation = "claude {farhelm_args}".into();
+    source.launch = farhelm_proto::SessionLaunch::Command(farhelm_proto::CommandLaunch {
+        command: source.invocation.clone(),
+        yolo,
+        agent: Some(farhelm_proto::LaunchHarness::Claude),
+        custom_agent: None,
+        resume: Some("claude --resume {conversation} {farhelm_args}".into()),
+    });
+    source.agent_kind = source.launch.agent_kind();
+    source
+}
+
+/// A queued Replace has only the action selected at the press. The owning
+/// host may have learned of a conversation while the row was off screen.
+/// A fresh Resume offer refuses even a confirmed YOLO retry and a guarded
+/// answer that supplies a new launch. Neither may reach CreateSession.
+#[farhelm_testtrace::test]
+async fn bulk_replace_checks_the_live_offer_before_creating() {
+    use farhelm_proto::{RestartOffer, SessionStatus};
+
+    let mut source = replace_source("source", true);
+    source.status = SessionStatus::Interrupted;
+    let (client, server) = tokio::io::duplex(64 * 1024);
+    let (harness, local) = spliced_replace_harness(client, vec![source]).await;
+    let (observe, peer) = silent_supervisor(server);
+    harness.await_refreshed(local).await;
+    let shown = harness
+        .store
+        .cached_session(local, "source")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(shown.status, SessionStatus::Interrupted);
+    assert_eq!(shown.restart_offer, RestartOffer::NotCaptured);
+    assert!(shown.tabs.is_empty());
+    harness.fleet.edit(local, |script| {
+        script.sessions[0].restart_offer = RestartOffer::Resume;
+    });
+
+    for body in [
+        serde_json::json!({"bulk": true, "only_if_nothing_alive": true, "confirm_yolo": true}),
+        serde_json::json!({
+            "bulk": true, "only_if_nothing_alive": true,
+            "with": {"cwd": "/source", "command": {"command": "agent", "yolo": false}},
+        }),
+    ] {
+        let path = harness.local_session_uri("/api/sessions/source/replace");
+        let (status, reply) = post_text(&harness, &path, body).await;
+        assert_eq!(status, axum::http::StatusCode::CONFLICT, "{reply}");
+        assert!(reply.contains("can now resume"), "{reply}");
+    }
+    observe.send(()).unwrap();
+    peer.await.unwrap();
+}
+
 /// Spec: the source delete that ends a successful Replace carries the
 /// precondition the request body asked for, as the matching
 /// `farhelm_proto::DeleteGuard`: `only_if_nothing_alive`, `only_if_agent_ended`,
@@ -4461,24 +4520,38 @@ async fn a_replace_reply_carries_the_source_deletes_notice() {
 /// Why: a Replace prompt that warned only about open tabs, or one that said
 /// nothing was alive, authorizes no more than that (R-MSEN9). The
 /// supervisor can refuse a source that is running again
-/// only if the helm forwards the level instead of collapsing it.
+/// only if the helm forwards the level instead of collapsing it. A bulk
+/// Replace requires a fresh check on both calls. A single Replace remains
+/// intentional even when the source offers Resume.
 #[farhelm_testtrace::test]
 async fn a_replace_forwards_its_source_delete_precondition() {
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
     use farhelm_proto::{ControlMsg, DeleteGuard, Frame};
 
-    for (body, expected) in [
+    for (body, expected, bulk) in [
         (
             serde_json::json!({ "only_if_nothing_alive": true }),
             DeleteGuard::NothingAlive,
+            false,
         ),
         (
             serde_json::json!({ "only_if_agent_ended": true }),
             DeleteGuard::AgentEnded,
+            false,
         ),
-        (serde_json::json!({}), DeleteGuard::Unconditional),
+        (serde_json::json!({}), DeleteGuard::Unconditional, false),
+        (
+            serde_json::json!({ "bulk": true, "only_if_nothing_alive": true }),
+            DeleteGuard::NothingAlive,
+            true,
+        ),
     ] {
-        let source = rest_harness::session("guarded-src", 1_700_000_000);
+        let mut source = replace_source("guarded-src", false);
+        if bulk {
+            source.status = farhelm_proto::SessionStatus::Interrupted;
+        } else {
+            source.restart_offer = farhelm_proto::RestartOffer::Resume;
+        }
         let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
         let (harness, local) = spliced_replace_harness(client_side, vec![source]).await;
         let fleet = harness.fleet.clone();
@@ -4490,9 +4563,21 @@ async fn a_replace_forwards_its_source_delete_precondition() {
                 .await
                 .unwrap();
             let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
-            let ControlMsg::CreateSession { req_id, .. } = request else {
+            let ControlMsg::CreateSession {
+                req_id,
+                bulk_replace,
+                ..
+            } = request
+            else {
                 panic!("expected CreateSession, got {request:?}");
             };
+            assert_eq!(
+                bulk_replace,
+                bulk.then(|| farhelm_proto::BulkReplace {
+                    session_id: "guarded-src".into(),
+                    guard: expected,
+                })
+            );
             let created = rest_harness::session("guarded-new", 1_700_000_500);
             fleet.edit(local, |script| script.sessions.push(created.clone()));
             writer
@@ -4505,6 +4590,8 @@ async fn a_replace_forwards_its_source_delete_precondition() {
             let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
             let ControlMsg::DeleteSession {
                 req_id,
+                bulk_replace,
+                session_id,
                 only_if_nothing_alive,
                 only_if_agent_ended,
                 ..
@@ -4512,6 +4599,8 @@ async fn a_replace_forwards_its_source_delete_precondition() {
             else {
                 panic!("expected DeleteSession, got {request:?}");
             };
+            assert_eq!(bulk_replace, bulk);
+            assert_eq!(session_id, "guarded-src");
             fleet.edit(local, |script| {
                 script.sessions.retain(|s| s.id != "guarded-src")
             });
@@ -7252,6 +7341,7 @@ async fn restart_session_passes_consent_through_and_returns_the_session() {
         let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
         let ControlMsg::RestartSession {
             named_start: None,
+            bulk: false,
             req_id,
             session_id,
             stop_if_running,
@@ -7974,7 +8064,8 @@ async fn restart_with_yolo_rejects_a_stale_connection_before_dispatch() {
     peer.await.unwrap();
 }
 
-/// A stale-offer refusal must reach the client as a 409 carrying the
+/// A queued Restart carries the batch restriction to its owner. A stale-offer
+/// refusal must reach the client as a 409 carrying the
 /// supervisor's own prose — that message names the CURRENT offer, and
 /// re-presenting it is the client's prescribed response (the wire
 /// vocabulary's staleness contract). A route that flattened it to a
@@ -7996,7 +8087,10 @@ async fn restart_session_conflict_reaches_the_caller_as_409_with_its_message() {
             .await
             .unwrap();
         let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
-        let ControlMsg::RestartSession { req_id, .. } = request else {
+        let ControlMsg::RestartSession {
+            req_id, bulk: true, ..
+        } = request
+        else {
             panic!("expected RestartSession, got {request:?}");
         };
         writer
@@ -8017,7 +8111,9 @@ async fn restart_session_conflict_reaches_the_caller_as_409_with_its_message() {
         .uri(harness.local_session_uri("/api/sessions/sess-1/restart"))
         .header("host", "127.0.0.1:7433")
         .header("content-type", "application/json")
-        .body(axum::body::Body::from(serde_json::json!({}).to_string()))
+        .body(axum::body::Body::from(
+            serde_json::json!({"bulk": true}).to_string(),
+        ))
         .unwrap();
 
     let response = app.oneshot(request).await.unwrap();
@@ -14234,6 +14330,7 @@ mod client_bodies {
     fn a_restart_body_decodes_into_the_helms_restart_request() {
         for (with, with_command) in [(Some(selection()), None), (None, Some(command()))] {
             let body = RestartSessionBody {
+                bulk: false,
                 expected_incarnation: Some(14),
                 conversation: Some("0123-abcd".into()),
                 stop_if_running: true,
@@ -14244,6 +14341,7 @@ mod client_bodies {
             let req: RestartReq = decode(&body);
             // Without `..`, so a new client field must be checked here.
             let RestartSessionBody {
+                bulk,
                 expected_incarnation,
                 conversation,
                 stop_if_running,
@@ -14251,6 +14349,7 @@ mod client_bodies {
                 with_command,
                 confirm_yolo,
             } = body;
+            assert_eq!(req.bulk, bulk);
             assert_eq!(req.expected_incarnation, expected_incarnation);
             assert_eq!(req.conversation, conversation);
             assert_eq!(req.stop_if_running, stop_if_running);
@@ -14260,14 +14359,13 @@ mod client_bodies {
         }
     }
 
-    /// `POST /api/sessions/{id}/restart`: the header's plain Restart sends
-    /// the client body with only its consent set, so its unset fields reach
-    /// the helm as `null` and `false`. They must read as absent, or a plain
-    /// Restart would turn into a Restart with or a named conversation.
+    /// A plain Restart sends consent and whether the marked bar initiated it.
+    /// Neither choice may turn it into Restart with or a named conversation.
     #[test]
     fn a_plain_restart_body_decodes_with_only_its_consent() {
-        for stop_if_running in [false, true] {
+        for (stop_if_running, bulk) in [(false, false), (true, false), (false, true)] {
             let body = RestartSessionBody {
+                bulk,
                 expected_incarnation: None,
                 conversation: None,
                 stop_if_running,
@@ -14276,6 +14374,7 @@ mod client_bodies {
                 confirm_yolo: false,
             };
             let req: RestartReq = decode(&body);
+            assert_eq!(req.bulk, bulk);
             assert_eq!(req.expected_incarnation, None);
             assert_eq!(req.conversation, None);
             assert_eq!(req.stop_if_running, stop_if_running);
@@ -14293,6 +14392,7 @@ mod client_bodies {
         for (with, nothing_alive) in [(None, true), (Some(create(Some(selection()), None)), false)]
         {
             let body = ReplaceSessionBody {
+                bulk: true,
                 confirm_yolo: true,
                 with,
                 only_if_nothing_alive: nothing_alive,
@@ -14301,11 +14401,13 @@ mod client_bodies {
             let req: ReplaceReq = decode(&body);
             // Without `..`, so a new client field must be checked here.
             let ReplaceSessionBody {
+                bulk,
                 confirm_yolo,
                 with,
                 only_if_nothing_alive,
                 only_if_agent_ended,
             } = &body;
+            assert_eq!(&req.bulk, bulk);
             assert_eq!(&req.confirm_yolo, confirm_yolo);
             assert_eq!(&req.only_if_nothing_alive, only_if_nothing_alive);
             assert_eq!(&req.only_if_agent_ended, only_if_agent_ended);

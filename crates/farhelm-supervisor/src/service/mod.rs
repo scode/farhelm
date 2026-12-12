@@ -60,7 +60,7 @@
 //! reads and writes, and this file is a re-export shell so nothing outside
 //! `service` has to know the split happened. A submodule may EXTEND
 //! `Supervisor` with an impl block of its own where the operation is
-//! genuinely a method on it (`teardown`'s `teardown_session` and `capture`'s
+//! genuinely a method on it (`teardown`'s `finish_teardown` and `capture`'s
 //! pass scheduling do today);
 //! `core` owns the type and the
 //! common lifecycle, not a monopoly on its methods.

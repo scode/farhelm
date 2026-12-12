@@ -116,8 +116,9 @@ harness parts; the facts below are how this module implements them.
   current terminal root, then runs the five-step admission.
 - R-ARERC: Settled reports are deleted; unreadable, `Internal`-refused or generation-raced ones are put back unless the
   slot was refilled, ending that session's pass; anchor mismatches are discarded.
-- R-BDF3S: Report drains never overlap; a pass that finds a drain running skips draining, but Restart waits and drains
-  again, and the watch task waits for the drain lock.
+- R-BDF3S: Report drains never overlap. Each drain first puts back slots a previous supervisor left taken, unless
+  refilled. A pass that finds a drain running skips draining, but Restart waits and drains again, and the watch task
+  waits for the drain lock.
 - R-RGS9M: Every settled report leaves an `acked` or `refused` verdict line in the session's hook log; an ack says
   `committed gen=<generation>` or `ignored`.
 - R-J0BZH: Delete removes the session's report directory, and a pass removes one whose session does not exist.
