@@ -51104,3 +51104,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   line-count gate.
 - Execution: change `qzpuzqotrsoo` on `plan/visible-control-actions/04-template-delete`,
   [#5324](https://github.com/scode/farhelm/pull/5324/changes).
+
+## trailing-replace-before-repair-shown.md
+
+- Outcome: `fix code`.
+- Assessment: In Replace with, a template waiting for the model list can repair an invalid draft just before a press on
+  the unavailable button. The session can be replaced before you see the change. Confirmed. The button accepts presses
+  to explain refusals. It remembers only the source warning and rebuilds the launch from current choices. A Bash
+  template needs no YOLO question. R-XRNS6 protects Replace with.
+- Decision: Show the new settings and enabled action before accepting a press. The maintainer requires “a gate on actual
+  complexity”.
+- Completion criteria: Bind clicks and keys to the displayed availability and applied template. Test delayed repair and
+  preserve deliberate Enter on a choice button under R-YPHS5. If execution reveals significant complexity the plan
+  didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: change `xnoluuxmkwss` on `plan/visible-control-actions/05-replace`,
+  [#5328](https://github.com/scode/farhelm/pull/5328/changes).

@@ -228,9 +228,6 @@ consequences.
 - [`trailing-carried-tool-identity.md`](trailing-carried-tool-identity.md) — If distinct tool IDs collapse to the same
   displayed ID, an approval can show the wrong command. Ordinary vendor use is unconfirmed.
 
-- [`trailing-replace-before-repair-shown.md`](trailing-replace-before-repair-shown.md) — Clicking a greyed-out Replace
-  button can delete the original session before you see the repaired launch.
-
 - [`trailing-held-escape-retracts.md`](trailing-held-escape-retracts.md) — With auto-repeat, holding Escape can remove
   several queued prompts and then stop running commands.
 

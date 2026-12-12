@@ -790,20 +790,6 @@
   line-count gate.
 - Execution: planned in `plans/queue/permission-request-integrity.md`.
 
-## trailing-replace-before-repair-shown.md
-
-- Outcome: `fix code`.
-- Assessment: In Replace with, a template waiting for the model list can repair an invalid draft just before a press on
-  the unavailable button. The session can be replaced before you see the change. Confirmed. The button accepts presses
-  to explain refusals. It remembers only the source warning and rebuilds the launch from current choices. A Bash
-  template needs no YOLO question. R-XRNS6 protects Replace with.
-- Decision: Show the new settings and enabled action before accepting a press. The maintainer requires “a gate on actual
-  complexity”.
-- Completion criteria: Bind clicks and keys to the displayed availability and applied template. Test delayed repair and
-  preserve deliberate Enter on a choice button under R-YPHS5. If execution reveals significant complexity the plan
-  didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/visible-control-actions.md`.
-
 ## trailing-held-escape-retracts.md
 
 - Outcome: `fix code`.
