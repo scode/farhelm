@@ -1,8 +1,8 @@
 +++
 summary = "Discovery-first convergence of a supervisor installation on a machine (frozen plans behind one-use confirmation, action vocabulary, command status records, systemd and LaunchAgent contracts, remote uninstall, automatic updates, snapshot preparation) and the release trust boundary (payload sources, verification chain with the version in the signed comment, asset inventory, verification with the release ring)."
-depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
+depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm","crates/farhelm-supervisor"]
-implements = ["hosts-provisioning","hosts-supported-setup","hosts-connection","durability-and-upgrades","environments-recipes","environments-sandbox-sessions","destructive-consent","security","tensorlake-hosts","hosts-ui","environments-credentials"]
+implements = ["hosts-provisioning","hosts-supported-setup","hosts-connection","host-operation-waits","durability-and-upgrades","environments-recipes","environments-sandbox-sessions","environments-containers","destructive-consent","security","tensorlake-hosts","hosts-ui","environments-credentials"]
 mixed = ["crates/farhelm-helm/src/provisioning"]
 
 [[owns]]
@@ -410,8 +410,9 @@ rule here that starts "Beyond R-..." adds to that product rule.
   Tailscale peer and policy.
 - R-2JS9V: Linux uninstall keeps its mountinfo mount check and refuses when it cannot read it; the ownership,
   canonical-path and shared-directory permission rules apply on both platforms.
-- R-KKKEH: Mac uninstall's mount check is best effort: it rejects only a mount read unambiguously on or inside the lib
-  directory, so an ambiguously named nested mount goes undetected (known gap).
+- R-KKKEH: Mac uninstall refuses a failed mount listing at planning, confirmation and final removal, even if the command
+  produced output. On success it refuses mounts unambiguously on or inside the lib directory. Ambiguous, malformed and
+  non-absolute lines stay ignored, so a nested mount can go undetected.
 - R-XFTKT: The helm keeps no result for a deleted host; the confirming client builds the success notice from the plan it
   holds.
 - R-JB59X: Uninstall's host actions exist only over SSH: the local row is refused at planning, and the direct-local
@@ -1081,14 +1082,16 @@ Linux keeps its `/proc/self/mountinfo` check and its refusal when that cannot be
 
 enforced_by: review
 
-### R-KKKEH: Mac mount checks are best effort
+### R-KKKEH: Mac mount checks
 
-Mac uninstall uses the native mount table. Ambiguous, malformed or non-absolute lines are silently skipped; an empty
-table or a failed read reports no mounts.
+If the native `mount` command fails during planning, the recheck at confirmation (R-3ZEX9) or final removal, uninstall
+stops. Partial output could omit a volume whose files uninstall would delete. A successful empty listing reports no
+mounts. Uninstall refuses a mount unambiguously on or inside the lib directory and silently skips ambiguous, malformed
+or non-absolute lines. A nested mount with an ambiguous name can therefore go undetected.
 
 enforced_by: test:macos.rs::mount_guard_preserves_spaces_and_skips_ambiguous_lines,
-test:macos.rs::mount_guard_ignores_a_failed_mount_read,
-test:/crates/farhelm-helm/src/provisioning.rs::mac_uninstall_final_removal_skips_unrelated_ambiguous_mounts
+test:macos.rs::mount_guard_refuses_a_failed_read_before_parsing_partial_output,
+test:/crates/farhelm-helm/src/provisioning.rs::mac_uninstall_checks_mounts_at_inspection_and_removal
 
 ### R-XFTKT: The success notice comes from the client's plan
 

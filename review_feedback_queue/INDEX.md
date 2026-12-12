@@ -13,11 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-mac-uninstall-mount-guard-off-when-mount-fails.md`](trailing-mac-uninstall-mount-guard-off-when-mount-fails.md)
-  — On a Mac, if `mount` fails during uninstall the mount guard reports no mounts and the lib directory is removed
-  without the nested-mount check; R-KKKEH's summary names only the ambiguous-name gap, and nothing accepts the
-  failed-read case, which Linux refuses (R-2JS9V).
-
 - [`trailing-reused-ssh-master-port-forwards-reason-unstated.md`](trailing-reused-ssh-master-port-forwards-reason-unstated.md)
   — Right after an upgrade, a helm reopened within a minute can reuse the old build's shared ssh connection, whose port
   forwards keep working until it closes; R-X13TX accepts this but gives no reason (the reason lives only in ssh.rs

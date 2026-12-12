@@ -394,18 +394,21 @@ fn bootout_job_sh() -> String {
     )
 }
 
-/// Report unambiguous mounts on or below a path without wedging uninstall.
+/// A failed `mount` must stop both inspection and removal. Even a plausible
+/// partial listing can omit a volume whose files `rm -rf` would delete.
 ///
 /// macOS `mount` has no machine-readable `-p` mode. Its C-locale display uses
-/// `source on path (options)`. This is best-effort protection: ambiguous or
-/// malformed lines, an empty table and a failed read reveal no mounts. In
-/// particular, a nested mount whose own name contains an ambiguous delimiter
-/// goes undetected. Skipped input stays silent so diagnostics cannot overflow
-/// the caller's bounded command capture and turn this check into a refusal.
-/// The caller supplies the same trusted printf separator (`\0` or `\n`) as
-/// the Linux helper, whose stricter read-failure contract remains unchanged.
+/// `source on path (options)`. An unrelated volume can have a name with the
+/// same delimiters, so on success skip ambiguous lines. This can miss a
+/// nested mount with such a name. Keep skipped lines silent to avoid
+/// overflowing the caller's bounded command capture. Report matches on or
+/// below the given path with the caller's trusted printf separator (`\0` or
+/// `\n`).
 pub(super) const MAC_MOUNT_POINTS_SH: &str = r#"mount_points() {
-    if mount_table=$(LC_ALL=C mount 2>/dev/null); then :; else return 0; fi
+    mount_table=$(LC_ALL=C mount 2>/dev/null) || {
+        printf '%s\n' 'cannot list mounted volumes. Check the mount command on the Mac and retry Uninstall, or use Remove in Hosts to stop using this host.' >&2
+        return 1
+    }
     while IFS= read -r mount_line; do
         case "$mount_line" in
             *' on '*' ('*')') ;;
@@ -1215,10 +1218,9 @@ esac"#,
         assert!(!fixture.commands().contains("internal stop-terminal-hosts"));
     }
 
-    /// Positive nested-mount evidence survives skipped lines, while unreadable
-    /// or ambiguous tables never block uninstall, even at the loop's last line.
-    /// Ambiguous nested names deliberately go undetected under the best-effort
-    /// contract; ordinary spaces and the directory boundary remain meaningful.
+    /// A successful listing may contain unrelated volumes whose names confuse
+    /// the parser. Skip those lines without losing ordinary spaces or hiding a
+    /// clear match elsewhere in the listing.
     #[test]
     fn mount_guard_preserves_spaces_and_skips_ambiguous_lines() {
         for (table, expected) in [
@@ -1250,10 +1252,10 @@ esac"#,
         }
     }
 
-    /// A failed mount command supplies no evidence, including any partial
-    /// stdout, and its diagnostic must not turn into a remote-command failure.
+    /// Even a plausible mount line can be part of a failed listing. Both callers
+    /// need the failure status, with no partial result or raw tool diagnostic.
     #[test]
-    fn mount_guard_ignores_a_failed_mount_read() {
+    fn mount_guard_refuses_a_failed_read_before_parsing_partial_output() {
         let fixture = ShellFixture::new();
         fixture.tool(
             "mount",
@@ -1261,9 +1263,11 @@ esac"#,
         );
         let result =
             fixture.run(&(MAC_MOUNT_POINTS_SH.to_owned() + "mount_points /owned/lib '\\0'\n"));
-        assert!(result.status.success());
+        assert!(!result.status.success());
         assert!(result.stdout.is_empty());
-        assert!(result.stderr.is_empty());
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(error.contains("cannot list mounted volumes"), "{error}");
+        assert!(!error.contains("mount failed"), "{error}");
         assert_eq!(fixture.commands(), "mount \n");
     }
 }
