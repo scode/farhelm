@@ -4,7 +4,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [landing dbc8e0] `safe-session-replacement.md` — Protect sessions and tabs during Delete and Replace
 - [in-flight 8387ea] `host-credentials-and-cleanup.md` — Protect host credentials and installations
-- [pending] `agent-launch-and-mode.md` — Show what will launch and enforce Guarded mode
+- [in-flight 8724e2] `agent-launch-and-mode.md` — Show what will launch and enforce Guarded mode
 - [pending] `agent-run-cleanup.md` — Find and stop the right agent processes
 - [pending] `permission-request-integrity.md` — Keep permission requests complete and answers deliberate
 - [in-flight 30f0ef] `link-and-tunnel-consent.md` — Show the right destination before opening a link
