@@ -13,8 +13,13 @@ copy holds, and how a row's links are found and followed.
   not ended, no prompt in flight and none held by the supervisor, and either, when the session's metadata says the agent
   takes a prompt mid-turn, no permission request pending, or otherwise no turn running and no prompt relayed to the
   ready agent without its turn's start.
-- R-DBDAA: Escape in an empty editor drops the last queued prompt, then cancels the turn; Ctrl+C with nothing selected
-  clears the draft, then cancels the turn.
+- R-DBDAA: In an empty editor Escape drops the newest locally queued prompt first. Ctrl+C with nothing selected clears
+  any draft text first. Otherwise in the empty editor either asks once, immediately, to cancel the current turn, only on
+  a live usable attachment showing an open turn, a prompt still sending on that attachment, or a prompt relayed while
+  ready whose turn start is pending. Otherwise, only after a live prompt while starting, keep at most one such interrupt
+  just for the next output. Send it once only for an immediately following turn start on the same continuously usable
+  attachment, before any more prompts. Discard it on any other output, new submission, loss of eligibility or reset.
+  Neither key retracts a held prompt or retries (detail).
 
 **The transcript**
 
@@ -85,9 +90,9 @@ The gate reads the turn from the transcript, which learns of a turn from `TurnSt
 different delivery batches. So a `UserPrompt` closes the gate itself (`turn_pending`) until the next `TurnStarted`,
 `TurnFinished`, `Exited` or snapshot, and the next queued prompt cannot slip out between them. Any `UserPrompt` relayed
 while the agent is ready closes it, not only one with this viewer's text: another viewer's prompt starts a turn just the
-same. One relayed while the agent starts does not. By R-6A50T it is either a `session/load`'s replay of the
-conversation's earlier prompts, which begin no turn, so read as a prompt sent it would close the gate until a turn that
-never comes, or the launch prompt, whose `TurnStarted` comes before the move to ready opens the gate.
+same. One relayed while the agent starts does not. A `session/load` can replay earlier prompts then, and waiting for
+their turns would leave the gate closed indefinitely. For the launch prompt or a held prompt the supervisor releases as
+the agent becomes ready, `TurnStarted` comes before the move to ready can open the gate (R-6A50T).
 
 The gate also stays closed while a snapshot shows prompts the supervisor holds for the agent's next turn
 (`DirectAgentSnapshot::queued_prompts`): they go first, and each leaves the held list when its `UserPrompt` comes,
@@ -117,15 +122,37 @@ test:transcript.rs::held_prompts_leave_when_they_are_sent_or_the_agent_ends
 
 ### R-DBDAA: What Escape and Ctrl+C take back
 
-Escape in an empty editor takes back the most recent thing the user asked for first: the last queued prompt, and only
-with the queue empty does it cancel the turn. Ctrl+C keeps the terminal's meaning of interrupt without costing a draft
-by accident: with text in the editor it clears it, and with the editor empty it cancels the turn. Both send nothing
-while no turn runs or the surface cannot send. Prompts the supervisor already holds (shown queued at the agent) are not
-taken back; Escape drops only the local queue's last prompt.
+The editor's keys keep their usual guards and menu priority (R-REG31, R-51AQN). Escape takes back one local prompt per
+press. Ctrl+C leaves that queue alone.
+
+A turn can be running before the viewer hears of its start. There can even be a gap between seeing the previous turn
+finish and seeing its replacement start. A live send or ready-phase relay spans that gap. A known turn needs no further
+ready signal. A closed, inert, retired or catching-up surface cannot send.
+
+A live prompt during startup may be history, the launch prompt or one the supervisor just released from a hold. Only the
+next event can establish that the prompt went to the agent (R-6A50T). With no immediate case, a press then waits only
+for that evidence. Repeated presses in the same gap still send at most one interrupt. Another prompt, a warning or a
+phase change consumes it without sending. Snapshot history never qualifies. A replacement snapshot, a failure or loss of
+the attachment drops the pending press, even if the surface later shows a turn. The ordinary rules for sending prompts
+and settling held prompts do not change (R-89Q4W).
+
+Interrupt acts on whatever turn the supervisor has open when it handles the request, and does nothing with none open
+(R-HCKBW). A prompt can still show as sending after a refusal (R-A70GF), or another turn can already have taken over.
+The request still counts as user input (R-KAMR0, R-8XZ82). There is no retry on a later event or attachment.
 
 enforced_by: test:tests.rs::escape_drops_the_last_queued_prompt_before_it_cancels_the_turn,
 test:tests.rs::escape_with_only_held_prompts_cancels_the_turn_and_leaves_them,
-test:tests.rs::ctrl_c_clears_a_draft_and_then_cancels_the_turn
+test:tests.rs::ctrl_c_clears_a_draft_and_then_cancels_the_turn,
+test:tests.rs::both_keys_cancel_before_and_after_the_prompt_echo,
+test:tests.rs::a_ready_relay_is_interruptible_without_a_local_send,
+test:tests.rs::a_warning_does_not_settle_or_prevent_interrupting_a_send,
+test:tests.rs::a_launch_prompt_needs_its_turn_start_to_confirm_one_interrupt,
+test:tests.rs::a_confirmed_interrupt_precedes_the_next_mid_turn_prompt,
+test:tests.rs::intervening_output_consumes_a_startup_interrupt,
+test:tests.rs::a_new_submission_discards_a_startup_interrupt,
+test:tests.rs::a_startup_interrupt_requires_an_uninterrupted_live_attachment,
+test:tests.rs::a_reconnect_never_replays_a_startup_interrupt, test:tests.rs::an_interrupt_cannot_come_from_a_snapshot,
+test:tests.rs::a_retired_surface_forgets_a_startup_interrupt
 
 ### R-W4Y0S: Folds are the user's
 

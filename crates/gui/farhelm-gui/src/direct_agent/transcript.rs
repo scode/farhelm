@@ -630,6 +630,13 @@ impl Transcript {
         &self.held
     }
 
+    /// Whether the last live event was a prompt during startup. Only the very next event can distinguish a prompt
+    /// sent as the agent became ready from a load's history (R-6A50T). A snapshot ends that ambiguity for its own
+    /// replay, even if the replay ends with a prompt.
+    pub(crate) fn settling_startup_prompt(&self) -> bool {
+        self.settling.is_some()
+    }
+
     /// The newest prompt the transcript holds: what a prompt cut off by a reattach is settled against.
     pub(crate) fn last_prompt(&self) -> Option<&str> {
         self.items.iter().rev().find_map(|item| match item {

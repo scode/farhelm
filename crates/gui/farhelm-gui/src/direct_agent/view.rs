@@ -77,11 +77,14 @@
 //! user to send again would then send it twice (R-PXT0D). Telling a refusal apart needs the refusal to name its input,
 //! a change to the stream's wire format.
 //!
-//! The editor's keys: Enter submits, Shift+Enter breaks the line (the shared text input's composer). With the editor
-//! empty, Escape drops the last queued prompt, or with none queued cancels the running turn; prompts the supervisor
-//! already holds are not the view's to take back, so Escape never drops one of those. Ctrl+C with nothing
-//! selected clears a draft (kept in the prompt history, so a slip loses nothing), or with the editor empty cancels the
-//! running turn. Up on the editor's first line steps back through the prompt history (the transcript's prompts, the
+//! Enter submits and Shift+Enter breaks the line (the shared text input's composer). In an empty editor, Escape drops
+//! the newest locally queued prompt first. Ctrl+C with nothing selected clears a draft first (kept in the prompt
+//! history, so a slip loses nothing) and leaves the queue alone. Neither key takes back a prompt the supervisor holds.
+//! Otherwise in the empty editor both interrupt the turn, even before the view hears it start. A live prompt during
+//! startup can be history, so an interrupt then waits for the very next event to confirm the turn unless the view
+//! already shows one (`DirectAgentView::cancel_turn`, R-DBDAA).
+//!
+//! Up on the editor's first line steps back through the prompt history (the transcript's prompts, the
 //! cleared drafts, then what is still on its way) and Down on its last line forward again, back to the draft the user
 //! left; typing ends the walk where it stands. The draft and its attachments outlive the view for the UI session's
 //! lifetime (`drafts::PromptDraft`), never across a reset.
@@ -589,10 +592,14 @@ pub struct DirectAgentView {
     /// ([`links`]).
     pub(super) links: TranscriptLinks,
     sending: Option<Sending>,
-    /// A `UserPrompt` came and its turn has not started yet: the queue stays shut until a turn starts or ends, the
-    /// agent exits, or a snapshot says where things stand (see "Prompts and the queue"). An agent that takes a prompt
-    /// mid-turn ignores it ([`DirectAgentView::agent_takes_prompt`]).
+    /// A ready agent's `UserPrompt` came and the view is waiting for its turn's start. The next `TurnStarted`,
+    /// `TurnFinished`, `Exited` or snapshot clears this flag. The user can already interrupt the turn. Only agents
+    /// that take prompts mid-turn can get another prompt in this gap ([`DirectAgentView::agent_takes_prompt`]).
     turn_pending: bool,
+    /// One interrupt pressed after a live startup prompt, good only for the next output on this usable attachment
+    /// (R-DBDAA). Repeated presses in that gap still ask for one cancel. A new submission or losing the ability
+    /// to send ends the wait even if no output comes.
+    cancel_on_start: bool,
     /// A prompt of unknown fate to put back in the editor at the next draw, which has the window it needs.
     restore: Option<String>,
     /// The dim note under the transcript about the last prompt that did not go as the user may think.
@@ -738,6 +745,7 @@ impl DirectAgentView {
             links,
             sending: None,
             turn_pending: false,
+            cancel_on_start: false,
             restore: None,
             unsent: None,
             discard: None,
@@ -822,6 +830,7 @@ impl DirectAgentView {
         }
         self.inert = inert;
         if inert {
+            self.cancel_on_start = false;
             // An inert surface takes no paste, as an inert terminal takes none: a read still in flight goes nowhere.
             self.paste = None;
             // Nor a link press still pending, as a terminal drops its own: GPUI dispatches input against the last
@@ -1069,10 +1078,13 @@ impl DirectAgentView {
             );
             return;
         }
+        // A startup prompt can be history (R-6A50T). Consume the press on the next output, even if it is a warning
+        // or another prompt with identical text. A later turn could be unrelated.
+        let cancel = std::mem::take(&mut self.cancel_on_start)
+            && matches!(output, DirectAgentOutput::TurnStarted { .. });
         match &output {
-            // Whichever prompt it is, its turn is about to start: the queue waits for that (see "Prompts and the
-            // queue"). Another viewer's prompt shuts it as well, which costs nothing, since its turn starts next too.
-            // An agent that takes a prompt mid-turn does not wait for it.
+            // A ready agent's turn is about to start even when this view didn't send the prompt. That matters for
+            // an interrupt even when the agent takes prompts mid-turn and the queue can go ahead.
             DirectAgentOutput::UserPrompt { text, .. } => {
                 if self
                     .sending
@@ -1103,6 +1115,10 @@ impl DirectAgentView {
                 .saturating_sub(self.seen_end)
         });
         self.transcript.apply(output);
+        if cancel {
+            // The turn is known now. Interrupt it before the flush at the end of this batch can send another prompt.
+            self.cancel_turn();
+        }
         // The still-starting refusal is stale once the agent is ready or the pane has closed (it exited, or its setup
         // failed or lost its session), by a live change or a reattach's snapshot: left up, it would contradict the
         // header and the failure line beside it. Every other refusal still says what is wrong.
@@ -1232,6 +1248,7 @@ impl DirectAgentView {
     /// The stream moved to `state`. The recovery bookkeeping is the attached terminal's (`stream_changed` there).
     fn stream_changed(&mut self, state: StreamState, cx: &mut Context<Self>) {
         self.live = false;
+        self.cancel_on_start = false;
         self.caught_up = false;
         if let StreamState::Attached(attachment) = state {
             self.attachment = Some(attachment);
@@ -1283,6 +1300,7 @@ impl DirectAgentView {
             handle.close();
         }
         self.live = false;
+        self.cancel_on_start = false;
         self.caught_up = false;
         self.forget_faults = None;
         self.faults = self.faults.saturating_add(1);
@@ -1327,6 +1345,7 @@ impl DirectAgentView {
             return;
         }
         self.retired = true;
+        self.cancel_on_start = false;
         self.opener = None;
         if let Some(handle) = self.handle.take() {
             handle.close();
@@ -1527,6 +1546,7 @@ impl DirectAgentView {
         self.clear_refusal = None;
         self.discard = None;
         self.uncertain_before_clear = None;
+        self.cancel_on_start = false;
         self.queued.push_back(Queued { text, attachments });
         self.flush();
         // Sending is the user looking at the newest rows: follow them again.
@@ -1534,8 +1554,8 @@ impl DirectAgentView {
         cx.notify();
     }
 
-    /// Escape in an empty editor: drop the last queued prompt, or with none queued cancel the running turn (R-ATSYP).
-    /// Only the local queue is the view's to take back: a prompt the supervisor holds stays held (R-DBDAA).
+    /// In an empty editor Escape drops the newest locally queued prompt first (R-ATSYP). With none queued it asks
+    /// [`Self::cancel_turn`] to interrupt even before the turn shows up. A prompt the supervisor holds stays held.
     fn escape(&mut self, cx: &mut Context<Self>) {
         if self.queued.pop_back().is_none() {
             self.cancel_turn();
@@ -1543,7 +1563,8 @@ impl DirectAgentView {
         cx.notify();
     }
 
-    /// Ctrl+C with nothing selected: clear a draft, or in an empty editor cancel the running turn.
+    /// With nothing selected Ctrl+C clears the draft. In an empty editor it asks [`Self::cancel_turn`] to interrupt
+    /// even before the turn shows up, leaving the local queue alone (R-DBDAA).
     fn interrupt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self
             .composer
@@ -1565,13 +1586,24 @@ impl DirectAgentView {
         cx.notify();
     }
 
-    /// Ask the agent to stop its running turn. Nothing goes out without one, or while the surface cannot send.
+    /// Interrupt whichever turn the supervisor has open when it handles the request (R-DBDAA, R-HCKBW). Input on this
+    /// attachment stays in order, so the interrupt can follow a prompt immediately. The prompt's echo and turn start can
+    /// arrive separately, even after the previous turn's finish. A refusal warning can leave a prompt showing as sending
+    /// (R-A70GF) with no turn open, and the interrupt then does nothing. Never retry it on a later turn.
+    ///
+    /// Only a startup prompt without a known turn needs confirmation. A load replays history the same way, so wait
+    /// for the very next output (R-6A50T).
     fn cancel_turn(&mut self) {
-        if self.transcript.turn().is_none() || !self.is_live() || self.inert {
+        if !self.is_live() || self.inert || self.closed().is_some() {
             return;
         }
-        if let (Some(handle), Some(attachment)) = (&self.handle, self.attachment) {
+        let (Some(handle), Some(attachment)) = (&self.handle, self.attachment) else {
+            return;
+        };
+        if self.transcript.turn().is_some() || self.sending.is_some() || self.turn_pending {
             handle.input(attachment, vec![DirectAgentInput::CancelTurn]);
+        } else if self.transcript.settling_startup_prompt() {
+            self.cancel_on_start = true;
         }
     }
 
@@ -3079,7 +3111,7 @@ impl DirectAgentView {
         }
         // The key hints describe the editor, so a closed pane, which draws none, shows none.
         if !said && self.closed().is_none() {
-            // Escape cancels only a running turn, so the hint offers it only then.
+            // The hint offers Escape only for a turn the transcript shows. The key can interrupt earlier (R-DBDAA).
             sentence = sentence.text(if self.transcript.turn().is_some() {
                 "Enter sends · Shift+Enter new line · Esc cancels the turn"
             } else {

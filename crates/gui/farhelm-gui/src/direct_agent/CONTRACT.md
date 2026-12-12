@@ -1,8 +1,8 @@
 +++
 summary = "A directly integrated agent's surface: the transcript view a session's terminal set shows in place of its main terminal, its own direct-agent stream, the prompt editor and local queue, the ask bar, and the escaping of everything the agent wrote."
-depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-input-mapping"]
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-input-mapping"]
 wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/direct_agent"]
-implements = ["direct-agents","security","session-view","attachments","keyboard-focus","desktop-chrome-and-ui","file-links","terminal-links","open-url-and-tunnels","helm-connection","notifications-alerts","terminal-core","templates-quick-launch","harness-antigravity","checkouts","sessions-restart"]
+implements = ["direct-agents","security","session-view","attachments","keyboard-focus","desktop-chrome-and-ui","file-links","terminal-links","open-url-and-tunnels","helm-connection","notifications-alerts","session-status-row","terminal-core","templates-quick-launch","harness-antigravity","checkouts","sessions-restart"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/direct_agent.rs"
@@ -22,12 +22,12 @@ reason = "Nine summaries come to about 3.5 KB. R-F20D9 needs the transcript defa
 [[allowance]]
 file = "INTERNALS.md"
 kind = "size"
-reason = "13 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links; the slash menu's lifecycle (R-51AQN), its mechanism moved to slash.rs, the two link paths (web addresses with their tunnel gesture, and checked file paths), and a prompt gate whose rules differ for agents that take a prompt mid-turn each need their own reasoning, which takes it past 20 KB; splitting the file would separate the gate from the queue and transcript state it reads"
+reason = "13 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links. The slash menu's lifecycle, the two link paths, the mid-turn send gate and when an interrupt can go out before a turn's start each need their own reasoning. With the enforcing tests they take the file to about 37 KB. Splitting the file would separate the send and interrupt rules from the queue and transcript state they read."
 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "R-51AQN's summary says the highlight stays with the row, built-ins never queue and /clear discards queued prompts but keeps the chips. R-1S9PD covers how the attachment limit and a closed surface refuse files. Together with the other rules these take the summary to about 3.9 KB."
+reason = "R-DBDAA distinguishes when to interrupt immediately, when to wait for the next event and when to discard the press. R-51AQN's summary says the highlight stays with the row, built-ins never queue and /clear discards queued prompts but keeps the chips. R-1S9PD covers how the attachment limit and a closed surface refuse files. Together with the other rules these take the summary to about 4.5 KB."
 +++
 
 # Direct-agent surface: contract

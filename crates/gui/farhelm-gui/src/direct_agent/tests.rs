@@ -1,13 +1,14 @@
 //! The direct-agent surface against the helm client's fake direct-agent stream: escaping of everything a host or
 //! agent wrote (R-07RYQ, R-TVR0D), the ask bar answering with the option it showed (R-N40W8), the local prompt queue
-//! and its keys (R-ATSYP), the `sending…` slot that never resends (R-PXT0D), sticky folds (R-P2FZ3), the ended state
+//! and its keys (R-ATSYP), interrupts before a turn appears (R-DBDAA), the `sending…` slot that never resends
+//! (R-PXT0D), sticky folds (R-P2FZ3), the ended state
 //! (R-0HQSX), and the catch-up's shape, whose breach restarts the stream as a terminal's protocol fault does. Part B's
 //! keys and extras follow: the ask's answer keys and their guard, the post-dialog Escape guard, the prompt history and
 //! kept draft, attachment chips, markdown and row selection with its copy. Then the transcript's clickable web
 //! addresses and file paths, which go through the terminal's own link rules and file links.
 //!
-//! The fake plays the helm (`farhelm_helm_client::fake::terminal::FakeDirectAgent`): until the supervisor runs direct
-//! agents nothing else can. The view is drawn in a fixed pane inside a window from the shared harness
+//! The fake stream (`farhelm_helm_client::fake::terminal::FakeDirectAgent`) lets a test pause delivery between
+//! any two messages from the supervisor. The view is drawn in a fixed pane inside a window from the shared harness
 //! (`test_support`), so its editor is a real text input with real focus, its buttons are pressed by position, and the
 //! focus and layer invariants are checked after every step.
 
@@ -126,17 +127,16 @@ fn empty_preferences() -> CollectionState {
     }
 }
 
-/// The view in its window, the helm behind its UI session, and the fake stream it opened. The connection is held only
-/// so the UI session the view was made for stays current for the whole test; the helm also answers the reads a test
-/// drives (the session's tunnels).
+/// The view in its window, its fake stream and the helm behind its UI session. Keep the connection so a test can
+/// retire the UI session and remount the same agent in the next one.
 struct Harness<'a> {
     cx: &'a mut VisualTestContext,
     helm: FakeHelm,
-    _connection: Entity<Connection>,
+    connection: Entity<Connection>,
     view: Entity<DirectAgentView>,
     /// The window's root, which [`Harness::remount`] hands a new view.
     pane: Entity<Pane>,
-    /// The UI session the view was made for, which a remounted view is made for too.
+    /// The UI session to use on remount. After a channel reset the harness must take the new one from the connection.
     session: Entity<crate::session::UiSession>,
     opened: Opened,
     /// The test's side of the UI session's transfers, which hold each upload's answer (and each file check's) until
@@ -176,7 +176,7 @@ fn harness(cx: &mut TestAppContext) -> Harness<'_> {
     Harness {
         cx,
         helm,
-        _connection: connection,
+        connection,
         view,
         pane,
         session: made_for,
@@ -715,24 +715,413 @@ fn escape_with_only_held_prompts_cancels_the_turn_and_leaves_them(cx: &mut TestA
     );
 }
 
-/// Why: Ctrl+C is the terminal's interrupt, and in the editor it keeps that meaning without costing the user a draft by
-/// accident: a draft goes first, and only an empty editor's Ctrl+C reaches the agent.
-///
-/// Spec: with a draft typed during a turn, Ctrl+C empties the editor and sends nothing; a second Ctrl+C sends
-/// `CancelTurn`.
+/// Ctrl+C must leave selected text available for copying. With no selection it clears the draft first, so only
+/// a press in an empty editor interrupts the turn.
 #[gpui::test]
 fn ctrl_c_clears_a_draft_and_then_cancels_the_turn(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
     h.choose();
-    h.cx.simulate_input("half a thought");
-    settle(h.cx);
+    assert!(h.editor_focused());
+    h.type_in("half a thought");
+    let editor = h.read(|view, _| view.composer_state()).unwrap();
+    test_support::select_all_text(h.cx);
+    assert!(!h.read(|_, cx| editor.selection_empty(cx)));
+    keys(h.cx, "ctrl-c");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)),
+        Some("half a thought".into())
+    );
+    assert!(h.sent().is_empty());
+    keys(h.cx, "right");
+    assert!(h.read(|_, cx| editor.selection_empty(cx)));
     keys(h.cx, "ctrl-c");
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
     assert!(h.sent().is_empty());
     keys(h.cx, "ctrl-c");
     assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
 }
+
+// ---- Interrupting before the turn appears (R-DBDAA) -----------------------------------------------------------------
+
+impl Harness<'_> {
+    /// The live editor is empty and the desktop still knows of no turn. Without checking that last part a
+    /// mid-turn case could pass by cancelling the old turn.
+    fn assert_interrupt_gap(&mut self, phase: DirectAgentPhase) {
+        assert!(self.editor_focused());
+        self.read(|view, cx| {
+            assert!(view.is_live());
+            assert_eq!(view.draft(cx).as_deref(), Some(""));
+            assert_eq!(view.transcript().phase(), Some(phase));
+            assert!(view.transcript().turn().is_none());
+        });
+    }
+
+    /// Stop delivery at a live startup prompt. A load's history looks exactly like a launch prompt here, so
+    /// nothing can go out yet, even if the user repeats the key.
+    fn interrupt_startup_prompt(&mut self, text: &str, presses: &str) {
+        self.send(user_prompt(text));
+        self.assert_interrupt_gap(DirectAgentPhase::Starting);
+        assert!(self.read(|view, _| view.transcript().settling_startup_prompt()));
+        keys(self.cx, presses);
+        assert!(self.sent().is_empty(), "the prompt may still be history");
+    }
+}
+
+/// Either key must reach the same attachment right after the prompt, even if the supervisor has only told us
+/// that the previous turn finished. An idle agent gets the same interrupt whether or not it takes prompts
+/// mid-turn. The echo clears the sending slot, so test each side of it separately.
+#[gpui::test]
+fn both_keys_cancel_before_and_after_the_prompt_echo(cx: &mut TestAppContext) {
+    for (key, echoed) in [
+        ("escape", false),
+        ("escape", true),
+        ("ctrl-c", false),
+        ("ctrl-c", true),
+    ] {
+        for (takes_mid_turn, turn) in [(false, None), (true, None), (true, turn_one())] {
+            let mut app = cx.new_app();
+            let mut h = harness(&mut app);
+            let initial = snapshot(Vec::new(), turn, Vec::new());
+            h.attach(if takes_mid_turn {
+                taking_prompts_mid_turn(initial)
+            } else {
+                initial
+            });
+            h.choose();
+            if takes_mid_turn {
+                assert_mid_turn_premise(&mut h, turn.map(|active| active.turn), false);
+            } else {
+                h.assert_interrupt_gap(DirectAgentPhase::Ready);
+                assert!(!h.read(|view, _| view.transcript().meta().mid_turn_prompts));
+            }
+            h.submit("work");
+            assert_eq!(h.sent(), [send_prompt("work")]);
+            if turn.is_some() {
+                h.send(turn_one_done());
+            }
+            if echoed {
+                h.send(user_prompt("work"));
+            }
+            h.assert_interrupt_gap(DirectAgentPhase::Ready);
+            assert!(h.sent().is_empty(), "nothing cancelled before the key");
+            assert!(h.read(|view, _| view.queued().is_empty()));
+            assert_eq!(
+                h.read(|view, _| view.sending().map(str::to_owned))
+                    .as_deref(),
+                (!echoed).then_some("work")
+            );
+            keys(h.cx, key);
+            assert_eq!(
+                h.sent(),
+                [(DirectAgentInput::CancelTurn, true)],
+                "{key}, takes_mid_turn={takes_mid_turn}, turn={turn:?}, echoed={echoed}"
+            );
+            if !echoed {
+                h.send(user_prompt("work"));
+            }
+            h.send(DirectAgentOutput::TurnStarted {
+                turn: if turn.is_some() { 2 } else { 1 },
+                started_at_ms: 2,
+            });
+            assert!(h.sent().is_empty(), "the start must not repeat the key");
+            app.quit();
+        }
+    }
+}
+
+/// A prompt held at the supervisor is out of the editor's hands. Neither key can withdraw it or anticipate a
+/// turn. Once it goes to the ready agent, its live echo alone suffices to interrupt.
+#[gpui::test]
+fn a_ready_relay_is_interruptible_without_a_local_send(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(holding(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        &["held"],
+    ));
+    h.choose();
+    h.send(turn_one_done());
+    h.assert_interrupt_gap(DirectAgentPhase::Ready);
+    assert_eq!(h.read(|view, _| view.transcript().held().len()), 1);
+    keys(h.cx, "escape ctrl-c");
+    assert_eq!(h.read(|view, _| view.transcript().held().len()), 1);
+    h.send(user_prompt("held"));
+    h.assert_interrupt_gap(DirectAgentPhase::Ready);
+    assert!(h.read(|view, _| view.transcript().held().is_empty() && view.sending().is_none()));
+    assert!(h.sent().is_empty());
+    keys(h.cx, "escape");
+    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    h.send(DirectAgentOutput::TurnStarted {
+        turn: 2,
+        started_at_ms: 2,
+    });
+    assert!(h.sent().is_empty());
+}
+
+/// A viewer gets the refusal as a warning with no prompt identity (R-A70GF).
+fn refusal_warning() -> DirectAgentOutput {
+    DirectAgentOutput::Notice {
+        kind: NoticeKind::Warning,
+        text: "Input refused".into(),
+    }
+}
+
+/// A warning can leave a prompt's fate unknown. Let the supervisor decide whether anything runs, and leave
+/// reconciliation to the next snapshot even after the user interrupts.
+#[gpui::test]
+fn a_warning_does_not_settle_or_prevent_interrupting_a_send(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.assert_interrupt_gap(DirectAgentPhase::Ready);
+    keys(h.cx, "escape ctrl-c");
+    assert!(h.sent().is_empty(), "idle");
+    h.submit("work");
+    assert_eq!(h.sent(), [send_prompt("work")]);
+    h.send(refusal_warning());
+    h.assert_interrupt_gap(DirectAgentPhase::Ready);
+    assert!(h.read(|view, _| view.sending() == Some("work")));
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    assert!(h.read(|view, _| view.sending() == Some("work")));
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("work"));
+    assert!(h.sent().is_empty());
+}
+
+/// A launch can start a turn before the viewer learns that the agent is ready (R-6A50T). Leave the
+/// attachment live and the editor focused while the agent still reads as starting.
+fn starting_agent(cx: &mut TestAppContext) -> Harness<'_> {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    h.assert_interrupt_gap(DirectAgentPhase::Starting);
+    h
+}
+
+/// A single Escape in the gap must be enough. Repeating it still asks only once, and a press after the
+/// start needs no confirmation even if the agent still reads as starting.
+#[gpui::test]
+fn a_launch_prompt_needs_its_turn_start_to_confirm_one_interrupt(cx: &mut TestAppContext) {
+    for presses in ["escape", "ctrl-c", "escape escape"] {
+        let mut app = cx.new_app();
+        let mut h = starting_agent(&mut app);
+        h.interrupt_startup_prompt("launch", presses);
+        h.send(turn_one_started());
+        assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+        assert_eq!(h.read(|view, _| view.transcript().turn()), turn_one());
+        assert_eq!(
+            h.read(|view, _| view.transcript().phase()),
+            Some(DirectAgentPhase::Starting)
+        );
+        keys(h.cx, "ctrl-c");
+        assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+        h.send(phase_changed(DirectAgentPhase::Ready));
+        assert!(h.sent().is_empty());
+        app.quit();
+    }
+}
+
+/// Ready releases the local queue to a mid-turn agent. An interrupt for a prompt the supervisor just released
+/// must go first, or the queued prompt could already have replaced the turn the user meant to stop.
+#[gpui::test]
+fn a_confirmed_interrupt_precedes_the_next_mid_turn_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(holding(
+        in_phase(
+            DirectAgentPhase::Starting,
+            taking_prompts_mid_turn(snapshot(Vec::new(), None, Vec::new())),
+        ),
+        &["held"],
+    ));
+    h.choose();
+    assert_mid_turn_premise(&mut h, None, false);
+    h.submit("next");
+    assert_eq!(h.read(|view, _| view.queued()), ["next"]);
+    assert_eq!(h.read(|view, _| view.transcript().held().len()), 1);
+    h.interrupt_startup_prompt("held", "ctrl-c ctrl-c");
+    assert_eq!(h.read(|view, _| view.queued()), ["next"]);
+    assert_eq!(h.read(|view, _| view.transcript().held().len()), 1);
+
+    // Queue both events before giving the pump a turn, so the start and Ready share a batch.
+    h.fake().output(turn_one_started());
+    h.send(phase_changed(DirectAgentPhase::Ready));
+    assert!(h.read(|view, _| view.transcript().held().is_empty()));
+    assert_eq!(
+        h.sent(),
+        [(DirectAgentInput::CancelTurn, true), send_prompt("next")]
+    );
+}
+
+/// A replayed prompt and a live one can be identical. Only adjacency to the start matters, even if a
+/// viewer's refusal warning slips between a real prompt and its start on the stream.
+#[gpui::test]
+fn intervening_output_consumes_a_startup_interrupt(cx: &mut TestAppContext) {
+    for intervening in [
+        user_prompt("same"),
+        refusal_warning(),
+        phase_changed(DirectAgentPhase::Ready),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = starting_agent(&mut app);
+        h.interrupt_startup_prompt("same", "ctrl-c");
+        // Put both events in one delivery. After Ready, omit even the next prompt to catch a press that
+        // survived the phase change but would be consumed by that prompt.
+        h.fake().output(intervening.clone());
+        h.send(turn_one_started());
+        assert_eq!(h.read(|view, _| view.transcript().turn()), turn_one());
+        assert!(
+            h.sent().is_empty(),
+            "the interrupt survived {intervening:?}"
+        );
+        app.quit();
+    }
+}
+
+/// A new submission supersedes a provisional interrupt even if startup leaves that submission in the local
+/// queue. The earlier key must neither cancel the launch turn nor cost the user the new prompt.
+#[gpui::test]
+fn a_new_submission_discards_a_startup_interrupt(cx: &mut TestAppContext) {
+    let mut h = starting_agent(cx);
+    h.interrupt_startup_prompt("launch", "escape");
+    h.submit("next");
+    assert_eq!(h.read(|view, _| view.queued()), ["next"]);
+    h.send(turn_one_started());
+    assert_eq!(h.read(|view, _| view.transcript().turn()), turn_one());
+    assert_eq!(h.read(|view, _| view.queued()), ["next"]);
+    assert!(h.sent().is_empty());
+}
+
+/// Startup replay is history even when its final item looks exactly like a live prompt. A press during
+/// catch-up or after it must leave the next turn alone.
+#[gpui::test]
+fn an_interrupt_cannot_come_from_a_snapshot(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.fake().attach();
+    h.send(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(vec![user_prompt("history")], None, Vec::new()),
+    ));
+    h.choose();
+    assert!(h.editor_focused());
+    assert!(!h.read(|view, _| view.is_live()));
+    assert!(h.read(|view, _| view.transcript().last_prompt() == Some("history")));
+    keys(h.cx, "escape ctrl-c");
+    h.fake().replay_complete();
+    settle(h.cx);
+    h.assert_interrupt_gap(DirectAgentPhase::Starting);
+    assert!(!h.read(|view, _| view.transcript().settling_startup_prompt()));
+    keys(h.cx, "escape ctrl-c");
+    // Deliberately omit a new UserPrompt. It would consume a wrongly remembered key and hide the bug.
+    h.send(turn_one_started());
+    assert!(h.sent().is_empty());
+}
+
+/// A view under the unreachable card can become usable again on the same attachment, with no intervening
+/// output. Even that short interruption must discard the press.
+#[gpui::test]
+fn a_startup_interrupt_requires_an_uninterrupted_live_attachment(cx: &mut TestAppContext) {
+    let mut h = starting_agent(cx);
+    h.interrupt_startup_prompt("first", "escape");
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
+    settle(h.cx);
+    assert!(!h.has_element(COMPOSER_ID));
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+    h.choose();
+    h.assert_interrupt_gap(DirectAgentPhase::Starting);
+    h.send(turn_one_started());
+    assert!(h.sent().is_empty(), "the view went inert");
+}
+
+/// A replacement snapshot can already show a turn. Neither a key from the previous attachment (including one
+/// that failed during setup) nor a fresh key during catch-up may interrupt that turn or a later one.
+#[gpui::test]
+fn a_reconnect_never_replays_a_startup_interrupt(cx: &mut TestAppContext) {
+    for failed in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = starting_agent(&mut app);
+        h.interrupt_startup_prompt("earlier", "ctrl-c");
+        if failed {
+            h.send(phase_changed(DirectAgentPhase::Failed));
+            assert!(!h.has_element(COMPOSER_ID));
+            assert!(h.read(|view, _| view.closed().is_some()));
+            keys(h.cx, "escape ctrl-c");
+        }
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        assert!(!h.read(|view, _| view.is_live()));
+        h.fake().attach();
+        h.send(snapshot(
+            vec![user_prompt("now"), turn_one_started()],
+            turn_one(),
+            Vec::new(),
+        ));
+        h.choose();
+        assert!(!h.read(|view, _| view.is_live()));
+        assert_eq!(h.read(|view, _| view.transcript().turn()), turn_one());
+        assert!(h.editor_focused());
+        keys(h.cx, "escape ctrl-c");
+        h.fake().replay_complete();
+        settle(h.cx);
+        assert!(h.read(|view, _| view.is_live()));
+        h.send(turn_one_done());
+        h.send(user_prompt("later"));
+        h.send(DirectAgentOutput::TurnStarted {
+            turn: 2,
+            started_at_ms: 2,
+        });
+        assert!(
+            h.sent().is_empty(),
+            "no key crosses into the new attachment"
+        );
+        keys(h.cx, "escape");
+        assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+
+        // Leave the running turn on screen for another press while detached. The fake records even input
+        // that it would drop, so an attempt to use the stale attachment fails the test.
+        h.fake().detach(
+            Some(farhelm_proto::DetachCode::Stalled),
+            farhelm_proto::DETACH_REASON_STALLED,
+        );
+        settle(h.cx);
+        assert!(!h.read(|view, _| view.is_live()));
+        assert!(h.editor_focused());
+        keys(h.cx, "escape ctrl-c");
+        assert!(h.sent().is_empty());
+        app.quit();
+    }
+}
+
+/// Retirement must close the stream without sending the remembered interrupt, and the new view of the same
+/// agent must leave the next turn alone. The retired view can never send again, so whether it cleared the
+/// press internally is unobservable here.
+#[gpui::test]
+fn a_retired_surface_forgets_a_startup_interrupt(cx: &mut TestAppContext) {
+    let mut h = starting_agent(cx);
+    h.interrupt_startup_prompt("launch", "ctrl-c");
+    h.helm.break_channel();
+    settle(h.cx);
+    assert!(h.cx.update(|_, cx| h.session.read(cx).is_retired()));
+    assert!(!h.read(|view, _| view.is_live()));
+    assert_eq!(h.fake().received(), [FakeDirectAgentRequest::Close]);
+    h.helm.connect(vec![direct_sessions(), empty_preferences()]);
+    settle(h.cx);
+    h.session = test_support::current(&h.connection, h.cx).unwrap();
+    h.remount();
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.send(user_prompt("later"));
+    h.send(turn_one_started());
+    assert_eq!(h.read(|view, _| view.transcript().turn()), turn_one());
+    assert!(h.sent().is_empty());
+}
+
+// ---- Reconnecting with a prompt in flight ---------------------------------------------------------------------------
 
 /// Why: R-PXT0D: input is never resent. A prompt on its way when the connection drops may or may not have reached the
 /// agent; sending it again could run it twice, and dropping it silently loses the user's words. The view puts it back
@@ -2720,11 +3109,8 @@ fn the_ask_bar_names_only_the_keys_that_answer(cx: &mut TestAppContext) {
     assert!(texts.iter().any(|text| text == typed), "{texts:?}");
 }
 
-/// Why: the status line's hint names Escape's cancel only while there is a turn to cancel; offered when idle it
-/// promises something Escape does not do.
-///
-/// Spec: with no turn running the hint reads `Enter sends · Shift+Enter new line`; with a turn running it adds `· Esc
-/// cancels the turn`.
+/// The hint adds `Esc cancels the turn` once the transcript shows a running turn. Escape can interrupt a
+/// prompt earlier, but offering it on an idle session would promise a turn to cancel where there is none.
 #[gpui::test]
 fn the_status_line_offers_escape_only_while_a_turn_runs(cx: &mut TestAppContext) {
     let mut h = harness(cx);

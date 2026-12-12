@@ -228,13 +228,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   the agent starts. The argument comes from `opencode_model_argument` in `crates/farhelm-helm/src/launches.rs`. Plan:
   `plans/queue/opencode-model-choice.md`.
 
-- **Close the brief Escape / Ctrl+C dead window in ACP sessions.** Between the supervisor relaying a prompt and the
-  turn-start event reaching the desktop app, `DirectAgentView::cancel_turn` sees `self.transcript.turn().is_none()` and
-  drops Escape or Ctrl+C in an empty editor (a second press works once the turn starts). This window predates
-  `antigravity-acp-mid-turn-prompts` (#5283, #5284), which opens it more often because prompts go out immediately
-  mid-turn. Fix it so cancelling while a prompt is in flight before its turn-start event arrives cancels that prompt's
-  turn rather than doing nothing. Plan: `plans/queue/acp-early-cancel.md`.
-
 - **Fix the ACP 32-attachment limit uploading excess files and hiding refusal notes.** Surfaced by `acp-agent-ready-cue`
   (#5285, #5286, #5287): in `DirectAgentView` (`R-1S9PD` in `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`), the
   32-attachment cap (`DIRECT_AGENT_MAX_ATTACHMENTS`) is checked once per drop against existing chips only, so a drop

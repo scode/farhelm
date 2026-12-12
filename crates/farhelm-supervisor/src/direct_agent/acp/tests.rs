@@ -1684,14 +1684,80 @@ fn a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one() 
     );
 }
 
+/// ACP cancels by session, so the interrupt applies to the latest prompt
+/// even if the viewer has only seen an earlier one. Check the outgoing
+/// cancel before scripting the agent's reply, which on its own would end
+/// that turn anyway. These fixtures use session `s1` with no pending
+/// permission requests, so the cancel is the only message due.
+fn cancel_latest_prompt(agent: &mut Agent, turn: u64) {
+    let id = agent.expect_request("session/prompt");
+    assert_eq!(agent.driver.view().turn.map(|open| open.turn), Some(turn));
+    let from = agent.sent.len();
+    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    assert_eq!(
+        &agent.sent[from..],
+        [json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": "s1" } })]
+    );
+    agent.line(json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "cancelled" } }));
+    assert!(agent.events.contains(&DirectAgentOutput::TurnFinished {
+        turn,
+        stop_reason: StopReason::Cancelled,
+        finished_at_ms: agent.now,
+    }));
+}
+
+/// Why: the desktop sends an interrupt as soon as a prompt goes out, before
+/// it knows whether a turn has started (R-DBDAA). R-HCKBW promises that a
+/// cancel with no turn open does nothing and that a turn is cancelled once;
+/// a refusal or a second `session/cancel` would show the user a warning or
+/// send the agent noise for a press that did what it should.
+///
+/// Specified: on a ready, idle run a cancel is accepted, sends the agent
+/// nothing and produces no event. During a turn, a second cancel sends no
+/// second `session/cancel`.
+#[test]
+fn a_cancel_with_no_turn_open_does_nothing_and_a_turn_is_cancelled_once() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    assert!(agent.driver.view().turn.is_none(), "premise: no turn open");
+    let (sent, events) = (agent.sent.len(), agent.events.len());
+    agent
+        .input(DirectAgentInput::CancelTurn)
+        .expect("a cancel with no turn open is accepted");
+    assert_eq!(agent.sent.len(), sent, "nothing reached the agent");
+    assert_eq!(agent.events.len(), events, "no event and no warning");
+
+    agent
+        .input(DirectAgentInput::SendPrompt {
+            text: "go".to_string(),
+            attachments: Vec::new(),
+        })
+        .expect("prompt");
+    agent.expect_request("session/prompt");
+    assert!(
+        agent.driver.view().turn.is_some(),
+        "premise: a turn is open"
+    );
+    let from = agent.sent.len();
+    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    agent
+        .input(DirectAgentInput::CancelTurn)
+        .expect("second cancel");
+    let cancels = agent.sent[from..]
+        .iter()
+        .filter(|message| message["method"] == "session/cancel")
+        .count();
+    assert_eq!(cancels, 1, "sent {:?}", &agent.sent[from..]);
+}
+
 /// Why: tool calls a mid-turn prompt carried into the new turn are that
 /// turn's now, so cancelling it must end them too (R-7SXR6 says a cancel
 /// ends the commands the agent left running), or they would show running
 /// forever after the agent stopped them.
 ///
-/// Specified: after a prompt ends turn 1 with a tool call running, a cancel
-/// of turn 2 and the agent's cancelled answer end turn 2 as cancelled and
-/// report the carried call cancelled.
+/// Specified: after a prompt ends turn 1 with a tool call running, an
+/// interrupt goes to the agent on turn 2. When the agent answers that
+/// prompt, the driver reports both turn 2 and the carried call cancelled.
 #[test]
 fn cancelling_after_a_mid_turn_prompt_ends_the_carried_commands() {
     let mut agent = Agent::new(plan());
@@ -1700,22 +1766,12 @@ fn cancelling_after_a_mid_turn_prompt_ends_the_carried_commands() {
     agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
                           "title": "npm run dev", "kind": "execute", "status": "in_progress" }));
     agent.input(prompt("now check it")).expect("two");
-    let second = agent.expect_request("session/prompt");
-    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
-    agent.line(json!({ "jsonrpc": "2.0", "id": second, "result": { "stopReason": "cancelled" } }));
+    cancel_latest_prompt(&mut agent, 2);
     assert!(agent.events.contains(&DirectAgentOutput::ToolCallFinished {
         id: "t1".to_string(),
         outcome: ToolOutcome::Cancelled,
         body: None,
     }));
-    assert!(agent.events.iter().any(|event| matches!(
-        event,
-        DirectAgentOutput::TurnFinished {
-            turn: 2,
-            stop_reason: StopReason::Cancelled,
-            ..
-        }
-    )));
 }
 
 /// Why: a prompt sent mid-turn ends the open turn, which is only right
@@ -1817,7 +1873,9 @@ fn a_gap_releases_held_prompts_and_an_uncertain_turn_takes_one() {
 /// session opened, opening sends the initial prompt and then both others
 /// in the order they came, leaving turn 3 open, turns 1 and 2 finished,
 /// and nothing queued. The same start to an agent that takes prompts only
-/// between turns sends just the initial prompt.
+/// between turns sends just the initial prompt. An interrupt as soon as
+/// the session opens therefore cancels turn 3 in the first case and the
+/// launch turn in the second, even if the viewer saw only the launch.
 #[test]
 fn prompts_held_while_the_session_starts_follow_the_initial_prompt_in_order() {
     for (adapter, expected) in [
@@ -1842,14 +1900,11 @@ fn prompts_held_while_the_session_starts_follow_the_initial_prompt_in_order() {
         agent.answer("session/new", json!({ "sessionId": "s1" }));
         assert_eq!(prompts_sent(&agent), expected);
         assert_eq!(
-            agent.driver.view().turn.map(|turn| turn.turn),
-            Some(expected.len() as u64)
-        );
-        assert_eq!(
             agent.driver.queued_prompts().len(),
             3 - expected.len(),
             "the rest wait for their turns"
         );
+        cancel_latest_prompt(&mut agent, expected.len() as u64);
     }
 }
 
