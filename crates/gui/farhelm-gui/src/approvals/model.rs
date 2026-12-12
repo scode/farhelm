@@ -595,7 +595,7 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
                 },
             ));
             match launch {
-                Some(launch) => launch_facts(launch, Runs::Resume, &mut facts),
+                Some(launch) => launch_facts(launch, Runs::Restart, &mut facts),
                 None => facts.push(Fact::Words("resume command", "unknown to this helm")),
             }
         }
@@ -787,18 +787,19 @@ fn session_facts(role: Role, session: &ApprovalSession, facts: &mut Vec<Fact>) {
     });
 }
 
-/// Which of a launch's commands the approved action runs.
+/// Which operation the user is approving. A direct agent runs its start command for both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Runs {
-    /// A new session: the start command now, and the resume command a later Restart runs.
+    /// A new session. Show what runs now and what a later Restart can run.
     Start,
-    /// A restart: only the resume command.
-    Resume,
+    /// A plain Restart. Show only the command it runs.
+    Restart,
 }
 
 /// The Permissions row, launch choices and commands come from the launch the helm resolved for this card.
-/// A later plain Restart can run the resume command without another check against the agent YOLO rule, so a
-/// launch card shows that command too. The one-time conversation choice belongs to the request (see [`facts`]).
+/// A later plain Restart skips the agent YOLO check, so the launch card also shows what Restart runs. For
+/// a direct agent that's the same command, with the conversation supplied over the protocol. The one-time
+/// conversation choice belongs to the request (see [`facts`]).
 fn launch_facts(launch: &SessionLaunch, runs: Runs, facts: &mut Vec<Fact>) {
     facts.extend(Chips::of(launch, false, Detail::Launch(runs)).map(Fact::Permission));
     match launch {
@@ -821,10 +822,18 @@ fn launch_facts(launch: &SessionLaunch, runs: Runs, facts: &mut Vec<Fact>) {
                     &farhelm_proto::join_permission_flags(words),
                 ));
             }
-            if runs == Runs::Start {
+            let protocol_resume = launch.resumable_without_cli_template();
+            if runs == Runs::Start || protocol_resume {
                 facts.push(boxed("command", &launch.display_command()));
             }
-            facts.push(resume(launch));
+            facts.push(if protocol_resume {
+                Fact::Words(
+                    "restart",
+                    "runs this command, then asks the agent to resume the conversation over its protocol",
+                )
+            } else {
+                resume(launch)
+            });
         }
         SessionLaunch::Command(command) => {
             if runs == Runs::Start {
@@ -847,7 +856,7 @@ fn launch_facts(launch: &SessionLaunch, runs: Runs, facts: &mut Vec<Fact>) {
     }
 }
 
-/// The launch's resume command in a box, or the app's "none".
+/// Only for launches that need a separate command to resume. For those, no command means no resume.
 fn resume(launch: &SessionLaunch) -> Fact {
     launch
         .display_resume()
@@ -1044,11 +1053,11 @@ impl Chips {
         let trust = selection.and_then(|selection| selection.workspace_trust);
         let trust_description = match (trust, detail) {
             (Some(true), Detail::Launch(Runs::Start)) => Some(TRUSTED_WORKSPACE),
-            (Some(true), Detail::Launch(Runs::Resume)) => Some(STORED_TRUSTED_WORKSPACE),
+            (Some(true), Detail::Launch(Runs::Restart)) => Some(STORED_TRUSTED_WORKSPACE),
             _ => None,
         };
         let action_description = match (kind, detail) {
-            (ChipKind::Yolo, Detail::Launch(Runs::Resume)) => {
+            (ChipKind::Yolo, Detail::Launch(Runs::Restart)) => {
                 Some("Plain Restart is exempt from the host's YOLO launch rule")
             }
             (ChipKind::Yolo, Detail::Prompt) => {

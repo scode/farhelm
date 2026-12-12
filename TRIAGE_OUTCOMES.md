@@ -1,18 +1,5 @@
 # Triage outcomes
 
-## trailing-acp-approval-cards-hide-restart-command.md
-
-- Outcome: `fix code`.
-- Assessment: Antigravity (ACP) Launch and Restart approvals say there’s no resume command. Restart omits the command,
-  wrapper and any YOLO flag. Partly correct. ACP resumes through its protocol, so there is no separate resume command
-  (R-Q5K2X). Restart reuses the start command, but the card shows that command only on Launch.
-- Decision: Show the full command and explain how Antigravity resumes the conversation. The maintainer requires “a gate
-  on actual complexity”.
-- Completion criteria: Show the full stored command on Restart and explain protocol resume on both cards. Test wrapped
-  and YOLO launches. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
-  plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/agent-launch-and-mode.md`.
-
 ## trailing-direct-agent-mode-update-bypasses-guarded.md
 
 - Outcome: `fix code`.
