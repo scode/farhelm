@@ -31,6 +31,16 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Plan decisions to revisit
 
+- **Revisit approving the Grok Build 2.x Restart evidence rules.** On 2026-12-12 the landing monitor answered the
+  `grok-build` plan's block on your behalf. To reopen a Grok Build 2.x session's own conversation on Restart, Farhelm
+  must verify the saved conversation and the process that reported it before stopping the agent, and 2.x saves and
+  reports differently from 1.x. The monitor approved the executor's proposed product rule changes (R-MJ1HM, R-BJG3D,
+  R-ZWC3B): Farhelm may check two saved session records (metadata and the session database) found relative to the exact
+  transcript path the hook reports, and a report counts only when the reporting backend's private `--listen` socket is
+  bound to the Grok invocation that started it and that invocation carries `--no-leader`. Restart stays refused when
+  either check fails, which also happens whenever Grok changes that layout until Farhelm catches up. The alternative was
+  deferring the switch to 2.x, which drops Restart. Plan: `plans/queue/grok-build.md`.
+
 - **Revisit letting the `Agent ready` row come back after a reconnect.** On 2026-12-11 the landing monitor answered the
   `acp-agent-ready-cue` plan's block on your behalf. The plan adds an `Agent ready` row that stands in a direct-agent
   session (Antigravity) until the first turn begins, a rule you approved word for word (R-0STE1). The executor added an
