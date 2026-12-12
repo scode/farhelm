@@ -8,3 +8,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`acp-attachment-limit`](reports/acp-attachment-limit.report.md) landed 2026-12-12 in #5301: Refuse the entire drop or paste when it exceeds the ACP attachment limit
 - [`opencode-model-choice`](reports/opencode-model-choice.report.md) landed 2026-12-12 in #5302: Fix OpenCode 2.x startup with a chosen model
 - [`grok-build`](reports/grok-build.report.md) landed 2026-12-12 in #5306: Offer Grok Build 2.x as a separate agent and keep existing Grok sessions
+- [`visible-control-actions`](reports/visible-control-actions.report.md) landed 2026-12-12 in #5310, #5311, #5320, #5324, #5328: Use the action shown in settings and launch dialogs

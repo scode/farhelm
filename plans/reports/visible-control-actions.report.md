@@ -101,3 +101,84 @@ deleting the current version of a named template into its summary. No product de
 Reviewers also found older summaries that omit details about protected routes, legacy template editing, sandbox
 warnings, failure messages and timeouts. Those behaviors are unchanged. The full findings are in
 `plan/visible-control-actions`.
+
+### Landing
+
+#### What landed with it
+
+This plan was the round's only one. Since its stack was based, main gained only queue bookkeeping, so the rebase left
+the five PRs byte for byte as reviewed. Every earlier desktop landing in these areas (the Grok Build 2.x choice,
+Cursor's retirement, the Antigravity series) was already in the stack's base. Its tests expect the behavior of two of
+them, the Grok Build 2.x choice's label and Cursor's refusal in Replace with, and both still hold.
+
+#### Fixes made at landing
+
+One wording fix, no code change. The prompt module's rule on what Enter and Escape do after a confirmed action such as a
+deletion fails (R-VMEW7) said in its summary that Escape dismisses the question, while its detail and the plan's
+approved wording both say that this holds only once the attempt has settled. Read alone, the summary contradicted the
+neighboring rules that keep a busy question open. The landing added "Once the attempt has settled" to the summary, in
+the retry clarification's PR (#5311). It is a module rule rather than a product rule, so it did not need your approval.
+
+#### Review
+
+The cross-plan review found no interaction with anything on main. The two spec-compliance reviewers each checked the
+stack against half of the rules it touches:
+
+- The one product rule file the plan edits, the Templates part, keeps its meaning: the Delete rule's summary gains a
+  sentence its detail already had, and the part's introduction is reworded. Neither needed your approval.
+- The prompt and template module rule changes are the ones the triage decisions asked for, and each is true of the code.
+- One reviewer found the wording problem fixed above. Nothing else needed a fix or your decision.
+
+#### Possible follow-ups
+
+- A queued triage outcome, "Enter on a start row that disappeared is silently ignored", says this plan would not add the
+  message about the vanished choice. That text is now out of date: this plan made Restart with show the message. New,
+  Clone and Replace with still ignore that Enter silently, and an existing test checks for that silence, so the fix must
+  update it. Whoever executes that outcome should reuse Restart with's approach for the other three modes rather than
+  build a second one.
+- The report's open question about Restart's button stands, and no queue item tracks it yet: a click on a Restart button
+  drawn unavailable could still restart a working agent with a draft that a template finished repairing before the
+  screen redrew. Replace with is now guarded against the same race. Worth recording as review feedback.
+- Two queued plans touch the same launcher code: safe-session-replacement (protecting sessions and tabs during Delete
+  and Replace, being executed now) and agent-launch-and-mode (showing what will launch and enforcing Guarded mode,
+  pending). After this plan, a press in the launcher acts only on what the user was shown. Any new launcher control
+  those plans add must follow the same rule, or its press will silently do nothing in Replace with and Restart with.
+  Whoever lands them should check for that.
+- A desktop porting note, `docs/gpui/parity/templates-and-quick-launch.md`, still says Delete's label can be trusted
+  because a click always acts on the screen that drew the button. This plan showed that isn't enough when Save finishes
+  just before the press. Optional rewording.
+- `TRIAGE_OUTCOMES_ARCHIVE.md` is unformatted on main, so `dprint check` fails on main and on every PR that touches it.
+  Reformatting it is a change to an append-only file, which is yours to allow.
+
+#### Checks
+
+The stack was checked at its rebased tip (`844f6a83`), before the landing's wording fix in the prompt module's rules
+(above). The heads that merged differ from that tip only in that sentence and in queue bookkeeping under `plans/`, none
+of which any test reads.
+
+Run on the test worker, an arm64 (aarch64) Ubuntu machine:
+
+- `cargo clippy -p farhelm-gui --all-targets -- -D warnings`: passed;
+- the desktop app's unit tests, through the recorder (`cargo nextest run -p farhelm-gui --lib`): run
+  e5238d77-0acd-4cbe-a8a3-2c0d04156887, 3,934 passed, with the four tests that need the software renderer or write
+  harness marks left ignored as usual;
+- the desktop app's end-to-end smoke (`python3 -B scripts/gui-e2e-smoke.py`), which drives Settings, the launcher,
+  Restart and Replace in the real app: run a74da179-91c2-4342-b667-0b2fdb6919f3, 48 of its 49 steps passed, as in the
+  executor's run. The paste step was skipped, as on every Linux run, because headless Mutter never gives the app the
+  clipboard.
+
+No test printed a runtime `SKIPPED`.
+
+Run locally at the same tip: the screenshot goldens (`python3 scripts/check-gui-goldens.py`), run
+b8f73c60-6462-496e-9c24-a86136f5b496, matched; `python3 -B scripts/spec-for check`: 0 errors, also after the wording
+fix; `cargo fmt --all -- --check`, `python3 releasing/check-changelog.py format` and the test-sleep check
+(`python -B scripts/check-test-sleeps.py`): passed; `python3 scripts/check-agents-md.py`: 0 errors and the one warning
+main already has. `dprint check` passed on every changed Markdown and TOML file except `TRIAGE_OUTCOMES_ARCHIVE.md`,
+which is already unformatted on main. The stack only appends to it: formatting main's archive and then appending the
+five entries unchanged gives a clean file, so the failure comes from main, not from the plan, as the report says.
+
+Reused: nothing from the executor's runs. They were taken at earlier revisions; the runs above cover the same ground at
+the tip.
+
+Skipped: the Rust workspace tests outside the desktop app, since no other crate changed; the Linux app lifecycle run,
+since startup and quit did not change; and a Mac run, since nothing platform-specific changed.
