@@ -13,7 +13,7 @@ parts guard sensitive promises: credential delivery to terminals (m12/f11), neve
 
 ## Details
 
-Bucket: `other`. From the trailing review of `b2d540a8..0707b891` (run bfc60e63-3574-41fe-ad2f-3f5afa0bed46). The 29
+Bucket: `other`. From the trailing review of `b2d540a8..0707b891` (run bfc60e63-3574-41fe-ad2f-3f5afa0bed46). The 28
 sections below are the reviewers' records, copied from their findings logs; line numbers are against the reviewed commit
 each names (the tip above unless a section says otherwise).
 
@@ -776,8 +776,7 @@ possible_cover: none known
 ### Under-declared `implements` for the container and sandbox session parts
 
 Reviewer record `p04/f3` (finding, narrowed); location: crates/farhelm-helm/src/manager/CONTRACT.md:5;
-crates/gui/farhelm-gui/src/hosts/CONTRACT.md:5; crates/farhelm-helm/src/store/CONTRACT.md;
-crates/farhelm-helm/src/provisioning/CONTRACT.md:5.
+crates/gui/farhelm-gui/src/hosts/CONTRACT.md:5; crates/farhelm-helm/src/store/CONTRACT.md.
 
 Title: Under-declared `implements` for the container and sandbox session parts
 
@@ -802,8 +801,6 @@ resolve to that module with `scripts/spec-for <path>`):
   and R-HH78C (hosts/environment_tests.rs), R-9953G and R-0AT2H (hosts/environment_tests.rs, hosts/menu/tests.rs).
 - crates/farhelm-helm/src/store (lacks environments-sandbox-sessions): R-QNERE, R-708AY, R-TDR5H (store.rs tests, schema
   89 seal memory).
-- crates/farhelm-helm/src/provisioning (lacks environments-containers): R-778KG, R-RQ73C, R-0Z07M
-  (provisioning/session_launch_failure_tests.rs).
 
 `.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Manifest honesty), says `implements` means the module
 can change whether the part's promises hold and asks reviewers to report under-declaration because it is invisible to
@@ -879,35 +876,6 @@ proposed_drop: none
 
 possible_cover: the m-sup group may record the same manifest gaps; f1's remainder is the same kind of defect for
 service/status.
-
-### The helm provisioning module's manifest does not claim host-operation-waits, though its code and tests carry two of that part's rules.
-
-Reviewer record `p06/f4` (finding); location: crates/farhelm-helm/src/provisioning/CONTRACT.md:5.
-
-Reviewer's TLDR: spec-for routes a change by the parts a module implements. So a change to provisioning's run admission,
-host locks or removal path does not bring in host-operation-waits as must-read, although that part constrains exactly
-those paths. The cross-host wait in f3 is the kind of regression that routing would miss.
-
-crates/farhelm-helm/src/provisioning/CONTRACT.md:5 implements hosts-provisioning, hosts-supported-setup,
-hosts-connection, durability-and-upgrades, environments-*, destructive-consent, security, tensorlake-hosts, hosts-ui and
-environments-credentials, but not host-operation-waits. Every enforced_by test of R-AHFM9
-(CONTRACT/host-operation-waits.md:106-110) is provisioning's:
-provisioning/tests/automatic_sign_in.rs::waiting_for_setup_sign_in_does_not_stall_other_hosts_and_ready_runs_update. Two
-of R-09A25's three (lines 112-116) are too: provisioning.rs::removal_refuses_during_a_run_and_purges_after_it and
-provisioning/session_launch_failure_tests.rs::a_container_host_removal_answers_at_the_reply_bound_and_finishes_after.
-The behaviour lives in provisioning as well: the per-host provision lock, run_slots and plan_slots in
-provisioning/service.rs, and removal's refuse-while-running. Eleven other module CONTRACTs list host-operation-waits,
-including helm tensorlake, manager, sessions and session_list. How to verify: compare the manifest with the enforced_by
-lines above. Fix: add host-operation-waits to provisioning's implements, then run spec-for check.
-
-Reviewer's suggested bucket: other.
-
-Confidence: confirmed (manifest text against enforced_by paths). Whether spec-for check flags this omission was not run;
-the brief allows only read-only work.
-
-proposed_drop: none.
-
-possible_cover: none known.
 
 ### Under-declared implements: changes to the keymap or the pill slot do not route the templates-quick-launch part.
 

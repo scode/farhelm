@@ -12415,14 +12415,14 @@ if gate.exists():
         }
     }
 
-    /// Final removal runs after the supervisor job is gone, so an unrelated
-    /// ambiguous Mac mount line must not strand the installation halfway
-    /// through uninstall. Drive the actual backend over the existing local
-    /// SSH stand-in: a positive nested mount first proves the guard is active,
-    /// then an unrelated ambiguous volume permits deletion of the owned tree.
+    /// Planning and confirmation share an inspection. Final removal checks
+    /// again after the job is gone. Neither may let a failed listing clear
+    /// the directory for removal. Even a listing that names other volumes
+    /// might have missed one whose files would be deleted. An unrelated
+    /// ambiguous name on a successful listing must still allow uninstall.
     #[cfg(target_os = "linux")]
     #[farhelm_testtrace::test]
-    async fn mac_uninstall_final_removal_skips_unrelated_ambiguous_mounts() {
+    async fn mac_uninstall_checks_mounts_at_inspection_and_removal() {
         let root = tempfile::tempdir().unwrap();
         let bin = root.path().join("bin");
         let lib = root.path().join("lib");
@@ -12433,6 +12433,12 @@ if gate.exists():
             .await
             .unwrap();
         write_fake_tool(&bin, "uname", "printf '%s\\n' Darwin").await;
+        write_fake_tool(
+            &bin,
+            "launchctl",
+            "printf '\\tpath = %s/job.plist\\n' \"$HOME\"",
+        )
+        .await;
         let system = SystemBackend {
             launcher: Arc::new(FixtureHomeLauncher {
                 home: root.path().to_path_buf(),
@@ -12441,6 +12447,11 @@ if gate.exists():
             ..test_system_backend(root.path())
         };
         let target = ProvisioningTarget::ssh("scripted.example");
+        let asked = [lib.as_path()];
+        let inspect =
+            || system.inspect_uninstall(&target, "io.farhelm.test", Some("user/501"), &asked, &lib);
+
+        // Establish that both scripts see the fixture's mount table.
         let nested = format!("disk on {}/nested (apfs)", lib.display());
         write_fake_tool(
             &bin,
@@ -12448,6 +12459,8 @@ if gate.exists():
             &format!("printf '%s\\n' {}", shell_words::quote(&nested)),
         )
         .await;
+        let inspection = inspect().await.unwrap();
+        assert!(inspection.mounts.contains(&lib.join("nested")));
         let failure = system.remove_directory(&target, &lib).await.unwrap_err();
         assert!(
             failure
@@ -12456,12 +12469,25 @@ if gate.exists():
         );
         assert_eq!(tokio::fs::read(&kept).await.unwrap(), b"owned installation");
 
+        for script in ["exit 1", "printf '%s\\n' 'disk on / (apfs)'; exit 1"] {
+            write_fake_tool(&bin, "mount", script).await;
+            let inspection = inspect().await.unwrap_err();
+            let removal = system.remove_directory(&target, &lib).await.unwrap_err();
+            for failure in [inspection, removal] {
+                let error = failure.rendered();
+                assert!(error.contains("cannot list mounted volumes"), "{error}");
+                assert!(error.contains("Remove in Hosts"), "{error}");
+            }
+            assert_eq!(tokio::fs::read(&kept).await.unwrap(), b"owned installation");
+        }
+
         write_fake_tool(
             &bin,
             "mount",
             "printf '%s\\n' 'disk on /Volumes/Backup (old) (apfs)' 'disk on /Volumes/Backup on old (apfs)'",
         )
         .await;
+        assert!(inspect().await.unwrap().mounts.is_empty());
         assert!(matches!(
             system.remove_directory(&target, &lib).await.unwrap(),
             ActionOutcome::Completed

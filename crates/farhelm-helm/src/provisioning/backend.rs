@@ -3307,11 +3307,10 @@ impl ProvisioningBackend for SystemBackend {
     /// octal escape), then the mount points at or below
     /// each asked path's two spellings ([`MOUNT_POINTS_SH`], or on a Mac
     /// [`super::macos::MAC_MOUNT_POINTS_SH`]), ended by an empty field. A
-    /// failing `systemctl show` or an unreadable Linux mount table fails the
-    /// whole command rather than reading as empty values; a Mac's mount check
-    /// is best effort and reports no mounts when its table cannot be read or
-    /// parsed. `readlink -f`
-    /// rather than `realpath`: both GNU and BusyBox provide it.
+    /// failed service inspection or mount listing fails the whole command
+    /// on either platform. On a Mac, a successful listing can still have
+    /// ambiguous lines that the parser skips. The resolver uses `readlink -f`
+    /// because GNU and BusyBox both provide it.
     async fn inspect_uninstall(
         &self,
         target: &ProvisioningTarget,
@@ -3760,9 +3759,8 @@ canonical_path() {
 /// Field 5 of `/proc/self/mountinfo` is a resolved path with `\ooo` octal
 /// escapes for space, tab, newline and backslash, decoded here through
 /// `printf %b`'s `\0ooo` form so it compares with `readlink -f` output.
-/// This is the Linux check: an unreadable mount table fails the caller
-/// rather than reading as "no mounts". A Mac uses
-/// [`super::macos::MAC_MOUNT_POINTS_SH`] instead, which is best effort.
+/// An unreadable mount table fails the caller on both platforms. A Mac
+/// uses [`super::macos::MAC_MOUNT_POINTS_SH`] to parse its native listing.
 const MOUNT_POINTS_SH: &str = r#"mount_points() {
     [ -r /proc/self/mountinfo ] || {
         printf '%s\n' 'cannot read the mount table /proc/self/mountinfo' >&2

@@ -51222,3 +51222,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   explicitly so readers keep the file private.
 - Execution: implemented in `llpvzkqtsqywkmrtmqtomntxnpnpryss` on `plan/host-credentials-and-cleanup/03-launch-file`
   ([#5318](https://github.com/scode/farhelm/pull/5318/changes)).
+
+## trailing-mac-uninstall-mount-guard-off-when-mount-fails.md
+
+- Outcome: `fix spec+code`.
+- Assessment: When uninstalling from a remote Mac, a failed mount listing can let removal delete files on a volume
+  mounted inside Farhelm's installation folder. Confirmed. Planning, confirmation and final removal use the same Mac
+  check. It reports success with no mounts on failure, even with partial output. R-KKKEH describes this only in detail.
+  A test requires it.
+- Decision: Stop uninstall when that check fails, as on Linux. Leave the separate handling of ambiguous folder names
+  alone. The maintainer requires “a gate on actual complexity”.
+- Completion criteria: Require refusal on a failed listing in R-KKKEH, as Linux does under R-2JS9V. Test both stages and
+  retain separate handling for ambiguous names. If execution reveals significant complexity the plan didn’t anticipate,
+  use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: implemented in `nznvqtxwrzorxxxltsrkzqvmpzptyrlw` on `plan/host-credentials-and-cleanup/04-mac-mounts`
+  ([#5322](https://github.com/scode/farhelm/pull/5322/changes)).
