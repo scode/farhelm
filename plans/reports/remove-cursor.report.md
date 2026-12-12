@@ -104,3 +104,94 @@ forwarding a spawn to the helm.
 
 All three reviewers of the rebased PR and whole stack at `1f9945c7` found no unresolved violation or missing approval.
 The remaining wording issue about conversation recovery is listed above.
+
+### Landing
+
+#### What landed with it
+
+This plan landed first in a round of three. The other two change the directly integrated Antigravity (ACP) agent:
+`/clear` now discards prompts still waiting to be sent (`acp-clear-queue`, #5298), and Escape and Ctrl+C can interrupt a
+turn right after a prompt is sent (`acp-early-cancel`, #5299). Since this plan's PR was last rebased by its executor,
+main gained only plan bookkeeping and one TODO entry. An independent cross-plan review and the landing spec reviews
+found no interaction: this plan touches no direct-agent code and no rule the two ACP plans rely on. The ACP plans also
+edit the session-list docs page and the shared spec history file, in separate paragraphs and entries.
+
+#### Fixes made at landing
+
+Rule text, one code comment and spec history, from the spec-compliance review. Nothing changes what Farhelm does:
+
+- The launch rule that decides which templates can be marked ⚡ or launched directly (R-M72RW) still said only the
+  choice on the template's active tab (Agent or Command) counts. The plan made a saved Cursor choice fail that check on
+  either tab, even when a template applied after it would replace that choice. The plan wrote this into the Cursor rule
+  (R-WQSFF) but left R-M72RW's summary unchanged. That summary now says so, the plan's Cursor template test is listed as
+  enforcing it, and the launch module's spec history records the change.
+- A code comment that restated the product rule about clearing an existing ⚡ mark now cites that rule (R-W7W3F)
+  instead.
+
+#### Review
+
+Three spec-compliance reviewers each checked the change against a third of the rules it touches. Apart from the two
+fixes above, which a reviewer re-checked after they were made, every finding is for the record only, and every
+product-rule edit matches the wording you approved. Two you may want to look at:
+
+- The plan also rewords the session-list rule for bulk Restart and Replace (R-CH7N8), which was not on the list of rule
+  changes you approved at planning. It now says bulk Restart and Replace use plain Replace only where it is offered.
+  That leaves out Cursor sessions, which get only Replace with…, and the batch never chooses that for you. The approved
+  rules about plain Replace already decide this, and the reviewer reads the edit as a restatement, not a change of
+  meaning. Say if you read it differently.
+- Unlisted edits to five other rules (R-QJK5S, R-MT5QX, R-QWZHF, R-W7W3F, R-CA47T) reword them, or move into their
+  summaries what their details or the code already did. None changes behavior.
+
+#### Possible follow-ups
+
+The report's open questions stand: the frozen Overview illustration still names Cursor, and one upgrade rule's summary
+is broader than its detail about which conversations can be recovered. A reviewer also suggested an end-to-end helm test
+that sends a sandbox create with a Cursor launch and checks it is refused with nothing registered (R-HGDWZ); the plan's
+tests check the launch validation that refusal relies on, not the full request.
+
+#### Checks
+
+The round's three plans were checked together at `7dd82ff8`, the tip of the stack that holds all three, before the fixes
+made at landing. Those fixes differ by plan. The Cursor plan's fixes change only rule text, a code comment and spec
+history. The `/clear` plan's fixes change only rule text and spec history. The early-interrupt plan's fixes change rule
+text and a doc comment, and add one supervisor test. The checks listed below as run at the final tip cover them; no
+other check needed repeating.
+
+Run on the maintainer's SSH test worker, an arm64 (aarch64) Ubuntu machine, at the stack's tip before the landing fixes:
+
+- the Rust workspace tests except the desktop app crate, through the recorder
+  (`cargo nextest run --workspace --exclude farhelm-desktop`): run 66e94a39-2587-4bcb-8a59-e153e9d183b9, 9849 passed;
+  nextest skipped 162 more without running them, the repository's ignored and opt-in tests. The one runtime skip is the
+  login-zsh protocol test, since the worker has no zsh. A first attempt (run 3de08a61-af44-459f-9271-6cfc3418e44e) never
+  reached a test: the worker's compiler was killed while building the desktop GUI crate's tests, most likely for lack of
+  memory. The rerun built the test binaries first with two parallel jobs, then ran the same selection;
+- the desktop app's end-to-end smoke (`scripts/gui-e2e-smoke.py`, through the recorder): run
+  56feba35-6049-402d-ae99-cbf9f8200114, 48 steps passed and the clipboard paste step skipped, as it always does on
+  headless Linux;
+- `cargo clippy --all-targets` and `cargo clippy -p farhelm --bins`, with warnings not treated as errors: passed, with
+  one warning, an unused notification settings method in the helm that main already has.
+
+Run on the worker at the final tip, for the early-interrupt plan's added test: the supervisor's direct-agent unit tests,
+through the recorder (`cargo nextest run -p farhelm-supervisor --lib -E 'test(/^direct_agent::/)'`): run
+04cfd228-99a7-4dfc-a632-e36377387b4a, 110 passed, the new test among them; and
+`cargo clippy -p farhelm-supervisor --all-targets -- -D warnings`: passed.
+
+Run locally: the desktop app's screenshot goldens (`python3 scripts/check-gui-goldens.py`, through the recorder), at the
+tip before the landing fixes, which change no drawing code: run cc52578d-708f-4fc4-bcb9-999986819f63, passed; and the
+docs website build (`bun run build`), which the fixes do not touch: passed. At the final tip:
+`python3 -B scripts/spec-for check` (0 errors), `cargo fmt --all -- --check`, `dprint check` on every Markdown, MDX,
+JSON and TOML file the round touches, `python3 releasing/check-changelog.py format`, the test-sleep check
+(`python -B scripts/check-test-sleeps.py`), and the self-tests of the launch-program harness, the drift runner and the
+screenshot batch (`scripts/test-gui-agent.py`, `scripts/test-run-harness-drift.py`,
+`scripts/test-gui-screenshot-batch.py`), since Cursor's removal touches what they list: passed.
+`python3 scripts/check-agents-md.py` reports 0 errors and one warning, a stale heading citation in the triage archive
+that main already has; main's errors were stale citations that the Cursor plan fixed.
+
+Reused: the runs before the landing fixes, listed above, at the final tip. The fixes change no code those runs
+exercised, apart from the one supervisor test, which ran again at the final tip. The plans' own reports list their
+earlier runs; the round's runs above repeat or supersede them, except the Cursor plan's Linux app lifecycle run, which
+this round did not repeat.
+
+Skipped: the desktop app crate's tests, since no plan changes that crate; the Linux app lifecycle run, since the Cursor
+plan's report already covers its restart behavior there, the rebase changed nothing on that path, and neither ACP plan
+touches the app's startup; and every live agent run, since live runs spend vendor turns and are opt-in.
