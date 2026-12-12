@@ -18,11 +18,6 @@ consequences.
   paths carried on the permission request (and snapshots can trim referenced tool calls), hiding part of what the user
   approves. A mid-turn send can leave an earlier diff on screen when approving changed work.
 
-- [`trailing-direct-agent-unbounded-intents-brick-checkpoint.md`](trailing-direct-agent-unbounded-intents-brick-checkpoint.md)
-  — A burst of over 4,096 unhandled agent requests can produce a checkpoint that Farhelm later refuses to read on
-  reconnect or supervisor restart, stranding the session so it can only be deleted (borderline `highest`/`high`).
-  Automatic replies can still exhaust the space reserved for a recoverable checkpoint.
-
 - [`trailing-direct-agent-reload-skips-launch-records.md`](trailing-direct-agent-reload-skips-launch-records.md) —
   Supervisor reload never checks agent-host launch records when the stored host address is empty, stranding live
   direct-agent hosts across crashes, keyed retries, or ambiguous restarts until a later Restart kills them (borderline
@@ -249,9 +244,6 @@ consequences.
 
 - [`trailing-clear-stale-click.md`](trailing-clear-stale-click.md) — If a click reaches the previous menu after
   reconnect, it can clear the replacement conversation.
-
-- [`trailing-checkpoint-held-batch.md`](trailing-checkpoint-held-batch.md) — A long conversation ID repeated across held
-  prompts can leave a checkpoint too large to read on reconnect.
 
 - [`trailing-slash-default-live.md`](trailing-slash-default-live.md) — Enter can run a different default command when
   the agent updates the list before redraw.
@@ -654,8 +646,8 @@ consequences.
   launcher and session-row permission tooltips append an empty 'Flags: ' line.
 
 - [`trailing-direct-agent-acp-protocol-parsing-and-limits.md`](trailing-direct-agent-acp-protocol-parsing-and-limits.md)
-  — ACP driver resolves effort before model config updates, mishandles JSON `null` fields in wire parsing, leaves
-  `sessionId` unbounded/empty-permitting, and omits overflow/ID checks on checkpoint restore.
+  — ACP driver resolves effort before model config updates, mishandles JSON `null` fields in wire parsing, leaves an
+  empty or missing opening `sessionId`, and omits overflow/ID checks on checkpoint restore.
 
 - [`trailing-direct-agent-core-edge-cases.md`](trailing-direct-agent-core-edge-cases.md) — Direct-agent core lets closed
   stdout overwrite startup errors, allows duplicate mode IDs to exceed the 1 MiB snapshot bound, and keeps feeding

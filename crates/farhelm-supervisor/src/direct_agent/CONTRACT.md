@@ -1,7 +1,7 @@
 +++
 summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity (ACP)), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host"]
-implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts","destructive-consent"]
+implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts","destructive-consent","host-operation-waits"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/direct_agent.rs"
@@ -175,7 +175,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   reading applies. A recorded launch error still shows Error (R-BDDCN).
 - R-PS4ZX: A checkpoint fits the host's 16 MiB slot with room to spare: the transcript, bounded (2 MiB, 8192 events),
   drops its oldest events first, marking the drop, and is shed first; messages not yet written to the agent are bounded
-  too, and new input is refused past the bound (detail).
+  too: near the bound new input is refused and the agent's output waits unread in its host's journal (output the journal
+  trims meanwhile is a gap, R-2G0T3) until the agent reads enough of its input (detail).
 
 **What the user does reaches the agent once**
 
@@ -194,7 +195,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-A6JEC: Mode, model and effort apply before the first turn, and a conversation clear applies a Guarded launch's
   asking mode and the model and effort in use to the new conversation (R-BWGME); a named conversation continues by
   resume or load, else the named start or Restart fails and opens no new one; while the session's run advertises
-  neither, it captures nothing new, an earlier capture is kept, and no Restart of that launch is offered (detail).
+  neither, it captures nothing new, an earlier capture is kept, and no Restart of that launch is offered; a conversation
+  whose ID is over 128 bytes fails the start, and a saved run holding one takes no further work (detail).
 - R-GB1W8: An agent update this build does not handle shows once as a dim notice and is never fatal; an unhandled agent
   request is refused (detail).
 - R-3CZP5: An unrestricted mode latches YOLO for the run, which a conversation clear keeps; a Guarded launch that cannot
@@ -324,16 +326,38 @@ budget (12 MiB) stays well below that. A checkpoint that would exceed its budget
 checkpointing: the oldest transcript, which is only display history, is shed until it fits, ahead of the state the
 agent's protocol needs. A single event is cut to fit its own bound.
 
-Messages not yet written to the agent are bounded too (2 MiB and 4096 messages): while the agent is not reading its
-input, the runtime refuses new input from a viewer or another agent, saying so, once their bytes pass the bound or fewer
-than 64 messages of room remain. The room is for the held prompts one step can let go (at most 16, whether a permission
-answer, a turn's end, an output gap or a finished conversation clear releases them), one prompt more, and the replies
-the agent's own requests need meanwhile, so no checkpoint records more than a later runtime can read (R-HADPJ). An agent
-that takes a prompt mid-turn gets each prompt at once, outside R-D4659's queue, so this bound is what limits a flood of
-them.
+Messages not yet written to the agent are bounded too (2 MiB and 4096 messages), whoever makes them: a viewer or another
+agent, and the driver's own replies to the agent's requests. Every step that can make messages (a line of the agent's
+output, an output gap, the last line when its output closes, the protocol's start, a viewer's input) is taken only while
+room for the driver's worst case for one step remains under both bounds. For ACP that worst case is a message of the
+step's own, a cancel, an answer to each of the 8 permission requests it may hold, and the 16 held prompts one step can
+let go (a permission answer, a cancel, a turn's end, an output gap, the session opening or a finished conversation clear
+releases them), whose size the queue's 128 KiB bounds; the conversation ID they carry is held to 128 bytes (R-A6JEC). So
+no checkpoint records more than a later runtime can read (R-HADPJ). An agent that takes a prompt mid-turn gets each
+prompt at once, outside R-D4659's queue, so this bound is what limits a flood of them.
+
+Without that room, a viewer's or another agent's input is refused, saying the agent is not reading its input. The
+agent's output instead waits: the runtime stops at the first line it cannot take, its line assembly exactly as it was,
+and takes nothing more of what the host sends (output, gaps, the agent's exit, its streams closing) while it keeps
+settling what the host reports written and keeps writing the waiting messages in order, so the record drains as the
+agent reads. Viewer input is refused while the output waits, so it cannot keep the record from draining. Once the
+waiting messages are down to half of the room one step leaves under each bound, the runtime checkpoints where it stopped
+and reads the host's journal again from there (agent host R-00SKY, R-7ZG3F), on the same state, with its viewers still
+attached: every request is answered once, none twice, and output the journal trimmed meanwhile is an ordinary gap
+(R-2G0T3). A checkpoint taken while the output waits stands where it stopped, so a runtime that adopts it reads on from
+the same line. An agent that stops reading for good leaves its output waiting; once its input closes (the agent ended,
+and nothing it started still holds its stdin), the host discards the waiting messages, each discarded message is
+reported lost (R-650Q4), and the rest of the output, the exit included, is read. After a flood that can be many
+warnings, and the transcript's bound may push older history out for them.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::input_is_refused_before_unwritten_messages_outgrow_a_checkpoint,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::agent_output_waits_at_the_first_line_without_room_under_either_bound,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_step_that_lets_every_held_prompt_go_waits_for_room_for_all_of_them,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_while_output_is_deferred_comes_again_when_it_resumes,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_last_line_without_room_waits_with_the_closing_and_the_exit_behind_it,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_flooding_agent_is_read_again_once_it_reads_its_input,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::no_step_sends_more_than_the_declared_bound,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_oversized_body_sheds_its_oldest_transcript,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_transcript_drops_its_oldest_events_past_its_budget,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::oversized_events_are_split_or_cut_to_fit
@@ -433,7 +457,24 @@ other modes are not set again: the new conversation starts in the agent's own. T
 for capture by the rule above, so Restart continues it, and a run whose agent can continue no conversation still
 captures nothing.
 
+Every prompt, setting and cancel names the conversation, so its ID is held to 128 bytes, the size a conversation clear
+already requires of a new conversation (the capture's bound); only the size, not the capture's other checks on the ID.
+An agent that answers the opening (`session/new`, `session/resume` or `session/load`) with a longer ID fails the start
+(R-N0Z5E) before anything else is sent: the error gives the ID's size and the bound and says no prompt was sent, a
+load's carried transcript stays, and each prompt held while the session started is dropped with a warning that quotes
+its start, escaped and cut short, and counts its attachments, as every warning about a dropped held prompt does. A
+launch whose own named conversation is longer fails before opening, as one that cannot be continued. A run saved by a
+build without this bound, holding a longer ID, stays readable with its transcript: if its session is open, each prompt
+it holds is dropped with such a warning when it is restored, and a prompt, a cancel, a mode or a setting is refused
+afterwards, naming the bound, while a permission answer and a conversation clear, which do not name the conversation,
+still work; a clear is the way on within the run, and Replace starts over. Such a run saved while starting fails at its
+next setup step.
+
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_conversation_id_past_the_bound_fails_the_start_and_names_held_prompts,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_conversation_past_the_bound_takes_no_work_and_names_each_held_prompt,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_conversation_past_the_bound_refuses_a_cancel_and_takes_a_permission_answer,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restored_conversation_past_the_id_bound_names_its_held_prompts_in_the_transcript,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_reapplies_guarded_and_the_model_and_effort_the_conversation_had,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_carried_effort_is_chosen_after_the_model_it_depends_on,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversation_on_the_running_agent,

@@ -3755,3 +3755,414 @@ fn a_restored_clear_finishes_where_the_saved_one_stood() {
     assert_eq!(view.meta.current_mode.as_deref(), Some("auto"));
     assert_eq!(agent.driver.state.phase, Phase::Ready);
 }
+
+// ---- The step bound and the conversation ID's size (R-PS4ZX, R-A6JEC) ----------
+
+/// How many messages one step sent, and how many bytes they take together.
+fn step_size(out: &Effects) -> (usize, usize) {
+    (
+        out.outbound.len(),
+        out.outbound.iter().map(|message| message.bytes.len()).sum(),
+    )
+}
+
+/// A permission request whose JSON-RPC id is as long as one may be and
+/// made of quotes, which escaping doubles in the answer: the largest answer
+/// a held request can need. It names no conversation, so it is the run's
+/// whatever the conversation's ID.
+fn costly_permission_request(index: usize) -> Value {
+    let id = format!("{}{index}", "\"".repeat(DIRECT_AGENT_MAX_ID_BYTES - 1));
+    json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+            "params": { "toolCall": { "toolCallId": "t1", "title": "Run it" },
+                        "options": [ { "optionId": "\"".repeat(DIRECT_AGENT_MAX_ID_BYTES),
+                                       "name": "Yes", "kind": "allow_once" } ] } })
+}
+
+/// A prompt as costly to send as the queue's byte budget allows a sixteenth
+/// of it to be: no text, and the most attachments, each a path of two-byte
+/// characters, which the `file://` URI percent-encodes to three times
+/// their encoded size and the link's name repeats.
+fn costly_held_prompt() -> DirectAgentInput {
+    let path = format!("/{}", "é".repeat(120));
+    DirectAgentInput::SendPrompt {
+        text: String::new(),
+        attachments: vec![path; farhelm_proto::direct_agent::DIRECT_AGENT_MAX_ATTACHMENTS],
+    }
+}
+
+/// Why: the runtime admits a driver step (a line of the agent's output, a
+/// gap, a viewer's input) only while the driver's declared worst case
+/// still fits the checkpoint's bounds on unwritten messages, and defers or
+/// refuses it otherwise (R-PS4ZX). A step that sends more than the driver
+/// declares could record a checkpoint the next runtime cannot read
+/// (R-HADPJ), so the declaration is pinned against the largest steps this
+/// driver can take, not only argued in its docs.
+///
+/// Specified: the bound leaves room below `MAX_INTENTS` and
+/// `MAX_INTENT_BYTES` for the record to drain into. With a 128-byte
+/// conversation ID made of quotes, a turn made uncertain by a gap, eight
+/// permission requests whose ids escape to twice their length, and sixteen
+/// held prompts that fill the queue's byte budget with percent-encoded
+/// attachments, a cancel sends the cancel, eight answers and all sixteen
+/// prompts in one step (the most messages any step sends), within the
+/// bound; answering a permission request that holds those prompts back
+/// sends the answer and every prompt, within the bound too.
+#[test]
+fn no_step_sends_more_than_the_declared_bound() {
+    use crate::direct_agent::checkpoint::{MAX_INTENT_BYTES, MAX_INTENTS};
+
+    let bound = STEP_BOUND;
+    assert!(bound.messages < MAX_INTENTS && bound.bytes < MAX_INTENT_BYTES);
+
+    let conversation = "\"".repeat(MAX_SENT_CONVERSATION_ID);
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({ "sessionId": conversation }));
+    agent.input(prompt("run")).expect("turn 1");
+    agent.gap();
+    for index in 0..MAX_PENDING_PERMISSIONS {
+        agent.line(costly_permission_request(index));
+    }
+    assert_eq!(
+        agent.driver.view().pending_permissions.len(),
+        MAX_PENDING_PERMISSIONS
+    );
+    for _ in 0..MAX_QUEUED_PROMPTS {
+        agent
+            .input(costly_held_prompt())
+            .expect("held behind the requests");
+    }
+    assert_eq!(agent.driver.queued_prompts().len(), MAX_QUEUED_PROMPTS);
+
+    let mut out = Effects::default();
+    agent
+        .driver
+        .on_input(DirectAgentInput::CancelTurn, &agent.plan, 10_000, &mut out)
+        .expect("cancel");
+    let (messages, bytes) = step_size(&out);
+    assert_eq!(
+        messages,
+        1 + MAX_PENDING_PERMISSIONS + MAX_QUEUED_PROMPTS,
+        "the premise: the cancel, every answer and every held prompt in one step"
+    );
+    assert!(messages <= bound.messages, "{messages} messages");
+    assert!(bytes <= bound.bytes, "{bytes} bytes, over {}", bound.bytes);
+    agent.take(out);
+
+    let mut held = Agent::new(plan());
+    held.open(json!({}), json!({ "sessionId": conversation }));
+    held.input(prompt("run")).expect("turn 1");
+    held.line(costly_permission_request(0));
+    for _ in 0..MAX_QUEUED_PROMPTS {
+        held.input(costly_held_prompt())
+            .expect("held behind the request");
+    }
+    let request_id = held.driver.view().pending_permissions[0].request_id.clone();
+    let mut out = Effects::default();
+    held.driver
+        .on_input(
+            DirectAgentInput::RespondPermission {
+                request_id,
+                option_id: "o0".to_string(),
+            },
+            &held.plan,
+            10_000,
+            &mut out,
+        )
+        .expect("answer");
+    let (messages, bytes) = step_size(&out);
+    assert_eq!(
+        messages,
+        1 + MAX_QUEUED_PROMPTS,
+        "the answer and every held prompt"
+    );
+    assert!(
+        messages <= bound.messages && bytes <= bound.bytes,
+        "{bytes} bytes"
+    );
+}
+
+/// The warnings the driver showed.
+fn warnings(agent: &Agent) -> Vec<String> {
+    agent
+        .notices()
+        .into_iter()
+        .filter(|(kind, _)| *kind == NoticeKind::Warning)
+        .map(|(_, text)| text)
+        .collect()
+}
+
+/// Why: the conversation ID rides on every prompt, setting and cancel, and
+/// a `/clear` already refuses a new conversation whose ID is too long for
+/// the capture; a run that opened or resumed one anyway would echo it,
+/// unbounded, in every request it sends, which the runtime's bound on
+/// unwritten messages cannot allow for (R-PS4ZX), and Restart could not
+/// continue it. The decision (2026-12-12) applies the same 128-byte size
+/// bound at opening, startup and Restart alike, failing the start visibly,
+/// and never drops a prompt the user was told was accepted without naming
+/// it.
+///
+/// Specified: an agent that answers `session/new`, `session/resume` or
+/// `session/load` with a conversation ID of 129 bytes fails the start: the
+/// error, which is the run's, gives the ID's size and the 128-byte bound and
+/// says no prompt was sent; nothing is sent after the opening (no setting,
+/// no initial prompt); a prompt held while the session started is dropped
+/// with a warning that quotes it; the run reports no conversation; a load's
+/// replay gives the carried transcript back. An ID of exactly 128 bytes
+/// opens the session. A Restart whose saved conversation ID is over the
+/// bound fails before it opens anything. The capture's own check, which
+/// `/clear` applies, refuses one byte more than the bound and takes a
+/// plausible ID of exactly it, so the two bounds are one.
+#[test]
+fn a_conversation_id_past_the_bound_fails_the_start_and_names_held_prompts() {
+    assert!(!ADAPTER.accepts_conversation(&"x".repeat(MAX_SENT_CONVERSATION_ID + 1)));
+    assert!(ADAPTER.accepts_conversation(&"x".repeat(MAX_SENT_CONVERSATION_ID)));
+
+    let long = "c".repeat(MAX_SENT_CONVERSATION_ID + 1);
+    let capabilities = json!({ "loadSession": true, "sessionCapabilities": { "resume": {} } });
+    let launch = LaunchPlan {
+        initial_prompt: Some("fix the build".to_string()),
+        model: Some("pro".to_string()),
+        ..plan()
+    };
+    let cases = [
+        (
+            "session/new",
+            launch.clone(),
+            json!({ "agentCapabilities": capabilities }),
+        ),
+        (
+            "session/resume",
+            LaunchPlan {
+                conversation: Some("c-42".to_string()),
+                ..launch.clone()
+            },
+            json!({ "agentCapabilities": capabilities }),
+        ),
+        (
+            "session/load",
+            LaunchPlan {
+                conversation: Some("c-42".to_string()),
+                ..launch.clone()
+            },
+            json!({ "agentCapabilities": { "loadSession": true } }),
+        ),
+    ];
+    for (method, plan, initialize) in cases {
+        let mut agent = Agent::new(plan);
+        agent.begin();
+        agent
+            .input(prompt("held while\nstarting"))
+            .expect("held while the session starts");
+        agent.answer("initialize", initialize);
+        agent.answer(
+            method,
+            json!({ "sessionId": long, "modes": modes(), "configOptions": config() }),
+        );
+        assert_eq!(agent.methods(), vec!["initialize", method], "{method}");
+        let view = agent.driver.view();
+        let DriverPhase::Failed(detail) = &view.phase else {
+            panic!("{method}: the start failed: {:?}", view.phase);
+        };
+        assert!(
+            detail.contains("129 bytes")
+                && detail.contains("128 bytes")
+                && detail.contains("no prompt was sent"),
+            "{method}: {detail}"
+        );
+        assert_eq!(errors(&agent), vec![detail.clone()], "{method}");
+        assert!(view.conversation.is_none(), "{method}");
+        assert!(agent.driver.queued_prompts().is_empty(), "{method}");
+        assert!(
+            warnings(&agent)
+                .iter()
+                .any(|text| text.contains("queued prompt was not delivered")
+                    && text.contains("\"held while\\nstarting\"")),
+            "{method}: {:?}",
+            warnings(&agent)
+        );
+        if method == "session/load" {
+            assert_eq!(agent.rehydrate, vec![Rehydrate::Begin, Rehydrate::Failed]);
+        }
+    }
+
+    let mut fits = Agent::new(plan());
+    fits.open(
+        json!({ "sessionCapabilities": { "resume": {} } }),
+        json!({ "sessionId": "c".repeat(MAX_SENT_CONVERSATION_ID) }),
+    );
+    assert_eq!(fits.driver.view().phase, DriverPhase::Ready);
+    fits.input(prompt("go"))
+        .expect("an ID at the bound takes prompts");
+
+    let mut restart = Agent::new(LaunchPlan {
+        conversation: Some(long.clone()),
+        restart: true,
+        ..plan()
+    });
+    restart.begin();
+    restart.answer("initialize", json!({ "agentCapabilities": capabilities }));
+    assert_eq!(restart.methods(), vec!["initialize"]);
+    let DriverPhase::Failed(detail) = restart.driver.view().phase else {
+        panic!("the Restart failed");
+    };
+    assert!(detail.contains("129 bytes"), "{detail}");
+}
+
+/// Why: earlier builds opened conversations of any length, and their saved
+/// sessions must stay readable with their transcripts (R-AE47K, R-HADPJ);
+/// but such a run can send nothing that carries its ID within the bound on
+/// unwritten messages (R-PS4ZX). The decision (2026-12-12) is that it
+/// refuses further work, shows which accepted prompts will not go, and
+/// never drops one silently; a `/clear`, whose request names no
+/// conversation, is the way on within the run.
+///
+/// Specified: a ready state saved with a 200-byte conversation ID and two
+/// held prompts restores; settling the restore drops both, each with a
+/// warning naming it (its text escaped and quoted, with its attachment
+/// count); a second restore says nothing more. A prompt, a mode change and
+/// a setting change are then refused naming the ID's size bound and
+/// `/clear`, with nothing sent; a cancel with no turn open does nothing.
+/// A `/clear` opens a new conversation, after which a prompt goes to it.
+#[test]
+fn a_restored_conversation_past_the_bound_takes_no_work_and_names_each_held_prompt() {
+    let mut agent = idle(plan());
+    let mut saved = agent.driver.save();
+    saved["session_id"] = json!("x".repeat(200));
+    saved["queued"] = json!([
+        { "text": "first \"one\"\nsecond line", "attachments": [] },
+        { "text": "y".repeat(100), "attachments": ["/work/notes.txt"] },
+    ]);
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("an old session stays readable");
+    let sent_before = agent.sent.len();
+    let mut out = Effects::default();
+    agent.driver.on_restored(&mut out);
+    assert!(out.outbound.is_empty());
+    agent.take(out);
+    let dropped: Vec<String> = warnings(&agent)
+        .into_iter()
+        .filter(|text| text.contains("queued prompt was not delivered"))
+        .collect();
+    assert_eq!(dropped.len(), 2, "{dropped:?}");
+    assert!(
+        dropped[0].contains(r#"("first \"one\"\nsecond line")"#)
+            && dropped[0].contains("128 bytes"),
+        "{}",
+        dropped[0]
+    );
+    assert!(
+        dropped[1].contains(&format!("(\"{}…\", 1 attachment)", "y".repeat(60))),
+        "{}",
+        dropped[1]
+    );
+    assert!(agent.driver.queued_prompts().is_empty());
+
+    agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
+    let mut again = Effects::default();
+    agent.driver.on_restored(&mut again);
+    assert!(
+        again.is_empty(),
+        "a second restore has nothing left to settle"
+    );
+
+    for refused in [
+        prompt("more"),
+        DirectAgentInput::SetMode {
+            mode_id: "auto".to_string(),
+        },
+        DirectAgentInput::SetConfigOption {
+            option_id: "model".to_string(),
+            value: "pro".to_string(),
+        },
+    ] {
+        let why = agent.input(refused).expect_err("refused");
+        assert!(why.contains("128 bytes") && why.contains("/clear"), "{why}");
+    }
+    agent
+        .input(DirectAgentInput::CancelTurn)
+        .expect("no turn is open, so there is nothing to cancel");
+    assert_eq!(agent.sent.len(), sent_before, "nothing was sent");
+
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "configOptions": config() }),
+    );
+    // The model and effort the old conversation had are carried over, one
+    // setting at a time, before the new conversation takes prompts.
+    while agent.sent.last().expect("sent")["method"] == "session/set_config_option" {
+        let before = agent.sent.len();
+        agent.answer("session/set_config_option", json!({}));
+        if agent.sent.len() == before {
+            break;
+        }
+    }
+    assert_eq!(agent.driver.view().conversation.as_deref(), Some("s2"));
+    assert_eq!(agent.driver.state.phase, Phase::Ready);
+    agent
+        .input(prompt("fresh"))
+        .expect("the new conversation takes prompts");
+    assert_eq!(
+        conversation_prompts(&agent).last(),
+        Some(&("s2".to_string(), "fresh".to_string()))
+    );
+}
+
+/// Why: R-A6JEC promises two things of a restored run whose conversation ID
+/// is past the bound while a turn is open. A cancel names the conversation
+/// (`session/cancel`), so it is refused like every other request that would
+/// carry the ID unbounded (R-PS4ZX). A permission answer names only the
+/// agent's own request, so it must still go: refusing it too would leave
+/// the agent waiting on a question nobody can answer, and the turn could
+/// then neither go on nor end.
+///
+/// Specified: a state saved mid-turn with a 200-byte conversation ID and
+/// one pending permission request restores with its turn still open; a
+/// cancel is refused naming the 128-byte bound, nothing is sent and the
+/// turn goes on; answering the request is accepted and sends the agent's
+/// own request id with the chosen option, and nothing is left pending.
+#[test]
+fn a_restored_conversation_past_the_bound_refuses_a_cancel_and_takes_a_permission_answer() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("go")).expect("prompt");
+    agent.line(permission_request(42));
+    assert_eq!(
+        agent.driver.view().pending_permissions.len(),
+        1,
+        "premise: a request waits"
+    );
+    let mut saved = agent.driver.save();
+    saved["session_id"] = json!("x".repeat(200));
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("an old session stays readable");
+    let mut out = Effects::default();
+    agent.driver.on_restored(&mut out);
+    agent.take(out);
+    assert!(
+        agent.driver.view().turn.is_some(),
+        "premise: the turn is open"
+    );
+
+    let before = agent.sent.len();
+    let why = agent
+        .input(DirectAgentInput::CancelTurn)
+        .expect_err("a cancel names the conversation");
+    assert!(why.contains("128 bytes"), "{why}");
+    assert_eq!(agent.sent.len(), before, "nothing was sent");
+    assert!(agent.driver.view().turn.is_some(), "the turn goes on");
+
+    let request = agent.driver.view().pending_permissions[0].clone();
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id: request.request_id.clone(),
+            option_id: request.options[0].id.clone(),
+        })
+        .expect("a permission answer names no conversation");
+    assert_eq!(
+        agent.sent.last().expect("the answer"),
+        &json!({ "jsonrpc": "2.0", "id": 42,
+                 "result": { "outcome": { "outcome": "selected", "optionId": "yes" } } })
+    );
+    assert!(agent.driver.view().pending_permissions.is_empty());
+}

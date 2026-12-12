@@ -1096,7 +1096,8 @@ async fn a_restarts_capture_waits_for_a_commit_in_flight() {
 /// conversation the user left (R-K32D7, R-BWGME). Refusing stops nothing.
 ///
 /// Specified: a reloaded session captured as `c-1` whose agent reports a
-/// conversation ID the capture refuses (200 characters) is refused by a
+/// conversation ID the capture refuses (not printable ASCII; one too long
+/// to capture no longer opens at all, R-PS4ZX) is refused by a
 /// consented Restart with a `Conflict` saying that conversation cannot be
 /// recorded or resumed and naming `c-1`, the one recorded before it, as
 /// the conversation to name; no scope is signalled, the row keeps `c-1` and its
@@ -1104,13 +1105,15 @@ async fn a_restarts_capture_waits_for_a_commit_in_flight() {
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_restart_never_carries_one_conversation_into_another() {
-    let long = "x".repeat(200);
+    // Short enough to open (the 128-byte opening bound is size only), but
+    // the capture takes only printable ASCII.
+    let refused_id = "conversation-\u{e9}";
     let script = SH_AGENT.replacen(
         "'{\"sessionId\":\"s1\",\"modes\"",
-        &format!("'{{\"sessionId\":\"{long}\",\"modes\""),
+        &format!("'{{\"sessionId\":\"{refused_id}\",\"modes\""),
         1,
     );
-    assert_ne!(script, SH_AGENT, "premise: the agent names the long ID");
+    assert_ne!(script, SH_AGENT, "premise: the agent names the refused ID");
     let state = StateDir::new();
     let stored = stored_direct_session_running(&state, &script, launch(None), Some("c-1")).await;
     let runtime = published_runtime(&stored.sup, &stored.id).await;
@@ -1119,7 +1122,7 @@ async fn a_restart_never_carries_one_conversation_into_another() {
             .core
             .as_ref()
             .and_then(|core| core.conversation.as_deref())
-            == Some(long.as_str())
+            == Some(refused_id)
     })
     .await;
 

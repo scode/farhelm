@@ -2,6 +2,7 @@
 //! runtime against real agent hosts (started from this test binary,
 //! `crate::hosts::test_program`) running a small shell-script ACP agent.
 
+use std::os::unix::fs::OpenOptionsExt;
 use std::time::Duration;
 
 use agent_host::protocol::{ChildExit, Stream};
@@ -322,6 +323,414 @@ fn input_is_refused_before_unwritten_messages_outgrow_a_checkpoint() {
     assert!(core.intents.len() <= checkpoint::MAX_INTENTS);
     checkpoint::decode(&checkpoint::encode(core.checkpoint_body()))
         .expect("the checkpoint is still readable");
+}
+
+// ---- Deferring the agent's output (R-PS4ZX) -------------------------------------
+//
+// These drive the core the way the task does around a deferral: the host's
+// records while deferred, acknowledgements draining the record, then the
+// stream read again from the deferred offset (`resume_deferred_output`
+// stores a checkpoint there and reads anew, and the host's replay of a
+// record that began before that offset starts with the whole record).
+
+/// A core whose session is open in `s1`, its handshake and opening still
+/// unwritten: two messages in the record.
+fn ready_core() -> Core {
+    let mut core = core();
+    core.begin(1);
+    stdout(&mut core, OPENED, 2);
+    assert_eq!(core.status().phase, DriverPhase::Ready, "premise");
+    assert_eq!(core.intents.len(), 2, "premise");
+    core
+}
+
+/// A request the driver answers "method not found" (file system requests,
+/// which its capabilities never offered): one reply per line, no event,
+/// nothing a viewer must do. What an agent flooding its client sends.
+fn unserved_request(id: &str) -> Vec<u8> {
+    let mut line = serde_json::to_vec(&serde_json::json!({
+        "jsonrpc": "2.0", "id": id, "method": "fs/read_text_file", "params": {},
+    }))
+    .expect("encodes");
+    line.push(b'\n');
+    line
+}
+
+/// One line of the agent saying `text` in conversation `s1`, without its
+/// newline.
+fn agent_says(text: &str) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": { "sessionId": "s1", "update": {
+            "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } } },
+    }))
+    .expect("encodes")
+}
+
+/// The ids of the agent's requests that the record answers, oldest first.
+fn answered(core: &Core) -> Vec<String> {
+    core.intents
+        .iter()
+        .filter_map(|intent| {
+            let message: serde_json::Value = serde_json::from_slice(&intent.bytes).ok()?;
+            message.get("error")?;
+            message["id"].as_str().map(str::to_string)
+        })
+        .collect()
+}
+
+/// The text of every `session/prompt` in the record, oldest first.
+fn prompts_in_record(core: &Core) -> Vec<String> {
+    core.intents
+        .iter()
+        .filter_map(|intent| {
+            let message: serde_json::Value = serde_json::from_slice(&intent.bytes).ok()?;
+            (message["method"] == "session/prompt")
+                .then(|| {
+                    message["params"]["prompt"][0]["text"]
+                        .as_str()
+                        .map(str::to_string)
+                })
+                .flatten()
+        })
+        .collect()
+}
+
+/// Settle every unwritten message as written, as the host's
+/// acknowledgements do once the agent reads its input.
+fn all_written(core: &mut Core) {
+    core.assign(0);
+    if let Some(end) = core.intents.iter().filter_map(Intent::end).max() {
+        core.acknowledged(end, agent_host::protocol::InputOutcome::Written);
+    }
+    assert!(core.intents.is_empty(), "premise: everything written");
+}
+
+/// `count` requests the driver answers, ids `{prefix}{n:05}`, as one stretch
+/// of stdout.
+fn flood(prefix: &str, count: usize) -> Vec<u8> {
+    (0..count)
+        .flat_map(|n| unserved_request(&format!("{prefix}{n:05}")))
+        .collect()
+}
+
+/// Why: an agent that sends requests faster than it reads its stdin makes
+/// the driver's replies pile up unwritten, and a checkpoint recording more
+/// than `MAX_INTENTS` of them, or more than `MAX_INTENT_BYTES`, is one the
+/// next runtime cannot read: the session goes Unknown until deleted
+/// (R-HADPJ). The runtime must stop taking the agent's output before that
+/// happens, at a point it can resume from exactly, without losing or
+/// repeating a reply, and keep settling acknowledgements meanwhile, since
+/// those are what make room (R-PS4ZX).
+///
+/// Specified, once for many short replies (the count bound) and once for
+/// fewer replies that each echo a 255-byte id escaped to twice its length
+/// (the byte bound): a stretch of requests, its first line split across two
+/// records, is answered line by line until the next line would leave less
+/// room than the driver's declared step bound under the bound in question
+/// (the other bound still has room); the output is deferred at that line's
+/// first byte, every line before it answered once, in order. A checkpoint
+/// taken then decodes, and the core it rebuilds holds those answers. While
+/// deferred, later output and the agent's exit change nothing, a viewer's
+/// prompt is refused as the agent not reading its input, and
+/// acknowledgements still drain the record. The deferral may end only once
+/// the record is down to half the room a step leaves under each bound: one
+/// reply written does not end it, and room for a step comes back before it
+/// may. Once drained, the stream read again from the deferred offset,
+/// starting with the record that held it whole, answers exactly the
+/// remaining requests, in order; so does the core rebuilt from the
+/// checkpoint.
+#[test]
+fn agent_output_waits_at_the_first_line_without_room_under_either_bound() {
+    let costly_id = "\"".repeat(farhelm_proto::direct_agent::DIRECT_AGENT_MAX_ID_BYTES - 6);
+    for (what, prefix, count) in [("count", "r", 4200), ("bytes", costly_id.as_str(), 2000)] {
+        let frame = flood(prefix, count);
+        let id = |n: usize| format!("{prefix}{n:05}");
+        let mut core = ready_core();
+        let bound = core.driver.step_bound();
+        let base = core.offset();
+        stdout(&mut core, &frame[..10], 3);
+        core.on_output(base + 10, Stream::Stdout, &frame[10..], 4);
+        assert!(core.deferred(), "{what}: deferred");
+        let at = (core.offset() - base) as usize;
+        assert!(
+            at > 10 && frame[at - 1] == b'\n',
+            "{what}: deferred at the first byte of a line"
+        );
+        let done = frame[..at].iter().filter(|byte| **byte == b'\n').count();
+        let before = answered(&core);
+        assert_eq!(before, (0..done).map(id).collect::<Vec<_>>(), "{what}");
+        let (messages, bytes) = (core.intents.len(), core.intent_bytes());
+        assert!(
+            messages <= MAX_INTENTS && bytes <= MAX_INTENT_BYTES,
+            "{what}"
+        );
+        let count_full = messages + bound.messages > MAX_INTENTS;
+        let bytes_full = bytes + bound.bytes > MAX_INTENT_BYTES;
+        assert_eq!(
+            (count_full, bytes_full),
+            (what == "count", what == "bytes"),
+            "{what}: the bound in question stopped it, the other had room"
+        );
+
+        let restored = from_checkpoint(core.checkpoint_body(), core.offset());
+        assert_eq!(
+            answered(&restored),
+            before,
+            "{what}: the checkpoint holds them"
+        );
+
+        let end = base + frame.len() as u64;
+        core.on_output(end, Stream::Stdout, &unserved_request("late"), 5);
+        core.on_exited(ChildExit::Code(0), 5);
+        assert_eq!(core.offset(), base + at as u64, "{what}");
+        assert!(core.exit.is_none(), "{what}: the exit waits too");
+        let prompt = DirectAgentInput::SendPrompt {
+            text: "more".to_string(),
+            attachments: Vec::new(),
+        };
+        assert_eq!(
+            core.on_input(prompt, 5),
+            Err("the agent is not reading its input".to_string()),
+            "{what}"
+        );
+
+        // Acknowledged one reply at a time: room for a step comes back
+        // before the output may be read again, which waits for half the
+        // room a step leaves. Under the byte bound the step's own share is
+        // more than half of `MAX_INTENT_BYTES`, where half the bound itself
+        // would be no margin at all.
+        core.assign(0);
+        let ends: Vec<u64> = core.intents.iter().filter_map(Intent::end).collect();
+        core.acknowledged(ends[0], agent_host::protocol::InputOutcome::Written);
+        assert!(
+            !core.deferral_can_end(),
+            "{what}: one reply written does not end the deferral"
+        );
+        let mut written = 1;
+        let mut room_at = None;
+        while !core.deferral_can_end() {
+            if room_at.is_none() && core.step_room() {
+                room_at = Some(written);
+            }
+            assert!(written < ends.len(), "{what}: the deferral never ends");
+            core.acknowledged(ends[written], agent_host::protocol::InputOutcome::Written);
+            written += 1;
+        }
+        // `room_at` is only ever set while the deferral could not yet end.
+        assert!(
+            room_at.is_some(),
+            "{what}: a step fit before the deferral could end (ended after {written})"
+        );
+        assert!(
+            core.intents.len() <= (MAX_INTENTS - bound.messages) / 2
+                && core.intent_bytes() <= (MAX_INTENT_BYTES - bound.bytes) / 2,
+            "{what}: the deferral ends at half the room a step leaves"
+        );
+        all_written(&mut core);
+        assert!(core.deferral_can_end(), "{what}");
+        core.resume_output();
+        core.on_output(base + 10, Stream::Stdout, &frame[10..], 6);
+        assert!(!core.deferred(), "{what}");
+        let after = answered(&core);
+        assert_eq!(after, (done..count).map(id).collect::<Vec<_>>(), "{what}");
+
+        let mut restored = restored;
+        all_written(&mut restored);
+        restored.on_output(base + 10, Stream::Stdout, &frame[10..], 6);
+        assert_eq!(answered(&restored), after, "{what}: the adopted core too");
+    }
+}
+
+/// Why: one driver step can let every held prompt go at once (the session
+/// opening, a permission answer, a gap), so the room a step needs is its
+/// whole worst case, not one message; a line admitted on less could take
+/// the record past the bound a later runtime reads (R-PS4ZX, R-HADPJ). And
+/// held prompts were accepted, so deferring the step must keep them, not
+/// drop them.
+///
+/// Specified: with sixteen prompts held while the session opens and the
+/// record filled to one message past the room for the driver's step bound,
+/// the agent's answer to `session/new` (a conversation ID of the longest
+/// size Farhelm sends, which every held prompt repeats) is deferred at its
+/// first byte, the session still starting and all sixteen still held. Once
+/// the record drains and the stream is read again from there, that one
+/// step opens the session and sends all sixteen, in order, within the step
+/// bound, and the checkpoint holding them still decodes.
+#[test]
+fn a_step_that_lets_every_held_prompt_go_waits_for_room_for_all_of_them() {
+    let mut core = core();
+    core.begin(1);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{}}}\n",
+        2,
+    );
+    let held: Vec<String> = (0..16).map(|n| format!("held {n}")).collect();
+    for text in &held {
+        core.on_input(
+            DirectAgentInput::SendPrompt {
+                text: text.clone(),
+                attachments: Vec::new(),
+            },
+            3,
+        )
+        .expect("held while the session opens");
+    }
+    let bound = core.driver.step_bound();
+    let mut frame = flood("r", MAX_INTENTS - bound.messages + 1 - core.intents.len());
+    let opening = frame.len();
+    let conversation = "s".repeat(crate::direct_agent::acp::MAX_SENT_CONVERSATION_ID);
+    frame.extend_from_slice(
+        format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"sessionId\":\"{conversation}\"}}}}\n"
+        )
+        .as_bytes(),
+    );
+    let base = core.offset();
+    core.on_output(base, Stream::Stdout, &frame, 4);
+    assert!(core.deferred());
+    assert_eq!(
+        core.offset(),
+        base + opening as u64,
+        "deferred at the answer"
+    );
+    assert_eq!(core.status().phase, DriverPhase::Starting);
+    assert_eq!(snapshot_queue(&core), held);
+
+    all_written(&mut core);
+    core.resume_output();
+    core.on_output(base, Stream::Stdout, &frame, 5);
+    assert_eq!(core.status().phase, DriverPhase::Ready);
+    assert!(snapshot_queue(&core).is_empty());
+    assert_eq!(prompts_in_record(&core), held);
+    assert!(core.intents.len() <= bound.messages && core.intent_bytes() <= bound.bytes);
+    checkpoint::decode(&checkpoint::encode(core.checkpoint_body()))
+        .expect("the checkpoint holding the whole batch is readable");
+}
+
+/// Why: while the output is deferred the host keeps the agent's output in
+/// its bounded journal, which can trim what the core has not read; that
+/// loss must reach the driver as an ordinary gap (R-2G0T3) exactly once,
+/// when the output is read again, not be taken out of order while earlier
+/// output still waits.
+///
+/// Specified: a gap the host reports while the output is deferred changes
+/// nothing (no offset, no `OutputGap`). Read again from the deferred
+/// offset, the host's gap over what it trimmed is one `OutputGap`, the
+/// requests lost in it get no answer, and the whole message after it is
+/// read.
+#[test]
+fn a_gap_while_output_is_deferred_comes_again_when_it_resumes() {
+    let mut core = ready_core();
+    let base = core.offset();
+    let frame = flood("r", 4200);
+    core.on_output(base, Stream::Stdout, &frame, 3);
+    assert!(core.deferred());
+    let at = core.offset();
+    let end = base + frame.len() as u64;
+    core.take_fresh();
+    core.on_gap(at, end, 4);
+    assert_eq!(core.offset(), at);
+    assert!(
+        !core
+            .take_fresh()
+            .contains(&DirectAgentOutput::OutputGap { omitted: None })
+    );
+
+    all_written(&mut core);
+    core.resume_output();
+    core.on_gap(at, end, 5);
+    let mut after = agent_says("after the gap");
+    after.push(b'\n');
+    core.on_output(end, Stream::Stdout, &after, 5);
+    let fresh = core.take_fresh();
+    assert_eq!(
+        fresh
+            .iter()
+            .filter(|event| matches!(event, DirectAgentOutput::OutputGap { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(said(&fresh), "after the gap");
+    assert!(
+        answered(&core).is_empty(),
+        "the requests in the gap are gone"
+    );
+}
+
+/// Why: when the agent's stdout closes, its last line, unterminated, is
+/// one more driver step, which may need room the record does not have; it
+/// must wait like any other line, and so must the exit behind it, which
+/// would otherwise end the driver before that line is read (R-PS4ZX).
+///
+/// Specified: with the record filled to just past the room for one step by
+/// whole lines (all read), an unterminated last line is held without a
+/// step; stdout's closing then defers the output, leaving the stream open
+/// and the line unread, and the agent's exit changes nothing. Once the
+/// record drains and the stream is read again, the host's repeated closing
+/// hands over the line, and the repeated exit ends the run.
+#[test]
+fn a_last_line_without_room_waits_with_the_closing_and_the_exit_behind_it() {
+    let mut core = ready_core();
+    let bound = core.driver.step_bound();
+    let base = core.offset();
+    let frame = flood("r", MAX_INTENTS - bound.messages + 1 - core.intents.len());
+    core.on_output(base, Stream::Stdout, &frame, 3);
+    assert!(!core.deferred(), "every whole line fit");
+    stdout(&mut core, &agent_says("bye"), 4);
+    assert!(!core.deferred(), "an unfinished line is no step yet");
+    core.take_fresh();
+    core.on_stream_closed(Stream::Stdout, 5);
+    assert!(core.deferred() && !core.stdout_closed);
+    core.on_exited(ChildExit::Code(0), 5);
+    assert!(core.exit.is_none());
+    assert_eq!(said(&core.take_fresh()), "");
+
+    all_written(&mut core);
+    core.resume_output();
+    core.on_stream_closed(Stream::Stdout, 6);
+    core.on_exited(ChildExit::Code(0), 6);
+    assert_eq!(said(&core.take_fresh()), "bye");
+    assert!(core.stdout_closed && core.exit.is_some());
+}
+
+/// Why: a session saved by a build that opened conversations of any length
+/// must stay readable (R-AE47K) yet send nothing that carries an ID past
+/// the 128-byte bound (R-PS4ZX, R-A6JEC); prompts it held were accepted,
+/// so the user must see which will not go, in the transcript every viewer
+/// and a Restart carry, not silently lose them.
+///
+/// Specified: a ready core rebuilt from a checkpoint whose conversation ID
+/// is 200 bytes, holding one prompt, holds none; its transcript has a
+/// warning quoting that prompt and naming the bound; the change is due for
+/// the next checkpoint; and a viewer's prompt is refused naming the bound.
+#[test]
+fn a_restored_conversation_past_the_id_bound_names_its_held_prompts_in_the_transcript() {
+    let mut core = idle_with_history();
+    let mut body = core.checkpoint_body();
+    body.driver["session_id"] = serde_json::json!("x".repeat(200));
+    body.driver["queued"] = serde_json::json!([{ "text": "still waiting", "attachments": [] }]);
+    let mut restored = from_checkpoint(body, core.offset());
+    assert!(snapshot_queue(&restored).is_empty());
+    let notes = warnings(&restored.transcript_events());
+    assert!(
+        notes
+            .iter()
+            .any(|text| text.contains("(\"still waiting\")") && text.contains("128 bytes")),
+        "{notes:?}"
+    );
+    assert!(restored.dirty());
+    let refused = restored
+        .on_input(
+            DirectAgentInput::SendPrompt {
+                text: "more".to_string(),
+                attachments: Vec::new(),
+            },
+            9,
+        )
+        .expect_err("refused");
+    assert!(refused.contains("128 bytes"), "{refused}");
 }
 
 /// Why: a prompt held while the session opens can never be sent once the
@@ -1704,7 +2113,8 @@ fn a_clear_the_host_discards_ends_in_the_old_conversation() {
                 "A request to clear the conversation was not delivered: the agent stopped \
                  reading its input",
                 "The conversation was not cleared: the agent stopped reading its input",
-                "A queued prompt was not delivered: the agent stopped reading its input",
+                "A queued prompt was not delivered (\"after the clear\"): the agent stopped \
+                 reading its input",
             ],
             "{what}"
         );
@@ -2601,6 +3011,178 @@ async fn a_pending_permission_survives_readoption() {
     .await;
     assert_eq!(said(&events), "chose yes");
     second.close();
+    drop(host.dir);
+}
+
+/// A tiny ACP agent in POSIX sh that floods its client: once its session
+/// opens it writes 6000 requests the client answers "method not found",
+/// reading nothing meanwhile, and then waits for a line on the FIFO `go` in
+/// its working directory. Only then does it read its stdin: the first 6000
+/// lines, whose request ids it counts, saying `answered <lines> distinct
+/// <ids> twice <ids answered more than once>`.
+const FLOOD_AGENT: &str = r##"
+reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$2"; }
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) reply "$id" '{"protocolVersion":1,"agentCapabilities":{}}' ;;
+    *'"method":"session/new"'*)
+      reply "$id" '{"sessionId":"s1"}'
+      mkfifo go
+      i=0
+      while [ "$i" -lt 6000 ]; do
+        printf '{"jsonrpc":"2.0","id":"r%s","method":"fs/read_text_file","params":{}}\n' "$i"
+        i=$((i + 1))
+      done
+      read -r _ < go
+      head -n 6000 | grep -o '"id":"r[0-9]*"' | sort | uniq -c | awk '
+        { total += $1; if ($1 > 1) twice++ }
+        END { printf "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"answered %d distinct %d twice %d\"}}}}\n", total, NR, twice + 0 }'
+      ;;
+  esac
+done
+"##;
+
+/// Wait until the core `handle` serves satisfies `ready`, failing with
+/// `what` after [`WAIT`]. Deferral is the core's own state, with no watch
+/// of its own, so this polls it.
+async fn until_core(handle: &DirectAgentHandle, what: &str, ready: impl Fn(&Core) -> bool) {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let done = handle
+            .shared
+            .state
+            .lock()
+            .expect("direct agent state lock")
+            .core
+            .as_ref()
+            .is_some_and(&ready);
+        if done {
+            return;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            // What the core holds says where a stalled deferral stopped:
+            // still deferred or not, how much it has left to write, and the
+            // last of what the transcript shows.
+            let state = with_core(handle, |core| {
+                let events = core.transcript_events();
+                let tail = &events[events.len().saturating_sub(5)..];
+                format!(
+                    "deferred {}, unwritten {}, offset {}, last events {tail:?}",
+                    core.deferred(),
+                    core.intents.len(),
+                    core.offset
+                )
+            });
+            panic!(
+                "waiting for {what}; status: {:?}; core: {state}",
+                handle.status()
+            );
+        }
+        // sleep-ok: readiness polling of core state that publishes no change notification; bounded by WAIT above
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Why: R-PS4ZX: an agent that writes requests faster than it reads its
+/// stdin must not grow the unwritten replies past what a checkpoint may
+/// hold, and the deferral that prevents it must end on its own once the
+/// agent reads again, through the host's replay from a checkpoint (agent
+/// host R-00SKY, R-7ZG3F), with every request answered exactly once and
+/// without the re-adoption that would detach the session's viewers. It
+/// also guards the drain's pace: while the output waits the host has no
+/// more records to send, so an acknowledgement a checkpoint or an `Input`
+/// took in passing once left the next message waiting for the checkpoint
+/// timer, one message per interval, and this test timed out.
+///
+/// Specified: with the flood agent holding 6000 requests over a full stdin
+/// pipe, the runtime defers the agent's output while never holding more
+/// than `MAX_INTENTS` unwritten messages, and the checkpoint of the record
+/// as it then stands decodes whole; once the agent reads, the
+/// acknowledgements drain the record, the runtime reads on from where it
+/// stopped, and the agent reports 6000 answers to 6000 distinct requests,
+/// none twice; a viewer attached before the flood is still attached.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flooding_agent_is_read_again_once_it_reads_its_input() {
+    let host = host(FLOOD_AGENT, launch(None)).await;
+    let handle = DirectAgentHandle::start(host.config.clone());
+    until(&handle, "the session to open", |status| {
+        status.link == Link::Connected && session(status) == SessionStatus::Idle
+    })
+    .await;
+    let (_, mut live) = handle.attach().expect("attach");
+    until_core(&handle, "the agent's output to be deferred", Core::deferred).await;
+
+    // The checkpoint the runtime would store now, near the record's peak,
+    // is one a later runtime reads (R-HADPJ). Built from the live core
+    // under its lock, its dirty flag left as the task had it, so the task's
+    // own checkpointing is unaffected.
+    let (body, offset, unwritten) = with_core(&handle, |core| {
+        let dirty = core.dirty;
+        let body = core.checkpoint_body();
+        core.dirty = dirty;
+        (body, core.offset(), core.intents.len())
+    });
+    assert!(
+        unwritten > MAX_INTENTS / 2 && unwritten <= MAX_INTENTS,
+        "premise: deferred near the bound, {unwritten} unwritten"
+    );
+    let restored = from_checkpoint(body, offset);
+    assert_eq!(
+        restored.intents.len(),
+        unwritten,
+        "the deferred record's checkpoint decodes whole"
+    );
+
+    // The agent waits on its FIFO. A non-blocking open for writing fails
+    // with ENXIO until a reader has it open, and the agent's `read < go`
+    // counts as one while it blocks in its own open, so a successful open
+    // is the proof that the agent is still there to read. Polling it keeps
+    // the wait bounded by WAIT with no thread left blocked on a FIFO nobody
+    // will open.
+    let go = host.dir.path().join("go");
+    assert!(
+        std::os::unix::fs::FileTypeExt::is_fifo(
+            &std::fs::metadata(&go)
+                .expect("premise: the agent made its FIFO")
+                .file_type()
+        ),
+        "premise: `go` is the agent's FIFO"
+    );
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let mut fifo = loop {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&go)
+        {
+            Ok(fifo) => break fifo,
+            Err(error) if error.raw_os_error() == Some(libc::ENXIO) => {}
+            Err(error) => panic!("opening the agent's FIFO: {error}"),
+        }
+        if tokio::time::Instant::now() >= deadline {
+            panic!(
+                "no reader ever opened the agent's FIFO; status: {:?}",
+                handle.status()
+            );
+        }
+        // sleep-ok: polling a FIFO for a reader, which signals nothing; bounded by WAIT above
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    std::io::Write::write_all(&mut fifo, b"go\n").expect("let the agent read");
+    drop(fifo);
+    until_core(&handle, "the agent's count", |core| {
+        said(&core.transcript_events()).starts_with("answered")
+    })
+    .await;
+    let count = with_core(&handle, |core| said(&core.transcript_events()));
+    assert_eq!(count, "answered 6000 distinct 6000 twice 0");
+    assert!(!with_core(&handle, |core| core.deferred()));
+    assert!(
+        !viewer_ended(&mut live),
+        "the core was kept, not adopted again"
+    );
+    handle.close();
     drop(host.dir);
 }
 

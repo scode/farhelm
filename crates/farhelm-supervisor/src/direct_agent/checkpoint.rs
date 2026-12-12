@@ -85,14 +85,19 @@ pub(crate) const CHECKPOINT_BUDGET: usize = 12 * 1024 * 1024;
 pub(crate) const MAX_PARTIAL: usize = 4 * 1024 * 1024;
 
 /// The most outbound messages a checkpoint records as not yet written. The
-/// runtime refuses new input past [`MAX_INTENT_BYTES`], or while fewer than
-/// its headroom of messages are left below this count, so it never records
-/// more.
+/// runtime takes a step that can make messages (a viewer's input, a line of
+/// the agent's output) only while the driver's worst case for one step
+/// still fits below this and [`MAX_INTENT_BYTES`]; a viewer's input that
+/// does not fit is refused and the agent's output waits (`super::runtime`,
+/// "Deferring the agent's output"), so it never records more.
 pub(crate) const MAX_INTENTS: usize = 4096;
 
 /// The most bytes of outbound messages the runtime holds unwritten: past
-/// it, the agent is not reading its input, and new input is refused rather
-/// than queued without bound.
+/// it, the agent is not reading its input, and new input is refused and
+/// the agent's output waits rather than the record growing without bound,
+/// as for [`MAX_INTENTS`]. [`decode`] reads up to `MAX_INPUT` more, so
+/// checkpoints a build wrote before every step was admitted against this
+/// still read.
 pub(crate) const MAX_INTENT_BYTES: usize = 2 * 1024 * 1024;
 
 /// The most stderr lines kept for an error excerpt.

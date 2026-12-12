@@ -101,6 +101,18 @@ When an agent asks to restart an Antigravity (ACP) session, the approval card sh
 any wrapper and YOLO flag. Both Launch and Restart cards explain that Antigravity resumes the conversation over ACP
 after it starts.
 
+When an Antigravity (ACP) agent stops reading its input while it keeps writing (a flood of requests, say), Farhelm no
+longer lets the messages waiting for it grow until the session cannot be reopened after a reconnect or a supervisor
+restart: it stops reading the agent's output, refuses new prompts with "the agent is not reading its input", and carries
+on from where it stopped once the agent catches up, with viewers still attached and no accepted prompt lost. Caveat: Farhelm now
+holds Antigravity (ACP) conversation IDs to 128 bytes, the size `/clear` already required. A new session or Restart
+whose agent opens a conversation with a longer ID fails with an error giving its size, and sends no prompt. A session
+saved by an earlier build with such an ID keeps its transcript, but takes no further prompt, cancel, mode or setting;
+`/clear` or Replace starts afresh. Every warning about a prompt Farhelm dropped unsent now quotes its start.
+
+Context for curation: this came from a review finding, not a report from use. Antigravity has not been seen to return
+long conversation IDs, so the 128-byte limit is not expected to stop real sessions.
+
 Caveat: `antigravity-acp` is now a reserved agent name. A custom agent registered with the ID `antigravity-acp` before
 this release keeps its sessions, saved templates and launcher entry and can still be edited, but
 `--agent antigravity-acp` now starts the new built-in agent type instead of it, and `farhelm agent agents` may list

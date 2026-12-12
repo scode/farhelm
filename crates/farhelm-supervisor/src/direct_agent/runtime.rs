@@ -58,6 +58,40 @@
 //! conversation can be one a clear already left. A blob this build
 //! cannot read leaves the host unavailable and intact (R-HADPJ): the task
 //! never sends it anything that changes it, and never stops it.
+//!
+//! ## Deferring the agent's output (R-PS4ZX)
+//!
+//! A checkpoint holds every unwritten message, and one holding more than
+//! [`MAX_INTENTS`] messages or [`MAX_INTENT_BYTES`] of them is one the
+//! next runtime cannot read. An agent that writes requests faster than it
+//! reads its stdin would otherwise get there with the driver's own
+//! replies. So every step that can make messages (a line of stdout, an
+//! output gap, the last line when stdout closes, the protocol's start, a
+//! viewer's input) is admitted only while room for the driver's whole
+//! declared worst case is left ([`Core::step_room`],
+//! `DirectAgentDriver::step_bound`). A viewer's input without room is
+//! refused, as before; agent output without room is *deferred*: the core
+//! stops at the exact byte it processed up to (the start of the line it
+//! could not take, its line assembly as it was) and ignores the rest of
+//! the host's stream (output, gaps, exit, stream closings), which the
+//! host's journal keeps. It still settles acknowledgements and checkpoint
+//! replies, and the task keeps sending the unwritten messages in order, so
+//! the record drains as the agent reads.
+//!
+//! Once the unwritten messages are down to half the room a step leaves
+//! under each bound ([`Core::deferral_can_end`], so a busy agent does not
+//! cost a reconnect per message), the task stores a
+//! checkpoint at the deferred offset and reads the stream again from there
+//! on a new connection, keeping this core (`resume_deferred_output`): the
+//! host replays everything after a checkpoint's offset to a reader that
+//! starts there, the repeated exit and stream closings included, and a
+//! real gap if its journal trimmed output meanwhile. Nothing new is
+//! needed from the host, and nothing deferred is held here. Keeping the
+//! core, rather than adopting the host again from that checkpoint, keeps
+//! the viewers attached, the conversation reported, and the state no
+//! checkpoint carries; anything unexpected on the new connection falls
+//! back to an ordinary re-adoption, which reaches the same state from the
+//! stored checkpoint.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -88,16 +122,9 @@ use crate::hosts::tag::{HostRole, HostTag, TAG_VERSION, UnreadableTag};
 /// error excerpt.
 const STARTUP_STDERR_NOTICES: u32 = 40;
 
-/// The unwritten messages kept free below [`MAX_INTENTS`] when input is
-/// admitted: room for a prompt plus every queued prompt one step can let
-/// go (at most 16, whether a permission answer, a turn's end, an output
-/// gap or a finished conversation clear releases them) and for the
-/// protocol replies the agent's own requests need meanwhile. Past it, input
-/// is refused as for [`MAX_INTENT_BYTES`]; otherwise short prompts, which
-/// an agent that takes them mid-turn gets at once rather than in the
-/// driver's bounded queue, could record more unwritten messages than a
-/// checkpoint may hold, and the next runtime could not read it (R-HADPJ).
-const INTENT_HEADROOM: usize = 64;
+/// The not-a-reading-agent refusal a viewer or another agent gets while
+/// [`Core::step_room`] lacks or the agent's output is deferred (R-PS4ZX).
+const NOT_READING_INPUT: &str = "the agent is not reading its input";
 
 /// The longest stderr line kept, for a notice or the excerpt.
 const MAX_STDERR_LINE: usize = 4 * 1024;
@@ -268,6 +295,12 @@ impl Lines {
         lines
     }
 
+    /// Whether [`Self::finish`] would give a last line: one more step for
+    /// the driver when the pipe ends.
+    fn has_last_line(&self) -> bool {
+        !self.skipping && !self.partial.is_empty()
+    }
+
     /// The pipe ended: what remains is its last line.
     fn finish(&mut self) -> Option<Vec<u8>> {
         let skipping = std::mem::take(&mut self.skipping);
@@ -373,6 +406,13 @@ pub(crate) struct Core {
     /// issue the recovery warning there too. Its answer can be in the
     /// journal or still to come. A new opening here ends that possibility.
     repeat_discard_warning: bool,
+    /// The agent's output is deferred at `offset` (module docs, "Deferring
+    /// the agent's output"): the host's output, gap, exit and stream-closed
+    /// records are ignored until [`Self::resume_output`], and viewers'
+    /// input is refused. Not checkpointed: a core rebuilt from a checkpoint
+    /// taken meanwhile stands at the same offset, and defers again on the
+    /// same line if it still has no room.
+    deferred: bool,
 }
 
 impl std::fmt::Debug for Core {
@@ -445,12 +485,15 @@ impl Core {
             next_input_seq: 0,
             unrecorded_discard: None,
             repeat_discard_warning: false,
+            deferred: false,
         };
         core.told_phase = core.direct_agent_phase();
         core
     }
 
-    /// A core rebuilt from a decoded checkpoint at output `offset`.
+    /// A core rebuilt from a decoded checkpoint at output `offset`, with
+    /// what its driver settles on being restored
+    /// (`DirectAgentDriver::on_restored`) already applied.
     pub(crate) fn restore(
         restored: Restored,
         offset: u64,
@@ -508,7 +551,14 @@ impl Core {
             next_input_seq,
             unrecorded_discard: None,
             repeat_discard_warning: false,
+            deferred: false,
         };
+        let mut out = Effects::default();
+        core.driver.on_restored(&mut out);
+        if !out.is_empty() {
+            debug_assert!(out.outbound.is_empty(), "a restore sends nothing");
+            core.apply(out, 0);
+        }
         core.told_phase = core.direct_agent_phase();
         core
     }
@@ -539,45 +589,109 @@ impl Core {
         self.exit.is_some() || self.stdout_closed
     }
 
-    /// Start the protocol, when nothing of it has started yet.
-    pub(crate) fn begin(&mut self, now_ms: u64) {
-        if self.driver.phase() == DriverPhase::NotStarted && !self.ended() {
-            let mut out = Effects::default();
-            self.driver.begin(&self.plan, &mut out);
-            self.apply(out, now_ms);
+    /// Start the protocol, when nothing of it has started yet. Returns
+    /// whether that is settled: `false` while the step must wait for room
+    /// ([`Self::step_room`]) or for deferred output to resume, so the task
+    /// asks again.
+    pub(crate) fn begin(&mut self, now_ms: u64) -> bool {
+        if self.driver.phase() != DriverPhase::NotStarted || self.ended() {
+            return true;
         }
+        if self.deferred || !self.step_room() {
+            return false;
+        }
+        let mut out = Effects::default();
+        self.driver.begin(&self.plan, &mut out);
+        self.apply(out, now_ms);
+        true
+    }
+
+    // ---- Deferral (R-PS4ZX) ------------------------------------------------
+    //
+    // Module docs, "Deferring the agent's output", say why and how.
+
+    /// Whether one more driver step fits: the driver's declared worst case
+    /// (`DirectAgentDriver::step_bound`) added to the unwritten messages
+    /// stays within [`MAX_INTENTS`] and [`MAX_INTENT_BYTES`]. Checked before
+    /// every step that can make messages, so no checkpoint ever records
+    /// more than those bounds, which a later runtime reads (R-HADPJ).
+    fn step_room(&self) -> bool {
+        let bound = self.driver.step_bound();
+        self.intents.len() + bound.messages <= MAX_INTENTS
+            && self.intent_bytes() + bound.bytes <= MAX_INTENT_BYTES
+    }
+
+    /// Defer the agent's output at `at`, the first byte not processed.
+    fn defer_at(&mut self, at: u64) {
+        if self.offset != at {
+            self.offset = at;
+            self.dirty = true;
+        }
+        self.deferred = true;
+    }
+
+    /// Whether the agent's output is deferred. For tests: the task asks
+    /// [`Self::deferral_can_end`], and deferral shows nowhere else.
+    #[cfg(test)]
+    pub(crate) fn deferred(&self) -> bool {
+        self.deferred
+    }
+
+    /// Whether deferred output may be read again: the unwritten messages
+    /// are down to half of the room a step leaves under each bound
+    /// ([`MAX_INTENTS`] and [`MAX_INTENT_BYTES`] less the driver's
+    /// `step_bound`), and room for a step. The room is implied by that
+    /// threshold whenever a step fits within the bounds at all (ACP's does,
+    /// `no_step_sends_more_than_the_declared_bound`); checking it as well
+    /// keeps a driver whose step bound did not fit from resuming on an
+    /// empty record and deferring again at once, a reconnect loop. The
+    /// margin keeps an
+    /// agent that keeps sending requests from costing a reconnect (and a
+    /// take-over of the host) for every message the agent reads.
+    ///
+    /// Measured below the step's room, not below the bounds themselves: a
+    /// step's byte bound can be more than half of [`MAX_INTENT_BYTES`]
+    /// (ACP's is), and then half the bound would be no margin at all, the
+    /// output resuming the moment one step fits and deferring again on the
+    /// next line.
+    pub(crate) fn deferral_can_end(&self) -> bool {
+        let bound = self.driver.step_bound();
+        self.deferred
+            && self.step_room()
+            && self.intents.len() <= MAX_INTENTS.saturating_sub(bound.messages) / 2
+            && self.intent_bytes() <= MAX_INTENT_BYTES.saturating_sub(bound.bytes) / 2
+    }
+
+    /// Take the host's records again: the task reads the stream anew from
+    /// [`Self::offset`], so the deferred records come again, in order.
+    pub(crate) fn resume_output(&mut self) {
+        self.deferred = false;
     }
 
     // ---- Host records ------------------------------------------------------
 
-    /// Output from one pipe at `offset`.
+    /// Output from one pipe at `offset`. Ignored while deferred; stdout is
+    /// processed line by line, each complete line admitted on its own
+    /// ([`Self::step_room`]), and deferred at its first byte when it does
+    /// not fit.
     pub(crate) fn on_output(&mut self, offset: u64, stream: Stream, data: &[u8], now_ms: u64) {
+        if self.deferred {
+            return;
+        }
         let end = offset + data.len() as u64;
         if end <= self.offset {
             return;
         }
-        // A record that starts before what was processed repeats its front.
-        let data = &data[(self.offset.saturating_sub(offset)) as usize..];
-        self.offset = end;
+        // A record that starts before what was processed repeats its front:
+        // a stream read again from a checkpoint taken mid-record, the
+        // deferral's included, starts with that record whole.
+        let start = self.offset.max(offset);
+        let data = &data[(start - offset) as usize..];
         self.dirty = true;
         match stream {
-            Stream::Stdout => {
-                let mut overlong = 0;
-                let lines = self.stdout.feed(data, MAX_PARTIAL, &mut overlong, true);
-                for _ in 0..overlong {
-                    self.notice(
-                        NoticeKind::Warning,
-                        format!(
-                            "ignored a message from the agent longer than {} MiB",
-                            MAX_PARTIAL / (1024 * 1024)
-                        ),
-                    );
-                }
-                for line in lines {
-                    self.on_stdout_line(&line, now_ms);
-                }
-            }
+            Stream::Stdout => self.on_stdout(start, data, now_ms),
             Stream::Stderr => {
+                self.offset = end;
                 let mut overlong = 0;
                 for line in self
                     .stderr
@@ -585,6 +699,47 @@ impl Core {
                 {
                     self.on_stderr_line(&line);
                 }
+            }
+        }
+    }
+
+    /// Stdout from output offset `start`, fed to the line assembly one
+    /// newline-terminated piece at a time: each piece completes a line,
+    /// which is one driver step, so each is admitted before it is fed, and
+    /// one that does not fit defers the output at its first byte with the
+    /// assembly holding exactly what came before it. Feeding at newlines
+    /// gives the same lines as feeding the record whole ([`Lines::feed`]
+    /// carries everything else over). A piece is admitted even when its
+    /// line turns out blank, overlong or skipped: it only waits.
+    fn on_stdout(&mut self, start: u64, data: &[u8], now_ms: u64) {
+        let mut at = start;
+        let mut rest = data;
+        while !rest.is_empty() {
+            let len = rest
+                .iter()
+                .position(|b| *b == b'\n')
+                .map_or(rest.len(), |newline| newline + 1);
+            let (piece, tail) = rest.split_at(len);
+            if piece.ends_with(b"\n") && !self.step_room() {
+                self.defer_at(at);
+                return;
+            }
+            at += len as u64;
+            self.offset = at;
+            rest = tail;
+            let mut overlong = 0;
+            let lines = self.stdout.feed(piece, MAX_PARTIAL, &mut overlong, true);
+            for _ in 0..overlong {
+                self.notice(
+                    NoticeKind::Warning,
+                    format!(
+                        "ignored a message from the agent longer than {} MiB",
+                        MAX_PARTIAL / (1024 * 1024)
+                    ),
+                );
+            }
+            for line in lines {
+                self.on_stdout_line(&line, now_ms);
             }
         }
     }
@@ -626,8 +781,17 @@ impl Core {
 
     /// Output from `_from` to `to` is gone. Only where it ends matters: the
     /// core resumes there, whatever it had processed before.
+    ///
+    /// A gap is a driver step (the driver withdraws what it waited on and
+    /// may let held prompts go), so without room it defers the output
+    /// where it stands: a stream read again from there meets the same gap,
+    /// or a longer one.
     pub(crate) fn on_gap(&mut self, _from: u64, to: u64, now_ms: u64) {
-        if to <= self.offset {
+        if self.deferred || to <= self.offset {
+            return;
+        }
+        if !self.step_room() {
+            self.defer_at(self.offset);
             return;
         }
         self.offset = to;
@@ -653,9 +817,13 @@ impl Core {
         self.apply(out, now_ms);
     }
 
-    /// The agent's process ended.
+    /// The agent's process ended. Ignored while the output is deferred:
+    /// the exit comes after output not yet processed, and the host repeats
+    /// it on every read, so the stream read again on resuming brings it
+    /// back in its place. Its step makes no messages (the driver's end
+    /// drops every unwritten one), so it needs no room of its own.
     pub(crate) fn on_exited(&mut self, exit: ChildExit, now_ms: u64) {
-        if self.exit.is_some() {
+        if self.deferred || self.exit.is_some() {
             // Exit records are replayed on every read.
             return;
         }
@@ -692,11 +860,23 @@ impl Core {
         });
     }
 
-    /// The host will deliver nothing more on `stream`.
+    /// The host will deliver nothing more on `stream`. Ignored while the
+    /// output is deferred, like an exit ([`Self::on_exited`]), and repeated
+    /// by the host on every read in the same way. Stdout's closing hands
+    /// the driver its last, unterminated line, which is a step: without
+    /// room for it the output is deferred here, and the closing comes again
+    /// once it is read anew.
     pub(crate) fn on_stream_closed(&mut self, stream: Stream, now_ms: u64) {
+        if self.deferred {
+            return;
+        }
         match stream {
             Stream::Stdout => {
                 if self.stdout_closed {
+                    return;
+                }
+                if self.stdout.has_last_line() && !self.step_room() {
+                    self.defer_at(self.offset);
                     return;
                 }
                 self.stdout_closed = true;
@@ -807,10 +987,12 @@ impl Core {
         if self.ended() {
             return Err("the agent is no longer running".to_string());
         }
-        if self.intent_bytes() > MAX_INTENT_BYTES
-            || self.intents.len() + INTENT_HEADROOM > MAX_INTENTS
-        {
-            return Err("the agent is not reading its input".to_string());
+        // Refused rather than deferred: the viewer, or the agent that
+        // delivered a prompt, hears why and can send it again later. While
+        // the agent's output is deferred it goes first, so a busy viewer
+        // cannot keep the record from draining enough to resume it.
+        if self.deferred || !self.step_room() {
+            return Err(NOT_READING_INPUT.to_string());
         }
         if matches!(input, DirectAgentInput::SendPrompt { .. }) {
             let len = serde_json::to_vec(&input).map_or(usize::MAX, |bytes| bytes.len());
@@ -1214,6 +1396,12 @@ impl Core {
         );
         let mut out = Effects::default();
         self.driver.on_undelivered(kind, &mut out);
+        // Settled whenever the host reports it, deferred output or not, so
+        // no admission covers it: the driver sends nothing here.
+        debug_assert!(
+            out.outbound.is_empty(),
+            "an undelivered message sends nothing"
+        );
         self.apply(out, 0);
     }
 
@@ -1246,6 +1434,15 @@ impl Core {
         self.intents
             .iter()
             .any(|intent| !intent.sent && !intent.inherited && intent.start.is_some())
+    }
+
+    /// Whether a message waits that this connection could send, assigned a
+    /// position yet or not: what makes `serve` flush again at once when
+    /// the connection is free, rather than wait for an event.
+    pub(crate) fn waits_to_send(&self) -> bool {
+        self.intents
+            .iter()
+            .any(|intent| !intent.sent && !intent.inherited)
     }
 
     /// The next assigned intent not yet sent on this connection: its
@@ -2292,12 +2489,25 @@ async fn serve(
         // once the replay has caught up, so a fresh run's first message
         // follows whatever the launch already printed.
         if !began && caught_up(shared, &info) {
-            began = true;
-            with_core(shared, |core| core.begin(now_ms()));
+            // Not yet when the record has no room for the opening message;
+            // the acknowledgements that make room come back here.
+            began = with_core(shared, |core| core.begin(now_ms())).unwrap_or(true);
             refresh(shared);
         }
-        if let Err(ended) = flush(shared, &mut connection, &mut last_seq).await {
-            return ended;
+        let flushed = match flush(shared, &mut connection, &mut last_seq).await {
+            Ok(flushed) => flushed,
+            Err(ended) => return ended,
+        };
+        if with_core(shared, |core| core.deferral_can_end()) == Some(true) {
+            match resume_deferred_output(shared, config, &mut connection, &mut last_seq).await {
+                Ok(at) => {
+                    checkpointed_at = tokio::time::Instant::now();
+                    checkpointed_offset = at;
+                }
+                Err(ended) => return ended,
+            }
+            refresh(shared);
+            continue;
         }
         let due = with_core(shared, |core| {
             core.dirty()
@@ -2325,8 +2535,22 @@ async fn serve(
             core.closed_output_grace_left(now)
         })
         .flatten();
+        // A request above (an `Input`'s write, a checkpoint) hands the
+        // events that arrive meanwhile to the core, the acknowledgement
+        // that frees the connection's one `Input` slot among them. That
+        // acknowledgement is then no event for the `select!` below, and
+        // with nothing else coming (an idle agent, or deferred output whose
+        // stream the host has finished sending) the next message would
+        // wait for the checkpoint timer: one message per interval for an
+        // agent draining a deferred record. So a free slot with a message
+        // waiting goes round again at once. Not after a refused `Input`,
+        // which would only be refused again.
+        let send_now = flushed != Flushed::Refused
+            && connection.may_send_input()
+            && with_core(shared, |core| core.waits_to_send()) == Some(true);
         refresh(shared);
         tokio::select! {
+            () = std::future::ready(()), if send_now => {}
             event = connection.next_event() => {
                 let event = match event {
                     Ok(event) => event,
@@ -2458,12 +2682,13 @@ fn on_event(shared: &Shared, event: AgentEvent, last_seq: u64) -> Option<Ended> 
 /// The checkpoint's acceptance is awaited
 /// before any `Input` goes out, never pipelined ahead of it: a rejected
 /// checkpoint would leave input accepted that no stored checkpoint records
-/// (`crates/agent-host/CONTRACT.md`, R-P9XSW).
+/// (`crates/agent-host/CONTRACT.md`, R-P9XSW). Says what it did with the
+/// `Input` slot ([`Flushed`]).
 async fn flush(
     shared: &Shared,
     connection: &mut AgentConnection,
     last_seq: &mut u64,
-) -> Result<(), Ended> {
+) -> Result<Flushed, Ended> {
     let next = connection.next_input_position();
     let must = with_core(shared, |core| {
         let assigned = core.assign(next);
@@ -2475,10 +2700,10 @@ async fn flush(
     if !connection.may_send_input() {
         // An acknowledgement, or an `Info` showing the host's earlier input
         // written, makes way; `serve` comes back here after each.
-        return Ok(());
+        return Ok(Flushed::Done);
     }
     let Some((start, bytes)) = with_core(shared, |core| core.next_unsent()).flatten() else {
-        return Ok(());
+        return Ok(Flushed::Done);
     };
     if connection.next_input_position() != start {
         return Err(Ended::Lost(format!(
@@ -2497,7 +2722,7 @@ async fn flush(
     }
     feed.finish()?;
     match sent {
-        Ok(_) => Ok(()),
+        Ok(_) => Ok(Flushed::Done),
         // Refused before anything was sent, and the connection is still
         // usable: reconnecting would only meet the same refusal. It is a
         // bug here (messages are bounded well below the host's limit, and
@@ -2514,10 +2739,24 @@ async fn flush(
             if bytes.is_empty() || bytes.len() > agent_host::protocol::MAX_INPUT {
                 with_core(shared, |core| core.refused_input(start));
             }
-            Ok(())
+            Ok(Flushed::Refused)
         }
         Err(error) => Err(Ended::Lost(error.to_string())),
     }
+}
+
+/// How one [`flush`] ended, which tells `serve` whether flushing again
+/// without waiting for an event can do anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Flushed {
+    /// An `Input` went out, or none could (the slot was taken, or nothing
+    /// waited). Either way a free slot with a message waiting is worth
+    /// another flush at once: a sent `Input`'s acknowledgement may already
+    /// have arrived while it was written.
+    Done,
+    /// The client refused the next `Input` before sending it, which no
+    /// retry changes (a bug, logged where it happens).
+    Refused,
 }
 
 /// Checkpoint the core as it is now, encoding on the blocking pool, and wait
@@ -2568,6 +2807,58 @@ async fn publish_checkpoint(
         }
         Err(error) => Err(Ended::Lost(error.to_string())),
     }
+}
+
+/// Read the agent's deferred output again (module docs, "Deferring the
+/// agent's output"), keeping the core. Returns the offset of the checkpoint
+/// it stored, where the new stream starts.
+///
+/// The host serves one stream per connection and starts a stream at a
+/// checkpoint's offset with that checkpoint, the gap if output after it
+/// was trimmed, and the rest (agent host R-00SKY, R-7ZG3F). So this stores
+/// a checkpoint at the deferred offset, connects again (which takes the
+/// host over and ends the old connection), and reads from there; the
+/// stream's leading checkpoint record is the one just stored, which
+/// [`on_event`] passes over by its sequence number. Input the old
+/// connection had in flight is settled from the new connection's `Info`
+/// ([`Core::reconcile`]), as on any adoption; the new connection sends
+/// only once that `Info` shows the host's earlier input written.
+///
+/// Anything but the same host still holding that checkpoint ends the
+/// connection as lost, so the task adopts the host afresh from whatever it
+/// holds: the stored checkpoint is this core's own state, so that reaches
+/// the same place the slow way.
+async fn resume_deferred_output(
+    shared: &Shared,
+    config: &RuntimeConfig,
+    connection: &mut AgentConnection,
+    last_seq: &mut u64,
+) -> Result<u64, Ended> {
+    let at = publish_checkpoint(shared, connection, last_seq).await?;
+    let (mut resumed, info) =
+        match AgentConnection::connect_with(&config.socket, config.deadlines).await {
+            Ok(pair) => pair,
+            Err(ConnectError::Gone(_)) => return Err(Ended::Gone),
+            Err(error) => return Err(Ended::Lost(error.to_string())),
+        };
+    if tag_refusal(&info.tag, &config.tag).is_some()
+        || info.checkpoint_seq != *last_seq
+        || info.checkpoint_offset != at
+    {
+        return Err(Ended::Lost(
+            "the host's checkpoint changed while the agent's output was deferred".to_string(),
+        ));
+    }
+    resumed
+        .start_read(at)
+        .await
+        .map_err(|error| Ended::Lost(error.to_string()))?;
+    with_core(shared, |core| {
+        core.reconcile(&info);
+        core.resume_output();
+    });
+    *connection = resumed;
+    Ok(at)
 }
 
 #[cfg(test)]

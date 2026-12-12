@@ -177,7 +177,42 @@ pub(crate) enum Rehydrate {
     Failed,
 }
 
+/// The most one driver step can add to the runtime's write-ahead record of
+/// unwritten messages: how many messages, and how many bytes they take
+/// together, newlines included ([`DirectAgentDriver::step_bound`]).
+///
+/// The runtime admits a step (a line of the agent's stdout, an output gap,
+/// the last line when stdout closes, the protocol's start, a viewer's
+/// input) only while this much room is left below the checkpoint's bounds
+/// on unwritten messages (`super::checkpoint::MAX_INTENTS`,
+/// `super::checkpoint::MAX_INTENT_BYTES`), and otherwise defers it until
+/// the agent has read enough of its input (`CONTRACT.md`, R-PS4ZX). So the
+/// bound must hold for every step the driver can take, whatever its state:
+/// one step that wrote more than it declared could record a checkpoint the
+/// next runtime cannot read (R-HADPJ).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StepBound {
+    pub(crate) messages: usize,
+    pub(crate) bytes: usize,
+}
+
 impl Effects {
+    /// Whether the step produced nothing for the runtime to apply.
+    pub(crate) fn is_empty(&self) -> bool {
+        let Effects {
+            outbound,
+            events,
+            rehydrate,
+            fresh_transcript,
+            discarded_prompts,
+        } = self;
+        outbound.is_empty()
+            && events.is_empty()
+            && rehydrate.is_none()
+            && !fresh_transcript
+            && !discarded_prompts
+    }
+
     pub(crate) fn event(&mut self, event: DirectAgentOutput) {
         self.events.push(event);
     }
@@ -291,7 +326,26 @@ pub(crate) trait DirectAgentDriver: Send {
     /// that it was not delivered; the driver settles whatever waited for
     /// that message's answer, which will never come. Nothing sent after it
     /// can be delivered either, since the agent's input stays closed.
+    ///
+    /// Sends nothing: the runtime settles deliveries whenever the host
+    /// reports them, deferred agent output or not, so this step is not
+    /// admitted against [`Self::step_bound`] (`CONTRACT.md`, R-PS4ZX).
     fn on_undelivered(&mut self, kind: OutboundKind, out: &mut Effects);
+    /// The most any one step of this driver adds to the write-ahead record:
+    /// [`Self::begin`], [`Self::on_line`], [`Self::on_input`] or
+    /// [`Self::on_gap`], whatever state the driver is in ([`StepBound`]).
+    /// A protocol's own figure, since only the driver knows how many
+    /// messages one step of its protocol can send (held prompts let go at
+    /// once, requests answered, the launch's opening).
+    fn step_bound(&self) -> StepBound;
+    /// The driver was just rebuilt from a checkpoint
+    /// ([`super::restore_driver`]): settle what the saved state can no
+    /// longer do, with notices, before anything else reaches it. Restores
+    /// happen on every adoption, a reconnect within one supervisor
+    /// included, so a step here must be one a second restore of the state
+    /// it leaves repeats as nothing. Events only: nothing is sent from a
+    /// restore, which no admission check covers.
+    fn on_restored(&mut self, out: &mut Effects);
     /// Where the protocol session stands: [`DriverView::phase`] without
     /// building the rest of the view, for the runtime's per-line checks.
     fn phase(&self) -> DriverPhase;

@@ -80,7 +80,15 @@ For a permanent checkpoint failure, keep the identity derived from that tag (R-J
 earlier core can use the identity only if both agree. A transient loss, a refused tag or a missing checkpoint supplies
 no identity. Identifying a launch says nothing about liveness (R-1PMHJ) and permits no input (R-HADPJ).
 
+Agent output deferred for lack of room (`CONTRACT.md`, R-PS4ZX) is read again the same way, keeping the runtime's state:
+a checkpoint is stored at the deferred offset, a new connection asks `Info`, and a `Read` from that offset starts with
+that checkpoint's own record, which the runtime passes over by its sequence number, and repeats the exit and the
+streams' closing it had ignored. Input the old connection left in flight is settled from that `Info`, as on an adoption.
+Keeping the state is what keeps the viewers attached and the conversation reported through it; a re-adoption would
+rebuild the same state from that checkpoint, so the new connection seeing any other tag or checkpoint falls back to one.
+
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_flooding_agent_is_read_again_once_it_reads_its_input,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_run_starts_its_protocol_and_serves_viewers,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_refused_reconnect_must_identify_the_same_run_as_the_retained_error,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::golden_checkpoints_are_adopted,
