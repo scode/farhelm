@@ -66,8 +66,8 @@ const DISCLOSURE_BELOW: f32 = 12.;
 /// What a click on one transcript link does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum LinkTarget {
-    /// A printed web address: the address [`web_target`] accepted under the strict rule for printed text, which a
-    /// click opens.
+    /// The exact text [`web_target`] accepted. The terminal and the helm count these UTF-8 bytes for the
+    /// tunnel limit. Percent encoding can make a path longer, and resolving `..` can make it shorter.
     Web(String),
     /// A printed path, checked and acted on by the file links.
     File(LinkRange),
@@ -105,9 +105,7 @@ pub(super) fn linked(
             .find(|(_, found)| *found == range)
             .map(|(kind, _)| kind);
         let target = match kind {
-            Some(LinkKind::Text) => {
-                web_target(&text, true).map(|url| LinkTarget::Web(url.to_string()))
-            }
+            Some(LinkKind::Text) => web_target(&text, true).map(|_| LinkTarget::Web(text)),
             Some(LinkKind::Path) => Some(LinkTarget::File(LinkRange::Span {
                 row,
                 range: offset + range.start..offset + range.end,
@@ -776,9 +774,7 @@ impl TranscriptLinks {
                     cx.notify();
                     return;
                 }
-                // Cmd and nothing else, on an address the display offered a tunnel for: through the session's tunnel,
-                // as a terminal does (R-EAST9). The address is the one `web_target` accepted, which the helm parses the
-                // same way it would the printed text. Anything else opens it as it is, on this Mac, as the hint says.
+                // Give the helm the same printed bytes that qualified for the tunnel offer (R-EAST9).
                 if matches!(press.destination, tunnels::Destination::Remote(_))
                     && tunnels::is_open_gesture(modifiers, self.platform)
                 {
@@ -787,7 +783,11 @@ impl TranscriptLinks {
                         .update(cx, |tunnels, cx| tunnels.open(url, &mark, window, cx));
                     return;
                 }
-                cx.open_url(&url);
+                // Every other click opens the parsed serialization, also shown in full when there's an offer.
+                // This always parses because `linked` keeps only text the same strict check accepted.
+                if let Some(target) = web_target(&url, true) {
+                    cx.open_url(target.as_str());
+                }
             }
             LinkTarget::File(link) => {
                 let Some(shown) = self
@@ -816,9 +816,16 @@ impl TranscriptLinks {
         self.rows.get(row)?.probe.link_point(link)
     }
 
-    /// Record the open display as having been painted far below the bottom of the window, as the terminal's tests fake
-    /// a display that ran past the window's edge: the test window is big enough that no display there is ever cut off,
-    /// so this is the only way to reach the click refusal a hidden display brings. Panics if no display was drawn.
+    /// The visibility check a press on the hovered link would get. An oversized display can take the
+    /// pointer itself, in which case no press reaches the link to report the refusal.
+    #[cfg(test)]
+    pub(super) fn hover_visibility(&self, window: &Window, cx: &App) -> Result<(), Hidden> {
+        let hover = self.hover.as_ref().expect("the pointer is over a link");
+        self.click_visibility(&hover.target, window, cx)
+    }
+
+    /// Move the recorded panel below the window, leaving the link exposed so a test can press it and
+    /// check the refusal. A real oversized display can cover the link itself. Panics if no display was drawn.
     #[cfg(test)]
     pub(super) fn push_display_off_screen(&self) {
         let drawn = &self.disclosure.as_ref().expect("a display is open").drawn;

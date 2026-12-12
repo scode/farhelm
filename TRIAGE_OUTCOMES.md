@@ -484,20 +484,6 @@
   use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: planned in `plans/queue/queued-prompt-delivery.md`.
 
-## trailing-tunnel-normalized-length.md
-
-- Outcome: `fix code`.
-- Assessment: A remote agent's localhost link can fit the 4,096-byte limit as printed but exceed it after the app
-  encodes a non-ASCII path. Confirmed. The transcript keeps only the encoded address. The tunnel check rejects it, so
-  Cmd-click opens locally. Shell tabs and the helm check the original bytes. R-EAST9 and R-KJ5VF call for consistent
-  behavior without specifying which spelling to count.
-- Decision: Use the same length check everywhere. Refuse if the destination can’t be shown safely. The maintainer
-  requires “a gate on actual complexity”.
-- Completion criteria: Keep the printed address for tunnel checks and requests. Test both sides of the limit and refuse
-  when the required preview cannot fit. If execution reveals significant complexity the plan didn’t anticipate, use
-  `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/link-and-tunnel-consent.md`.
-
 ## trailing-checkpoint-permission-details.md
 
 - Outcome: `fix code`.

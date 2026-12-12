@@ -59,6 +59,9 @@ address or path that contains or touches a visible escape such as `<U+202E>` sta
 For a `localhost` link in a reply, the Mac app refuses both a plain click and a Cmd-click until it knows where the
 session runs and, for a remote session, has shown the host and port. It explains why the link couldn’t open.
 
+The 4,096-byte limit for tunneling a `localhost` link applies to the address as printed, just as in a shell tab. If the
+full destination won’t fit in the preview, Farhelm refuses the click.
+
 Switching to a shell tab while holding the mouse button down on a link in an agent's reply cancels the click, even if
 you return to the same link before letting go.
 
