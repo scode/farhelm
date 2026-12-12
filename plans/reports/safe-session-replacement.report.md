@@ -111,3 +111,105 @@ a session-owned environment. The old summary made it sound as though the same ex
 
 Review also noted the missing host prefixes above and two older spec summaries that omit details about retrying sign-in
 after editing connection settings and which actions the marked menu offers. Neither behavior changed.
+
+### Landing
+
+#### What landed with it
+
+This plan was the round's only one. Since its stack was based, main gained only queue bookkeeping, so the rebase left
+the four PRs byte for byte as reviewed. The visible-control-actions plan, which changed the same launcher code, was
+already in the stack's base; the executor had rebased onto it. The stack moves the supervisor protocol from 101 to 104,
+and main was still at 101, so no version needed renumbering.
+
+#### Fixes made at landing
+
+Four text fixes, no code change:
+
+- The session list's rule on which marked rows Restart/Replace leaves out (R-T6SEX). The plan's first PR (#5317) rewrote
+  its summary to say that a row is skipped with a reason both when its host is still changing and when the row would now
+  get a different action. The rule's detail and the code give a reason only for the second case: a row reached while its
+  host is still changing is left out of the batch with no reason shown. The summary now says that, in #5317. It restates
+  the detail, so it did not need your approval.
+- The protocol rule on Delete's guard (R-399SH). Its summary left out two obligations its detail has. When the app shows
+  an Error but does not know which run failed, it still sends the failed-run guard, marked unknown, so the supervisor
+  always refuses the action. And the helm refuses a request that carries both the failed-run guard and the older "agent
+  has ended" guard. Both are now in the summary, in the failed-run PR (#5330).
+- The supervisor's list of states that keep a session undeletable until a person acts (R-1P2ZG) now names the one this
+  plan adds: a directly integrated agent's Error whose failed run cannot be identified keeps the app's Delete and
+  Replace refusing. Also in #5330.
+- The TODO entry "Declare the parts `farhelm-proto` now decides" was half done: this plan made the protocol module's
+  spec claim the destructive-consent rules. The entry now asks only for the other half, claiming the host-provisioning
+  rule. Also in #5330.
+
+#### Review
+
+The cross-plan review found no interaction with anything on main. The protocol bumps are consistent (102, 103 and 104 in
+the first three PRs). The launcher changes keep visible-control-actions' rule that a press acts only on what the user
+was shown: **Replace with…** sends the guard taken from the confirmation the user saw.
+
+The three spec-compliance reviewers split the rules between them:
+
+- The two product rule changes in destructive consent (R-9BG71) are the wording you approved for this plan, word for
+  word. The desktop session list's rule for Stop on a directly integrated agent's Error (R-5939G) drops its accepted
+  gap: Stop from such a row could end a newer run that the command line or another agent had started after the row was
+  drawn. Now Stop, Delete and Replace carry the failed run the row showed and are refused when it changed. This matches
+  the approved text.
+- Everything else complies, including the protocol version check that keeps older supervisors from ignoring the new
+  guards. The helm's session cache now keeps the failed run's identity inside an Error. After an upgrade, an Error row
+  that an older build cached has no such identity, so Stop, Delete and Replace on it are refused until a fresh session
+  listing arrives. Older builds ignore the new field. No schema changed.
+- The reviewers found the wording problems fixed above. Nothing needed your decision.
+
+#### Possible follow-ups
+
+- The known gap in **Replace with…**'s rule in the sessions lifecycle part (R-2PHC8) says the new session is created
+  first, with no liveness check before it. That is now only partly true: a single Replace whose failed run changed is
+  refused before anything is created when the mismatch is already visible. The check for shell tabs the user did not see
+  still runs only after the new session exists, so a Replace refused there leaves both sessions running. The gap's
+  wording is a product rule, so it is yours to reword.
+- The docs do not mention the two new refusals: Stop, Delete and Replace on a directly integrated agent's Error refused
+  once the run changed, and marked Restart/Replace leaving out a session that became resumable or cannot be confirmed.
+  Nothing in the docs is now wrong; they just leave these out.
+- The report's two open questions stand: a way to recover a failed session whose run can never be identified, and host
+  prefixes in Replace's error when both sessions exist.
+- No test pins the format of the new batch guards in the messages the helm sends the supervisor for Restart and Delete;
+  only the app-to-helm requests are pinned, so a change to that format would go unnoticed. Worth adding when this code
+  is next touched.
+
+#### Checks
+
+The stack was checked at its rebased tip (`d8070295`), before the landing's four text fixes (above). The heads that
+merged differ from that tip only in those Markdown lines and in queue bookkeeping under `plans/`, none of which any test
+reads. The end-to-end smoke ran after the fixes, at `736f0911`.
+
+Run on the test worker, an arm64 (aarch64) Ubuntu machine:
+
+- `cargo clippy --all-targets` and `cargo clippy -p farhelm --bins`: no warnings but the unused notification-settings
+  method main already has, which is why they ran without `-D warnings`;
+- the whole Rust workspace's tests except the desktop app crate, through the recorder
+  (`cargo nextest run --workspace --exclude farhelm-desktop`): run e20e3e51-1687-4a9b-a3e9-453f8f378d69, all 9,986
+  passed. Two tests printed a runtime `SKIPPED`, which is missing coverage, not a pass: a login-shell check that needs
+  zsh, which the worker lacks, and a teardown test that needs a cgroup path the worker's user manager does not offer.
+  Neither covers anything this plan changed. The run included the real Podman environment lifecycle test, which passed;
+- the doctests of the protocol, helm and supervisor crates, through the recorder: run
+  11630a99-4bf8-4a34-8da6-23b0d8a0098f (build only; those crates have no doctests);
+- the desktop app's end-to-end smoke (`python3 -B scripts/gui-e2e-smoke.py`), which drives ordinary Delete, Stop,
+  Restart and Replace in the real app: run fb5446fb-0072-4d18-ba3f-df8dda47f98d, 48 of its 49 steps passed. The paste
+  step was skipped, as on every Linux run, because headless Mutter never gives the app the clipboard.
+
+Run locally at the same tip: the screenshot goldens (`python3 scripts/check-gui-goldens.py`), run
+0b202481-14ff-4037-a7d4-2b440d860eaf, matched; `python3 -B scripts/spec-for check`: 0 errors, also after the fixes;
+`cargo fmt --all -- --check`, `python3 releasing/check-changelog.py format` and the test-sleep check
+(`python -B scripts/check-test-sleeps.py`): passed; `python3 scripts/check-agents-md.py`: 0 errors and the one warning
+main already has. `dprint check` passed on every changed Markdown, JSON and TOML file except
+`TRIAGE_OUTCOMES_ARCHIVE.md`, which is already unformatted on main. The stack only appends to it, and its appended
+entries are formatted.
+
+Reused: nothing from the executor's runs. They were taken at earlier revisions, and the workspace run above covers more
+at the tip.
+
+Skipped: the desktop app crate's own tests (its startup, updater and supervisor discovery), since the plan did not
+change that crate, and the end-to-end smoke covers the app; the Linux app lifecycle run, since startup and quit did not
+change; a Mac run, since nothing platform-specific changed; the real-agent tests, which spend vendor turns and are
+opt-in, since the plan does not change how agents are launched or detected; and hosted CI, which runs only on demand and
+would repeat the worker's suites.
