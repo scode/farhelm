@@ -408,21 +408,6 @@
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: planned in `plans/queue/agent-launch-and-mode.md`.
 
-## trailing-bulk-held-back-replace.md
-
-- Outcome: `fix code`.
-- Assessment: In a mixed selection, Restart/Replace can delete an ended session if its suspended sandbox reconnects
-  before the click takes effect. Confirmed. A reconnect can add a session to Restart/Replace because the click ignores
-  the displayed exclusion. CONTRACT/session-list.md R-QJK5S says “A session whose environment is being deleted,
-  suspended, stopped or changing is left out with a line saying so.” crates/gui/farhelm-gui/src/prompt/CONTRACT.md
-  R-2TZ5M says “A question or request that goes ahead uses the snapshot that admitted the press.”
-- Decision: Recorded without asking under the clearly settled rule. The maintainer subsequently replaced the size gate
-  with a complexity gate.
-- Completion criteria: Keep the displayed exclusion and reason alongside live checks, as bulk Delete does. Test
-  reconnect before redraw with both confirmation settings. If execution reveals significant complexity the plan didn’t
-  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/safe-session-replacement.md`.
-
 ## trailing-clear-mode-reply.md
 
 - Outcome: `fix code`.
