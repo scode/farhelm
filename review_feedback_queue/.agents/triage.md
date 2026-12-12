@@ -91,17 +91,20 @@ status, replies and shutdown. Use its chosen port and tokenized URL. If the skil
 stop and report why. Finish the page using the skill's completion procedure when no undecided items remain or the
 maintainer ends triage.
 
-The page groups items by topic and keeps index order within a group. Each item says, in this order, what goes in a
-conversation under "Asking for a decision" in this file: its number, bucket and feedback filename; a short
-plain-language title; what the feature is; what goes wrong for the user; the assessment with its evidence and what
-remains unverified; the bucket and why; and the recommendation with its reason. Then comes the decision question, with
-one picker choice per plausible outcome. Use the feedback filename as the stable picker id. Each choice has a short
-label, its outcome value (`discard`, `fix spec`, `fix code`, `fix spec+code`, `other`), and a line on what it would
-change and roughly how much work it is. The recommended option comes first and is marked, a "leave for later" option
-comes last, and a free-text comment field follows, using the skill's picker markup. Nothing is preselected. When the
-maintainer asks for the fewest questions, one shared question may settle several items: it carries each item's context
-as above, its picker id joins those items' filenames, and each choice names the outcome it gives each item. Use the
-skill's Submit and wait mechanism to collect answers; the skill preserves picks and text across page updates.
+The page groups items by topic and keeps index order within a group. Write every group introduction, item summary,
+assessment, recommendation, question, and option at the level described in "Asking for a decision" in this file: assume
+the maintainer knows Farhelm's user-facing surfaces and overall architecture, and do not drop unintroduced internal
+details, code symbols, or rule IDs into the prose. Each item says, in this order, what goes in a conversation under
+"Asking for a decision" in this file: its number, bucket and feedback filename; a short plain-language title; what the
+feature is; what goes wrong for the user; the assessment with its evidence and what remains unverified; the bucket and
+why; and the recommendation with its reason. Then comes the decision question, with one picker choice per plausible
+outcome. Use the feedback filename as the stable picker id. Each choice has a short label, its outcome value (`discard`,
+`fix spec`, `fix code`, `fix spec+code`, `other`), and a line on what it would change and roughly how much work it is.
+The recommended option comes first and is marked, a "leave for later" option comes last, and a free-text comment field
+follows, using the skill's picker markup. Nothing is preselected. When the maintainer asks for the fewest questions, one
+shared question may settle several items: it carries each item's context as above, its picker id joins those items'
+filenames, and each choice names the outcome it gives each item. Use the skill's Submit and wait mechanism to collect
+answers; the skill preserves picks and text across page updates.
 
 Act on each submission item by item:
 
@@ -123,16 +126,23 @@ needs the separate command in `review_feedback_queue/AGENTS.md`, "Triage and exe
 
 ## Asking for a decision
 
-Assume the user knows Farhelm as a tool but has read neither the feedback nor the relevant code. Begin every item with
-plain-language context for the thing under discussion: name the user-facing feature or operation before describing any
-internal details. If the finding does not map cleanly to a user-facing feature, name the architectural part of Farhelm
-instead (for example, the helm's payload cache, the supervisor's session lifecycle, or the host registry) and explain
-its role. Then state the reported bug explicitly in user-facing terms: what goes wrong, under what trigger, and what the
-user observes or loses. Only after that context and bug statement, name the feedback filename and assess the finding's
-correctness with its expected versus actual behavior and practical consequence. Give enough context to understand the
-assessment without opening the file or knowing internal symbols. Prefer the user's visible behavior throughout. Do not
-lead with terms such as “proven”, “unproven”, “refinement”, or other storage and implementation labels; translate them
-into what the user sees first, and introduce an internal term only when it is needed to support the assessment.
+Assume the maintainer knows Farhelm's user-facing surfaces and overall architecture (the desktop app, the helm, the
+supervisor, hosts, sessions, sandboxes, and so on), and has read neither the feedback nor the relevant code. Do not
+express items, questions, or options through incidental low-level details — function or type names, internal flags,
+schema or buffer numbers, rule IDs, or private state-machine names — and do not refer to anything beyond those
+high-level surfaces and architectural parts without introducing it first.
+
+Begin every item with plain-language context for the thing under discussion: name the user-facing feature or operation
+before describing any internal details. If the finding does not map cleanly to a user-facing feature, name the
+high-level architectural part of Farhelm instead (for example, the helm's host connection tracking, the supervisor's
+session lifecycle, or the host registry) and explain its role. Then state the reported bug explicitly in user-facing
+terms: what goes wrong, under what trigger, and what the user observes or loses. Only after that context and bug
+statement, name the feedback filename and assess the finding's correctness with its expected versus actual behavior and
+practical consequence. Give enough context to understand the assessment without opening the file or knowing internal
+symbols. Prefer the user's visible behavior and the architectural tradeoff throughout. Do not lead with terms such as
+“proven”, “unproven”, “refinement”, or other storage and implementation labels; translate them into what the user sees
+first, and introduce a lower-level detail only when it is genuinely needed to support the assessment or distinguish two
+choices.
 
 Then recommend an outcome with its reason and ask the user to decide before recording an outcome or moving to the next
 item. A recommendation is not a decision; unresolved items stay undecided. The outcomes are:

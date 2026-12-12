@@ -50740,3 +50740,308 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   check agreed. R-9A5TQ still governs cleanup if a Restart loses its row.
 - Completion criteria: Remove only the missing-row finding. Other direct-agent cleanup issues remain separate.
 - Execution: complete (queue cleanup).
+
+## trailing-grok-resume-after-custom-double-dash.md
+
+- Outcome: `discard`.
+- Assessment: Already addressed on main in commit 65877eaec (#5306, "feat!: give Grok Build 2.x its own launch choice").
+  Old LaunchHarness::Grok is now retired (LaunchCompatibility::OldGrok, crates/farhelm-proto/src/launch.rs:144-168) and
+  refused for new launches, named starts, and Restart (R-SN1KA, R-RQBTB in CONTRACT/harness-grok.md). The active
+  LaunchHarness::GrokBuild now returns the `--` positional tail length in custom_positional_tail_len
+  (crates/farhelm-helm/src/launches.rs:976-984), placing `--resume {conversation}` before any Custom `--` tail for both
+  Restart and named starts, pinned by unit test grok_build_custom_delimiter_never_turns_the_selector_into_prompt_text.
+  Residual aside in the reviewer record: (1) GrokBuild initial_prompt_arguments still appends ["--", prompt] after the
+  compiled argv (core.rs:15391-15397, proto/launch.rs:399), producing `-- note -- <prompt>` if a user both puts
+  positional text after `--` in Custom flags and also supplies an initial prompt (covered by FILTER.md "Rare edge cases
+  in harnesses without first-class support" for that minor extra-token artifact); (2) the parenthetical suggestion to
+  audit Pi/OMP/Goose/OpenCode for `--` handling was unverified speculation.
+- Decision: already fixed. Fixed in commit 65877eaec (#5306): old Grok is retired and refuses Restart/new launches
+  (CONTRACT/harness-grok.md R-SN1KA, R-RQBTB), and LaunchHarness::GrokBuild was added to custom_positional_tail_len in
+  crates/farhelm-helm/src/launches.rs:976-984 with regression test
+  grok_build_custom_delimiter_never_turns_the_selector_into_prompt_text verifying both Restart and named starts place
+  `--resume` before `--`.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-owed-hint-try-send-starved.md
+
+- Outcome: `other`.
+- Assessment: Confirmed in current code on main (04a8d5a6), and explicitly accepted by the module spec tree since commit
+  542278a546 (#5199, 2026-12-08). `Supervisor::send_sessions_changed`
+  (crates/farhelm-supervisor/src/service/hints.rs:155-180) still retries owed hints via non-blocking
+  `link.notify.try_send(...)` at most once per `OWED_HINT_RETRY` (2 s), while terminal grid senders and replies wait in
+  line via `send().await` on the shared bounded writer queue (`CONNECTION_WRITER_QUEUE` = 64). Under Tokio's fair
+  semaphore, parked waiters claim every freed permit first, so a busy terminal saturating a slow link can keep hints
+  owed until the helm's 30 s backstop poll (`REFRESH_INTERVAL`). However, `R-B18YY`
+  (crates/farhelm-supervisor/src/service/CONTRACT.md:259-263), `R-9HWHF`
+  (crates/farhelm-helm/src/manager/INTERNALS.md:387-389), `R-611TM`
+  (crates/farhelm-helm/src/manager/INTERNALS.md:397-399), and `R-5M4P1` (CONTRACT/notifications-alerts.md:181-182) now
+  explicitly accept this exact gap and its 30-second session-list and waiting-alert lag (decision recorded in
+  spec-lore/crates/farhelm-supervisor/src/service/HISTORY.md:7-10).
+- Decision: Fully covered by explicit module spec acceptance. Explicitly accepted in #5199 (commit 542278a546,
+  2026-12-08) by `R-B18YY` (`crates/farhelm-supervisor/src/service/CONTRACT.md:259-263`): "Accepted gap: an attempt only
+  takes a free slot and never waits in line, while terminal output and replies wait for room and are handed each slot
+  that frees. While a busy terminal keeps a slow link's queue full, every attempt can find it full, and the hint stays
+  owed until the helm's 30-second backstop poll (R-9HWHF) reads the list anyway. That host's session list, the other
+  sessions' statuses, exits and waiting states included, can then lag by up to about 30 seconds, and a waiting alert by
+  as much. Nothing is lost: the poll's listing waits its turn and arrives." Also cross-accepted in `R-9HWHF`
+  (`crates/farhelm-helm/src/manager/INTERNALS.md:387-389`), `R-611TM`
+  (`crates/farhelm-helm/src/manager/INTERNALS.md:397-399`), and `R-5M4P1` (`CONTRACT/notifications-alerts.md:181-182`),
+  and logged in `spec-lore/crates/farhelm-supervisor/src/service/HISTORY.md:7-10`.
+- Completion criteria: Remove the feedback file and its index entry without changing code or spec.
+- Execution: complete (queue cleanup).
+
+## trailing-direct-agent-end-turn-starts-queued-on-dead.md
+
+- Outcome: `discard`.
+- Assessment: Already fixed on current main (04a8d5a6) by commit e8c8f0ae711a54939abeca3e16fd4453f046b658 ("feat: send
+  prompts to antigravity (acp) while a turn is open (#5283)"). `AcpDriver::end_turn`
+  (crates/farhelm-supervisor/src/direct_agent/acp.rs:1650-1677) now takes `how: TurnEnd` (`Over`, `AgentEnded`,
+  `Superseded`; acp.rs:429-444) and calls `self.send_queued(now_ms, out)` only when `how == TurnEnd::Over`
+  (acp.rs:1674-1676). `AcpDriver::on_end` (acp.rs:2440-2471) calls `self.end_turn(StopReason::Error,
+  TurnEnd::AgentEnded, now_ms, out)` (line 2450) and then `self.drop_queued("the agent ended", out)` (line 2454).
+  Regression coverage was added in `crates/farhelm-supervisor/src/direct_agent/acp/tests.rs:2102-2154`
+  (`the_agent_ending_resolves_everything_it_was_waiting_on`), which queues a second prompt before calling `agent.end()`
+  and asserts no `UserPrompt` is emitted for it, no outbound `session/prompt` is sent, `queued_prompts()` is empty, a
+  warning notice is emitted, and `driver.view().turn` is `None`.
+- Decision: already fixed. Fixed in commit e8c8f0ae711a54939abeca3e16fd4453f046b658 (PR #5283), which added
+  `TurnEnd::AgentEnded` in `crates/farhelm-supervisor/src/direct_agent/acp.rs:429-444,1650-1677,2450-2454` so `on_end`
+  never triggers `send_queued`, and added regression assertions in
+  `crates/farhelm-supervisor/src/direct_agent/acp/tests.rs:2102-2154`.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-slash-hidden-refusal.md
+
+- Outcome: `other`.
+- Assessment: Confirmed on main (04a8d5a6) by source inspection, and fully covered by unlanded plan
+  plans/queue/queued-prompt-delivery.md (listed [pending] in plans/queue/INDEX.md), PR 04 ("Keep a missing message
+  readable"). On main, Run::Refuse (crates/gui/farhelm-gui/src/direct_agent/view.rs:2024-2029) and non-clear
+  NOT_READY_TEXT refusals (view.rs:2045-2064) store their message in self.refusal, which local_rows()
+  (view.rs:3430-3443) renders inside the transcript scroller (outside prompt_area / slash::ANCHOR_ID at
+  view.rs:3912-3929) and suppresses whenever self.unsent.is_some(). This confirms both sub-cases in the feedback: (1)
+  slash/l19 — when scrolled up in the transcript or when the open slash menu covers the bottom of the transcript,
+  unavailable model/effort refusals are hidden; (2) ready/r43 — when Unsent::Dropped is present from a prior failure and
+  a closed-menu setting command hits NOT_READY_TEXT while starting, local_rows() hides self.refusal completely. PR 04 of
+  plans/queue/queued-prompt-delivery.md directly removes both causes: its Acceptance criteria state "Show both notices
+  independently beside the editor. Test refusal with a new draft and scrolled transcript so neither message hides the
+  other", its Approach states "Keep recovery and refusal notices independent of scrolling near the editor. Keep the
+  delivery warning separate from temporary settings feedback in the existing area beside the editor", and its R-A70GF
+  amendment requires "A later refusal and the recovery note remain independently readable beside the editor even with
+  the transcript scrolled away." Because the existing pinned notice area beside the editor (prompt_warnings() in
+  prompt_area, view.rs:3912-3929) sits outside the transcript scroller and inside slash::ANCHOR_ID (below the open slash
+  menu per R-JARBF), moving self.refusal there and decoupling it from self.unsent resolves both sub-cases.
+- Decision: Fully covered by an unlanded plan in `plans/queue/`. Fully covered by unlanded plan
+  `plans/queue/queued-prompt-delivery.md` (pending in `plans/queue/INDEX.md`), PR 04 ("Keep a missing message
+  readable"). Acceptance criteria: "Show both notices independently beside the editor. Test refusal with a new draft and
+  scrolled transcript so neither message hides the other." Approach: "Keep recovery and refusal notices independent of
+  scrolling near the editor. Keep the delivery warning separate from temporary settings feedback in the existing area
+  beside the editor." Moving `self.refusal` into the pinned notice area beside the editor (`prompt_area` /
+  `slash::ANCHOR_ID`) and rendering it independently of `self.unsent` removes both the offscreen/menu-overlap cause
+  (`slash/l19`) and the `self.unsent.is_some()` suppression (`ready/r43`).
+- Completion criteria: Remove the feedback file and its index entry; the queued plan carries the fix.
+- Execution: complete (queue cleanup).
+
+## trailing-install-lock-holdable-by-other-accounts.md
+
+- Outcome: `other`.
+- Assessment: Confirmed in source on current main (04a8d5a6), and explicitly accepted by the module spec tree. Both
+  merged sub-items still exist in `crates/farhelm-supervisor/src/installation/mod.rs:168-241`: (1) `f7`:
+  `lock_installation` creates `~/Applications` with default permissions and takes `flock(LOCK_EX|LOCK_NB)` on a
+  read-only directory descriptor (`OFlags::RDONLY | OFlags::DIRECTORY`), which any local account able to read
+  `~/Applications` can also open and flock; (2) `f3`: `open_fallback_lock` sets `.mode(0o600)` on `OpenOptions`, which
+  applies only when creating a new `.farhelm-install.lock` and does not tighten an existing 0644 file created by
+  releases since v0.32.0. However, `CONTRACT/install-local.md` R-1FC7C (added in commit `542278a54`, #5199, and
+  cross-referenced by `CONTRACT/hosts-supported-setup.md` R-ZATXP) explicitly accepts BOTH mechanisms and explains why:
+  "The installation lock is taken on `~/Applications` itself (R-B7QRR), and any process that can open that folder for
+  reading can take the same lock, as can one that can open a fallback lock file an older release created there...
+  Nothing is lost or exposed: the worst case is a blocked or stalled update. Keeping `~/Applications` closed to other
+  accounts is the user's responsibility, as keeping install directories unwritable by them is (R-ZATXP). The desktop
+  installer is built primarily for single-user machines. That never excuses leaving out a security-critical property,
+  but an edge case like this one, which costs availability only, is accepted." Real-world macOS `~/Applications`
+  permissions across multi-user setups remain unverified, but the spec acceptance settles the item unconditionally.
+- Decision: Fully covered by explicit module spec acceptance. Explicitly accepted by `CONTRACT/install-local.md` R-1FC7C
+  (added in `542278a54`, #5199) and cross-referenced in `CONTRACT/hosts-supported-setup.md` R-ZATXP: "The installation
+  lock is taken on `~/Applications` itself (R-B7QRR), and any process that can open that folder for reading can take the
+  same lock, as can one that can open a fallback lock file an older release created there... The desktop installer is
+  built primarily for single-user machines. That never excuses leaving out a security-critical property, but an edge
+  case like this one, which costs availability only, is accepted." Covers both merged records (`f7` and `f3`).
+- Completion criteria: Remove the feedback file and its index entry without changing code or spec.
+- Execution: complete (queue cleanup).
+
+## trailing-tab-reap-first-sweep-failure-no-backoff.md
+
+- Outcome: `discard`.
+- Assessment: Already fixed on main (04a8d5a6) by commit b619859d39b0c8329b4ae1c716a84b83abbd85d4 ("fix: back off when
+  an exited tab's first cleanup sweep fails (#5139)"). In
+  crates/farhelm-supervisor/src/service/core/host_tabs.rs:1057-1059, close_host_tab now checks `if tab.end_failed ||
+  only_if_dead { mark_end_failed(&entry.session.host_tabs, &tab.host); }` when the BeforeEnd sweep fails, while leaving
+  a user's close of a live tab unmarked. CONTRACT/terminal-tabs.md R-W9PAV and
+  crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md R-P4JPM were updated accordingly, and e2e test
+  an_exited_tabs_failed_first_sweep_backs_off was added in crates/farhelm/tests/e2e/host_tabs.rs. The queue item was
+  simply left behind when PR #5139 landed.
+- Decision: already fixed. Fixed by commit b619859d39b0c8329b4ae1c716a84b83abbd85d4 ("fix: back off when an exited tab's
+  first cleanup sweep fails (#5139)"), verified in crates/farhelm-supervisor/src/service/core/host_tabs.rs:1057-1059,
+  CONTRACT/terminal-tabs.md R-W9PAV, crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md R-P4JPM, and
+  crates/farhelm/tests/e2e/host_tabs.rs::an_exited_tabs_failed_first_sweep_backs_off.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-clear-early-ready.md
+
+- Outcome: `other`.
+- Assessment: Confirmed behavior in crates/gui/farhelm-gui/src/direct_agent/view.rs:1155,1424-1426,1508-1542,2015-2099
+  on main (04a8d5a6): PhaseChanged(Ready) updates Transcript::phase immediately before presentation, so run_slash()
+  checks live self.ready() and dispatches an already-chosen /clear in the sub-second window before the ready cue paints.
+  However, this is explicitly covered and accepted by CONTRACT/helm-connection.md R-5NHH8 ('An action taken in the
+  sub-second window before the screen updates, or in a dialog hidden behind another, may be carried out as delivered
+  (accepted).', detail: 'Accepted: confirmed by the maintainer on 2026-10-10.') and R-XRNS6 ('A key or click may act
+  before a frame shows an arriving background update, but destructive confirmations and launches that retire a session
+  act only on the action and consent already shown.', detail: 'A launch that retires a session is Replace with.').
+  /clear is neither a destructive confirmation (runs without confirmation per R-QHC43) nor Replace with, has no named
+  presentation guard (R-YT23K / R-51AQN), and the user deliberately selected /clear with its menu discard warning
+  visible.
+- Decision: Fully covered by explicit module spec acceptance. Explicitly accepted by CONTRACT/helm-connection.md R-5NHH8
+  ('An action taken in the sub-second window before the screen updates, or in a dialog hidden behind another, may be
+  carried out as delivered (accepted).', detail: 'Accepted: confirmed by the maintainer on 2026-10-10.') and R-XRNS6 ('A
+  key or click may act before a frame shows an arriving background update, but destructive confirmations and launches
+  that retire a session act only on the action and consent already shown.'). /clear is neither a destructive
+  confirmation (R-QHC43) nor Replace with, carries no named presentation guard (R-YT23K, R-51AQN), and acts on the
+  unchanged /clear command the user deliberately chose.
+- Completion criteria: Remove the feedback file and its index entry without changing code or spec.
+- Execution: complete (queue cleanup).
+
+## trailing-slash-escaped-completion.md
+
+- Outcome: `other`.
+- Assessment: Confirmed on main (04a8d5a6) by source inspection, and covered by unlanded plan
+  plans/queue/slash-command-selection.md (listed [pending] in plans/queue/INDEX.md), PR 01 ("Remember a command
+  completed with Tab") and PR 02 ("Send pasted commands exactly as written"), with recall/reconnect multiword boundaries
+  also covered by plans/queue/prompt-history-drafts.md PR 01. On main, acp.rs:2753-2767 and transcript.rs:85-90
+  (wire_id) admit command names containing spaces and non-control presentation-unsafe characters; Entry::completion
+  (slash.rs:464) inserts `/{escaped(name)} `; slash::query (slash.rs:191-196) returns None once a space appears, closing
+  the menu and dropping self.slash.highlighted (view.rs:1981, slash.rs:637); and on Enter, agent_prompt
+  (slash.rs:514-530) splits at the first whitespace and compares only the first word against escaped(&command.name),
+  failing to decode any multiword command whose second+ word needed escaping — whereas clicking the row (slash.rs:444)
+  sends the raw name, contradicting R-3K9DF and R-51AQN. In plans/queue/slash-command-selection.md, PR 01's approach
+  explicitly keeps "the selected name, its boundary and the source of the spelling in the existing editor state" on Tab
+  (specifically to handle command names containing whitespace, like trailing-space `clear`), and PR 02's acceptance
+  criteria require "Track which name Farhelm inserted. Decode only that intact name while advertised. Compare paste and
+  Tab with arguments, edits and newlines" — replacing first-word whitespace splitting with provenance-and-boundary
+  decoding of the exact inserted command name.
+- Decision: Fully covered by an unlanded plan in `plans/queue/`. Covered by unlanded plan
+  `plans/queue/slash-command-selection.md` (pending in `plans/queue/INDEX.md`), PR 01 ("Remember a command completed
+  with Tab") and PR 02 ("Send pasted commands exactly as written"). PR 01 keeps the Tab-completed command's selected
+  name, boundary, and spelling source in the editor state (even across spaces), and PR 02 replaces first-word guessing
+  in `agent_prompt` with decoding only the exact intact name Farhelm inserted while still advertised (Acceptance
+  criteria: "Track which name Farhelm inserted. Decode only that intact name while advertised. Compare paste and Tab
+  with arguments, edits and newlines."). Multiword recall/reconnect boundaries are also covered by
+  `plans/queue/prompt-history-drafts.md` PR 01.
+- Completion criteria: Remove the feedback file and its index entry; the queued plan carries the fix.
+- Execution: complete (queue cleanup).
+
+## trailing-cursor-shortcut-help.md
+
+- Outcome: `discard`.
+- Assessment: Already fixed on main in commit 65877eaec (`feat!: give Grok Build 2.x its own launch choice (#5306)`). In
+  crates/farhelm/src/agent_instructions.rs:210-214, the agent manual now explicitly states: "A template that selects or
+  declares a retired agent type such as Grok (old) cannot be applied, even for quick launch. A later template or --agent
+  flag cannot override the refusal. To edit the template you must change the retired agent type, even to clear a
+  shortcut. The user can clear shortcuts in Templates without editing the template. You can still delete it." And at
+  :229-230, "You can edit only these shortcuts without changing a template field." was replaced with "Even a
+  shortcut-only edit must pass the template save checks." Regression test
+  `the_manual_distinguishes_grok_launch_and_restart_choices` (agent_instructions.rs:657-675) locks in all three
+  sentences. The feedback file itself noted CONTRACT/agent-cli-launch.md R-2AB7P is accurate as syntax and the manual
+  text was the issue.
+- Decision: already fixed. Fixed in commit 65877eaec (`feat!: give Grok Build 2.x its own launch choice (#5306)`), which
+  updated crates/farhelm/src/agent_instructions.rs:210-214,229-230 and added regression test
+  `the_manual_distinguishes_grok_launch_and_restart_choices` (:657-675).
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-clear-unreported-cancellation.md
+
+- Outcome: `other`.
+- Assessment: Confirmed in source on main (04a8d5a6), and fully covered by FILTER.md 'Rare, self-correcting glitches and
+  imprecise diagnostics'. In crates/farhelm-supervisor/src/direct_agent/acp.rs:1933-1954,2626-2636, a
+  `session/request_permission` arriving while `Phase::Clearing` is answered cancelled immediately via
+  `cancel_permission` and emits a `NoticeKind::Warning`. Because `agent-host` can deliver multiple stdout lines in one
+  `AgentEvent::Output` record (crates/agent-host/CONTRACT.md:498-501), `with_core` -> `Core::on_output`
+  (runtime.rs:555-569,2299-2302,2357-2364) processes all lines under one lock hold before `refresh`/`sync_viewers` runs.
+  If the `session/new` success response arrives in the same `Output` record (or before a viewer consumes `fresh`),
+  `new_conversation_opened` sets `out.fresh_transcript = true` -> `apply` replaces `self.transcript` and sets
+  `self.reset_viewers = true` (runtime.rs:994-1001) -> `sync_viewers` drops `core.take_fresh()` and resets the viewer
+  broadcast channel (runtime.rs:1899-1903). Thus the warning notice is lost without ever reaching viewers. Filter match
+  check (FILTER.md:24-43, 'Rare, self-correcting glitches and imprecise diagnostics'): - Trigger is rare: `/clear` only
+  sends `session/new` when idle with no turn or pending permission (`new_conversation_refusal`, acp.rs:1226-1246); an
+  idle agent would have to emit `session/request_permission` right before answering `session/new` so both coalesce into
+  the same host read / viewer-reset window. - Whole consequence: a warning diagnostic ("the agent asked for permission
+  while the conversation was being cleared; the request was cancelled") is lost. The permission request itself is still
+  safely cancelled (fail-closed), no approval is granted, no user data or work is lost, no wrong state persists, and no
+  security or trust-boundary consequence occurs. All exclusions in FILTER.md:36-42 are clear.
+- Decision: Matches a review-only filter in `review_feedback_queue/FILTER.md`. Matches review_feedback_queue/FILTER.md
+  'Rare, self-correcting glitches and imprecise diagnostics': narrow timing window (idle agent emits
+  session/request_permission immediately before its session/new reply in the same coalesced host output record) whose
+  entire consequence is a lost warning diagnostic while the permission request is safely cancelled and the fresh
+  conversation opens cleanly, triggering none of the filter's exclusions.
+- Completion criteria: Remove the feedback file and its index entry without changing code or spec.
+- Execution: complete (queue cleanup).
+
+## trailing-ready-old-failure.md
+
+- Outcome: `discard`.
+- Assessment: Already fixed on main (`04a8d5a68`) by commit `bcc99b7af` (`fix: refuse excess ACP attachments before
+  upload (#5301)`). Verified in `crates/gui/farhelm-gui/src/direct_agent/view.rs`: - `view.rs:2176-2178` (`offer`):
+  stores `AttachmentRefusal::Closed` (instead of a free-form string holding the old closed line) when
+  `self.closed().is_some()`. - `view.rs:1160-1164` (`output`): clears `self.attachment_refusal = None` whenever
+  `matches!(self.attachment_refusal, Some(AttachmentRefusal::Closed)) && self.closed().is_none()` (i.e., immediately
+  when a Restart snapshot or live event reopens the pane). - `view.rs:3491-3496` (`prompt_warnings`): additionally skips
+  rendering `AttachmentRefusal::Closed` whenever `self.closed()` is `None`. Per
+  `review_feedback_queue/.agents/triage.md`, record as `discard` with comment "already fixed" citing `bcc99b7af`
+  (#5301), remove queue item and index entry immediately, and mark execution complete.
+- Decision: already fixed. Already fixed on current main (`04a8d5a68`) by commit `bcc99b7af` (`fix: refuse excess ACP
+  attachments before upload (#5301)`): `crates/gui/farhelm-gui/src/direct_agent/view.rs:1160-1164, 2176-2178, 3491-3496`
+  introduced `AttachmentRefusal::Closed`, clears it as soon as `self.closed().is_none()`, and refuses to render it when
+  the pane is not closed.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-startup-error-strip.md
+
+- Outcome: `discard`.
+- Assessment: Already fixed on main (04a8d5a6) by commit bcc99b7af (PR #5301, "fix: refuse excess ACP attachments before
+  upload"). In crates/gui/farhelm-gui/src/direct_agent/view.rs:3450-3502,3889-3929,4002-4022, self.unsent (including
+  Unsent::Dropped for prompts dropped on failed setup) is rendered by prompt_warnings() inside prompt_area below the
+  scrollable transcript container — even when the editor is closed (composer is None) — completely clear of the upload
+  failure strip overlaid inside the transcript container at line 4018. Matches R-A70GF and R-1S9PD.
+- Decision: already fixed. Fixed on main by commit bcc99b7af (PR #5301, "fix: refuse excess ACP attachments before
+  upload"): crates/gui/farhelm-gui/src/direct_agent/view.rs:3450-3502,3889-3929,4002-4022 moved self.unsent out of the
+  transcript into prompt_warnings() in prompt_area below the transcript container, clear of the upload strip overlaid at
+  line 4018.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-startup-gap-order.md
+
+- Outcome: `other`.
+- Assessment: Confirmed in crates/farhelm-supervisor/src/direct_agent/runtime.rs:620-645,1034-1081,2258-2268,2365-2367
+  and crates/farhelm-supervisor/src/direct_agent/acp.rs:2407-2421. Both reported paths (initial startup failure and
+  Guarded /clear setup failure after viewer reattach) hit Core::on_gap(), which emits DirectAgentOutput::OutputGap at
+  line 635 before running self.driver.on_gap() at line 643 and self.apply() at line 644, pushing [OutputGap,
+  PhaseChanged(Failed), Notice(Error)] in one synchronous refresh(shared) flush. While R-ZE9PQ requires live phase
+  changes "ahead of the events of the step that made it, except the move to ready", this finding comes from the trailing
+  automated review and fully matches review_feedback_queue/FILTER.md, "Rare, self-correcting glitches and imprecise
+  diagnostics": (1) trigger is rare — requires a live host-journal output eviction while a viewer is already attached
+  and specifically during startup or during the brief Guarded-mode setup after /clear (re-adoption detaches viewers and
+  serves a fresh snapshot carrying phase: Failed directly); (2) whole consequence is at most a sub-millisecond transient
+  header state if a frame drew between consecutive events from the same flush (OutputGap only appends a dim gap row in
+  GUI transcript.rs:511 and triggers no side effects), immediately corrected by the following PhaseChanged(Failed). None
+  of the filter's exclusions apply.
+- Decision: Matches a review-only filter in `review_feedback_queue/FILTER.md`. Matches review_feedback_queue/FILTER.md,
+  "Rare, self-correcting glitches and imprecise diagnostics": automated trailing-review finding whose trigger requires a
+  rare live host-journal gap during startup or during the brief Guarded-mode setup after /clear while a viewer is
+  already attached, and whose whole consequence is at worst a fleeting header/gap ordering glitch immediately corrected
+  by the next event (PhaseChanged(Failed)) emitted in the same synchronous on_gap() flush, with no data loss, wrong
+  target, persistent wrong state, false success, or security consequence.
+- Completion criteria: Remove the feedback file and its index entry without changing code or spec.
+- Execution: complete (queue cleanup).

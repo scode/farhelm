@@ -270,17 +270,9 @@ consequences.
   that differ only in the cut-off part of their wrapper prefix (for example a sandboxing wrapper) look identical to a
   keyboard user, so Enter can launch through an unintended wrapper.
 
-- [`trailing-grok-resume-after-custom-double-dash.md`](trailing-grok-resume-after-custom-double-dash.md) — For a Grok
-  session whose Custom permission words end in `-- <words>`, Restart and named starts place `--resume <id>` after the
-  tail, so Grok reads it as prompt text and starts a fresh conversation instead of resuming.
-
 - [`trailing-custom-agent-footer-press-across-pages.md`](trailing-custom-agent-footer-press-across-pages.md) — In
   Settings, a press on one custom agent's Save or Discard, released after the keyboard switched to another agent's page,
   saves or discards that other agent's draft.
-
-- [`trailing-owed-hint-try-send-starved.md`](trailing-owed-hint-try-send-starved.md) — Over a slow link kept full by a
-  busy terminal, the supervisor's 'sessions changed' hint never wins a queue slot, so the host's session list in the
-  helm can lag by up to the 30-second poll.
 
 - [`trailing-activity-hold-marks-watched-unseen.md`](trailing-activity-hold-marks-watched-unseen.md) — Watching a
   working agent finish and switching away before it is recognized idle now leaves its row with the blue new-output dot,
@@ -301,10 +293,6 @@ consequences.
 - [`trailing-direct-agent-unbounded-error-breaks-listing.md`](trailing-direct-agent-unbounded-error-breaks-listing.md) —
   Unbounded direct-agent initialize or session-open error messages can push the supervisor's session-list reply past the
   8 MiB frame limit and break listing every session on that host.
-
-- [`trailing-direct-agent-end-turn-starts-queued-on-dead.md`](trailing-direct-agent-end-turn-starts-queued-on-dead.md) —
-  When a direct agent exits or is stopped mid-turn with a prompt queued, `AcpDriver::on_end` pops the queued prompt and
-  starts a phantom active turn on the dead session.
 
 - [`trailing-direct-agent-turn-end-strands-pending-ask.md`](trailing-direct-agent-turn-end-strands-pending-ask.md) —
   Ending a direct-agent turn does not clear pending permission requests, leaving the session stuck in Waiting with an
@@ -384,9 +372,6 @@ consequences.
 - [`trailing-slash-reappearing-pick.md`](trailing-slash-reappearing-pick.md) — Enter can send a command and files while
   the menu still asks you to choose again.
 
-- [`trailing-slash-hidden-refusal.md`](trailing-slash-hidden-refusal.md) — The open menu can hide why a model or effort
-  change failed.
-
 - [`trailing-slash-hover-target.md`](trailing-slash-hover-target.md) — Enter can act on a different command from the one
   under the pointer.
 
@@ -445,10 +430,6 @@ consequences.
 - [`trailing-screen-fixture-publication-unrecoverable-after-upgrade.md`](trailing-screen-fixture-publication-unrecoverable-after-upgrade.md)
   — Maintainer tooling: if a screen capture is killed mid-publication and the agent is upgraded before the rerun, the
   capture tool never repairs the half-written version directory.
-
-- [`trailing-install-lock-holdable-by-other-accounts.md`](trailing-install-lock-holdable-by-other-accounts.md) — On a
-  Mac, another account that can read `~/Applications` can hold the installation lock (the folder flock, or the
-  world-openable fallback lock file older releases left behind), so installs, updates and uninstall refuse as busy.
 
 - [`trailing-pinned-uninstall-test-cannot-tell-pins.md`](trailing-pinned-uninstall-test-cannot-tell-pins.md) — Test gap:
   the test meant to prove a confirmed Tailscale Uninstall signs in on the connection it just verified would still pass
@@ -516,9 +497,6 @@ consequences.
 - [`trailing-wayland-submit-overtakes-field-paste.md`](trailing-wayland-submit-overtakes-field-paste.md) — On Wayland,
   Enter right after a paste can submit a text field before the pasted text arrives; the SSH sign-in prompt then sends an
   empty or partial password.
-
-- [`trailing-tab-reap-first-sweep-failure-no-backoff.md`](trailing-tab-reap-first-sweep-failure-no-backoff.md) — An
-  exited terminal tab whose first cleanup sweep keeps failing is retried every two seconds with no backoff.
 
 - [`trailing-kept-failed-close-tab-listed-live.md`](trailing-kept-failed-close-tab-listed-live.md) — A closed tab whose
   host was ended by signal and whose sweep then failed stays in the tab strip looking live until a retry succeeds.
@@ -964,9 +942,6 @@ consequences.
 - [`trailing-tunnel-overlay.md`](trailing-tunnel-overlay.md) — A floating indicator can cover part of the warning about
   where a tunnel opens.
 
-- [`trailing-clear-early-ready.md`](trailing-clear-early-ready.md) — A selected clear can run before the Ready cue
-  appears. Whether the displayed warning already authorizes this is disputed.
-
 - [`trailing-clear-mode-test.md`](trailing-clear-mode-test.md) — The clear test can mistake a leftover mode request for
   proof that the new model was sent.
 
@@ -998,20 +973,11 @@ consequences.
 - [`trailing-gap-final-message.md`](trailing-gap-final-message.md) — After an output gap, a complete final response can
   disappear if the agent closes output without a newline.
 
-- [`trailing-slash-escaped-completion.md`](trailing-slash-escaped-completion.md) — Tab can send a multiword agent
-  command using its displayed escapes, changing the command.
-
-- [`trailing-cursor-shortcut-help.md`](trailing-cursor-shortcut-help.md) — Agent help promises shortcut-only edits that
-  fail for saved Cursor templates.
-
 - [`trailing-ready-unread-count.md`](trailing-ready-unread-count.md) — A shorter snapshot on reconnect can reduce the
   unread line count even though you have not read those lines. After Restart it can miss subsequent messages too.
 
 - [`trailing-slash-stale-withdrawal.md`](trailing-slash-stale-withdrawal.md) — A refused model or effort choice can
   leave the warning for a different, withdrawn command beside the menu.
-
-- [`trailing-clear-unreported-cancellation.md`](trailing-clear-unreported-cancellation.md) — A clear can erase the
-  warning that a permission request was automatically cancelled.
 
 - [`trailing-mac-tunnel-click-test.md`](trailing-mac-tunnel-click-test.md) — The Cmd+Control test skips the Mac’s
   conversion of Control-click to a secondary click.
@@ -1043,9 +1009,6 @@ consequences.
 
 - [`trailing-interrupt-wait-contract.md`](trailing-interrupt-wait-contract.md) — The product rule omits that prompts
   wait after an interrupt.
-
-- [`trailing-ready-old-failure.md`](trailing-ready-old-failure.md) — At the reviewed tip a refused file drop could leave
-  the old setup error after Restart. A later change appears to clear it.
 
 - [`trailing-checkout-hook-output.md`](trailing-checkout-hook-output.md) — Long checkout hooks can hide their own
   failure message from the startup transcript.
@@ -1095,9 +1058,6 @@ consequences.
 - [`trailing-repeated-hover.md`](trailing-repeated-hover.md) — Moving directly between identical links can retain a
   dismissed or misplaced preview until the next hover. No change of destination.
 
-- [`trailing-startup-error-strip.md`](trailing-startup-error-strip.md) — At the reviewed tip an upload error could hide
-  which prompt startup dropped. A later change moved that warning clear of the upload strip.
-
 - [`trailing-slash-key-hints.md`](trailing-slash-key-hints.md) — The editor says Enter sends and Escape cancels while
   the command menu uses those keys for other actions.
 
@@ -1106,9 +1066,6 @@ consequences.
 
 - [`trailing-cursor-bulk-refusal.md`](trailing-cursor-bulk-refusal.md) — Bulk Restart/Replace advises resuming and
   retrying a Cursor session that it can never start.
-
-- [`trailing-startup-gap-order.md`](trailing-startup-gap-order.md) — The viewer gets the gap marker before the startup
-  failure it causes. Whether the ordering rule includes this marker is unclear.
 
 - [`trailing-thought-after-restart.md`](trailing-thought-after-restart.md) — Reconnecting after Restart can open a
   different thought and collapse the one you were reading.
