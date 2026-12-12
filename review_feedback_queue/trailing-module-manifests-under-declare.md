@@ -8,12 +8,12 @@ No behavior is wrong today. The spec tree routes a change to the rules a module 
 `implements`. Reviewers of every module group found manifests that leave out modules their code calls and product parts
 whose promises their code decides, so a change to that code is not shown the rules it can break. Some of the missed
 parts guard sensitive promises: credential delivery to terminals (m12/f11), never baking credentials into snapshots
-(m07/f3), session identity for confirmations (p05/f3), agent approvals (p01/f3) and compared-identity spoofing (m01/f2).
-`spec-for check` prints many of these as warnings.
+(m07/f3), session identity for remembered selections (p05/f3) and compared-identity spoofing (m01/f2). `spec-for check`
+prints many of these as warnings.
 
 ## Details
 
-Bucket: `other`. From the trailing review of `b2d540a8..0707b891` (run bfc60e63-3574-41fe-ad2f-3f5afa0bed46). The 28
+Bucket: `other`. From the trailing review of `b2d540a8..0707b891` (run bfc60e63-3574-41fe-ad2f-3f5afa0bed46). The
 sections below are the reviewers' records, copied from their findings logs; line numbers are against the reviewed commit
 each names (the tip above unless a section says otherwise).
 
@@ -98,84 +98,16 @@ proposed_drop: none
 
 possible_cover: none
 
-### Modules that hold session-identity promises do not declare that they implement the part.
+### Helm preferences omit the session identity rules for remembered selections and visit history
 
-Remaining scope for `p05/f3` below is (3) and (4). The GUI approvals and session list modules declare
-`session-identity`.
+Reviewer record `p05/f3` (narrowed). The remaining gap is in `crates/farhelm-helm/src/preferences/CONTRACT.md`.
 
-Reviewer record `p05/f3` (finding); location: CONTRACT/session-identity.md;
-crates/gui/farhelm-gui/src/approvals/CONTRACT.md:5; crates/farhelm-helm/src/store/CONTRACT.md.
+A change to the remembered selection or visit history could follow a bare session ID to another host entry without
+bringing up the rule that requires isolation between entries. R-ZRV3J, R-093R3 and R-FVEH4 require the full references
+that keep R-CD77R true. Add `session-identity` to the preferences module’s `implements` and verify routing for that
+module. GUI approvals, the GUI session list and the helm store already declare it.
 
-Reviewer's TLDR: The session-identity part is the promise that a confirmation or approval acts on exactly the session it
-showed, on exactly one host entry. Several pieces of code that keep that promise are not linked to the part, so a change
-that let an approval card, a Delete or Replace confirmation, the session cache or the remembered selection follow a bare
-ID to another host entry would not be routed to the part for review.
-
-grep '"session-identity"' over crates/**/CONTRACT.md lists only proto, proto gui_api, farhelm agent, helm session_list,
-manager, agent_requests, approvals, ui_channel and sessions. Not declared, though they decide whether the part's rules
-hold: (1) crates/gui/farhelm-gui/src/approvals (implements at CONTRACT.md:5) holds the waiting card's session reference;
-R-6P0SX is enforced by
-test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::session_references_stay_raw_copyable_identities, and
-model.rs:718 documents the card's full reference. (2) crates/gui/farhelm-gui/src/session_list owns the Delete and
-Replace confirmations R-6P0SX also covers. (3) crates/farhelm-helm/src/store owns store.rs, whose tests enforce R-H2AN6
-(store.rs:16790 cache_admission_and_reads_require_representable_session_references) and R-KNJ10 (store.rs:17542
-host_entry_uuids_follow_the_entry_lifetime). (4) crates/farhelm-helm/src/preferences R-ZRV3J/R-093R3/R-FVEH4 make the
-remembered selection and visit history full entry-bound references (the isolation R-CD77R promises). CONTRACT/index.md
-has no special routing for this part, so the manifest is the only edge. .agents/spec-compliance-review.md, "Manifest
-honesty": an under-declared implements is invisible to every other check. Fix: add "session-identity" to those four
-manifests.
-
-Reviewer's suggested bucket: other (routing/manifest defect, no runtime effect; the underlying promise concerns
-wrong-target actions, but no code defect is shown).
-
-Confidence: confirmed (manifests and cited tests read).
-
-proposed_drop: none
-
-possible_cover: f1/f2 are the same class of defect for harness parts; the GUI and helm-store groups may report these
-manifests too.
-
-### Three modules enforce agent-cli-approvals / agent-cli-core rules but do not declare those parts in `implements`
-
-Reviewer record `p01/f3` (finding, narrowed); location: crates/farhelm-helm/src/manager/CONTRACT.md:5.
-
-Only the manager and GUI hosts entries remain. The GUI approvals module now declares `agent-cli-core`.
-
-Title: Three modules enforce agent-cli-approvals / agent-cli-core rules but do not declare those parts in `implements`
-
-Reviewed commit: 0707b8918569d7e6cbfe7be26310413179fc1784
-
-TLDR: The spec tree routes reviews by each module's `implements` list. Several modules whose code decides whether
-agent-approval promises hold omit the relevant agent CLI parts. A change to the permission switches or the Stop and
-Delete cards could weaken an approval guarantee without routing the reviewer to the rules it breaks.
-
-Details (each checked with `python3 -B scripts/spec-for <file>`, which omits the part missing from each manifest):
-
-- crates/farhelm-helm/src/manager/CONTRACT.md implements agent-cli-launch but not agent-cli-approvals, while
-  crates/farhelm-helm/src/hosts.rs (owned by manager) holds the independent own-host and fleet-wide permission routes
-  that R-532BN pins (its enforced_by test is
-  crates/farhelm-helm/src/hosts.rs::own_session_permission_route_is_independent_and_requires_an_explicit_value).
-- crates/gui/farhelm-gui/src/hosts/CONTRACT.md implements agent-cli-launch but not agent-cli-approvals, while
-  crates/gui/farhelm-gui/src/hosts/settings.rs draws the "Manage sessions on this host without asking" and "Run farhelm
-  commands without asking" switches that R-4WE27 and R-532BN specify.
-- crates/gui/farhelm-gui/src/approvals/CONTRACT.md implements agent-cli-approvals, -environments and -launch but not
-  agent-cli-core, while its model draws the Stop and Delete cards that R-1K60C, R-C5WEG and R-WEFWM (agent-cli-core)
-  specify; their enforced_by tests are
-  crates/gui/farhelm-gui/src/approvals/model_tests.rs::stop_and_delete_cards_describe_the_target_program.
-- .agents/spec-compliance-review.md, "Manifest honesty": "An under-declared `implements` is invisible to every other
-  check and quietly lightens the module's obligations, so report it even when the change itself complies."
-- Fix: add agent-cli-approvals to the manager and GUI hosts modules and agent-cli-core to the GUI approvals module, then
-  rerun `python3 -B scripts/spec-for check`.
-
-Suggested bucket: other (routing/manifest defect; the code complies today, but the missing edge removes review coverage
-of approval guarantees).
-
-Confidence: confirmed (manifests and spec-for output read at the tip; whether a maintainer intended those modules to be
-reached only through agent_requests' depends edge is not recorded)
-
-proposed_drop: none
-
-possible_cover: none
+Bucket `other`. Confirmed by inspection. No runtime defect shown. proposed_drop false. No known cover.
 
 ### The hosts module under-declares `implements`. It owns the adopt prompt that the security part's R-ZTSHZ names, but it does not list `security`.
 
@@ -210,24 +142,17 @@ proposed_drop: none.
 
 possible_cover: the spec-for check warnings already print this; nothing else known.
 
-### Four m01 module manifests still under-declare `depends`
+### Three m01 module manifests still under-declare `depends`
 
-Reviewer record `m01/f3` (finding); location: crates/gui/farhelm-gui/src/hosts/CONTRACT.md:3.
+Reviewer record `m01/f3` (finding, narrowed); location: crates/gui/farhelm-gui/src/focus/CONTRACT.md:3.
 
-Title: Four m01 module manifests still under-declare `depends`. This is the same defect class as known finding m03/f1,
+Title: Three m01 module manifests still under-declare `depends`. This is the same defect class as known finding m03/f1,
 but in different modules (m01's), so it is not a restatement. Reviewed commit: 0707b8918569d7e6cbfe7be26310413179fc1784
 (resulting manifests; the lists were set in 90ee3215ad). TLDR: The spec routing tool gives a module's reviewer the
 summaries of the modules it declares it depends on. Several GUI modules call into modules they do not declare. A
-reviewer of a change there is never shown the contract their code relies on. The most consequential case: the hosts
-module's environment Suspend and Resume reuse the session list's suspend and resume commands and its activity read,
-'whose contract this keeps', but a hosts change is not routed to the session list's contract. Details (production
-imports at the tip, owners as reported by `spec-for --json <path>`):
+reviewer of a change there is never shown the contract their code relies on. Details (production imports at the tip,
+owners as reported by `spec-for --json <path>`):
 
-- hosts (hosts/CONTRACT.md:3, depends lacks session_list, launcher and desktop): hosts/lifecycle.rs:61
-  `use crate::session_list::environment::{self, CARRIES_ON}` (module docs :19 and :29 say it uses
-  `session_list::environment::read_activity`, `suspend_command` and `resume_command`, 'whose contract this keeps');
-  hosts/lifecycle.rs:56 `use crate::launcher::launch::host_lifecycle_refusal`; hosts/menu.rs:488
-  `crate::desktop::updates::check_now(cx)`; hosts/progress/card.rs:337 `crate::desktop::linux_title_bar::content_area`.
 - focus (focus/CONTRACT.md:3, depends = components and layers only): focus.rs:1738 `crate::prompt::when_shown` (prompt
   module); actions.rs:501 `crate::settings::SEARCH_CONTEXT` (actions.rs is owned by focus; settings module).
 - desktop (desktop/CONTRACT.md:3, lacks session_list): help_menu.rs:64
@@ -237,11 +162,10 @@ imports at the tip, owners as reported by `spec-for --json <path>`):
   are code references, not doc links; the doc-only links I found are excluded (host_text.rs:329 to prompt,
   text_input.rs:405 to drafts). Method: a read-only script listed `crate::X` references in each module's non-test files,
   outside `#[cfg(test)] mod` blocks, and mapped each X to its owner with spec-for; each hit was then read by hand.
-  Harness has none. Fix: add the missing modules to each `depends` list; for hosts, session_list is the one that
-  matters, since hosts keeps a session_list contract. Suggested bucket: other. This is routing and manifest honesty; no
-  runtime behavior is wrong. Confidence: confirmed (each import line read). proposed_drop: none. possible_cover: m03/f1
-  is the same defect class for the settings, templates, terminal and store manifests. It does not name these modules, so
-  a combined fix might cover both.
+  Harness has none. Fix: add the missing modules to each `depends` list. Suggested bucket: other. This is routing and
+  manifest honesty; no runtime behavior is wrong. Confidence: confirmed (each import line read). proposed_drop: none.
+  possible_cover: m03/f1 is the same defect class for the terminal and store manifests. It does not name these modules,
+  so a combined fix might cover both.
 
 ### The grid model under-declares `implements`. Its `tunnel_port` is where R-RN9SB's address list lives, but it does not list open-url-and-tunnels. Its `depends` also omits farhelm-proto's crate-level text module.
 
@@ -323,34 +247,6 @@ A reviewer of a checkout-config change misses the manager CONTRACT.
 Reviewer's suggested bucket: other. Manifest honesty and routing; no security or data-loss route.
 
 Confidence: confirmed (manifests and call sites read).
-
-proposed_drop: no.
-
-possible_cover: none known.
-
-### credentials' depends list is incomplete against its owned code.
-
-Reviewer record `m06/f4` (finding); location: crates/farhelm-helm/src/credentials/CONTRACT.md:3.
-
-Reviewer's TLDR: credentials declares depends = [farhelm-common, helm client, environment, provisioning, store,
-farhelm-proto/src/gui_api]. Its owned files also use the tensorlake module (credential_delivery.rs:12 imports
-tensorlake::recipes::{ResolvedEndpoint, StoredEndpoint, StoredRecipe}; credentials.rs:110 and :164 use
-tensorlake::recipes::now_secs) and the sessions module (credentials.rs:302 and credential_delivery.rs:38 use
-sessions::HOST_REPLY_BOUND).
-
-Ownership: credential_delivery.rs and credentials.rs are claimed by credentials/CONTRACT.md:13, :28. access.rs, also
-used, belongs to the declared client module (client/CONTRACT.md:8), so it is not a gap. The tensorlake gap matters most:
-delivery resolves each recipe's stored endpoint and token-credential selection through tensorlake's recipe types, and
-credentials.rs users() queries tensorlake_recipes JSON paths ($.claude.token_credential and so on) to protect deletion
-(R-K187S). The shape of those recipe fields is tensorlake's contract, and a recipe-schema change there is not routed
-back to credentials, nor is a credentials change routed to the tensorlake CONTRACT. R-VGMBW's 'the helm's host reply
-bound' is sessions' HOST_REPLY_BOUND. spec-for routes only declared depends (spec-for:93) and checks only visibility
-(spec-for:196). Sibling finding f3 is the same defect in launches.
-
-Reviewer's suggested bucket: other. Manifest honesty and routing. The deletion guard's dependence on tensorlake's recipe
-JSON shape is credential-adjacent, but no route to credential loss or exposure is established.
-
-Confidence: confirmed (manifest and call sites read).
 
 proposed_drop: no.
 
@@ -773,51 +669,6 @@ proposed_drop: none
 
 possible_cover: none known
 
-### Under-declared `implements` for the container and sandbox session parts
-
-Reviewer record `p04/f3` (finding, narrowed); location: crates/farhelm-helm/src/manager/CONTRACT.md:5;
-crates/gui/farhelm-gui/src/hosts/CONTRACT.md:5; crates/farhelm-helm/src/store/CONTRACT.md.
-
-Title: Under-declared `implements` for the container and sandbox session parts
-
-Reviewed commit: 0707b8918569d7e6cbfe7be26310413179fc1784 (the parts were added in
-544980ebaa79180e4a6c77bb353d90b0b5d26cae and 2980a141ec6ecc256702cce7f427c4ba4360a675 with these enforced_by citations;
-the module manifests were not extended to match)
-
-TLDR: The spec tree's routing decides which product promises a reviewer or agent must read before changing a file. For
-several modules that actually carry out container and sandbox-session behavior, the routing does not list those product
-parts, so a change to the automatic restart of a stopped container or the Delete container question would not bring up
-the promises it can break.
-
-Details (module -> part rules its own code/tests enforce, per the parts' enforced_by lines at tip, all checked to
-resolve to that module with `scripts/spec-for <path>`):
-
-- crates/farhelm-helm/src/manager (implements lacks environments-containers): R-3B3G0's one automatic start of a Stopped
-  container is driven from manager.rs (~line 4748, spawning environment::lifecycle::change_with_manager once per
-  `stopped.attempted`), pinned by
-  manager.rs::stopped_autostart_is_owned_once_and_retains_failure_across_unanswered_reads and
-  stopped_container_waits_for_its_place_connection_before_starting.
-- crates/gui/farhelm-gui/src/hosts (lacks environments-containers, environments-sandbox-sessions): R-0RC7R and R-G5AX6
-  and R-HH78C (hosts/environment_tests.rs), R-9953G and R-0AT2H (hosts/environment_tests.rs, hosts/menu/tests.rs).
-- crates/farhelm-helm/src/store (lacks environments-sandbox-sessions): R-QNERE, R-708AY, R-TDR5H (store.rs tests, schema
-  89 seal memory).
-
-`.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Manifest honesty), says `implements` means the module
-can change whether the part's promises hold and asks reviewers to report under-declaration because it is invisible to
-other checks. How to verify: compare each module's `implements` with
-`grep -n 'enforced_by' -A4 CONTRACT/environments-*.md` and `scripts/spec-for <test path>`. Fix: add the missing part
-names to those manifests (or move the misplaced tests and record why the module cannot affect the promise). Checked
-against code for manager.rs. The GUI row is inferred from test files named in enforced_by.
-
-Suggested bucket: other (routing and documentation; no direct user-visible consequence).
-
-Confidence: confirmed for manager. Likely for the GUI hosts module (premise: the cited GUI tests exercise that module's
-own rendering, which their paths and names indicate).
-
-proposed_drop: none
-
-possible_cover: none
-
 ### The supervisor's status module may not declare the OpenCode and shells harness parts.
 
 Reviewer record `p05/f1` (finding, narrowed); location: crates/farhelm-supervisor/src/service/status/CONTRACT.md.
@@ -1221,33 +1072,6 @@ checks at :3893-3916 include spawn/host exclusion, conversation validation and a
 edits JSON. r8 concerns that narrower account of the checks in R-MT5QX (crates/SHARED/agent-relay.md:96-99,484-488). It
 does not change R-N7W3Q's substitution or the helm's eligibility check in agent_requests.rs:2720-2758. The compiler
 manifest finding remains distinct.
-
-### Helm store manifest omits the Cursor persistence contract
-
-Reviewer `retire/r5`, log line 26, reviewed `b6913e8adcae70703f332af438f55d705cdc6c78`.
-
-Location — `crates/farhelm-helm/src/store/CONTRACT.md:6-14`
-
-TLDR: Future reviews of storage changes can miss the requirement to keep saved Cursor setups, bindings and sessions
-readable after an upgrade.
-
-Details: store.rs is claimed here. Its launch_templates at 6286-6309 decides whether a stored template can still load,
-launch_history at 10631-38 can skip entries, and cached_rows at 10927-29 reads the persisted sessions.
-CONTRACT/harness-cursor.md:14-17 R-WQSFF requires “Existing Cursor sessions and saved choices remain readable without
-conversion” and names the module's new regression test at line 32. The store uses the protocol launch module’s
-TemplateFields and LaunchSelection directly at store.rs:6284-88,10116, yet neither harness-cursor nor
-crates/farhelm-proto/src/launch appears in the corresponding implements/dependency list. Add these edges, then check
-routing specifically for store.rs and harness-cursor.
-
-Bucket other, confidence confirmed by source. No observed data loss.
-
-possible_cover: indirect routing via launches, but .agents/spec-compliance-review.md:196-202 requires direct
-declarations. proposed_drop: no. Environment admission examined separately. Synthesis at
-f677bd92fbe8e8a2e05117c293808c31e9ce5f61 preserves both edges. crates/farhelm-proto/src/launch/CONTRACT.md:20-28 claims
-launch.rs and launcher.rs. Helm store.rs:6321-6338 encodes TemplateFields directly and :6293-6308 decodes it.
-scripts/spec-for:1849-1857,1898-1910 lists direct contracts and implementers, so the intervening helm
-launches/CONTRACT.md:3-5 does not supply these edges. Distinct from agents/l5 (compiler and agent approvals) and
-drift/d2 (supervisor fixture). Picker/p5 loses words before this storage boundary. No data loss in storage established.
 
 ### Environment admission routing misses the retired harness
 

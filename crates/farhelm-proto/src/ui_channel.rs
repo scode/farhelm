@@ -1088,15 +1088,20 @@ pub struct HostCredentialsView {
 /// The body of `PUT /api/hosts/{id}/credentials`: an ordinary SSH host's
 /// complete credential choices, replacing whatever it had.
 ///
-/// A complete selection, like a recipe save: an absent or `null` field is
+/// A complete selection, like a recipe save: an absent or `null` choice is
 /// `None` (no endpoint, no GitHub token), never "keep". Unknown fields are
 /// refused, at the top level here and inside each endpoint by
 /// [`crate::recipes::EndpointSave`], so a field a newer client sets is a
 /// clear refusal rather than silently dropped. Validated with
 /// [`crate::credentials::check_credential_selections`], the check recipes use.
-#[derive(Clone, Default, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SaveHostCredentials {
+    /// The registry's [`HostView::identity`] when choosing credentials (R-KRECB).
+    /// An explicit deserializer keeps serde from treating a missing field
+    /// as `None`, which would let it match a host before first contact.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub expected_identity: Option<String>,
     pub claude: Option<crate::recipes::EndpointSave>,
     pub codex: Option<crate::recipes::EndpointSave>,
     pub github_token_credential: Option<String>,
@@ -1506,6 +1511,19 @@ pub enum SshSignInOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A host may have no installation on record yet. That choice of target must survive a round trip, and a
+    /// client that supplies no target at all must never be taken to have made it (R-KRECB).
+    #[test]
+    fn host_credential_saves_require_an_explicit_identity_even_when_unknown() {
+        for identity in [serde_json::Value::Null, serde_json::json!("install")] {
+            let body = serde_json::json!({ "expected_identity": identity });
+            let save: SaveHostCredentials = serde_json::from_value(body).unwrap();
+            let encoded = serde_json::to_value(save).unwrap();
+            assert_eq!(encoded.get("expected_identity"), Some(&identity));
+        }
+        assert!(serde_json::from_value::<SaveHostCredentials>(serde_json::json!({})).is_err());
+    }
 
     /// A command with the original envelope keeps ordered scheduling and its original wire shape.
     /// Only an explicitly unordered command adds a field.

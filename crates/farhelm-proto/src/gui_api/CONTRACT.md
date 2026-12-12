@@ -2,7 +2,7 @@
 summary = "The helm-GUI API surface: UI channel envelopes, lanes and pushed collections; the ApiPath trust boundary; terminal-socket control vocabulary; UI-branching HTTP tokens; REST and channel body types (transfers, launch requests, notices, announcements, provisioning progress, approvals, settings read shapes)."
 depends = ["crates/farhelm-proto/src/launch"]
 wire_depends = ["website"]
-implements = ["helm-connection","hosts-connection","hosts-provisioning","tensorlake-hosts","agent-cli-approvals","notifications-alerts","notifications-notices","environments-credentials","hosts-ui","file-links","attachments","destructive-consent","settings-and-preferences","feedback-announcements-help","session-identity","session-list","sessions-lifecycle"]
+implements = ["helm-connection","hosts-connection","hosts-provisioning","tensorlake-hosts","agent-cli-approvals","agent-cli-core","notifications-alerts","notifications-notices","environments-credentials","environments-recipes","hosts-ui","file-links","attachments","destructive-consent","settings-and-preferences","feedback-announcements-help","session-identity","agent-cli-environments","agent-cli-launch","agent-integration","desktop-chrome-and-ui","launch-agent-options","launcher-flow","session-creation","session-list","sessions-lifecycle","session-status-row","session-view","terminal-core","environments-containers","environments-sandbox-sessions"]
 
 [[owns]]
 path = "crates/farhelm-proto/src/announcements.rs"
@@ -129,11 +129,11 @@ calls. The UI channel's wire types are in `crates/farhelm-proto/src/ui_channel.r
 - R-X1SRH: File-transfer JSON bodies are `farhelm_proto::file_transfers` types shared by helm and helm client.
 - R-P7EN8: Helm and UI share stable lowercase appearance words via `farhelm_proto::host_appearance`; reordering never
   reinterprets saved values and unknown words are refused at HTTP.
-- R-KRECB: Host credential shapes carry catalog names, never values: `HostView.credentials` (present exactly for
-  ordinary SSH hosts, all-None included), `Credential.used_by_hosts` (untrusted display names), the complete-replacement
-  `SaveHostCredentials` (unknown fields refused; checked like a recipe's choices) and `SavedHostCredentials`, whose
-  `delivery_failure` does not undo the save and is absent too for an offline host (read the host's state);
-  `HostView.credential_warning` is any host's delivery warning, beside the environment views' nested copies.
+- R-KRECB: Host choices carry catalog names, never values. All and only ordinary SSH hosts have choices, even all None.
+  `SaveHostCredentials` replaces all choices (recipe checks, unknown fields refused) and requires the identity seen when
+  choosing, even `null`, to match at commit. Delivery failure never undoes a save. When absent, read the returned host
+  state to tell offline from delivered. Treat `used_by_hosts` as untrusted (default empty). Any host can have a delivery
+  warning, also nested for environments (detail).
 
 ## Rules
 
@@ -229,18 +229,24 @@ test:crates/farhelm-helm/src/hosts.rs::appearance_route_validates_stores_and_ann
 ### R-KRECB: Host credential shapes
 
 `HostView.credentials` is present for every ordinary SSH host, all-`None` choices included, and absent for the local
-host and environment hosts, whose credentials come from their recipe. `SaveHostCredentials` is a complete selection like
-a recipe save: an absent or `null` field means None, never "keep", and unknown fields are refused so a field a newer
-client sets is not silently dropped; it is checked with the same `check_credential_selections` as a recipe's choices.
-`Credential.used_by_hosts` holds host display names, which are untrusted text a client renders as such (R-BHA03), and
-defaults to empty. `HostView.credential_warning` covers ordinary SSH hosts and environment hosts alike; the environment
-and Tensorlake views keep their nested copies of the same warning for their existing readers.
+host and environment hosts, whose credentials come from their recipe. `SaveHostCredentials` requires
+`expected_identity`, the registry's `HostView.identity` when the user made the choices. Adoption can keep the same host
+entry, so the helm refuses a different identity at commit (R-M6FBY). Explicit `null` matches only an identity still
+unknown. Omitting the field is an error.
+
+The selection is complete. An absent or `null` choice means None, never "keep". Unknown fields are refused so a field a
+newer client sets is not silently dropped. The helm validates the choices with `check_credential_selections`, as it does
+for a recipe. `Credential.used_by_hosts` holds host display names, which are untrusted text a client renders as such
+(R-BHA03), and defaults to empty. `HostView.credential_warning` covers ordinary SSH hosts and environment hosts alike;
+the environment and Tensorlake views keep their nested copies of the same warning for their existing readers.
 
 `SavedHostCredentials.delivery_failure` is absent both when the change was delivered and when the host was not
 connected, delivery then waiting for its next connection. A client tells the two apart from the returned host's
 connection state, not from the field.
 
 enforced_by:
+test:crates/farhelm-proto/src/ui_channel.rs::host_credential_saves_require_an_explicit_identity_even_when_unknown,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_credential_draft_cannot_follow_a_host_to_a_new_installation,
 test:crates/farhelm-helm/src/hosts.rs::an_ssh_hosts_credential_choices_save_and_block_deleting_what_they_name,
 test:crates/farhelm-helm/src/hosts.rs::saving_a_disconnected_ssh_hosts_credentials_commits_them_with_no_delivery_failure,
 test:crates/farhelm-helm/src/hosts.rs::saving_a_connected_ssh_hosts_credentials_delivers_them_before_the_reply,

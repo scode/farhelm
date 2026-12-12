@@ -1,8 +1,8 @@
 +++
 summary = "The helm control plane embedded in the desktop app: its one HTTP client, the loopback guard and device auth, router-owned accepted actions and bounded replies, the fleet invalidation feed, the build stamp, the supervisor-to-HTTP error mapping, the feedback route; INTERNALS holds how its ~25 children fit together."
-depends = ["crates/farhelm-common","crates/farhelm-proto"]
+depends = ["crates/farhelm-common","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-helm/src/ui_channel","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor","website"]
-implements = ["helm-connection","durability-and-upgrades","security","destructive-consent","notifications-alerts","feedback-announcements-help","sessions-lifecycle","hosts-connection"]
+implements = ["helm-connection","durability-and-upgrades","security","destructive-consent","notifications-alerts","feedback-announcements-help","sessions-lifecycle","hosts-connection","environments-credentials","notifications-notices"]
 mixed = ["crates/farhelm-helm/src","crates/farhelm-helm/src/ssh","crates/farhelm-helm/src/ssh_sign_in","crates/farhelm-helm/tests/fixtures/release","crates/farhelm-helm/tests/fixtures/release/variants/legacy-signature","crates/farhelm-helm/tests/fixtures/release/variants/other-version","crates/farhelm-helm/tests/fixtures/release/variants/two-member","crates/farhelm-helm/tests/fixtures/release/variants/without-linux-aarch64","crates/farhelm-helm/units"]
 
 [[owns]]

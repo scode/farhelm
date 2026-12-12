@@ -56,9 +56,9 @@ these rules add to.
 - R-G409B: In host settings, saving an untouched alias closes its editor without writing.
 - R-VJ0D4: The Credentials section is offered by `HostKind::offers_credentials`, sits after Permissions, saves as
   `Work::Save` under the host's key (busy, not disabled), holds the dialog on Close and Escape while that save runs,
-  asks once before a close discards changed unsaved choices, keeps touched choices across host pushes, and words a done
-  save from the returned host's connection state; an open field's typed draft (on a close control) and the checkout
-  folder's unsaved draft still go without asking (known gap against R-DBKX9).
+  asks once before a close discards changed unsaved choices, and words a done save from the returned host's connection
+  state. Host pushes update untouched choices and leave touched ones alone. An open field's typed draft (on a close
+  control) and the checkout folder's unsaved draft still go without asking (known gap against R-DBKX9).
 
 **The local host without a supervisor**
 

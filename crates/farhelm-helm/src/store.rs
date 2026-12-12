@@ -2312,6 +2312,11 @@ pub enum HostStoreError {
     /// keeps whatever its user signed in with.
     #[error("only ordinary SSH hosts have credential choices of their own")]
     CredentialsManaged,
+    /// The recorded identity changed since the user chose credentials, including
+    /// when first contact filled in a previously unknown identity. Keep the
+    /// submitted identity out of the error returned to the user.
+    #[error("The host identity changed.")]
+    CredentialIdentityChanged,
     /// A host credential save named a credential that is not in the catalog
     /// with the kind its slot needs, or failed the shared selection checks.
     /// Carries fixed, user-facing text that never quotes the submitted values
@@ -8685,6 +8690,13 @@ impl HelmStore {
     /// Replace an ordinary SSH host's credential choices, reporting whether the
     /// stored value changed (an identical save writes nothing).
     ///
+    /// The write transaction checks the identity the user saw when choosing
+    /// credentials (R-M6FBY). Adoption keeps the host id, so checking just
+    /// that id would let a late save undo the reset. `None` requires that
+    /// the identity still be unknown. A mismatch returns
+    /// [`HostStoreError::CredentialIdentityChanged`] even for identical
+    /// choices, since a successful save can prompt another delivery.
+    ///
     /// One IMMEDIATE transaction reads the row's kind, admits the named
     /// credentials ([`crate::credentials::StoredHostCredentials::check_references`])
     /// and writes, so a credential deleted on another connection cannot be
@@ -8704,6 +8716,7 @@ impl HelmStore {
         &self,
         host: HostId,
         credentials: crate::credentials::StoredHostCredentials,
+        expected_identity: Option<String>,
     ) -> anyhow::Result<bool> {
         let json = if credentials.is_empty() {
             None
@@ -8717,10 +8730,10 @@ impl HelmStore {
             .call("save host credentials task panicked", move |conn| {
                 let tx =
                     conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                let (kind, environment_name, provider, stored) = tx
+                let (kind, environment_name, provider, stored, identity) = tx
                     .query_row(
-                        "SELECT kind, tensorlake_sandbox, environment_provider, credentials_json \
-                         FROM hosts WHERE id = ?1",
+                        "SELECT kind, tensorlake_sandbox, environment_provider, credentials_json, \
+                                host_identity FROM hosts WHERE id = ?1",
                         [host],
                         |row| {
                             Ok((
@@ -8728,6 +8741,7 @@ impl HelmStore {
                                 row.get::<_, Option<String>>(1)?,
                                 row.get::<_, Option<String>>(2)?,
                                 row.get::<_, Option<String>>(3)?,
+                                row.get::<_, Option<String>>(4)?,
                             ))
                         },
                     )
@@ -8740,6 +8754,9 @@ impl HelmStore {
                 )?;
                 if !kind.has_own_credentials() {
                     return Err(HostStoreError::CredentialsManaged.into());
+                }
+                if identity != expected_identity {
+                    return Err(HostStoreError::CredentialIdentityChanged.into());
                 }
                 if let Some(reason) = credentials.check_references(&tx)? {
                     return Err(HostStoreError::InvalidCredentials(reason.to_owned()).into());
@@ -18787,7 +18804,7 @@ mod tests {
         github_token(&store, "gh").await;
         assert!(
             store
-                .save_host_credentials(host, github_choice("gh"))
+                .save_host_credentials(host, github_choice("gh"), None)
                 .await
                 .unwrap()
         );
@@ -18884,6 +18901,55 @@ mod tests {
         assert_eq!(record(&store, container), settled);
     }
 
+    /// A late save must leave adoption's reset intact. Even a save from
+    /// before first contact can arrive here, so treating an unknown identity
+    /// as permission to save against any installation would reopen the race.
+    /// Check an unchanged selection too, since success lets the caller push.
+    #[farhelm_testtrace::test]
+    async fn host_credential_save_checks_the_identity_even_for_unchanged_choices() {
+        let (_dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "replace@credentials", "old").await;
+        github_token(&store, "gh").await;
+        store
+            .adopt_identity(host, &dialed_as(&store, host).await, "old", "new")
+            .await
+            .unwrap();
+        assert_eq!(
+            recorded_identity(&store, host).await.as_deref(),
+            Some("new")
+        );
+        assert!(!store.host_credentials().await.unwrap().contains_key(&host));
+
+        for (expected, choices) in [
+            (Some("old".into()), github_choice("gh")),
+            (None, github_choice("gh")),
+            (Some("old".into()), Default::default()),
+        ] {
+            let error = store
+                .save_host_credentials(host, choices, expected)
+                .await
+                .unwrap_err();
+            assert!(matches!(
+                error.downcast_ref::<HostStoreError>(),
+                Some(HostStoreError::CredentialIdentityChanged)
+            ));
+            assert!(!store.host_credentials().await.unwrap().contains_key(&host));
+        }
+
+        assert!(
+            store
+                .save_host_credentials(host, github_choice("gh"), Some("new".into()))
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            store.host_credentials().await.unwrap()[&host]
+                .github_token_credential
+                .as_deref(),
+            Some("gh")
+        );
+    }
+
     /// Spec: adopting a new identity clears an ordinary SSH host's credential
     /// choices and drops the three state-file stamps (`claude_environment`,
     /// `codex_environment`, `github`) from its credential delivery record in
@@ -18919,12 +18985,19 @@ mod tests {
             )
             .unwrap();
         github_token(&store, "gh").await;
-        for host in [adopted, bystander] {
+        for (host, identity) in [(adopted, "old-identity"), (bystander, "kept-identity")] {
             assert!(
                 store
-                    .save_host_credentials(host, github_choice("gh"))
+                    .save_host_credentials(host, github_choice("gh"), Some(identity.into()))
                     .await
                     .unwrap()
+            );
+            assert_eq!(
+                store.host_credentials().await.unwrap()[&host]
+                    .github_token_credential
+                    .as_deref(),
+                Some("gh"),
+                "premise: host {host} has a choice to clear or keep"
             );
         }
         let record = |host: HostId| -> Option<String> {

@@ -109,8 +109,6 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
   refused; a duplicate hello can verify ownership while the owner is down.
 - R-B42MP: A settled Podman twin refusal releases the entry's prior unused claim if machine or account changed; a
   provisional collision keeps the old claim while ownership is checked.
-- R-25TBR: Adopting a new installation releases the unused claim in the same transaction and invalidates cached and
-  in-flight checks before publishing.
 - R-A7PQ3: A managed place check discards its result if the ordinary host actor does not match the saved connection
   settings; a matching actor may be unreachable.
 - R-6ZS6K: Fresh preparation needs a current place claim and respects the ordinary host's duplicate, mismatch and
@@ -501,13 +499,6 @@ Beyond R-31EF2: keeping the old claim during a provisional collision means a new
 transactions still protects the place.
 
 enforced_by: review
-
-### R-25TBR: Adoption and the old claim
-
-Beyond R-H69T6.
-
-enforced_by:
-test:crates/farhelm-helm/src/environment/podman_probe.rs::adoption_clears_the_previous_podman_check_and_unused_claim
 
 ### R-A7PQ3: A check against the wrong actor
 

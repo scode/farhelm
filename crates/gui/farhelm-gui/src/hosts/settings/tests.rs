@@ -1668,9 +1668,10 @@ fn credentials_follow_permissions_on_an_ssh_host_only(cx: &mut TestAppContext) {
 /// Why this matters: Save credentials sends the host's whole selection as one save on the host's key, like every save
 /// in this dialog, and while it is out the dialog must not close as though it had finished (R-DBKX9, R-KB711: the Close
 /// controls go through the same hook as Escape; R-0GZCQ). Specified: after choosing a GitHub token and Claude Code's API
-/// endpoint with a URL and token, Save credentials sends `PUT /api/hosts/2/credentials` with exactly those names and
-/// Codex as `null`, as [`Work::Save`] on the host's key; Save stays focused while it is out; Escape, the header's close
-/// control and the footer's Close each leave the dialog open; once the helm answers, Close closes it.
+/// endpoint with a URL and token, Save credentials sends `PUT /api/hosts/2/credentials` with exactly those names,
+/// Codex as `null`, and the registry's explicit `null` identity even though the connection reports an identity. It runs
+/// as [`Work::Save`] on the host's key. Save stays focused while it is out. Escape, the header's close control and the
+/// footer's Close each leave the dialog open. Once the helm answers, Close closes it.
 #[gpui::test]
 fn save_credentials_sends_the_selection_and_holds_the_dialog_while_out(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box_with_catalog(cx);
@@ -1679,6 +1680,7 @@ fn save_credentials_sends_the_selection_and_holds_the_dialog_while_out(cx: &mut 
     assert_eq!(
         body,
         json!({
+            "expected_identity": null,
             "claude": { "base_url": "http://127.0.0.1:8080", "token_credential": "work-endpoint" },
             "codex": null,
             "github_token_credential": "ci-token",
@@ -1709,6 +1711,175 @@ fn save_credentials_sends_the_selection_and_holds_the_dialog_while_out(cx: &mut 
     assert_eq!(host_work(cx), None);
     click(cx, "host-settings-footer-close");
     assert!(!any_open(cx), "Close closes once the save answered");
+}
+
+/// Adoption leaves the host entry in place. The user's choices survive its push, but Save must never assign them
+/// to the replacement. Reopening settings lets the user make a fresh selection for that installation (R-KRECB).
+#[gpui::test]
+fn a_credential_draft_cannot_follow_a_host_to_a_new_installation(cx: &mut TestAppContext) {
+    let mut listed = reference_hosts();
+    listed[1].identity = Some("original".into());
+    let (mut helm, _, cx) = open_panel(cx, vec![hosts(&listed)]);
+    cx.simulate_resize(size(px(TALLER.0), px(TALLER.1)));
+    settle(cx);
+    open_with_catalog(&mut helm, cx, "host-menu-toggle-2", no_folder(), catalog());
+    make_chosen(cx);
+
+    push_build_box(
+        &mut helm,
+        |host| host.identity = Some("replacement".into()),
+        cx,
+    );
+    assert_eq!(drafted(cx), chosen(), "the touched choices stayed");
+    assert_save_in_view(cx);
+    click(cx, "host-credentials-save");
+    assert_eq!(helm.commands(), [], "no choices sent for the replacement");
+    assert!(
+        label(cx, "host-credentials-error")
+            .is_some_and(|words| words.contains("Reopen Host settings")),
+        "the user can see how to choose for the new installation"
+    );
+
+    keys(cx, "escape");
+    assert_eq!(label(cx, "prompt-confirm").as_deref(), Some("Discard"));
+    click(cx, "prompt-confirm");
+    open_with_catalog(&mut helm, cx, "host-menu-toggle-2", no_folder(), catalog());
+    assert_eq!(drafted(cx), HostCredentialsView::default());
+    make_chosen(cx);
+    let (_, body) = save_credentials(&mut helm, cx);
+    assert_eq!(body["expected_identity"], "replacement");
+}
+
+/// The helm can learn the host identity while refusing a save for an unrelated reason. Keep both the refusal
+/// and the remedy for the stale draft. Correcting the rejected choice alone would still leave Save unavailable.
+#[gpui::test]
+fn a_save_refusal_keeps_the_instruction_to_reopen_after_first_contact(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    make_chosen(cx);
+    let (id, body) = save_credentials(&mut helm, cx);
+    assert_eq!(body.get("expected_identity"), Some(&Value::Null));
+    push_build_box(&mut helm, |host| host.identity = Some("first".into()), cx);
+    assert_eq!(host_work(cx), Some(Work::Save));
+    assert!(
+        label(cx, "host-credentials-error")
+            .is_some_and(|words| words.contains("Reopen Host settings"))
+    );
+
+    helm.reply(id, 409, Some(json!("the credential ci-token is in use")));
+    settle(cx);
+    assert_eq!(host_work(cx), None);
+    let message = label(cx, "host-credentials-error").expect("the refusal");
+    assert!(
+        message.contains("the credential ci-token is in use"),
+        "{message}"
+    );
+    assert!(message.contains("Reopen Host settings"), "{message}");
+    assert_eq!(drafted(cx), chosen());
+    assert_save_in_view(cx);
+    click(cx, "host-credentials-save");
+    assert_eq!(helm.commands(), [], "the stale draft still cannot be sent");
+}
+
+/// The save committed with no identity on record. First contact then records one, and the channel flushes that
+/// change before the reply. Even a stale form must report the result of this save (R-97RYH).
+fn save_report_after_first_contact(
+    cx: &mut TestAppContext,
+    connected: bool,
+    failure: Option<&str>,
+) -> String {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    make_chosen(cx);
+    let (id, body) = save_credentials(&mut helm, cx);
+    assert_eq!(body.get("expected_identity"), Some(&Value::Null));
+    let mut host = build_box_with(chosen(), connected);
+    host.identity = Some("first".into());
+    if connected {
+        host.state = crate::hosts::tests::connected_with("0.0.0-unreleased", "first", 1);
+    }
+    push_build_box(&mut helm, |view| *view = host.clone(), cx);
+    assert_eq!(host_work(cx), Some(Work::Save));
+    assert_eq!(stored_credentials(cx), Some(chosen()));
+    helm.reply(
+        id,
+        200,
+        Some(json!({ "host": host, "delivery_failure": failure })),
+    );
+    settle(cx);
+    assert_eq!(host_work(cx), None);
+    assert!(
+        label(cx, "host-credentials-error")
+            .is_some_and(|words| words.contains("Reopen Host settings to review"))
+    );
+    let line = if failure.is_some() {
+        "host-credentials-undelivered"
+    } else {
+        "host-credentials-saved"
+    };
+    label(cx, line).expect("the save result alongside the instruction to reopen")
+}
+
+/// A connected reply confirms the save. After an identity change it cannot prove delivery to the current host.
+#[gpui::test]
+fn first_contact_before_a_save_reply_keeps_the_confirmation(cx: &mut TestAppContext) {
+    assert_eq!(
+        save_report_after_first_contact(cx, true, None),
+        "Your choices were saved. The host was connected when the helm replied."
+    );
+}
+
+/// An offline reply still confirms the save, without promising a later delivery to a replacement installation.
+#[gpui::test]
+fn first_contact_before_an_offline_save_reply_keeps_the_confirmation(cx: &mut TestAppContext) {
+    assert_eq!(
+        save_report_after_first_contact(cx, false, None),
+        "Your choices were saved. The host was offline when the helm replied."
+    );
+}
+
+/// Even after an identity change, the user needs the reason the helm couldn't confirm delivery of the saved choices.
+#[gpui::test]
+fn first_contact_before_a_save_reply_keeps_the_delivery_warning(cx: &mut TestAppContext) {
+    assert_eq!(
+        save_report_after_first_contact(cx, true, Some("The supervisor\u{202e} refused")),
+        "Your choices were saved. Delivery was unconfirmed. The supervisor<U+202E> refused"
+    );
+}
+
+/// Even without a change of installation, a push can change the full replacement Save would send. A click before
+/// the new selection reaches the screen must do nothing. The same click after presentation saves both choices.
+#[gpui::test]
+fn save_credentials_waits_for_a_pushed_choice_to_be_shown(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    choose_endpoint(cx, "host-credentials-claude-mode-None");
+    type_url(cx, false, "http://127.0.0.1:8080");
+    crate::test_support::show_next_frame(cx);
+    assert_eq!(drafted(cx).github_token_credential, None);
+    assert_save_in_view(cx);
+    let at = crate::test_support::center(cx, "host-credentials-save");
+
+    // The fake helm's push settles and redraws the button, but the test has no automatic presentation loop.
+    push_build_box(
+        &mut helm,
+        |host| {
+            host.credentials = Some(HostCredentialsView {
+                github_token_credential: Some("ci-token".into()),
+                ..Default::default()
+            });
+        },
+        cx,
+    );
+    assert_eq!(
+        drafted(cx).github_token_credential.as_deref(),
+        Some("ci-token")
+    );
+    assert_eq!(crate::test_support::center(cx, "host-credentials-save"), at);
+    cx.update(|window, cx| crate::test_support::click_before_redraw(at, window, cx));
+    settle(cx);
+    assert_eq!(helm.commands(), [], "the unshown choice cannot be saved");
+
+    let (_, body) = save_credentials(&mut helm, cx);
+    assert_eq!(body["github_token_credential"], "ci-token");
+    assert_eq!(body["claude"]["base_url"], "http://127.0.0.1:8080");
 }
 
 /// Why this matters: the helm reports no delivery failure both when it delivered the choices and when the host was not
