@@ -1245,11 +1245,10 @@ impl SettingsDialog {
         }
     }
 
-    /// The user turned a switch over helm configuration to `on` (an agent's trust, Checkouts' spare switch): save it
-    /// with `command`, through the switch's own route, under the preference row's key like every Settings choice
-    /// ([`configured`]; [`agent_trust`] says why the key is shared). `state` reaches the switch in the dialog, and
-    /// `control` is its element id, where a refused press is said ([`refused`]) and which names it in the log. Once the
-    /// helm has done it, that is the choice the section holds; a refusal leaves the choice read before.
+    /// Save the value the switch offered through its own route, under the preference row's key like other Settings
+    /// choices ([`configured`]). [`agent_trust`] explains why the key is shared. `state` reaches the switch in the
+    /// dialog. Its element id, `control`, ties a refusal to the switch both on screen ([`refused`]) and in the log.
+    /// The section keeps the new value once the helm accepts it. A refusal leaves the choice read before.
     fn toggle_configured(
         &mut self,
         control: &'static str,
@@ -1688,7 +1687,10 @@ impl SettingsDialog {
                                     )
                                 });
                             },
-                            |choice| self.switch(choice, preferences, cx),
+                            agent
+                                .hint()
+                                .map(|choice| self.switch(choice, preferences, cx)),
+                            window,
                             cx,
                         )
                         .into_any_element(),

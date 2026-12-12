@@ -3135,7 +3135,8 @@ fn trust_failure(cx: &mut VisualTestContext, agent: TrustAgent) -> Option<String
 /// Specified: Codex's switch sends `PUT /api/checkout-agent-trust/codex` with `{"enabled": true}` under the preference
 /// row's key and shows on while it is in flight, then stays on once the helm answers. In a later opening Antigravity
 /// sends `{"enabled": true}` to its route and a refusal restores off with "Could not save or read Antigravity trust settings:" and
-/// the helm's words.
+/// the helm's words. While the user still sees on, Space must not grant trust again. Only a fresh press after the
+/// switch shows off can retry the save.
 /// The Antigravity help names the scope of consent before the press because an agent can choose the folder and launch
 /// without showing another approval to the user.
 #[gpui::test]
@@ -3178,22 +3179,32 @@ fn a_trust_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut Tes
         "replaces Antigravity's saved list of trusted folders"
     ));
     keys(cx, "space");
-    let saves = sent(&mut helm);
-    assert_eq!(
-        (saves[0].path.as_str(), saves[0].body.clone()),
-        (TRUST_PATHS[4], Some(json!({ "enabled": true })))
-    );
-    helm.reply(saves[0].id, 503, Some(json!("fixture trust save refused")));
+    let (attempt, body) = one_put(&mut helm, TRUST_PATHS[4]);
+    assert_eq!(body, json!({ "enabled": true }));
+    test_support::show_next_frame(cx);
+    let switch = TrustAgent::Antigravity.id();
+    assert_eq!(switch_on(cx, switch), Some(true), "pending");
+    helm.reply(attempt, 503, Some(json!("fixture trust save refused")));
     settle(cx);
-    assert_eq!(
-        switch_on(cx, TrustAgent::Antigravity.id()),
-        Some(false),
-        "restored"
-    );
+    assert_eq!(switch_on(cx, switch), Some(false), "restored");
     assert_eq!(
         trust_failure(cx, TrustAgent::Antigravity).as_deref(),
         Some("Could not save or read Antigravity trust settings: fixture trust save refused")
     );
+    assert_eq!(preference_work(cx), None);
+    assert_eq!(focused_id(cx).as_deref(), Some(switch));
+
+    // The refusal has redrawn the switch off. Raw Space arrives before presentation. The keys helper presents first.
+    cx.simulate_keystrokes("space");
+    settle(cx);
+    assert_eq!(sent(&mut helm), [], "Space against the visible on state");
+    assert_eq!(focused_id(cx).as_deref(), Some(switch));
+    keys(cx, "space");
+    let (retry, body) = one_put(&mut helm, TRUST_PATHS[4]);
+    assert_eq!(body, json!({ "enabled": true }));
+    helm.reply(retry, 204, None);
+    settle(cx);
+    assert_eq!(switch_on(cx, switch), Some(true), "saved on retry");
 }
 
 /// Claude's failed read keeps its switch unavailable and explains the refusal. Codex's independent read still

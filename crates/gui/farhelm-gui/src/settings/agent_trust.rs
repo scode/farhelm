@@ -23,7 +23,8 @@
 //!   holds (the helm acknowledged it), and a refusal shows the value read before with the helm's reason under the
 //!   switch. Nothing is retried or read back.
 //! - **The hint switches are preferences.** Whether a hint was dismissed is a field of the pushed preference row, which
-//!   the hint band reads too, so those switches are ordinary Settings switches ([`super::choices::Choice`]) drawn here.
+//!   the hint band reads too. The dialog builds an ordinary Settings switch ([`super::choices::Choice`]) for each
+//!   hint and this block places it below the agent's trust switch.
 //!   The trust routes also answer with the dismissal; the section ignores it and reads the store, which stays current.
 //! - **The session view's trust hint band reads its per-agent facts here too**: which agent a session's trust question
 //!   belongs to ([`TrustAgent::asking`]) and the band's words ([`TrustAgent::band_words`]).
@@ -32,13 +33,12 @@ use farhelm_helm_client::{ApiPath, PathError};
 use farhelm_proto::{LaunchHarness, SessionInfo};
 use gpui::{
     AnyElement, App, Div, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, Styled as _, Window, div, px,
+    ParentElement as _, Styled as _, Window, div, px,
 };
 
 use super::choices::{self, Choice};
 use super::configured::{self, Configured};
 use super::{Refused, card};
-use crate::components::{Checkbox, HoverHelp};
 use crate::host_text::HostText;
 use crate::operations::Command;
 use crate::theme::{self, metrics};
@@ -422,13 +422,15 @@ pub(super) struct Trust {
 
 /// One agent's block: its trust switch, its help (and Claude's caution box), its hint switch, and the failure lines,
 /// with the trust switch's line saying why a press sent nothing (`refused`, [`choices::busy_line`]) last. `on_toggle`
-/// is what a toggle of the trust switch does; `hint` draws the hint switch through the dialog.
+/// saves the choice the presented trust switch offered. The dialog supplies the separate hint preference where
+/// the agent has one.
 pub(super) fn block(
     trust: &Trust,
     refused: &Refused,
     on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
-    hint: impl FnOnce(Choice) -> AnyElement,
-    cx: &App,
+    hint: Option<AnyElement>,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Div {
     let agent = trust.agent;
     let contents = div()
@@ -452,19 +454,19 @@ pub(super) fn block(
                         .map(|(index, text)| card::help(("trust-help", index), text, cx)),
                 ),
         );
-    let switch = Checkbox::new(
-        agent.id(),
-        agent.label(),
-        HoverHelp::tooltip(agent.tooltip()),
-        Role::Switch,
-    )
-    .switch()
-    .content(contents)
-    .accessible_description(agent.switch_description())
-    .checked(trust.state.shown())
-    .value_unknown(!trust.state.available())
-    .focus(&trust.focus)
-    .on_toggle(on_toggle);
+    let switch = trust
+        .state
+        .consent_switch(
+            agent.id(),
+            agent.label(),
+            agent.tooltip(),
+            on_toggle,
+            window,
+            cx,
+        )
+        .content(contents)
+        .accessible_description(agent.switch_description())
+        .focus(&trust.focus);
     let failure = configured::failure(
         agent.error_id(),
         format!("Could not save or read {} trust settings: ", agent.name()),
@@ -481,7 +483,7 @@ pub(super) fn block(
         .children(choices::busy_line(refused, agent.id(), cx))
         .children(agent.has_caution().then(|| caution(cx)));
     card::rows(
-        std::iter::once(trust_row.into_any_element()).chain(agent.hint().map(hint)),
+        std::iter::once(trust_row.into_any_element()).chain(hint),
         cx,
     )
 }
