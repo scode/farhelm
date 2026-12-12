@@ -39,8 +39,9 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-XRY0V: A successful rename closes the editor; a refusal leaves the draft and error visible for correction.
 - R-SPGRC: Rename disables submission on the basis of a missing source only when a complete, authoritative listing omits
   it, and keeps the draft.
-- R-HT9A2: The rename editor has the title field in its header with Close on the right, a status line when the row is
-  known, and a footer "Rename session", Cancel, Save.
+- R-HT9A2: The rename editor's header has the title field with Close (×) on its right. When the row is available, a line
+  below the field shows the agent, host, directory and status with their marks. A body appears for unavailability or a
+  refusal. The footer shows "Rename session", Cancel and Save.
 - R-SA17S: Rename editor Tab order is Close, title, Cancel, Save; focus starts in the title field; Close behaves like
   Cancel.
 

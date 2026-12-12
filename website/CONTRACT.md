@@ -70,7 +70,7 @@ parts = ["harness-omp"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/opencode.md"
-parts = ["harness-opencode","process-cleanup","session-creation","sessions-lifecycle","sessions-restart"]
+parts = ["harness-opencode","process-cleanup","session-creation","sessions-lifecycle","sessions-restart","launch-agent-options","agent-integration","agent-cli-core","agent-cli-launch"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/pi.md"

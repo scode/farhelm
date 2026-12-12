@@ -40,9 +40,13 @@ the original resume arguments intact. The Codex, Antigravity and Grok checks req
 generation and its conversation ID.
 
 OpenCode has no conversation tracking. Its base case launches with its YOLO flag, answers a workspace trust question if
-one appears, sends a short prompt and waits for its reply on screen. OpenCode's cases run on OpenRouter's latest Luna
-(`openrouter/~openai/gpt-luna-latest`, set through `OPENCODE_CONFIG_CONTENT`) whatever OpenCode's own default model is,
-so they need OpenCode's OpenRouter login. A category that names a model still overrides it.
+one appears, sends a short prompt and waits for its reply on screen. When an OpenCode case leaves Model blank, its
+wrapper sets `OPENCODE_CONFIG_CONTENT` to select OpenRouter's latest Luna (`openrouter/~openai/gpt-luna-latest`). Those
+cases need OpenCode's OpenRouter login.
+
+The OpenCode `model_selection` case leaves out that wrapper setting. Farhelm supplies the chosen model through
+`OPENCODE_CONFIG_CONTENT` itself, and the case checks the active model in OpenCode's composer. If the login shell leaves
+that variable set, even to an empty string, the launch exits before OpenCode starts.
 
 OpenCode's base case keeps that first session running and starts a second with the same launch (`--auto --standalone`)
 in a fresh directory. The second turn asks OpenCode to run a shell script that records its ancestry and stays alive for
