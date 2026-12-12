@@ -488,7 +488,10 @@ sent (R-JE2Q9), nor the launch's model and effort; every later prompt, permissio
 refused, and a permission request the agent makes is answered cancelled, so nothing the user does reaches the agent. A
 Restart of a Guarded session is held to the same. No latch is set, since the agent never works in that run. The agent's
 process stays, idle, with its host and transcript, until Stop, Restart, Replace or Delete ends it, as after any failed
-start.
+start. So does a Guarded launch whose agent reports a mode that does not ask while its model or effort are being set,
+even if it switches back before answering, and one resumed from a checkpoint with setup outstanding and no asking mode
+recorded. Only the opening reply says which mode a conversation opened in, never a mode a load replays before it. A
+switch seen while the launch is still being set up latches only once the run is ready; a failed start keeps no latch.
 
 A conversation clear (R-BWGME) of a Guarded launch applies the asking mode to the new conversation before anything else
 is sent to it. When that fails the same way, the run fails the same way: nothing more reaches the agent, and the error
@@ -506,6 +509,11 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::switching_to_an_un
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_supervisor_restart_can_only_clear_the_yolo_latch,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_yolo_latch_survives_a_lost_connection_and_a_supervisor_restart_clears_it,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_start_losing_its_asking_mode_never_releases_work,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_pending_switch_does_not_excuse_losing_an_asking_mode,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_guarded_start_still_needs_an_asking_mode,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_replayed_mode_cannot_guard_a_restart,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_switch_during_startup_latches_only_if_the_run_starts,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_agent_s_yolo_latch_is_the_listing_s_yolo_marker
 
 ### R-BWGME: A fresh conversation in the running agent

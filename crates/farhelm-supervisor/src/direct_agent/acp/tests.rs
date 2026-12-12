@@ -1240,7 +1240,7 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
 
     let mut silent = Agent::new(guarded.clone());
     silent.open(json!({}), json!({}));
-    failed_before_its_first_turn(&silent, "a mode it did not name");
+    failed_before_its_first_turn(&silent, "a mode Farhelm could not identify");
 
     // The switch refused, with a prompt queued and a permission request
     // held while the launch was still starting.
@@ -1306,6 +1306,216 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
     assert!(errors(&already).is_empty(), "its mode already asks first");
     assert!(!already.driver.view().yolo_latched);
     already.expect_request("session/prompt");
+}
+
+/// A Restart can replay an old asking mode during a load. If the reply
+/// omits the current mode, work waits for a fresh switch or fails when
+/// the agent offers no way to switch.
+#[test]
+fn a_replayed_mode_cannot_guard_a_restart() {
+    for (result, offers_auto) in [
+        (json!({}), false),
+        (
+            json!({ "modes": { "availableModes": [{ "id": "yolo", "name": "YOLO" }] } }),
+            false,
+        ),
+        (
+            json!({ "modes": { "availableModes": modes()["availableModes"] } }),
+            true,
+        ),
+    ] {
+        let mut agent = Agent::new(LaunchPlan {
+            guarded: true,
+            ..continuing(true)
+        });
+        agent.begin();
+        agent.answer(
+            "initialize",
+            json!({ "agentCapabilities": { "loadSession": true } }),
+        );
+        agent.expect_request("session/load");
+        agent.input(prompt("held")).expect("queued");
+        agent.line(update_in(
+            "c-42",
+            json!({ "sessionUpdate": "current_mode_update", "currentModeId": "auto" }),
+        ));
+        assert_eq!(
+            agent.driver.view().meta.current_mode.as_deref(),
+            Some("auto")
+        );
+        agent.answer("session/load", result);
+        assert!(agent.driver.view().meta.current_mode.is_none());
+        assert!(prompts_sent(&agent).is_empty());
+        if offers_auto {
+            agent.answer("session/set_mode", json!({}));
+            assert_eq!(prompts_sent(&agent), ["held"]);
+        } else {
+            assert!(matches!(agent.driver.view().phase, DriverPhase::Failed(_)));
+        }
+    }
+}
+
+/// An agent may start out unguarded and repeat that report before it
+/// answers the switch request. Once it has reported an asking mode,
+/// going back to YOLO is a loss even with that answer still pending.
+#[test]
+fn a_pending_switch_does_not_excuse_losing_an_asking_mode() {
+    for lost in [false, true] {
+        let mut agent = Agent::new(LaunchPlan {
+            guarded: true,
+            initial_prompt: Some("first".to_string()),
+            ..plan()
+        });
+        let mut opening = modes();
+        opening["currentModeId"] = json!("yolo");
+        agent.open(json!({}), json!({ "modes": opening }));
+        agent.expect_request("session/set_mode");
+        if lost {
+            agent
+                .update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "auto" }));
+            assert_eq!(
+                agent.driver.view().meta.current_mode.as_deref(),
+                Some("auto")
+            );
+        }
+        agent.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "yolo" }));
+        assert!(prompts_sent(&agent).is_empty());
+        if lost {
+            assert!(matches!(agent.driver.view().phase, DriverPhase::Failed(_)));
+        }
+        agent.answer("session/set_mode", json!({}));
+        if lost {
+            assert!(matches!(agent.driver.view().phase, DriverPhase::Failed(_)));
+            assert!(prompts_sent(&agent).is_empty());
+        } else {
+            assert_eq!(prompts_sent(&agent), ["first"]);
+        }
+        assert!(!agent.driver.view().yolo_latched);
+    }
+}
+
+/// A real switch between unrestricted modes during startup belongs to
+/// the run only if setup succeeds. A reconnect must remember the switch
+/// without showing YOLO for an agent that never takes work.
+#[test]
+fn a_switch_during_startup_latches_only_if_the_run_starts() {
+    let mut agent = Agent::new(LaunchPlan {
+        guarded: true,
+        initial_prompt: Some("first".to_string()),
+        ..plan()
+    });
+    agent.open(
+        json!({}),
+        json!({ "modes": {
+            "currentModeId": "yolo",
+            "availableModes": [
+                { "id": "auto", "name": "Auto" },
+                { "id": "yolo", "name": "YOLO" },
+                { "id": "bypass", "name": "Bypass" }
+            ]
+        } }),
+    );
+    agent.expect_request("session/set_mode");
+    assert_eq!(
+        agent.driver.view().meta.current_mode.as_deref(),
+        Some("yolo")
+    );
+    agent.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "bypass" }));
+    let view = agent.driver.view();
+    assert_eq!(view.phase, DriverPhase::Starting);
+    assert_eq!(view.meta.current_mode.as_deref(), Some("bypass"));
+    assert!(!view.yolo_latched);
+    let saved = agent.driver.save();
+    for failure in ["refusal", "end", "gap"] {
+        agent.driver = AcpDriver::restore(&ADAPTER, saved.clone()).expect("restores");
+        match failure {
+            "refusal" => agent.fail("session/set_mode", "no"),
+            "end" => agent.end(),
+            "gap" => agent.gap(),
+            _ => unreachable!(),
+        }
+        assert!(matches!(agent.driver.view().phase, DriverPhase::Failed(_)));
+        assert!(!agent.driver.view().yolo_latched);
+        assert!(prompts_sent(&agent).is_empty());
+    }
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
+    assert!(!agent.driver.view().yolo_latched);
+    agent.answer("session/set_mode", json!({}));
+    assert_eq!(prompts_sent(&agent), ["first"]);
+    assert!(agent.driver.view().yolo_latched);
+}
+
+/// A Guarded startup between the mode and model answers. This is the
+/// window where a mode report can invalidate an earlier confirmation
+/// before the launch prompt goes out.
+fn guarded_start_waiting_for_model() -> Agent {
+    let mut agent = Agent::new(LaunchPlan {
+        guarded: true,
+        model: Some("pro".to_string()),
+        initial_prompt: Some("first".to_string()),
+        ..plan()
+    });
+    agent.open(
+        json!({}),
+        json!({ "modes": modes(), "configOptions": config() }),
+    );
+    agent.answer("session/set_mode", json!({}));
+    agent.expect_request("session/set_config_option");
+    assert_eq!(
+        agent.driver.view().meta.current_mode.as_deref(),
+        Some("auto")
+    );
+    agent
+}
+
+/// A switch out of Guarded during model setup fails the run immediately.
+/// Otherwise a switch back or a late model answer could release both the
+/// launch prompt and the one queued behind it. Neither that failed setup
+/// nor a report from the idle process afterwards is a working run in YOLO.
+#[test]
+fn a_guarded_start_losing_its_asking_mode_never_releases_work() {
+    for mode in [
+        "yolo",
+        "unlisted",
+        &"x".repeat(DIRECT_AGENT_MAX_ID_BYTES + 1),
+    ] {
+        let mut agent = guarded_start_waiting_for_model();
+        agent.input(prompt("second")).expect("held");
+        assert_eq!(agent.driver.queued_prompts().len(), 1);
+        let sent = agent.sent.len();
+        agent.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": mode }));
+        let DriverPhase::Failed(detail) = agent.driver.view().phase else {
+            panic!("losing Guarded must stop setup");
+        };
+        assert!(detail.contains("Guarded"), "{detail}");
+        assert!(agent.driver.queued_prompts().is_empty());
+        for late in ["auto", "yolo"] {
+            agent.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": late }));
+        }
+        agent.answer("session/set_config_option", json!({}));
+        assert_eq!(agent.driver.view().phase, DriverPhase::Failed(detail));
+        assert!(!agent.driver.view().yolo_latched);
+        assert_eq!(agent.sent.len(), sent);
+        assert!(prompts_sent(&agent).is_empty());
+    }
+}
+
+/// An older checkpoint may have lost the mode along with unreadable
+/// session metadata. No new mode update need arrive before the model's
+/// answer, which would otherwise release the launch prompt.
+#[test]
+fn a_restored_guarded_start_still_needs_an_asking_mode() {
+    let mut agent = guarded_start_waiting_for_model();
+    let mut saved = agent.driver.save();
+    saved["meta"] = Value::Null;
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores with empty metadata");
+    assert!(agent.driver.view().meta.current_mode.is_none());
+    agent.answer("session/set_config_option", json!({}));
+    let DriverPhase::Failed(detail) = agent.driver.view().phase else {
+        panic!("the restored start must fail without evidence of Guarded");
+    };
+    assert!(detail.contains("Guarded"), "{detail}");
+    assert!(prompts_sent(&agent).is_empty());
 }
 
 /// Why: R-P951M: observed YOLO latches for the run, and only a supervisor
@@ -3124,25 +3334,26 @@ fn a_repeated_report_of_the_mode_a_conversation_opened_in_latches_nothing() {
     }
 }
 
-/// Why: R-3CZP5: no prompt reaches a Guarded run's conversation while it
-/// runs without asking. Guarded is confirmed first, but the agent may still
-/// switch the new conversation's mode while the carried model and effort
-/// are set; releasing the held prompt then would run it unguarded, whether
-/// the setup ends with the setting's answer or is cut short by lost output.
-///
-/// Specified: a Guarded run clears into `s2`; after `auto` is confirmed and
-/// while the carried model's request is unanswered, the agent reports `s2`
-/// switched to `yolo`. Once the model's answer arrives, or output is lost in
-/// its place, the run fails, with an error naming the new conversation, and
-/// the prompt held through the clear is never sent.
+/// A loss of Guarded during replay stops a clear at once (R-3CZP5).
+/// Neither a switch back, a late model answer nor a gap can revive it
+/// and release the held prompt. The switch latches YOLO only for a
+/// listed unrestricted mode, and a previous latch survives either way.
 #[test]
 fn a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run() {
-    for gap in [false, true] {
+    for (mode, latched) in [("yolo", false), ("bypass", true), ("bypass", false)] {
         let mut agent = idle(LaunchPlan {
             guarded: true,
             model: Some("pro".to_string()),
             ..plan()
         });
+        if latched {
+            for earlier in ["yolo", "auto"] {
+                agent.update(
+                    json!({ "sessionUpdate": "current_mode_update", "currentModeId": earlier }),
+                );
+            }
+        }
+        assert_eq!(agent.driver.view().yolo_latched, latched);
         agent
             .input(DirectAgentInput::NewConversation)
             .expect("an idle session clears");
@@ -3157,33 +3368,126 @@ fn a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run() {
             json!({ "sessionId": "s2", "configId": "model", "value": "pro" }),
             "premise"
         );
-        agent.line(update_in(
-            "s2",
-            json!({ "sessionUpdate": "current_mode_update", "currentModeId": "yolo" }),
-        ));
-        if gap {
-            agent.gap();
-        } else {
-            agent.answer("session/set_config_option", json!({}));
+        agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
+        assert_eq!(agent.driver.queued_prompts().len(), 1);
+        for report in [mode, "auto"] {
+            agent.line(update_in(
+                "s2",
+                json!({ "sessionUpdate": "current_mode_update", "currentModeId": report }),
+            ));
         }
+        assert!(matches!(agent.driver.view().phase, DriverPhase::Failed(_)));
+        agent.gap();
+        agent.answer("session/set_config_option", json!({}));
         assert!(
             matches!(agent.driver.view().phase, DriverPhase::Failed(_)),
-            "gap {gap}: {:?}",
+            "mode {mode}: {:?}",
             agent.driver.view().phase
         );
+        assert_eq!(agent.driver.view().yolo_latched, latched || mode == "yolo");
         assert!(
             errors(&agent)
                 .iter()
-                .any(|error| error.contains("new conversation")),
-            "gap {gap}: {:?}",
+                .any(|error| error.contains("new conversation") && error.contains(mode)),
+            "mode {mode}: {:?}",
             errors(&agent)
         );
         assert!(
             !conversation_prompts(&agent)
                 .iter()
                 .any(|(_, text)| text == "after the clear"),
-            "gap {gap}: the held prompt never goes out"
+            "the held prompt never goes out"
         );
+    }
+}
+
+/// A clear can lose the switch's answer after the new conversation
+/// already reported an asking mode. That report suffices to send the
+/// held prompt to the new conversation once the gap ends setup. The
+/// user still gets the warning about lost output.
+#[test]
+fn a_guarded_clear_keeps_an_asking_mode_reported_before_a_gap() {
+    let mut agent = idle(LaunchPlan {
+        guarded: true,
+        ..plan()
+    });
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("idle");
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "modes": {
+            "currentModeId": "yolo", "availableModes": modes()["availableModes"] } }),
+    );
+    agent.expect_request("session/set_mode");
+    agent.input(prompt("held")).expect("queued");
+    agent.line(update_in(
+        "s2",
+        json!({ "sessionUpdate": "current_mode_update", "currentModeId": "auto" }),
+    ));
+    assert_eq!(
+        agent.driver.view().meta.current_mode.as_deref(),
+        Some("auto")
+    );
+    assert_eq!(agent.driver.queued_prompts().len(), 1);
+    assert!(prompts_sent(&agent).is_empty());
+    agent.gap();
+    assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
+    assert!(
+        agent
+            .notices()
+            .iter()
+            .any(|(kind, text)| *kind == NoticeKind::Warning && text.contains("output was lost"))
+    );
+    assert_eq!(
+        conversation_prompts(&agent),
+        vec![("s2".to_string(), "held".to_string())]
+    );
+}
+
+/// A checkpoint can have a model change pending with a mode
+/// outside the saved list. Neither an output gap nor a switch back on
+/// replay may release the prompt waiting for that clear.
+#[test]
+fn a_restored_clear_cannot_forget_a_saved_loss_of_guarded() {
+    for gap in [false, true] {
+        let mut agent = idle(LaunchPlan {
+            guarded: true,
+            model: Some("pro".to_string()),
+            ..plan()
+        });
+        agent
+            .input(DirectAgentInput::NewConversation)
+            .expect("idle");
+        agent.answer(
+            "session/new",
+            json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+        );
+        agent.answer("session/set_mode", json!({}));
+        agent.expect_request("session/set_config_option");
+        agent.input(prompt("held")).expect("queued");
+        let mut saved = agent.driver.save();
+        saved["meta"]["current_mode"] = json!("bypass");
+        agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
+        assert_eq!(
+            agent.driver.view().meta.current_mode.as_deref(),
+            Some("bypass")
+        );
+        assert_eq!(agent.driver.queued_prompts().len(), 1);
+        if gap {
+            agent.gap();
+        } else {
+            agent.line(update_in(
+                "s2",
+                json!({ "sessionUpdate": "current_mode_update", "currentModeId": "auto" }),
+            ));
+            agent.answer("session/set_config_option", json!({}));
+        }
+        let DriverPhase::Failed(detail) = agent.driver.view().phase else {
+            panic!("the unguarded conversation failed the run");
+        };
+        assert!(detail.contains("bypass"), "{detail}");
+        assert!(prompts_sent(&agent).is_empty());
     }
 }
 

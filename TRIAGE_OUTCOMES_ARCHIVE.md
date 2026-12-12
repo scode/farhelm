@@ -51448,3 +51448,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   plan, explain the cause and continue the drain. No line-count gate.
 - Execution: Fixed as decided. Change `slkmmvystoomzrxvoyrpysylttyxymzk`, bookmark
   `plan/agent-launch-and-mode/02-restart-command`, [#5319](https://github.com/scode/farhelm/pull/5319/changes).
+
+## trailing-direct-agent-mode-update-bypasses-guarded.md
+
+- Outcome: `fix code`.
+- Assessment: A mode change during Antigravity (ACP) startup, Restart or /clear can let a prompt run without asking.
+  Confirmed in the driver. Startup trusts replayed mode and skips a final check. Clear checks only the last mode against
+  64 retained entries. Repeated reports no longer set YOLO, but changes after a failed start can. Vendor timing is
+  unverified.
+- Decision: Check the latest permission setting before releasing work. Stop setup if protection has been lost. The
+  maintainer requires “a gate on actual complexity”.
+- Completion criteria: Require fresh Guarded evidence before work. Fail on loss during setup, including replay and
+  interrupted clears. Preserve earlier valid YOLO observations (R-3CZP5). If execution reveals significant complexity
+  the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
+  gate.
+- Execution: Fixed as decided. Change `mozrkmqqyxvyltoytxynuqlrwrzlquvz`, bookmark
+  `plan/agent-launch-and-mode/03-guarded-setup`, [#5321](https://github.com/scode/farhelm/pull/5321/changes).
