@@ -51060,3 +51060,15 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   plan, explain the cause and continue the drain. No line-count gate.
 - Execution: change `uuqqylnzzlwq` on `plan/visible-control-actions/01-trust`,
   [#5310](https://github.com/scode/farhelm/pull/5310/changes).
+
+## trailing-refused-destructive-answer-enter-resends.md
+
+- Outcome: `fix spec`.
+- Assessment: While Delete sandbox, Delete container or Remove host is busy, backing out with Escape, Close or a
+  backdrop click can leave Enter ready to retry after a refusal. Confirmed. R-53Q3V and R-8E0C9 deliberately keep focus
+  on the answer after those presses. The refusal enables it again. R-VMEW7 overstates when Enter dismisses the question.
+- Decision: Keep the existing focus choice and spell out the retry risk.
+- Completion criteria: Keep the decided focus rule. Clarify in R-VMEW7 and R-53Q3V why Enter can retry after intervening
+  input and when it dismisses instead.
+- Execution: change `mnpxktlrxqvx` on `plan/visible-control-actions/02-retry`,
+  [#5311](https://github.com/scode/farhelm/pull/5311/changes).

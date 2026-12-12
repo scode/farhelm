@@ -36,11 +36,6 @@ consequences.
   supervisor launch spec's summary (R-1N0VC) says the per-launch spec file carries no bearer, but every such file holds
   the session's own token (R-SSCZG), so a reader could treat those files as harmless to print or copy.
 
-- [`trailing-refused-destructive-answer-enter-resends.md`](trailing-refused-destructive-answer-enter-resends.md) — When
-  a destructive question's request (Delete sandbox, container deletion, host Remove) is refused after the user tried to
-  back out with Escape, Close or a backdrop click, focus stays on the re-armed answer and the next Enter resends the
-  request; R-VMEW7's Why says the opposite and no rule accepts the resend.
-
 - [`trailing-mac-uninstall-mount-guard-off-when-mount-fails.md`](trailing-mac-uninstall-mount-guard-off-when-mount-fails.md)
   — On a Mac, if `mount` fails during uninstall the mount guard reports no mounts and the lib directory is removed
   without the nested-mount check; R-KKKEH's summary names only the ambiguous-name gap, and nothing accepts the

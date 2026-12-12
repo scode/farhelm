@@ -67,17 +67,6 @@
   explicitly so readers keep the file private.
 - Execution: planned in `plans/queue/host-credentials-and-cleanup.md`.
 
-## trailing-refused-destructive-answer-enter-resends.md
-
-- Outcome: `fix spec`.
-- Assessment: While Delete sandbox, Delete container or Remove host is busy, backing out with Escape, Close or a
-  backdrop click can leave Enter ready to retry after a refusal. Confirmed. R-53Q3V and R-8E0C9 deliberately keep focus
-  on the answer after those presses. The refusal enables it again. R-VMEW7 overstates when Enter dismisses the question.
-- Decision: Keep the existing focus choice and spell out the retry risk.
-- Completion criteria: Keep the decided focus rule. Clarify in R-VMEW7 and R-53Q3V why Enter can retry after intervening
-  input and when it dismisses instead.
-- Execution: planned in `plans/queue/visible-control-actions.md`.
-
 ## trailing-mac-uninstall-mount-guard-off-when-mount-fails.md
 
 - Outcome: `fix spec+code`.

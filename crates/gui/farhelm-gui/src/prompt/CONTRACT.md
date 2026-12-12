@@ -83,13 +83,17 @@ never on what is current when the answer arrives.
 
 **Fallible answers**
 
-- R-GYPW2: An answer that can fail keeps its question open, answers frozen, until it reports.
+- R-GYPW2: An answer that can fail keeps its question open and all answers frozen until it reports (except R-PT006).
+  Success closes the question. Failure shows the reason in the question and re-arms the answers.
 - R-TRBNN: The host remove confirmation stays up through its request and shows the helm's refusal.
-- R-VMEW7: Focus stays on the pressed answer during the attempt; a retry is a fresh press.
+- R-VMEW7: A focused answer keeps focus while busy unless the user moves it. A retry takes a fresh press. After a
+  refusal, an inline question leaves focus where it is and a centered one moves it to Cancel unless the user has moved
+  on (R-HJR7J). Once the attempt has settled, Escape on the question dismisses it. A fresh Enter on Cancel dismisses the
+  question. On the refused answer it retries the action, and on another enabled answer it runs that answer's action.
 - R-HJR7J: After a refusal a centered question moves focus to Cancel, inside the question, unless the user has moved on
   by the product's test: any key press or click inside Farhelm since the answer was pressed.
-- R-53Q3V: Presses on the question itself, and on macOS a click that focuses nothing, count as moving on before a
-  refusal, so the refusal leaves focus where it is.
+- R-53Q3V: Presses on the busy question itself (including attempts to dismiss it) and macOS clicks that focus nothing
+  count as moving on. The refusal leaves focus where it is, even on the re-armed answer where a fresh Enter retries.
 - R-X70QV: Fallible answers exist only on inline questions and centered ones with the empty-click rule.
 - R-JGR7C: An inline question's owner stays open while an attempt is unsettled.
 - R-PT006: A centered question still closes when its subject goes or the connection to the helm resets, mid-attempt too.
@@ -375,12 +379,17 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_confirming_answer_kee
 
 ### R-VMEW7: Focus during an attempt
 
-Focus stays on the pressed answer while the attempt runs. After a failure an inline question leaves it there, while a
-centered one moves it to Cancel unless the user has moved on (R-HJR7J). A retry is a press on the answer again.
+A focused answer keeps focus while busy unless the user moves it. On macOS, clicking Delete sandbox can leave focus on
+Cancel. After a failure an inline question leaves focus where it is, while a centered one moves it to Cancel unless the
+user has moved on (R-HJR7J). A retry takes a fresh press on the answer.
 
-Why: so the refusal can be dismissed with Enter or Escape rather than Enter sending the refused action again.
+Moving focus to Cancel prevents an accidental retry for a user who waited. A fresh Enter there dismisses the question.
+After intervening input (R-53Q3V), the refused answer may still have focus when it is re-armed, so a fresh Enter retries
+the action. If the user moved focus to another enabled answer, such as "Remove, don't ask again", Enter runs that
+answer's action. Once the attempt has settled, Escape on the question dismisses it.
 
-enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_inline_fallible_confirmation_can_retry_after_a_refusal
+enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_inline_fallible_confirmation_can_retry_after_a_refusal,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_confirming_answer_keeps_a_centered_question_up_with_the_reason
 
 ### R-HJR7J: The move to Cancel respects a user who moved on
 
@@ -395,13 +404,14 @@ test:crates/gui/farhelm-gui/src/hosts/remove/tests.rs::a_refusal_after_the_user_
 
 ### R-53Q3V: Presses on the question count as moving on
 
-A press on the veil or the question's empty space, or an Escape or Close the question held, acts on the question itself
-and leaves focus on the answer pressed, which the refusal re-arms; under the macOS click rule a click on another control
-during the attempt also leaves focus on the answer pressed. Each of these counts as moving on (R-8E0C9), so the refusal
-does not move focus to Cancel and focus stays on the re-armed answer.
+With focus on the pressed answer, a press on the veil or the question's empty space, or an Escape or Close the busy
+question held, leaves focus on that answer. Under the macOS click rule a click on another control during the attempt
+also leaves focus there. Each counts as moving on (R-8E0C9), so the refusal leaves focus on the re-armed answer. A fresh
+Enter there retries the action (including a deletion) even if the intervening press tried to dismiss the question.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::under_the_macos_click_rule_a_click_that_focuses_nothing_counts_as_moving_on,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_confirming_answer_keeps_a_centered_question_up_with_the_reason,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_refusal_moves_focus_to_cancel_only_while_the_user_has_not_moved_on
 
 ### R-X70QV: Where fallible answers may be
