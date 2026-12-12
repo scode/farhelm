@@ -14,8 +14,9 @@
 //!   hover explains the mode in force and whose press opens the docs on permission modes.
 //! - **Custom flags**: under the permissions while Custom is chosen, with the words they parse to, or why they do not.
 //!
-//! Enter on any of them applies it and launches (R-YPHS5: "Enter on one applies that choice and then launches"), except
-//! Custom, whose Enter only chooses, since a Custom choice with no flags yet cannot launch.
+//! Enter on a chip or segment applies it and launches (R-YPHS5), except Custom, which needs flags first.
+//! Enter on the closed effort select leaves its value alone. Only the former gesture can complete a draft
+//! that showed Replace as unavailable.
 //!
 //! An agent switch that made the shown permission more dangerous puts up the red banner, with Undo, and outlines the
 //! permission choices (`escalation`); the draft decides when.
@@ -191,7 +192,7 @@ impl Launcher {
     /// which only chooses (its flags come first).
     fn permission_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.draft.agent.permissions != Some(LaunchPermission::Custom) {
-            self.press(window, cx);
+            self.press_after_choice(window, cx);
         }
     }
 
@@ -478,7 +479,7 @@ impl Launcher {
                 });
             })
             .on_enter(move |window, cx| {
-                let _ = on_enter.update(cx, |launcher, cx| launcher.press(window, cx));
+                let _ = on_enter.update(cx, |launcher, cx| launcher.press_after_choice(window, cx));
             });
         div()
             .id("launcher-harness-row")
@@ -552,7 +553,8 @@ impl Launcher {
                     });
                 })
                 .on_enter(move |window, cx| {
-                    let _ = on_enter.update(cx, |launcher, cx| launcher.press(window, cx));
+                    let _ =
+                        on_enter.update(cx, |launcher, cx| launcher.press_after_choice(window, cx));
                 })
                 .into_any_element()
         };

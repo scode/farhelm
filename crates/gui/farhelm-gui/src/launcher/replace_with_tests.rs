@@ -7,6 +7,9 @@
 use std::time::Duration;
 
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
+use farhelm_proto::LaunchHarness;
+use farhelm_proto::launcher::{LaunchTemplate, TemplateFields};
+use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry, Preferences};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::json;
 
@@ -14,10 +17,13 @@ use super::draft::Mode;
 use super::entry::open_replace_with;
 use super::entry_tests::{destination, window_with};
 use super::folder_default_tests::edit_draft;
-use super::view_tests::{draft, name_of, shown_refusal};
+use super::view_tests::{answer_catalog, draft, launch_help, name_of, shown_refusal};
 use crate::local_state;
-use crate::session_list::tests::{change, listing_meta, session};
-use crate::test_support::{self, any_open, keys, settle};
+use crate::operations::{OpKey, Work};
+use crate::session_list::tests::{
+    Fixture, change, listing, listing_meta, preferences_state, session,
+};
+use crate::test_support::{self, any_open, focused_id, keys, settle};
 
 /// Open Replace with of `key`, as the row menu's handler would, and settle.
 fn replace_with(cx: &mut VisualTestContext, key: &str) -> bool {
@@ -314,6 +320,198 @@ fn replace_with_follows_the_source_and_sends_the_guard_it_shows(cx: &mut TestApp
     assert_eq!(body["only_if_nothing_alive"], json!(true));
 }
 
+/// Open Replace with for running session `a` on host9. The quick-launch shortcut applies these fields
+/// without changing the source warning. Leave the catalog read pending so each test controls its reply.
+fn with_marked_template(
+    cx: &mut TestAppContext,
+    source: Fixture,
+    fields: TemplateFields,
+) -> (FakeHelm, &mut VisualTestContext) {
+    let mut sessions = listing(&["a"], &[source.host(9)]);
+    sessions.entries[0].value["host_identity"] = json!("identity9");
+    let template = LaunchTemplate {
+        name: "marked".into(),
+        fields,
+    };
+    let main = test_support::open_main(
+        cx,
+        vec![
+            sessions,
+            super::view_tests::fixture_hosts(&[0, 8]),
+            preferences_state(Preferences {
+                quick_launch_template: Some(template.name.clone()),
+                ..Default::default()
+            }),
+            CollectionState {
+                collection: Collection::Templates,
+                meta: test_support::meta(&[&template.name]),
+                entries: vec![KeyedEntry {
+                    key: template.name.clone(),
+                    value: json!(template),
+                }],
+            },
+        ],
+    );
+    assert!(replace_with(main.cx, "a"));
+    assert!(name_of(main.cx, "launcher-source-warning").is_some());
+    (main.helm, main.cx)
+}
+
+/// A template selecting only Bash leaves no permission question between a mistaken press and Replace.
+fn with_shell_template(
+    cx: &mut TestAppContext,
+    source: Fixture,
+) -> (FakeHelm, &mut VisualTestContext) {
+    with_marked_template(
+        cx,
+        source,
+        TemplateFields {
+            agent: Some(LaunchHarness::Bash),
+            ..Default::default()
+        },
+    )
+}
+
+/// A refused Replace takes Space to explain why. A catalog reply that repairs Cursor with the waiting
+/// template must leave that press harmless until the user sees Bash and the available button together.
+#[gpui::test]
+fn replace_waits_for_the_template_repair_to_be_shown(cx: &mut TestAppContext) {
+    let (mut helm, cx) = with_shell_template(cx, session("a").cursor_agent());
+    test_support::click(cx, "launcher-launch");
+    assert!(shown_refusal(cx).unwrap().contains("Cursor"));
+    keys(cx, crate::actions::QUICK_LAUNCH_CHORD);
+    test_support::show_next_frame(cx);
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Cursor));
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
+
+    // Draw the repaired launch, but don't run the next-frame callbacks before the key.
+    answer_catalog(&mut helm, cx, Some(json!([])));
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Bash));
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
+    cx.simulate_keystrokes("space");
+    assert!(replaces(&mut helm, cx).is_empty());
+
+    keys(cx, "space");
+    let sent = replaces(&mut helm, cx);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].body.as_ref().unwrap()["with"]["launch"]["harness"],
+        "bash"
+    );
+}
+
+/// A click can still reach the old button before a redraw. Failing the catalog read keeps the saved
+/// Codex model valid and lets the template apply immediately. Both launches are available, so checking
+/// availability and the source warning alone would accept the click.
+#[gpui::test]
+fn replace_ignores_a_click_on_codex_after_a_template_selected_bash(cx: &mut TestAppContext) {
+    let (mut helm, cx) = with_shell_template(cx, session("a"));
+    answer_catalog(&mut helm, cx, None);
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Codex));
+    assert!(launch_help(cx).unwrap().starts_with("Replace:"));
+    test_support::show_next_frame(cx);
+    let at = test_support::center(cx, "launcher-launch");
+    cx.update(|window, cx| {
+        crate::templates::quick_launch(window, cx);
+        let launcher = super::entry::open_launcher(window, cx).unwrap();
+        assert_eq!(
+            launcher.read(cx).draft.agent.harness,
+            Some(LaunchHarness::Bash)
+        );
+        test_support::click_before_redraw(at, window, cx);
+    });
+    assert!(replaces(&mut helm, cx).is_empty());
+    assert_eq!(
+        pressed(&mut helm, cx).body.unwrap()["with"]["launch"]["harness"],
+        "bash"
+    );
+}
+
+/// Give the chip focus without choosing it. A click would change the draft before the Enter under test.
+fn tab_to_chip(cx: &mut VisualTestContext, id: &str) {
+    for _ in 0..50 {
+        if focused_id(cx).as_deref() == Some(id) {
+            break;
+        }
+        keys(cx, "tab");
+    }
+    assert_eq!(focused_id(cx).as_deref(), Some(id));
+}
+
+/// Enter on a harness chip supplies the missing choice itself. Waiting for another press here would
+/// break the launcher's choose-and-launch gesture.
+#[gpui::test]
+fn replace_accepts_enter_on_the_chip_that_repairs_the_draft(cx: &mut TestAppContext) {
+    let (mut helm, cx) = with_shell_template(cx, session("a").cursor_agent());
+    answer_catalog(&mut helm, cx, Some(json!([])));
+    assert!(launch_help(cx).unwrap().contains("Cursor"));
+    tab_to_chip(cx, "launcher-shells-Bash");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Cursor));
+    keys(cx, "enter");
+    let sent = replaces(&mut helm, cx);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].body.as_ref().unwrap()["with"]["launch"]["harness"],
+        "bash"
+    );
+}
+
+/// Choose Grok explicitly after answering the catalog read. Only a pick followed by a successful
+/// read of the disabled setting offers the launch answers.
+fn offer_grok_setup(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    test_support::click(cx, "launcher-harness-Grok Build 2.x");
+    settle(cx);
+    let [read] = &helm.commands()[..] else {
+        panic!("expected one hook setup read");
+    };
+    assert_eq!(read.path, "/api/agent-hook-setup/grok");
+    helm.reply(read.id, 200, Some(json!({"enabled": false})));
+    settle(cx);
+}
+
+/// A template can add an initial prompt without changing Grok, the destination or the source warning.
+/// Launch without must wait for that prompt to appear even when a click reaches the previous answer.
+#[gpui::test]
+fn replace_from_hook_setup_waits_for_the_applied_template(cx: &mut TestAppContext) {
+    const ANSWER: &str = "prompt-alternative-1";
+    const MESSAGE: &str = "Describe the project";
+    let (mut helm, cx) = with_marked_template(
+        cx,
+        session("a"),
+        TemplateFields {
+            agent: Some(LaunchHarness::GrokBuild),
+            prompt: Some(MESSAGE.into()),
+            ..Default::default()
+        },
+    );
+    answer_catalog(&mut helm, cx, Some(json!([])));
+    offer_grok_setup(&mut helm, cx);
+    assert_eq!(name_of(cx, ANSWER).as_deref(), Some("Launch without"));
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::GrokBuild));
+    assert_eq!(draft(cx).active_prompt(), None);
+    assert!(launch_help(cx).unwrap().starts_with("Replace:"));
+    test_support::show_next_frame(cx);
+
+    let at = test_support::center(cx, ANSWER);
+    cx.update(|window, cx| {
+        crate::templates::quick_launch(window, cx);
+        let launcher = super::entry::open_launcher(window, cx).unwrap();
+        assert_eq!(launcher.read(cx).draft.active_prompt(), Some(MESSAGE));
+        test_support::click_before_redraw(at, window, cx);
+    });
+    assert!(replaces(&mut helm, cx).is_empty());
+    assert_eq!(focused_id(cx).as_deref(), Some(ANSWER));
+
+    // The click focused the answer. A key in the redraw before presentation still cannot take it.
+    cx.simulate_keystrokes("space");
+    assert!(replaces(&mut helm, cx).is_empty());
+    assert_eq!(focused_id(cx).as_deref(), Some(ANSWER));
+    keys(cx, "space");
+    let sent = replaces(&mut helm, cx);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].body.as_ref().unwrap()["with"]["prompt"], MESSAGE);
+}
+
 /// Saving hook setup takes time. A later warning about a restarted source cannot authorize deleting it.
 #[gpui::test]
 fn a_hook_setup_answer_keeps_the_replace_warning_it_showed(cx: &mut TestAppContext) {
@@ -323,20 +521,13 @@ fn a_hook_setup_answer_keeps_the_replace_warning_it_showed(cx: &mut TestAppConte
     assert_eq!(name_of(cx, "launcher-source-warning"), None);
     assert!(replaces(&mut helm, cx).is_empty());
 
-    test_support::click(cx, "launcher-harness-Grok Build 2.x");
-    settle(cx);
-    let [read] = &helm.commands()[..] else {
-        panic!("expected one hook setup read");
-    };
-    assert_eq!(read.path, "/api/agent-hook-setup/grok");
-    helm.reply(read.id, 200, Some(json!({"enabled": false})));
-    settle(cx);
+    offer_grok_setup(&mut helm, cx);
     test_support::click(cx, "prompt-confirm");
     settle(cx);
     let [write] = &helm.commands()[..] else {
         panic!("expected only the hook setting write before replacement");
     };
-    assert_eq!(write.path, read.path);
+    assert_eq!(write.path, "/api/agent-hook-setup/grok");
     assert_eq!(write.body, Some(json!({"enabled": true})));
 
     helm.push(change(
@@ -590,12 +781,10 @@ fn a_refused_replace_with_comes_back_and_stays_on_the_source(cx: &mut TestAppCon
     assert_eq!(line.message.raw(), "a is busy on the host");
 }
 
-/// A Replace with shares the source's key with every other request about the source, and the operation store admits
-/// one at a time, so Launch waits while the source has another request out rather than sending one the store turns
-/// away. Specified: with a plain Replace of a in flight, a press of Launch in Replace with of a sends nothing and says
-/// "Wait for this session's other operation to finish".
-#[gpui::test]
-fn replace_with_waits_while_its_source_is_busy(cx: &mut TestAppContext) {
+/// Leave Replace with showing the refusal for a busy source and return the plain Replace request's ID.
+/// The two actions share the source's operation key, so answering that request can make the draft
+/// eligible without changing a choice.
+fn with_busy_source(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, u64) {
     let (mut helm, cx) = window_with(cx, Some("a"));
     assert!(replace_with(cx, "a"));
     cx.update(|window, cx| {
@@ -616,6 +805,98 @@ fn replace_with_waits_while_its_source_is_busy(cx: &mut TestAppContext) {
     assert!(
         said.contains("Wait for this session's other operation to finish"),
         "{said}"
+    );
+    test_support::show_next_frame(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
+    (helm, cx, busy[0].id)
+}
+
+/// A press of Replace while its source is busy explains the refusal. Once the operation ends,
+/// only a fresh press after the available button appears may send the request.
+#[gpui::test]
+fn replace_with_waits_while_its_source_is_busy(cx: &mut TestAppContext) {
+    let (mut helm, cx, busy_id) = with_busy_source(cx);
+    helm.reply(busy_id, 409, Some(json!("plain replace refused")));
+    settle(cx);
+    assert!(shown_refusal(cx).is_none());
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
+    cx.simulate_keystrokes("enter");
+    assert!(replaces(&mut helm, cx).is_empty());
+    keys(cx, "enter");
+    assert_eq!(replaces(&mut helm, cx).len(), 1);
+}
+
+/// A click on a refused Replace cannot authorize deletion just because the source is free by the time
+/// the click arrives. No template changed, so only the availability the user saw distinguishes the presses.
+#[gpui::test]
+fn replace_ignores_a_click_on_the_busy_source_before_redraw(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    assert!(replaces(&mut helm, cx).is_empty());
+
+    // Use the operation store's hold so we can release the source and click in one update.
+    // Settling a reply from the fake helm would give the launcher time to redraw its button.
+    let key = OpKey::session("a");
+    let operations = cx.update(|_, cx| {
+        let operations = crate::session::current_operations(cx).unwrap();
+        operations
+            .update(cx, |store, cx| store.hold(&key, Work::Replace, cx))
+            .unwrap();
+        operations
+    });
+    settle(cx);
+    assert_eq!(
+        launch_help(cx).as_deref(),
+        Some("Wait for this session's other operation to finish")
+    );
+    test_support::show_next_frame(cx);
+    let at = test_support::center(cx, "launcher-launch");
+    cx.update(|window, cx| {
+        operations.update(cx, |store, cx| store.release(&key, cx));
+        assert!(operations.read(cx).in_flight(&key).is_none());
+        test_support::click_before_redraw(at, window, cx);
+    });
+    assert!(replaces(&mut helm, cx).is_empty());
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
+    assert_eq!(pressed(&mut helm, cx).path, "/api/sessions/a/replace");
+}
+
+/// Enter on the already chosen chip repairs nothing. When a reply makes Replace available,
+/// the chip must wait for presentation just like the footer, then launch on a fresh Enter.
+#[gpui::test]
+fn replace_on_the_selected_chip_waits_for_the_source_to_appear_ready(cx: &mut TestAppContext) {
+    const CHIP: &str = "launcher-harness-Codex";
+    let (mut helm, cx, busy_id) = with_busy_source(cx);
+    tab_to_chip(cx, CHIP);
+    test_support::show_next_frame(cx);
+    let chip = test_support::frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some(CHIP))
+        .expect("the Codex chip");
+    assert!(chip.flags.focused);
+    assert_eq!(chip.toggled, Some(gpui::Toggled::True));
+    assert!(
+        shown_refusal(cx)
+            .unwrap()
+            .contains("Wait for this session's other operation to finish")
+    );
+
+    // Let GPUI draw the newly available action, keeping the next-frame callbacks pending for Enter.
+    helm.reply(busy_id, 409, Some(json!("plain replace refused")));
+    settle(cx);
+    assert!(shown_refusal(cx).is_none());
+    assert_eq!(focused_id(cx).as_deref(), Some(CHIP));
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Codex));
+    cx.simulate_keystrokes("enter");
+    assert!(replaces(&mut helm, cx).is_empty());
+
+    assert_eq!(focused_id(cx).as_deref(), Some(CHIP));
+    keys(cx, "enter");
+    let sent = replaces(&mut helm, cx);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].body.as_ref().unwrap()["with"]["launch"]["harness"],
+        "codex"
     );
 }
 

@@ -580,6 +580,16 @@ pub(super) struct SourceConsent {
     delete: Option<DeleteGuard>,
 }
 
+/// The source permission offered by this frame, plus the availability and template revision of Replace.
+/// Replace confirms deletion and chooses the successor in one press. The same warning can accompany a
+/// template repair or a change from one valid launch to another.
+#[derive(Clone, Copy, PartialEq)]
+struct SourceAction {
+    consent: SourceConsent,
+    replace_available: bool,
+    template_revision: u64,
+}
+
 /// The automatic folder New or Clone offers for an installation, with its history state and wake eligibility.
 /// An unread history reply can make Launch available without changing the displayed `~`.
 type DefaultFolderTarget = (Install, String, FolderDefault, bool);
@@ -601,7 +611,10 @@ struct YoloCheckout {
 /// The open launcher. See the module docs.
 pub(crate) struct Launcher {
     pub(super) draft: LaunchDraft,
-    source_frame: ActionFrame<SourceConsent>,
+    source_frame: ActionFrame<SourceAction>,
+    /// Counts applied template batches in Replace with so [`Self::shown_consent`] can reject an older
+    /// handler even if two batches ended with the same template.
+    replace_template_revision: u64,
     /// A keyboard event can redraw the launcher and recover focus from a removed chip before the user sees the
     /// new focus. An Enter in that gap cannot authorize a launch from the unseen frame.
     custom_chips_frame: ActionFrame<Vec<String>>,
@@ -961,6 +974,7 @@ impl Launcher {
             notice: None,
             pressed: false,
             source_frame: ActionFrame::default(),
+            replace_template_revision: 0,
             default_folder_frame: ActionFrame::default(),
             custom_chips_frame: ActionFrame::default(),
             refused: None,
@@ -1140,6 +1154,17 @@ impl Launcher {
                 switched_agent,
                 escalation,
             }) => {
+                // Only Replace with carries a delete guard. Even if the source row disappears,
+                // `replace_warning` still supplies `NothingAlive`, so every applied batch counts.
+                if source.delete.is_some() {
+                    self.replace_template_revision += 1;
+                    // A hook answer can also send Replace. Withdraw its launch now, before a click
+                    // can reach the old answer. The next render offers the edited launch through
+                    // the question's usual presentation check, even if the destination didn't change.
+                    if let Some(state) = &self.hook_question {
+                        state.show_launch(self, source, false, cx);
+                    }
+                }
                 if let Some(notice) = notice {
                     self.notice = notice;
                 }
@@ -1406,17 +1431,52 @@ impl Launcher {
         )
     }
 
-    /// The main action was pressed (the button, or Enter on the dialog, a single-line field or a choice): launch, or
-    /// show why it cannot.
+    /// Enter on the dialog, a single-line field or a control that keeps its value presses the main action.
+    /// A choice that Enter applies first goes through [`Self::press_after_choice`].
     ///
     /// A complete New or Clone sends its create, a complete Replace with its source's Replace with this draft's create,
     /// and a complete Restart with its source's restart with the edited launch ([`launch::start`]); each hides: the
     /// layer closes, and the launcher waits for the reply out of sight. The press is the user's answer the reply's
     /// moved-on check counts from, so this runs in the handler of that press, never deferred.
     pub(super) fn press(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.accepts_default_folder(self.default_folder_frame.current().as_ref(), cx) {
-            self.press_at(None, Mark::take(cx), window, cx);
+        self.press_current(false, window, cx);
+    }
+
+    /// Enter on a tab, chip or segment can complete a refused draft and launch it in one gesture.
+    /// GPUI redraws a dirty window before dispatching the key. If a background update made Replace
+    /// available, that new snapshot still needs presentation. The choice itself runs synchronously
+    /// just before this call, so the snapshot still describes the draft before that choice.
+    fn press_after_choice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.press_current(true, window, cx);
+    }
+
+    /// Enter on the dialog, a field, a picker or a choice uses the footer's current snapshots.
+    /// Only the footer button itself carries its own frame's snapshots into the handler.
+    fn press_current(&mut self, after_choice: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.accepts_default_folder(self.default_folder_frame.current().as_ref(), cx) {
+            return;
         }
+        let source = self
+            .source_frame
+            .current()
+            .and_then(|action| self.shown_consent(action.shown()?, after_choice));
+        self.press_at(source, Mark::take(cx), window, cx);
+    }
+
+    /// Authorize Replace only if the presented action was available and no template has applied since.
+    /// A click can reach the old handler before a redraw. Without permission the press can explain a
+    /// live refusal, but does nothing on a valid draft.
+    ///
+    /// A synchronous choice can itself complete a draft shown unavailable ([`Self::press_after_choice`]).
+    /// A background repair instead forces a redraw before Enter and has to pass presentation first.
+    fn shown_consent(&self, action: &SourceAction, after_choice: bool) -> Option<SourceConsent> {
+        if action.consent.delete.is_some()
+            && (action.template_revision != self.replace_template_revision
+                || !(action.replace_available || after_choice))
+        {
+            return None;
+        }
+        Some(action.consent)
     }
 
     /// The only folder a history answer can change without a new user edit. Replace and Restart have their own guards.
@@ -1447,8 +1507,8 @@ impl Launcher {
         }
     }
 
-    /// A button or hook answer carries its own source warning. Shortcuts without a button use the current presented
-    /// warning. The input mark stays with the press through any setting write.
+    /// A button, shortcut or hook answer carries the permission it was shown. Without it a press can
+    /// still explain a refusal. The input mark stays with the press through any setting write.
     fn press_at(
         &mut self,
         answered_source: Option<SourceConsent>,
@@ -1465,12 +1525,7 @@ impl Launcher {
         if self.yolo_in_flight(cx) || self.hook_answer_pending(cx) {
             return;
         }
-        let shown = answered_source.or_else(|| {
-            self.source_frame
-                .current()
-                .and_then(|frame| frame.shown().copied())
-        });
-        let source = match (&self.draft.mode, shown) {
+        let source = match (&self.draft.mode, answered_source) {
             (_, Some(source)) => source,
             (Mode::ReplaceWith { .. } | Mode::RestartWith(_), None)
                 if self.refusal(cx).is_none() =>
@@ -2571,8 +2626,14 @@ impl Render for Launcher {
         if let Some(state) = &self.hook_question {
             state.show_launch(self, source, refusal.is_none(), cx);
         }
+        let launch_busy = holding || self.hook_answer_pending(cx);
         let source_action = if restart || matches!(self.draft.mode, Mode::ReplaceWith { .. }) {
-            Some(self.source_frame.capture(source, (), window))
+            let action = SourceAction {
+                consent: source,
+                replace_available: source.delete.is_some() && refusal.is_none() && !launch_busy,
+                template_revision: self.replace_template_revision,
+            };
+            Some(self.source_frame.capture(action, (), window))
         } else {
             None
         };
@@ -2924,7 +2985,8 @@ impl Render for Launcher {
                 });
             })
             .on_enter(move |window, cx| {
-                let _ = on_tab_enter.update(cx, |launcher, cx| launcher.press(window, cx));
+                let _ =
+                    on_tab_enter.update(cx, |launcher, cx| launcher.press_after_choice(window, cx));
             })
         });
         if self.draft.tab != Tab::Agent || self.draft.holds(Field::AgentType) {
@@ -3178,15 +3240,18 @@ impl Render for Launcher {
             .tier(Tier::Primary)
             .refused(refusal.is_some())
             // Busy while the YOLO question's host write is out, when a press does nothing (`Launcher::press`).
-            .busy(holding || self.hook_answer_pending(cx))
+            .busy(launch_busy)
             .on_click(on_launcher(weak.clone(), move |launcher, window, cx| {
                 if !launcher.accepts_default_folder(folder_action.as_ref(), cx) {
                     return;
                 }
-                // A click on this button can authorize only the source warning from its own rendered frame.
+                // A click authorizes only the source warning shown with this button. Using its
+                // own snapshot lets `shown_consent` reject an unseen launch if the button showed
+                // Replace as unavailable or a template has applied since.
                 if let Some(action) = &source_action {
-                    if let Some(&source) = action.shown() {
-                        launcher.press_at(Some(source), Mark::take(cx), window, cx);
+                    if let Some(shown) = action.shown() {
+                        let source = launcher.shown_consent(shown, false);
+                        launcher.press_at(source, Mark::take(cx), window, cx);
                     }
                 } else {
                     launcher.press_at(None, Mark::take(cx), window, cx);
