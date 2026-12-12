@@ -13,11 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-claude-trust-survives-archive-on-older-supervisors.md`](trailing-claude-trust-survives-archive-on-older-supervisors.md)
-  — With an updated helm and a not-yet-updated supervisor, Claude trust added on a fresh managed checkout's first launch
-  is never recorded for removal, so it outlives archive and a later checkout at the reused `repo-N` path (possibly
-  another owner's same-named repository) starts trusted.
-
 - [`trailing-agent-trust-switch-acts-on-unshown-state.md`](trailing-agent-trust-switch-acts-on-unshown-state.md) — After
   the helm refuses an agent trust save, a Space press in the moment before the reverted switch is drawn can turn
   workspace trust on against the state the user saw; be7cfc065c bound only the hook switch to its shown state.
@@ -77,10 +72,6 @@ consequences.
   hosts leaves stale credentials with no host warning (local-host first-attempt best effort is covered by
   R-QXX9C/R-VFXDK).
 
-- [`trailing-ssh-creds-replaced-lease-reports-sent.md`](trailing-ssh-creds-replaced-lease-reports-sent.md) — When a
-  credential save or replacement on an older host lease gets Replaced while a newer lease is live, Farhelm reports no
-  failure or warning even though the newer lease has not delivered and may be cancelled before doing so.
-
 - [`trailing-acp-approval-cards-hide-conversation.md`](trailing-acp-approval-cards-hide-conversation.md) — Agent
   approval cards for Antigravity (ACP) named-conversation starts omit the conversation ID, looking identical to a fresh
   session while opening and continuing the existing conversation on Allow (borderline `highest`/`high`).
@@ -133,11 +124,6 @@ consequences.
 - [`trailing-direct-agent-restart-reply-drops-open-tabs.md`](trailing-direct-agent-restart-reply-drops-open-tabs.md) —
   Direct-agent Restart returns stale session info with an empty tab list, hiding live open shell tabs until the next
   full list refresh and letting an immediate Delete close them without open-tab confirmation.
-
-- [`trailing-direct-agent-restart-delete-race-skips-sweep.md`](trailing-direct-agent-restart-delete-race-skips-sweep.md)
-  — When direct-agent Restart observes the session deleted at confirmation time, it skips sweeping the new process tree,
-  recording pending scope cleanup, ending the old host, and removing the unconsumed launch spec (borderline
-  `highest`/`high`).
 
 - [`trailing-direct-agent-attachment-enter-approves-ask.md`](trailing-direct-agent-attachment-enter-approves-ask.md) —
   With a direct-agent permission request open, pressing Enter (or single-key ask shortcuts) when the prompt editor holds
