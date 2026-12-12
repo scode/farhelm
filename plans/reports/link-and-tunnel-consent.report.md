@@ -117,3 +117,121 @@ Both reviewers of the rebased stack found it consistent with the product rules. 
 whole links across style changes, refuse an unknown or changed destination and cancel mismatched gestures. They also
 make the existing exclusion of web addresses from file paths explicit for callers. No product rule changed. The
 background file check and the handling of untrusted text above remain follow-ups.
+
+### Landing
+
+#### What landed with it
+
+This plan landed right after the host credentials plan, in the same round, and its stack was rebased onto that plan's
+tip. Before that, main had gained only queue bookkeeping since the stack was based. The two plans touch different parts
+of the product (link clicks and tunnel offers here, host credentials and remote uninstall there), and the only file both
+edited is the archive of triage outcomes, where each only appends its own entries; both sets were kept. Neither plan
+changes the protocol version, and this one changes no database.
+
+#### Fixes made at landing
+
+Four spec text fixes and two comment lines, no change to what the code does:
+
+- The rule for links in a directly integrated agent's transcript (R-NFHM0) did not say that switching to a shell tab
+  cancels a pending link click and an unfinished selection, nor that a finished selection survives the switch. It now
+  does, citing the two tests that check it. In #5338.
+- The same rule did not say which spelling of an address the tunnel uses. It now says that the tunnel offer's length
+  check and the tunnel request both use the address as printed, never the browser's encoded form, so encoding cannot
+  move a link across the limit, while a plain click opens the encoded form. That is what #5335 built; the rule now cites
+  its two tests. The fix went into #5338, the last PR that edits this rule.
+- The terminal grid's rule on program hyperlinks (R-458GX) said a tunnel click sends the encoded address. The code sends
+  the hyperlink's target exactly as the program wrote it, and the helm parses it again. The rule now says so. In #5327.
+- The terminal grid module now declares that it can affect the tunnel rules, since it decides which addresses get a
+  tunnel offer. Without that, a later change to that code would not be checked against them. In #5327.
+- Two comments that restated rules now cite them by ID, in #5337 and #5338.
+
+#### Review
+
+The cross-plan review found no interaction with the host credentials plan or with anything on main.
+
+The two spec-compliance reviewers split the rules between them. Everything complies apart from the gaps fixed above, and
+one finding that I settled without sending the plan back:
+
+- In the Mac app, a click on a loopback link (`localhost`, `127.0.0.1` and similar) in a terminal or agent transcript is
+  refused, with an explanation, until Farhelm knows whether the session runs on this Mac. This applies to local sessions
+  too: a click is refused until the session's tunnel list first arrives (how long that takes was not measured), and if
+  fetching the list fails, every such click is refused until a later fetch succeeds. The report says that moving the
+  pointer away and hovering again retries it. The terminal module's new rule R-SZ05K, which covers transcripts too,
+  states this. No rule in the product spec does, and the product's link rules say a web link opens on a click with no
+  confirmation (R-MMYJW) and that a plain click opens it directly from the app (R-6D18Q). The reviewer counted that as a
+  product rule change you had not approved.
+- I did not block on it. Your triage outcome for this plan says to "distinguish unknown from local in transcripts and
+  terminals" and to "refuse both clicks with an explanation until the destination is known". It was written about remote
+  sessions and does not mention that local sessions wait too, but its wording covers them. The global rule that general
+  statements describe ordinary operation (R-765KA) covers a narrow exception stated in the rule where it applies, and
+  the wait for the first tunnel list is one; the cross-plan reviewer reached the same view. The case where the list
+  cannot be fetched is less narrow: a local session's loopback links then stay unclickable until a fetch succeeds. I did
+  not add product spec text, since that wording is yours to approve.
+
+#### Possible follow-ups
+
+- If you want the product spec to state the refusal, the reviewer proposed this rule for the tunnels part, next to
+  R-EAST9: "In the Mac app, until Farhelm knows whether a session runs on this Mac, a click or Cmd-click on a loopback
+  link in its terminal or directly integrated agent's transcript is refused with an explanation; in a remote session
+  either click also needs the host-and-port hover on screen at the press." The docs page on working in a session does
+  not mention the refusal either.
+- The new refusal messages for tunnel links are worded in plain sentences, unlike the neighboring link refusals, which
+  read "cannot open: ...; hover again".
+- A local session could be told apart from a remote one by the kind of host, without waiting for the tunnel list. Then
+  only remote sessions would need to wait for it.
+- The report's open questions stand: the file check that keeps running after a keyboard tab switch, host text still
+  passed as plain strings until display, the refusal message's advice to enlarge the window, and other dialogs that may
+  hide their text from screen readers the way the tunnel warning did.
+
+#### Checks
+
+Both plans of this round were checked together, at the link and tunnel consent plan's rebased tip (`b142602b`), which
+sits on the host credentials plan's tip. That was before the landing's spec text fixes. The merged heads differ from it
+only in both plans' landing spec fixes, two code comments in the link plan that cite rule IDs, and queue bookkeeping
+under `plans/`, none of which any test reads.
+
+Run on the test worker, an arm64 (aarch64) Ubuntu machine:
+
+- `cargo clippy --all-targets` and `cargo clippy -p farhelm --bins`: no warnings but the unused notification-settings
+  method main already has, which is why they ran without `-D warnings`;
+- `cargo build -p farhelm --locked`: built;
+- the whole Rust workspace's tests except the desktop app crate, through the recorder
+  (`cargo nextest run --workspace --exclude farhelm-desktop`): run 19ff2c90-2cb1-482b-a103-83ef11b59ecd, all 10,020
+  passed. One test printed a runtime `SKIPPED`, which is missing coverage, not a pass: a login-shell check that needs
+  zsh, which the worker lacks. It covers nothing either plan changed. The run included the real Podman environment
+  lifecycle test, which passed;
+- the doctests of the protocol and helm crates, through the recorder: run b1ac5ebd-3bfc-41f5-bed6-22136172617d. Those
+  crates have no doctests, so it only confirmed they build;
+- the desktop app's end-to-end smoke (`python3 -B scripts/gui-e2e-smoke.py`), which drives the real app with its session
+  list, host menus and terminals: run 0366e675-2007-4b75-a738-c44f28141ac4, 48 of its 49 steps passed. The paste step
+  was skipped, as on every Linux run, because headless Mutter never gives the app the clipboard. It started while the
+  spec text fixes were being made, so the checkout it built may include some of those spec lines; nothing it runs reads
+  them. It does not open Host settings' Credentials section or click a transcript link, so the focused tests in the
+  workspace run are this round's coverage for those.
+
+Run locally at the same tip: the screenshot goldens (`python3 scripts/check-gui-goldens.py`), run
+6aea9f25-6594-4887-9cd3-5d69d28764f0, matched; `python3 -B scripts/spec-for check`: 0 errors, at both plans' tips and
+again after the fixes; `cargo fmt --all -- --check`, `python3 releasing/check-changelog.py format`, the test-sleep check
+(`python -B scripts/check-test-sleeps.py`) and the docs website build (`bun run build`): passed;
+`python3 scripts/check-agents-md.py`: 0 errors and the one warning main already has. `dprint check` passed on every
+changed Markdown, JSON and TOML file except `TRIAGE_OUTCOMES_ARCHIVE.md`, which is already unformatted on main. Both
+plans only append to it, and their appended entries are formatted.
+
+Reused: nothing from the executors' runs. They were taken at earlier revisions, and the workspace run above covers more
+at the tip.
+
+Skipped:
+
+- the Mac-only test of host-supplied text shaping (`host_text::`), which the link plan's change to how host text is
+  emphasized calls for (nothing in the host credentials plan touches it): no test Mac was reachable, and the executor
+  found it offline too. Its Linux tests ran in the workspace run, but the Mac line-breaking they cannot see stays
+  unchecked until a Mac runs it or the release gate's macOS leg does;
+- the GUI crates' doctests: their code examples are all marked not to compile;
+- the desktop app crate's own tests (its startup, updater and supervisor discovery), since neither plan changed that
+  crate, and the end-to-end smoke covers the app;
+- the Linux app lifecycle run, since startup and quit did not change;
+- real uninstalls on a Mac, since the remote Mac uninstall's shell commands are covered by the helm's tests against
+  Linux stand-ins;
+- the real-agent tests, which spend vendor turns and are opt-in, since neither plan changes how agents are launched or
+  detected;
+- hosted CI, which runs only on demand and would repeat the worker's suites.
