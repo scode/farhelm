@@ -437,7 +437,7 @@ pub(super) struct Kept {
     /// Each destructive control admits presses only after its own targets and availability have been presented.
     stop_frame: ActionFrame<bulk::DrawnAction, bool>,
     delete_frame: ActionFrame<bulk::DrawnAction, bool>,
-    /// Restart/Replace's, whose offer is whether a host change held it back when drawn.
+    /// Restart/Replace's offer records whether a host change or the absence of eligible rows held it back.
     start_frame: ActionFrame<bulk::DrawnStart, bool>,
     /// The ⋯ toggle's handle, a tab stop.
     menu_focus: FocusHandle,
@@ -787,17 +787,13 @@ impl SessionList {
         let start = self.marking.offers_start().then(|| {
             let drawn = bulk::DrawnStart::capture(&shown, store.entity_id(), collections);
             let wait = menu::launch_wait(cx);
-            let none = drawn.none_can_start();
+            let unavailable = wait.or_else(|| drawn.unavailable());
             let drawn = self
                 .marking
                 .start_frame
-                .capture(drawn, wait.is_some() || none, window);
+                .capture(drawn, unavailable.is_some(), window);
             let list = cx.weak_entity();
-            let help = match wait {
-                Some(reason) => reason,
-                None if none => bulk::NONE_CAN_START,
-                None => bulk::START_HELP,
-            };
+            let help = unavailable.unwrap_or(bulk::START_HELP);
             Button::new(
                 bulk::START_ID,
                 bulk::START_LABEL,
@@ -807,7 +803,7 @@ impl SessionList {
             .tier(Tier::Neutral)
             .toolbar()
             .busy(wait.is_some())
-            .disabled(wait.is_none() && none)
+            .disabled(wait.is_none() && unavailable.is_some())
             .focus(&self.marking.start_focus)
             .on_click(move |_, window, cx| {
                 if let Some(drawn) = drawn.shown() {
@@ -1208,15 +1204,11 @@ impl MarkedMenu {
         if offers_start {
             let start = bulk::DrawnStart::capture(&shown, store_id, store.read(cx).collections());
             let wait = menu::launch_wait(cx);
-            let none = start.none_can_start();
+            let unavailable = wait.or_else(|| start.unavailable());
             let start = items
                 .start_frame
-                .capture(start, wait.is_some() || none, window);
-            let words = match wait {
-                Some(reason) => reason,
-                None if none => bulk::NONE_CAN_START,
-                None => bulk::START_HELP,
-            };
+                .capture(start, unavailable.is_some(), window);
+            let words = unavailable.unwrap_or(bulk::START_HELP);
             let list = self.list.clone();
             let item = MenuItem::new(
                 MENU_START_ID,
@@ -1226,7 +1218,7 @@ impl MarkedMenu {
                 Role::MenuItem,
             )
             .description(words)
-            .disabled(wait.is_some() || none)
+            .disabled(unavailable.is_some())
             .focus(&items.start)
             .on_click(move |_, window, cx| {
                 if let Some(start) = start.shown() {

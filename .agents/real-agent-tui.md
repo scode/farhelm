@@ -1,10 +1,9 @@
 # Driving real agent TUIs
 
-How to find out what a real, installed agent (`claude`, `codex`, `cursor-agent`, `goose`, `grok`, `muse`, `omp`,
-`opencode`, `pi`) actually does in a terminal: which prompts it shows at start, what a screen looks like, how it reacts
-to a key. Reach for this whenever a claim about an agent's behavior matters and nothing in the repo already proves it,
-rather than trusting a spec rule, a docs page, or memory of how the agent used to behave. Vendors change their TUIs
-often.
+How to find out what a real, installed agent (`agy`, `claude`, `codex`, `goose`, `grok`, `muse`, `omp`, `opencode`,
+`pi`) actually does in a terminal: which prompts it shows at start, what a screen looks like, how it reacts to a key.
+Reach for this whenever a claim about an agent's behavior matters and nothing in the repo already proves it, rather than
+trusting a spec rule, a docs page, or memory of how the agent used to behave. Vendors change their TUIs often.
 
 NOTE: This is not a test suite and nothing in CI runs it. It drives real programs on this machine's vendor logins, so
 submitting a prompt spends a real turn. Recapturing the supervisor's screen-reader fixtures is a separate, dedicated
@@ -23,9 +22,9 @@ enclosing agent session sets for its children (`CLAUDECODE` and the rest of `OUT
 under test that inherited those would talk to the live helm, or believe it runs below the agent that started the tool.
 
 ```sh
-run=$(scripts/agent-tui.py start --cwd "$scratch" -- cursor-agent) || exit 1
+run=$(scripts/agent-tui.py start --cwd "$scratch" -- claude) || exit 1
 scripts/agent-tui.py settle "$run"                 # wait until the screen stops changing; prints it
-scripts/agent-tui.py wait "$run" 'Trust' --timeout 30   # or wait for specific text; prints the screen
+scripts/agent-tui.py wait "$run" 'Trust|trust' --timeout 30   # or wait for specific text; prints the screen
 scripts/agent-tui.py type "$run" 'hello'           # literal text, not submitted
 scripts/agent-tui.py keys "$run" Enter             # named keys: Enter, Escape, Down, C-c
 scripts/agent-tui.py screen "$run"                 # the visible grid, as Farhelm's sampler sees it
@@ -40,10 +39,10 @@ Run it after changing the script.
 ## Doing it right
 
 - Start the agent the way Farhelm would. The tests at the bottom of `crates/farhelm-helm/src/launches.rs` pin the helm's
-  choices (`cursor-agent --force` for YOLO, `env GOOSE_MODE=auto goose session`, `grok --no-leader`, and so on). Include
-  the arguments the supervisor adds at launch. For OpenCode use `opencode --auto --standalone` so a tool command stays
-  under the terminal you started instead of going to a shared service. An agent started with different flags can behave
-  differently, and that is the whole point of looking.
+  choices (`claude --dangerously-skip-permissions` for YOLO, `env GOOSE_MODE=auto goose session`, `grok --no-leader`,
+  and so on). Include the arguments the supervisor adds at launch. For OpenCode use `opencode --auto --standalone` so a
+  tool command stays under the terminal you started instead of going to a shared service. An agent started with
+  different flags can behave differently, and that is the whole point of looking.
 - Use a fresh, empty scratch directory under your `/tmp/farhelm-tmp/<id>/` for every run that cares about first-run
   behavior. Agents remember per-directory decisions such as workspace trust, so a reused directory hides the prompt you
   were looking for.
@@ -64,5 +63,5 @@ Run it after changing the script.
 ## Reporting what you saw
 
 Quote the relevant lines of the screen, name the agent's version (`--version`) and the exact command line, and say which
-flags and directory state the observation holds for. "`cursor-agent` 2026.09.18 asks for workspace trust in a fresh
-directory, also with `--force`" is a finding; "Cursor asks for trust" is not.
+flags and directory state the observation holds for. For a workspace trust prompt, for example, say whether the
+directory was fresh and whether you had already answered the prompt there.

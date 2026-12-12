@@ -1012,7 +1012,6 @@ fn the_dialog_lists_only_the_sections_this_build_has(cx: &mut TestAppContext) {
             ("Recipes".to_string(), Some(Toggled::False)),
             ("Tensorlake".to_string(), Some(Toggled::False)),
             ("Agents".to_string(), None),
-            ("Cursor".to_string(), Some(Toggled::False)),
             ("Codex".to_string(), Some(Toggled::False)),
             ("Claude Code".to_string(), Some(Toggled::False)),
             ("Muse Code".to_string(), Some(Toggled::False)),
@@ -1060,7 +1059,6 @@ fn app_is_listed_under_general_while_the_desktop_updater_runs(cx: &mut TestAppCo
             "Containers",
             "Recipes",
             "Tensorlake",
-            "Cursor",
             "Codex",
             "Claude Code",
             "Muse Code",
@@ -3023,8 +3021,8 @@ fn agent_trust_reads_each_agent_once_when_shown_and_waits_for_the_answer(cx: &mu
         .collect();
     assert_eq!(switches.len(), 1, "Pi draws only the trust switch");
 
-    click_section(cx, Section::Agent(LaunchHarness::Cursor));
-    assert_eq!(heading(cx).as_deref(), Some("Cursor"));
+    click_section(cx, Section::Agent(LaunchHarness::Goose));
+    assert_eq!(heading(cx).as_deref(), Some("Goose"));
     assert!(accessible_help_contains(cx, super::NO_AGENT_SETTINGS));
     assert_eq!(sent(&mut helm), [], "an empty page reads nothing");
 

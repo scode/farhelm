@@ -2361,12 +2361,28 @@ pub(crate) enum CreateOrigin {
 pub(crate) type CreatedSessionCheck =
     Box<dyn Fn(&farhelm_proto::SessionInfo) -> anyhow::Result<()> + Send>;
 
+/// Copies and restarts bypass the launcher. Check the recorded agent type
+/// before offering to run it again, including a command's declaration.
+/// Callers still own their separate rules for legacy launches. Reading a
+/// session or recovering an accepted checkout needs no such check.
+pub(crate) fn require_reusable_launch(launch: &SessionLaunch, remedy: &str) -> anyhow::Result<()> {
+    if let Some(harness) = launch.agent_type()
+        && harness.is_retired()
+    {
+        return Err(invalid_request(format!(
+            "{} is no longer offered. Instead, {remedy}.",
+            harness.display_name()
+        )));
+    }
+    Ok(())
+}
+
 /// Snapshot the stored launch before the two copying paths diverge.
 /// Plain Replace keeps this exact value. Agent clone checks it against the
 /// original-source YOLO guard before replacing only its workspace-trust
 /// segment for the destination. Neither path recompiles historical words
 /// through today's catalog, which could change an older choice nobody has
-/// reviewed again. A legacy session is refused with the caller's remedy.
+/// reviewed again. A legacy session or retired choice gets the caller's remedy.
 ///
 /// `source` must come from a LIVE read of the owning host's session list
 /// (`manager::drain_sessions`), never from the helm's cache: a cached row
@@ -2376,6 +2392,7 @@ pub(crate) fn mode_from_source(
     remedy: &str,
 ) -> anyhow::Result<SessionLaunch> {
     refuse_retired_source(source)?;
+    require_reusable_launch(&source.launch, remedy)?;
     match &source.launch {
         SessionLaunch::Agent { .. } | SessionLaunch::Command(_) => Ok(source.launch.clone()),
         SessionLaunch::Legacy { .. } => Err(invalid_request(format!(
@@ -2748,6 +2765,11 @@ pub(crate) fn resolve_launch_request(
             }
         }
         LaunchRequest::Command(command) => {
+            // Older helms can still send this declaration to a current
+            // supervisor. Keep the admission rule out of wire validation.
+            if let Some(harness) = command.agent {
+                harness.require_offered().map_err(invalid_request)?;
+            }
             command.validate().map_err(invalid_request)?;
             if let Some(id) = &command.custom_agent
                 && !custom.is_some_and(|agent| &agent.id == id)
@@ -3486,8 +3508,18 @@ async fn resolve_and_restart_session(
         // again below after Settings has supplied the final trust choice.
         launches::named_start(launch, value.clone()).map_err(invalid_request)?;
     }
-    let (claim, client) = route_active_session(state, key).await?;
+    let (claim, client) = route_session(state, key).await?;
+    let source = cached_active_launch(state, key).await?;
     crate::precondition::incarnation_holds(&claim, expected_incarnation)?;
+    // Even a valid edit cannot change the agent type on Restart with.
+    // If the cache lacks the row, the supervisor still enforces that rule
+    // and requires a resumable launch for plain Restart.
+    if let Some(source) = source {
+        require_reusable_launch(
+            &source,
+            "use Replace with to choose another agent or command",
+        )?;
+    }
     // Restart with composes for the session's recorded directory. Plain
     // Restart carries no replacement launch and replays the stored choice.
     let with = match with {
@@ -4260,7 +4292,7 @@ pub(crate) async fn mark_seen(
         Ok(key) => key,
         Err(error) => return http_error(error),
     };
-    if let Err(error) = refuse_cached_retired(&state, &key).await {
+    if let Err(error) = cached_active_launch(&state, &key).await {
         return http_error(error);
     }
     match resolve_owner(&state, &key).await {
@@ -4328,7 +4360,7 @@ async fn viewer_session(
         )
         .into());
     }
-    refuse_cached_retired(state, &key).await?;
+    cached_active_launch(state, &key).await?;
     let (_, status) = resolve_owner(state, &key).await?;
     Ok((key, status))
 }
@@ -5302,19 +5334,24 @@ pub(crate) async fn route_active_session(
     key: &store::SessionKey,
 ) -> anyhow::Result<(manager::SessionClaim, Arc<SupervisorClient>)> {
     let routed = route_session(state, key).await?;
-    refuse_cached_retired(state, key).await?;
+    cached_active_launch(state, key).await?;
     Ok(routed)
 }
 
-/// Helm-local metadata mutations have the same Delete-only retirement boundary.
-/// Cached absence grants no lifecycle authority; ordinary owning-host checks remain.
-async fn refuse_cached_retired(state: &AppState, key: &store::SessionKey) -> anyhow::Result<()> {
+/// Enforce the retired container's Delete-only rule, including on local
+/// metadata writes. Restart also needs the launch to check its agent type.
+/// Cached absence grants no lifecycle authority. The owning host checks remain.
+async fn cached_active_launch(
+    state: &AppState,
+    key: &store::SessionKey,
+) -> anyhow::Result<Option<SessionLaunch>> {
     if let Some(source) = state
         .store
         .cached_session(key.host, &key.session_id)
         .await?
     {
         refuse_retired_source(&source)?;
+        return Ok(Some(source.launch));
     }
-    Ok(())
+    Ok(None)
 }

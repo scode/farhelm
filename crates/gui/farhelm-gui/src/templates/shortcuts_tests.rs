@@ -139,29 +139,29 @@ fn only_a_launchable_template_may_be_marked() {
 fn hover_help_names_the_behavior_and_the_choice() {
     let chord = super::QUICK_LAUNCH_SHORTCUT_NAME;
     assert_eq!(
-        bolt_help(true, true),
+        bolt_help(true, true, None),
         format!(
             "{chord} starts a session from this template right away, without opening New. Only one template can hold \
              ⚡. Click to turn off."
         )
     );
-    assert!(bolt_help(false, false).ends_with(
+    assert!(bolt_help(false, false, None).ends_with(
         "Can't mark this one. Agent needs a built-in or registered custom agent. Command needs a nonblank command."
     ));
-    assert!(bolt_help(false, true).ends_with("Click to mark this one."));
+    assert!(bolt_help(false, true, None).ends_with("Click to mark this one."));
     assert_eq!(
-        key_help(true, Some("4")),
+        key_help(true, Some("4"), None),
         format!(
             "A number shortcut starts a session from this template right away, without opening New. Only one \
              template can hold each key. {} is set; click to change or remove it.",
             super::number_key_name("4")
         )
     );
-    assert!(key_help(false, None).starts_with(&format!(
+    assert!(key_help(false, None, None).starts_with(&format!(
         "This template cannot launch on its own. Its key opens New with it applied; {} starts a sequence",
         super::SEQUENCE_PREFIX_NAME
     )));
-    assert!(key_help(false, None).ends_with("Click to give this template a number key."));
+    assert!(key_help(false, None, None).ends_with("Click to give this template a number key."));
     assert_eq!(key_button_text(None), "+");
     assert_eq!(
         key_button_text(Some("7")),
@@ -170,6 +170,41 @@ fn hover_help_names_the_behavior_and_the_choice() {
         } else {
             "7"
         }
+    );
+}
+
+/// A template that names a retired agent cannot be applied even in a sequence. The hover help still
+/// needs to say which shortcuts are set and how to edit them. Only the bolt disallows a new binding.
+#[test]
+fn retired_agent_help_explains_the_refusal_and_the_remaining_choices() {
+    let reason = LaunchHarness::Cursor.require_offered().unwrap_err();
+    let chord = super::QUICK_LAUNCH_SHORTCUT_NAME;
+    assert_eq!(
+        bolt_help(true, false, Some(&reason)),
+        format!(
+            "{chord} is set to this template but can't launch it. {reason} \
+             Only one template can hold ⚡. Click to turn off."
+        )
+    );
+    assert_eq!(
+        bolt_help(false, false, Some(&reason)),
+        format!(
+            "{chord} can't launch this template. {reason} Only one template can hold ⚡. Can't mark this one."
+        )
+    );
+    let explanation = format!(
+        "A number shortcut can't apply or launch this template. {reason} Only one template can hold each key."
+    );
+    assert_eq!(
+        key_help(false, Some("4"), Some(&reason)),
+        format!(
+            "{explanation} {} is set; click to change or remove it.",
+            super::number_key_name("4")
+        )
+    );
+    assert_eq!(
+        key_help(false, None, Some(&reason)),
+        format!("{explanation} Click to give this template a number key.")
     );
 }
 

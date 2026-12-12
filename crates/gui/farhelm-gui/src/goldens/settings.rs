@@ -1070,11 +1070,11 @@ pub(super) fn settings_grok_setup(state: &SceneState, window: &mut Window, cx: &
 }
 
 /// An agent with no settings still has a page so someone looking for it can find that answer.
-pub(super) fn settings_cursor_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
+pub(super) fn settings_goose_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
     use farhelm_proto::LaunchHarness;
     settings_scene(
         state,
-        crate::settings::Section::Agent(LaunchHarness::Cursor),
+        crate::settings::Section::Agent(LaunchHarness::Goose),
         window,
         cx,
     );

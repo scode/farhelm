@@ -81,11 +81,11 @@ fn an_older_id_is_recognized_when_typed_without_reserving_its_spelling() {
             None,
             "codex-classic",
             &catalog,
-            Some(LaunchHarness::Cursor)
+            Some(LaunchHarness::Claude)
         ),
         ModelEnterTarget::Custom {
             id: "codex-classic".into(),
-            harness: LaunchHarness::Cursor
+            harness: LaunchHarness::Claude
         }
     );
 }

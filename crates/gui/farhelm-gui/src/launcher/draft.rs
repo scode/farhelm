@@ -120,11 +120,15 @@ impl RestartBaseline {
     ///
     /// Offered: an agent launch that can resume a conversation at all ([`SessionLaunch::has_resume`]), which is one
     /// with a stored resume command or a directly integrated agent's, which resumes over its protocol and so never
-    /// stores one (R-CWSC0); and a command launch that declared an agent type and opted into Resume. Not offered: an
+    /// stores one (R-CWSC0), and a command launch that declared an agent type and opted into Resume. A retired
+    /// declaration rules out Restart with even if the command supplied its own Resume. Also excluded are an
     /// agent launch with neither (Cursor, OpenCode, an old Muse launch), any other command launch, and a launch from
     /// before launch kinds. Asking `has_resume` rather than looking at `resume` keeps the directly integrated case on
     /// proto's one answer (`AgentKind::stream_kind`), so no harness is named here.
     pub fn of(launch: &SessionLaunch) -> Option<RestartBaseline> {
+        if launch.agent_type().is_some_and(LaunchHarness::is_retired) {
+            return None;
+        }
         match launch {
             SessionLaunch::Agent { selection, .. } if launch.has_resume() => {
                 let mut selection = selection.clone();

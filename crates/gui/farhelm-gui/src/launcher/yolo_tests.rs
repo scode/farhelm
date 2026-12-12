@@ -33,8 +33,8 @@ fn selection(harness: LaunchHarness, permissions: Option<LaunchPermission>) -> L
     }
 }
 
-/// The refusal explains the relevant permission choice. Cursor's Custom
-/// mode remains selectable, but it is not a safety alternative to YOLO.
+/// The refusal explains the relevant permission choice. Even an old Cursor launch that offered
+/// Custom had no permission choice that Farhelm treated as a safety alternative to YOLO.
 #[test]
 fn each_yolo_launch_gets_its_own_reason() {
     assert_eq!(YoloReason::of_launch(None), YoloReason::Asserted);

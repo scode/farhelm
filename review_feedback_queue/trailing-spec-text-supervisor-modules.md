@@ -16,8 +16,8 @@ sections below are the reviewers' records, copied from their findings logs; line
 each names (the tip above unless a section says otherwise).
 
 NOTE: Bare mentions of the old root specs in the copied records are spelled here as their frozen copies' paths
-(`spec-lore/frozen/SPEC.md`, `spec-lore/frozen/SPEC_impl.md`), which the repository's spec checker requires; nothing
-else in them was changed.
+(`spec-lore/frozen/SPEC.md`, `spec-lore/frozen/SPEC_impl.md`), which the repository's spec checker requires. The
+citation of the Spec edits paragraph names its enclosing heading.
 
 ### R-A9FF3's 'what the state directory holds' list is presented as complete but omits many current entries, including the two credential files
 
@@ -161,11 +161,11 @@ the frozen legacy injection, so a legacy session can still use the shared server
 skipped. Part harness-codex R-RA9ED also names the legacy exception. The old text (spec-lore/frozen/SPEC_impl.md around
 line 4757, unit I0448.6, the only source `spec-for --old R-FMHBT` names) said "an existing agent or declared-Codex
 command session gains the flag", which excluded legacy sessions by construction; the migrated summary dropped that
-qualifier, widening the promise. Per `.agents/spec-compliance-review.md`, "Spec edits", a summary line must be true and
-conservative on its own, and a detail may add nuance but the summary must not promise more than holds. R-ZW5KV's own
-rationale explains why it matters: a shared Codex server keeps the environment of the client that started it, "possibly
-another session's FARHELM_SESSION_ID and FARHELM_SESSION_TOKEN". Fix: restore the qualifier in the summary, e.g. "an
-existing agent or declared-Codex command session (not a legacy session, R-89EZQ) gains ...".
+qualifier, widening the promise. Per `.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Spec edits), a
+summary line must be true and conservative on its own, and a detail may add nuance but the summary must not promise more
+than holds. R-ZW5KV's own rationale explains why it matters: a shared Codex server keeps the environment of the client
+that started it, "possibly another session's FARHELM_SESSION_ID and FARHELM_SESSION_TOKEN". Fix: restore the qualifier
+in the summary, e.g. "an existing agent or declared-Codex command session (not a legacy session, R-89EZQ) gains ...".
 
 Reviewer's suggested bucket: other (documentation imprecision; the product part R-RA9ED and the INTERNALS known gap
 state the exception correctly, so a reader of the whole tree is not misled; would be high only if a reader relied on the

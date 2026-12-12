@@ -136,5 +136,17 @@ pub(crate) fn read_model_catalog(
     let Ok(path) = ApiPath::api(&["launch-catalog"]) else {
         return false;
     };
-    operations::read(path, "GET /api/launch-catalog", cx, on_read)
+    // Hiding a row in the picker alone would still let its retired owner claim a typed ID.
+    // Search, model inference and template validation must all see the same filtered catalog.
+    operations::read::<Vec<LaunchCatalogModel>>(
+        path,
+        "GET /api/launch-catalog",
+        cx,
+        move |mut reply, cx| {
+            if let Ok(models) = &mut reply {
+                models.retain(|model| !model.harness.is_retired());
+            }
+            on_read(reply, cx);
+        },
+    )
 }

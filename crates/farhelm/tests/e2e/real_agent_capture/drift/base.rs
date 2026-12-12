@@ -38,7 +38,7 @@ async fn base_session(kind: LaunchHarness, profile: &Harness) -> DriftResult {
         harness: kind,
         model: profile.model.map(str::to_owned),
         effort: profile.effort.map(Into::into),
-        // Exercise the two untracked agents' actual permission flags. OpenCode's tool turn needs YOLO too.
+        // Exercise OpenCode's YOLO flag here. The permission category skips agents with only that mode.
         permissions: profile
             .hook_witness
             .is_none()
@@ -852,7 +852,6 @@ drift_cases! {
     drift_muse => Muse,
     drift_pi => Pi,
     drift_omp => Omp,
-    drift_cursor => Cursor,
     drift_opencode => OpenCode,
 }
 
@@ -870,6 +869,15 @@ fn base_covers_all_builtin_agent_harnesses() {
         }
     }
     assert!(LaunchHarness::is_ordering_of_built_ins(&kinds));
+    // A stored identity can still have a screen reader long after the launcher stops offering it.
+    // Only the agents in the base matrix may have a vendor binary for the suite to start.
+    for &harness in LaunchHarness::ALL {
+        assert_eq!(
+            profile(harness).is_some(),
+            HARNESSES.contains(&harness),
+            "{harness:?}"
+        );
+    }
 }
 
 /// Builds a `/proc/<pid>/stat` line with the given name, parent, session and start time, the other fields filled in.

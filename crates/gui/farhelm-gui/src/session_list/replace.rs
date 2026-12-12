@@ -6,6 +6,8 @@
 //! (`status.rs`), the row's Replace question (`list/row.rs`), `do_replace` (`list/view.rs`) and `LaunchProgress`
 //! (`launch_progress.rs`) at the reference commit. Here's the TLDR of the rules:
 //!
+//! - **Only copy a launch that's still offered.** A legacy launch or a retired agent requires editing in Replace
+//!   with, even when confirmations are skipped ([`unavailable`]).
 //! - **Always ask.** Replace asks whatever the agent is doing, unless Skip session confirmations is on ("Replace keeps
 //!   its confirmation whatever the agent is doing"); then the click goes ahead with the guard of what the row showed.
 //! - **The precondition is Delete's.** The source's removal is a Delete, so the request carries the guard of the row the
@@ -39,7 +41,7 @@
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::session_requests::{CreateSessionBody, ReplaceSessionBody};
 use farhelm_proto::ui_channel::SessionRow;
-use farhelm_proto::{DeleteGuard, SessionReplaceReply, SessionStatus};
+use farhelm_proto::{DeleteGuard, LaunchHarness, LaunchKind, SessionReplaceReply, SessionStatus};
 use gpui::{AnyWindowHandle, App, Context, SharedString, Window};
 use serde_json::json;
 
@@ -248,11 +250,40 @@ impl SessionList {
     }
 }
 
+/// A saved agent choice or command declaration can outlive the ability to launch it. Only the choice matters here.
+/// A command that happens to run the same program without declaring that agent can still be copied.
+/// This leaves the session's terminals and other controls alone, unlike the old container model's Delete-only rule.
+pub(crate) fn retired_agent(row: &SessionRow) -> Option<LaunchHarness> {
+    row.info
+        .launch
+        .agent_type()
+        .filter(|agent| agent.is_retired())
+}
+
+/// The same advice applies to a single session and to a selection spanning several retired agent types.
+pub(crate) const RETIRED_AGENT_REASON: &str = "Farhelm no longer offers this agent type. Use Replace with… to choose another agent or command";
+
+/// Restart and plain Replace both need the same remedy when the user has to choose a different agent.
+pub(crate) fn retired_agent_reason(row: &SessionRow) -> Option<&'static str> {
+    retired_agent(row).map(|_| RETIRED_AGENT_REASON)
+}
+
+/// A launch that needs the user's input can only be replaced through Replace with. This decides plain Replace
+/// alone. A legacy session can still have a captured conversation and a working resume command.
+pub(crate) fn unavailable(row: &SessionRow) -> Option<&'static str> {
+    match row.info.launch.launch_kind() {
+        LaunchKind::Legacy => Some(
+            "This session was created before launch kinds. Use Replace with… to finish setting up its command",
+        ),
+        LaunchKind::Agent | LaunchKind::Command => retired_agent_reason(row),
+    }
+}
+
 /// Start a Replace of `row`, filed under `key`, on `surface` in `window`, with Skip session confirmations as
 /// `skipped`: the one statement of Replace's ask-or-send rule, for the row's menu and the open session's header alike.
-/// Replace always asks unless the question is skipped; then it is sent at once with the Delete guard of `row` as drawn,
-/// and there is nothing to ask. Otherwise nothing is sent, and what comes back builds the question to ask, whose answer
-/// goes to [`confirm`]. Its callers reach it only through [`menu::actionable`], which refuses while the session has a
+/// Skipping confirmations never bypasses [`unavailable`]. For an eligible launch, skipping confirmations
+/// sends the Replace at once with the Delete guard of `row` as drawn. Otherwise nothing is sent, and what comes back
+/// builds the question whose answer goes to [`confirm`]. Callers check [`menu::refused`], which refuses while the session has a
 /// request in flight or its YOLO question is open, so a Replace never races the one that question's answer sends.
 pub(crate) fn begin<'a>(
     key: &'a str,
@@ -262,6 +293,9 @@ pub(crate) fn begin<'a>(
     window: AnyWindowHandle,
     cx: &mut App,
 ) -> Option<impl Fn() -> Question<Frozen> + 'a> {
+    if unavailable(row).is_some() {
+        return None;
+    }
     let guard = delete::guard(row);
     if skipped {
         send(key, guard, surface, window, cx);

@@ -120,7 +120,7 @@ your agents start, custom commands, and plain **Replace** do not change what it 
 ## Continue a conversation you know
 
 If you know an agent conversation's id, open **More options** on the **Agent** tab and enter it in **Conversation ID**
-(**Session ID** for Goose and OpenCode, **Chat ID** for Cursor) to continue that conversation instead of starting fresh.
+(**Session ID** for Goose and OpenCode) to continue that conversation instead of starting fresh.
 A [custom agent](/docs/agents/custom-agents/) offers this only when it is registered with **Supports session
 resumption**.
 This works in New, Clone and Replace with, for an agent in an existing directory. Pi and OMP ask for a **Session file**
@@ -128,8 +128,8 @@ instead; use its absolute path or a path relative to the session directory, with
 
 The choice applies to this start only. Templates and recent setups do not save it, and a later Clone starts fresh.
 The agent handles a mistyped id (an Antigravity (ACP) session fails instead, with an error naming it). If Farhelm
-started the Goose conversation, **Restart** becomes available when Goose reports it again. To reopen a Cursor or
-OpenCode conversation later, enter its id again. For restarting a session whose id Farhelm never learned, see
+started the Goose conversation, **Restart** becomes available when Goose reports it again. To reopen an OpenCode
+conversation later, enter its id again. For restarting a session whose id Farhelm never learned, see
 [Restart with](/docs/using/stop-restart-resume/#the-headers-actions).
 
 ## Supply the first message
@@ -165,7 +165,7 @@ On a host that asks, it is not only the **YOLO** choice that asks. **Custom** pe
 they do. Farhelm offers Pi and OpenCode only in YOLO mode, so every launch of
 either asks. Goose runs in YOLO mode unless you pick one of its approval modes, so its launches ask too, and
 so does a custom command you say runs in YOLO mode. Farhelm goes by that answer alone and never reads the command to
-check it. Cursor defaults to YOLO. A plain **Replace** of an older agent session with no recorded permission also
+check it. A plain **Replace** of an older agent session with no recorded permission also
 asks for confirmation. On a host that asks, an agent cannot start a YOLO session or a custom command at all ([Approve what agents
 do](/docs/using/approve-agent-requests/#yolo-sessions-and-custom-commands)).
 
@@ -195,6 +195,9 @@ into a new sandbox or container on their own, so they stay after that sandbox or
 shows up to three, from the chosen host and from your new sandboxes and containers. Click a setup to fill in the form.
 With the command field empty, you can press ↓ to move into the list, then Enter on a recent setup to launch it. Type
 `recent:` to find older setups or to reach them when the window is too narrow to show the list.
+
+The launcher hides Cursor setups. You can still search your recent directories.
+See [Existing Cursor sessions](/docs/agents/cursor/) to reuse a session's other choices.
 
 A setup that made a new sandbox or container names the recipe and where it runs, such as "web container on build1".
 Matching setups can show even when the selected host is disconnected or you already have a recipe selected. Choosing

@@ -615,10 +615,7 @@ fn permission_rows_follow_the_agents_capabilities() {
         perms(LaunchHarness::Omp, "perms:"),
         permissions(&[Yolo, Guarded, Custom, Approve])
     );
-    assert_eq!(
-        perms(LaunchHarness::Cursor, "perms:"),
-        permissions(&[Yolo, Custom])
-    );
+    assert!(perms(LaunchHarness::Cursor, "perms:").is_empty());
     assert!(perms(LaunchHarness::Pi, "perms:default").is_empty());
     assert_eq!(
         perms(LaunchHarness::Goose, "perms:smart"),
@@ -781,6 +778,7 @@ fn every_agent_type_is_discoverable() {
     let draft = Draft::agent(None);
     let harnesses = draft.rows("harness:");
     assert_eq!(harnesses.len(), LaunchHarness::BUILT_INS.len());
+    assert!(draft.rows("harness:cursor").is_empty());
     assert!(harnesses.windows(2).any(|pair| {
         pair == [
             Row::Harness(LaunchHarness::Claude),
@@ -963,6 +961,28 @@ fn history_model(id: &str, harness: LaunchHarness) -> Row {
         id: id.to_owned(),
         harness,
     }
+}
+
+/// Searching history must not restore a retired setup indirectly via a past model row. Another agent
+/// can still use that same literal spelling, and the folder remains a destination in its own right.
+#[test]
+fn a_retired_model_owner_disappears_from_history_search() {
+    let id = "composer-2.5";
+    let other = launch("/other", LaunchHarness::Claude, Some(id));
+    let draft = with_history(
+        None,
+        vec![
+            launch("/work", LaunchHarness::Cursor, Some(id)),
+            other.clone(),
+        ],
+        &["/work"],
+    );
+    assert_eq!(draft.rows("recent:"), vec![recent(other)]);
+    assert_eq!(
+        draft.rows("model:composer"),
+        vec![history_model(id, LaunchHarness::Claude)]
+    );
+    assert_eq!(draft.rows("folder:work"), vec![Row::Folder("/work".into())]);
 }
 
 /// A typed path offers "Use this path" first, then every saved folder holding the text, in the history's order

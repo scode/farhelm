@@ -36,7 +36,8 @@ crate::enum_with_all! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
     pub enum LaunchHarness {
-        /// Cursor launches with the Generic runtime: no conversation tracking or Resume.
+        /// Saved Cursor launches keep their Generic runtime and their original permissions.
+        /// The wire word also keeps `cursor` reserved against new custom registrations.
         Cursor,
         Codex,
         Claude,
@@ -88,11 +89,48 @@ pub enum NamedConversationCapture {
 
 #[warn(clippy::wildcard_enum_match_arm)]
 impl LaunchHarness {
-    /// Picker lists that only show release-supplied choices omit the custom catalog marker.
-    pub const BUILT_INS: &'static [Self] = match Self::ALL.split_last() {
-        Some((Self::Custom, rest)) => rest,
-        _ => panic!("the custom catalog marker must follow the built-in harnesses"),
+    /// The fixed choices for new launches, including the shells. Keep them together in declaration
+    /// order so the picker checks still catch a missing harness when one is added.
+    pub const BUILT_INS: &'static [Self] = match Self::ALL {
+        [Self::Cursor, built_ins @ .., Self::Custom] => built_ins,
+        _ => panic!("the built-in choices must sit between Cursor and the custom catalog marker"),
     };
+
+    /// The helm refuses this agent type on a new launch, including a command declaration.
+    ///
+    /// The other capability checks still describe what a resolved launch can carry. A supervisor
+    /// can receive one from an older helm on the same protocol, or recover one from a checkout
+    /// reservation. Both need the original validation and initial prompt arguments.
+    pub const fn is_retired(self) -> bool {
+        match self {
+            Self::Cursor => true,
+            Self::Codex
+            | Self::Claude
+            | Self::Muse
+            | Self::Goose
+            | Self::Pi
+            | Self::Omp
+            | Self::OpenCode
+            | Self::Grok
+            | Self::Antigravity
+            | Self::AntigravityAcp
+            | Self::Bash
+            | Self::Zsh
+            | Self::Custom => false,
+        }
+    }
+
+    /// The same refusal applies to a new agent choice and to a declaration on an authored
+    /// command. The caller names the field or flag that supplied the choice.
+    pub fn require_offered(self) -> Result<(), String> {
+        if self.is_retired() {
+            return Err(format!(
+                "{} is no longer offered. Change or remove the agent type.",
+                self.display_name()
+            ));
+        }
+        Ok(())
+    }
 
     /// The product name for an agent type in listings and launch descriptions. The custom
     /// catalog marker names the type only. A registered entry supplies its own display name.
@@ -205,7 +243,8 @@ impl LaunchHarness {
         }
     }
 
-    /// Whether a command launch may declare this harness as the agent type it runs.
+    /// Whether a resolved command launch may carry this declaration. For a new choice
+    /// the helm also checks [`Self::is_retired`].
     ///
     /// A declared type buys that type's status reading, reporting and Restart for a command the user wrote. Shells
     /// are refused because they are launch types of their own (R-8TXJ4), and a directly integrated harness because
@@ -491,8 +530,9 @@ impl LaunchHarness {
 
     /// The permission selected for a new request that omits its permission.
     ///
-    /// Harnesses that offer Guarded start there. Cursor, Pi, OpenCode and
-    /// Goose default to YOLO, and shells have no permission mode. Use
+    /// Harnesses that offer Guarded start there. Pi, OpenCode, Goose and custom agents
+    /// default to YOLO. A saved Cursor draft keeps that default too, so switching away
+    /// drops it like any other default. Shells have no permission mode. Use
     /// [`Self::stored_permission`] to classify argv already saved in a session.
     pub const fn omitted_permission(self) -> Option<LaunchPermission> {
         match self {
@@ -611,11 +651,10 @@ impl LaunchHarness {
         }
     }
 
-    /// Whether the launcher can start this harness in a conversation the user names.
+    /// Whether a resolved launch can carry a one-time conversation selector.
     ///
-    /// This says nothing about later Restart: Cursor and OpenCode accept a
-    /// one-time selector but still have no conversation reporting or stored
-    /// resume command. (Muse has both; see [`Self::named_conversation_capture`].)
+    /// A named OpenCode start, or a Cursor start composed by an older helm, has
+    /// no conversation reporting or stored resume command. See [`Self::named_conversation_capture`].
     /// Keep the match exhaustive when adding a harness.
     pub const fn offers_named_conversation(self) -> bool {
         match self {
@@ -1367,8 +1406,8 @@ mod tests {
     /// Spec: `LaunchHarness::ALL` lists every harness once, in declaration
     /// order, and `is_ordering_of_all` accepts exactly the permutations of it.
     ///
-    /// Why: UI display orders assert `is_ordering_of_all` at compile time as
-    /// their only guard against leaving a new harness out of a picker, so a
+    /// UI display orders use the same check over the built-ins at compile
+    /// time to catch a new harness left out of a picker. A
     /// check that accepted a duplicate in place of a missing harness, or a
     /// short list, would let exactly that drift through.
     #[test]
@@ -1391,6 +1430,24 @@ mod tests {
         let mut extended = LaunchHarness::ALL.to_vec();
         extended.push(LaunchHarness::Codex);
         assert!(!LaunchHarness::is_ordering_of_all(&extended));
+    }
+
+    /// Removing a picker choice must keep the saved identity decodable and its CLI word
+    /// reserved. Conversely, a new active harness must reach the built-in picker checks.
+    #[test]
+    fn cursor_stays_reserved_but_is_absent_from_built_in_choices() {
+        let cursor: LaunchHarness = serde_json::from_str(r#""cursor""#).unwrap();
+        assert_eq!(cursor, LaunchHarness::Cursor);
+        assert!(cursor.is_retired());
+        assert!(crate::custom_agents::validate_id("cursor").is_err());
+        assert_eq!(crate::custom_agents::validate_id_shape("cursor"), Ok(()));
+        assert!(!LaunchHarness::BUILT_INS.contains(&cursor));
+        let offered = LaunchHarness::ALL
+            .iter()
+            .copied()
+            .filter(|agent| !agent.is_retired() && !agent.uses_custom_catalog())
+            .collect::<Vec<_>>();
+        assert_eq!(LaunchHarness::BUILT_INS, offered);
     }
 
     /// Spec: the launcher hides unsupported choices, including the model,

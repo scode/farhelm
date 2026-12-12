@@ -196,11 +196,6 @@ fn screen_proves_model(harness: LaunchHarness, screen: &str, expected: Option<&s
             line.split_once(" · ")
                 .is_some_and(|(model, _)| model == id && model.starts_with("muse-spark-"))
         }),
-        Cursor => expected.is_some_and(|id| {
-            line.strip_prefix("model:")
-                .or_else(|| line.strip_prefix("cursor agent ·"))
-                .is_some_and(|model| display_matches(model.trim(), id))
-        }),
         Goose => line
             .split_once("● new session · ")
             .and_then(|(_, selection)| selection.split_once(' '))
@@ -226,7 +221,7 @@ fn screen_proves_model(harness: LaunchHarness, screen: &str, expected: Option<&s
                 })
                 .is_some_and(|model| display_matches(model, id))
         }),
-        Grok | Bash | Zsh | Custom | AntigravityAcp => false,
+        Cursor | Grok | Bash | Zsh | Custom | AntigravityAcp => false,
     })
 }
 
@@ -293,7 +288,6 @@ drift_cases! {
     drift_antigravity => Antigravity,
     drift_claude => Claude,
     drift_codex => Codex,
-    drift_cursor => Cursor,
     drift_goose => Goose,
     drift_muse => Muse,
     drift_omp => Omp,

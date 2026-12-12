@@ -18,8 +18,9 @@ terminal-core part.
   amber bolt marked.
 - R-KXXMT: The ⚡ mark is a nullable template name in the helm's shared preferences; clicking another bolt moves it,
   clicking the lit bolt clears it.
-- R-W7W3F: Eligibility to be marked or launched directly: agent templates need an agent, command templates a nonblank
-  command, custom agents a registration ID.
+- R-W7W3F: To be marked or launched directly, agent templates (the default kind) need an agent, command templates a
+  nonblank command, custom agents a registration ID. The same rule applies to launching a combined sequence directly. A
+  marked template that does not qualify can still be unmarked.
 - R-6Q7WN: An agent may set or clear the ⚡ mark via `farhelm agent template create`/`edit` behind an approval card; the
   helm applies the Templates editor's eligibility rule.
 - R-ERVXQ: Renaming the marked template repoints the mark first; deleting it clears the mark, and Undo never restores

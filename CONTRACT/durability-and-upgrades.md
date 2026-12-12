@@ -52,8 +52,8 @@ container and sandbox specifics are in the environments parts.
 - R-8D35C: An interrupted session's terminal contents are gone (there is no conversation history store), but the
   conversation itself is recoverable.
 - R-2DFP2: An interrupted session shows a centered neutral card explaining that a reboot or update ended the agent, with
-  no terminal; it offers Restart when resumable and Replace, otherwise only Replace with the reason (legacy exception in
-  detail).
+  no terminal. It offers Restart when resumable and Replace, otherwise only Replace with the reason (legacy and Cursor
+  exceptions in detail).
 - R-W0R12: Nothing respawns unattended: an agent restarts or is replaced only when the user chooses it; Restart asks
   first only about a working agent, so the interrupted card's Restart runs on one click.
 - R-M2A6W: The system never presumes the original OS process survived a reboot.
@@ -298,12 +298,13 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::an_interrupted_session_res
 
 Opening an interrupted session shows a centered neutral card in the empty terminal area explaining that a host reboot or
 a Farhelm update ended the agent and that it needs an intentional restart. The terminal stays absent until the user
-restarts the session or confirms Replace (Restart needs no confirmation there, R-W0R12). The card offers Restart when
-the session can resume its conversation (R-3XDE5), and Replace, which starts a fresh session under the same settings and
-keeps its inline destructive confirmation. A session that cannot resume offers only Replace and says why; an interrupted
-legacy session that cannot be restarted offers Replace with in place of Replace (R-C6P0Z).
+restarts the session or confirms replacement (Restart needs no confirmation there, R-W0R12). The card offers Restart
+when the session can resume its conversation (R-3XDE5), and Replace, which starts a fresh session under the same
+settings and keeps its inline destructive confirmation. A session that cannot resume offers only Replace and says why.
+For a legacy session that cannot restart (R-C6P0Z) or a session that selected or declared Cursor (R-HPYP7), the card
+offers Replace with in place of Replace.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::cursor_recovery_requires_replace_with,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::an_interrupted_session_opens_on_its_card_with_no_terminal,
 review
 

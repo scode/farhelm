@@ -13,7 +13,7 @@ parts guard sensitive promises: credential delivery to terminals (m12/f11), neve
 
 ## Details
 
-Bucket: `other`. From the trailing review of `b2d540a8..0707b891` (run bfc60e63-3574-41fe-ad2f-3f5afa0bed46). The 31
+Bucket: `other`. From the trailing review of `b2d540a8..0707b891` (run bfc60e63-3574-41fe-ad2f-3f5afa0bed46). The 29
 sections below are the reviewers' records, copied from their findings logs; line numbers are against the reviewed commit
 each names (the tip above unless a section says otherwise).
 
@@ -83,10 +83,11 @@ delivery resolve the current saved values") is implemented in part by `resolve_e
 crates/farhelm-helm/src/tensorlake/recipes.rs:326-345, also claimed by environment. Yet `implements` in
 crates/farhelm-helm/src/environment/CONTRACT.md:4 and crates/farhelm-helm/src/tensorlake/CONTRACT.md:4 omits
 environments-credentials (implementers today: gui_api, settings GUI, supervisor launch, common, provisioning, store,
-credentials). `.agents/spec-compliance-review.md`, "Manifest honesty": `implements` means the module can change whether
-the part's promises hold, and "An under-declared `implements` ... quietly lightens the module's obligations, so report
-it even when the change itself complies." Verify: `grep -rln environments-credentials crates --include=CONTRACT.md`.
-Fix: add "environments-credentials" to both modules' `implements`.
+credentials). `.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Manifest honesty): `implements` means
+the module can change whether the part's promises hold, and "An under-declared `implements` ... quietly lightens the
+module's obligations, so report it even when the change itself complies." Verify:
+`grep -rln environments-credentials crates --include=CONTRACT.md`. Fix: add "environments-credentials" to both modules'
+`implements`.
 
 Reviewer's suggested bucket: other (routing completeness; no shipped behavior is wrong). It guards a credential promise,
 so if the commissioner weighs routing gaps on security promises higher, `high`.
@@ -131,29 +132,20 @@ proposed_drop: none
 possible_cover: f1/f2 are the same class of defect for harness parts; the GUI and helm-store groups may report these
 manifests too.
 
-### Four modules enforce agent-cli-approvals / agent-cli-core rules but do not declare those parts in `implements`
+### Three modules enforce agent-cli-approvals / agent-cli-core rules but do not declare those parts in `implements`
 
-Reviewer record `p01/f3` (finding); location: crates/farhelm-helm/src/sessions/CONTRACT.md:4.
+Reviewer record `p01/f3` (finding, narrowed); location: crates/farhelm-helm/src/manager/CONTRACT.md:5.
 
-Title: Four modules enforce agent-cli-approvals / agent-cli-core rules but do not declare those parts in `implements`
+Title: Three modules enforce agent-cli-approvals / agent-cli-core rules but do not declare those parts in `implements`
 
 Reviewed commit: 0707b8918569d7e6cbfe7be26310413179fc1784
 
 TLDR: The spec tree routes reviews by each module's `implements` list. Several modules whose code decides whether
-agent-approval promises hold do not list the agent CLI parts, so a change to that code (for example, to the last YOLO
-check before an agent's session is dispatched, or to the code that denies a deleted session's waiting approval cards) is
-never routed to the agent approval rules. A future change could weaken an approval guarantee with no spec review
-noticing.
+agent-approval promises hold omit the relevant agent CLI parts. A change to the permission switches or the Stop and
+Delete cards could weaken an approval guarantee without routing the reviewer to the rules it breaks.
 
-Details (each checked with `python3 -B scripts/spec-for <file>`, which lists none of the named parts for these files):
+Details (each checked with `python3 -B scripts/spec-for <file>`, which omits the part missing from each manifest):
 
-- crates/farhelm-helm/src/sessions/CONTRACT.md:4 implements neither agent-cli-approvals nor agent-cli-core. Yet
-  crates/farhelm-helm/src/sessions.rs:1978-1999 is the dispatch-time agent YOLO/wrapper check
-  (`yolo_guard::check_agent_approved`, the third application R-P9FQE and R-KMZV5 require; the doc comment at
-  agent_requests.rs approve_launch says "The create path applies the rule once more at dispatch
-  (`sessions::do_create_session`)"), sessions.rs:4158 and 5024 deny a deleted/replaced session's waiting cards
-  (R-S3KVR), and the shared do_* functions carry R-99JCN's observed-title rename and R-YJHT6/R-WEFWM's delete guard for
-  agent verbs (R-1QASV).
 - crates/farhelm-helm/src/manager/CONTRACT.md implements agent-cli-launch but not agent-cli-approvals, while
   crates/farhelm-helm/src/hosts.rs (owned by manager) holds the independent own-host and fleet-wide permission routes
   that R-532BN pins (its enforced_by test is
@@ -167,13 +159,11 @@ Details (each checked with `python3 -B scripts/spec-for <file>`, which lists non
   crates/gui/farhelm-gui/src/approvals/model_tests.rs::stop_and_delete_cards_describe_the_target_program.
 - .agents/spec-compliance-review.md, "Manifest honesty": "An under-declared `implements` is invisible to every other
   check and quietly lightens the module's obligations, so report it even when the change itself complies."
-- Fix: add agent-cli-approvals and agent-cli-core to the helm sessions module's implements, agent-cli-approvals to the
-  manager and GUI hosts modules, and agent-cli-core to the GUI approvals module, then rerun
-  `python3 -B scripts/spec-for check`.
+- Fix: add agent-cli-approvals to the manager and GUI hosts modules and agent-cli-core to the GUI approvals module, then
+  rerun `python3 -B scripts/spec-for check`.
 
 Suggested bucket: other (routing/manifest defect; the code complies today, but the missing edge removes review coverage
-of approval guarantees. Consider high only if the triager weighs the lost routing of the dispatch-time YOLO recheck more
-heavily).
+of approval guarantees).
 
 Confidence: confirmed (manifests and spec-for output read at the tip; whether a maintainer intended those modules to be
 reached only through agent_requests' depends edge is not recorded)
@@ -281,65 +271,22 @@ proposed_drop: none.
 
 possible_cover: the spec-for check warning prints it; nothing else known.
 
-### Two module manifests leave out product parts their code implements, so spec routing skips those parts' rules.
-
-Reviewer record `m02/f3` (finding); location: crates/gui/farhelm-gui/src/session_pane/CONTRACT.md:1.
-
-Reviewer's TLDR: The module manifests decide which product rules a person or agent changing a module is told to read.
-Session-list code that decides when environment Suspend must ask before freezing an agent, and session-pane code that
-keeps retired containerized sessions Delete-only and blocks a second lifecycle action, implement rules from parts their
-modules do not claim. Someone changing that code is not routed to those rules, so a change could loosen a consent check
-without the governing rule in front of them.
-
-`python3 -B scripts/spec-for check --warnings <the five module dirs>` reports 0 errors and 63 'cites rules of part X,
-which <module> does not implement' warnings for this group's modules. Most come from tests or from generic modules
-(prompt, layers) citing other parts' rules as examples, which is not dishonesty. These are not: (1)
-crates/gui/farhelm-gui/src/session_list/environment.rs:35-40 implements the host Suspend activity check, R-0QQ0X in
-CONTRACT/tensorlake-hosts.md:54/:264 ('Suspend asks first unless the host is connected and a complete, fresh listing
-shows no session working...'), and its contract text warns that loosening it 'could freeze an agent the list never
-showed'; it also implements R-Y79SG (:207). session_list's implements (session_list/CONTRACT.md front matter) lists
-environments-sandbox-sessions, whose R-N0VYH names the check only in words ('reuses the ordinary host Suspend activity
-check'), not tensorlake-hosts, so R-0QQ0X never enters session_list's must-read set. (2)
-crates/gui/farhelm-gui/src/session_pane/retired.rs:4-5 implements R-6BR2C and R-BNSTJ
-(CONTRACT/environments-containers.md:160,164: retired containerized sessions support Delete only, no terminal access),
-and session_pane/card.rs implements R-DEXZZ (CONTRACT/sessions-lifecycle.md:26: no second lifecycle action while one is
-open or pending). session_pane's implements lists neither environments-containers nor sessions-lifecycle, although its
-header also performs Stop and Replace (session-view R-81NFE), which sessions-lifecycle governs. Fix: add
-tensorlake-hosts to session_list's implements and environments-containers and sessions-lifecycle to session_pane's (or
-have R-N0VYH cite R-0QQ0X by ID). Verify by rerunning the check and confirming the warnings for those files go away and
-`spec-for crates/gui/farhelm-gui/src/session_pane` then lists the two parts.
-
-Reviewer's suggested bucket: other. A routing gap in the manifests; the code at the tip follows the rules. It touches
-consent (Suspend freezing a working agent), so a triager could argue high, but nothing is wrong today.
-
-Confidence: confirmed (checker output, manifests and the cited code comments read; whether retired.rs and card.rs carry
-all of each part's obligations was not audited).
-
-proposed_drop: none
-
-possible_cover: spec-for check prints these as warnings on every run, so the gap is visible to anyone reading the
-warnings; the commissioner may know of a tracked task to clear the 'does not implement' warnings.
-
 ### Settings, templates, terminal and store CONTRACT manifests under-declare `depends`
 
-Reviewer record `m03/f1` (finding); location: crates/gui/farhelm-gui/src/templates/CONTRACT.md:3.
+Reviewer record `m03/f1` (finding, narrowed); location: crates/gui/farhelm-gui/src/templates/CONTRACT.md:3.
 
 Reviewer's TLDR: No user-visible effect. A spec reader or the routing tool would believe these GUI areas do not rely on
 the session list, the desktop/title-band module, the hosts module, the session pane, the focus coordinator or each
-other, so a change to those modules' contracts (for example the session list's Rename naming mode or Delete-busy check,
-or the focus coordinator's moved-on test) is not routed to the reviewers of the areas that call them.
+other, so a change to those modules' contracts (for example the session list's Delete-busy check or the focus
+coordinator's moved-on test) is not routed to the reviewers of the areas that call them.
 
-`.agents/spec-compliance-review.md`, "Manifest honesty", asks each manifest to declare "the dependencies it uses";
-`scripts/spec-for` routes a module's reviewers to the CONTRACT of each module it `depends` on (scripts/spec-for:93), so
-an omission removes that routing. Production (non-test) calls at the tip into modules with their own CONTRACT that are
-missing from the caller's `depends`:
+`.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Manifest honesty), asks each manifest to declare "the
+dependencies it uses"; `scripts/spec-for` routes a module's reviewers to the CONTRACT of each module it `depends` on
+(scripts/spec-for:93), so an omission removes that routing. Production (non-test) calls at the tip into modules with
+their own CONTRACT that are missing from the caller's `depends`:
 
-- templates (depends: gui_api, launch, components, focus, harness, launcher, layers, prompt, store):
-  `crate::session_list::rename::open_naming` (templates.rs:305; R-J3WHH in templates/INTERNALS.md names this call),
-  `crate::settings::preference_command` (templates/shortcuts.rs:179,184), `crate::environment_ui::target_label`
-  (templates/summary.rs:144, settings-claimed), `crate::desktop::title_band` (templates/armed.rs:61),
-  `crate::session_pane::details` (templates/armed.rs:64), `crate::hosts::identity::display_name`
-  (templates/editor/rows.rs:48).
+- templates: `crate::desktop::title_band` (templates/armed.rs:61), `crate::session_pane::details`
+  (templates/armed.rs:64).
 - terminal: `crate::session_list::menu::skips_questions` and `crate::session_list::delete::busy`
   (terminal/set.rs:668,1658,2301), `crate::desktop::linux_title_bar::content_area` (terminal/disclosure.rs:158,180;
   terminal/drag_notice.rs:203), `crate::desktop::title_band` (terminal/text_size.rs:43), `crate::hosts::identity::tint`
@@ -363,84 +310,18 @@ proposed_drop: none
 
 possible_cover: none known; a general depends-audit item could cover it.
 
-### The templates module's `implements` list leaves out product parts whose rules the module's code implements and pins with tests.
-
-Reviewer record `m03/f5` (finding); location: crates/gui/farhelm-gui/src/templates/CONTRACT.md:5.
-
-Reviewer's TLDR: The templates module declares that it implements templates, templates-quick-launch, launcher-composer,
-keyboard-focus, desktop-chrome-and-ui, session-creation and settings-and-preferences. Its code and tests also carry out
-rules from three more parts:
-
-- managed checkouts: template base-name numbering, and ⚡ or a number key as consent to a checkout destination;
-- sandbox sessions: templates carry an immutable recipe and place; Save as template is not offered for an environment
-  launch;
-- agent launch options: the permission-escalation banner and Custom permission flags carried by templates. Routing and
-  review use `implements` to decide which product promises a change to this module must be checked against. A change to
-  template application or dispatch is therefore not routed to those parts, and could break, for example, the
-  sandbox-template rule R-43XN2 without the reviewer being told to read it.
-
-- Manifest: crates/gui/farhelm-gui/src/templates/CONTRACT.md:5.
-- Method: rule IDs cited in the module's .rs files (work/collect.ts over crates/gui/farhelm-gui/src/templates) were
-  mapped to the root part that defines each (work/parts-cited.ts). Parts not in `implements`:
-  - checkouts: R-42FHY, R-97RXT, R-J31VM, R-M7QSN;
-  - environments-sandbox-sessions: R-43XN2, R-KCWCF;
-  - environments-containers: R-TWC9W;
-  - launch-agent-options: R-1QBY8, R-5RZZ4, R-98DHP, R-KQFHG, R-P2C21;
-  - launcher-flow: R-E733N, R-FB2G4, R-JWW47, R-QNDMB, R-RHA5A;
-  - sessions-lifecycle: R-2YBBH, R-JCMPE, R-RXD4A, R-THAT6;
-  - helm-connection: R-KD04V; hosts-ui: R-84SW3.
-- Spot-checked as genuine implementation, not just context:
-  - templates/apply_tests.rs:1785 and :1826 specify R-43XN2: placement is recipe and place; a missing recipe or one with
-    a non-home Folder is inapplicable.
-  - templates/save_tests.rs:903 pins R-KCWCF (Save as template deferred for environment launches).
-  - templates/dispatch_tests.rs:2762 and :2820 pin R-M7QSN and R-97RXT.
-  - templates/apply.rs:195 implements the R-5RZZ4 danger-order judgment.
-  - templates/apply_tests.rs:541 pins R-P2C21.
-  - templates/editor/rows.rs:700 and apply.rs:83 implement R-N5PTQ host identity (a templates-part rule, so no gap
-    there).
-  - Turn 2, remaining parts read and also genuine: R-JCMPE/R-RXD4A/R-THAT6 (sessions-lifecycle; held values in Restart
-    with, apply.rs:369, :468, launcher_modes_tests.rs:401-473), R-2YBBH (apply_tests.rs:1811), R-RHA5A (launcher-flow;
-    recipe and place, apply.rs:36, apply_tests.rs:1670, :1752), R-QNDMB, R-FB2G4, R-E733N, R-JWW47 (apply_tests.rs:932,
-    dispatch_tests.rs:2045, :381, editor_tests.rs:940), R-TWC9W (environments-containers; apply_tests.rs:817), R-KD04V
-    (helm-connection; armed.rs:4, armed_tests.rs:708), R-84SW3 (hosts-ui; dispatch_tests.rs:1265), R-J31VM
-    (apply.rs:454), R-42FHY (save_tests.rs:375), R-98DHP/R-KQFHG/R-1QBY8 (apply_tests.rs:576, :472,
-    dispatch_tests.rs:1885).
-- The same check over terminal, settings and store found only one or two isolated citations per extra part, plausibly
-  context, so this finding covers templates only.
-- Fix: add checkouts, environments-sandbox-sessions, environments-containers, launch-agent-options, launcher-flow,
-  sessions-lifecycle, helm-connection and hosts-ui to templates' `implements` (or move the rules each test pins into
-  parts already listed).
-- Related: f1 (templates and the other three manifests under-declare `depends`). This is the `implements` side of the
-  same manifest-honesty check.
-
-Reviewer's suggested bucket: other. A manifest-routing defect. It weakens review coverage of sandbox and checkout
-template promises but is not itself a security or data-loss statement.
-
-Confidence: confirmed for every listed part (each citation read in turn 1 or turn 2).
-
-proposed_drop: none
-
-possible_cover: f1 (same manifest, `depends` side); the commissioner may merge them.
-
 ### launches' depends list is incomplete against its owned code.
 
-Reviewer record `m06/f3` (finding); location: crates/farhelm-helm/src/launches/CONTRACT.md:3.
+Reviewer record `m06/f3` (finding, narrowed); location: crates/farhelm-helm/src/launches/CONTRACT.md:3.
 
-Reviewer's TLDR: launches declares depends = [farhelm-common, helm store, farhelm-proto, farhelm-proto/src/launch]. Its
-owned files call two undeclared helm modules: sessions (workspace_trust.rs:8, :63, :158 and custom_agents.rs:124, :311
-use invalid_request, within_host_read_bound and mode_from_source from sessions.rs, owned by
-crates/farhelm-helm/src/sessions/CONTRACT.md:18) and manager (checkout_config.rs:1075, :1098 call hosts::registry_row;
-hosts.rs is owned by crates/farhelm-helm/src/manager/CONTRACT.md:13).
+Reviewer's TLDR: launches omits manager from `depends`. checkout_config.rs:1075, :1098 call hosts::registry_row.
+crates/farhelm-helm/src/manager/CONTRACT.md:13 owns hosts.rs.
 
 Revision reason: the turn-1 premise is now settled. feed.rs is owned by the crate-root module
 (crates/farhelm-helm/CONTRACT.md:14), which spec-for already routes as an ancestor, so the feed use is not a gap and is
-dropped from this finding. The sessions and manager uses are real gaps. scripts/spec-for routes a module's work to the
-CONTRACT of each module it `depends` on (spec-for:93, step 4) and its check validates only visibility, not completeness
-(spec-for:196), so nothing catches this. The sessions dependency carries a contract launches relies on: mode_from_source
-(sessions.rs:2363-2380) requires a LIVE source read and refuses retired sources, and workspace_trust.rs:158 builds on
-it. A reviewer of a workspace-trust or checkout-config change gets neither the sessions nor the manager CONTRACT.
-Sessions already depends on launches (sessions/CONTRACT.md:3), so the omission may be cycle avoidance, but no rule
-forbids a cycle and the manifest gives no reason.
+dropped from this finding. scripts/spec-for routes a module's work to the CONTRACT of each module it `depends` on
+(spec-for:93, step 4) and its check validates only visibility, not completeness (spec-for:196), so nothing catches this.
+A reviewer of a checkout-config change misses the manager CONTRACT.
 
 Reviewer's suggested bucket: other. Manifest honesty and routing; no security or data-loss route.
 
@@ -487,7 +368,8 @@ recipe-vocabulary code that these modules rely on would not route a reviewer to 
 can break (for example the environment Delete's card denial, or the builder sandbox name that embeds the recipe name),
 so such a regression is more likely to pass spec review.
 
-`.agents/spec-compliance-review.md`, "Manifest honesty", requires each module to declare the dependencies it uses.
+`.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Manifest honesty), requires each module to declare
+the dependencies it uses.
 
 - crates/farhelm-helm/src/environment/CONTRACT.md:3 `depends` lists client, manager, provisioning, store, tensorlake,
   farhelm-proto and gui_api. Code the module owns also uses: crates/farhelm-helm/src/credentials
@@ -533,9 +415,9 @@ cites R-1TMAS, "kills that shell and its processes"), and `exec_tab_shell` strip
 before the user's startup files run. Those are exactly what part terminal-tabs promises in R-1TMAS (closing a tab kills
 its shell and its processes), R-1S92G (a tab's containment starts before its startup files run) and R-YSYHS (a session's
 terminal never sets TMUX). The launch CONTRACT itself carries tab rules (R-KEMQY, R-VAG3E, R-KG8T1).
-`.agents/spec-compliance-review.md`, "Manifest honesty": `implements` means the module can change whether the part's
-promises hold, and an under-declared implements must be reported even when the change complies.
-`python3 -B scripts/spec-for check --warnings crates/farhelm-supervisor/src/launch` warns:
+`.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Manifest honesty): `implements` means the module can
+change whether the part's promises hold, and an under-declared implements must be reported even when the change
+complies. `python3 -B scripts/spec-for check --warnings crates/farhelm-supervisor/src/launch` warns:
 "crates/farhelm-supervisor/src/launch.rs (owned by crates/farhelm-supervisor/src/launch) cites rules of part
 terminal-tabs, which crates/farhelm-supervisor/src/launch does not implement". The same check warns that launch.rs cites
 checkouts-trash (R-W0T59), but there the comment explains the identity check is deliberately not R-W0T59's; that one
@@ -677,9 +559,9 @@ capture/CONTRACT.md (as a dependency, summary only) and capture's HISTORY, never
 INTERNALS/CONTRACT do not restate the --settings, Codex hook-table or bare `--` refusals or the 60-second timeouts
 (grep). The five-step admission (R-BT97N) is similar: its steps run in core.rs report_conversation_for_kind and
 store.rs, though core INTERNALS does carry the per-harness admission rules. Per `.agents/spec-compliance-review.md`,
-"Manifest honesty": a file must land in the module whose rules govern it. Fix: move these injection rules to
-agent_kind's or core's INTERNALS (whichever owns the code), or have capture claim the injection code, so routing reaches
-them.
+"Checks beyond the verdicts" (Manifest honesty): a file must land in the module whose rules govern it. Fix: move these
+injection rules to agent_kind's or core's INTERNALS (whichever owns the code), or have capture claim the injection code,
+so routing reaches them.
 
 Reviewer's suggested bucket: other (a routing and placement defect in the spec tree; no wrong behavior today). Could
 argue high since R-KRQ5X protects user configuration from silent loss, but nothing is currently broken.
@@ -714,11 +596,11 @@ R-AZTQ6, whose enforced_by includes e2e
 hook_identity.rs::grok_selection_survives_enrichments_made_while_no_supervisor_runs, which holds only if the drain
 applies the selection before the enrichments (R-AZTQ6's own restart-survival sentence rests on the stored RFC3339
 timestamp, which is store/agent_kind code, so the Grok dependency is narrower than Codex's). Per
-`.agents/spec-compliance-review.md`, "Manifest honesty", `implements` means the module can change whether a part's
-promises hold, and an under-declared implements is reported even when the change complies. Core declares harness-codex
-and harness-grok, but core does not own report_files.rs or hook_report.rs. Fix: add harness-codex and harness-grok to
-capture's implements. The single-slot harnesses (Muse, Antigravity) declare no outage-ordering promise in their parts
-(grep of CONTRACT/harness-muse.md, harness-omp.md, harness-antigravity.md, harness-goose.md for
+`.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Manifest honesty), `implements` means the module can
+change whether a part's promises hold, and an under-declared implements is reported even when the change complies. Core
+declares harness-codex and harness-grok, but core does not own report_files.rs or hook_report.rs. Fix: add harness-codex
+and harness-grok to capture's implements. The single-slot harnesses (Muse, Antigravity) declare no outage-ordering
+promise in their parts (grep of CONTRACT/harness-muse.md, harness-omp.md, harness-antigravity.md, harness-goose.md for
 outage/restart/report-file wording found none), so no addition is evidenced for them.
 
 Reviewer's suggested bucket: other (manifest and routing honesty; no behavior is wrong at the tip).
@@ -746,11 +628,12 @@ whole-session teardown; to service/teardown/mod.rs". The claiming module is
 `crates/farhelm-supervisor/src/service/sweep` (the CONTRACT itself lives there); there is no
 `crates/farhelm-supervisor/src/service/teardown` directory or spec module (`ls` at the tip: no such directory;
 `spec-lore/crates/farhelm-supervisor/src/service/` has capture, core, status, sweep only).
-`.agents/spec-compliance-review.md`, "Manifest honesty", says a file a change moves into its claiming module's directory
-retires that move claim, i.e. a move claim's destination is the claiming module's directory. The "(from teardown)"
-prefix reads like a leftover of a planned separate teardown module that was merged into sweep (the allowance reasons
-also say "splitting teardown from the sweep is a module redesign"). Fix: change both reasons to name `service/sweep/`
-(e.g. `to service/sweep/session_hosts.rs`, `to service/sweep/teardown.rs`), or drop the destination.
+`.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Manifest honesty), says a file a change moves into
+its claiming module's directory retires that move claim, i.e. a move claim's destination is the claiming module's
+directory. The "(from teardown)" prefix reads like a leftover of a planned separate teardown module that was merged into
+sweep (the allowance reasons also say "splitting teardown from the sweep is a module redesign"). Fix: change both
+reasons to name `service/sweep/` (e.g. `to service/sweep/session_hosts.rs`, `to service/sweep/teardown.rs`), or drop the
+destination.
 
 Reviewer's suggested bucket: other (manifest/documentation accuracy; no security or data consequence).
 
@@ -898,24 +781,22 @@ proposed_drop: none
 
 possible_cover: none known
 
-### Under-declared `implements` for the environment and Tensorlake parts
+### Under-declared `implements` for the container and sandbox session parts
 
-Reviewer record `p04/f3` (finding); location: crates/farhelm-helm/src/manager/CONTRACT.md:5;
-crates/gui/farhelm-gui/src/hosts/CONTRACT.md:5; crates/gui/farhelm-gui/src/session_pane/CONTRACT.md:5;
-crates/gui/farhelm-gui/src/templates/CONTRACT.md:5; crates/farhelm-supervisor/src/service/CONTRACT.md:6;
-crates/farhelm-helm/src/store/CONTRACT.md; crates/farhelm-helm/src/provisioning/CONTRACT.md:5;
-crates/farhelm-helm/src/sessions/CONTRACT.md; crates/farhelm-helm/src/agent_requests/CONTRACT.md:5.
+Reviewer record `p04/f3` (finding, narrowed); location: crates/farhelm-helm/src/manager/CONTRACT.md:5;
+crates/gui/farhelm-gui/src/hosts/CONTRACT.md:5; crates/farhelm-supervisor/src/service/CONTRACT.md:6;
+crates/farhelm-helm/src/store/CONTRACT.md; crates/farhelm-helm/src/provisioning/CONTRACT.md:5.
 
-Title: Under-declared `implements` for the environment and Tensorlake parts
+Title: Under-declared `implements` for the container and sandbox session parts
 
 Reviewed commit: 0707b8918569d7e6cbfe7be26310413179fc1784 (the parts were added in
 544980ebaa79180e4a6c77bb353d90b0b5d26cae and 2980a141ec6ecc256702cce7f427c4ba4360a675 with these enforced_by citations;
 the module manifests were not extended to match)
 
 TLDR: The spec tree's routing decides which product promises a reviewer or agent must read before changing a file. For
-several modules that actually carry out container, sandbox-session and Tensorlake-host behavior, the routing does not
-list those product parts, so a change to, say, the automatic restart of a stopped container, the Delete container
-question, or the sealed-sandbox refusals would not bring up the promises it can break.
+several modules that actually carry out container and sandbox-session behavior, the routing does not list those product
+parts, so a change to, say, the automatic restart of a stopped container, the Delete container question, or the
+sealed-sandbox refusals would not bring up the promises it can break.
 
 Details (module -> part rules its own code/tests enforce, per the parts' enforced_by lines at tip, all checked to
 resolve to that module with `scripts/spec-for <path>`):
@@ -927,31 +808,24 @@ resolve to that module with `scripts/spec-for <path>`):
   stopped_container_waits_for_its_place_connection_before_starting.
 - crates/gui/farhelm-gui/src/hosts (lacks environments-containers, environments-sandbox-sessions): R-0RC7R and R-G5AX6
   and R-HH78C (hosts/environment_tests.rs), R-9953G and R-0AT2H (hosts/environment_tests.rs, hosts/menu/tests.rs).
-- crates/gui/farhelm-gui/src/session_pane (lacks environments-containers, environments-sandbox-sessions,
-  tensorlake-hosts): R-BNK7N, R-WK9P2, R-N0VYH, R-HE14H, R-N6RSX (session_pane/environment_tests.rs), R-BNSTJ
-  (session_pane/retired_tests.rs), R-HBM0E.
-- crates/gui/farhelm-gui/src/templates (lacks environments-containers, environments-sandbox-sessions): R-TS670, R-TWC9W,
-  R-43XN2, R-H5QV0 (templates/apply_tests.rs, fields_tests.rs, dispatch_tests.rs).
 - crates/farhelm-supervisor/src/service (lacks environments-sandbox-sessions): R-NE49M, R-GF2WF, R-TQ7SN, R-NZZMZ,
   R-3XMAB, R-DVKFK are pinned by service/handlers.rs tests; handlers.rs (~line 605) carries the seal in listings.
 - crates/farhelm-helm/src/store (lacks environments-sandbox-sessions): R-QNERE, R-708AY, R-TDR5H (store.rs tests, schema
   89 seal memory).
 - crates/farhelm-helm/src/provisioning (lacks environments-containers): R-778KG, R-RQ73C, R-0Z07M
   (provisioning/session_launch_failure_tests.rs).
-- crates/farhelm-helm/src/sessions (lacks environments-containers): R-SKATX, R-J31KR (sessions_tests.rs).
-- crates/farhelm-helm/src/agent_requests (lacks environments-containers): R-JB4S7, R-6BR2C (agent_requests.rs tests).
-  .agents/spec-compliance-review.md, "Manifest honesty", says `implements` means the module can change whether the
-  part's promises hold and asks reviewers to report under-declaration because it is invisible to other checks. How to
-  verify: compare each module's `implements` with
-  `grep -n 'enforced_by' -A4 CONTRACT/environments-*.md CONTRACT/tensorlake-hosts.md` and
-  `scripts/spec-for <test path>`. Fix: add the missing part names to those manifests (or move the misplaced tests and
-  record why the module cannot affect the promise). Checked against code for manager.rs and handlers.rs; the GUI rows
-  are inferred from test files named in enforced_by.
+
+`.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Manifest honesty), says `implements` means the module
+can change whether the part's promises hold and asks reviewers to report under-declaration because it is invisible to
+other checks. How to verify: compare each module's `implements` with
+`grep -n 'enforced_by' -A4 CONTRACT/environments-*.md` and `scripts/spec-for <test path>`. Fix: add the missing part
+names to those manifests (or move the misplaced tests and record why the module cannot affect the promise). Checked
+against code for manager.rs and handlers.rs. The GUI row is inferred from test files named in enforced_by.
 
 Suggested bucket: other (routing and documentation; no direct user-visible consequence).
 
-Confidence: confirmed for manager and supervisor service. The GUI findings assume the cited GUI tests exercise that
-module's own rendering, which their paths and names indicate.
+Confidence: confirmed for manager and supervisor service. Likely for the GUI hosts module (premise: the cited GUI tests
+exercise that module's own rendering, which their paths and names indicate).
 
 proposed_drop: none
 

@@ -34,3 +34,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-10 (R-7K330, R-8TTK1): the exception R-7K330 described moved into the product rule R-8TTK1, which the
   maintainer's answer approved; R-7K330 now cites it rather than making it; source: answered on the maintainer's behalf
   2026-12-10 by the plans landing monitor, on a block of the `directly-integrated-harnesses-acp` plan
+- 2026-12-12 (R-M72RW): the summary now says a retired agent choice or declaration fails the eligibility fold on either
+  kind, even in a stack whose later template overrides it, which the `remove-cursor` plan made true without editing the
+  rule; source: the landing spec-compliance review of that plan, fixed by the landing monitor

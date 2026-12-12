@@ -416,7 +416,9 @@ impl Rows<'_> {
             .iter()
             .map(|(value, text)| {
                 let option = SelectOption::new(key(value), text.clone(), help.clone());
-                if value.0.uses_custom_catalog() {
+                if let Err(reason) = value.0.require_offered() {
+                    option.unavailable(reason)
+                } else if value.0.uses_custom_catalog() {
                     option.mark(crate::assets::Icon::HarnessCustom)
                 } else {
                     option
@@ -599,12 +601,17 @@ impl Rows<'_> {
         let fields = &self.editor.draft.fields;
         let options = permission_options(fields.agent);
         if options.is_empty() {
-            // Keep a stored mode and its words visible beside the field's existing refusal.
-            // The user can remove the incompatible field or switch back to an agent.
-            let mode = crate::templates::summary::permission_label(
+            // Keep the stored mode and its words visible while the picker has no choices. For a retired
+            // agent a reset will follow the replacement agent's default, so distinguish it from explicit YOLO.
+            let mut mode = crate::templates::summary::permission_label(
                 fields.agent,
                 fields.permissions.flatten(),
             );
+            if fields.permissions == Some(None)
+                && fields.agent.is_some_and(LaunchHarness::is_retired)
+            {
+                mode.push_str(" (reset)");
+            }
             let stored = div()
                 .id("templates-incompatible-permission-mode")
                 .role(Role::Label)

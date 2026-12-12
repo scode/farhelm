@@ -51,7 +51,7 @@ if you want to open it directly.
 effort, permission mode or wrapper prefix; the agent, host, directory, session name and first message stay as they are; [templates](/docs/using/launch-templates/)
 work here as long as they leave those as they are. For an agent Farhelm can resume, you can also name the conversation it should enter, under **More options**. If
 Farhelm never learned its id, **Restart with** remains available and requires the id or, for Pi and OMP, the session
-file. Cursor and OpenCode cannot use Restart with, and neither can a custom agent registered without **Supports session
+file. OpenCode cannot use Restart with, and neither can a custom agent registered without **Supports session
 resumption** or a Muse session started before Farhelm could resume Muse;
 [Muse](/docs/agents/muse/#restarting-a-conversation) says how to recreate it. Enter on one of its choices picks it and restarts
 with the result (in the model field, Enter only picks the model); when the button says **Stop and restart**, because the agent is working, Enter also confirms stopping
@@ -83,6 +83,10 @@ in a managed checkout, while **Replace with** keeps the existing sandbox or cont
 session's directory, and its managed checkout and your changes when it has one; to start somewhere else, use **Clone**.
 See [Start from a managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout). None of these sends an
 [initial prompt](/docs/using/start-a-session/#supply-the-first-message) again.
+
+For an [existing Cursor session](/docs/agents/cursor/), including a command that declared Cursor, **Restart**,
+**Restart with…** and plain **Replace** are unavailable. Open **Clone** or **Replace with…** and choose another
+agent or command, or clear the command's agent type.
 
 While the agent is working (its status is running), **Restart** asks you to confirm first, since restarting stops it.
 An agent that is idle or waiting for you is stopped and restarted without asking, and a session whose agent has already
@@ -165,8 +169,9 @@ Stop or Delete confirmation, one question lists every included session with its 
 session confirmations** applies here too. Each host works through its sessions in turn, while other hosts can keep
 going. A failure stays on that session's row, and the marks clear when the run finishes.
 
-**Restart/Replace** shows only while every marked session has ended, as after a host reboot. It restarts each session
-whose conversation Farhelm can resume and replaces the rest, without asking first. A session whose Replace would end
+**Restart/Replace** shows only while every marked session has ended, as after a host reboot. It uses **Restart** when
+Farhelm can resume the conversation. Otherwise it uses plain **Replace** where available, without asking first. It leaves
+[Cursor sessions](/docs/agents/cursor/) alone even with **Skip session confirmations** on. A session whose Replace would end
 something that may still be running, such as an open shell tab, is left out with a note on its row, unless **Skip
 session confirmations** is on; its own **Replace** asks as usual.
 
@@ -200,7 +205,9 @@ which directory was left behind; Farhelm no longer manages it.
 When a host reboots, every session still running on it ends and shows as interrupted, and its terminal contents are
 gone, as is an Antigravity (ACP) session's transcript. Farhelm does not start them again by itself; opening one shows a
 card in place of its terminal, with **Restart** when Farhelm can resume its conversation, and **Replace**, which starts
-the session over. To start several of them again at once, mark them and use **Restart/Replace**
+the session over. For [Cursor sessions](/docs/agents/cursor/) and sessions started from a profile or typed command
+before Farhelm 0.22, the card offers **Replace with…** in place of **Replace**.
+To start several sessions again at once, mark them and use **Restart/Replace**
 ([Stop or delete](#stop-or-delete)).
 
 The same kind of card appears when a session's terminal is gone for another reason: it ended outside Farhelm, for

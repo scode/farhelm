@@ -72,7 +72,7 @@ use super::draft::{
 use super::launch::{self, Request, YoloTarget};
 use super::read_model_catalog;
 use super::request::{Account, Recipes, Refusal, SELECT_REPOSITORY, Target};
-use super::words::{EXPERIMENTAL_BADGE, EXPERIMENTAL_NOTE, agent_note};
+use super::words::{EXPERIMENTAL_BADGE, EXPERIMENTAL_NOTE};
 use crate::components::{
     Button, Checkbox, DialogFrame, HoverHelp, RadioGroup, RadioOption, Role, Select, SelectOption,
     TabOption, TabStrip, TextInput, TextInputEvent, TextInputState, Tier, return_key_content,
@@ -2095,6 +2095,27 @@ impl Launcher {
         } else {
             fields.push(self.harness_choices(palette, window, cx).into_any_element());
         }
+        // A saved launch has no chip to select. Show its choices as recorded, including Custom words, without
+        // offering the old agent's model, permission, prompt or conversation controls. The draft still owns the
+        // choices so switching agents reconciles them just as it would for any other saved launch.
+        if harness.is_some_and(LaunchHarness::is_retired)
+            && let Some(selection) = self.draft.agent_selection()
+        {
+            let summary = super::recents::summary_without_wrapper(
+                &selection,
+                self.store.read(cx).collections(),
+            );
+            let saved = HostSentence::new("launcher-saved-agent")
+                .host(&HostText::from_host(summary))
+                .text(
+                    ". This agent is no longer offered. Choose another agent or switch to Command.",
+                );
+            fields.push(
+                choices::status_line("launcher-retired-agent", saved, palette).into_any_element(),
+            );
+            fields.extend(self.more_options(harness, palette, cx));
+            return fields;
+        }
         // Right under the agent choices, before anything else is decided for the session, so the warning reads as
         // part of choosing this agent rather than as a footnote under the prompt (R-X7A0R).
         if harness.is_some_and(LaunchHarness::is_experimental) {
@@ -2165,9 +2186,6 @@ impl Launcher {
                 choices::status_line("launcher-choice-notice", notice.clone(), palette)
                     .into_any_element(),
             );
-        }
-        if let Some(note) = harness.and_then(agent_note) {
-            fields.push(help_line(note, palette).into_any_element());
         }
         fields.extend(self.more_options(harness, palette, cx));
         fields
@@ -2369,31 +2387,47 @@ impl Launcher {
             )
             .options(options)
             .chosen(chosen);
-            // Keep a missing declaration visible without losing the command text when its list is unread.
-            let agent_select = if let Some(id) = self.draft.command.custom_agent.as_deref()
-                && let Some(help) = choices::custom_registration_help(
-                    &self.draft.command.custom_registration,
-                    "Choose Custom to run this command without the deleted registration",
-                ) {
-                agent_select.retained(
-                    HostSentence::new("retained-custom-agent")
-                        .host(&HostText::from_host(id))
-                        .accessible_name(),
-                    help,
-                )
-            } else {
-                agent_select
-            };
+            // Keep a saved declaration visible until the user explicitly changes it. "None" clears the
+            // declaration without rewriting the command or deciding what to do with its placeholders.
+            let agent_select =
+                if let Some(agent) = self.draft.command.agent.filter(|agent| agent.is_retired()) {
+                    let label = harness_label(agent);
+                    let remedy = "Choose another agent type or None to clear the declaration.";
+                    agent_select.options([SelectOption::new(
+                        label,
+                        format!("{label} (not offered)"),
+                        HoverHelp::tooltip(remedy),
+                    )
+                    .unavailable(remedy)])
+                } else if let Some(id) = self.draft.command.custom_agent.as_deref()
+                    && let Some(help) = choices::custom_registration_help(
+                        &self.draft.command.custom_registration,
+                        "Choose Custom to run this command without the deleted registration",
+                    )
+                {
+                    agent_select.retained(
+                        HostSentence::new("retained-custom-agent")
+                            .host(&HostText::from_host(id))
+                            .accessible_name(),
+                        help,
+                    )
+                } else {
+                    agent_select
+                };
             fields.push(
                 row(
                     "launcher-command-agent-row",
                     "Agent type",
                     agent_select
                         .on_choose(move |value, window, cx| {
-                            let agent = LaunchHarness::ALL.iter().copied().find(|harness| {
-                                harness.declarable_by_command()
-                                    && harness_label(*harness) == value.as_ref()
-                            });
+                            let agent = LaunchHarness::BUILT_INS
+                                .iter()
+                                .copied()
+                                .chain([LaunchHarness::Custom])
+                                .find(|harness| {
+                                    harness.declarable_by_command()
+                                        && harness_label(*harness) == value.as_ref()
+                                });
                             let _ = on_agent.update(cx, |launcher, cx| {
                                 if let Some(id) = value.strip_prefix("custom:") {
                                     launcher

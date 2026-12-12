@@ -453,9 +453,10 @@ enforced_by: review
 
 ### R-HGDWZ: Refusals before admission
 
-They are an unconfirmed billed create, a confirmed create that names no size or a size that differs from the recipe
-definition used for registration and creation (R-G1BPM, R-NHF77), a body the route cannot read, and a recipe or place
-that is missing or cannot run the launch.
+They include an unconfirmed billed create, a confirmed create that names no size or a size that differs from the recipe
+definition used for registration and creation (R-G1BPM, R-NHF77), a body the route cannot read, a launch that fails
+validation (including a retired agent selection or declaration), and a recipe or place that is missing or cannot run the
+launch.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_consent_refuses_stale_size_before_allocating,

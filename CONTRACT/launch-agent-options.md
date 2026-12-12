@@ -15,10 +15,10 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 
 **What an agent launch carries**
 
-- R-GGZXH: Agent launches for the eleven built-in agent types (list in detail, one experimental) carry the agent type
-  plus supported model, effort and permission choices and an optional wrapper prefix.
-- R-65SFS: Model is optional for every harness and omitted models/efforts leave their flags out; OpenCode, Cursor and
-  Grok offer no effort choice, and Grok accepts no model choice.
+- R-GGZXH: Agent launches for the ten built-in agent types (list in detail, one experimental) carry the agent type plus
+  supported model, effort and permission choices and an optional wrapper prefix.
+- R-65SFS: Model is optional for every harness and omitted models and efforts leave their flags out. OpenCode and Grok
+  offer no effort choice, and Grok accepts no model choice.
 - R-EGCND: A requested effort may be clamped or rejected by the provider's capabilities (known gap; stated for Goose, Pi
   and OMP, scope in detail).
 - R-KRCHY: An invalid harness/model/effort/permission combination cannot launch.
@@ -49,9 +49,9 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   change when defaults apply or override a remembered choice.
 - R-ANTM3: Guarded compiles to a per-harness flag set or a protocol mode (list in detail), and every supported resume
   keeps it.
-- R-BFYED: Cursor, Pi, OpenCode and Goose default to YOLO.
-- R-QTED7: Custom (for Claude, Antigravity (TUI), Codex, Grok, Muse, Cursor, OMP) takes user permission flags, split
-  into literal previewed words with no expansion; empty lists and incomplete quotes are refused.
+- R-BFYED: Pi, OpenCode and Goose default to YOLO.
+- R-QTED7: Custom (for Claude, Antigravity (TUI), Codex, Grok, Muse and OMP) takes user permission flags, split into
+  literal previewed words with no expansion. Empty lists and incomplete quotes are refused.
 - R-RRFDG: Farhelm neither checks Custom flags' effect nor infers a safety mode; every Custom session counts as YOLO,
   and the user keeps the flags limited to permissions.
 - R-P2C21: Custom words persist in templates and recent setups, are editable in Clone/Replace with/Restart with, reused
@@ -149,8 +149,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   guarded instead uses Replace with's policy.
 - R-Q301Y: An accepted fresh-checkout retry keeps its original trust choice; an ordinary keyed retry whose resolved
   launch changes may refuse the reused key (accepted gap in detail).
-- R-84Y3C: Without an override, Codex, Muse, Claude and Cursor may still ask for directory trust (Cursor even with
-  --force); Farhelm sends no answers to their terminal prompts.
+- R-84Y3C: Without an override, Codex, Muse and Claude may still ask for directory trust. Farhelm sends no answers to
+  their terminal prompts.
 - R-7X2TV: A failed corrective read leaves trust settings unavailable; unknown trust is never treated as off.
 
 **Workspace trust hints**
@@ -180,9 +180,9 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 
 ### R-GGZXH: What an agent launch carries
 
-The eleven built-in agent types are Codex, Claude, Antigravity (TUI), the experimental Antigravity (ACP) (part
-`direct-agents`), Muse, Cursor, Grok, Goose, Pi, OpenCode and OMP. Model, effort and permission are carried where that
-agent type supports them.
+The ten built-in agent types are Codex, Claude, Antigravity (TUI), the experimental Antigravity (ACP) (part
+`direct-agents`), Muse, Grok, Goose, Pi, OpenCode and OMP. Model, effort and permission are carried where that agent
+type supports them.
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::each_harness_offers_exactly_its_permissions, review
 
@@ -280,9 +280,9 @@ test:crates/farhelm-helm/src/launches.rs::pi_accepts_only_its_yolo_label_without
 
 ### R-QTED7: Custom permission flags
 
-Custom is offered for Claude, Antigravity (TUI), Codex, Grok, Muse, Cursor and OMP: the user supplies permission flags
-instead of Farhelm's own. The launcher splits quotes and escapes into literal words and previews those words; it
-evaluates no expansions.
+Custom is offered for Claude, Antigravity (TUI), Codex, Grok, Muse and OMP. The user supplies permission flags instead
+of Farhelm's own. The launcher splits quotes and escapes into literal words and previews those words. It evaluates no
+expansions.
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::custom_flags_preserve_literal_words_and_require_a_complete_choice,
 test:crates/farhelm-helm/src/launches.rs::custom_permission_words_replace_flags_on_every_supported_harness,
@@ -315,7 +315,7 @@ test:crates/farhelm-helm/src/sessions_tests.rs::composer_catalog_and_history_rou
 ### R-79PS0: Catalog policy
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::each_catalog_family_has_one_latest_per_harness,
-test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_custom_cursor_spelling,
+test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_custom_claude_spelling,
 test:crates/farhelm-helm/src/launches.rs::grok_family_keeps_the_older_id_and_uses_its_successor, review
 
 ### R-58YZZ: A typed model keeps the harness
@@ -367,7 +367,7 @@ Why: it preserves existing launches that used the same spelling.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::an_older_id_is_recognized_when_typed_without_reserving_its_spelling,
-test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_custom_cursor_spelling
+test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_custom_claude_spelling
 
 ### R-SBTHP: Older models
 

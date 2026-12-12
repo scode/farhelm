@@ -274,7 +274,7 @@ fn a_cross_agent_model_pick_can_raise_the_banner() {
 #[test]
 fn the_first_agent_escalates_only_a_deliberate_choice() {
     let mut remembered = LaunchDraft::new(Some(1), "~".into(), Some(LaunchPermission::Guarded));
-    let edit = remembered.choose_harness(LaunchHarness::Cursor, None, None);
+    let edit = remembered.choose_harness(LaunchHarness::OpenCode, None, None);
     assert_eq!(edit.escalation, None);
     assert_eq!(
         edit.notice, None,
@@ -283,10 +283,10 @@ fn the_first_agent_escalates_only_a_deliberate_choice() {
 
     let mut chosen = new_draft();
     chosen.choose_permissions(Some(LaunchPermission::Guarded));
-    let edit = chosen.choose_harness(LaunchHarness::Cursor, None, None);
+    let edit = chosen.choose_harness(LaunchHarness::OpenCode, None, None);
     let escalation = edit
         .escalation
-        .expect("a deliberate Guarded becomes Cursor's YOLO default");
+        .expect("a deliberate Guarded becomes OpenCode's YOLO default");
     assert_eq!(escalation.after, Some(LaunchPermission::Yolo));
     assert_eq!(
         edit.notice.as_deref(),
@@ -663,10 +663,10 @@ fn a_history_pick_keeps_its_custom_model_after_an_older_id_becomes_known() {
     let mut draft = new_draft();
     draft.choose_harness(LaunchHarness::Codex, Some(&catalog), None);
     assert_eq!(draft.agent.harness, Some(LaunchHarness::Codex));
-    draft.choose_history_model(LaunchHarness::Cursor, "gpt-6.1-sol", Some(&catalog), None);
-    assert_eq!(draft.agent.harness, Some(LaunchHarness::Cursor));
+    draft.choose_history_model(LaunchHarness::Claude, "gpt-6.1-sol", Some(&catalog), None);
+    assert_eq!(draft.agent.harness, Some(LaunchHarness::Claude));
     assert_eq!(draft.agent.model.as_deref(), Some("gpt-6.1-sol"));
-    assert_eq!(draft.agent.model_owner, Some(LaunchHarness::Cursor));
+    assert_eq!(draft.agent.model_owner, Some(LaunchHarness::Claude));
 }
 
 /// Reset choices returns New's agent choices with the remembered permission, keeping the command tab, the one-time

@@ -676,6 +676,38 @@ fn begin_template_wake(
     (helm, cx, host, resume.clone())
 }
 
+/// A marked template can survive retirement of its declared agent. Pressing the chord must reveal
+/// New with the refusal before any attempt to resume the target host, and leave its prefill intact.
+#[gpui::test]
+fn a_retired_declaration_on_a_shortcut_never_wakes_the_host(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = press_template_on_suspended_host(
+        cx,
+        TemplateFields {
+            kind: Some(LauncherKind::Command),
+            agent: Some(LaunchHarness::Cursor),
+            command: Some("my-tool {farhelm_args}".into()),
+            yolo: Some(false),
+            ..TemplateFields::default()
+        },
+        false,
+    );
+    let sent = answer_except(&mut helm, cx, |command| {
+        matches!(
+            command.path.as_str(),
+            "/api/sessions" | "/api/hosts/12/resume"
+        )
+    });
+    assert!(sent.is_empty(), "the refused shortcut sent {sent:?}");
+    let shown = note(cx).expect("New opened with a refusal");
+    assert!(
+        shown.contains("paused") && shown.contains("Cursor") && shown.contains("agent type"),
+        "{shown}"
+    );
+    let draft = crate::launcher::view_tests::shown_draft(cx);
+    assert_eq!(draft.host, Some(1));
+    assert!(draft.command.command.is_empty());
+}
+
 /// A shortcut for a withdrawn registration brings New forward to explain the refusal. Waking its suspended host
 /// first could start billing for a launch that cannot happen.
 #[gpui::test]

@@ -254,7 +254,8 @@ pub(crate) fn unknown_agent(id: &str, registered: &[CustomAgent]) -> anyhow::Err
     .into()
 }
 
-/// Use the serialized spelling the CLI parses, in the fixed harness declaration order.
+/// Discovery and unknown-ID errors list just the supported built-ins.
+/// The CLI still recognizes retired spellings so it can explain the refusal.
 fn built_in_agents() -> impl Iterator<Item = (LaunchHarness, String)> {
     LaunchHarness::BUILT_INS
         .iter()
@@ -381,6 +382,38 @@ mod tests {
             status,
             serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         )
+    }
+
+    /// An old `--agent cursor` must never select a newly registered program.
+    /// Reserve that ID even though discovery no longer advertises it. Users
+    /// can still register a program called `cursor-agent` under their own ID.
+    #[farhelm_testtrace::test]
+    async fn cursor_stays_reserved_but_is_not_advertised() {
+        let h = rest_harness::idle_helm().await;
+        let catalog = "/api/custom-agents";
+        let mut agent = json!({
+            "id":"cursor", "display_name":"My agent", "command":"cursor-agent",
+            "supports_reporting":false, "supports_resumption":false
+        });
+        assert_eq!(
+            request(&h, "POST", catalog, agent.clone()).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        agent["id"] = json!("my-agent");
+        assert_eq!(
+            request(&h, "POST", catalog, agent.clone()).await,
+            (StatusCode::CREATED, agent)
+        );
+        let listing = agent_listing(&h.store).await.unwrap();
+        assert!(listing.iter().any(|entry| entry.id == "my-agent"));
+        assert!(listing.iter().any(|entry| entry.id == "codex"));
+        assert!(!listing.iter().any(|entry| entry.id == "cursor"));
+        let error = unknown_agent("missing", &h.store.custom_agents().await.unwrap()).to_string();
+        assert!(
+            error.contains("my-agent") && error.contains("codex"),
+            "{error}"
+        );
+        assert!(!error.contains("cursor"), "{error}");
     }
 
     /// Creation claims one ID. Renaming the display name preserves that ID and deleting it stops new lookups.

@@ -138,7 +138,8 @@ impl Field {
     pub fn add(self, fields: &mut TemplateFields) {
         match self {
             Field::Prompt => fields.prompt = Some(String::new()),
-            Field::Agent => fields.agent = Some(LaunchHarness::ALL[0]),
+            // ALL also includes retired identities, which can be read from a saved template.
+            Field::Agent => fields.agent = Some(LaunchHarness::BUILT_INS[0]),
             Field::Model => fields.model = Some(None),
             Field::Effort => fields.effort = Some(None),
             Field::Permissions => fields.permissions = Some(None),
@@ -197,7 +198,8 @@ impl Field {
     /// agent type every agent-launch choice is offered, since another template may supply the agent. A retired
     /// container field is never offered.
     pub fn offered(self, fields: &TemplateFields) -> bool {
-        let agent_kind = fields.kind == Some(LauncherKind::Agent);
+        let agent_kind = fields.kind == Some(LauncherKind::Agent)
+            && !fields.agent.is_some_and(LaunchHarness::is_retired);
         match self {
             Field::Host | Field::Destination | Field::Name => true,
             Field::Agent => fields.kind.is_some(),
@@ -234,6 +236,12 @@ impl Field {
         if self == Field::Container {
             return Some(farhelm_proto::RETIRED_CONTAINER_REASON.to_owned());
         }
+        if self == Field::Agent
+            && let Some(agent) = fields.agent
+            && let Err(reason) = agent.require_offered()
+        {
+            return Some(reason);
+        }
         let shell = fields.agent.is_some_and(LaunchHarness::is_shell);
         if self == Field::Agent && shell && fields.kind == Some(LauncherKind::Command) {
             return Some(
@@ -268,6 +276,17 @@ impl Field {
             {
                 return Some(reason.to_owned());
             }
+        }
+        // A field hidden from the add menu for a retired agent may still fit its replacement.
+        // Let the agent row explain the repair, then check the saved fields against the new choice.
+        if fields.kind == Some(LauncherKind::Agent)
+            && fields.agent.is_some_and(LaunchHarness::is_retired)
+            && matches!(
+                self,
+                Field::Prompt | Field::Effort | Field::Permissions | Field::Wrapper
+            )
+        {
+            return None;
         }
         let fits = if self == Field::Model {
             fields.kind == Some(LauncherKind::Agent) && !shell
@@ -368,7 +387,7 @@ impl Field {
 /// template may supply the agent. An explicit choice equal to the agent's default stays its own choice: hiding it would
 /// make otherwise valid stored templates unsaveable.
 pub fn permission_options(agent: Option<LaunchHarness>) -> Vec<(Option<LaunchPermission>, String)> {
-    if agent.is_some_and(LaunchHarness::is_shell) {
+    if agent.is_some_and(|agent| agent.is_shell() || agent.is_retired()) {
         return Vec::new();
     }
     let mut options = vec![(None, format!("{} (reset)", permission_label(agent, None)))];

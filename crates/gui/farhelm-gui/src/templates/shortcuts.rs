@@ -190,31 +190,42 @@ pub fn may_mark(template: &LaunchTemplate) -> bool {
     quick_launch_eligible(&template.fields)
 }
 
-/// The bolt's hover help, the old list's words: what ⚡ does, that one template holds it, and what a click would do.
-pub fn bolt_help(marked: bool, eligible: bool) -> String {
+/// The mark can outlive the agent type. Keep the chord and the option to clear a lit bolt in the help
+/// even when the saved choice prevents launching (R-MMHY4).
+pub fn bolt_help(marked: bool, eligible: bool, refusal: Option<&str>) -> String {
     let chord = super::QUICK_LAUNCH_SHORTCUT_NAME;
-    if marked {
-        format!(
-            "{chord} starts a session from this template right away, without opening New. Only one template can hold ⚡. \
-             Click to turn off."
-        )
+    let behavior = match refusal {
+        Some(reason) if marked => {
+            format!("{chord} is set to this template but can't launch it. {reason}")
+        }
+        Some(reason) => format!("{chord} can't launch this template. {reason}"),
+        None => {
+            let source = if marked {
+                "this template"
+            } else {
+                "the ⚡ template"
+            };
+            format!("{chord} starts a session from {source} right away, without opening New.")
+        }
+    };
+    let state = if marked {
+        "Click to turn off."
+    } else if refusal.is_some() {
+        "Can't mark this one."
     } else if eligible {
-        format!(
-            "{chord} starts a session from the ⚡ template right away, without opening New. Only one template can hold \
-             ⚡. Click to mark this one."
-        )
+        "Click to mark this one."
     } else {
-        format!(
-            "{chord} starts a session from the ⚡ template right away, without opening New. Only one template can hold \
-             ⚡. Can't mark this one. Agent needs a built-in or registered custom agent. Command needs a nonblank command."
-        )
-    }
+        "Can't mark this one. Agent needs a built-in or registered custom agent. Command needs a nonblank command."
+    };
+    format!("{behavior} Only one template can hold ⚡. {state}")
 }
 
-/// The number-key button's hover help, the old list's words: what a key does for this template (which depends on
-/// whether it can launch on its own), that a key belongs to one template, and the current choice.
-pub fn key_help(launchable: bool, bound: Option<&str>) -> String {
-    let behavior = if launchable {
+/// A partial template can be combined with others. A refused one cannot even be applied, but its
+/// number key can still be assigned or moved like any other (R-MMHY4).
+pub fn key_help(launchable: bool, bound: Option<&str>, refusal: Option<&str>) -> String {
+    let behavior = if let Some(reason) = refusal {
+        format!("A number shortcut can't apply or launch this template. {reason}")
+    } else if launchable {
         "A number shortcut starts a session from this template right away, without opening New."
             .to_owned()
     } else {

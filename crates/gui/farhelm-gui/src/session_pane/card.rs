@@ -1,16 +1,14 @@
 //! The recovery card stands in for the open session's terminals when its agent was interrupted or its terminal
 //! is missing. Both cases use the same lifecycle controls, with an explanation specific to the row.
 //!
-//! R-2DFP2: "Opening an interrupted session shows a centered neutral card in the empty terminal area explaining that a
-//! host reboot or a Farhelm update ended the agent and that it needs an intentional restart. ... The card offers
-//! Restart when the session can resume its conversation (R-3XDE5), and Replace, which starts a fresh session under the
-//! same settings and keeps its inline destructive confirmation. A session that cannot resume offers only Replace and
-//! says why". Ported from the old app's `.interrupted-card` (`session_view.rs` and `app.css` at the reference commit).
+//! R-2DFP2, R-3XDE5. Restart resumes a conversation. Replace starts a fresh one. When Farhelm can't copy the saved
+//! launch, Replace with lets the user edit it first. Ported from the old app's `.interrupted-card` (`session_view.rs`
+//! and `app.css` at the reference commit).
 //! Here's the TLDR of the rules:
 //!
 //! - **When.** The card takes a reachable session whose row says Interrupted or whose supervisor reports no agent
 //!   terminal ([`shows`]), unless a Restart has just brought it back (below). An unreachable host has its own card,
-//!   and retired sessions have their own rules. While recovery shows, the pane drops its terminal set, including
+//!   and retired containerized sessions have their own rules. While recovery shows, the pane drops its terminal set, including
 //!   the tab strip. The top row and details bar stay, so the session's metadata remains visible.
 //! - **Restarted, until the list says so.** The helm's reply to a Restart comes before its list stops saying
 //!   Interrupted: the supervisor's reply carries an Unknown status, which the helm's session cache never lets overwrite
@@ -27,8 +25,8 @@
 //!   nothing is asked, even when the last status the helm kept still reads working (a terminal that went missing
 //!   leaves the last definite status in place). It is drawn only when the conversation can be resumed. **Replace**
 //!   asks its inline question in the card, unless Skip session confirmations is on, through `replace::begin` and `confirm` as the row and the header do.
-//!   A legacy launch (a session from before launch kinds) cannot be replaced as it is, so its card offers the
-//!   launcher's Replace with in Replace's place, as the old card did; once the launcher opens, the sidebar shows
+//!   A legacy launch (a session from before launch kinds) or a launch naming a retired agent cannot be copied,
+//!   so its card offers the launcher's Replace with in Replace's place. Once the launcher opens, the sidebar shows
 //!   Sessions in place of the Hosts panel, a New handoff like the header's Replace with… (`super::header`). Restart
 //!   and Replace start a session, so they wait for a host change as the header's and the row's do
 //!   (`session_list::menu::launch_wait`). Replace with opens the launcher, so it waits whenever the launcher cannot
@@ -58,8 +56,8 @@
 
 use std::collections::HashSet;
 
+use farhelm_proto::SessionStatus;
 use farhelm_proto::ui_channel::SessionRow;
-use farhelm_proto::{RestartOffer, SessionLaunch, SessionStatus};
 use gpui::{
     AnyElement, App, BorrowAppContext as _, Context, FocusHandle, Global, InteractiveElement as _,
     IntoElement, ParentElement, Role, Styled, Subscription, WeakEntity, Window, div, px, relative,
@@ -264,22 +262,20 @@ pub(crate) fn asks(key: &str, cx: &App) -> bool {
     question(key, cx).is_some_and(|question| question.is_open(cx))
 }
 
-/// Whether `row`'s card offers the launcher's Replace with in place of plain Replace: only for a row that says its
-/// launch is legacy, which plain Replace cannot copy as it is (the old card's `card_offers_replace_with`).
+/// Launches that can't be copied need an explicit edit in Replace with before the user can start over.
 fn offers_replace_with(row: &SessionRow) -> bool {
-    matches!(row.info.launch, SessionLaunch::Legacy { .. })
+    replace::unavailable(row).is_some()
 }
 
 /// Name the reason the pane has no terminal and what each recovery action does. An interrupted session keeps the
 /// explanation about a reboot or update. The missing-terminal report does not identify a cause.
 /// A hook setup error stays separate from the card's recovery instructions when it is drawn.
 fn text(row: &SessionRow) -> HostSentence {
-    let offer = row.info.restart_offer;
     let lead = match row.info.status {
         SessionStatus::Interrupted if row.info.launch.is_shell() => {
             "A host reboot or a Farhelm update ended this session's shell"
         }
-        SessionStatus::Interrupted if offer.can_restart() => {
+        SessionStatus::Interrupted if restart::offered(row) => {
             "A host reboot or a Farhelm update ended this session's agent; it needs an intentional restart"
         }
         SessionStatus::Interrupted => {
@@ -290,10 +286,19 @@ fn text(row: &SessionRow) -> HostSentence {
              never started, or could not be found on its host"
         }
     };
-    // The source's launch kind determines which Replace action the card can actually offer.
-    let legacy = offers_replace_with(row);
-    let replace = if legacy { "Replace with" } else { "Replace" };
-    let restart = if offer.can_restart() {
+    if let Some(agent) = replace::retired_agent(row) {
+        let name = agent.display_name();
+        let reason = replace::RETIRED_AGENT_REASON;
+        return HostSentence::new("session-recovery-reason").text(format!(
+            "{lead}. This {name} session can't restart. {reason}."
+        ));
+    }
+    let replace = if offers_replace_with(row) {
+        "Replace with"
+    } else {
+        "Replace"
+    };
+    let restart = if restart::offered(row) {
         "Restart or "
     } else {
         ""
@@ -301,17 +306,7 @@ fn text(row: &SessionRow) -> HostSentence {
     let sentence = HostSentence::new("session-recovery-reason").text(format!(
         "{lead}. Farhelm will wait for you to choose {restart}{replace} — "
     ));
-    let sentence = if !legacy || offer.can_restart() {
-        restart::offer_clause(sentence, row, true, false)
-    } else if offer == RestartOffer::NotCaptured {
-        let start_over = "Replace with opens the launcher with its command to start it over";
-        restart::not_captured_clause(sentence, &row.info, true, start_over, false)
-    } else {
-        sentence.text(
-            "this session was created before launch kinds, so it cannot resume, and Replace with opens the launcher with its command to start it over",
-        )
-    };
-    sentence
+    restart::offer_clause(sentence, row, true, false)
         .text(".")
         .text(restart::feedback_note(&row.info, true))
 }
@@ -465,7 +460,7 @@ pub(crate) fn draw(
             .help_below()
             .tier(Tier::Primary)
             // The visible word matches the text's "Restart or Replace"; the name keeps the conversation's promise.
-            .accessible_name(restart::offer_label(row.info.restart_offer))
+            .accessible_name(restart::offer_label(row))
             .busy(wait.is_some())
             .disabled(busy || asking)
             .on_click(move |_, _, cx| restart_from_card(captured.as_ref(), cx))
@@ -474,6 +469,12 @@ pub(crate) fn draw(
     }
     let replace_button = if offers_replace_with(row) {
         let captured = action.clone();
+        // As in the header's split menu, the launcher can wake a resumable environment but can't open while
+        // the environment is changing or being deleted.
+        let launcher_wait = session_list::environment::of_key(key, cx)
+            .filter(|host| !host.permits_launch_preparation())
+            .map(|_| "Wait for this host to connect")
+            .or(launcher_wait);
         Button::new(
             "session-card-replace-with",
             "Replace with",
@@ -491,7 +492,10 @@ pub(crate) fn draw(
         // path.
         .on_click(move |_, window, cx| {
             if let Some(target) = captured.as_ref().and_then(ShownAction::shown)
-                && target.allows(cx, offers_replace_with)
+                && local_state::selected(cx).as_deref() == Some(target.key.as_str())
+                && target.allows(cx, |row| {
+                    shows_row(&target.key, row, cx) && offers_replace_with(row)
+                })
                 && launcher::entry::open_replace_with(&target.key, window, cx)
             {
                 session_list::show_sessions(window, cx);
@@ -661,9 +665,10 @@ mod tests {
         serde_json::from_value(entry).unwrap()
     }
 
-    /// A legacy launch, as the helm writes one for a session from before launch kinds.
-    fn legacy() -> Value {
-        json!({"kind": "legacy", "invocation": "claude", "agent_kind": "claude", "resume_template": null})
+    /// The supervisor can offer Resume or report a missing capture only when the old session kept a resume command.
+    fn legacy(has_resume: bool) -> Value {
+        let resume = has_resume.then_some(["claude", "--resume", "{conversation}"]);
+        json!({"kind": "legacy", "invocation": "claude", "agent_kind": "claude", "resume_template": resume})
     }
 
     /// The card's words are the only place an interrupted session says why it has no terminal and what each choice
@@ -707,26 +712,26 @@ mod tests {
             )
         );
         assert_eq!(
-            text(&row("resume", "claude", Some(legacy()))),
+            text(&row("resume", "claude", Some(legacy(true)))),
             format!(
                 "{ended}; it needs an intentional restart. Farhelm will wait for you to choose Restart or Replace with \
                  — restarting resumes this session's own conversation."
             )
         );
         assert_eq!(
-            text(&row("not_captured", "claude", Some(legacy()))),
+            text(&row("not_captured", "claude", Some(legacy(true)))),
             format!(
                 "{ended}. Farhelm will wait for you to choose Replace with — Farhelm never captured this Claude \
                  session's conversation, so Restart can't resume it; Replace with opens the launcher with its command \
                  to start it over. (If you expected Restart here, please send feedback from the Help (?) menu.)"
             )
         );
-        let other = text(&row("no_resume_command", "claude", Some(legacy())));
+        let other = text(&row("no_resume_command", "claude", Some(legacy(false))));
         assert_eq!(
             other,
             format!(
-                "{ended}. Farhelm will wait for you to choose Replace with — this session was created before launch \
-                 kinds, so it cannot resume, and Replace with opens the launcher with its command to start it over."
+                "{ended}. Farhelm will wait for you to choose Replace with — this session has no stored resume \
+                 command. Use Replace with… to start it over."
             )
         );
         assert!(!other.contains("Replace starts it over"));

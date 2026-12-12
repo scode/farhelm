@@ -3,9 +3,9 @@
 //! `DELETE /api/templates/{name}`.
 //!
 //! Templates belong to the helm, one catalog for every host it manages. The
-//! helm checks only a template's shape when storing it (a usable name,
-//! fields of a bounded size, editable commands with whole unquoted
-//! placeholders, no unknown field). Whether its fields apply is decided
+//! helm checks a template's shape when storing it, including refusing a
+//! retired agent type. Older definitions are listed as stored so the user
+//! can fix or delete them. Whether the other fields apply is decided
 //! when it is applied, against the launcher as it is then
 //! (`farhelm_proto::launcher::apply_template`). Writes come from these routes
 //! and from an agent's `farhelm agent template` verbs, which share
@@ -212,6 +212,96 @@ pub(crate) async fn remove_template(
 mod tests {
     use crate::rest_harness;
     use tower::ServiceExt;
+
+    /// An old client can still submit a Cursor choice on either tab. Refusing
+    /// that save must leave the definition and its shortcuts available for
+    /// repair. Deleting an incompatible template must clear its bindings as usual.
+    #[farhelm_testtrace::test]
+    async fn saved_cursor_templates_stay_readable_until_repaired_or_deleted() {
+        use crate::store::TemplateBindings;
+        use axum::http::StatusCode;
+        use serde_json::json;
+
+        let harness = rest_harness::idle_helm().await;
+        let agent = json!({"kind":"agent", "agent":"cursor", "permissions":null});
+        let command = json!({
+            "kind":"command", "agent":"cursor", "command":"tool {farhelm_args}", "yolo":false
+        });
+        // Seed below the save check, as if the helm had just been upgraded.
+        let stored = json!([
+            {"name":"launch", "fields":agent},
+            {"name":"tool", "fields":command},
+        ]);
+        for template in stored.as_array().unwrap() {
+            harness
+                .store
+                .put_launch_template(serde_json::from_value(template.clone()).unwrap())
+                .await
+                .unwrap();
+        }
+        harness
+            .store
+            .update_preferences(
+                serde_json::from_value(json!({
+                    "quick_launch_template":"tool", "template_shortcuts":{"1":"launch","2":"tool"}
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bindings =
+            TemplateBindings::from_preferences(&harness.store.preferences().await.unwrap());
+        assert_eq!(bindings.quick_launch.as_deref(), Some("tool"));
+        assert_eq!(bindings.keys["1"], "launch");
+        assert_eq!(bindings.keys["2"], "tool");
+        let (status, listed) = request(&harness, "GET", "/api/templates", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(listed["templates"], stored);
+
+        for (path, mut edit) in [
+            ("/api/templates/launch", agent),
+            ("/api/templates/tool", command),
+        ] {
+            edit["name"] = json!("edited");
+            let (status, body) = request(&harness, "PUT", path, Some(edit)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            let reason = body.to_string();
+            assert!(
+                reason.contains("Cursor") && reason.contains("agent type"),
+                "{reason}"
+            );
+        }
+        let (_, after) = request(&harness, "GET", "/api/templates", None).await;
+        assert_eq!(after, listed);
+        assert_eq!(
+            TemplateBindings::from_preferences(&harness.store.preferences().await.unwrap()),
+            bindings
+        );
+
+        let repaired = json!({"kind":"agent", "agent":"claude", "permissions":null});
+        let (status, body) = request(
+            &harness,
+            "PUT",
+            "/api/templates/launch",
+            Some(repaired.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["fields"], repaired);
+        let (status, body) = request(&harness, "DELETE", "/api/templates/tool", None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (_, after) = request(&harness, "GET", "/api/templates", None).await;
+        assert_eq!(
+            after["templates"],
+            json!([{"name":"launch","fields":repaired}])
+        );
+        let remaining = harness.store.preferences().await.unwrap();
+        assert_eq!(remaining.quick_launch_template, None);
+        assert_eq!(
+            remaining.template_shortcuts,
+            std::collections::BTreeMap::from([("1".into(), "launch".into())])
+        );
+    }
 
     /// Base keeps the pre-feature stored shape, including after an explicit
     /// agent edit back from Fixed. The PUT reply must match storage so the

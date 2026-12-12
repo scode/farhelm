@@ -214,9 +214,15 @@ visible with a message: change or remove it before saving. A stored template tha
 but has no saved tab choice opens with that tab chosen and marked as **Unsaved changes**. Saving stores that choice;
 leaving without saving does not ask, and the template keeps applying as before.
 
+If **Agent type** shows **Cursor (not offered)**, choose another agent or remove the field with **✕** before
+saving. For a command, [check the command and its permissions](/docs/agents/cursor/#start-another-session) too.
+The template keeps its shortcuts, but you can't apply it, even with [quick launch](#quick-launch), until you fix it.
+A sequence that includes it applies nothing, even if a later template picks another agent.
+
 **Delete** removes a template immediately. The **Undo** notice lasts about ten seconds while Templates stays open;
 choose it to restore the template, provided another template has not taken its name. An older template that no longer
-meets today's rules for saving shows **Delete permanently** instead, and cannot be restored.
+meets today's rules for saving, including one that still selects Cursor, shows **Delete permanently** instead,
+and cannot be restored.
 
 A session remembers the choices it was launched with, not which templates supplied them, so editing or deleting a
 template never changes a session that already started from it.

@@ -23,7 +23,7 @@
 //! while every shipped `farhelm agent` command fails or marks the wrong
 //! row as the asker's own.
 //!
-//! This module therefore injects NOTHING: it starts the products (the
+//! The ordinary cases start the products (the
 //! helm through `run_embedded`, whose startup sequence is the one the
 //! desktop app's helm runs), creates
 //! a session (or two) through the helm's own API, and runs the built
@@ -31,7 +31,9 @@
 //! given — both the two read-only listings (`hosts`/`sessions`) and, in
 //! this file's second test, the three lifecycle verbs
 //! (`rename`/`stop`), each verified against the real,
-//! post-mutation state the desktop app's own REST call would see.
+//! post-mutation state the desktop app's own REST call would see. The
+//! upgrade case seeds the supervisor directly with launches a previous
+//! helm could send, then starts the same real stack on its state.
 //!
 //! # Why no terminal is opened on the asking session
 //!
@@ -40,11 +42,12 @@
 //! screen. Until protocol 73 it asked the connection holding a terminal
 //! attachment to the asking session instead, and these tests opened one
 //! (and retried their first command until the attachment had landed). They
-//! now open none, so every command here is also a real-stack check that an
+//! now leave none open during the relay, so every command here is also a real-stack check that an
 //! agent in a session nobody is looking at gets answered. No readiness wait
-//! is needed either: each asking session is created through the helm's own
-//! API, which travels on the helm's host connection, so that connection has
-//! declared itself and registered before any agent command runs.
+//! is needed after the asking session is created through the helm's own
+//! API or seen live in its listing after adoption. Both travel on the
+//! helm's host connection, so that connection has declared itself and
+//! registered before any agent command runs.
 
 use crate::harness::*;
 use crate::structured_launches::{fake_harness, observed_argv_in_state};
@@ -237,10 +240,16 @@ fn agent_command_builder(
     token: &str,
     socket: &std::path::Path,
 ) -> std::process::Command {
+    let mut command = session_command(session, token, socket);
+    command.arg("agent").args(args);
+    command
+}
+
+/// `spawn` and `agent` authenticate with the same session-local credentials.
+/// Only the child sees the supervisor's socket and the bare session id.
+fn session_command(session: &str, token: &str, socket: &std::path::Path) -> std::process::Command {
     let mut command = std::process::Command::new(farhelm_bin());
     command
-        .arg("agent")
-        .args(args)
         .env(
             farhelm_supervisor::launch::SESSION_ID_ENV_VAR,
             bare_session_id(session),
@@ -567,6 +576,312 @@ async fn agent_command_args(
     String::from_utf8(output.stdout).expect("the command's stdout is UTF-8")
 }
 
+/// A command that declared Cursor can still raise the advisory YOLO warning.
+/// Leave the fake agent's echo above its prompt where the footer reader looks,
+/// so the next supervisor can sample it even if this one never did.
+async fn saved_cursor_command(h: &Harness, cwd: &str) -> SessionInfo {
+    let launch = declared_command(
+        &fixture_cmd("fake-agent --script basic {farhelm_args}"),
+        LaunchHarness::Cursor,
+        None,
+    );
+    let command = h
+        .client
+        .create_session_with_extras(
+            cwd,
+            launch.clone(),
+            Some("saved command".into()),
+            80,
+            ROWS,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(command.launch, launch);
+    assert_eq!(command.launch.yolo(), Some(false));
+    assert!(!command.screen_yolo);
+    wait_for_agent_ready(h, &command.id).await;
+    let (channel, _, mut stream) = h.client.attach_live(&command.id, 80, ROWS).await.unwrap();
+    crate::structured_launches::assert_live_exchange(&h.client, channel, &mut stream, &command.id)
+        .await;
+    h.client
+        .send_keys(channel, b"Run Everything\r".to_vec())
+        .await;
+    wait_for(
+        &mut stream,
+        &mut Vec::new(),
+        &agent_echo("Run Everything"),
+        20,
+    )
+    .await;
+    command
+}
+
+/// Older rows omit permissions entirely. The wire round trip in the first
+/// supervisor writes null for an absent choice. Restore the older spelling
+/// while neither supervisor owns the store so adoption tests the disk reader too.
+fn omit_saved_permission(state: &std::path::Path, session: &str) {
+    let db = farhelm_supervisor::db::open_private_existing(
+        &state.join("supervisor.db"),
+        "saved Cursor launch",
+    )
+    .unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE sessions SET session_launch = json_remove(session_launch, '$.selection.permissions')
+             WHERE id = ?1 AND json_type(session_launch, '$.selection.permissions') = 'null'",
+            [session],
+        ).unwrap(),
+        1,
+    );
+}
+
+/// Older instructions can still reach a running agent. Refuse with a remedy
+/// even if a GUI is available and nobody answers its approval cards.
+async fn assert_cursor_cli_refusal(
+    state: &std::path::Path,
+    session: &str,
+    args: &[&str],
+    remedy: &str,
+) {
+    let token = session_token(state, session).await;
+    let mut command = session_command(session, &token, &state.join("supervisor.sock"));
+    command.args(args);
+    let output =
+        command_output_before_deadline(command, tokio::time::Instant::now() + REAL_STACK_SETTLE)
+            .await
+            .expect("CLI child started before the deadline");
+    let refusal = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success()
+            && output.stdout.is_empty()
+            && refusal.contains("Cursor is no longer offered")
+            && refusal.contains(remedy),
+        "{args:?}: {output:?}",
+    );
+}
+
+/// An old helm could start either kind of Cursor session. After the supervisor
+/// adopts their terminals, both must remain usable alongside unrelated rows.
+/// The upgraded helm may neither copy these launches nor admit them afresh.
+/// Only a replacement the user explicitly edits may remove the source.
+#[farhelm_testtrace::test]
+async fn retired_cursor_sessions_survive_adoption_without_permitting_new_launches() {
+    use farhelm_proto::{AgentKind, RestartOffer, SessionLaunch, ui_channel::SessionList};
+    use serde_json::json;
+
+    let fixture = fake_harness();
+    let cwd = fixture.work().to_str().unwrap();
+    // The production supervisor must be able to adopt an unscoped launch.
+    // Seed unscoped rows explicitly so their later deletion never depends
+    // on a second systemd availability probe.
+    let h = harness_with_seams(SupervisorTimeouts::default(), scopeless_seams()).await;
+    let agent = crate::structured_launches::launch_saved_cursor(&h, &fixture).await;
+    let command = saved_cursor_command(&h, cwd).await;
+    let (ordinary, _work) = basic_session(&h).await;
+
+    let Harness {
+        client,
+        sup,
+        state,
+        _slot,
+    } = h;
+    retire_supervisor(state.path(), sup, client).await;
+    omit_saved_permission(state.path(), &agent.id);
+    let supervisor = supervisor_process_on_state(
+        state,
+        [
+            ("HOME", fixture.login_home_with_fake_path()),
+            ("SHELL", fixture.bash_shell()),
+        ],
+    )
+    .await;
+    let state = supervisor.state.path();
+    let helm = start_helm(state).await;
+    let client = helm.client();
+    await_local_host(&client, &helm.base).await;
+    let sessions = format!("{}/api/sessions", helm.base);
+    let listing = wait_for_listing_with(
+        || async { Ok(serde_json::from_value(get_json(&client, &sessions).await)?) },
+        45,
+        "all three adopted terminals idle and the command's permission footer recognized",
+        |list: &SessionList| {
+            list.sessions.len() == 3
+                && list
+                    .sessions
+                    .iter()
+                    .all(|row| row.info.status == SessionStatus::Idle)
+                && list
+                    .sessions
+                    .iter()
+                    .any(|row| bare_session_id(&row.info.id) == command.id && row.info.screen_yolo)
+        },
+    )
+    .await;
+    let adopted = |id: &str| {
+        &listing
+            .sessions
+            .iter()
+            .find(|row| bare_session_id(&row.info.id) == id)
+            .unwrap()
+            .info
+    };
+    assert_eq!(adopted(&ordinary.id).launch, ordinary.launch);
+    let asker = &adopted(&ordinary.id).id;
+    let store = SessionStore::open(&state.join("supervisor.db"), false)
+        .await
+        .unwrap();
+    let before = store.known_session_ids().await.unwrap();
+    let history_url = format!(
+        "{}/api/launch-history?host={}",
+        helm.base, listing.sessions[0].host
+    );
+    let templates_url = format!("{}/api/templates", helm.base);
+    let history = get_json(&client, &history_url).await;
+    let templates = get_json(&client, &templates_url).await;
+    let _gui = hold_gui_socket(&helm, &helm.secret, "/api/ui").await;
+
+    for saved in [&agent, &command] {
+        let source = adopted(&saved.id);
+        assert_eq!(source.launch, saved.launch);
+        assert_eq!(source.launch.agent_kind(), AgentKind::Generic);
+        assert_eq!(source.restart_offer, RestartOffer::NoConversationReporting);
+        assert_cursor_cli_refusal(
+            state,
+            asker,
+            &[
+                "agent",
+                "restart",
+                "--session",
+                &source.id,
+                "--stop-if-running",
+            ],
+            "another agent",
+        )
+        .await;
+        assert_cursor_cli_refusal(
+            state,
+            &source.id,
+            &[
+                "agent",
+                "clone",
+                "--source-session",
+                &source.id,
+                "--host",
+                "this machine",
+            ],
+            "Replace with",
+        )
+        .await;
+        assert_cursor_cli_refusal(
+            state,
+            &source.id,
+            &["spawn", "--cwd", cwd, "--inherit-agent"],
+            "--agent",
+        )
+        .await;
+        for (verb, body) in [
+            ("replace", json!({"confirm_yolo": true})),
+            ("restart", json!({"stop_if_running": true})),
+        ] {
+            let url = format!("{sessions}/{}/{verb}", source.id);
+            let (status, body) = post(&client, &url, body).await;
+            assert!(
+                status.is_client_error()
+                    && body.contains("Cursor is no longer offered")
+                    && body.contains("Replace with"),
+                "{url}: {status} {body}"
+            );
+        }
+        let live: SessionInfo =
+            serde_json::from_value(get_json(&client, &format!("{sessions}/{}", source.id)).await)
+                .unwrap();
+        assert_eq!(live.launch, saved.launch);
+        assert!(live.status.is_live());
+    }
+
+    // A caller can still name the retired type directly. A fresh intent key
+    // must not bypass admission, and a declared command is subject to it too.
+    for args in [
+        &[
+            "agent",
+            "create",
+            "--host",
+            "this machine",
+            "--cwd",
+            cwd,
+            "--agent",
+            "cursor",
+            "--idempotency-key",
+            "cursor-attempt",
+        ][..],
+        &["spawn", "--cwd", cwd, "--agent", "cursor"],
+    ] {
+        assert_cursor_cli_refusal(state, asker, args, "agent type").await;
+    }
+    // An agent writing a template can change the field but cannot remove it.
+    assert_cursor_cli_refusal(
+        state,
+        asker,
+        &[
+            "agent",
+            "template",
+            "create",
+            "old-agent",
+            "--agent",
+            "cursor",
+        ],
+        "Choose another --agent",
+    )
+    .await;
+    for body in [
+        json!({"cwd": cwd, "launch": {"harness": "cursor"}, "confirm_yolo": true}),
+        json!({"cwd": cwd, "command": {"agent": "cursor", "yolo": false,
+            "command": "cursor-agent --model 'user choice' {farhelm_args}"}}),
+    ] {
+        let (status, body) = post(&client, &sessions, body).await;
+        assert!(
+            status.is_client_error() && body.contains("Cursor is no longer offered"),
+            "{status}: {body}"
+        );
+    }
+    assert_eq!(store.known_session_ids().await.unwrap(), before);
+    assert_eq!(get_json(&client, &history_url).await, history);
+    assert_eq!(get_json(&client, &templates_url).await, templates);
+    let cards = get_json(&client, &format!("{}/api/approvals", helm.base)).await;
+    assert_eq!(cards["approvals"], json!([]));
+
+    // The old argv must still be in the terminal history and the same
+    // generation must answer a fresh probe after all those refusals.
+    let argv = observed_argv_in_state(state, &agent.id, 1).await;
+    assert!(argv.contains("old-chat"), "{argv}");
+
+    // The executable's name has no special meaning in a plain command.
+    // Generation two of this fixture proves the edited command actually ran.
+    let source = adopted(&command.id);
+    let text = "cursor-agent --model 'user choice'";
+    let (status, body) = post(
+        &client,
+        &format!("{sessions}/{}/replace", source.id),
+        json!({
+            "with": {"cwd": cwd, "title": source.title, "cols": WIDE_COLS, "rows": ROWS,
+                "command": {"command": text, "yolo": false}}
+        }),
+    )
+    .await;
+    assert!(status.is_success(), "{body}");
+    let replacement: SessionInfo = serde_json::from_str(&body).unwrap();
+    assert_ne!(replacement.id, source.id);
+    assert_eq!(replacement.title, source.title);
+    assert_eq!(replacement.launch, SessionLaunch::plain_command(text));
+    assert!(!store.has_session_row(&command.id).await.unwrap());
+    let argv = observed_argv_in_state(state, &bare_session_id(&replacement.id), 2).await;
+    assert_eq!(
+        shell_words::split(&argv).unwrap(),
+        ["--model", "user choice"]
+    );
+}
+
 /// The catalog supplies both start commands and the reporting flag. A CLI named start follows the host's YOLO
 /// rule, and after deletion only the already compiled session can restart on its reported conversation.
 #[farhelm_testtrace::test]
@@ -631,6 +946,7 @@ while read -r ignored; do :; done
             .any(|line| line.starts_with("acme-code ") && line.contains("Acme Code"))
     );
     assert!(!visible.contains(command.to_str().unwrap()));
+    assert!(!visible.to_lowercase().contains("cursor"), "{visible}");
     let json = agent_command_args(&["agents", "--json"], &asker.id, &token, &socket).await;
     let discovery: serde_json::Value = serde_json::from_str(&json).unwrap();
     let asking: farhelm_proto::SessionRef = asker.id.parse().unwrap();
@@ -647,7 +963,6 @@ while read -r ignored; do :; done
     assert_eq!(
         ids,
         [
-            "cursor",
             "codex",
             "claude",
             "muse",
@@ -663,12 +978,13 @@ while read -r ignored; do :; done
             "acme-code"
         ]
     );
-    assert!(agents[..13].iter().all(|agent| agent["kind"] == "built_in"));
-    assert_eq!(agents[1]["supports_named_conversation"], true);
-    assert_eq!(agents[1]["supports_initial_prompt"], true);
+    let (custom, built_ins) = agents.split_last().unwrap();
+    assert!(built_ins.iter().all(|agent| agent["kind"] == "built_in"));
+    assert_eq!(built_ins[0]["supports_named_conversation"], true);
+    assert_eq!(built_ins[0]["supports_initial_prompt"], true);
     assert_eq!(
-        agents[13],
-        serde_json::json!({
+        custom,
+        &serde_json::json!({
             "id": "acme-code", "kind": "custom", "display_name": "Acme Code",
             "supports_named_conversation": true, "supports_initial_prompt": false,
             "supports_model": true, "supports_effort": true,
@@ -785,6 +1101,7 @@ while read -r ignored; do :; done
         assert!(
             refusal.contains("\"cluade\"")
                 && refusal.contains("built-in types are")
+                && !refusal.contains("cursor")
                 && refusal.contains("registered custom agents are acme-code"),
             "{args:?}: {refusal}"
         );

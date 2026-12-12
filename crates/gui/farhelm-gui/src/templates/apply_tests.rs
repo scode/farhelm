@@ -846,6 +846,49 @@ fn a_retired_container_template_is_refused_and_changes_nothing() {
 // Refusals
 // ---------------------------------------------------------------------------------------------------------------------
 
+/// A later valid agent must never mask a retired one. Both forms of the old choice refuse
+/// the whole sequence, including earlier changes to unrelated fields.
+#[test]
+fn a_cursor_template_refuses_the_batch_even_when_overridden() {
+    let fixture = Fixture::new();
+    for kind in [LauncherKind::Agent, LauncherKind::Command] {
+        let mut draft = new_draft();
+        let before = draft.clone();
+        let step = |name, agent| {
+            template(
+                name,
+                TemplateFields {
+                    kind: Some(kind),
+                    agent: Some(agent),
+                    ..TemplateFields::default()
+                },
+            )
+        };
+        let first = template(
+            "folder",
+            TemplateFields {
+                destination: Some(TemplateDestination::Folder("/other".into())),
+                ..TemplateFields::default()
+            },
+        );
+        let refusal = fixture
+            .apply(
+                &mut draft,
+                &[
+                    first,
+                    step("old", LaunchHarness::Cursor),
+                    step("later", LaunchHarness::Claude),
+                ],
+            )
+            .unwrap_err();
+        assert!(
+            refusal.contains("old") && refusal.contains("Cursor") && refusal.contains("agent type"),
+            "{refusal}"
+        );
+        assert_eq!(draft, before);
+    }
+}
+
 /// A template whose field does not apply is refused naming the field, and nothing from it is applied (R-94924). Within
 /// a batch, a later refusal takes back nothing because nothing was applied yet: one press, one pick or one completed
 /// sequence is one refusal unit.

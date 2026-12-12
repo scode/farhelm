@@ -84,6 +84,147 @@ fn unresumable(key: &'static str) -> super::tests::Fixture {
     ended(key).restart_offer("not_captured")
 }
 
+/// Neither an agent selection nor a command declaration can be copied after retirement. An undeclared
+/// command running the same program by name must still get its ordinary guarded Replace.
+/// Exercise both the disabled button and what happens when the user marks that third session too.
+fn cursor_batch(cx: &mut TestAppContext, skip: bool) {
+    let plain = ended("c")
+        .launch(json!({"kind": "command", "command": "cursor-agent", "yolo": false, "agent": null, "resume": null}))
+        .agent_kind("generic")
+        .restart_offer("no_conversation_reporting");
+    let (mut fake, list, cx) = open_list(
+        cx,
+        snapshot(
+            &[
+                (ended("a").cursor_agent(), 0),
+                (ended("b").cursor_command(), 0),
+                (plain, 0),
+            ],
+            skip,
+        ),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"));
+    let help = hover_help(cx, START_ID).expect("the unavailable action explains why");
+    assert!(
+        help.contains("no longer offers") && help.contains("Replace with"),
+        "{help}"
+    );
+    test_support::click(cx, START_ID);
+    test_support::settle(cx);
+    assert!(settle_queries(&mut fake).is_empty());
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+
+    mark(cx, &["session-row-c"]);
+    assert_eq!(count(cx).as_deref(), Some("3 marked"));
+    assert_eq!(hover_help(cx, START_ID).as_deref(), Some(START_HELP));
+    test_support::click(cx, START_ID);
+    test_support::settle(cx);
+    let sent = settle_queries(&mut fake);
+    assert_eq!(paths(&sent), ["/api/sessions/c/replace"]);
+    assert_eq!(field(&sent[0], "only_if_nothing_alive"), json!(true));
+    for id in ["session-outcome-a", "session-outcome-b"] {
+        let line = label_of(cx, id).expect("the omitted session gets its own refusal");
+        assert!(
+            line.contains("no longer offers") && line.contains("Replace with"),
+            "{line}"
+        );
+    }
+    fake.reply(sent[0].id, 409, Some(json!("refused")));
+    test_support::settle(cx);
+    assert!(settle_queries(&mut fake).is_empty());
+    for key in ["a", "b"] {
+        assert!(
+            super::marking_tests::stored(&list, key, cx),
+            "{key} keeps its mark"
+        );
+    }
+    assert!(!super::marking_tests::stored(&list, "c", cx));
+}
+
+/// Even an ended session with no tabs, normally safe for the batch to replace, needs an explicit new agent choice.
+#[gpui::test]
+fn cursor_bulk_replace_is_refused_with_confirmations(cx: &mut TestAppContext) {
+    cursor_batch(cx, false);
+}
+
+/// Skipping the destructive question grants no permission to choose a replacement agent for the user.
+#[gpui::test]
+fn cursor_bulk_replace_is_refused_even_when_confirmations_are_skipped(cx: &mut TestAppContext) {
+    cursor_batch(cx, true);
+}
+
+/// Skipping questions can't recover missing launch choices. Even then, a legacy session can resume if it kept
+/// a resume command and captured its conversation. Only that session should start and lose its mark.
+#[gpui::test]
+fn a_batch_can_resume_a_legacy_session_but_never_copies_one(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open_list(
+        cx,
+        snapshot(
+            &[
+                (ended("a").legacy_claude(false), 0),
+                (ended("b").legacy_claude(true), 0),
+            ],
+            true,
+        ),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    assert_eq!(count(cx).as_deref(), Some("1 marked"));
+    let help = hover_help(cx, START_ID).expect("the disabled batch explains why");
+    assert!(
+        help.contains("before launch kinds") && help.contains("Replace with"),
+        "{help}"
+    );
+    test_support::click(cx, START_ID);
+    test_support::settle(cx);
+    assert!(settle_queries(&mut fake).is_empty());
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+
+    mark(cx, &["session-row-b"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"));
+    test_support::click(cx, START_ID);
+    test_support::settle(cx);
+    let sent = settle_queries(&mut fake);
+    assert_eq!(paths(&sent), ["/api/sessions/b/restart"]);
+    let line = label_of(cx, "session-outcome-a").expect("the omitted session gets its own refusal");
+    assert!(
+        line.contains("before launch kinds") && line.contains("Replace with"),
+        "{line}"
+    );
+    fake.reply(sent[0].id, 200, Some(json!({})));
+    test_support::settle(cx);
+    assert!(settle_queries(&mut fake).is_empty());
+    assert!(super::marking_tests::stored(&list, "a", cx));
+    assert!(!super::marking_tests::stored(&list, "b", cx));
+}
+
+/// A disabled batch can't show its per-row refusals. Its help must explain both the retired agent and the
+/// second session whose Replace would end a running tab.
+#[gpui::test]
+fn a_disabled_batch_explains_both_a_retired_agent_and_a_live_tab(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(
+            &[(ended("a").cursor_agent(), 0), (unresumable("b"), 1)],
+            false,
+        ),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"));
+    let help = hover_help(cx, START_ID).expect("the unavailable action explains why");
+    for words in ["Replace with", "no longer offers", "something running"] {
+        assert!(help.contains(words), "{help}");
+    }
+    test_support::click(cx, START_ID);
+    test_support::settle(cx);
+    assert!(settle_queries(&mut fake).is_empty());
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+    assert_eq!(label_of(cx, "session-outcome-b"), None);
+}
+
 /// Where the element drawn under `id` starts, as (top, left) in pixels: its place in reading order, since the bar wraps
 /// its controls onto a second line in a narrow sidebar.
 fn place(cx: &mut VisualTestContext, id: &'static str) -> (f32, f32) {

@@ -1127,6 +1127,17 @@ retired: R-EPPK8
 - 2026-12-11 (R-P2FZ3): the summary now also says a fold the user changes stays as they left it, an obligation only the
   detail had stated; no change of meaning; source: the landing spec-compliance review of the `acp-prompt-alignment`
   plan, fixed by the landing monitor
+- 2026-12-11 (R-GGZXH, R-WQSFF, R-HPYP7, R-1F3HD, R-0TFT7, R-26DT9, R-QD59H): in the `remove-cursor` plan the maintainer
+  approved removing Cursor from the eleven built-in agent types confirmed on 2026-12-08, retiring its model and
+  permission choices. Existing sessions and saved choices stay readable. Recovery of a previously accepted create can
+  still use its original Cursor launch.
+- 2026-12-11 (R-6W088, R-ZZXEG, R-BA5NJ, R-P3M2C, R-89YGK): the maintainer approved a compatibility exception in the
+  `remove-cursor` plan. The helm refuses new launches, copies and template writes that select or declare Cursor, even
+  for agents taught that choice by an earlier release.
+
+retired: R-1F3HD
+
+retired: R-0TFT7
 
 ## Agent CLI
 

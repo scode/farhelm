@@ -1146,10 +1146,17 @@ impl Editor {
     /// draft could. The mark is judged on the stored name, eligibility on the draft, as the old editor judged them.
     fn quick_state(&self, bindings: &Bindings, palette: &Palette) -> impl IntoElement {
         let text = match self.previous.as_deref() {
+            // Even after the user repairs the draft, the shortcut still points to the stored template until Save.
+            Some(previous) if bindings.is_marked(previous) && self.baseline.fields.agent.is_some_and(|agent| agent.is_retired()) => {
+                "⚡ Quick launch is still marked. Save a corrected template before using it.".to_owned()
+            }
             Some(previous) if bindings.is_marked(previous) => format!(
                 "⚡ Quick launch: {} starts a session from this saved template.",
                 super::QUICK_LAUNCH_SHORTCUT_NAME
             ),
+            _ if self.draft.fields.agent.is_some_and(|agent| agent.is_retired()) => {
+                "Change or remove the agent type before using quick launch.".to_owned()
+            }
             _ if quick_launch_eligible(&self.draft.fields) => {
                 "Not the quick launch. The ⚡ in the list makes it one.".to_owned()
             }

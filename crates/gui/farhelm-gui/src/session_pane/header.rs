@@ -209,19 +209,6 @@ impl Action {
         }
     }
 
-    /// Whether the action on `row` would start a session now, and so waits for a host change ([`menu::launch_wait`]).
-    /// A Restart that cannot resume does not: it keeps its own reason, which outlasts the change. Exhaustive, so a new
-    /// action decides.
-    fn would_launch(self, row: &SessionRow) -> bool {
-        match self {
-            Action::Restart => restart::offered(row),
-            Action::Replace => true,
-            // Clone opens the launcher rather than starting a session, and waits while the launcher cannot open,
-            // which covers a host change already (`menu::launcher_wait`).
-            Action::Stop | Action::Clone | Action::Delete => false,
-        }
-    }
-
     /// Delete is the one destructive action, so it alone is in the danger tier; the rest are neutral.
     fn tier(self) -> Tier {
         match self {
@@ -349,8 +336,8 @@ impl Choices {
     /// `split`'s choices for the session `key`, listed as `row`, with `launcher_wait` saying why the launcher cannot
     /// open now, if it cannot ([`menu::launcher_wait`]). Restart's plain choice is unavailable when the session cannot
     /// resume, and its variant when the launcher says why it is not offered
-    /// ([`entry::restart_with_unavailable`]) or cannot open; Replace's plain choice is offered, and its
-    /// variant only while the launcher can open. Both plain choices also wait for a host change
+    /// ([`entry::restart_with_unavailable`]) or cannot open. A legacy launch or retired agent blocks plain Replace
+    /// but the launcher can still open to edit the saved choice. Both plain choices also wait for a host change
     /// ([`menu::launch_wait`]), as the main parts do. An unavailable choice's description is its reason; the others
     /// keep the menu's own wording. A host error stays a host part for the description and its tooltip.
     fn of(
@@ -392,20 +379,23 @@ impl Choices {
                     ),
                 }
             }
-            Split::Replace => Choices {
-                plain_unavailable: wait.is_some(),
-                with_unavailable: launcher_wait.is_some(),
-                plain_description: wait
-                    .unwrap_or(if row.info.launch.is_shell() {
-                        "Start a fresh shell with the same settings"
-                    } else {
-                        "Swap this session for a fresh conversation with the same settings"
-                    })
-                    .into(),
-                with_description: launcher_wait
-                    .unwrap_or("Edit the settings, then swap this session for a new one")
-                    .into(),
-            },
+            Split::Replace => {
+                let wait = wait.or_else(|| replace::unavailable(row));
+                Choices {
+                    plain_unavailable: wait.is_some(),
+                    with_unavailable: launcher_wait.is_some(),
+                    plain_description: wait
+                        .unwrap_or(if row.info.launch.is_shell() {
+                            "Start a fresh shell with the same settings"
+                        } else {
+                            "Swap this session for a fresh conversation with the same settings"
+                        })
+                        .into(),
+                    with_description: launcher_wait
+                        .unwrap_or("Edit the settings, then swap this session for a new one")
+                        .into(),
+                }
+            }
         }
     }
 
@@ -1106,11 +1096,13 @@ fn action_button(
     let captured = shown.action.clone();
     let row = shown.row;
     let offer = shown.offer;
-    // A launch waiting for a host change says why in place of what it does, and so does Clone while the launcher
-    // cannot open.
+    // A launch waiting for a host change says so. An unavailable Restart keeps its own explanation, which
+    // outlasts the host change. Clone only needs to be able to open the launcher.
     let wait = match action {
         Action::Clone => offer.launcher_wait,
-        _ => offer.launch_wait.filter(|_| action.would_launch(row)),
+        Action::Replace => offer.launch_wait.or_else(|| replace::unavailable(row)),
+        Action::Restart => offer.launch_wait.filter(|_| restart::offered(row)),
+        Action::Stop | Action::Delete => None,
     };
     let help = wait.map_or_else(
         || hover_help(action, row, shown.skipped),
@@ -1170,7 +1162,7 @@ fn action_button(
     match action {
         // Busy rather than disabled while waiting, so the reason in the hover help stays reachable.
         Action::Restart => button
-            .accessible_name(restart::offer_label(row.info.restart_offer))
+            .accessible_name(restart::offer_label(row))
             .busy(!restart::offered(row) || wait.is_some())
             .disabled(offer.busy || frozen),
         Action::Replace => button.busy(wait.is_some()).disabled(offer.busy || frozen),

@@ -2,7 +2,7 @@
 summary = "The CLI agents are taught: farhelm spawn and farhelm agent verbs, listings, instructions, the relay client."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor"]
 wire_depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-supervisor/src/service"]
-implements = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","open-url-and-tunnels","agent-integration","session-identity","sessions-restart","templates-quick-launch"]
+implements = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","open-url-and-tunnels","agent-integration","session-identity","sessions-restart","templates-quick-launch","harness-cursor","session-creation"]
 
 [[owns]]
 path = "crates/farhelm/src/agent_client.rs"
@@ -201,9 +201,8 @@ here add the command-line surface on top of them. Agents are taught this surface
 **Across versions**
 
 - R-ZZXEG: What agents were taught (`farhelm spawn`, the `farhelm agent` verbs, their flags and aliases, and the output
-  agents are told to read) is part of the cross-version surface newer binaries keep accepting; breaks already decided
-  stay as they were (the refusals above, and R-8TTK1's exception in detail), and a new retirement is a decision to
-  surface (R-V6CP2).
+  agents are told to read) is part of the cross-version surface newer binaries keep accepting. The exceptions are the
+  refusals above, R-8TTK1 and the Cursor refusals in R-6W088. A new retirement is a decision to surface (R-V6CP2).
 
 ## Rules
 
@@ -641,5 +640,8 @@ type once a later release makes that ID a built-in type's word (R-8TTK1).
 
 Why: the instructions pointer and `farhelm agent instructions` put that text in the agent's context, and in a resumed
 conversation's, so the agent keeps typing and parsing what it was told after the binary behind it has changed.
+
+An agent taught to choose Cursor gets a refusal with a remedy, including when it tries to save that choice in a template
+(R-6W088).
 
 enforced_by: review

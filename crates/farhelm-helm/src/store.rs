@@ -12985,37 +12985,39 @@ mod tests {
             "shells still show up in recent setups"
         );
 
-        let cursor = SessionInfo {
-            cwd: "/cursor".into(),
+        // The compiler resolves Goose's omitted permission to YOLO. History
+        // needs that effective value, but the next agent gets its own default.
+        let goose = SessionInfo {
+            cwd: "/goose".into(),
             creation_seq: Some(5),
             launch: crate::launches::compile(LaunchSelection {
-                harness: farhelm_proto::LaunchHarness::Cursor,
+                harness: farhelm_proto::LaunchHarness::Goose,
                 permissions: None,
                 wrapper_prefix: None,
                 ..user_origin.launch.agent_selection().unwrap().clone()
             })
-            .expect("compile Cursor using its default"),
-            ..session("cursor-origin", 103)
+            .expect("compile Goose using its default"),
+            ..session("goose-origin", 103)
         };
         store
             .record_create_history_with_destination(
                 host,
                 "identity-a",
-                &admitted_row(host, &cursor),
+                &admitted_row(host, &goose),
                 HistoryPaths {
-                    canonical_cwd: &cursor.cwd,
-                    display_cwd: &cursor.cwd,
+                    canonical_cwd: &goose.cwd,
+                    display_cwd: &goose.cwd,
                 },
                 None,
-                cursor.launch.agent_selection(),
+                goose.launch.agent_selection(),
             )
             .await
-            .expect("record a Cursor launch using its default");
+            .expect("record a Goose launch using its default");
         let recent = store.launch_history(host, "identity-a").await.unwrap();
         assert_eq!(
             recent
                 .iter()
-                .find(|entry| entry.cwd == "/cursor")
+                .find(|entry| entry.cwd == "/goose")
                 .unwrap()
                 .selection
                 .permissions,
@@ -13029,7 +13031,7 @@ mod tests {
                 .unwrap()
                 .remembered_permissions
                 .is_none(),
-            "Cursor's default must not preselect YOLO for another agent",
+            "Goose's default must not preselect YOLO for another agent",
         );
 
         let custom = SessionInfo {
@@ -13184,6 +13186,176 @@ mod tests {
                 "every released permission mode must survive the durable preference round trip"
             );
         }
+    }
+
+    /// A host may be offline for the entire upgrade. Its cached Cursor
+    /// sessions must still show up beside other sessions, with their last
+    /// status and original permissions. An omitted permission still counts
+    /// as YOLO. A screen warning leaves the user's command assertion alone.
+    #[farhelm_testtrace::test]
+    async fn cached_cursor_launches_survive_a_helm_restart() {
+        use farhelm_proto::{AgentKind, LaunchHarness, RestartOffer};
+        use serde_json::json;
+
+        let (dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "cache.example", "identity-a").await;
+        let other = session("other", 100);
+        assert!(
+            store
+                .remember_session(host, "identity-a", &admitted_row(host, &other))
+                .await
+                .unwrap()
+        );
+
+        // Plant the old JSON directly. Generating it with today's serializer
+        // would let a changed spelling pass both sides of a round trip.
+        let mut agent = json!({
+            "kind": "agent",
+            "selection": {"harness": "cursor", "model": null, "effort": null},
+            "start": ["cursor-agent", "--force", "{farhelm_args}"], "resume": null
+        });
+        let command = json!({
+            "kind": "command", "agent": "cursor", "command": "my-wrapper {farhelm_args}",
+            "yolo": false, "resume": null
+        });
+        for info in [
+            json!({
+                "id": "old-agent", "title": "old agent", "created_at": 101, "cwd": "/work",
+                "invocation": "cursor-agent --force", "launch": agent, "agent_kind": "generic",
+                "status": {"state": "interrupted"}, "restart_offer": "no_conversation_reporting"
+            }),
+            json!({
+                "id": "declared", "title": "declared command", "created_at": 101, "cwd": "/work",
+                "invocation": "my-wrapper {farhelm_args}", "launch": command, "agent_kind": "generic",
+                "status": {"state": "running"}, "restart_offer": "no_conversation_reporting",
+                "screen_yolo": true
+            }),
+        ] {
+            let id = info["id"].as_str().unwrap();
+            let inserted = store
+                .conn
+                .lock()
+                .execute(
+                    "INSERT INTO session_cache (host_id, session_id, created_at, info_json)
+                     VALUES (?1, ?2, 101, ?3)",
+                    rusqlite::params![host, id, info.to_string()],
+                )
+                .unwrap();
+            assert_eq!(inserted, 1);
+        }
+        drop(store);
+
+        let store = HelmStore::open_fixture(&dir.path().join("helm.db"))
+            .await
+            .unwrap();
+        let rows = store.cached_rows(&[host]).await.unwrap();
+        assert_eq!(
+            rows.len(),
+            3,
+            "the cache skips any row whose launch no longer decodes"
+        );
+        let cached = |id: &str| {
+            rows.iter()
+                .map(CachedRow::info)
+                .find(|info| info.id == id)
+                .unwrap()
+        };
+        assert_eq!(cached("other"), &other);
+
+        // The wire encoder spells an omitted permission as null.
+        agent["selection"]["permissions"] = serde_json::Value::Null;
+        for (id, launch) in [("old-agent", agent), ("declared", command)] {
+            let info = cached(id);
+            assert_eq!(serde_json::to_value(&info.launch).unwrap(), launch);
+            assert_eq!(info.launch.agent_type(), Some(LaunchHarness::Cursor));
+            assert_eq!(info.agent_kind, AgentKind::Generic);
+            assert_eq!(info.launch.agent_kind(), AgentKind::Generic);
+            assert_eq!(info.restart_offer, RestartOffer::NoConversationReporting);
+        }
+        assert_eq!(cached("old-agent").status, SessionStatus::Interrupted);
+        assert_eq!(cached("old-agent").launch.yolo(), Some(true));
+        assert_eq!(cached("declared").status, SessionStatus::Running);
+        assert_eq!(cached("declared").launch.yolo(), Some(false));
+        assert!(cached("declared").screen_yolo);
+    }
+
+    /// The launcher hides Cursor setups, but still needs their folders.
+    /// Reopening a mixed database must preserve both templates and their
+    /// shortcuts for repair, and the next launch must keep Cursor's wrapper
+    /// when it rewrites the whole preference map.
+    #[farhelm_testtrace::test]
+    async fn cursor_history_and_bindings_survive_a_helm_restart() {
+        use farhelm_proto::LaunchHarness::{Codex, Cursor};
+
+        let (dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "history.example", "identity-a").await;
+        let old = serde_json::from_value(serde_json::json!({
+            "harness": "cursor", "model": "composer-2.5", "effort": null,
+            "permissions": "custom", "permission_flags": ["--mode", "ask"],
+            "wrapper_prefix": ["old-wrap", "--"]
+        }))
+        .unwrap();
+        record_explicit_launch(&store, host, 1, &old, None).await;
+        // A previous release could save this template. Today's save check
+        // would reject it before it reached the store.
+        {
+            let conn = store.conn.lock();
+            let inserted = conn
+                .execute(
+                    r#"INSERT INTO launch_templates (name, fields_json, updated_at) VALUES
+                       ('current', '{"kind":"agent","agent":"codex"}', 1),
+                       ('old', '{"kind":"agent","agent":"cursor","permissions":null}', 2)"#,
+                    [],
+                )
+                .unwrap();
+            assert_eq!(inserted, 2);
+            let updated = conn
+                .execute(
+                    r#"UPDATE preferences SET quick_launch_template = 'old',
+                       template_shortcuts = '{"1":"old","2":"current"}' WHERE singleton = 1"#,
+                    [],
+                )
+                .unwrap();
+            assert_eq!(updated, 1);
+        }
+        drop(store);
+
+        let store = HelmStore::open_fixture(&dir.path().join("helm.db"))
+            .await
+            .unwrap();
+        let templates = store.launch_templates().await.unwrap();
+        assert_eq!(templates.len(), 2);
+        assert_eq!(templates[0].name, "current");
+        assert_eq!(templates[0].fields.agent, Some(Codex));
+        assert_eq!(templates[1].name, "old");
+        assert_eq!(templates[1].fields.agent, Some(Cursor));
+        assert_eq!(templates[1].fields.permissions, Some(None));
+
+        let current = LaunchSelection {
+            permissions: Some(farhelm_proto::LaunchPermission::Guarded),
+            ..wrapped_selection(Codex, None, Some(&["new-wrap"]))
+        };
+        record_explicit_launch(&store, host, 2, &current, None).await;
+        let preferences = store.preferences().await.unwrap();
+        assert_eq!(preferences.quick_launch_template.as_deref(), Some("old"));
+        assert_eq!(
+            preferences.template_shortcuts,
+            BTreeMap::from([("1".into(), "old".into()), ("2".into(), "current".into())])
+        );
+        assert_eq!(
+            preferences.remembered_wrapper_prefixes,
+            BTreeMap::from([
+                (Cursor, vec!["old-wrap".into(), "--".into()]),
+                (Codex, vec!["new-wrap".into()])
+            ])
+        );
+        let history = store.launch_history(host, "identity-a").await.unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].selection, current);
+        assert_eq!(history[1].selection, old);
+        let folders = store.folder_history(host, "identity-a").await.unwrap();
+        assert_eq!(folders.len(), 2);
+        assert_eq!(folders[1].display_cwd, "/work/1");
     }
 
     /// Old stored trust choices still decode, but admitted launches must
