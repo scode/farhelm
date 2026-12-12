@@ -781,31 +781,27 @@ fn is_muse_working_line(line: &str) -> bool {
 ///
 /// Claude draws its input box as a `❯` line directly below a horizontal
 /// rule and above a closing rule, with a user-configurable status area
-/// below it. While a turn runs,
-/// a spinner line (`✶ Imagining… (2s · thinking)`, the glyph and verb
-/// rotating) sits just above that box for the whole turn, tool runs
-/// included. Multi-word spinners such as `✻ Compacting conversation… (1m 3s)`
-/// are work too. When the turn has handed work to background agents, Claude
-/// replaces that spinner with a line such as `✻ Waiting for 5 background
-/// agents to finish`; that line is still work in progress. Every dialog
-/// that needs the user — permission prompts,
-/// question forms, the folder-trust prompt — replaces the box and ends in
-/// a key-hint footer containing "Esc to cancel".
+/// below it. A spinner line (`✶ Imagining… (2s · thinking)`, the glyph and
+/// verb rotating) stays near the box during a turn, tool runs included.
+/// Multi-word spinners such as `✻ Compacting conversation… (1m 3s)` count too.
+/// Every dialog that needs the user — permission prompts, question forms,
+/// the folder-trust prompt — replaces the box and ends in a key-hint footer
+/// containing "Esc to cancel".
 ///
-/// Deliberate choices: only Claude's explicit background-work announcement
-/// counts as working because it says Claude's turn is blocked on that work
-/// and will resume when it finishes; a footer hint or a list of background
-/// tasks at an otherwise idle prompt does not, because Claude is waiting on
-/// the user's next message. The pane title is not read, because Claude keeps
-/// it at `✳ <topic>` through a whole turn, so it says nothing about work.
+/// Claude can leave `✻ Waiting for 5 background agents to finish` in the
+/// transcript after the turn ends. Only a wait right at the prompt counts.
+/// A notice below a live wait, as Claude puts below a timed spinner, would
+/// hide that wait (R-SGKRV's accepted gap). A footer hint or a list of background
+/// tasks alone can appear while Claude waits for the user's next message.
+/// Claude keeps the title at `✳ <topic>` through a whole turn, so it says
+/// nothing about work.
 struct ClaudeReader;
 
 /// How far from the bottom a Claude dialog's key-hint footer may sit.
 /// Dialogs put it on the last line; the slack covers a wrapped footer.
 const CLAUDE_FOOTER_LINES: usize = 2;
 
-/// How far above the input box's top rule Claude's working line (spinner or
-/// background-wait announcement) may sit.
+/// How far above the input box's top rule a timed spinner may sit.
 /// Claude puts notices (a connector warning, a tip, and, where Claude is
 /// told it runs in tmux, a hint about scrolling in tmux) between the two;
 /// six covers every observed arrangement. Claude was told so in the old
@@ -864,7 +860,12 @@ impl ScreenReader for ClaudeReader {
             return generic_reading(counts);
         };
         let above_box = &lines[box_rule.saturating_sub(CLAUDE_SPINNER_LINES_ABOVE_BOX)..box_rule];
-        if above_box.iter().any(|line| is_claude_working_line(line)) {
+        if above_box
+            .iter()
+            .rev()
+            .enumerate()
+            .any(|(rows_below, line)| is_claude_working_line(line, rows_below))
+        {
             return Reading::anchored(ScreenState::Working);
         }
         Reading::anchored(ScreenState::Idle)
@@ -914,13 +915,15 @@ fn claude_input_box_rule(lines: &[&str]) -> Option<usize> {
         .map(|index| index - 1)
 }
 
-/// Whether `line` is Claude's working indicator: either its animated spinner
-/// or the explicit announcement that background work is still running.
+/// Whether this row in the spinner window shows Claude is still working.
+/// `rows_below` counts nonblank rows between it and the box's top rule.
+/// A timed spinner can have notices below it. A wait counts only at zero,
+/// since a short reply can leave an old wait inside the spinner window.
 ///
 /// The shape rather than a glyph list, because the glyphs rotate and have
 /// changed between versions. The finished-turn line (`✻ Cogitated for 26s`)
 /// carries no ellipsis, and the background announcement must end exactly at
-/// `to finish`, so neither idle screen is mistaken for active work.
+/// `to finish`.
 /// Spinner verbs may contain several words. The parenthesis must start with
 /// an ASCII digit, optionally after the exact `running Stop hook · ` prefix
 /// observed in Claude Code 2.1.310. Other hook names and timer forms are not
@@ -928,7 +931,7 @@ fn claude_input_box_rule(lines: &[&str]) -> Option<usize> {
 /// reply text with that same shape can still read as working in the
 /// input-box window.
 /// That cosmetic false-positive risk is accepted to cover multi-word spinners.
-fn is_claude_working_line(line: &str) -> bool {
+fn is_claude_working_line(line: &str, rows_below: usize) -> bool {
     let mut chars = line.trim().chars();
     let Some(glyph) = chars.next() else {
         return false;
@@ -938,6 +941,9 @@ fn is_claude_working_line(line: &str) -> bool {
     }
     let rest = chars.as_str();
     if let Some(background) = rest.strip_prefix("Waiting for ") {
+        if rows_below != 0 {
+            return false;
+        }
         let Some(background) = background.strip_suffix(" to finish") else {
             return false;
         };
@@ -1785,7 +1791,7 @@ mod tests {
             // too; proximity to the input box does not prove a line's author.
             "- Ran the suite… (2 failures)",
         ] {
-            assert!(is_claude_working_line(line), "{line:?}");
+            assert!(is_claude_working_line(line, 0), "{line:?}");
         }
         for line in [
             "✻ Cogitated for 26s · done 3:41 PM",
@@ -1804,7 +1810,42 @@ mod tests {
             "  agents to finish.",
             "",
         ] {
-            assert!(!is_claude_working_line(line), "{line:?}");
+            assert!(!is_claude_working_line(line, 0), "{line:?}");
+        }
+    }
+
+    /// Claude Code 2.1.341 left the wait in the transcript after the agent
+    /// finished. A one-word reply left it close enough to the prompt that
+    /// Farhelm kept showing Running until more output scrolled it away.
+    /// The very next sample must read idle, yet recognize either kind of
+    /// fresh work below that same finished turn.
+    #[test]
+    fn claude_background_wait_must_be_the_last_nonblank_line_above_the_box() {
+        let wait = "✻ Waiting for 1 background agent to finish";
+        let finished = format!(
+            "{wait}\n● Agent \"Run native.sh script\" finished · 4s\n● Done\n✻ Cogitated for 6s · done"
+        );
+        let notice = "  ⎿  Tip: Use /theme to change the color theme";
+        let composer = "────────────────────\n❯ \n────────────────────";
+        // Even with a new spinner and a notice, the old wait must still
+        // be in range. An out-of-range wait would pass even before the fix.
+        assert!(content_lines(&finished).len() + 2 <= CLAUDE_SPINNER_LINES_ABOVE_BOX);
+        assert!(is_claude_working_line(wait, 0));
+        for (above, expected) in [
+            (finished.clone(), ScreenState::Idle),
+            (format!("{wait}\n{notice}"), ScreenState::Idle),
+            (format!("{finished}\n{wait}\n  \n"), ScreenState::Working),
+            (
+                format!("{finished}\n✢ Imagining… (2s · thinking)\n{notice}"),
+                ScreenState::Working,
+            ),
+        ] {
+            let screen = format!("{above}\n{composer}");
+            assert_eq!(
+                read(AgentKind::Claude, &screen, ""),
+                Reading::anchored(expected),
+                "{screen}"
+            );
         }
     }
 

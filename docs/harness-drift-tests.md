@@ -207,11 +207,6 @@ already shows that Restart resumes what the session names. A case spends three o
 Claude can add one when its background subagent finishes), the subagent's own turns, and one headless turn for the child
 (none for OMP's).
 
-Claude's case is expected to fail on Claude Code 2.1.341 until the TODO.md "Immediate" entry **Claude sessions that ran
-a background subagent can stay Running while idle.** is fixed: the session never comes to rest after the subagent's
-turn, so the case stops before its nested child. A drift run reports that failure as this known one and does not file it
-again; any other failure of the case, or a change in how it fails, is triaged as usual.
-
 The `prompt_delivery` category covers how Farhelm hands a prompt to an agent that is already running: one bracketed
 paste, then a submit key, Enter for Claude and Tab for Codex, the only agents it types prompts into (a directly
 integrated agent takes them over its protocol). The case calls the supervisor's delivery directly, so the helm's

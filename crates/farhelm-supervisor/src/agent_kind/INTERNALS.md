@@ -65,8 +65,9 @@ shim, teardown, capture passes); they sit here until the harness crate exists.
 
 - R-K29Q0: The Claude Code and Codex readers answer from recognized vendor content, preferring instruction text over
   decoration, because idle redraws fool change counting.
-- R-SGKRV: Claude reads as working from the spinner line above its ruled `❯` input box (shape in detail); compaction and
-  the background-wait announcement count too.
+- R-SGKRV: Claude reads as working from a timed spinner (including compaction and Stop hook forms, shape in detail)
+  among the six nonblank lines above its ruled `❯` input box, or a background-wait announcement on the last nonblank
+  line before the box (accepted gap in detail).
 - R-WA0GF: Accepted gap: Claude reply text shaped like a spinner line just above the input box reads as working.
 - R-H5DBS: The Codex reader also reads the terminal title, where Codex shows a Braille spinner for a whole turn; other
   readers do not ask for the title.
@@ -75,7 +76,8 @@ shim, teardown, capture passes); they sit here until the harness crate exists.
 - R-H5FRR: Muse's reader anchors idle on its composer and footer, working on an adjacent Working or Thinking line, and
   waiting on its trust menu first (accepted gap in detail).
 - R-554ZY: The dedicated readers' rules are held to real screens captured from the vendors' current releases, except
-  three newer layouts held only to hand-written screens until the next re-capture (accepted gap in detail).
+  four layouts seen in drift runs and held to hand-written screens until each layout is captured (accepted gap in
+  detail).
 - R-A47QM: Reader rules are tested against captures under `crates/farhelm-supervisor/tests/fixtures/screens/`,
   re-captured in a real terminal host; captures made in tmux before November 2026 stay.
 - R-JBW6Q: The older Muse trust-only fixtures stay as trust-question evidence; the 1.4.14 directory also holds working
@@ -377,14 +379,20 @@ test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::unrecognized_cla
 
 ### R-SGKRV: Claude's working line
 
-Claude shows a spinner line directly above its ruled `❯` input box for the whole of a turn. Its verb has one or more
-words, followed by an ellipsis and a parenthesized timer that begins with an ASCII digit. The exact prefix
-`running Stop hook · ` may precede that digit; the glyph, nonempty verb, composer and proximity requirements still
-apply. Compaction (`Compacting conversation… (1m 3s)`) counts as working. Finished-turn prose without the ellipsis stays
-idle. Claude's explicit `Waiting for N background … to finish` announcement in the same position also means the turn is
-still working, while footer hints and a listed task without that announcement stay idle.
+Notices can separate a timed spinner from the current box's top rule. Look up to six nonblank rows above it. After the
+glyph, the spinner has a nonempty verb of one or more words, an ellipsis and a parenthesized timer beginning with an
+ASCII digit, optionally preceded by the exact prefix `running Stop hook · `. Compaction
+(`Compacting conversation… (1m 3s)`) counts too. Finished-turn prose without the ellipsis stays idle.
+
+Claude can leave `Waiting for N background … to finish` in the transcript after a turn ends. Count that announcement as
+work only on the last nonblank row before the current box's top rule. A listed task or footer hint alone stays idle.
+
+Accepted gap: Claude draws notices such as its tip row between a timed spinner and the box. If it does the same below a
+live wait, the session reads idle while background agents run, so the turn-finished sound can play early and Restart can
+skip its working warning (R-4ANQM). No captured screen shows that layout.
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::claude_working_line_is_recognized_by_shape,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::claude_background_wait_must_be_the_last_nonblank_line_above_the_box,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::claude_stop_hook_indicators_keep_the_composer_working,
 test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::claude_background_wait_screen_becomes_idle_after_the_turn_finishes,
 test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in
@@ -435,10 +443,10 @@ test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixture
 
 The capture procedure is `docs/agent-screen-fixtures.md`.
 
-Accepted gap until the next re-capture: three layouts that live drift runs saw are covered only by unit tests on
-hand-written screens built from what the run showed, because the captures predate them. They are Claude Code 2.1.341's
-model-picker footer (R-B2YZD), Codex 0.175.0's trust footer with `^c quit`, and Antigravity 1.5.27's model and effort on
-their own row below the trust menu (both R-PQ813). Re-capturing the screens closes the gap.
+The captures predate four layouts. Until a capture covers each one, its unit test uses a screen reconstructed from the
+live drift run. Claude Code 2.1.341 showed a new model-picker footer (R-B2YZD) and a finished turn with the old
+background wait still above the reply and turn-end line (R-SGKRV). Codex 0.175.0 showed a trust footer with `^c quit`,
+and Antigravity 1.5.27 showed model and effort on their own row below the trust menu (both R-PQ813).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in
