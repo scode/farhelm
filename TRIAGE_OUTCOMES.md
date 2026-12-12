@@ -1,16 +1,5 @@
 # Triage outcomes
 
-## trailing-launch-spec-summary-denies-bearer-token.md
-
-- Outcome: `fix spec`.
-- Assessment: A reader could treat a session's launch file as safe to print or copy because the launch rules say it
-  carries no bearer token. Confirmed. The supervisor writes the session token into the private file and passes it to the
-  child (R-SSCZG, R-FXNS8). R-1N0VC lost the provider credential context of the original rule.
-- Decision: Say which secret is present and warn readers to keep the file private.
-- Completion criteria: Narrow R-1N0VC's summary and detail to managed provider credentials and flag the session token
-  explicitly so readers keep the file private.
-- Execution: planned in `plans/queue/host-credentials-and-cleanup.md`.
-
 ## trailing-mac-uninstall-mount-guard-off-when-mount-fails.md
 
 - Outcome: `fix spec+code`.
