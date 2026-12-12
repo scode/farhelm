@@ -6,7 +6,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 8724e2] `agent-launch-and-mode.md` — Show what will launch and enforce Guarded mode
 - [pending] `agent-run-cleanup.md` — Find and stop the right agent processes
 - [in-flight 2aa1d7] `permission-request-integrity.md` — Keep permission requests complete and answers deliberate
-- [in-flight 30f0ef] `link-and-tunnel-consent.md` — Show the right destination before opening a link
+- [complete] `link-and-tunnel-consent.md` — Show the right destination before opening a link
 - [pending] `clear-and-restart.md` — Keep the right conversation through clear and Restart (after `agent-run-cleanup.md`)
 - [pending] `queued-prompt-delivery.md` — Deliver waiting prompts to the intended run (after `safe-session-replacement.md`)
 - [pending] `slash-command-selection.md` — Run only the command the user chose (after `permission-request-integrity.md`)
