@@ -129,11 +129,11 @@ calls. The UI channel's wire types are in `crates/farhelm-proto/src/ui_channel.r
 - R-X1SRH: File-transfer JSON bodies are `farhelm_proto::file_transfers` types shared by helm and helm client.
 - R-P7EN8: Helm and UI share stable lowercase appearance words via `farhelm_proto::host_appearance`; reordering never
   reinterprets saved values and unknown words are refused at HTTP.
-- R-KRECB: Host choices carry catalog names, never values. All and only ordinary SSH hosts have choices, even all None.
-  `SaveHostCredentials` replaces all choices (recipe checks, unknown fields refused) and requires the identity seen when
-  choosing, even `null`, to match at commit. Delivery failure never undoes a save. When absent, read the returned host
-  state to tell offline from delivered. Treat `used_by_hosts` as untrusted (default empty). Any host can have a delivery
-  warning, also nested for environments (detail).
+- R-KRECB: All and only ordinary SSH hosts have choices (even all None), by catalog name, never value. Save replaces all
+  (recipe checks, unknown fields refused) if the required identity seen when choosing, even `null`, matches at commit.
+  Report delivery separately as confirmed for these choices, unconfirmed or failed with a reason (detail). Only
+  confirmation counts as sent. Failure never undoes the save. Treat `used_by_hosts` as untrusted (default empty). Any
+  host can have a delivery warning, also nested for environments.
 
 ## Rules
 
@@ -240,9 +240,10 @@ for a recipe. `Credential.used_by_hosts` holds host display names, which are unt
 (R-BHA03), and defaults to empty. `HostView.credential_warning` covers ordinary SSH hosts and environment hosts alike;
 the environment and Tensorlake views keep their nested copies of the same warning for their existing readers.
 
-`SavedHostCredentials.delivery_failure` is absent both when the change was delivered and when the host was not
-connected, delivery then waiting for its next connection. A client tells the two apart from the returned host's
-connection state, not from the field.
+`SavedHostCredentials` reports delivery separately from the committed selection. Only confirmed delivery of that
+selection counts as sent. Report a failed attempt with its reason and distinguish unconfirmed delivery, including a
+skipped, interrupted or offline attempt. A later connection state or warning proves nothing about this delivery. The
+reason can say that delivery is still in progress at the reply bound (R-MBSGY). A failure never undoes the save.
 
 enforced_by:
 test:crates/farhelm-proto/src/ui_channel.rs::host_credential_saves_require_an_explicit_identity_even_when_unknown,
@@ -250,6 +251,7 @@ test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_credential_draft_cann
 test:crates/farhelm-helm/src/hosts.rs::an_ssh_hosts_credential_choices_save_and_block_deleting_what_they_name,
 test:crates/farhelm-helm/src/hosts.rs::saving_a_disconnected_ssh_hosts_credentials_commits_them_with_no_delivery_failure,
 test:crates/farhelm-helm/src/hosts.rs::saving_a_connected_ssh_hosts_credentials_delivers_them_before_the_reply,
+test:crates/farhelm-helm/src/hosts.rs::a_failed_reconnect_does_not_confirm_an_interrupted_credential_save,
 test:crates/farhelm-helm/src/hosts.rs::host_credential_saves_refuse_names_the_catalog_does_not_hold_with_that_kind,
 test:crates/farhelm-helm/src/hosts.rs::only_ordinary_ssh_hosts_take_credential_choices,
 test:crates/farhelm-helm/src/hosts.rs::environment_hosts_list_no_credential_choices,

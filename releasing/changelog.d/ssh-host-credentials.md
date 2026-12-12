@@ -24,3 +24,6 @@ longer get them. The supervisor protocol version changes, so hosts must be updat
 
 Farhelm waits for the disk to sync before confirming a change to an SSH host's credential choices. On a Mac, a
 sudden loss of power can still undo a change held in the drive's cache.
+
+Host settings says the credentials were sent only when Farhelm can confirm delivery of the choices you saved.
+If the host reconnects during the save, you may see that delivery is unconfirmed even though the host is connected.

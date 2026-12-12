@@ -1109,14 +1109,27 @@ pub struct SaveHostCredentials {
 
 /// The reply to a committed `PUT /api/hosts/{id}/credentials`.
 ///
-/// A failed delivery does not undo the save, so it rides beside the host
-/// rather than as an error status: `delivery_failure` says why the host has
-/// not received its new choices yet (when it does is R-HK5RP's), and is
-/// `None` when delivery succeeded or had nothing to do.
+/// The host view can already describe a later connection. Only `delivery`
+/// says what happened to the choices this request saved (R-KRECB).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SavedHostCredentials {
     pub host: HostView,
-    pub delivery_failure: Option<String>,
+    pub delivery: HostCredentialDelivery,
+}
+
+/// What the helm could establish about this save's delivery by the time it replied.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HostCredentialDelivery {
+    /// The host received this selection, including any withdrawals.
+    Confirmed,
+    /// No receipt for this selection. The host may be offline or have reconnected mid-delivery.
+    /// Even on a healthy connection, no file may need updating or a later save may have
+    /// superseded these choices before delivery.
+    Unconfirmed,
+    /// Why the attempt failed to confirm delivery. Work still in progress at the reply bound can finish later
+    /// (R-MBSGY), so the reason can describe a wait that expired.
+    Failed(String),
 }
 
 impl HostView {

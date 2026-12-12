@@ -93,8 +93,9 @@ R-..." adds only what this module does past that product rule.
 - R-M6FBY: `PUT /api/hosts/{id}/credentials` replaces an ordinary SSH host's choices. Cap the body at 16 KiB and check
   its shape before locking (fixed 400 on decode failure, including an omitted identity). The installation identity seen
   when editing began (explicit null if unknown) must match the registry at commit or the save writes nothing (409). The
-  host write lock serializes the save with adoption through publication. Deliver outside the lock and report failure
-  beside the saved host without undoing the save. See detail for validation, refusals (including 404 during Add) and
+  host write lock serializes the save with adoption through publication. Deliver outside the lock. Report delivery
+  separately. A failure leaves the choices saved and the reply gives the reason. Only confirmed delivery of this
+  selection counts as sent (R-KRECB). See detail for confirmation, validation, refusals (including 404 during Add) and
   publication order.
 
 **When delivery runs**
@@ -325,13 +326,22 @@ connection's selection snapshot (R-VWMFB) and the host feed bump. Shape checks r
 lock through its reset, forgetting the old selection and publishing the change (R-NQMYN, R-GNCXH). A save that commits
 first is reset. A save for the old installation that arrives later cannot restore the choices.
 
-Delivery runs outside the lock so a slow host never holds up registry writes. Delivery is bounded by the host reply
-bound counted from the handler's start (R-VGMBW) and reads the stored choices itself (R-VWMFB) rather than taking them
-from the request. On an ordinary SSH host it skips Claude's onboarding seed and the legacy settings cleanup and never
-runs gh's Git setup, so it writes only Farhelm's own files in the supervisor's state directory (R-AHMF8).
+Delivery runs outside the lock so a slow host never holds up registry writes. The reply bound runs from the handler's
+start (R-VGMBW). Delivery reads the stored choices itself (R-VWMFB). On an ordinary SSH host it skips Claude's
+onboarding seed and the legacy settings cleanup and never runs gh's Git setup, so it writes only Farhelm's own files in
+the supervisor's state directory (R-AHMF8).
+
+The reply reports delivery of the choices this save committed, even if the returned host view has since changed.
+Confirmation requires a successful pass for those choices on that installation, with at least one file synchronization
+acknowledged (including a removal). An unchanged file can keep its stamp. Skipping the whole delivery, losing the
+connection, delivering a later selection or timing out cannot confirm this save. A later connection proves nothing about
+the earlier delivery.
 
 enforced_by:
 test:/crates/farhelm-helm/src/hosts.rs::an_ssh_hosts_credential_choices_save_and_block_deleting_what_they_name,
+test:/crates/farhelm-helm/src/hosts.rs::a_failed_reconnect_does_not_confirm_an_interrupted_credential_save,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_delayed_save_cannot_use_a_reconnects_lease,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::push_host_delivers_the_newest_saved_choices,
 test:/crates/farhelm-helm/src/hosts.rs::host_credential_saves_refuse_names_the_catalog_does_not_hold_with_that_kind,
 test:/crates/farhelm-helm/src/hosts.rs::a_host_credential_save_requires_the_identity_even_before_first_contact,
 test:/crates/farhelm-helm/src/hosts.rs::adopting_a_new_identity_resets_the_hosts_credential_choices,

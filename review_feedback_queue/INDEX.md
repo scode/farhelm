@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-ssh-creds-reconnect-false-sent.md`](trailing-ssh-creds-reconnect-false-sent.md) — When an SSH host
-  disconnects during Save credentials and immediately reconnects with a failed delivery, Host settings can report
-  'Credentials saved and sent to this host' even though delivery failed (bucket uncertain).
-
 - [`trailing-ssh-creds-takeover-settle-not-retried.md`](trailing-ssh-creds-takeover-settle-not-retried.md) — A failed or
   timed-out take-over credential settlement clears its pending flag so later reconnects never retry it, and on managed
   hosts leaves stale credentials with no host warning (local-host first-attempt best effort is covered by
@@ -607,8 +603,9 @@ consequences.
 - [`trailing-module-manifests-under-declare.md`](trailing-module-manifests-under-declare.md) — GUI, helm, supervisor and
   proto manifests omit dependencies or product parts (some guarding credential, consent, direct-agent and
   session-identity promises), so `spec-for` does not route those rules to changes there. The missing GUI dependencies in
-  m01/f3 remain in focus, desktop and approvals. The remaining m03/f1 gaps are in terminal and store. Routing also
-  misses rules for launch comparisons, retired agents, Restart, slash menus and tunnels.
+  m01/f3 remain in focus, desktop and approvals. The remaining m03/f1 gaps are in terminal and store. The gaps in m07/f1
+  and m07/f3 remain in Tensorlake. Routing also misses rules for launch comparisons, retired agents, Restart, slash
+  menus and tunnels.
 
 - [`trailing-startup-sweep-approval-list-incomplete.md`](trailing-startup-sweep-approval-list-incomplete.md) — The root
   rule R-7NVTN requires maintainer approval for start-up sweeps and inter-process locks and lists those approved so far,

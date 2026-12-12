@@ -18,7 +18,9 @@ use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
 use farhelm_proto::recipes::EndpointView;
-use farhelm_proto::ui_channel::{CollectionChanges, HostCredentialsView, HostView};
+use farhelm_proto::ui_channel::{
+    CollectionChanges, HostCredentialDelivery, HostCredentialsView, HostStateView, HostView,
+};
 use gpui::{DriverNode, Entity, TestAppContext, Toggled, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
@@ -1552,13 +1554,14 @@ fn type_url(cx: &mut VisualTestContext, codex: bool, text: &str) {
     settle(cx);
 }
 
-/// `build-box` as the reference list has it, with `credentials` as its stored choices and in `state`: what the helm
-/// pushes after a save and returns in its reply.
+/// The host snapshot in a save reply. The reconnect cases depend on the reference host still being connected.
 fn build_box_with(credentials: HostCredentialsView, connected: bool) -> HostView {
     let mut view = reference_hosts().remove(1);
     view.credentials = Some(credentials);
-    if !connected {
-        view.state = farhelm_proto::ui_channel::HostStateView::Unreachable {
+    if connected {
+        assert!(matches!(view.state, HostStateView::Connected { .. }));
+    } else {
+        view.state = HostStateView::Unreachable {
             cause: "transport-failure".into(),
             last_error: "socket closed".into(),
         };
@@ -1705,7 +1708,7 @@ fn save_credentials_sends_the_selection_and_holds_the_dialog_while_out(cx: &mut 
     helm.reply(
         id,
         200,
-        Some(json!({ "host": build_box_with(chosen(), true), "delivery_failure": null })),
+        Some(json!({ "host": build_box_with(chosen(), true), "delivery": "confirmed" })),
     );
     settle(cx);
     assert_eq!(host_work(cx), None);
@@ -1785,7 +1788,7 @@ fn a_save_refusal_keeps_the_instruction_to_reopen_after_first_contact(cx: &mut T
 fn save_report_after_first_contact(
     cx: &mut TestAppContext,
     connected: bool,
-    failure: Option<&str>,
+    delivery: HostCredentialDelivery,
 ) -> String {
     let (mut helm, cx) = open_build_box_with_catalog(cx);
     make_chosen(cx);
@@ -1799,18 +1802,14 @@ fn save_report_after_first_contact(
     push_build_box(&mut helm, |view| *view = host.clone(), cx);
     assert_eq!(host_work(cx), Some(Work::Save));
     assert_eq!(stored_credentials(cx), Some(chosen()));
-    helm.reply(
-        id,
-        200,
-        Some(json!({ "host": host, "delivery_failure": failure })),
-    );
+    helm.reply(id, 200, Some(json!({ "host": host, "delivery": delivery })));
     settle(cx);
     assert_eq!(host_work(cx), None);
     assert!(
         label(cx, "host-credentials-error")
             .is_some_and(|words| words.contains("Reopen Host settings to review"))
     );
-    let line = if failure.is_some() {
+    let line = if matches!(delivery, HostCredentialDelivery::Failed(_)) {
         "host-credentials-undelivered"
     } else {
         "host-credentials-saved"
@@ -1818,12 +1817,12 @@ fn save_report_after_first_contact(
     label(cx, line).expect("the save result alongside the instruction to reopen")
 }
 
-/// A connected reply confirms the save. After an identity change it cannot prove delivery to the current host.
+/// Delivery was confirmed for the save. The confirmation mustn't attribute it to the installation now on record.
 #[gpui::test]
 fn first_contact_before_a_save_reply_keeps_the_confirmation(cx: &mut TestAppContext) {
     assert_eq!(
-        save_report_after_first_contact(cx, true, None),
-        "Your choices were saved. The host was connected when the helm replied."
+        save_report_after_first_contact(cx, true, HostCredentialDelivery::Confirmed),
+        "Your choices were saved. Delivery was confirmed for that save."
     );
 }
 
@@ -1831,8 +1830,8 @@ fn first_contact_before_a_save_reply_keeps_the_confirmation(cx: &mut TestAppCont
 #[gpui::test]
 fn first_contact_before_an_offline_save_reply_keeps_the_confirmation(cx: &mut TestAppContext) {
     assert_eq!(
-        save_report_after_first_contact(cx, false, None),
-        "Your choices were saved. The host was offline when the helm replied."
+        save_report_after_first_contact(cx, false, HostCredentialDelivery::Unconfirmed),
+        "Credentials saved. Delivery is unconfirmed."
     );
 }
 
@@ -1840,8 +1839,12 @@ fn first_contact_before_an_offline_save_reply_keeps_the_confirmation(cx: &mut Te
 #[gpui::test]
 fn first_contact_before_a_save_reply_keeps_the_delivery_warning(cx: &mut TestAppContext) {
     assert_eq!(
-        save_report_after_first_contact(cx, true, Some("The supervisor\u{202e} refused")),
-        "Your choices were saved. Delivery was unconfirmed. The supervisor<U+202E> refused"
+        save_report_after_first_contact(
+            cx,
+            true,
+            HostCredentialDelivery::Failed("the supervisor\u{202e} refused".into()),
+        ),
+        "Your choices were saved. Farhelm couldn’t confirm delivery (the supervisor<U+202E> refused)."
     );
 }
 
@@ -1882,34 +1885,54 @@ fn save_credentials_waits_for_a_pushed_choice_to_be_shown(cx: &mut TestAppContex
     assert_eq!(body["claude"]["base_url"], "http://127.0.0.1:8080");
 }
 
-/// Why this matters: the helm reports no delivery failure both when it delivered the choices and when the host was not
-/// connected to deliver to (R-KRECB), so the confirmation must be worded from the host's own connection state, never
-/// claim a delivery that did not happen, and show a failed delivery as a warning beside a save that did succeed
-/// (R-0GZCQ). Specified: a done save for a connected host says "Credentials saved and sent to this host"; for a host that
-/// is not connected, "Credentials saved; Farhelm sends them when this host connects"; with a delivery failure,
-/// "Credentials saved, but not yet delivered: <reason>", its reason as escaped host text; a refused save keeps the
-/// choices with the helm's words.
+/// A host may disconnect or reconnect between the delivery and the reply. Only confirmation for this save
+/// warrants "sent" (R-KRECB). A connected host with or without a warning can't confirm an interrupted delivery.
+/// Keep a failed attempt's escaped reason beside the successful save, and a refused save's drafts for correction.
 #[gpui::test]
 fn a_done_save_says_whether_the_host_received_it(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box_with_catalog(cx);
-    for (connected, failure, line, words) in [
+    for (connected, warning, delivery, line, words) in [
         (
             true,
             None,
+            HostCredentialDelivery::Confirmed,
             "host-credentials-saved",
             "Credentials saved and sent to this host",
         ),
         (
             false,
             None,
+            HostCredentialDelivery::Confirmed,
             "host-credentials-saved",
-            "Credentials saved; Farhelm sends them when this host connects",
+            "Credentials saved and sent to this host",
         ),
         (
             true,
-            Some("the supervisor\u{202e} refused"),
+            Some("the reconnect failed to deliver credentials"),
+            HostCredentialDelivery::Unconfirmed,
+            "host-credentials-saved",
+            "Credentials saved. Delivery is unconfirmed.",
+        ),
+        (
+            false,
+            None,
+            HostCredentialDelivery::Unconfirmed,
+            "host-credentials-saved",
+            "Credentials saved. Delivery is unconfirmed.",
+        ),
+        (
+            true,
+            None,
+            HostCredentialDelivery::Unconfirmed,
+            "host-credentials-saved",
+            "Credentials saved. Delivery is unconfirmed.",
+        ),
+        (
+            true,
+            None,
+            HostCredentialDelivery::Failed("the supervisor\u{202e} refused".into()),
             "host-credentials-undelivered",
-            "Credentials saved, but not yet delivered: the supervisor<U+202E> refused",
+            "Your choices were saved. Farhelm couldn’t confirm delivery (the supervisor<U+202E> refused).",
         ),
     ] {
         // Each pass starts from nothing chosen, so its choices differ from what is stored and Save has work to do.
@@ -1920,14 +1943,10 @@ fn a_done_save_says_whether_the_host_received_it(cx: &mut TestAppContext) {
         );
         make_chosen(cx);
         let (id, _) = save_credentials(&mut helm, cx);
-        push_build_box(&mut helm, |host| host.credentials = Some(chosen()), cx);
-        helm.reply(
-            id,
-            200,
-            Some(
-                json!({ "host": build_box_with(chosen(), connected), "delivery_failure": failure }),
-            ),
-        );
+        let mut host = build_box_with(chosen(), connected);
+        host.credential_warning = warning.map(str::to_owned);
+        push_build_box(&mut helm, |view| *view = host.clone(), cx);
+        helm.reply(id, 200, Some(json!({ "host": host, "delivery": delivery })));
         settle(cx);
         assert_eq!(label(cx, line).as_deref(), Some(words), "{words}");
         assert_eq!(drafted(cx), chosen(), "the saved choices stay shown");
@@ -1950,6 +1969,25 @@ fn a_done_save_says_whether_the_host_received_it(cx: &mut TestAppContext) {
         None,
         "the refused choice is kept for correction"
     );
+}
+
+/// A successful reply missing its delivery result can still carry a connected host. Recover the choices from
+/// the push, but never infer delivery from either host snapshot (R-KRECB).
+#[gpui::test]
+fn an_unreadable_save_reply_confirms_only_the_save(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    make_chosen(cx);
+    let (id, _) = save_credentials(&mut helm, cx);
+    push_build_box(&mut helm, |host| host.credentials = Some(chosen()), cx);
+    assert_eq!(stored_credentials(cx), Some(chosen()));
+    let host = build_box_with(HostCredentialsView::default(), true);
+    helm.reply(id, 200, Some(json!({ "host": host })));
+    settle(cx);
+    assert_eq!(
+        label(cx, "host-credentials-saved").as_deref(),
+        Some("Credentials saved. Delivery is unconfirmed.")
+    );
+    assert_eq!(drafted(cx), chosen());
 }
 
 /// Why this matters: R-67WK1 and R-RBT5F: a push never overwrites what the user chose, while choices they did not touch
@@ -2107,7 +2145,7 @@ fn unsaved_credential_choices_ask_before_a_close_discards_them(cx: &mut TestAppC
     helm.reply(
         id,
         200,
-        Some(json!({ "host": build_box_with(chosen(), true), "delivery_failure": null })),
+        Some(json!({ "host": build_box_with(chosen(), true), "delivery": "confirmed" })),
     );
     settle(cx);
     assert_eq!(drafted(cx), chosen(), "the premise: the choices are saved");

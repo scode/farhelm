@@ -247,9 +247,9 @@ its late outcome shows:
 - an uninstall's plan: nothing changed, so the user chooses uninstall again;
 - a destination or alias change: it waits for any setup or update running on that host (the host-operation-waits part)
   and lands when the run ends;
-- an ordinary SSH host's credentials save (`PUT /api/hosts/{id}/credentials`): the save has already landed, and the
-  reply's `delivery_failure` says the host had not received it in time; the delivery carries on, a late failure shows as
-  the host's credential warning, and the host converges at its next connection in any case (R-HK5RP).
+- an ordinary SSH host's credentials save (`PUT /api/hosts/{id}/credentials`): the save has already landed. The reply's
+  `delivery` says delivery is still in progress. A late failure shows as the host's credential warning, and the host
+  converges at its next connection in any case (R-HK5RP).
 
 The destination and alias changes first refuse at once what the registry already refuses, so the "still waiting" reply
 is never given for a change that cannot land as things stand.
