@@ -86,3 +86,48 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 `persistent-review`.
 
 - `g14/l1` (finding, verified), group `g14-direct-agent-runtime-and-checkpoint`, findings log line 13
+
+## Follow-up through f677bd92
+
+Automatic replies can still exhaust the space reserved for a recoverable checkpoint.
+
+From the trailing review through `f677bd92` (run `f187755b-4a23-460b-8dec-d25b17040ee8`, Codex `gpt-6.3-astra`, high
+effort). Source and contract analysis only.
+
+### Automatic replies can still make a busy session impossible to reattach
+
+Reviewer `send/s1`, log line 52, reviewed `e8c8f0ae711a54939abeca3e16fd4453f046b658`.
+
+Location — `crates/farhelm-supervisor/src/direct_agent/runtime.rs:747-751`
+
+TLDR A busy agent that falls behind on input can leave the session Unknown after a supervisor restart.
+
+Details: new 64-message reserve guards viewer/delivered input only. acp.rs:1819-1825 answers unsupported requests and
+1861-1863 refuses excess requests automatically, independently of that gate. At the reviewed commit
+direct_agent/runtime.rs:491-515,747-751,915-926,2206-2225,2274-2285 processes all output lines, unconditionally appends
+outgoing messages, checkpoints before draining even one and allows just one unacknowledged input. Replies can outnumber
+remaining slots while input is blocked. checkpoint.rs:264-272 only checks serialized size, :366-371 rejects more than
+4096 on read, though thousands of short messages fit the byte budget.
+
+R-PS4ZX direct_agent/CONTRACT.md:303-309 “so no checkpoint records more than a later runtime can read” and R-HADPJ
+leaves it Unknown (runtime.rs:1959-1973). Enforce limits across all producers before committing a batch, with a bounded
+failure path preserving user work.
+
+Check adoption with automatic replies outstanding as well as user inputs.
+
+Bucket high, confirmed source route to a severe session outage, no demonstrated user work destroyed. Automatic reply
+path predates change, newly unqueued prompts now consume shared budget and reserve specifically promises to cover this.
+
+possible_cover CONTRACT/global.md:72,289-294 R-S4PS3 hostile host DoS does not exempt a writer violating its own reader
+bounds. proposed_drop false. Synthesis f677bd92fbe8e8a2e05117c293808c31e9ce5f61: acp.rs:1897-1916,2216-2220 produces
+protocol replies on agent output, not viewer input. runtime.rs:545-569,797-816,1037-1058,2229-2244,2397-2409,2455-2482
+confirms the 64-slot admission rule does not guard them. checkpoint.rs:264-272 vs :366-371.
+
+R-PS4ZX supervisor direct_agent/CONTRACT.md:326-332 at tip explicitly budgets for those replies. Same availability
+window as s10: the last accepted checkpoint remains unreadable if reconnect or upgrade precedes another smaller
+checkpoint.
+
+R-HADPJ :304-310, runtime.rs:1953-1964,2165-2179 and crates/agent-host/src/journal.rs:274-291 leave the host running
+without a fallback record. A later checkpoint after the backlog drains can prevent the outage. High for severe outage
+conditional on backlog and adoption, not evidence of routine vendor traffic or destroyed work. Different input and limit
+from s10. No coverage drop.

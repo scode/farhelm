@@ -73,3 +73,54 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 `persistent-review`.
 
 - `g16/f3` (finding, verified), group `g16-direct-agent-supervisor-core-module-and-tests`, findings log line 17
+
+## Follow-up through f677bd92
+
+Completing a clear can start held work during Restart without another user action.
+
+From the trailing review through `f677bd92` (run `f187755b-4a23-460b-8dec-d25b17040ee8`, Codex `gpt-6.3-astra`, high
+effort). Source and contract analysis only.
+
+### Restart can kill a turn started by finishing /clear without consent
+
+Reviewer `restore/r2`, log line 49, reviewed `5d78ce0a6053a5e9f9f6abd0e709742dcfd4f32f`.
+
+Location — `crates/farhelm-supervisor/src/service/core/direct_agents.rs:1731-1767`
+
+TLDR Restart while /clear is applying settings can stop a newly started turn and its processes without the warning about
+stopping work.
+
+Details in crates/farhelm-supervisor/src/ at pinned tip f677bd92fbe8e8a2e05117c293808c31e9ce5f61 (line references). Once
+the clear has a new ID and waits for settings, direct_agent/acp.rs:2491-2497 maps Clearing to Ready, no turn. A viewer
+prompt waits at 2260-2288. service/core.rs:12940-12946 captures the new ID. service/core/direct_agents.rs:1733-1748
+checks consent while idle (service/core.rs:3879-3892), then awaits directory and store operations. During those waits
+the independent runtime can finish configuration and start the held prompt
+(direct_agent/acp.rs:1055-1073,1640-1646,1592-1608). Even if work is now running, direct_agent/runtime.rs:1861-1874
+samples only conversation, replay and transcript. service/core/direct_agents.rs:1756-1769 accepts the unchanged ID and
+closes the runtime. At 1825-1831 it sweeps the process tree. Refuse an unconfirmed restart if work began, checking under
+the same lock as retiring the old core.
+
+Check by inspection of the case where the final setting reply releases the queue between consent check and carry.
+
+Bucket highest, established process loss route; source confirmed, not observed. Caveat R-BPTZ2
+CONTRACT/sessions-restart.md:322-325 may cover resuming a previous conversation when an ID changes after the sample, but
+here the ID stays the same and work starts.
+
+R-9BG71 CONTRACT/destructive-consent.md:84-96 requires refusal “at the moment it acts” and R-2AHS7
+CONTRACT/sessions-restart.md:39-40 says an agent that began working after an unconfirmed click is refused.
+
+possible_cover none for work started. proposed_drop false. Prior restart logic also sampled early but clear introduces
+the automatic idle-to-working path. At the reviewed commit compare
+service/core/direct_agents.rs:1731-1746,1754-1767,1823-1829 with direct_agent/runtime.rs:1640-1653 and
+direct_agent/acp.rs:1269-1288,2074-2100,2301-2307,995-996,1451-1476. The last setting response releases work
+independently of restart. crates/farhelm/tests/e2e/direct_agents.rs:1289-1295 at tip always requests consent to stop
+work, so the new e2e path cannot check this case. Synthesis: separate from clear/l17 at tip. The new conversation is
+already captured at consent check. The final setting reply can release a held turn before carried_run itself.
+service/core/direct_agents.rs:389-409 compares identity, and :1835-1848 fences the captured ID and ownership, neither
+tests the turn. No late change of ID, journal loss, stale status publication or restart during detachment required. Keep
+highest, proposed_drop false. Additional consent check at tip: GUI session_list/restart.rs:331-340,411-415 only grants
+skipped consent for Running.
+
+R-ZHVGQ CONTRACT/sessions-restart.md:217-219 explicitly tolerates “harnesses with weak activity detection” to avoid
+habituation. This case needs no weak detection. A completed setting and dequeued turn produce a definite Running status
+at runtime.rs:1522-1527 before the old process is stopped. The only reading was earlier. proposed_drop false.

@@ -80,3 +80,41 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 `persistent-review`.
 
 - `g14/f3` (finding, verified), group `g14-direct-agent-runtime-and-checkpoint`, findings log line 17
+
+## Follow-up through f677bd92
+
+A clear admitted before catch-up can cancel a permission question already waiting in the journal.
+
+From the trailing review through `f677bd92` (run `f187755b-4a23-460b-8dec-d25b17040ee8`, Codex `gpt-6.3-astra`, high
+effort). Source and contract analysis only.
+
+### A clear sent during host recovery can cancel a question already waiting in the journal
+
+Reviewer `clear/l23`, log line 74, reviewed `5d78ce0a6053a5e9f9f6abd0e709742dcfd4f32f`.
+
+Location — `crates/farhelm-supervisor/src/direct_agent/runtime.rs:1544-1583,1972-2028`
+
+TLDR: When reconnecting, /clear can open a different conversation and automatically cancel an earlier question instead
+of keeping the conversation until the question is answered.
+
+At f677bd92fbe8e8a2e05117c293808c31e9ce5f61 crates/farhelm-supervisor/src/direct_agent/runtime.rs:2191-2229 installs a
+checkpoint and sets Connected before replay reaches Info.end. :1765-1804 serves the old Ready snapshot and admits input
+without testing replaying(). service/handlers.rs:1798-1818,2092-2112 and service/direct_stream.rs:132-143 allow a new
+viewer to see ReplayComplete independently of this journal replay. Where the saved session was idle and a permission
+question is retained later in the tail, acp.rs:1226-1245,1254-1302 accepts a clear without seeing the earlier question,
+and :1927-1953 cancels the question on replay because Clearing is now set. Even if the storage round trip drains the
+journal before the clear reaches stdin, runtime.rs:2460-2472 does that after the driver changed phase.
+
+R-2G0T3 direct_agent/CONTRACT.md:371-377 says a retained request is pending again and R-QHC43
+CONTRACT/direct-agents.md:238-240 says a pending question prevents a new conversation and “The command neither cancels
+work nor answers a question.” R-BWGME :534-536 requires cancellation of a request arriving during the clear. The issue
+is treating pre-existing journal output as arriving during a later clear. Hold off offering a live attachment until
+caught up, or gate the opening on settled state without replaying new input on a guess. Distinct from l9, which requires
+an old attachment.
+
+Bucket other, confidence confirmed for source ordering, likely user impact conditional on input racing replay and an
+idle-session question as modeled by acp/tests.rs:2298-2301. No evidence about vendor frequency, no approval or
+irreversible harm shown.
+
+possible_cover R-BWGME arrival wording above and R-S4ME6:682-686 about pending status for prompts, not explicit
+acceptance of this recovery race for clear. proposed_drop false.

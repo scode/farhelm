@@ -117,3 +117,61 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 
 - `g20/f6` (finding, verified), group `g20-gui-direct-agent-view-and-links`, findings log line 11
 - `g21/f7` (finding, duplicate), group `g21-gui-direct-agent-transcript-and-tests`, findings log line 16
+
+## Follow-up through f677bd92
+
+Recovery can reuse the request number for a different approval and retain the old shortcuts.
+
+From the trailing review through `f677bd92` (run `f187755b-4a23-460b-8dec-d25b17040ee8`, Codex `gpt-6.3-astra`, high
+effort). Source and contract analysis only.
+
+### A reattached ask bar can reuse approval choices for a different request
+
+Reviewer `restore/r5`, log line 48, reviewed `5d78ce0a6053a5e9f9f6abd0e709742dcfd4f32f`.
+
+Location — `crates/farhelm-supervisor/src/direct_agent/runtime.rs:1972-1991`
+
+TLDR After reconnecting, the permission shortcut for a previously shown choice can answer a different request without
+the usual guard. At pinned tip f677bd92fbe8e8a2e05117c293808c31e9ce5f61,
+crates/farhelm-supervisor/src/direct_agent/runtime.rs:2191-2210 restores an older checkpoint and serves viewers before
+replay has finished. The capture/restart barrier (1305-1308,1861-1874) does not cover viewers or input (1765-1804). One
+permission shown after the last checkpoint can be omitted by journal eviction on reconnect
+(crates/agent-host/CONTRACT.md:409-427). direct_agent/acp.rs:2423-2437 withdraws saved requests on a gap but does not
+reserve numbers of missing ones. The next retained or new request can therefore reuse pN and o0, o1 etc.
+(1956-1967,1995-2008). Viewer disconnect alone does not reset rendered_ask
+(crates/gui/farhelm-gui/src/direct_agent/view.rs:1249-1262). If the replacement snapshot has the new request before any
+draw with no ask, view.rs:2782-2802 compares only the ID, retains the old option kinds and guard time, and 1642-1669
+sends that old option ID on the LIVE attachment. acp.rs:2320-2341 accepts it for the new request. This violates R-N40W8
+CONTRACT/direct-agents.md:149-150 and the shown-state constraint of R-DT3YT. Bind answers and rendered choices to
+attachment and request identity, clear cached choices and guard on replacement, and invalidate stale input when
+replacing the core.
+
+Check an omitted first request followed by another with different choices on reattach.
+
+Bucket highest, confidence confirmed from source for the specified ordering. Caveats this is a pre-existing recovery
+interaction in the paths relied on by the reviewed changes, not necessarily introduced here. Needs a gap with two
+requests, or equivalent ID reuse across runs, and no intermediate draw without an ask.
+
+possible_cover R-2G0T3 permits withdrawing lost requests, not answering a different one. proposed_drop false. At the
+reviewed commit see direct_agent/runtime.rs:1570-1583,1972-1991 and direct_agent/acp.rs:1778-1785,1817,2131-2155, and
+crates/gui/farhelm-gui/src/direct_agent/view.rs:1025-1039,1273-1315,2145-2166. This is an interaction with the reset and
+replay boundary. No claim that the ID allocator originated in this patch. The specific mismatch at tip is
+view.rs:1704-1715. The n shortcut asks the previous option list for a rejection index and does not check the replacement
+request’s option kind there. Even a redraw with the same request ID does not refresh the saved list at :2787-2802. The
+driver permits multiple requests at acp.rs:1931-1944 and does not require a running turn. Synthesis: two distinct
+requests, not mutation of an existing request. The original request need only reach a viewer before the next periodic
+checkpoint (runtime.rs:2229-2245,2260-2268), then be omitted from replay. The saved driver counter
+(acp.rs:199-200,621-633) predates its increment. The next complete retained permission creates a different
+PermissionWait from its own RPC ID and options at :1956-2008. The new snapshot replaces asks (GUI transcript.rs:297).
+view.rs:1612-1624 sends to the live attachment, while :2782-2802 keeps the prior mapping by reused ID. A new snapshot
+that already contains the other request requires no interval of stale attachment ownership or key press before drawing
+it. The stale key mapping survives drawing.
+
+R-N40W8 CONTRACT/direct-agents.md:149-150 “the choice acts on the option the bar showed” covers this. R-HCKBW:628-629
+takeover serialization is insufficient since the new attachment is legitimate. Keep highest, contingent on ID reuse, a
+different option ordering and continuity of the ask across draws. No claim of in-place option mutation. proposed_drop
+false. Further tip evidence: view.rs:2865-2868,2893-2904 draws buttons from the replacement ask but builds the key hint
+from rendered_ask.options. acp.rs:2320-2341 resolves the selected ID to the new saved option and RPC. This confirms the
+shortcut risk even after redraw, without claiming that a freshly drawn button carries the old ID for a different index.
+The restored state is the checkpoint’s saved driver (runtime.rs:1370-1376), not a merge of requests from both cores.
+proposed_drop false.

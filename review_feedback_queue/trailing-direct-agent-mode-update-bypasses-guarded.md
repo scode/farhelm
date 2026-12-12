@@ -96,3 +96,47 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 `persistent-review`.
 
 - `g13/l3` (finding, verified), group `g13-direct-agent-acp-protocol-and-antigravity`, findings log line 16
+
+## Follow-up through f677bd92
+
+Guarded setup after a clear also misses a reported switch to an unrestricted mode outside the retained list.
+
+From the trailing review through `f677bd92` (run `f187755b-4a23-460b-8dec-d25b17040ee8`, Codex `gpt-6.3-astra`, high
+effort). Source and contract analysis only.
+
+### Guarded clear releases prompts after a reported switch to an unlisted unrestricted mode
+
+Reviewer `clear/l3`, log line 59, reviewed `5d78ce0a6053a5e9f9f6abd0e709742dcfd4f32f`.
+
+Location — `crates/farhelm-supervisor/src/direct_agent/acp.rs:903-913,985-996,1354-1365`
+
+TLDR: During /clear, a Guarded agent that reports switching out of asking mode while settings are applied can receive
+held prompts anyway. Source: acp.rs:1080-1096 bounds the modes retained; 1886-1892 and 1124-1131 accept a current mode
+ID independently of that list. Even a recognizable unrestricted ID outside it makes current_mode_is_unrestricted false
+at 903-913. Both normal completion (985-996) and gap recovery (1354-1365,2225) skip guard_not_applied and release the
+queue. The same check sees only the last mode, so even a listed switch followed by a switch back does not fail the run
+despite R-3CZP5, direct_agent/CONTRACT.md (tip 492-497) 'So does a Guarded clear whose new conversation the agent
+reports switched to a mode that does not ask while its model or effort were being set'.
+
+Check for an affirmative asking mode after Guarded is confirmed and fail at a disallowed update before advancing any
+further setup, including on replay.
+
+Bucket highest (defensive security, held prompts may run without asking), confidence confirmed source for fail-open and
+switch-back, agent reporting unlisted ID or one beyond retained prefix required for unguarded execution, frequency
+unknown; no actual agent behavior observed.
+
+possible_cover R-3CZP5 discusses definite samples for the YOLO latch only, not accepting this guard failure.
+proposed_drop false. Reviewed detail CONTRACT.md:444-448. The cap is 64 (transcript.rs:55), so this includes an
+advertised mode past the retained prefix, not just inconsistent agent replies.
+
+At tip antigravity.rs:84-115 accepts only auto/default as asking and recognizes yolo/bypass/skip/dangerous in
+unrestricted modes. Keep positive safety validation separate from the display latch. No claim of such a mode list from a
+specific installed agent. Synthesis at f677bd92fbe8e8a2e05117c293808c31e9ce5f61:
+acp.rs:979-998,1060-1073,1159-1176,1203-1211,1460-1496,2068 show the retained-list and last-sample tests still gate
+failure, while :1417-1434 orders Guarded before carry. R-3CZP5:492-497 requires failure on the reported switch during
+setting application.
+
+Bucket highest for a security check omitted in the shipped driver at prompt release, including valid mode lists above
+the retained bound. Distinguish the switch-back case, which violates the required stop but does not itself demonstrate
+work done without asking. No assertion that an installed agent executed an action or normally sends either sequence. No
+coverage drop.

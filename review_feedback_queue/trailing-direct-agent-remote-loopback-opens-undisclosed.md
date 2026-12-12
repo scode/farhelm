@@ -95,3 +95,54 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 
 - `g20/l2` (finding, verified), group `g20-gui-direct-agent-view-and-links`, findings log line 25
 - `g22/c4` (candidate, duplicate), group `g22-gui-terminal-chrome-and-files`, findings log line 12
+
+## Follow-up through f677bd92
+
+Cmd-click can also open the Mac’s own port before the first tunnel list arrives.
+
+From the trailing review through `f677bd92` (run `f187755b-4a23-460b-8dec-d25b17040ee8`, Codex `gpt-6.3-astra`, high
+effort). Source and contract analysis only.
+
+### A Cmd-click before the first successful tunnel read opens this Mac’s port without disclosure
+
+Reviewer `link/l1`, log line 66, reviewed `dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f`.
+
+Location — `crates/gui/farhelm-gui/src/direct_agent/links.rs:665,757-774`
+
+TLDR: In a remote ACP session, Cmd-clicking a loopback URL before the tunnel listing arrives or after the first read
+fails can open a service on the Mac instead of the remote host. No destination warning or refusal is required by the
+code on this path.
+
+Details: crates/gui/farhelm-gui/src/terminal/tunnels.rs:231-255,259-276,328-359 starts with no snapshot and leaves it
+absent on first error. direct_agent/view.rs:521-524,1775-1786 refreshes asynchronously for a pushed remote host
+(terminal/tunnels.rs:663-671), with no gating on listing success. terminal/tunnels.rs:380-384 need snapshot.available
+before returning any hint. In crates/gui/farhelm-gui/src/direct_agent/links.rs:315-319,351-353 the hover can still be
+awaiting that read. Lines 640-644,665 collapse unknown into unhinted at mouse down. Lines 757-774 then skip both the
+disclosure and tunnel gates even for Cmd alone, invoking cx.open_url locally. A later answer cannot change the stored
+flag. The old plain open path existed already, the new Cmd route promises a different destination. R-99F5K,
+crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md:134-144, says “Either happens only once that display was visible to
+read” and CONTRACT/direct-agents.md R-Z6HX9:102-106 specifies Cmd opens through the tunnel. “once the helm says” governs
+when to show the hover, with no explicit acceptance or rationale for routing an unknown remote address locally. The
+mapped page website/src/content/docs/docs/using/work-in-a-session.mdx:201-204 (211-214 at the pinned tip) also promises
+“A click before that hover has shown is refused, with the reason.” Distinguish unknown from confirmed local, refuse both
+clicks with an explanation until known for a Mac loopback, check a pending and a failed first read as well as a read
+between press and release.
+
+Bucket highest (crosses intended host boundary to a local browser destination, no further impact claimed), confirmed by
+source, not runtime.
+
+possible_cover: terminal parity and existing unhinted path, no explicit spec exception identified. proposed_drop: false.
+Basis: the wrong-host open is direct, independent of a stale display misreading.
+
+At f677bd92fbe8e8a2e05117c293808c31e9ce5f61 direct_agent/view.rs:689-703,783,1012-1059 starts transcript delivery
+independently of the deferred listing at 2356-2369. Neither startup phase nor the slash editor gates rendering the link
+(3482-3507,2589-2609). direct_agent/links.rs:286-303 immediately underlines a web link. Helm
+crates/farhelm-helm/src/tunnels.rs:494-525 awaits ownership, host registry and preference reads and computes available
+from remote host kind. A pending answer alone suffices, even if the read ultimately succeeds. A failed first read
+requires an address clear of the failure banner or its dismissal (terminal/tunnels.rs:835). No assumption of a routinely
+failing helm. direct_agent/tests.rs:3311-3319,3659-3666,3955-3983 supply an affirmative or negative answer before the
+click. A known-local negative answer legitimately opens here.
+
+R-Z6HX9 (CONTRACT/direct-agents.md:186-190) and R-99F5K (direct_agent/CONTRACT.md:205-217) make remote opening
+conditional on disclosure, not on the user guessing whether the read is finished. Confirmed conditional dispatch, no
+timing observation.

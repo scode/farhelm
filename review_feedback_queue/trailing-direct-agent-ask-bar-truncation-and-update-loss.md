@@ -153,3 +153,52 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 
 - `g13/l2` (finding, verified), group `g13-direct-agent-acp-protocol-and-antigravity`, findings log line 7
 - `g14/f6` (finding, duplicate), group `g14-direct-agent-runtime-and-checkpoint`, findings log line 22
+
+## Follow-up through f677bd92
+
+A mid-turn send can leave an earlier diff on screen when approving changed work.
+
+From the trailing review through `f677bd92` (run `f187755b-4a23-460b-8dec-d25b17040ee8`, Codex `gpt-6.3-astra`, high
+effort). Source and contract analysis only.
+
+### Permission details can show an earlier turn’s diff instead of the one being approved
+
+Reviewer `send/s27`, log line 85, reviewed `e8c8f0ae711a54939abeca3e16fd4453f046b658`.
+
+Location — `crates/farhelm-supervisor/src/direct_agent/acp.rs:1490-1493,1564-1572,1906-1918`
+
+TLDR After a mid-turn send, an approval can show the old file change or command while the answer goes to the request
+carrying different details.
+
+Details: R-S4ME6 carries active calls across superseded turns.
+
+At f677bd92fbe8e8a2e05117c293808c31e9ce5f61 supervisor acp.rs:1580-1583,1654-1662,2131-2137 keeps their IDs. For an
+approval that supplies a new body for such an ID, :1955-2008 skips start_tool when the ID is already open and saves no
+new body. GUI direct_agent/view.rs:2814-2834 displays the request title but gets the details from the transcript by that
+ID, even if that retained row describes the preceding operation. :2858-2898 and :1612-1624 send the new option to
+acp.rs:2320-2345, which maps it to the new permission RPC. No takeover, redraw race or malformed user input required.
+
+R-N40W8 CONTRACT/direct-agents.md:147-150 “The ask bar shows the exact command, path or diff the agent asks about,
+untruncated”. Preserve the request's own details with its permission and render those or refuse an ambiguous request.
+
+Check a carried call and a later request with revised content for the matching ID.
+
+Bucket highest for possible consent to different work. Confirmed source path given changed permission details for a
+carried ID, no claim of observed vendor behavior, or that this grants permission without user input.
+
+possible_cover R-S4ME6 requires keeping calls running but never authorizes ignoring revised approval details. restore/r5
+concerns reuse of permission choices across attachments, different cause. proposed_drop false. Cross-turn exposure
+verified against the parent of e8c8f0ae711a54939abeca3e16fd4453f046b658, acp.rs:1474-1498. Previously the turn end
+drained open_tools before sending the next prompt. The same-turn limitation predates this patch. The reviewed version
+carries those IDs (:1564-1572,2034-2039) and skips the new details (:1884-1890,1906-1918). GUI
+view.rs:2442-2447,1344-1352 selects the old details and answers the current request via acp.rs:2222-2247.
+
+At tip acp.rs:2644-2654 retains no separate permission body and GUI transcript.rs:665-671,1147-1162 uses the most recent
+matching row’s locations and body. This requires an agent supplying updated details for a still-open call, not an ID
+collision or a user misreading a previously correct prompt. acp/tests.rs:954-979 uses only an ID and title. The highest
+bucket reflects the consent consequence on that supported input, with actual vendor incidence unknown. Interface
+synthesis at f677bd92fbe8e8a2e05117c293808c31e9ce5f61. restore/r19 involves checkpoint restoration (supervisor
+checkpoint.rs:259-288,426). ready/r18 involves a previous run across the Restart separator (GUI
+transcript.rs:497-509,665-671). In s27 the viewer can stay attached throughout a single run with a complete transcript,
+and acp.rs:1996-2008 never emits the revised content. Neither restoring every row nor restricting lookup to the current
+run fixes that omission. Request-bound details would address this shared dependency.
