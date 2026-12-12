@@ -1,7 +1,7 @@
 +++
 summary = "Starting a session's program: $SHELL -l -i -c, the exec shim and its preparation states (clone, hook, agent), launch specs/sentinels/waypoints, launch-failure classification, session environment and secrets delivery."
 depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/store"]
-implements = ["session-creation","launcher-flow","sessions-lifecycle","checkouts","environments-sandbox-sessions","environments-containers","environments-credentials","agent-cli-core","sessions-restart","harness-goose","harness-pi","harness-omp","open-url-and-tunnels","terminal-core","session-status-row"]
+implements = ["session-creation","launcher-flow","sessions-lifecycle","checkouts","environments-sandbox-sessions","environments-containers","environments-credentials","agent-cli-core","sessions-restart","harness-goose","harness-pi","harness-omp","harness-grok","open-url-and-tunnels","terminal-core","session-status-row"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/launch.rs"
@@ -51,6 +51,9 @@ the environment a launch hands the agent, and checkout preparation in the sessio
   exit (usually 127), with no exit-code classification.
 - R-TP897: The shim runs that Bash vector in the session's environment, container sessions use the same path, and
   unwrapped agent launches and legacy snapshots keep direct exec.
+- R-XQKAZ: For an unwrapped Grok Build agent launch, require a bounded version check on the target host before exec and,
+  on Restart, also before stopping anything. Refuse unless the version starts with `2.`. Never probe an authored command
+  or wrapper. The two checks can see different environments (detail).
 
 **Working directory and terminal tabs**
 
@@ -198,6 +201,21 @@ For container sessions, the supervisor inside the container uses this same launc
 legacy launch snapshots keep direct exec (no `bash -c`).
 
 enforced_by: review
+
+### R-XQKAZ: Which Grok the host would run
+
+The check applies to the selected agent type (R-1HHAJ). A wrapper or a command declaring that type is the user's
+responsibility. Running either just to find the version could start the user's program.
+
+Restart runs login startup twice. It checks through a login shell with pipes before stopping the old agent. Startup
+files can set a different `PATH` in a terminal, and the installed executable can change between checks. So the launch
+shim checks the program it would exec with the actual launch `PATH` in the session's terminal. A failure there is a
+launch error (R-HWJTJ), even if the earlier check passed and Restart already stopped the old agent.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::grok_version_checks_only_unwrapped_structured_launches,
+test:crates/farhelm-supervisor/src/launch.rs::grok_version_preflight_separates_shell_startup_from_the_program,
+test:crates/farhelm-supervisor/src/launch.rs::grok_version_gates_exec_in_the_launch_directory,
+test:crates/farhelm-supervisor/src/launch.rs::grok_version_uses_the_active_release_only, review
 
 ### R-MV2N4: The shim enters the working directory
 

@@ -1,11 +1,9 @@
-//! Grok's durable selection fence and exact two-file resume evidence.
+//! Grok's durable selection fence and the evidence for resuming that selection.
 //!
-//! The locator deliberately carries two different kinds of proof. The
-//! `selected_at` key orders `SessionStart` events inside one live Grok
-//! process, while `session_file` plus `resumable` records whether the exact
-//! vendor files currently agree with that selected UUID. Keeping both in the
-//! existing captured-conversation token lets the shared capture CAS commit a
-//! selection, its readiness, and its ordering fence as one value.
+//! `selected_at` orders `SessionStart` events even across supervisor restarts.
+//! `resumable` records whether the files named by `session_file` agreed with
+//! the selection at the last check. The capture CAS commits both together
+//! so a newer, still unsaved conversation displaces a ready one at once.
 
 #[cfg(test)]
 use super::RECORD_PREFIX_BYTES;
@@ -19,6 +17,11 @@ use std::cmp::Ordering;
 use std::path::Path;
 
 use farhelm_proto::conversation::GROK_LOCATOR_PREFIX as PREFIX;
+
+mod evidence;
+
+#[cfg(any(test, feature = "test-seams"))]
+pub use evidence::test_helper;
 
 /// Grok merges this dedicated file with its other hook files. Its callbacks also run in ordinary Grok sessions,
 /// where the unannounced Farhelm command answers Grok without reporting anything.
@@ -112,7 +115,9 @@ impl EventTime {
     }
 }
 
-/// The only durable Grok conversation token Farhelm accepts.
+/// Version 1 names the old updates and summary pair. Version 2 names the
+/// unified transcript whose path locates the two saved session records.
+/// A durable selection keeps its version even while waiting for a path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GrokLocator {
@@ -124,16 +129,21 @@ pub(crate) struct GrokLocator {
 }
 
 impl GrokLocator {
-    /// Build one untrusted hook report. `selected_at` is present only on
-    /// `SessionStart`; enrichment reports inherit the durable key in the
-    /// supervisor while it holds the shared capture claim.
+    /// The hook runs from shared configuration, so it knows the path's
+    /// format but can't say which Grok was launched. Keep the original wire
+    /// encoding for a report without a path. The supervisor binds the
+    /// report to the launch before merging it with a durable selection.
     pub(crate) fn reported(
         session_id: String,
         session_file: Option<String>,
         selected_at: Option<&str>,
     ) -> anyhow::Result<Self> {
         let locator = Self {
-            version: 1,
+            version: match session_file.as_deref() {
+                None => 1,
+                Some(path) if Path::new(path).ends_with("updates.jsonl") => 1,
+                Some(_) => 2,
+            },
             session_id,
             session_file,
             selected_at: selected_at.map(EventTime::parse).transpose()?,
@@ -141,6 +151,27 @@ impl GrokLocator {
         };
         locator.validate()?;
         Ok(locator)
+    }
+
+    /// A hook's version never chooses the ownership proof or file reader.
+    /// Only a pathless report can lack the distinction on the wire. Apply
+    /// this once to the incoming report, never to a stored locator.
+    pub(crate) fn for_launch(mut self, unified: bool) -> anyhow::Result<Self> {
+        if unified && self.session_file.is_none() {
+            self.version = 2;
+            self.validate()?;
+        }
+        ensure!(
+            self.is_unified() == unified,
+            "Grok report format does not match this launch"
+        );
+        Ok(self)
+    }
+
+    /// Both versions have the same vendor and prefix. Only the new one
+    /// can supply a Grok Build 2.x resume selector.
+    pub(crate) fn is_unified(&self) -> bool {
+        self.version == 2
     }
 
     /// Decode a bounded Grok token without granting readiness.
@@ -166,7 +197,7 @@ impl GrokLocator {
         Ok(encoded)
     }
 
-    /// Return the UUID only when the exact file pair currently verifies.
+    /// Report the last verification result without opening any vendor files.
     pub(crate) fn resume_id(&self) -> Option<&str> {
         self.resumable.then_some(self.session_id.as_str())
     }
@@ -182,6 +213,12 @@ impl GrokLocator {
         mut incoming: Self,
         event: &str,
     ) -> anyhow::Result<Self> {
+        ensure!(
+            previous
+                .as_ref()
+                .is_none_or(|old| old.version == incoming.version),
+            "Grok cannot merge selections from different launch types"
+        );
         match event {
             "SessionStart" => {
                 let reported_time = incoming
@@ -242,41 +279,24 @@ impl GrokLocator {
         }
     }
 
-    /// Recompute readiness from only the reported `updates.jsonl` and its
-    /// sibling `summary.json`.
-    ///
-    /// Every unavailable, unsafe, malformed, or mismatched shape is the same
-    /// conservative answer: keep the selected UUID, but withdraw Resume.
-    /// No error from vendor-owned files is allowed to redirect the locator or
-    /// trigger a history search.
-    /// Re-check the exact record pair and set `resumable` from it, returning
-    /// whether the verdict was definitive: `false` when the evidence could not
-    /// be read cleanly (a read error, or a file caught mid-write), which still
-    /// refuses the offer but is not proof the record is gone. The supervisor
-    /// tells the user about a withdrawal only on a definitive verdict.
-    pub(crate) async fn verify(&mut self) -> bool {
-        match self.verify_exact_files().await {
-            Ok(resumable) => {
-                self.resumable = resumable;
-                true
-            }
-            Err(_) => {
-                self.resumable = false;
-                false
-            }
-        }
+    /// Admission keeps the selection even before Grok has saved the files.
+    /// A report can overlap Grok's write. After the bounded admission
+    /// check, any failure leaves it pending until a later report.
+    pub(crate) async fn verify(&mut self) {
+        self.resumable = evidence::at_admission(|| self.verify_exact_files()).await;
     }
 
-    /// Require the reported update file and its sibling summary to name the
-    /// selected UUID. Missing files return false; malformed evidence is an
-    /// error that [`Self::verify`] deliberately collapses to the same refusal.
-    /// Restart uses this result directly to keep OS read failures retryable
-    /// instead of durably withdrawing the admitted offer.
+    /// Both admission and Restart check only this locator's format. A
+    /// missing record returns false. Restart distinguishes an I/O error
+    /// (retryable) from invalid evidence (withdraw silently).
     pub(crate) async fn verify_exact_files(&self) -> anyhow::Result<bool> {
         let Some(path) = self.session_file.as_deref() else {
             return Ok(false);
         };
         let path = Path::new(path);
+        if self.is_unified() {
+            return evidence::verify(path, &self.session_id).await;
+        }
         ensure!(
             path.file_name().and_then(|name| name.to_str()) == Some("updates.jsonl"),
             "Grok callback path is not updates.jsonl"
@@ -323,20 +343,38 @@ impl GrokLocator {
     /// This runs after decoding as well as before encoding, so a hand-written
     /// token cannot claim Resume without the evidence fields verification uses.
     fn validate(&self) -> anyhow::Result<()> {
-        ensure!(self.version == 1, "unsupported Grok locator version");
+        ensure!(
+            matches!(self.version, 1 | 2),
+            "unsupported Grok locator version"
+        );
         ensure!(
             is_plausible_conversation_id(&self.session_id),
             "invalid Grok session id"
         );
+        // Unified Grok accepts titles as well as IDs. Never let a title
+        // enter the ordering fence, even before we have a transcript.
+        if self.is_unified() {
+            ensure!(
+                uuid::Uuid::parse_str(&self.session_id)
+                    .is_ok_and(|id| id.to_string() == self.session_id),
+                "Grok Build requires a canonical session UUID"
+            );
+        }
         if let Some(path) = &self.session_file {
             ensure!(
                 path.len() <= MAX_SESSION_PATH_BYTES
                     && Path::new(path).is_absolute()
-                    && !path.chars().any(char::is_control)
-                    && Path::new(path).file_name().and_then(|name| name.to_str())
-                        == Some("updates.jsonl"),
-                "Grok transcript path is not an absolute updates.jsonl path"
+                    && !path.chars().any(char::is_control),
+                "invalid Grok transcript path"
             );
+            if self.is_unified() {
+                evidence::session_dir(Path::new(path), &self.session_id)?;
+            } else {
+                ensure!(
+                    Path::new(path).ends_with("updates.jsonl"),
+                    "Grok transcript path is not an absolute updates.jsonl path"
+                );
+            }
         }
         if let Some(selected_at) = &self.selected_at {
             selected_at.validate()?;
@@ -374,6 +412,85 @@ pub fn validate_event_time(value: &str) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use std::fs;
+
+    const FIRST: &str = "020c79ed-12ed-4c2d-999a-a9fc14ce9940";
+    const SECOND: &str = "84dab1e7-cddd-42dc-92b1-41ff3f7ebefa";
+    const START: &str = "2026-09-22T12:00:00.1Z";
+
+    /// Old sessions can still have pending hook files after an upgrade.
+    /// Pin the actual bytes here so changing both encoder and decoder
+    /// together can't silently convert the old evidence.
+    #[farhelm_testtrace::test]
+    fn grok_reports_require_the_recorded_launch_format() {
+        let old = r#"grok:{"version":1,"session_id":"020c79ed-12ed-4c2d-999a-a9fc14ce9940","session_file":"/session/updates.jsonl","selected_at":{"seconds":1,"fraction":"3"},"resumable":false}"#;
+        assert_eq!(
+            encode_report(
+                FIRST.to_string(),
+                Some("/session/updates.jsonl".to_string()),
+                Some("1970-01-01T00:00:01.30Z"),
+            )
+            .unwrap(),
+            old
+        );
+        let original = GrokLocator::parse(old).unwrap().for_launch(false).unwrap();
+        assert_eq!(original.encode().unwrap(), old);
+        assert!(original.clone().for_launch(true).is_err());
+
+        let path =
+            format!("/store/agent-host/projects/work/agent-transcripts/{FIRST}/{FIRST}.jsonl");
+        let unified = GrokLocator::reported(FIRST.to_string(), Some(path), None).unwrap();
+        assert!(unified.clone().for_launch(false).is_err());
+        assert!(GrokLocator::merge_report(Some(original), unified, "Stop").is_err());
+        assert!(GrokLocator::parse(&old.replace("\"version\":1", "\"version\":2")).is_err());
+
+        // A title is a valid user selector but cannot identify a saved
+        // unified session. Old reports still use their original ID rules.
+        let title = GrokLocator::reported("a-title".to_string(), None, Some(START)).unwrap();
+        assert!(title.clone().for_launch(false).is_ok());
+        assert!(title.for_launch(true).is_err());
+    }
+
+    /// On a fresh start Grok Build usually reports its path only on Stop. A later /new
+    /// immediately supersedes that verified target, even across a reload.
+    /// Teardown can still send a Stop for the old UUID afterwards.
+    #[farhelm_testtrace::test]
+    async fn unified_selection_survives_reload_and_a_late_stop() {
+        let root = farhelm_teststate::tempdir().unwrap();
+        let path = test_helper(root.path(), FIRST);
+        let select = |id: &str, time: &str| {
+            let report = encode_report(id.to_string(), None, Some(time)).unwrap();
+            GrokLocator::parse(&report)
+                .unwrap()
+                .for_launch(true)
+                .unwrap()
+        };
+        let first = select(FIRST, START);
+        let pending = GrokLocator::parse(&first.encode().unwrap()).unwrap();
+        assert!(pending.is_unified());
+        assert_eq!(pending.resume_id(), None);
+        let stop = encode_report(
+            FIRST.to_string(),
+            Some(path.to_str().unwrap().to_string()),
+            None,
+        )
+        .unwrap();
+        let stop = GrokLocator::parse(&stop).unwrap().for_launch(true).unwrap();
+        let mut ready = GrokLocator::merge_report(Some(pending), stop.clone(), "Stop").unwrap();
+        ready.verify().await;
+        assert_eq!(ready.resume_id(), Some(FIRST));
+        assert_eq!(ready.selected_at, first.selected_at);
+
+        let next = select(SECOND, "2026-09-22T12:00:00.10000000001Z");
+        let mut selected = GrokLocator::merge_report(Some(ready), next, "SessionStart").unwrap();
+        selected.verify().await;
+        let reloaded = GrokLocator::parse(&selected.encode().unwrap()).unwrap();
+        assert!(reloaded.is_unified());
+        assert_eq!(reloaded.session_id, SECOND);
+        assert_eq!(reloaded.session_file, None);
+        assert_eq!(reloaded.resume_id(), None);
+        assert!(GrokLocator::merge_report(Some(reloaded.clone()), stop, "Stop").is_err());
+        assert!(GrokLocator::merge_report(Some(reloaded), first, "SessionStart").is_err());
+    }
 
     /// Equivalent RFC 3339 spellings collapse to one ordering key, while
     /// sub-second distinctions survive rather than being truncated.

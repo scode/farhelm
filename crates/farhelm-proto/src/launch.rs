@@ -39,6 +39,9 @@ crate::enum_with_all! {
         /// Saved Cursor launches keep their Generic runtime and their original permissions.
         /// The wire word also keeps `cursor` reserved against new custom registrations.
         Cursor,
+        /// Earlier sessions and templates retain the original Grok choice. A stored
+        /// `grok` must never silently select the unified CLI.
+        Grok,
         Codex,
         Claude,
         Muse,
@@ -55,8 +58,10 @@ crate::enum_with_all! {
         /// OpenCode's terminal UI, intentionally kept on the generic runtime
         /// integration because Farhelm does not capture or resume its sessions.
         OpenCode,
-        /// Grok's native terminal UI. Tracked launches require `--no-leader`.
-        Grok,
+        /// Unified Grok Build 2.x. The hook file and integration kind are shared
+        /// with old Grok. The launch tag distinguishes the two on disk and on the wire.
+        #[serde(rename = "grok-build")]
+        GrokBuild,
         /// Antigravity CLI. Launch choices work with or without its manual hooks.
         Antigravity,
         /// Experimental: Antigravity driven over the Agent Client Protocol (`agy acp`) instead of its terminal UI.
@@ -76,6 +81,39 @@ crate::enum_with_all! {
     }
 }
 
+/// What the saved launch tells us about compatibility across CLI upgrades.
+/// This is derived from the original choice. The integration kind alone
+/// cannot distinguish the two Grok contracts.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum LaunchCompatibility {
+    Ordinary,
+    /// Hidden from new launches, but an already composed request can still start.
+    Retired,
+    /// A completed request can replay. Starting the old command is unsafe.
+    OldGrok,
+    /// The 2.x CLI requires a version check and reports identity before saving.
+    UnifiedGrok,
+}
+
+#[warn(clippy::wildcard_enum_match_arm)]
+impl LaunchCompatibility {
+    /// Vendor-specific code still needs to distinguish the stored record formats.
+    pub(crate) const fn is_old_grok(self) -> bool {
+        match self {
+            Self::OldGrok => true,
+            Self::Ordinary | Self::Retired | Self::UnifiedGrok => false,
+        }
+    }
+
+    /// A missing or older choice must never admit unified records.
+    pub(crate) const fn is_grok_build(self) -> bool {
+        match self {
+            Self::UnifiedGrok => true,
+            Self::Ordinary | Self::Retired | Self::OldGrok => false,
+        }
+    }
+}
+
 /// How a named start on this harness can produce a replacement capture. The selector is never itself a report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NamedConversationCapture {
@@ -92,18 +130,19 @@ impl LaunchHarness {
     /// The fixed choices for new launches, including the shells. Keep them together in declaration
     /// order so the picker checks still catch a missing harness when one is added.
     pub const BUILT_INS: &'static [Self] = match Self::ALL {
-        [Self::Cursor, built_ins @ .., Self::Custom] => built_ins,
-        _ => panic!("the built-in choices must sit between Cursor and the custom catalog marker"),
+        [Self::Cursor, Self::Grok, built_ins @ .., Self::Custom] => built_ins,
+        _ => panic!(
+            "the built-in choices must sit between retired types and the custom catalog marker"
+        ),
     };
 
-    /// The helm refuses this agent type on a new launch, including a command declaration.
-    ///
-    /// The other capability checks still describe what a resolved launch can carry. A supervisor
-    /// can receive one from an older helm on the same protocol, or recover one from a checkout
-    /// reservation. Both need the original validation and initial prompt arguments.
-    pub const fn is_retired(self) -> bool {
+    /// Keep selections and command declarations under the same upgrade rules.
+    /// A legacy session has only its stored kind ([`crate::SessionLaunch`]).
+    pub(crate) const fn compatibility(self) -> LaunchCompatibility {
         match self {
-            Self::Cursor => true,
+            Self::Cursor => LaunchCompatibility::Retired,
+            Self::Grok => LaunchCompatibility::OldGrok,
+            Self::GrokBuild => LaunchCompatibility::UnifiedGrok,
             Self::Codex
             | Self::Claude
             | Self::Muse
@@ -111,25 +150,56 @@ impl LaunchHarness {
             | Self::Pi
             | Self::Omp
             | Self::OpenCode
-            | Self::Grok
             | Self::Antigravity
             | Self::AntigravityAcp
             | Self::Bash
             | Self::Zsh
-            | Self::Custom => false,
+            | Self::Custom => LaunchCompatibility::Ordinary,
         }
+    }
+
+    /// The helm refuses this agent type on a new launch, including a command declaration.
+    /// Recovering an existing result still needs the original shape and permissions.
+    pub const fn is_retired(self) -> bool {
+        match self.compatibility() {
+            LaunchCompatibility::Retired | LaunchCompatibility::OldGrok => true,
+            LaunchCompatibility::Ordinary | LaunchCompatibility::UnifiedGrok => false,
+        }
+    }
+
+    /// The two Grok versions have the same executable name. Only an unwrapped
+    /// structured launch can check it without speculatively running user code.
+    pub const fn requires_unified_version_check(self) -> bool {
+        match self.compatibility() {
+            LaunchCompatibility::UnifiedGrok => true,
+            LaunchCompatibility::Ordinary
+            | LaunchCompatibility::Retired
+            | LaunchCompatibility::OldGrok => false,
+        }
+    }
+
+    /// Which stored Grok invocation a vendor-specific reader is handling.
+    pub const fn is_old_grok(self) -> bool {
+        self.compatibility().is_old_grok()
+    }
+
+    /// Only an explicitly selected or declared 2.x invocation uses the unified records.
+    pub const fn is_grok_build(self) -> bool {
+        self.compatibility().is_grok_build()
     }
 
     /// The same refusal applies to a new agent choice and to a declaration on an authored
     /// command. The caller names the field or flag that supplied the choice.
     pub fn require_offered(self) -> Result<(), String> {
-        if self.is_retired() {
-            return Err(format!(
-                "{} is no longer offered. Change or remove the agent type.",
-                self.display_name()
-            ));
-        }
-        Ok(())
+        let remedy = match self.compatibility() {
+            LaunchCompatibility::Ordinary | LaunchCompatibility::UnifiedGrok => return Ok(()),
+            LaunchCompatibility::Retired => "",
+            LaunchCompatibility::OldGrok => " For Grok Build 2.x use --agent grok-build.",
+        };
+        Err(format!(
+            "{} is no longer offered. Change or remove the agent type.{remedy}",
+            self.display_name()
+        ))
     }
 
     /// The product name for an agent type in listings and launch descriptions. The custom
@@ -146,7 +216,8 @@ impl LaunchHarness {
             Self::Pi => "Pi",
             Self::Omp => "OMP",
             Self::OpenCode => "OpenCode",
-            Self::Grok => "Grok",
+            Self::Grok => "Grok (old)",
+            Self::GrokBuild => "Grok Build 2.x",
             Self::Antigravity => "Antigravity",
             Self::AntigravityAcp => "Antigravity (ACP)",
             Self::Bash => "Bash",
@@ -168,6 +239,7 @@ impl LaunchHarness {
             | Self::Omp
             | Self::OpenCode
             | Self::Grok
+            | Self::GrokBuild
             | Self::Antigravity
             | Self::AntigravityAcp
             | Self::Bash
@@ -189,6 +261,7 @@ impl LaunchHarness {
             | Self::Omp
             | Self::OpenCode
             | Self::Grok
+            | Self::GrokBuild
             | Self::Antigravity
             | Self::AntigravityAcp
             | Self::Custom => false,
@@ -209,6 +282,7 @@ impl LaunchHarness {
             | Self::Omp
             | Self::OpenCode
             | Self::Grok
+            | Self::GrokBuild
             | Self::Antigravity
             | Self::Bash
             | Self::Zsh
@@ -236,6 +310,7 @@ impl LaunchHarness {
             | Self::Omp
             | Self::OpenCode
             | Self::Grok
+            | Self::GrokBuild
             | Self::Antigravity
             | Self::Bash
             | Self::Zsh
@@ -261,6 +336,7 @@ impl LaunchHarness {
             | Self::Omp
             | Self::OpenCode
             | Self::Grok
+            | Self::GrokBuild
             | Self::Antigravity
             | Self::Custom => true,
         }
@@ -286,6 +362,7 @@ impl LaunchHarness {
             | LaunchHarness::Omp
             | LaunchHarness::OpenCode
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
             | LaunchHarness::AntigravityAcp => true,
         }
@@ -318,7 +395,8 @@ impl LaunchHarness {
             | LaunchHarness::Claude
             | LaunchHarness::Muse
             | LaunchHarness::Omp
-            | LaunchHarness::Grok => Ok(vec!["--".into(), prompt.into()]),
+            | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild => Ok(vec!["--".into(), prompt.into()]),
         }
     }
 
@@ -381,7 +459,7 @@ impl LaunchHarness {
             LaunchHarness::Goose => AgentKind::Goose,
             LaunchHarness::Pi => AgentKind::Pi,
             LaunchHarness::Omp => AgentKind::Omp,
-            LaunchHarness::Grok => AgentKind::Grok,
+            LaunchHarness::Grok | LaunchHarness::GrokBuild => AgentKind::Grok,
             LaunchHarness::Antigravity => AgentKind::Antigravity,
             LaunchHarness::AntigravityAcp => AgentKind::AntigravityAcp,
             LaunchHarness::Custom => AgentKind::Custom,
@@ -406,6 +484,7 @@ impl LaunchHarness {
             | LaunchHarness::Pi
             | LaunchHarness::Omp
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
@@ -432,6 +511,7 @@ impl LaunchHarness {
             | LaunchHarness::Omp
             | LaunchHarness::OpenCode
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
@@ -460,7 +540,10 @@ impl LaunchHarness {
             | LaunchHarness::Antigravity
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Custom => true,
-            LaunchHarness::Grok | LaunchHarness::Bash | LaunchHarness::Zsh => false,
+            LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
+            | LaunchHarness::Bash
+            | LaunchHarness::Zsh => false,
         }
     }
 
@@ -495,6 +578,7 @@ impl LaunchHarness {
             | LaunchHarness::Pi
             | LaunchHarness::Omp
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
@@ -523,6 +607,7 @@ impl LaunchHarness {
             LaunchHarness::Cursor
             | LaunchHarness::OpenCode
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Bash
             | LaunchHarness::Zsh => false,
         }
@@ -547,6 +632,7 @@ impl LaunchHarness {
             | LaunchHarness::Muse
             | LaunchHarness::Omp
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
             | LaunchHarness::AntigravityAcp => Some(LaunchPermission::Guarded),
         }
@@ -626,7 +712,9 @@ impl LaunchHarness {
     /// the requested permission before compiling it.
     pub const fn guarded_flags(self) -> &'static [&'static str] {
         match self {
-            LaunchHarness::Claude | LaunchHarness::Grok => &["--permission-mode", "auto"],
+            LaunchHarness::Claude | LaunchHarness::Grok | LaunchHarness::GrokBuild => {
+                &["--permission-mode", "auto"]
+            }
             LaunchHarness::Antigravity => &["--mode", "auto"],
             // The approval policy says when to ask. Without a separate reviewer
             // choice, Codex can still send every request to the user.
@@ -661,6 +749,7 @@ impl LaunchHarness {
             LaunchHarness::Claude
             | LaunchHarness::Codex
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Goose
@@ -684,6 +773,7 @@ impl LaunchHarness {
             LaunchHarness::Claude
             | LaunchHarness::Codex
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Goose
@@ -705,6 +795,7 @@ impl LaunchHarness {
             LaunchHarness::Claude
             | LaunchHarness::Codex
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Pi
@@ -755,6 +846,7 @@ impl LaunchHarness {
             | LaunchHarness::Claude
             | LaunchHarness::Muse
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity => matches!(
                 permission,
                 LaunchPermission::Yolo | LaunchPermission::Guarded | LaunchPermission::Custom
@@ -1271,7 +1363,8 @@ mod tests {
                     | super::LaunchHarness::Claude
                     | super::LaunchHarness::Muse
                     | super::LaunchHarness::Omp
-                    | super::LaunchHarness::Grok => assert_eq!(args, ["--", text]),
+                    | super::LaunchHarness::Grok
+                    | super::LaunchHarness::GrokBuild => assert_eq!(args, ["--", text]),
                 }
             }
         }
@@ -1317,8 +1410,8 @@ mod tests {
     }
 
     /// New request defaults must not rewrite the meaning of an older stored
-    /// launch. Its restart, replace and inherited copies still carry the old
-    /// argv, so only a new compilation may establish guarded intent.
+    /// launch. Its argv stays the same even after retirement, so only a new
+    /// compilation may establish guarded intent.
     #[test]
     fn stored_omissions_remain_distinct_from_request_defaults() {
         for harness in [
@@ -1326,6 +1419,7 @@ mod tests {
             LaunchHarness::Codex,
             LaunchHarness::Muse,
             LaunchHarness::Grok,
+            LaunchHarness::GrokBuild,
             LaunchHarness::Antigravity,
         ] {
             assert_eq!(
@@ -1473,6 +1567,13 @@ mod tests {
             (OpenCode, true, false, Some(LaunchPermission::Yolo), true),
             (Grok, false, false, Some(LaunchPermission::Guarded), false),
             (
+                GrokBuild,
+                false,
+                false,
+                Some(LaunchPermission::Guarded),
+                false,
+            ),
+            (
                 Antigravity,
                 true,
                 true,
@@ -1526,6 +1627,7 @@ mod tests {
             | LaunchHarness::Omp
             | LaunchHarness::OpenCode
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
@@ -1546,6 +1648,7 @@ mod tests {
             (LaunchHarness::Pi, &[Yolo][..]),
             (LaunchHarness::OpenCode, &[Yolo][..]),
             (LaunchHarness::Grok, &[Guarded, Yolo, Custom][..]),
+            (LaunchHarness::GrokBuild, &[Guarded, Yolo, Custom][..]),
             (LaunchHarness::Antigravity, &[Guarded, Yolo, Custom][..]),
             (LaunchHarness::AntigravityAcp, &[Guarded, Yolo][..]),
             (LaunchHarness::Bash, &[][..]),
@@ -1836,13 +1939,42 @@ mod tests {
         );
     }
 
-    /// Grok's durable launch tag must remain a closed, stable wire value.
+    /// A saved choice keeps its own permissions and Restart policy across upgrades.
+    /// Only the hyphenated word selects unified Grok. Both words are reserved for
+    /// new registrations but still valid as IDs of pre-existing custom agents.
     #[test]
     fn grok_harness_serializes_with_its_exact_wire_name() {
-        assert_eq!(
-            serde_json::to_value(LaunchHarness::Grok).expect("serialize Grok harness"),
-            serde_json::json!("grok")
+        for (word, harness, name, retired) in [
+            ("grok", LaunchHarness::Grok, "Grok (old)", true),
+            (
+                "grok-build",
+                LaunchHarness::GrokBuild,
+                "Grok Build 2.x",
+                false,
+            ),
+        ] {
+            let wire = serde_json::json!(word);
+            assert_eq!(serde_json::to_value(harness).unwrap(), wire);
+            assert_eq!(
+                serde_json::from_value::<LaunchHarness>(wire).unwrap(),
+                harness
+            );
+            assert_eq!(harness.display_name(), name);
+            assert_eq!(harness.agent_kind(), crate::AgentKind::Grok);
+            assert_eq!(harness.is_retired(), retired);
+            assert_eq!(harness.requires_unified_version_check(), !retired);
+            assert_eq!(LaunchHarness::BUILT_INS.contains(&harness), !retired);
+            assert!(crate::custom_agents::validate_id(word).is_err());
+            assert_eq!(crate::custom_agents::validate_id_shape(word), Ok(()));
+        }
+        assert!(serde_json::from_str::<LaunchHarness>(r#""grok_build""#).is_err());
+        assert!(
+            LaunchHarness::Grok
+                .require_offered()
+                .unwrap_err()
+                .contains("--agent grok-build")
         );
+        assert_eq!(LaunchHarness::GrokBuild.require_offered(), Ok(()));
     }
 
     /// Why this matters: `wire_word` stands in for serde's spelling wherever

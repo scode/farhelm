@@ -32,9 +32,10 @@ Whether the agent was still running or had already exited, the old terminal's la
 Opening the session shows a card in place of its terminal. If Farhelm can resume the conversation, **Restart** does that
 in a new terminal. **Replace** starts over.
 
-If you picked [Cursor](/docs/agents/cursor/) as the agent or declared it on a command, you can't restart it. Even if an
-old notification suggests **Replace**, the card offers **Replace with…** so you can choose another agent or command.
-Sessions started from a profile or typed command before Farhelm 0.22 also get **Replace with…**.
+If you picked [Cursor](/docs/agents/cursor/) or [Grok (old)](/docs/agents/grok/#existing-grok-sessions) as the agent or
+declared either on a command, you can't restart it. Even if an old notification suggests **Replace**, the card offers
+**Replace with…** so you can choose another agent or command. Sessions started from a profile or typed command before
+Farhelm 0.22 also get **Replace with…**.
 
 Programs that old agents and tabs had left running in the background are stopped too, wherever Farhelm can tell which
 session they belong to. Any it cannot tell are stopped when you delete their session.

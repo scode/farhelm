@@ -21,9 +21,11 @@ use crate::{settings, theme};
 pub(super) const ID: &str = "hook-setup-band";
 
 /// The hint is for missing setup on a run that could resume if it reported a conversation. Failed installs have
-/// their own notification and a reason at Restart.
+/// their own notification and a reason at Restart. A compatibility refusal can also look like a missing
+/// capture in the listing, but changing hook setup wouldn't fix it.
 fn agent(row: &SessionRow) -> Option<HookAgent> {
     if row.info.restart_offer == RestartOffer::NotCaptured
+        && row.info.launch.restart_compatibility_refusal().is_none()
         && row.info.persistent_hook_setup.is_not_requested()
         && !row.info.status.has_ended()
     {
@@ -228,7 +230,7 @@ pub(crate) fn golden(cx: &mut App) -> AnyElement {
 
     let band = cx.new(HookBand::new);
     let fixture = crate::session_list::tests::session("a")
-        .agent_kind("grok")
+        .grok_agent("grok-build")
         .waiting_for_hooks(farhelm_proto::PersistentHookSetup::NotRequested);
     let row = serde_json::from_value(fixture.entry().value).expect("the hook hint fixture decodes");
     draw(&band, "a", &row, cx).expect("the missing setup result draws a hint")
@@ -258,13 +260,16 @@ mod tests {
     /// The visible explanation is also the value provided to screen readers for announcements.
     #[gpui::test]
     fn hook_setup_hint_follows_the_reported_run_without_a_settings_read(cx: &mut TestAppContext) {
-        let grok = session("a").agent_kind("grok");
+        let grok = session("a").grok_agent("grok-build");
         let missing = grok
             .clone()
             .waiting_for_hooks(PersistentHookSetup::NotRequested);
         let mut main = open_main(cx, snapshot(&[(missing.clone(), 0)], false));
         main.terminal_live();
-        assert!(shown(main.cx), "a live uncaptured Grok run has no setup");
+        assert!(
+            shown(main.cx),
+            "a live uncaptured Grok Build run has no setup"
+        );
         let copy = frame(main.cx)
             .into_iter()
             .find(|node| node.element_id.as_deref() == Some("hook-setup-band-copy"))
@@ -303,12 +308,24 @@ mod tests {
         );
     }
 
+    /// A live old run can still send reports, but suggesting setup would imply a report makes Restart work.
+    /// Check the band while the old session's terminal is attached and usable.
+    #[gpui::test]
+    fn old_grok_does_not_offer_hook_setup_as_a_restart_fix(cx: &mut TestAppContext) {
+        let missing = session("a")
+            .grok_agent("grok")
+            .waiting_for_hooks(PersistentHookSetup::NotRequested);
+        let mut main = open_main(cx, snapshot(&[(missing, 0)], false));
+        main.terminal_live();
+        assert!(!shown(main.cx));
+    }
+
     /// A reconnect shows the selected run's hint again after a local hide or a lost dismissal reply.
     /// Both cases reconnect to the same eligible row, with no shared dismissal stored.
     #[gpui::test]
     fn hook_hint_dismissals_start_over_after_a_ui_reset(cx: &mut TestAppContext) {
         let row = session("a")
-            .agent_kind("grok")
+            .grok_agent("grok-build")
             .waiting_for_hooks(PersistentHookSetup::NotRequested);
         let snapshot = || snapshot(&[(row.clone(), 0)], false);
         let mut main = open_main(cx, snapshot());

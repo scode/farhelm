@@ -252,6 +252,67 @@ fn restart_with_names_why_it_is_not_offered() {
     );
 }
 
+/// Grok Build can report an ID before the saved records exist. The disabled Restart with item for a command
+/// declaration explains both stages, and keeps the verification requirement when setup was off.
+#[test]
+fn grok_build_command_restart_with_needs_more_than_an_id() {
+    use farhelm_proto::{PersistentHookSetup, SessionStatus};
+
+    let mut session = row(|value| {
+        value["agent_kind"] = json!("grok");
+        value["launch"] = json!({
+            "kind": "command", "agent": "grok-build", "yolo": false,
+            "command": "grok --no-leader {farhelm_args}",
+            "resume": "grok --no-leader --resume {conversation} {farhelm_args}"
+        });
+        value["restart_offer"] = json!("not_captured");
+    });
+    session.info.status = SessionStatus::Idle;
+    session.info.persistent_hook_setup = PersistentHookSetup::Installed;
+    let reason = |row: &SessionRow| {
+        super::entry::restart_with_reason(row)
+            .unwrap()
+            .accessible_name()
+    };
+    let installed = reason(&session);
+    for text in [
+        "Grok Build 2.x",
+        "ID at startup",
+        "first reply",
+        "database",
+        "feedback",
+    ] {
+        assert!(installed.contains(text), "missing {text} in {installed}");
+    }
+    session.info.persistent_hook_setup = PersistentHookSetup::NotRequested;
+    let off = reason(&session);
+    assert!(off.contains("Settings → Agents → Grok Build 2.x"), "{off}");
+    assert!(off.contains("database"), "{off}");
+}
+
+/// A stale Resume offer cannot reopen Restart with on old Grok. On either tab, the disabled item's accessible
+/// explanation must lead to the editable replacement, even if there is a saved command for the conversation.
+#[test]
+fn restart_with_points_old_grok_to_replace_with_even_with_a_stale_offer() {
+    for launch in [
+        json!({"kind": "agent", "selection": {"harness": "grok"},
+               "start": ["grok", "{farhelm_args}"], "resume": ["grok", "--resume", "{conversation}", "{farhelm_args}"]}),
+        json!({"kind": "command", "agent": "grok", "yolo": false,
+               "command": "grok {farhelm_args}", "resume": "grok --resume {conversation} {farhelm_args}"}),
+    ] {
+        let session = row(|value| {
+            value["agent_kind"] = json!("grok");
+            value["launch"] = launch;
+            value["restart_offer"] = json!("resume");
+        });
+        assert!(session.info.launch.has_resume());
+        let reason = super::entry::restart_with_reason(&session)
+            .unwrap()
+            .accessible_name();
+        assert!(reason.contains("Replace with"), "{reason}");
+    }
+}
+
 /// A captured restart that could otherwise submit and an uncaptured one that needs a selector both respect the live
 /// registration. The old requirement must stop locking More options, and the menu must agree with the open editor.
 #[gpui::test]

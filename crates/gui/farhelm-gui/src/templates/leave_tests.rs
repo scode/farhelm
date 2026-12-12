@@ -497,12 +497,23 @@ fn a_template_failing_save_rules_is_deleted_permanently(cx: &mut TestAppContext)
 /// after the user removes that declaration from the draft without saving it.
 #[gpui::test]
 fn a_saved_cursor_declaration_makes_deletion_permanent(cx: &mut TestAppContext) {
+    check_permanent_deletion(cx, farhelm_proto::LaunchHarness::Cursor);
+}
+
+/// An old Grok declaration can't be recreated by Undo. Having a 2.x choice mustn't change that.
+#[gpui::test]
+fn a_saved_grok_declaration_makes_deletion_permanent(cx: &mut TestAppContext) {
+    check_permanent_deletion(cx, farhelm_proto::LaunchHarness::Grok);
+}
+
+/// Removing the declaration makes the draft compatible. The saved copy still determines the delete label.
+fn check_permanent_deletion(cx: &mut TestAppContext, retired: farhelm_proto::LaunchHarness) {
     let command = "my-tool {farhelm_args}";
     let saved = template(
         "old",
         TemplateFields {
             kind: Some(LauncherKind::Command),
-            agent: Some(farhelm_proto::LaunchHarness::Cursor),
+            agent: Some(retired),
             command: Some(command.into()),
             yolo: Some(false),
             ..TemplateFields::default()
@@ -511,7 +522,7 @@ fn a_saved_cursor_declaration_makes_deletion_permanent(cx: &mut TestAppContext) 
     let (mut helm, cx) = open_header(cx, &[saved], None);
     open_editor(&mut helm, "template-open-old", cx);
     assert!(drawn(cx, "templates-agent-refusal"));
-    assert!(painted(cx).contains("Cursor (not offered)"));
+    assert!(painted(cx).contains(&format!("{} (not offered)", retired.display_name())));
     click(cx, "templates-remove-agent");
     assert_eq!(draft(cx).fields.agent, None);
     assert_eq!(draft(cx).fields.command.as_deref(), Some(command));

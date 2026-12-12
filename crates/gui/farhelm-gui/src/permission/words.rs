@@ -122,6 +122,7 @@ pub(crate) fn permission_help(
 /// The agent's own name for its guarded mode, with what it does; `None` for an agent type that offers no guarded mode
 /// (the old app's `unreachable!` arms, which the permission controls never reached because they offer Guarded only
 /// where `offers_permission` says so).
+#[warn(clippy::wildcard_enum_match_arm)]
 const fn guarded_mode(harness: LaunchHarness) -> Option<&'static str> {
     match harness {
         LaunchHarness::Claude => Some(
@@ -136,6 +137,10 @@ const fn guarded_mode(harness: LaunchHarness) -> Option<&'static str> {
         LaunchHarness::Grok => Some(
             "Guarded · Grok auto-review\nGrok's auto-review classifier approves or blocks actions instead of asking \
              about every action.",
+        ),
+        LaunchHarness::GrokBuild => Some(
+            "Guarded · Grok Build 2.x auto-review\nGrok reviews actions automatically and can refuse them or ask \
+             for approval, even if your default is always-approve.",
         ),
         LaunchHarness::Antigravity => Some(
             "Guarded · Antigravity auto mode\nAntigravity runs commands in its sandbox and evaluates requests to run \

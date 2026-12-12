@@ -218,16 +218,29 @@ mod tests {
     /// repair. Deleting an incompatible template must clear its bindings as usual.
     #[farhelm_testtrace::test]
     async fn saved_cursor_templates_stay_readable_until_repaired_or_deleted() {
+        check_retired_templates("cursor", "Cursor").await;
+    }
+
+    /// A change of Grok version needs an explicit selection even when the
+    /// command happens to work on both versions. Keep shortcuts intact on a
+    /// refused save and remove only the deleted template's bindings.
+    #[farhelm_testtrace::test]
+    async fn saved_grok_templates_stay_readable_until_repaired_or_deleted() {
+        check_retired_templates("grok", "Grok (old)").await;
+    }
+
+    /// Seed both launch kinds below the write check so the test exercises
+    /// the same read and repair paths as an upgraded helm.
+    async fn check_retired_templates(word: &str, label: &str) {
         use crate::store::TemplateBindings;
         use axum::http::StatusCode;
         use serde_json::json;
 
         let harness = rest_harness::idle_helm().await;
-        let agent = json!({"kind":"agent", "agent":"cursor", "permissions":null});
+        let agent = json!({"kind":"agent", "agent":word, "permissions":null});
         let command = json!({
-            "kind":"command", "agent":"cursor", "command":"tool {farhelm_args}", "yolo":false
+            "kind":"command", "agent":word, "command":"tool {farhelm_args}", "yolo":false
         });
-        // Seed below the save check, as if the helm had just been upgraded.
         let stored = json!([
             {"name":"launch", "fields":agent},
             {"name":"tool", "fields":command},
@@ -267,7 +280,7 @@ mod tests {
             assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
             let reason = body.to_string();
             assert!(
-                reason.contains("Cursor") && reason.contains("agent type"),
+                reason.contains(label) && reason.contains("agent type"),
                 "{reason}"
             );
         }

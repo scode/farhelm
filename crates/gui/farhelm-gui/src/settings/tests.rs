@@ -847,6 +847,22 @@ fn the_close_question_names_each_custom_agent_draft_and_stays_put(cx: &mut TestA
 fn a_registration_whose_id_became_a_built_in_word_saves_edits_but_is_not_registered_again(
     cx: &mut TestAppContext,
 ) {
+    check_reserved_registration(
+        cx,
+        "antigravity-acp",
+        "settings-section-custom-antigravity-acp",
+    );
+}
+
+/// A saved `grok-build` registration has a Settings page of its own. Editing it must still address the custom
+/// agent even though a new registration under the same ID would collide with the built-in agent.
+#[gpui::test]
+fn grok_build_registration_remains_editable_but_cannot_be_recreated(cx: &mut TestAppContext) {
+    check_reserved_registration(cx, "grok-build", "settings-section-custom-grok-build");
+}
+
+/// Have the helm delete the registration while an edit is out, so we exercise both uses of the same Save button.
+fn check_reserved_registration(cx: &mut TestAppContext, id: &str, nav: &'static str) {
     let collection = Collection::CustomAgents;
     let (mut helm, cx, _gear) = open_rail_with(
         cx,
@@ -860,13 +876,13 @@ fn a_registration_whose_id_became_a_built_in_word_saves_edits_but_is_not_registe
     open_settings(cx);
     helm.push(CollectionChanges {
         collection,
-        meta: meta(&["antigravity-acp"]),
+        meta: meta(&[id]),
         upsert: vec![KeyedEntry {
-            key: "antigravity-acp".into(),
+            key: id.into(),
             value: json!({
-                "id": "antigravity-acp",
-                "display_name": "My ACP wrapper",
-                "command": "~/bin/acp-wrapper",
+                "id": id,
+                "display_name": "My wrapper",
+                "command": "~/bin/wrapper",
                 "supports_resumption": false,
                 "supports_reporting": false,
             }),
@@ -874,24 +890,19 @@ fn a_registration_whose_id_became_a_built_in_word_saves_edits_but_is_not_registe
         remove: vec![],
     });
     settle(cx);
-    click_nav(cx, "settings-section-custom-antigravity-acp");
-    assert_eq!(
-        heading(cx).as_deref(),
-        Some("My ACP wrapper"),
-        "the premise"
-    );
-    fill(cx, "custom-agent-command", "~/bin/acp-wrapper-v2");
+    click_nav(cx, nav);
+    assert_eq!(heading(cx).as_deref(), Some("My wrapper"), "the premise");
+    fill(cx, "custom-agent-command", "~/bin/wrapper-v2");
     click(cx, "custom-agent-save");
-    let (update, edited) =
-        one_command(&mut helm, Method::Put, "/api/custom-agents/antigravity-acp");
-    assert_eq!(edited["command"], "~/bin/acp-wrapper-v2");
+    let (update, edited) = one_command(&mut helm, Method::Put, &format!("/api/custom-agents/{id}"));
+    assert_eq!(edited["command"], "~/bin/wrapper-v2");
 
     // Deleted elsewhere before the reply: the draft stays, and its Save now registers the ID again.
     helm.push(CollectionChanges {
         collection,
         meta: meta(&[]),
         upsert: vec![],
-        remove: vec!["antigravity-acp".into()],
+        remove: vec![id.into()],
     });
     settle(cx);
     helm.reply(
@@ -901,7 +912,7 @@ fn a_registration_whose_id_became_a_built_in_word_saves_edits_but_is_not_registe
     );
     settle(cx);
     click_section(cx, Section::AddCustomAgent);
-    click_nav(cx, "settings-section-custom-antigravity-acp");
+    click_nav(cx, nav);
     assert_eq!(
         label(cx, "custom-agent-save").as_deref(),
         Some("Register again"),
@@ -1019,7 +1030,7 @@ fn the_dialog_lists_only_the_sections_this_build_has(cx: &mut TestAppContext) {
             ("Pi".to_string(), Some(Toggled::False)),
             ("OMP".to_string(), Some(Toggled::False)),
             ("OpenCode".to_string(), Some(Toggled::False)),
-            ("Grok".to_string(), Some(Toggled::False)),
+            ("Grok Build 2.x".to_string(), Some(Toggled::False)),
             ("Antigravity".to_string(), Some(Toggled::False)),
             ("Antigravity (ACP)".to_string(), Some(Toggled::False)),
             ("Custom agents".to_string(), None),
@@ -1066,7 +1077,7 @@ fn app_is_listed_under_general_while_the_desktop_updater_runs(cx: &mut TestAppCo
             "Pi",
             "OMP",
             "OpenCode",
-            "Grok",
+            "Grok Build 2.x",
             "Antigravity",
             "Antigravity (ACP)",
             "+ Add custom agent",
@@ -3048,7 +3059,7 @@ fn grok_hook_setup_and_its_hint_are_independent_settings(cx: &mut TestAppContext
         super::open_at_hook_setup(agent, &gear, &Mark::take(cx), window, cx);
     });
     settle(cx);
-    assert_eq!(heading(cx).as_deref(), Some("Grok"));
+    assert_eq!(heading(cx).as_deref(), Some("Grok Build 2.x"));
     assert_switch_unavailable(cx, agent.id(), super::hook_settings::LABEL);
     let reads = sent_reads(&mut helm);
     let [(read, path)] = reads.as_slice() else {

@@ -732,11 +732,10 @@ fn parse_antigravity_payload(value: &serde_json::Value) -> Result<HookReport, &'
 /// Parse the three Grok callbacks into one bounded,
 /// vendor-specific locator report.
 ///
-/// Grok emits camelCase and snake_case copies of several fields. When both
-/// are present, neither spelling is treated as a fallback: both must have
-/// the expected type and name the same value. This matters most for the
-/// selection timestamp, because accepting a half-malformed duplicate would
-/// let a delayed event bypass the durable ordering fence.
+/// Grok emits camelCase and snake_case copies of several fields. If both
+/// are present, both must have the expected type and name the same value.
+/// In particular, an empty child marker must never hide a nonempty one.
+/// A native child can report through the same backend as its parent.
 fn parse_grok_payload(value: &serde_json::Value) -> Result<HookReport, &'static str> {
     match value.get("vendor") {
         None | Some(serde_json::Value::Null) => {}
@@ -745,16 +744,12 @@ fn parse_grok_payload(value: &serde_json::Value) -> Result<HookReport, &'static 
         Some(_) => return Err("vendor-not-a-string"),
     }
 
-    let aliased = |camel: &str, snake: &str| -> Result<Option<String>, &'static str> {
+    let aliased = |camel: &str, snake: &str, bad_type: &'static str| {
         let left = value.get(camel);
         let right = value.get(snake);
-        if left.is_some() && right.is_some() {
-            let Some(left) = left.and_then(serde_json::Value::as_str) else {
-                return Err("aliased-field-not-a-string");
-            };
-            let Some(right) = right.and_then(serde_json::Value::as_str) else {
-                return Err("aliased-field-not-a-string");
-            };
+        if let (Some(left), Some(right)) = (left, right) {
+            let left = left.as_str().ok_or(bad_type)?;
+            let right = right.as_str().ok_or(bad_type)?;
             if left != right {
                 return Err("conflicting-field-spellings");
             }
@@ -763,11 +758,12 @@ fn parse_grok_payload(value: &serde_json::Value) -> Result<HookReport, &'static 
         match left.or(right) {
             None | Some(serde_json::Value::Null) => Ok(None),
             Some(serde_json::Value::String(text)) => Ok(Some(text.clone())),
-            Some(_) => Err("aliased-field-not-a-string"),
+            Some(_) => Err(bad_type),
         }
     };
 
-    let conversation = aliased("sessionId", "session_id")?.ok_or("missing-session-id")?;
+    let conversation = aliased("sessionId", "session_id", "aliased-field-not-a-string")?
+        .ok_or("missing-session-id")?;
     if conversation.is_empty() {
         return Err("empty-session-id");
     }
@@ -824,13 +820,18 @@ fn parse_grok_payload(value: &serde_json::Value) -> Result<HookReport, &'static 
         return Err("missing-timestamp");
     }
 
-    let transcript_path = aliased("transcriptPath", "transcript_path")?;
-    let agent_id = match value.get("subagentType") {
-        None | Some(serde_json::Value::Null) => None,
-        Some(serde_json::Value::String(marker)) if marker.is_empty() => None,
-        Some(serde_json::Value::String(marker)) => Some(serde_json::Value::String(marker.clone())),
-        Some(_) => return Err("subagent-type-not-a-string"),
-    };
+    let transcript_path = aliased(
+        "transcriptPath",
+        "transcript_path",
+        "aliased-field-not-a-string",
+    )?;
+    let agent_id = aliased(
+        "subagentType",
+        "subagent_type",
+        "subagent-type-not-a-string",
+    )?
+    .filter(|marker| !marker.is_empty())
+    .map(serde_json::Value::String);
     let selected_at = if event == "SessionStart" {
         timestamp
     } else {
@@ -1436,7 +1437,8 @@ mod tests {
             "transcript_path":"/tmp/grok-session-1/updates.jsonl",
             "timestamp":"2026-09-22T12:00:00.123456789Z",
             "source":"new",
-            "subagentType":"general-purpose"
+            "subagentType":"general-purpose",
+            "subagent_type":"general-purpose"
         }"#;
         let HookReport {
             vendor,
@@ -1498,6 +1500,22 @@ mod tests {
             (
                 r#"{"sessionId":"a","hookEventName":"Stop","subagentType":7}"#,
                 "subagent-type-not-a-string",
+            ),
+            (
+                r#"{"sessionId":"a","hookEventName":"Stop","subagent_type":7}"#,
+                "subagent-type-not-a-string",
+            ),
+            (
+                r#"{"sessionId":"a","hookEventName":"Stop","subagentType":"","subagent_type":null}"#,
+                "subagent-type-not-a-string",
+            ),
+            (
+                r#"{"sessionId":"a","hookEventName":"Stop","subagentType":"","subagent_type":"child"}"#,
+                "conflicting-field-spellings",
+            ),
+            (
+                r#"{"sessionId":"a","hookEventName":"Stop","transcriptPath":"/a","transcript_path":"/b"}"#,
+                "conflicting-field-spellings",
             ),
         ];
         for (payload, expected) in cases {
@@ -2202,6 +2220,47 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, ["enrichment.json", "selection.json"]);
+    }
+
+    /// Grok Build 2.x can report a native child's prompt on the same backend
+    /// that sent the parent's Stop. Either spelling of the child marker must
+    /// protect that pending Stop, which can be the first report with a path.
+    #[farhelm_testtrace::test]
+    fn grok_child_prompts_preserve_the_pending_parent_report() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let report = |payload: serde_json::Value| {
+            run_inner(
+                Some(credential(dir.path())),
+                Cursor::new(payload.to_string().into_bytes()),
+                TEST_BUDGET,
+                ReportVendor::Grok,
+            )
+        };
+        let id = "019a0000-0000-7000-8000-000000000001";
+        let path = format!("/home/agent-host/projects/p/agent-transcripts/{id}/{id}.jsonl");
+        let parent = report(serde_json::json!({
+            "sessionId": id, "hookEventName": "Stop",
+            "transcriptPath": path, "transcript_path": path,
+        }));
+        assert_eq!(parent.word, "written", "{}", parent.detail);
+        let slot = hook_report::session_dir(dir.path(), "sess-1")
+            .expect("valid id")
+            .join(hook_report::Slot::Enrichment.file_name());
+        let original = std::fs::read(&slot).expect("parent report");
+        let saved: HookReport = serde_json::from_slice(&original).expect("parent report parses");
+        assert_eq!(saved.hook_event_name, Some(serde_json::json!("Stop")));
+        assert!(saved.conversation.contains(&path));
+
+        for marker in ["subagentType", "subagent_type"] {
+            let child = report(serde_json::json!({
+                "sessionId": "019a0000-0000-7000-8000-000000000002",
+                "hookEventName": "UserPromptSubmit",
+                (marker): "general-purpose",
+            }));
+            assert_eq!(child.word, "bad-payload", "{marker}");
+            assert_eq!(child.detail, "subagent-report", "{marker}");
+            assert_eq!(std::fs::read(&slot).unwrap(), original, "{marker}");
+        }
     }
 
     /// A payload reader that never reaches EOF must cost the budget and no

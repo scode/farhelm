@@ -187,7 +187,7 @@ fn authored_help_and_radio_options_lead_to_their_settings() {
         ("stays quiet", Section::Notifications, super::SOUNDS_ID),
         (
             "grok conversation hooks",
-            Section::Agent(LaunchHarness::Grok),
+            Section::Agent(LaunchHarness::GrokBuild),
             "settings-grok-hook-setup",
         ),
         (

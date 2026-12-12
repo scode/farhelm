@@ -18,6 +18,9 @@
 //! not a shim exec failure. The `-l -i` reproduces the file
 //! sourcing an SSH-and-type session gets, which is R-06JRG's environment
 //! contract; `-i` is load-bearing (bare `-c` skips `.zshrc`/`.bashrc`).
+//! For unwrapped Grok Build launches the shim verifies the version after
+//! login startup and checkout preparation. An unknown or unsupported
+//! version leaves a launch failure sentinel before input handoff.
 //! A command or wrapper's inner noninteractive Bash inherits the shim's final environment;
 //! it still honors explicit `BASH_ENV` and exported Bash functions. Those are
 //! user-configured execution, not another login-shell startup pass.
@@ -224,6 +227,12 @@ pub struct LaunchSpec {
     /// exec. Older specs keep the ordinary launch path by default.
     #[serde(default)]
     pub claude_workspace_trust: bool,
+    /// Only an unwrapped, structured Grok Build launch can be checked by
+    /// running its program with `--version`. A wrapper or declared command
+    /// controls which executable runs and must never run as a probe.
+    /// Specs predating the separate Grok Build choice have no such check.
+    #[serde(default)]
+    pub require_grok_build: bool,
     /// Decode old queued specs only to refuse them before preparation or exec.
     /// Ignoring this marker could run an old container's argv on the outside
     /// host after upgrade. New specs never serialize this compatibility field.
@@ -1416,6 +1425,10 @@ pub fn exec_launch_spec_with_seam(
         let report = record_launch_failure(status_path, format!("{error:#}"), seam);
         return error.context(report);
     }
+    if spec.require_grok_build && !shim_grok_version_ok(&spec) {
+        let report = record_launch_failure(status_path, GROK_BUILD_REQUIRED.into(), seam);
+        return anyhow::anyhow!(report);
+    }
     if spec.claude_workspace_trust {
         // Claude's config selection depends on the login shell environment
         // and its project key must name the final directory.
@@ -1485,6 +1498,121 @@ pub fn exec_launch_spec_with_seam(
     );
     let report = record_launch_failure(status_path, report, seam);
     anyhow::Error::from(err).context(report)
+}
+
+// ---- Grok Build version at Restart and at exec ------------------------------------
+
+/// Version checking requires the program to be the helm's own choice.
+/// A command declaration gives the same integrations but makes no promise
+/// about what running its first word alone would do.
+pub(crate) fn requires_grok_build(selection: Option<&farhelm_proto::LaunchSelection>) -> bool {
+    selection
+        .is_some_and(|s| s.harness.requires_unified_version_check() && s.wrapper_prefix.is_none())
+}
+
+/// Both refusals give the same remedy. Keep arbitrary shell output and
+/// arguments out of the Restart reply and the launch failure sentinel.
+pub(crate) const GROK_BUILD_REQUIRED: &str = "Farhelm couldn't verify Grok Build 2.x. Check `grok --version` on this host. \
+     To upgrade from 1.x, run `grok update --channel unified`.";
+
+/// Only the leading version identifies the program. The unified CLI
+/// also prints the version on the public channel, which may still be 1.x.
+fn is_grok_build_2(output: &[u8]) -> bool {
+    let Ok(line) = std::str::from_utf8(output).map(str::trim) else {
+        return false;
+    };
+    if line.contains(['\r', '\n']) {
+        return false;
+    }
+    let Some(version) = line
+        .strip_prefix("grok ")
+        .unwrap_or(line)
+        .split_ascii_whitespace()
+        .next()
+    else {
+        return false;
+    };
+    let mut parts = version.split('.');
+    let number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    parts.next() == Some("2")
+        && parts.next().is_some_and(number)
+        && parts.next().is_some_and(number)
+        && parts.next().is_none()
+}
+
+/// Bound shell startup, the version check and EOF on the pipe together.
+/// A successful prefix followed by a hang or an error proves nothing.
+async fn grok_version_output(command: std::process::Command) -> Option<Vec<u8>> {
+    use crate::bounded_command::{Ended, OutputCaps, run};
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let caps = OutputCaps {
+        stdout: 4096,
+        stderr: None,
+    };
+    let mut command = tokio::process::Command::from(command);
+    match run(&mut command, deadline, caps).await.ok()? {
+        Ended::Exited(output) if output.status.success() => Some(output.stdout),
+        _ => None,
+    }
+}
+
+/// Restart checks before stopping the previous run. Start with the host
+/// child's environment and use the same interactive login shell as the
+/// terminal. A fixed sh fragment restores cwd and prepends Farhelm's bin
+/// directory as the shim will. Pass the paths as literal arguments. An rc
+/// file can print anything, so require the NUL after startup before trusting
+/// any version, even if that shell exited successfully. As at launch, the
+/// user's shell and startup files are trusted.
+pub(crate) async fn grok_restart_version_ok(
+    mut shell: std::process::Command,
+    cwd: &str,
+    bin_dir: &Path,
+    program: &str,
+) -> bool {
+    use farhelm_proto::text::shell_quote;
+    let check =
+        r#"cd "$1" && export PATH="$2${PATH:+:$PATH}" && printf '\000' && exec "$3" --version"#;
+    let script = format!(
+        "exec /bin/sh -c {} sh {} {} {}",
+        shell_quote(check),
+        shell_quote(cwd),
+        shell_quote(&bin_dir.to_string_lossy()),
+        shell_quote(program),
+    );
+    scrub_preparation_authority(&mut shell);
+    shell.args(["-l", "-i", "-c", &script]);
+    let Some(output) = grok_version_output(shell).await else {
+        return false;
+    };
+    output
+        .splitn(2, |&byte| byte == 0)
+        .nth(1)
+        .is_some_and(is_grok_build_2)
+}
+
+/// A pre-stop check can't vouch for a later exec. Even without an
+/// intervening install, startup files may choose a different PATH in a
+/// PTY. Check again in the shim after entering the session directory,
+/// using the same executable and PATH as the final command. Withhold
+/// arguments and the session bearer until the check passes.
+fn shim_grok_version_ok(spec: &LaunchSpec) -> bool {
+    let mut command = launch_child_command(&spec.argv[0], spec);
+    if let Some(directory) = &spec.working_directory {
+        command.env("PWD", directory);
+    }
+    command.arg("--version");
+    // The disposable launch shim runs synchronously. As for spare
+    // inspection, drop the private reactor before replacing the process.
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return false;
+    };
+    runtime
+        .block_on(grok_version_output(command))
+        .as_deref()
+        .is_some_and(is_grok_build_2)
 }
 
 /// Build the final agent command, including Farhelm's private launch
@@ -3227,6 +3355,7 @@ mod tests {
     fn browser_forwarding_preserves_agent_environment_and_excludes_preparation() {
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: None,
             argv: vec!["agent".into()],
@@ -3298,6 +3427,7 @@ mod tests {
         let directory = std::fs::canonicalize(work.path()).unwrap();
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            require_grok_build: false,
             argv: vec!["/usr/bin/printenv".into(), "PWD".into()],
             scope_waypoint_expected: false,
             working_directory: Some(directory.clone()),
@@ -3333,6 +3463,7 @@ mod tests {
         let missing_binary = tmp.path().join("no-such-farhelm-test-binary");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: None,
             argv: vec![missing_binary.to_string_lossy().into_owned()],
@@ -3448,6 +3579,7 @@ mod tests {
         let missing_binary = tmp.path().join("no-such-farhelm-test-binary");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: Some(tmp.path().to_path_buf()),
             argv: vec![missing_binary.to_string_lossy().into_owned()],
@@ -3511,6 +3643,7 @@ mod tests {
         let directory = tmp.path().join("missing-directory");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: Some(directory.clone()),
             argv: vec![tmp.path().join("missing-agent").to_str().unwrap().into()],
@@ -3555,6 +3688,7 @@ mod tests {
     fn git_preparation_prompts_only_when_the_launch_has_a_terminal() {
         let spec = |protocol_stdio| LaunchSpec {
             claude_workspace_trust: false,
+            require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: None,
             argv: vec!["agent".to_string()],
@@ -3610,6 +3744,7 @@ mod tests {
         std::fs::set_permissions(&non_executable, std::fs::Permissions::from_mode(0o600)).unwrap();
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: None,
             argv: vec![non_executable.to_string_lossy().into_owned()],
@@ -3694,6 +3829,7 @@ mod tests {
         let preparation_state = root.path().join("preparation.json");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: Some(root.path().join("missing-directory")),
             argv: vec![
@@ -3770,6 +3906,7 @@ mod tests {
         let spec_path = tmp.path().join("spec.json");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: None,
             argv: vec![],
@@ -3810,6 +3947,7 @@ mod tests {
         let missing_binary = tmp.path().join("no-such-farhelm-test-binary");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: None,
             argv: vec![missing_binary.to_string_lossy().into_owned()],
@@ -3942,6 +4080,7 @@ mod tests {
     fn a_launchs_own_environment_reaches_only_the_agent_and_wins() {
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: None,
             argv: vec!["pi".to_string()],
@@ -3983,6 +4122,7 @@ mod tests {
     fn agent_command_injects_the_spawn_contract() {
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: None,
             argv: vec!["agent".to_string()],
@@ -4504,6 +4644,7 @@ exec sleep 60
         fn write_spec(&self) -> PathBuf {
             let spec = LaunchSpec {
                 claude_workspace_trust: false,
+                require_grok_build: false,
                 scope_waypoint_expected: false,
                 working_directory: Some(PathBuf::from(&self.preparation.cwd)),
                 argv: FAKE_AGENT_ARGV.iter().map(|s| s.to_string()).collect(),
@@ -5020,6 +5161,155 @@ printf 'AGENT-RAN\n'
             ),
         );
         fixture
+    }
+
+    /// The public channel version in a unified build is incidental. A
+    /// version in a warning, a second line or a malformed prefix cannot
+    /// establish which CLI would actually run.
+    #[farhelm_testtrace::test]
+    fn grok_version_uses_the_active_release_only() {
+        assert!(is_grok_build_2(
+            b"grok 2.0.15 (abc, public 1.0.106) [unified]\n"
+        ));
+        assert!(is_grok_build_2(b"2.12.34\n"));
+        for output in [
+            "grok 1.0.106 (abc, unified 2.0.15)",
+            "grok 3.0.0",
+            "grok 2.1.",
+            "grok 2.x.1",
+            "grok 2.1.1unknown",
+            "warning: grok 2.0.15",
+            "grok 2.0.15\ngrok 1.0.106",
+            "",
+        ] {
+            assert!(!is_grok_build_2(output.as_bytes()), "{output:?}");
+        }
+    }
+
+    /// Probing the first word of a wrapper could run user code twice.
+    /// A declared command has no structured selection at this boundary.
+    #[farhelm_testtrace::test]
+    fn grok_version_checks_only_unwrapped_structured_launches() {
+        let mut selection = farhelm_proto::LaunchSelection {
+            harness: farhelm_proto::LaunchHarness::GrokBuild,
+            custom_agent: None,
+            model: None,
+            effort: None,
+            permissions: None,
+            permission_flags: None,
+            wrapper_prefix: None,
+            container: None,
+            workspace_trust: None,
+        };
+        assert!(requires_grok_build(Some(&selection)));
+        selection.wrapper_prefix = Some(vec!["wrapper".into()]);
+        assert!(!requires_grok_build(Some(&selection)));
+        assert!(!requires_grok_build(None));
+    }
+
+    /// Require execution of the probe after a login shell that changes
+    /// directory and replaces PATH. A shell that prints a plausible
+    /// version and exits successfully without running the probe must fail.
+    #[farhelm_testtrace::test]
+    async fn grok_version_preflight_separates_shell_startup_from_the_program() {
+        let fixture = PrepFixture::new("unused", None, "/bin/sh");
+        let cwd = fixture.tmp.path().join("work 'dir'");
+        std::fs::create_dir(&cwd).unwrap();
+        std::fs::write(cwd.join("here"), "").unwrap();
+        fixture.install_script(
+            "shell",
+            r#"#!/bin/sh
+[ "$1 $2 $3" = "-l -i -c" ] || exit 1
+echo 'grok 2.0.15'
+[ "$STOP_EARLY" = yes ] && exit 0
+cd / || exit 2
+export PATH="$TEST_BIN"
+exec /bin/sh -c "$4"
+"#,
+        );
+        fixture.install_script(
+            "fake-agent",
+            r#"#!/bin/sh
+[ -f ./here ] && [ "$1" = --version ] || exit 3
+echo 'grok 2.0.15'
+"#,
+        );
+        for (stop, accepted) in [("yes", false), ("no", true)] {
+            let mut shell = std::process::Command::new(fixture.bin_dir().join("shell"));
+            shell
+                .env_clear()
+                .env("STOP_EARLY", stop)
+                .env("TEST_BIN", fixture.bin_dir());
+            assert_eq!(
+                grok_restart_version_ok(
+                    shell,
+                    cwd.to_str().unwrap(),
+                    fixture.tmp.path(),
+                    "fake-agent"
+                )
+                .await,
+                accepted
+            );
+        }
+    }
+
+    /// Exercise the shim as a process so the check and exec use its real
+    /// cwd and PATH. Even valid output must not authorize a failed or
+    /// overlong probe. A refusal leaves the same evidence as failed exec,
+    /// never authorizes the probe as an agent, and never hands off input.
+    #[farhelm_testtrace::test]
+    fn grok_version_gates_exec_in_the_launch_directory() {
+        for (probe, accepted) in [
+            ("echo 'grok 2.0.15'", true),
+            ("echo 'grok 1.0.106'", false),
+            ("echo unknown", false),
+            ("echo 'grok 2.0.15'; exit 1", false),
+            ("printf 'grok 2.0.15 %5000s' x", false),
+        ] {
+            let fixture = PrepFixture::new("unused", None, "/bin/sh");
+            let path = fixture.write_spec();
+            let mut spec: LaunchSpec =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            spec.preparation = None;
+            spec.require_grok_build = true;
+            std::fs::write(&path, serde_json::to_vec(&spec).unwrap()).unwrap();
+            let cwd = spec.working_directory.as_ref().unwrap();
+            std::fs::write(cwd.join("here"), "").unwrap();
+            fixture.install_script(
+                "fake-agent",
+                &format!(
+                    r#"#!/bin/sh
+[ -f ./here ] && [ "$#" = 1 ] || exit 10
+echo "$1" >> calls
+case "$1" in
+    --version)
+        [ -z "$FARHELM_SESSION_TOKEN$FARHELM_SUPERVISOR_SOCK" ] || exit 11
+        {probe}
+        ;;
+    --serve) [ "$FARHELM_SESSION_TOKEN" = prep-token ] || exit 12 ;;
+    *) exit 13 ;;
+esac
+"#
+                ),
+            );
+            // Only the shim's prepended directory contains the fake.
+            let (report, terminal, status) =
+                fixture.run_written_shim_in_child(Some(fixture.tmp.path().as_os_str()), &[], &[]);
+            assert!(status.success(), "{probe}: {terminal} {report}");
+            let calls = std::fs::read_to_string(cwd.join("calls")).unwrap();
+            assert_eq!(
+                LaunchArtifacts::from_spec_path(&path).handoff().exists(),
+                accepted
+            );
+            if accepted {
+                assert_eq!(calls, "--version\n--serve\n");
+                assert!(report.is_empty() && !spec.status_file.exists());
+            } else {
+                assert_eq!(calls, "--version\n");
+                assert!(report.contains(GROK_BUILD_REQUIRED), "{report}");
+                assert!(fixture.sentinel_contains(GROK_BUILD_REQUIRED));
+            }
+        }
     }
 
     /// Only the Claude launch opt-in can edit the child's selected vendor config.

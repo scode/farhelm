@@ -69,9 +69,10 @@ admission decides is in this module's `INTERNALS.md`.
 
 - R-JB9SF: Plain Restart resumes the session's own conversation (exceptions in detail); the agent relay has no selector
   for a different conversation.
-- R-F9K19: `RestartOffer` is `resume` when the captured conversation can fill the resume command (for a directly
-  integrated agent, when its protocol's conversation was captured and its current run is not known to continue none,
-  `direct_agent` R-A6JEC), else `not_captured`, `no_conversation_reporting` or `no_resume_command` (meanings in detail).
+- R-F9K19: `RestartOffer` is `resume` when the captured conversation can fill the resume command and, for old Grok, the
+  stored launch passes the compatibility check (R-SMPC8). For a directly integrated agent, it is `resume` when its
+  protocol's conversation was captured and its current run is not known to continue none (`direct_agent` R-A6JEC).
+  Otherwise it is `not_captured`, `no_conversation_reporting` or `no_resume_command` (meanings in detail).
 - R-28TJF: The `resume` offer keeps its spelling, because agents in running sessions read it.
 - R-8J5JV: A restart whose current offer is not `resume` is refused with a `Conflict` naming the reason, before anything
   is stopped (named Restart with bypasses the captured-target offer: R-RG0ME; a directly integrated agent's offer
@@ -231,27 +232,32 @@ test:crates/farhelm-supervisor/src/service/core.rs::a_retry_whose_directory_was_
 Beyond R-75ND8 (Restart resumes the session's own conversation): the agent relay has no selector for a different
 conversation. The exceptions are named Restart with (R-RG0ME) and a Claude Restart whose reported transcript does not
 exist, which runs the start command instead (R-0ZB62, R-KFY26) unless that start command fails the pre-stop checks
-(R-3NW63).
+(R-3NW63). Grok Build 2.x can itself open a new conversation after a visible lookup failure (R-75ND8).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_restart_runs_the_filled_resume_command, review
 
 ### R-F9K19: What a restart offer says
 
 `RestartOffer` is `resume` when the supervisor can fill the session's resume command with a captured conversation it
-accepts. A directly integrated agent has no resume command (R-CWSC0): its offer is `resume` once the conversation its
-protocol reported has been captured, and `not_captured` until then, and also while its current run is known to continue
-no conversation (its agent advertised neither resume nor load), though the capture is kept
+accepts. For old Grok, keep the capture on a compatibility refusal and explain the reason separately (R-1DHJ0, R-C34JG).
+Recheck compatibility before stopping anything.
+
+A directly integrated agent has no resume command (R-CWSC0): its offer is `resume` once the conversation its protocol
+reported has been captured, and `not_captured` until then, and also while its current run is known to continue no
+conversation (its agent advertised neither resume nor load), though the capture is kept
 (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). Otherwise it names why it cannot:
 
 - `not_captured`: an agent type that reports conversations but has no usable identity (nothing reported yet, an identity
-  from before ownership proofs, a Pi or OMP file that no longer matches), or a directly integrated agent whose current
-  run can continue no conversation, whose kept capture only a Restart with another launch uses;
+  from before ownership proofs, a Pi or OMP file that no longer matches, or an old Grok identity whose compatible
+  resumption is unproven), or a directly integrated agent whose current run can continue no conversation, whose kept
+  capture only a Restart with another launch uses;
 - `no_conversation_reporting`: a session with no integration at all;
 - `no_resume_command`: a launch with no stored resume command: a command launch that declared an agent type without
   opting into Resume, or an older agent launch from before resume commands were stored.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::the_restart_offer_reflects_exactly_what_could_honestly_be_run,
+test:crates/farhelm-supervisor/src/service/core.rs::old_grok_keeps_its_capture_but_refuses_every_restart,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::a_direct_agent_offers_resume_once_its_protocol_reports_a_conversation,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_that_can_continue_nothing_withdraws_restart_and_keeps_the_capture
 

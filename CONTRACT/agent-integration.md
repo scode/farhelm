@@ -42,8 +42,9 @@ conversations are captured and resumed is the sessions-restart part.
   other sessions, other hosts or the helm, or a security consequence.
 - R-WACKN: The conversation-tracking limits apply to every harness; a resume they accept is not excluded lost work
   (Goose and Pi cases in detail).
-- R-J5SR4: An agent harness version is supported until a newer release has been out for two weeks; no code or complexity
-  supports older versions.
+- R-J5SR4: An agent harness version is supported until a newer release has been out for two weeks. Grok Build 1.x is
+  excluded. No code or complexity supports older harness versions. Running sessions and saved identities keep their
+  Farhelm compatibility guarantees (R-A2BX8, R-SMPC8).
 
 **Vendor configuration and hook setup**
 

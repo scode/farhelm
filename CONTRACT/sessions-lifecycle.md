@@ -75,7 +75,8 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-RXD4A: The Restart with launcher shows current settings, marks edited fields, and keeps its primary action inactive
   until a setting changes or a conversation is entered.
 - R-0B625: An agent launch with a stored resume command, or a protocol-resumable direct launch, offers Restart with even
-  without a captured conversation, then requiring a conversation (registration rules in detail).
+  without a captured conversation, then requiring a conversation (registration rules in detail). A launch that selected
+  old Grok never offers Restart with, even for a named conversation.
 - R-V600X: The Restart with action reads "Restart", or "Stop and restart" while the shown agent is working; the
   launcher's ordinary controls and rules apply.
 - R-6S5D7: Restart with stops a working agent only with confirmation on its action; a live agent in any other status is
@@ -86,8 +87,9 @@ the environments-sandbox-sessions and environments-containers parts.
   still applies.
 - R-Q07H8: Restart with runs the resume command, so an edited start command of a command launch takes effect only on the
   next Clone or Replace.
-- R-GAJC1: A command launch offers Restart with exactly when it offers Restart; otherwise the Restart menu's Restart
-  with entry stays visible, greyed, with a tooltip saying why.
+- R-GAJC1: A command launch offers Restart with exactly when it offers Restart, except that a command declaring old Grok
+  never offers Restart with. When unavailable, the Restart menu's Restart with entry stays visible, greyed, with a
+  tooltip saying why.
 
 **Clone**
 
@@ -111,7 +113,7 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-5ET5A: Replace creates before it deletes, so a failed create leaves the source untouched; if the following removal
   fails, the reply names both sessions and the user resolves it by hand (accepted gap in detail).
 - R-2RVX3: Replace is offered wherever Clone is offered, except that a legacy session (R-EY4Z6) or one that selected or
-  declared Cursor (R-HPYP7) offers only Replace with.
+  declared Cursor (R-HPYP7) or old Grok offers only Replace with.
 - R-4WWSV: After about two seconds, a pending Replace shows a shared spinner, host and elapsed seconds; a refusal keeps
   its ordinary explanation.
 
@@ -348,15 +350,17 @@ review
 
 ### R-0B625: Restart with without a captured conversation
 
-For an agent launch with a stored resume command, or a directly integrated agent's launch that resumes over its
-protocol, Restart with is available even without a captured conversation; its conversation field is then required and
-explains why. A registered custom agent also needs a current registration that supports resumption. The editor can open
-on the saved resume command while the registration list is loading or unreadable: it keeps the required conversation
-field visible, explains the wait beside it, and holds Restart until it has a usable entry. A known deletion of the
-registration, or its loss of resumption, explains why Restart is unavailable and removes the conversation requirement.
+For an agent launch other than old Grok with a stored resume command, or a directly integrated agent's launch that
+resumes over its protocol, Restart with is available even without a captured conversation; its conversation field is
+then required and explains why. A registered custom agent also needs a current registration that supports resumption.
+The editor can open on the saved resume command while the registration list is loading or unreadable: it keeps the
+required conversation field visible, explains the wait beside it, and holds Restart until it has a usable entry. A known
+deletion of the registration, or its loss of resumption, explains why Restart is unavailable and removes the
+conversation requirement.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::unread_custom_registration_keeps_the_required_restart_conversation_visible,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::old_grok_recovery_explains_both_restart_refusals,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::disabling_custom_resumption_updates_restart_with,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_requires_a_conversation_while_none_can_be_resumed,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_needs_no_conversation_once_it_can_resume,
@@ -400,7 +404,7 @@ enforced_by: test:crates/farhelm/tests/e2e/command_shell.rs::restart_and_restart
 The greyed entry's explanation is both a hover tooltip and the entry's accessible description.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_names_why_it_is_not_offered,
-review
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::old_grok_recovery_explains_both_restart_refusals, review
 
 ### R-EFS5P: Clone is a pre-filled create
 
@@ -478,7 +482,8 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_override_whose_de
 
 ### R-2RVX3: Where Replace is offered
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::old_grok_recovery_explains_both_restart_refusals, review
 
 ### R-4WWSV: A slow Replace shows its wait
 

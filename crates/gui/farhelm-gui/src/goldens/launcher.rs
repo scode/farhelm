@@ -1905,10 +1905,10 @@ fn check_launcher_help(
     assert_eq!(shown.text.as_ref(), expected);
 }
 
-/// Pick Grok after the catalog, then wait for the question from the setting's off reply.
+/// Pick Grok Build 2.x after the catalog, then wait for the question from the setting's off reply.
 fn pick_grok(_: &Entity<SessionList>, state: &SceneState, window: &mut Window, cx: &mut App) {
     state.after.set(Some(
-        if click_control(window, cx, "launcher-harness-Grok") {
+        if click_control(window, cx, "launcher-harness-Grok Build 2.x") {
             answer_hook_setup
         } else {
             pick_grok

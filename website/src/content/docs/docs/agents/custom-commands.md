@@ -51,9 +51,9 @@ too. A missing command prints Bash's error in the session's terminal and leaves 
 Declaring the agent type gives the session what Farhelm does for that agent, as far as the agent allows: Claude's,
 Codex's and Muse's reading of the screen, including showing when the agent waits for you (for Muse, only at its
 directory-trust question), and conversation tracking for Claude, Codex, Muse, Goose, OMP, Pi,
-[Grok](/docs/agents/grok/#setup) and [Antigravity](/docs/agents/antigravity/#set-up-restart). Grok and Antigravity use
-the hook setup switch on their own Settings pages. Farhelm can't track [OpenCode](/docs/agents/opencode/) conversations.
-A declared custom agent uses the
+[Grok Build 2.x](/docs/agents/grok/#setup) and [Antigravity](/docs/agents/antigravity/#set-up-restart). Grok and
+Antigravity use the hook setup switch on their own Settings pages. Farhelm can't track
+[OpenCode](/docs/agents/opencode/) conversations. A declared custom agent uses the
 [custom-agent reporter](/docs/agents/custom-agents/contract/#3-reporting-the-active-conversation) and always counts as
 YOLO. The command's declaration enables its reporter directly, even if the registered agent has reporting disabled.
 
@@ -96,8 +96,10 @@ The resume command is usually the start command plus the agent's own way of pick
 So `claude --model sonnet {farhelm_args}` resumes as `claude --model sonnet --resume {conversation} {farhelm_args}`.
 **Runs in YOLO mode** applies to the resume command too, including fixed **Yes (YOLO)** for custom declarations.
 
-Each agent's own page notes anything its custom commands need beyond this, such as Grok's `--no-leader` and Goose's
-`session`.
+For [Grok Build 2.x](/docs/agents/grok/#launching), you're responsible for running the unified CLI. Farhelm doesn't run
+your command to check its version. Give Grok itself `--no-leader` before any `--` on both commands. For example, to use
+auto-review, start with `grok --no-leader --permission-mode auto {farhelm_args}` and resume with
+`grok --no-leader --permission-mode auto --resume {conversation} {farhelm_args}`.
 
 ## Opening links
 
@@ -109,5 +111,6 @@ and the limitations of remote login callbacks. A command can ask explicitly with
 ## Reusing a command
 
 Save a command and its fields as a [launch template](/docs/using/launch-templates/) to start it again without typing it,
-or choose **Clone** on a session started from it. If you declared Cursor in an earlier release,
-[change or clear the declaration](/docs/agents/cursor/#start-another-session) before running the command again.
+or choose **Clone** on a session started from it. If you declared [Cursor](/docs/agents/cursor/#start-another-session)
+or [Grok (old)](/docs/agents/grok/#existing-grok-sessions) in an earlier release, change or clear the declaration before
+launching again. Farhelm keeps the command text you wrote.

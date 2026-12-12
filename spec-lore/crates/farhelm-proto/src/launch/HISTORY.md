@@ -39,3 +39,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   rule; source: the landing spec-compliance review of that plan, fixed by the landing monitor
 - 2026-12-11 (R-NQHRB, R-ERPMS): the `opencode-model-choice` plan corrected the description of the raw wrapper prefix.
   The compiler puts Goose's `env` words after that prefix. The stored prefix did not change.
+- 2026-12-12 (R-Q9RWS, R-M72RW): the `grok-build` plan retired the `grok` choice for new launches. The same fold that
+  refused Cursor on either tab now covers old Grok too.
+- 2026-12-12 (R-EC7RJ): the `grok-build` plan clarified where Custom words go. Antigravity (TUI) already kept its
+  conversation selector before a bare `--` (R-72T7N). Grok Build 2.x needed the same treatment.

@@ -1,7 +1,7 @@
 +++
 summary = "What a session reads as: the ticker's sampled screens (sample-counted, provisional unknown after reload), a directly integrated agent's runtime status in their place, screen_yolo latch, last_activity_at and last_work_started_at dating, the never-started excerpt, session notifications."
 depends = ["crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/store"]
-implements = ["session-status-row","session-creation","notifications-notices","host-operation-waits","sessions-restart","agent-integration","session-list","durability-and-upgrades","launch-agent-options","harness-omp","terminal-tabs"]
+implements = ["session-status-row","session-creation","notifications-notices","host-operation-waits","sessions-restart","agent-integration","session-list","durability-and-upgrades","launch-agent-options","harness-omp","harness-grok","terminal-tabs"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/notifications.rs"
@@ -118,11 +118,21 @@ maps them onto replies.
 - R-32XBD: After a Restart, lines from earlier runs can appear in the excerpt if the terminal grew before the failure
   (known gap).
 
-**Notifications on the wire**
+**Notifications**
 
 - R-DDMCR: The listing carries a session's last 10 notifications as sequence, time, text and an additive `resolved`
   bool; kind and launch generation never go on the wire.
 - R-XWYAY: A Podman cleanup failure that reports different containers updates its launch's warning with a new sequence.
+- R-8CRM9: For Codex and Grok, Restart records a resume-withdrawn notification only when its exact-target check finds
+  missing evidence and commits the withdrawal. Mismatched evidence withdraws silently. A read error leaves the offer
+  intact.
+- R-CSH0B: Each agent's pin-corrected kind records a process pin corrected by a recorded ancestor's report; each
+  correction records the consequence for Restart before adoption and stays unresolved.
+- R-QCJ51: The statement that inserts or reopens a silent-hook or hook-not-added warning suppresses it if the launch
+  holds a captured conversation. A persistent hook setup failure still notifies (R-3S0KP).
+- R-WBQ3F: Each capture pass resolves the silent-hook and resume-withdrawn kinds only when the restart offer is Resume,
+  including for reports admitted before startup publishes the entry; a pass with nothing resolvable for the current
+  launch skips the store, and an eligible one resolves in one transaction.
 
 ## Rules
 
@@ -486,3 +496,53 @@ the update carries a new sequence number.
 Why: so the helm does not hide it behind read or cleared marks on the previous report.
 
 enforced_by: test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_without_failing_stop_or_tab_close
+
+### R-8CRM9: The resume-withdrawn kind
+
+R-4D6R9 rules out background verification of admitted files. Under R-816JY and R-GPBTV, only the Restart that commits
+withdrawal for missing evidence may notify.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::codex_record_restoration_resolves_and_reopens_its_notification,
+test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_reconciles_and_file_loss_withdraws_resume
+
+### R-CSH0B: The pin-corrected kinds
+
+Beyond R-VFKDN (a corrected conversation choice is told to the user): a Claude, Codex, Grok, Muse, Antigravity or custom
+agent's process pin corrected after a recorded ancestor replaces a child-first conversation (verified against the exact
+record for Codex) is recorded as its own kind: `ClaudePinCorrected`, `CodexPinCorrected`, `GrokPinCorrected`,
+`MusePinCorrected`, `AntigravityPinCorrected` or `CustomPinCorrected`. Each correction records the consequence for
+Restart before adoption and stays unresolved, giving one notification per launch.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_pin_corrects_ancestors_once_and_keeps_version_zero_resume,
+test:crates/farhelm-supervisor/src/service/core.rs::codex_pin_ancestor_correction_is_verified_and_notified_once,
+test:crates/farhelm-supervisor/src/store.rs::report_pin_correction_notification_is_atomic_and_survives_reopen, review
+
+### R-QCJ51: A capture suppresses missing-report warnings but leaves persistent setup failures visible
+
+The store checks the launch's row for a captured conversation in the statement that inserts or reopens the warning. A
+launch carrying an earlier capture gets no silent-hook warning (R-X8YP0). The same check suppresses a hook-not-added
+warning for a missing reporter extension or a legacy command that prevented injection.
+
+A persistent hook setup failure uses the hook-not-added kind too, but it reports a configuration problem (R-3S0KP). An
+earlier capture or a report from another hook cannot fix that problem.
+
+Checking in the same statement closes the race with a report that commits after the capture pass checks its mirror.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::persistent_hook_install_failure_preserves_the_launch,
+test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_is_not_recorded_over_a_stored_identity_or_a_reporter_mismatch
+
+### R-WBQ3F: Resolution follows the Resume offer
+
+Beyond R-W6C2T (these warnings resolve when Restart can resume the launch's conversation again): each capture pass
+resolves the silent-hook and resume-withdrawn kinds only when the generic restart offer is Resume, rather than merely
+when a captured conversation exists, including for reports admitted before startup publishes the entry. A pass with no
+unresolved resolving kind for the current launch skips the store; an eligible pass resolves with two indexed updates in
+one transaction.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/capture.rs::a_late_report_resolves_silent_hook_history_across_supervisor_restart,
+test:crates/farhelm-supervisor/src/service/capture.rs::late_grok_reports_suppress_new_warnings_but_only_resume_resolves_them,
+test:crates/farhelm-supervisor/src/service/capture.rs::notification_resolution_skips_transactions_without_eligible_history

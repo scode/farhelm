@@ -1154,6 +1154,33 @@ retired: R-0TFT7
   shell command that preserves literal arguments. Replacing an inherited setting could discard explicit denials, so a
   conflict exits visibly before OpenCode starts. Leaving Model blank keeps the ordinary launch path. The decision is
   recorded in the `opencode-model-choice` plan.
+- 2026-12-11 (R-WCS3E, R-J5SR4, R-GGZXH, R-1HHAJ, R-ANTM3, R-SJG9F, R-VCH5M, R-Q5K2X, R-T396D): in the `grok-build` plan
+  the maintainer chose a separate Grok Build 2.x type. A script or a saved command intended for 1.x must never silently
+  select a different agent or run without its permission checks. This excludes 1.x from the ordinary support window. The
+  hook file and the user's choice about installing it stay the same.
+- 2026-12-11 (R-SN1KA, R-FYFY9, R-6W088, R-ZZXEG, R-BA5NJ, R-P3M2C, R-89YGK, R-WAKXR, R-0B625, R-GAJC1, R-2RVX3,
+  R-2DFP2, R-ZW3YM): the maintainer approved refusing new starts of old Grok, even for previously accepted requests and
+  agents taught the old selection. Sessions, saved choices and earlier results remain readable. Starting over requires
+  the user to edit the old choice. Source is the `grok-build` plan.
+- 2026-12-11 (R-RQBTB, R-SMPC8, R-S249S, R-1DHJ0, R-C34JG, R-X8YP0, R-VFKDN): in the `grok-build` plan the maintainer
+  required proof that 2.x could reopen an old conversation with the unchanged command and permissions. The signed-in
+  checks established no such 1.x invocation. A late report can correct the selection but cannot by itself make Restart
+  available.
+- 2026-12-11 (R-4D6R9): in the `grok-build` plan the maintainer approved keeping the same timing for the checks on
+  Grok's new records. Restart verifies an admitted target again. Session lists and replayed creates still use the stored
+  binding.
+- 2026-12-12 (R-ZWC3B, R-BJG3D, R-MJ1HM): the landing monitor approved the `grok-build` plan's checks on the
+  maintainer's behalf. In Grok Build 2.0.15 a backend ran the hook and only its launcher carried `--no-leader`. A shared
+  backend could look local. The socket tied the reporting backend to the invocation. The transcript named the
+  conversation only in its path, so checking the saved target also required the metadata and session database.
+- 2026-12-12 (R-X7AK4, R-75ND8, R-3XDE5, R-KFY26, R-3VMY2, R-NWSAY, R-S249S, R-TPNTJ): the landing monitor accepted the
+  lookup failure exception and report timing on the maintainer's behalf in the `grok-build` plan. With another data
+  directory Grok Build 2.0.15 showed a lookup error and reported a new conversation before the user touched the picker.
+  Ignoring such reports would also miss deliberate changes. On a fresh launch the ID arrived at startup and the
+  transcript path only after the first reply, so waiting for the path must not trigger a missing-report warning.
+- 2026-12-12 (R-AZTQ6, R-816JY, R-Q6EV7): the `grok-build` plan brought the existing equal-timestamp rule and the
+  notification and retry details into the summaries and corrected the pointer to the notification rules. No change of
+  meaning.
 
 ## Agent CLI
 

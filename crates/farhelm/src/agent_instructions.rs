@@ -101,6 +101,9 @@ fn render(agent: &Command) -> String {
          when exact ids and completeness matter. A table's * marks this session or host; it is\n\
          context, never an implicit target.\n\
          Use farhelm agent agents to find built-in and registered custom IDs for --agent.\n\
+         When both have the same ID, --agent always picks the built-in, even in an old\n\
+         script. For example, --agent grok-build selects Grok Build 2.x. The user can\n\
+         still launch a custom agent with that ID from the app.\n\
          Discovery JSON uses schema_version 8. Its caller.session_id and every listed session\n\
          id are full ids: a canonical lowercase host-entry UUID, a colon, then the session's\n\
          own id. Host ids are those entry UUIDs. Copy a full session id literally; do not\n\
@@ -124,7 +127,7 @@ fn render(agent: &Command) -> String {
          Restart resumes the target's own conversation; there is no other kind of restart\n\
          and no --mode. It works only when the restart_offer field of sessions --json is\n\
          resume, which the table's OFFER column also spells resume. Any other value says why\n\
-         it cannot: not_captured (no conversation Farhelm can resume was captured),\n\
+         it cannot: not_captured (no verified conversation this launch can resume),\n\
          no_conversation_reporting (Farhelm has no conversation reporting for that agent), or\n\
          no_resume_command (no stored resume command: a command launch created without one,\n\
          or an older agent launch from before they were stored), spelled not-captured,\n\
@@ -133,12 +136,20 @@ fn render(agent: &Command) -> String {
     );
     out.push_str(&readiness_lines());
     out.push_str(
-        "Do not restart such a session; tell the user instead. Restart stops an idle, waiting,\n\
+        "Do not restart such a session; tell the user instead.\n\
+         For Grok (old), listed as grok, Restart is unavailable. Farhelm can’t verify that\n\
+         Grok Build 2.x can reopen this conversation with the saved command and permissions.\n\
+         Restart stops an idle, waiting,\n\
          or unknown-status target's agent without asking; a working one is refused unless you\n\
          pass \
          --stop-if-running. Use --stop-if-running only with deliberate permission to stop\n\
          the target. Restart uses its stored configuration; you cannot supply another\n\
          command. Self-restart can lose its acknowledgement.\n\
+         After restarting Grok Build 2.x, tell the user to check the terminal.\n\
+         Even with the verified ID,\n\
+         Grok itself can show a lookup error and open a new conversation. Farhelm never\n\
+         retries with another target. A new conversation report supersedes the old one\n\
+         and Restart stays unavailable until Farhelm can verify the new conversation.\n\
          \n\
          Create needs a launch, a destination and a host. Use --cwd DIR for an existing\n\
          directory, or --gh OWNER/REPO (--github is an alias) for a new managed checkout;\n\
@@ -151,6 +162,11 @@ fn render(agent: &Command) -> String {
          command come from helm settings.\n\
          An agent launch is --agent TYPE with optional --model, --effort, --permissions\n\
          and --wrapper COMMAND; Farhelm composes its command.\n\
+         For Grok Build 2.x use --agent grok-build without --model or --effort. The old\n\
+         grok choice is refused even as a command declaration. Wrappers and declared\n\
+         commands must run unified Grok on the target host with --no-leader. In a resume\n\
+         command put the permission flags before --resume {conversation}. Hook setup is\n\
+         off by default. Previously installed or manual hooks can still report.\n\
          To start a plain interactive shell, use --agent bash or --agent zsh. The shell\n\
          needs to be installed on the target host. It has no model, effort, permission\n\
          mode or initial prompt, and no conversation for Restart. Shells follow the\n\
@@ -168,7 +184,8 @@ fn render(agent: &Command) -> String {
          review of eligible actions. This overrides a personal preference for manual review and\n\
          can use extra model calls. Managed policy can restrict review. Plain restart reuses the\n\
          saved command. For current flags, use create, or use spawn without --inherit-agent.\n\
-         Claude uses auto mode, Grok uses auto-review, Muse uses its auto-review profile,\n\
+         Grok Build 2.x uses auto-review for Guarded and skips approval checks for YOLO.\n\
+         Claude uses auto mode, Muse uses its auto-review profile,\n\
          Antigravity requests its auto mode (its default mode where auto mode is unavailable), and\n\
          OMP's guarded choice approves workspace edits and asks about other actions. Your\n\
          own rules and in-session mode switches can loosen these modes. Older saved agent launches without a\n\
@@ -190,8 +207,11 @@ fn render(agent: &Command) -> String {
          a fresh managed checkout. A choice nothing\n\
          set is the agent type's default, never the user's remembered GUI choice; pass default\n\
          to reset one a template set.\n\
-         A template that selects or declares a retired agent type needs editing before use.\n\
-         A later template or --agent flag cannot override the refusal.\n\
+         A template that selects or declares a retired agent type such as Grok (old)\n\
+         cannot be applied, even for quick launch. A later template or --agent flag cannot\n\
+         override the refusal. To edit the template you must change the retired agent type, even\n\
+         to clear a shortcut. The user can clear shortcuts in Templates without editing\n\
+         the template. You can still delete it.\n\
          template create NAME and template edit NAME write templates from create's flags plus\n\
          --cwd or --gh/--github, --title, --title-kind base|fixed and --host (never --template).\n\
          A template's title defaults to a base name: used as-is when free, otherwise\n\
@@ -206,8 +226,8 @@ fn render(agent: &Command) -> String {
          launch needs a nonblank command. With no launch kind, judge it as an agent launch.\n\
          --key DIGIT assigns any template a number key (1–9 or 0). Both move an existing\n\
          mark or key from another template, and the approval card names the move. On edit,\n\
-         --no-quick-launch and --no-key clear this template's own assignments. You can edit\n\
-         only these shortcuts without changing a template field. The templates listing\n\
+         --no-quick-launch and --no-key clear this template's own assignments. Even a\n\
+         shortcut-only edit must pass the template save checks. The templates listing\n\
          shows each template's name kind, quick-launch mark and number key, but hides command text,\n\
          so you cannot copy a template you did not write.\n\
          Clone requires an exact source session id and, for an ordinary source, a destination host; cwd, title, and the\n\
@@ -222,7 +242,7 @@ fn render(agent: &Command) -> String {
          mutually exclusive. The message is sent once, when the agent starts; Restart,\n\
          Clone and Replace do not send it again. Templates can set a prompt for every\n\
          launch using them, including template create/edit through these shared flags.\n\
-         Antigravity, Antigravity (ACP), Claude, Codex, Grok, Muse, OMP and OpenCode\n\
+         Antigravity, Antigravity (ACP), Claude, Codex, Grok Build 2.x, Muse, OMP and OpenCode\n\
          accept initial prompts. Goose, Pi, custom agents and command launches do not.\n\
          Muse cannot combine one with a named conversation. --inherit-agent refuses prompt\n\
          flags. Use an ordinary spawn.\n\
@@ -320,8 +340,9 @@ fn render(agent: &Command) -> String {
          Farhelm and check that this host is connected, then retry.\n",
     );
     out.push_str(
-        "\nCustom agents registered in Settings → Custom agents can be launched anywhere --agent TYPE is accepted, using the\n\
-         custom agent's ID (for example --agent acme-code). Custom agents accept free-text --model and --effort values matching\n\
+        "\nFor custom agents registered in Settings → Custom agents, use the custom agent's ID\n\
+         (for example --agent acme-code) unless a built-in has that ID. Custom agents\n\
+         accept free-text --model and --effort values matching\n\
          [a-z0-9_-], always count as YOLO, and do not accept --prompt. Use --conversation ID on create or spawn to start any\n\
          agent that supports resumption directly on an existing conversation ID. If the user asks you (via $farhelm or\n\
          directly) to write or update a custom agent wrapper script for Farhelm, run `farhelm custom-agent spec` to read the\n\
@@ -613,7 +634,7 @@ mod tests {
             "{text}"
         );
         assert!(!flowing.contains("submit your first prompt"), "{text}");
-        for name in ["Grok", "Antigravity"] {
+        for name in ["Grok Build 2.x", "Antigravity"] {
             assert!(
                 flowing.contains(&format!("Settings → Agents → {name}")),
                 "{text}"
@@ -623,6 +644,34 @@ mod tests {
         assert!(flowing.contains("Do not restart such a session; tell the user instead"));
         for line in readiness_lines().lines() {
             assert!(line.len() <= 88, "too wide ({}): {line}", line.len());
+        }
+    }
+
+    /// The two Grok launch types share one source of report timing. Only
+    /// Grok Build 2.x can become restartable that way. An agent reading a
+    /// saved row must know why waiting for old Grok's hook won't help, and
+    /// what a failed lookup in Grok Build means for its next Restart.
+    /// A shortcut-only edit saves the whole template through the CLI.
+    /// Point agents to the user when a retired choice blocks that save.
+    #[farhelm_testtrace::test]
+    fn the_manual_distinguishes_grok_launch_and_restart_choices() {
+        let manual = text().split_whitespace().collect::<Vec<_>>().join(" ");
+        for guidance in [
+            "--agent always picks the built-in",
+            "--agent grok-build selects Grok Build 2.x",
+            "grok choice is refused even as a command declaration",
+            "you must change the retired agent type, even to clear a shortcut",
+            "The user can clear shortcuts in Templates without editing the template",
+            "a shortcut-only edit must pass the template save checks",
+            "Grok (old), listed as grok, Restart is unavailable",
+            "Farhelm can’t verify that Grok Build 2.x can reopen this conversation with the saved command and permissions",
+            "Grok itself can show a lookup error and open a new conversation",
+            "Restart stays unavailable until Farhelm can verify the new conversation",
+        ] {
+            assert!(
+                manual.contains(guidance),
+                "missing {guidance:?} in {manual}"
+            );
         }
     }
 

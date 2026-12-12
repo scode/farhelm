@@ -14,7 +14,7 @@ harness parts; the facts below are how this module implements them.
 - R-6GQX1: Beyond R-SMPC8, reload preserves historical identities regardless of source, without re-verifying old scan
   locators.
 - R-JX26X: Each capture refresh takes the per-session capture claim before reloading the durable row into its mirror,
-  and verifies no Codex transcript or Grok record pair.
+  and verifies no Codex transcript or Grok records.
 - R-FSB7V: The ticker, startup, reload and decision-time Restart run capture reconciliation without a global lock; the
   ticker skips a busy capture claim, Restart waits for it.
 - R-T83JT: List and rename replies read reconciled state: one terminal-state read for exits and tabs, but no capture,
@@ -36,8 +36,8 @@ harness parts; the facts below are how this module implements them.
 
 - R-F0RZ4: An Enter while the latest reading is `Waiting` answers a dialog and does not start the clock; with no reading
   or no dedicated reader, the plain Enter rule applies (accepted gap in detail).
-- R-X039V: The spawn durably records whether its argv received the hook before the agent's terminal host starts, fenced
-  by launch generation.
+- R-X039V: The spawn durably records whether the launch received the hook in argv or verified its persistent setup
+  (R-1A9YK) before the agent's terminal host starts, fenced by launch generation.
 - R-Q9024: A new spawn records its hook decision in `launch_hooked` before the agent's terminal starts; a relaunch
   clears it, and a pending-create retry records a fresh unhooked decision first.
 - R-V4F5W: No hook clock or diagnostic latch is persisted in the supervisor database.
@@ -56,16 +56,16 @@ harness parts; the facts below are how this module implements them.
 
 - R-24QZG: New agent attribution uses position plus a durable process pin: the first process above the reporter past
   narrow hook trampolines, stopping at the terminal root.
-- R-S5SEF: Claude, Codex, Muse, Grok and Antigravity use default positional attribution; Grok also needs `--no-leader`;
-  custom agents use their own reporter and trampoline.
+- R-S5SEF: Claude, Codex, Muse, Grok and Antigravity use default positional attribution. Grok also needs proof of
+  backend ownership. Custom agents use their own reporter and trampoline.
 - R-VRGQ8: An executable-name or launch-shape attribution rule is added only when recorded evidence shows position plus
   pin cannot tell the case apart.
 - R-SX2Z1: OMP is the launch-shape exception: its recorded launch descriptor and the corridor tell the launched runtime
   from a nested interactive OMP.
 - R-617YW: If the parent's report is lost, a child can become the first pinned emitter; the recorded parent's next
   report can correct the pin and the Restart target (accepted).
-- R-Q7821: A dead pin releases for a fresh emitter only when the incoming chain omits it, ancestor correction aside;
-  Codex accepts a shell there, Grok still needs its backend option.
+- R-Q7821: A dead pin releases for a fresh emitter only when the incoming chain omits it, ancestor correction aside.
+  Codex accepts a shell there. Grok still needs proof of backend ownership.
 - R-GXVKN: Beyond R-4425D, Claude's emitter is the first process above the hook's narrow `sh -c` trampolines, at any
   depth below the terminal root; every process above it is a correction ancestor.
 - R-HAQ7A: Beyond R-KG3RV, a recorded ancestor overrides liveness and corrects Claude's pin and ID, recording
@@ -169,14 +169,14 @@ review
 
 ### R-6GQX1: Reload keeps historical identities
 
-Beyond R-SMPC8 (identities stored by earlier versions remain usable under the same per-type Resume rules, whatever their
-source): reload does not re-verify old scan locators.
+Beyond R-SMPC8 (earlier identities stay recorded, with old Grok use subject to its compatibility check), reload does not
+re-verify old scan locators.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::reload_preserves_identities_regardless_of_source
 
 ### R-JX26X: A refresh reloads under the claim
 
-Beyond R-4D6R9 (capture passes use an admitted Codex transcript's or Grok record pair's stored binding without reading
+Beyond R-4D6R9 (capture passes use an admitted Codex transcript's or Grok conversation's stored binding without reading
 the files): the refresh takes the per-session capture claim first.
 
 enforced_by:
@@ -269,7 +269,8 @@ enforced_by: test:crates/farhelm-supervisor/src/store.rs::launch_hook_policy_is_
 
 ### R-Q9024: Writing `launch_hooked`
 
-`launch_hooked` records whether the launch's argv got Farhelm's hook; it is the silent-hook warning's evidence.
+`launch_hooked` records whether the launch received the hook in argv or verified its persistent setup (R-1A9YK). It is
+the silent-hook warning's evidence.
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::launch_hook_policy_is_fenced_and_reset_on_relaunch,
 test:crates/farhelm-supervisor/src/store.rs::a_create_retry_rewrites_its_launch_hook_policy
@@ -338,10 +339,11 @@ test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_pin_
 
 ### R-S5SEF: Which kinds use it
 
-Grok requires `--no-leader` on the emitter to establish an owned backend. Custom agents use the rule with their own
-reporter command and its five-argument shell trampoline in place of the hook invocation and hook trampoline.
+Grok requires proof of backend ownership on the emitter (R-ZWC3B). Custom agents use the rule with their own reporter
+command and its five-argument shell trampoline in place of the hook invocation and hook trampoline.
 
 enforced_by: test:crates/farhelm-supervisor/src/procs.rs::grok_requires_no_leader_before_the_option_boundary,
+test:crates/farhelm-supervisor/src/procs.rs::grok_build_requires_both_option_sets_on_their_own_processes,
 test:crates/farhelm-supervisor/src/procs.rs::custom_reporter_uses_only_its_documented_positional_trampoline,
 test:crates/farhelm-supervisor/src/procs.rs::muse_admits_its_hook_below_resident_wrappers_without_image_identification
 
@@ -370,12 +372,13 @@ test:crates/farhelm/tests/e2e/codex_identity.rs::a_shell_child_can_report_first_
 ### R-Q7821: Releasing a dead pin
 
 A short-lived emitter can leave a pin that is already dead on the next report. A recorded ancestor can still correct the
-choice according to the vendor's event rules. Grok requires the emitter's own `--no-leader` even when the process will
-exit after the hook.
+choice according to the vendor's event rules. Grok requires the emitter's own proof of backend ownership even when the
+process will exit after the hook.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::codex_pin_blocks_rivals_and_releases_only_outside_a_dead_chain,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_pin_releases_dead_authority_only_outside_its_chain,
+test:crates/farhelm-supervisor/src/procs.rs::grok_build_requires_both_option_sets_on_their_own_processes,
 test:crates/farhelm-supervisor/src/procs.rs::grok_requires_the_emitters_own_backend_evidence
 
 ### R-GXVKN: Claude's emitter

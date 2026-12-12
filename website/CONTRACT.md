@@ -14,7 +14,7 @@ reason = "repo README mirrors the docs Overview; website/AGENTS.md governs it"
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/agent-wrappers.md"
-parts = ["launch-agent-options","session-creation","process-cleanup"]
+parts = ["launch-agent-options","session-creation","process-cleanup","harness-grok"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/antigravity.md"
@@ -42,11 +42,11 @@ parts = ["harness-custom"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/custom-agents.md"
-parts = ["harness-custom"]
+parts = ["harness-custom","harness-grok"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/custom-commands.md"
-parts = ["session-creation","open-url-and-tunnels","harness-opencode","process-cleanup","harness-cursor"]
+parts = ["session-creation","open-url-and-tunnels","harness-opencode","process-cleanup","harness-cursor","harness-grok"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/goose.md"
@@ -54,7 +54,7 @@ parts = ["harness-goose"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/grok.md"
-parts = ["harness-grok"]
+parts = ["harness-grok","agent-integration","launch-agent-options","session-creation","sessions-lifecycle","sessions-restart","session-view","harness-custom","agent-cli-launch"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/index.mdx"
@@ -118,7 +118,7 @@ parts = ["global","feedback-announcements-help"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/approve-agent-requests.md"
-parts = ["launch-agent-options","open-url-and-tunnels","agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","harness-cursor"]
+parts = ["launch-agent-options","open-url-and-tunnels","agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","harness-cursor","harness-grok","harness-custom"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/keyboard-shortcuts.mdx"
@@ -126,7 +126,7 @@ parts = ["launcher-composer","templates-quick-launch","terminal-core","terminal-
 
 [[docs]]
 page = "website/src/content/docs/docs/using/launch-templates.mdx"
-parts = ["templates","templates-quick-launch","agent-cli-launch","harness-cursor"]
+parts = ["templates","templates-quick-launch","agent-cli-launch","harness-cursor","harness-grok"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/manage-hosts.mdx"
@@ -134,7 +134,7 @@ parts = ["hosts-connection","hosts-provisioning","hosts-ui","tensorlake-hosts","
 
 [[docs]]
 page = "website/src/content/docs/docs/using/new-terminals.md"
-parts = ["durability-and-upgrades","terminal-core","direct-agents","session-view","harness-cursor"]
+parts = ["durability-and-upgrades","terminal-core","direct-agents","session-view","harness-cursor","harness-grok"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/send-feedback.md"
@@ -142,19 +142,19 @@ parts = ["feedback-announcements-help"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/session-list.mdx"
-parts = ["hosts-ui","sessions-lifecycle","sessions-delete","checkouts-trash","session-list","session-status-row","notifications-alerts","notifications-notices","terminal-links","desktop-chrome-and-ui","templates-quick-launch","direct-agents","harness-cursor"]
+parts = ["hosts-ui","sessions-lifecycle","sessions-delete","checkouts-trash","session-list","session-status-row","notifications-alerts","notifications-notices","terminal-links","desktop-chrome-and-ui","templates-quick-launch","direct-agents","harness-cursor","harness-grok"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/settings.md"
-parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-containers","app-updates","destructive-consent","checkouts","notifications-alerts","terminal-links","file-links","desktop-chrome-and-ui","settings-and-preferences","direct-agents"]
+parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-containers","app-updates","destructive-consent","checkouts","notifications-alerts","terminal-links","file-links","desktop-chrome-and-ui","settings-and-preferences","direct-agents","harness-grok","agent-integration"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/start-a-session.mdx"
-parts = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","direct-agents","harness-cursor"]
+parts = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","direct-agents","harness-cursor","harness-grok"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/stop-restart-resume.mdx"
-parts = ["environments-sandbox-sessions","durability-and-upgrades","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","process-cleanup","environments-containers","terminal-tabs","direct-agents","session-view","harness-cursor"]
+parts = ["environments-sandbox-sessions","durability-and-upgrades","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","process-cleanup","environments-containers","terminal-tabs","direct-agents","session-view","harness-cursor","harness-grok"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/tensorlake-sandboxes.md"

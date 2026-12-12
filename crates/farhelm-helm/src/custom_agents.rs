@@ -389,10 +389,23 @@ mod tests {
     /// can still register a program called `cursor-agent` under their own ID.
     #[farhelm_testtrace::test]
     async fn cursor_stays_reserved_but_is_not_advertised() {
+        check_retired_registration("cursor", "cursor-agent").await;
+    }
+
+    /// An old script that names Grok must get a refusal even if someone
+    /// tries to register a custom agent under the old spelling.
+    #[farhelm_testtrace::test]
+    async fn grok_stays_reserved_but_is_not_advertised() {
+        check_retired_registration("grok", "grok").await;
+    }
+
+    /// Reserve only the selector. A custom agent can still use that
+    /// program, and discovery should list the user's ID.
+    async fn check_retired_registration(id: &str, program: &str) {
         let h = rest_harness::idle_helm().await;
         let catalog = "/api/custom-agents";
         let mut agent = json!({
-            "id":"cursor", "display_name":"My agent", "command":"cursor-agent",
+            "id":id, "display_name":"My agent", "command":program,
             "supports_reporting":false, "supports_resumption":false
         });
         assert_eq!(
@@ -407,13 +420,17 @@ mod tests {
         let listing = agent_listing(&h.store).await.unwrap();
         assert!(listing.iter().any(|entry| entry.id == "my-agent"));
         assert!(listing.iter().any(|entry| entry.id == "codex"));
-        assert!(!listing.iter().any(|entry| entry.id == "cursor"));
+        assert!(!listing.iter().any(|entry| entry.id == id));
         let error = unknown_agent("missing", &h.store.custom_agents().await.unwrap()).to_string();
         assert!(
             error.contains("my-agent") && error.contains("codex"),
             "{error}"
         );
-        assert!(!error.contains("cursor"), "{error}");
+        // `grok` still occurs in `grok-build`. Compare whole IDs.
+        assert!(
+            !error.split([' ', ',', '.']).any(|word| word == id),
+            "{error}"
+        );
     }
 
     /// Creation claims one ID. Renaming the display name preserves that ID and deleting it stops new lookups.
@@ -480,10 +497,24 @@ mod tests {
     /// conflict check) and after it is deleted, and a PUT after the delete still does not recreate it.
     #[farhelm_testtrace::test]
     async fn a_registration_whose_id_became_a_built_in_word_stays_editable() {
+        check_reserved_registration("antigravity-acp", "Antigravity (ACP)").await;
+    }
+
+    /// The old Grok selector stays reserved. The new selector can collide
+    /// with a registration from before this upgrade. Discovery must show
+    /// both choices and Settings must still be able to edit that registration.
+    #[farhelm_testtrace::test]
+    async fn grok_build_discovery_keeps_a_custom_agent_with_the_same_id() {
+        check_reserved_registration("grok-build", "Grok Build 2.x").await;
+    }
+
+    /// A registration predating the built-in must be readable and writable
+    /// by ID even though a fresh registration can no longer use that ID.
+    async fn check_reserved_registration(id: &str, built_in_name: &str) {
         let h = rest_harness::idle_helm().await;
         let catalog = "/api/custom-agents";
-        let item = "/api/custom-agents/antigravity-acp";
-        let saved = json!({"id":"antigravity-acp", "display_name":"My ACP wrapper", "command":"~/bin/acp-wrapper",
+        let item = &format!("/api/custom-agents/{id}");
+        let saved = json!({"id":id, "display_name":"My wrapper", "command":"~/bin/wrapper",
             "supports_reporting":false, "supports_resumption":true});
         // A catalog write can no longer create this row, so plant it the way an older release stored it.
         {
@@ -491,7 +522,7 @@ mod tests {
             let conn = db.lock();
             conn.execute(
                 "INSERT INTO custom_agents (id, spec_json, created_at, updated_at) VALUES (?1, ?2, 1, 1)",
-                rusqlite::params!["antigravity-acp", saved.to_string()],
+                rusqlite::params![id, saved.to_string()],
             )
             .unwrap();
         }
@@ -501,9 +532,17 @@ mod tests {
             "premise: the older registration is in the catalog"
         );
 
+        let listing = agent_listing(&h.store).await.unwrap();
+        let entries: Vec<_> = listing.iter().filter(|entry| entry.id == id).collect();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].kind, AgentListingKind::BuiltIn);
+        assert_eq!(entries[0].display_name, built_in_name);
+        assert_eq!(entries[1].kind, AgentListingKind::Custom);
+        assert_eq!(entries[1].display_name, "My wrapper");
+
         let mut edited = saved.clone();
-        edited["display_name"] = json!("My ACP wrapper, renamed");
-        edited["command"] = json!("~/bin/acp-wrapper-v2");
+        edited["display_name"] = json!("My wrapper, renamed");
+        edited["command"] = json!("~/bin/wrapper-v2");
         assert_eq!(
             request(&h, "PUT", item, edited.clone()).await,
             (StatusCode::OK, edited.clone())

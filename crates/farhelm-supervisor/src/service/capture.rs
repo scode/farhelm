@@ -170,7 +170,10 @@ impl Supervisor {
             entry.info.id.as_str(),
             entry.generation,
             super::notifications::NotificationKind::HookSilent,
-            &super::notifications::hook_silent_text(entry.snapshot.kind),
+            &super::notifications::hook_silent_text(
+                entry.snapshot.kind,
+                entry.info.launch.reports_before_records(),
+            ),
         )
         .await;
     }
@@ -467,6 +470,7 @@ mod tests {
         let mut entry = entry_with(None, crate::store::LastOutcome::Running);
         entry.snapshot = IntegrationSnapshot {
             custom_reporting: None,
+            restart_compatibility_refusal: None,
             kind,
             wrapper_prefix_words: 0,
             resume_template: None,
@@ -633,8 +637,9 @@ mod tests {
         seed_silent_hook_session(sup, id, captured, launch, false).await;
     }
 
-    /// Seed the line deadline and hook latch with the same launch in the
-    /// stored row and publishable snapshot, as a launched session would have.
+    /// Keep the published launch and its snapshot in sync with the stored
+    /// row. The kind alone can't distinguish report timing across versions
+    /// of the same integration.
     async fn seed_silent_hook_session(
         sup: &Supervisor,
         id: &str,
@@ -663,7 +668,7 @@ mod tests {
                     last_work_started_at: 0,
                     creation_seq: 0,
                     cwd: "/tmp".to_string(),
-                    launch,
+                    launch: launch.clone(),
                     terminal_address: String::new(),
                     terminal_kind: crate::store::TerminalKind::Host,
                     outcome: crate::store::LastOutcome::Running,
@@ -681,6 +686,8 @@ mod tests {
             .expect("a clock that has run for a minute");
         let mut published = entry_with(None, crate::store::LastOutcome::Running);
         published.info.id = id.to_string();
+        published.info.agent_kind = snapshot.kind;
+        published.info.launch = launch;
         published.snapshot = snapshot;
         *published.run.first_input.lock().unwrap() = Some(started);
         published
@@ -691,6 +698,106 @@ mod tests {
             .lock()
             .await
             .insert(id.to_string(), Arc::new(published));
+    }
+
+    /// ID arrival and Restart readiness are separate. An ID alone prevents
+    /// another warning, including during a long turn. An outstanding warning
+    /// stays open until Resume, which even a verified old Grok report can't
+    /// provide. Start after admission so these checks exercise the durable
+    /// binding and the ordinary capture pass, independent of process proof.
+    #[farhelm_testtrace::test]
+    async fn late_grok_reports_suppress_new_warnings_but_only_resume_resolves_them() {
+        use crate::agent_kind::grok::GrokLocator;
+        use farhelm_proto::{CommandLaunch, LaunchHarness, RestartOffer, SessionLaunch};
+        let state = StateDir::new();
+        let sup = Supervisor::new(state.path()).await.unwrap();
+        let conversation = uuid::Uuid::new_v4().to_string();
+        let when = Some("2026-09-22T12:00:00Z");
+        for (harness, id, expected) in [
+            (LaunchHarness::Grok, "old", RestartOffer::NotCaptured),
+            (LaunchHarness::GrokBuild, "unified", RestartOffer::Resume),
+        ] {
+            let launch = SessionLaunch::Command(CommandLaunch {
+                agent: Some(harness),
+                command: "grok --no-leader {farhelm_args}".into(),
+                resume: Some("grok --no-leader {farhelm_args} --resume {conversation}".into()),
+                custom_agent: None,
+                yolo: false,
+            });
+            let on_time = format!("{id}-on-time");
+            seed_silent_hook_session(&sup, id, None, launch.clone(), false).await;
+            seed_silent_hook_session(&sup, &on_time, None, launch, false).await;
+            let path = if harness.is_old_grok() {
+                "/grok/updates.jsonl".to_string()
+            } else {
+                format!(
+                    "/grok/agent-host/projects/work/agent-transcripts/{conversation}/{conversation}.jsonl"
+                )
+            };
+            let mut locator =
+                GrokLocator::reported(conversation.clone(), Some(path), when).unwrap();
+            assert!(!locator.resumable);
+            let pending = locator.encode().unwrap();
+            assert!(
+                sup.store
+                    .admit_ownership_proven_conversation(&on_time, 0, None, 0, &pending)
+                    .await
+                    .unwrap()
+            );
+            sup.capture_pass(true).await;
+            assert!(
+                sup.store
+                    .session_notifications(&on_time)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            let warnings = sup.store.session_notifications(id).await.unwrap();
+            assert_eq!(warnings.len(), 1);
+            let text = &warnings[0].text;
+            assert!(text.contains("feedback from the help (?) menu"), "{text}");
+            if harness.is_old_grok() {
+                assert!(
+                    text.contains("Grok (old)")
+                        && text.contains("after your first prompt")
+                        && text.contains("saved command and permissions"),
+                    "{text}"
+                );
+            } else {
+                assert!(
+                    text.contains("at startup")
+                        && text.contains("first reply")
+                        && text.contains("on load"),
+                    "{text}"
+                );
+            }
+            assert!(
+                sup.store
+                    .admit_ownership_proven_conversation(id, 0, None, 0, &pending)
+                    .await
+                    .unwrap()
+            );
+            sup.capture_pass(true).await;
+            assert_eq!(sup.store.session_notifications(id).await.unwrap(), warnings);
+            locator.resumable = true;
+            let ready = locator.encode().unwrap();
+            assert!(
+                sup.store
+                    .admit_ownership_proven_conversation(id, 0, Some(&pending), 1, &ready)
+                    .await
+                    .unwrap()
+            );
+            sup.capture_pass(true).await;
+            let entry = sup.sessions.lock().await.get(id).cloned().unwrap();
+            assert_eq!(
+                super::super::status::session_restart_offer(&entry),
+                expected
+            );
+            let after = sup.store.session_notifications(id).await.unwrap();
+            assert_eq!(after.len(), 1);
+            assert_eq!(after[0].seq, warnings[0].seq);
+            assert_eq!(after[0].resolved, expected == RestartOffer::Resume);
+        }
     }
 
     /// Spec (R-C7QWK, R-QCJFR): a hooked launch that has not reported a
@@ -736,7 +843,7 @@ mod tests {
         assert_eq!(silent.len(), 1, "one notification per launch: {silent:?}");
         assert_eq!(
             silent[0].text,
-            super::super::notifications::hook_silent_text(AgentKind::Claude)
+            super::super::notifications::hook_silent_text(AgentKind::Claude, false)
         );
         let entry = sup
             .sessions
@@ -1320,6 +1427,7 @@ mod tests {
         let mut entry = entry_with(None, crate::store::LastOutcome::Running);
         entry.snapshot = IntegrationSnapshot {
             custom_reporting: None,
+            restart_compatibility_refusal: None,
             kind: AgentKind::Claude,
             wrapper_prefix_words: 0,
             resume_template: Some(vec![

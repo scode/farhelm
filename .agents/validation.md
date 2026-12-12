@@ -867,7 +867,7 @@ systemd or SSH substrate ran.
   `dbus-run-session` and lavapipe on Linux, or a logged-in GUI session of the same user on a Mac. Run the tests when the
   script changes, and an end-to-end run when the script, the bridge's wiring in `farhelm-gui` or `farhelm-desktop`, or
   the app's startup changes. Rejected images stay in the run directory under unique names that later captures cannot
-  overwrite. The scenario tests also check that staged history refuses retired choices.
+  overwrite. The scenario tests check that staged history accepts Grok Build and refuses Cursor and old Grok.
 - `python3 -B scripts/test-gui-screenshot-batch.py` — the page `scripts/gui-screenshot-batch.py` builds to compare the
   GPUI app with the old app's reference pictures (`docs/gpui/screenshot-batch.md`): unported reference scenes say "not
   yet ported" and pictures the batch did not take say "not captured in this batch", mockups are labelled, a capture sits
@@ -1281,9 +1281,10 @@ systemd or SSH substrate ran.
   recorded agent screen fixtures selection independently checks the Rust guard.
 - `python3 -B scripts/test-run-harness-drift.py` — the drift runner's build and category discovery, default base
   selection, refusal when any named harness has no matching case, child environment, timeouts, verdicts and evidence
-  against stand-ins, including cancellation without a failing drift verdict. It also checks the once-per-harness upgrade
-  step (`scripts/harness_upgrades.py`): recipes for exactly the base cases' binaries, versions around each updater,
-  stdin closed, the fallback installer only after a failed updater, HTTPS throughout the download, and a failed upgrade
+  against stand-ins, including cancellation without a failing drift verdict. A Grok case needs a leading 2.x version in
+  the final probe before the runner starts it. The tests also check the once-per-harness upgrade step
+  (`scripts/harness_upgrades.py`): recipes for exactly the base cases' binaries, versions around each updater, stdin
+  closed, the fallback installer only after a failed updater, HTTPS throughout the download, and a failed upgrade
   failing the run; and each updater's transient user scope against stand-ins whose workers detach with `setsid` (a
   worker that finishes after the updater exits waited for, one still running at the deadline or behind an overrunning
   updater stopped with it, SIGTERM stopping the scope before the cancellation ends the run, a signal as the updater
@@ -1304,9 +1305,10 @@ systemd or SSH substrate ran.
   launch flags, conversation reports and Restart. Select categories with repeatable `--category` or pass
   `--category all`, optionally filtered by `--harness`. It upgrades each selected CLI once (`--no-upgrade` skips that).
   Tracked agents spend two real vendor turns to check recall across Restart and verify a fresh accepted hook report. The
-  runner records each case and reports PASSED, COULD NOT RUN or FAILED. See `docs/harness-drift-tests.md` for
-  credentials, and for the private copy of the vendor configuration that Grok's and Antigravity's cases set their hooks
-  up in. The ignored cases stay out of default nextest, deflake, CI and release gates.
+  runner records each case it starts and reports PASSED, COULD NOT RUN or FAILED. The `grok` cases exercise Grok Build
+  2.x and report COULD NOT RUN without a verified 2.x version. See `docs/harness-drift-tests.md` for credentials, and
+  for the private copy of the vendor configuration that Grok's and Antigravity's cases set their hooks up in. The
+  ignored cases stay out of default nextest, deflake, CI and release gates.
 - `python3 -B scripts/run-harness-drift.py --category model_selection` — verify the agents' model selection against the
   current launcher catalog, after the same upgrade as the base category (`--no-upgrade` only to reproduce a result on
   the installed versions). Goose, Pi and OMP also check that an active model is shown when they start without a model or

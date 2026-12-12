@@ -76,7 +76,7 @@ pub(crate) fn status_line_yolo(harness: farhelm_proto::LaunchHarness, text: &str
         .collect();
     match harness {
         LaunchHarness::Claude => claude_permission_footer(&lines),
-        LaunchHarness::Grok => grok_permission_footer(&lines),
+        LaunchHarness::Grok | LaunchHarness::GrokBuild => grok_permission_footer(&lines),
         LaunchHarness::Muse => muse_permission_footer(&lines),
         LaunchHarness::Cursor => cursor_permission_footer(&lines),
         LaunchHarness::Codex
@@ -117,9 +117,10 @@ pub fn status_line_yolo_support_for_test(
 ) -> StatusLineYoloSupport {
     use farhelm_proto::LaunchHarness;
     match harness {
-        LaunchHarness::Claude | LaunchHarness::Grok | LaunchHarness::Muse => {
-            StatusLineYoloSupport::YoloAndNonYolo
-        }
+        LaunchHarness::Claude
+        | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
+        | LaunchHarness::Muse => StatusLineYoloSupport::YoloAndNonYolo,
         LaunchHarness::Cursor => StatusLineYoloSupport::YoloOnly,
         LaunchHarness::Codex
         | LaunchHarness::Goose
@@ -169,6 +170,7 @@ pub(crate) fn workspace_trust_prompt(
             | LaunchHarness::Codex
             | LaunchHarness::Goose
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
             | LaunchHarness::Pi
             | LaunchHarness::Omp
@@ -545,6 +547,7 @@ pub fn recognizes_trust_prompt_for_test(harness: farhelm_proto::LaunchHarness) -
         | LaunchHarness::Codex
         | LaunchHarness::Goose
         | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
         | LaunchHarness::Antigravity
         | LaunchHarness::Pi
         | LaunchHarness::Omp

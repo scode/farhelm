@@ -2678,8 +2678,8 @@ mod tests {
 
     /// One synthetic chain link: pid/start are distinct per link so an
     /// admitted emitter is identifiable as the intended process, and argv
-    /// is spelled exactly as the kernel would capture it (argv[0] is the
-    /// executable spelling, never validated).
+    /// is spelled as the kernel would capture it (argv[0] is the invocation
+    /// spelling, which may differ from the executable image).
     fn corridor_link(pid: u32, exe: &str, argv: &[&str]) -> ChainLink {
         ChainLink {
             pid,
@@ -3101,8 +3101,13 @@ mod tests {
                 &["grok", "--no-leader"],
             ),
         ];
-        let attribution = grok_corridor(&admitted).expect("the versioned Grok image can report");
+        let attribution =
+            grok_corridor(&admitted, false).expect("the versioned Grok image can report");
         assert_eq!(attribution.emitter.pid, 10);
+        assert!(
+            grok_corridor(&admitted, true).is_err(),
+            "old emitter proof cannot authorize Grok Build"
+        );
 
         for argv in [
             vec!["grok"],
@@ -3117,8 +3122,8 @@ mod tests {
                 ),
                 corridor_link(10, "/opt/test/bin/grok", &argv),
             ];
-            let refusal =
-                grok_corridor(&chain).expect_err("missing exact ownership evidence must refuse");
+            let refusal = grok_corridor(&chain, false)
+                .expect_err("missing exact ownership evidence must refuse");
             assert!(refusal.contains("--no-leader"), "{refusal}");
         }
     }
@@ -3141,7 +3146,8 @@ mod tests {
             ),
             corridor_link(10, "/bin/bash", &["-bash"]),
         ];
-        let attribution = grok_corridor(&nested).expect("the first non-trampoline ran the hook");
+        let attribution =
+            grok_corridor(&nested, false).expect("the first non-trampoline ran the hook");
         assert_eq!(attribution.emitter.pid, 12);
         let ancestors: Vec<_> = attribution
             .ancestors
@@ -3165,12 +3171,149 @@ mod tests {
         let parent = || corridor_link(11, "/opt/test/bin/grok", &["grok", "--no-leader"]);
         let unowned = corridor_link(12, "/opt/test/grok-child", &["grok"]);
         let missing = corridor_link_no_argv(12, "/opt/test/grok-child");
-        let refusal = grok_corridor(&[reporter(), unowned, parent()])
+        let refusal = grok_corridor(&[reporter(), unowned, parent()], false)
             .expect_err("an ancestor's option cannot stand in for the emitter's");
         assert!(refusal.contains("--no-leader"), "{refusal}");
-        let refusal = grok_corridor(&[reporter(), missing, parent()])
+        let refusal = grok_corridor(&[reporter(), missing, parent()], false)
             .expect_err("the emitter's unavailable argv must refuse");
         assert!(refusal.contains("command line is unavailable"), "{refusal}");
+    }
+
+    /// The private backend on Grok Build 2.0.15, below a resident wrapper.
+    /// The shell carries Node's arguments too, so a search up the ancestry
+    /// could easily turn missing evidence into an apparent match.
+    fn grok_build_chain() -> Vec<ChainLink> {
+        let backend = [
+            "node",
+            "--listen",
+            "unix:///data/grok/agent-host/daemon-12.sock",
+            "--stop-on-stdin-close",
+            "--local-loop",
+            "--grok-host-server",
+            "server",
+            "--grok-client-hooks",
+        ];
+        let mut shell = vec!["sh", "-c", "script", "grok-agent-host-supervisor"];
+        shell.extend(backend);
+        vec![
+            corridor_link(
+                16,
+                "/opt/bin/farhelm",
+                &["farhelm", "internal", "hook", "--vendor", "grok"],
+            ),
+            corridor_link(
+                15,
+                "/bin/sh",
+                &["sh", "-c", "farhelm internal hook --vendor grok"],
+            ),
+            corridor_link(14, "/opt/bin/node", &backend),
+            corridor_link(13, "/bin/dash", &shell),
+            corridor_link(
+                12,
+                "/opt/agent-host-2.0.15-linux-x86_64",
+                &["/opt/bin/grok", "--no-leader", "--", "--leader"],
+            ),
+            corridor_link(11, "/opt/wrapper", &["wrapper", "--no-leader"]),
+            corridor_link(10, "/bin/bash", &["bash"]),
+        ]
+    }
+
+    /// The socket ties the reporting backend to its launcher. Shared mode
+    /// uses the same Node flags, and a nested Grok can have its own socket.
+    /// Keep the backend itself as the pin so an outer backend can correct it.
+    #[farhelm_testtrace::test]
+    fn grok_build_binds_the_backend_socket_to_the_invoking_cli() {
+        let chain = grok_build_chain();
+        let attribution = grok_corridor(&chain, true).expect("private Grok Build backend");
+        assert_eq!(attribution.emitter.pid, 14);
+        assert_eq!(
+            attribution
+                .ancestors
+                .iter()
+                .map(|p| p.pid)
+                .collect::<Vec<_>>(),
+            [13, 12, 11, 10]
+        );
+        assert!(
+            grok_corridor(&chain, false).is_err(),
+            "a delayed old report needs --no-leader on the emitter"
+        );
+        for socket in [
+            "unix:///data/grok/leader.sock.daemon",
+            "unix:///data/grok/agent-host/daemon-11.sock",
+            "unix:///data/grok/agent-host/daemon-13.sock",
+            "unix:///data/grok/agent-host/daemon-112.sock",
+            "unix:///data/grok/other/daemon-12.sock",
+            "unix://relative/agent-host/daemon-12.sock",
+            "/data/grok/agent-host/daemon-12.sock",
+        ] {
+            let mut wrong = chain.clone();
+            wrong[2].argv.as_mut().unwrap()[2] = socket.as_bytes().to_vec();
+            assert!(grok_corridor(&wrong, true).is_err(), "{socket}");
+        }
+        for extra in [
+            vec!["--listen", "unix:///shared.daemon"],
+            vec!["--listen=unix:///shared.daemon"],
+        ] {
+            let mut ambiguous = chain.clone();
+            ambiguous[2]
+                .argv
+                .as_mut()
+                .unwrap()
+                .extend(extra.iter().map(|s| s.as_bytes().to_vec()));
+            assert!(grok_corridor(&ambiguous, true).is_err(), "{extra:?}");
+        }
+    }
+
+    /// Only the immediate Grok invocation and Node emitter can establish
+    /// ownership. The wrapper and shell still carry the missing arguments
+    /// in these cases, and the prompt can spell an option verbatim.
+    #[farhelm_testtrace::test]
+    fn grok_build_requires_both_option_sets_on_their_own_processes() {
+        let chain = grok_build_chain();
+        grok_corridor(&chain, true).expect("the unmodified chain qualifies");
+        for index in 2..=4 {
+            let mut missing = chain.clone();
+            missing[index].argv = None;
+            assert!(
+                grok_corridor(&missing, true).is_err(),
+                "missing argv at {index}"
+            );
+        }
+        let mut wrong_shell = chain.clone();
+        wrong_shell[3].argv.as_mut().unwrap()[3] = b"wrapper".to_vec();
+        assert!(grok_corridor(&wrong_shell, true).is_err());
+        for argv in [
+            vec!["grok"],
+            vec!["grok", "--", "--no-leader"],
+            vec!["grok", "--no-leader=false"],
+            vec!["grok", "--no-leader", "--leader"],
+            vec!["wrapper", "--no-leader"],
+        ] {
+            let mut wrong = chain.clone();
+            wrong[4] = corridor_link(12, "/opt/grok", &argv);
+            assert!(grok_corridor(&wrong, true).is_err(), "{argv:?}");
+        }
+        // Losing any one backend argument, or moving it into the prompt,
+        // leaves no complete proof even though the launcher is unchanged.
+        for index in 0..chain[2].argv.as_ref().unwrap().len() {
+            let mut wrong = chain.clone();
+            let argv = wrong[2].argv.as_mut().unwrap();
+            let argument = argv.remove(index);
+            assert!(
+                grok_corridor(&wrong, true).is_err(),
+                "missing backend argument {index}"
+            );
+            wrong[2]
+                .argv
+                .as_mut()
+                .unwrap()
+                .extend([b"--".to_vec(), argument]);
+            assert!(
+                grok_corridor(&wrong, true).is_err(),
+                "backend argument {index} past --"
+            );
+        }
     }
 
     /// The installed hook command for OMP reports, as the kernel captures

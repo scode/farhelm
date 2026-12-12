@@ -12,8 +12,8 @@ details of how it works, and what is and is not supported, may change.
 
 :::
 
-Farhelm learns which conversation you are in from Claude, Codex, Muse, Goose, Pi, OMP, Grok and Antigravity, so
-**Restart** can resume the last conversation it learned of. Restarting after `/clear` or `/new`, before Farhelm has
+Farhelm learns which conversation you are in from Claude, Codex, Muse, Goose, Pi, OMP, Grok Build 2.x and Antigravity,
+so **Restart** can resume the last conversation it learned of. Restarting after `/clear` or `/new`, before Farhelm has
 learned of the new conversation, can bring back the earlier one; for some agents that happens only at your next prompt
 or reply. Claude, Codex, Muse, Goose, Pi, and OMP get their reporter from the launch Farhelm builds. For Grok and
 Antigravity, enable hook setup in the launcher or on the agent's page under **Settings → Agents**. Farhelm installs its
@@ -107,8 +107,9 @@ as described below.
 
 ## Which launches get a reporter
 
-Grok needs `--no-leader`. Farhelm adds it when it composes a Grok launch; a custom command that declares Grok must
-include it. See [Grok setup](/docs/agents/grok/#setup).
+[Grok Build 2.x](/docs/agents/grok/#setup) needs `--no-leader`. Farhelm adds it when it builds the command. If you write
+a custom command, pass it to Grok itself on start and resume. A wrapper that takes the option for itself leaves Farhelm
+unable to verify that the process running the hooks belongs to this session.
 
 - **Claude, Codex, Muse, Goose, Pi or OMP picked in the session launcher** always gets its reporter, unless
   [you turned it off](#turning-it-off). Farhelm builds that command itself and knows where the reporter goes. With a
@@ -238,10 +239,13 @@ file the report named, wherever it lives (usually inside OMP's state directory),
 conversation. The sidebar shows no waiting status for OMP — an approval prompt is the ordinary running/idle
 classification.
 
-Grok: `SessionStart` selects the UUID, normally leaving a fresh conversation pending until `UserPromptSubmit` or `Stop`
-supplies its exact `updates.jsonl`. Restart can resume it only while that file and its sibling `summary.json` both
-identify the selected UUID. See [the Grok guide](/docs/agents/grok/) for setup, the timestamp ordering rule, and the
-accepted `/new` delivery race.
+Grok Build 2.x normally reports the conversation ID at startup. A `SessionStart` for a saved conversation can give
+Farhelm the transcript path right away. For a new conversation the first `UserPromptSubmit` can still lack the path. It
+normally arrives with `Stop` after the first reply. Farhelm checks the transcript and Grok's saved metadata and database
+for that conversation and repeats the checks before **Restart**. A different ID needs a newer `SessionStart` timestamp,
+except when the original Grok corrects a report from a nested Grok. See
+[Restarting a conversation](/docs/agents/grok/#restarting-a-conversation) for what happens after a lookup error or
+`/new`. [Old Grok sessions](/docs/agents/grok/#existing-grok-sessions) can still report but can't restart.
 
 Antigravity reports after your first prompt. Farhelm checks the first line of its conversation log to give **Restart**
 the main conversation. The [Antigravity guide](/docs/agents/antigravity/#find-a-conversation-id) explains how to open a
@@ -268,6 +272,8 @@ recorded whatever it says.
 - `none` — skip reporter setup for all agents.
 - a comma-separated list of agents, `claude`, `codex`, `muse`, `goose`, `pi`, `omp`, `grok`, and/or `antigravity` —
   allow setup for those agents. Whitespace around each name is trimmed and case does not matter.
+
+Keep using `grok` here for Grok Build 2.x. The new name `grok-build` is for the `--agent` flag.
 
 An unrecognized value is not honored in part: the supervisor warns, names the token it did not recognize, and behaves as
 if the variable were unset. An opt-out with a typo in it must not quietly become "opt out of everything".
@@ -336,11 +342,11 @@ next starts if it was not running:
   [conversation log](/docs/agents/antigravity/#gotchas-and-quirks) and kept Restart on your main conversation. The
   refusal is final; a later event from the agent may report again.
 
-Not every `written` line gets an answer. The supervisor keeps only a session's newest saved report, so a report that a
-newer one replaced before the supervisor looked is never judged, which is normal. Only when the newest `written` line
-has no `acked` or `refused` after it has the supervisor not looked yet: it is not running, it could not read its own
-records, the session's terminal, or the saved file and will try again on its next pass, or the session is in the middle
-of a restart.
+Not every `written` line gets an answer. The supervisor keeps only the newest saved report for each purpose (Codex and
+Grok keep conversation starts separate from reports confirming saved files), so a report that a newer one replaced
+before the supervisor looked is never judged, which is normal. Only when the newest `written` line has no `acked` or
+`refused` after it has the supervisor not looked yet: it is not running, it could not read its own records, the
+session's terminal, or the saved file and will try again on its next pass, or the session is in the middle of a restart.
 
 No file at all usually means the vendor never ran the hook. Check that the injected flags or installed hooks loaded
 (step 3). For Codex, Muse or Antigravity, check whether you have typed a prompt yet. Two other things also leave no
@@ -376,10 +382,12 @@ line when the agent's own two-second timer stops the reporter first.
   records, the session's terminal, or the saved file, and kept the report for its next pass.
   `discarded a conversation report that could not be read` means the saved file itself was damaged.
 - `this session was launched with a conversation hook but holds no conversation identity` — the tripwire, once per
-  launch, 65 seconds after you first press Enter in the agent's terminal if no conversation is saved. A resumed session
-  with a saved conversation does not warn. The same problem shows as a notification on the session's row, so you do not
-  have to read this log to find out, except for Pi and OMP: they report only after their first reply, which can take as
-  long as the first turn, so their line here is a hint rather than proof.
+  launch, about a minute after you first submit a line in the agent's terminal if no conversation is saved. For Grok
+  Build 2.x, Farhelm must have verified its hook setup for that launch. Only a missing ID report triggers this warning.
+  Waiting for Grok to finish its first reply and save the conversation doesn't trigger it. A resumed session with a
+  saved conversation does not warn. The same problem shows as a notification on the session's row, so you do not have to
+  read this log to find out, except for Pi and OMP: they report only after their first reply, which can take as long as
+  the first turn, so their line here is a hint rather than proof.
 
 **3. Confirm the reporter is active.** Use `ps -o args= -p <agent pid>` for injected reporters. Claude's flags are
 `--settings` followed by a JSON blob with `SessionStart` and `Stop` entries naming the farhelm binary; Codex's are
@@ -388,13 +396,15 @@ and `hooks.Stop`. On a host whose
 [recipe sets a Codex API endpoint](/docs/using/tensorlake-sandboxes/#agent-api-endpoints), or an SSH host whose
 [own settings choose one](/docs/using/manage-hosts/#choose-credentials-for-an-ssh-host), two more `-c` overrides select
 that endpoint. Muse's are `-c hooks=<JSON>` with `SessionStart` and `Stop` command entries naming the Farhelm binary and
-carrying `--session-id` and `--supervisor-socket`. For Grok, use `/hooks` inside Grok and confirm that the
-`SessionStart`, `UserPromptSubmit`, and `Stop` entries name the absolute Farhelm command. For Antigravity, use `/hooks`
-to check for Farhelm's `SessionStart` and `Stop` hooks.
+carrying `--session-id` and `--supervisor-socket`. For Grok Build 2.x, run
+`grok --no-leader --permission-mode auto inspect --json` in the session's directory on the same host with the same Grok
+configuration. Check that `SessionStart`, `UserPromptSubmit` and `Stop` name the absolute Farhelm command and aren't
+waiting for directory trust. For Antigravity, use `/hooks` to check for Farhelm's `SessionStart` and `Stop` hooks.
 
 In every one of these failure cases the session keeps working. The only thing at stake is which conversation the restart
 offer points at. Without an accepted report, a new session cannot be restarted, but if you know the conversation's id
 (for Pi and OMP, its session file), **Restart with** can resume it
 ([Stop, restart, and resume](/docs/using/stop-restart-resume/#the-headers-actions)). Previously saved conversations
-remain available to restart under the agent's usual rules; a failed or skipped reporter supplies no new conversation to
-resume.
+remain available to restart under the agent's usual rules. A failed or skipped reporter supplies no new conversation to
+resume. For [Grok (old)](/docs/agents/grok/#existing-grok-sessions), neither restart action is available, even with a
+working reporter.

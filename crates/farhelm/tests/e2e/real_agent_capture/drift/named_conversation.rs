@@ -151,6 +151,11 @@ async fn recall_and_capture(
     terminal
         .ready(profile, TrustPolicy::AutoAnswer, true)
         .await?;
+    let log = env.state.join("hook-log").join(format!("{id}.log"));
+    if env.harness.is_grok_build() {
+        // A lookup failure can leave Grok running on a new UUID. Require the seed's load report before typing.
+        wait_for_grok_start(env, &mut terminal, id, &log, GrokStart::Load(target)).await?;
+    }
     let reply = format!("{reply_prefix}-{code_word}");
     let prompt = format!("Reply {reply_prefix}- then my label. No spaces or tools.");
     send_prompt(&mut terminal, &prompt, &reply, true).await?;
@@ -158,7 +163,7 @@ async fn recall_and_capture(
         &mut terminal,
         env.sup,
         id,
-        &env.state.join("hook-log").join(format!("{id}.log")),
+        &log,
         &TurnExpectation {
             reply: &reply,
             acked_before,
@@ -364,7 +369,7 @@ drift_cases! {
     drift_codex => Codex,
     drift_antigravity => Antigravity,
     drift_goose => Goose,
-    drift_grok => Grok,
+    drift_grok => GrokBuild,
     drift_muse => Muse,
     drift_pi => Pi,
     drift_omp => Omp,

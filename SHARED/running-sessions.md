@@ -1,6 +1,6 @@
 +++
 participants = ["crates/farhelm","crates/farhelm/src/agent","crates/farhelm/src/hook","crates/farhelm/src/uninstall","packaging/installer","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/direct_agent","crates/terminal-host","crates/agent-host","crates/farhelm-terminal-emulator","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/provisioning","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/store","crates/farhelm-desktop","packaging"]
-parts = ["sessions-restart","durability-and-upgrades","agent-integration","agent-cli-core","terminal-core","harness-goose","harness-pi","harness-omp","agent-cli-launch","harness-cursor"]
+parts = ["sessions-restart","durability-and-upgrades","agent-integration","agent-cli-core","terminal-core","harness-goose","harness-pi","harness-omp","agent-cli-launch","harness-cursor","harness-grok"]
 +++
 
 # What running sessions hold across versions
@@ -44,8 +44,8 @@ binds any change to the host or to code that starts or talks to one. The agent h
 **Decided exceptions**
 
 - R-6W088: This file is the maintainer's compatibility decision for what sessions hold. Earlier exceptions stand (list
-  in detail). Refusing new Cursor launches, copies and template selections is an explicit exception (R-BA5NJ, R-HPYP7,
-  R-WQSFF).
+  in detail). Refusing new Cursor and old Grok launches, copies and template selections is an explicit exception
+  (R-BA5NJ, R-HPYP7, R-WQSFF). Old Grok Restart also requires proof of compatibility (R-SMPC8).
 - R-20Q1W: Entry-bound session identity is an explicit exception: spawn, create and clone print full session IDs, and
   bare targets learned earlier are refused as R-XY671 says.
 - R-48TET: The exact authenticated own-bare ID stays accepted on its requesting entry, with equality checked before full
@@ -178,8 +178,7 @@ Beyond R-JPMV3 (the upgrade floor governs update mechanics; data compatibility i
 feature): this file is that decision for what sessions hold, and it applies from here on. Breaks already decided before
 it stay as they were: R-GFN9V, R-ZZF7A, R-AZYTS, R-Q21HW, R-YD6ZS, R-97ZB5, R-EY4Z6, R-E1GAQ, R-NE68J, R-YM73E, R-FTXSA
 and R-K80C8. Entry-bound session identity is one further explicit exception (R-20Q1W, R-48TET, R-TR19B, R-HDD92,
-R-WYR92, R-DZJJT). The refusal of Cursor selections also applies to agents taught how to select Cursor by an earlier
-release.
+R-WYR92, R-DZJJT). These refusals also apply to agents taught the old selections by an earlier release.
 
 enforced_by: review
 

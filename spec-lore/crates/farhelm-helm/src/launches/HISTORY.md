@@ -38,6 +38,8 @@ nothing here is a current rule.
   compiled before its destination is known, trust is resolved before the trust arguments are compiled, and only a newly
   composed launch must match a fresh compile, since saved copies of older launches keep their arguments. No behavior
   changed; source: plan `codex-guarded-review` and its landing spec review.
+- 2026-12-12 (R-72T7N): the `grok-build` plan extended Antigravity (TUI)'s end-of-options handling to Grok Build 2.x. A
+  Custom field ending in `--` could otherwise turn the conversation selector into prompt text.
 
 ## Custom agents
 
@@ -61,6 +63,8 @@ nothing here is a current rule.
   61 added the strict `name_kind` field: an older same-protocol supervisor would have refused a fixed-template reply
   while decoding the control frame and dropped its helm connection, so the bump refuses it at hello instead, with the
   normal update path still available; source: I0863.4.
+- 2026-12-12 (R-MDN9D, R-QWZHF): the `grok-build` plan applied Cursor's repair requirement to templates that select or
+  declare old Grok. Even an agent's shortcut-only edit saves the whole template.
 
 ## Composer and repository history
 

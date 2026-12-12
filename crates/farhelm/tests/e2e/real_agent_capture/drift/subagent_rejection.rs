@@ -115,8 +115,8 @@ struct SubagentSpec {
 const PINNED_EMITTER: &str = "other than this launch's pinned emitter";
 
 /// Each harness that tracks conversations and has native subagents decides its coverage here, so a new one is a
-/// compile error until it does. The delegation phrases and witnesses were read from the installed CLIs on 2026-12-09:
-/// Claude Code 2.1.341, Codex 0.175.0, Muse Code 1.4.28, OMP 19.4.10, Grok Build 1.0.106 and Antigravity CLI 1.5.27.
+/// compile error until it does. The delegation phrases and witnesses reflect these installed CLIs:
+/// Claude Code 2.1.341, Codex 0.175.0, Muse Code 1.4.28, OMP 19.4.10, Grok Build 2.0.15 and Antigravity CLI 1.5.27.
 #[warn(clippy::wildcard_enum_match_arm)]
 fn subagent_spec(harness: LaunchHarness) -> Option<SubagentSpec> {
     use LaunchHarness::*;
@@ -168,10 +168,11 @@ fn subagent_spec(harness: LaunchHarness) -> Option<SubagentSpec> {
             // OMP has no report pin: its corridor refuses an OMP started below the foreground one (R-SX2Z1, R-D3WQT).
             child_refusal: "a nested OMP process cannot report for the foreground",
         },
-        Grok => SubagentSpec {
+        GrokBuild => SubagentSpec {
             busy: &[],
             delegate: "task tool",
-            // Grok Build 1.0.106's task subagent sent one callback marked as a sub-agent's, which the hook dropped.
+            // Grok Build 2.0.15 sent a child-marked UserPromptSubmit from the parent's own backend. The pin
+            // alone cannot distinguish the two.
             native: NativeWitness::SubagentReport,
             trigger: Trigger::ShellTool,
             child_refusal: PINNED_EMITTER,
@@ -188,8 +189,8 @@ fn subagent_spec(harness: LaunchHarness) -> Option<SubagentSpec> {
         // Goose and Pi are outside the foreground-ownership rules this category checks (R-X4A5H keeps their existing
         // admission), so a child report there is not a defect these checks could name.
         Goose | Pi => return None,
-        // Cursor and OpenCode report no conversation, so a child has nothing to take over.
-        Cursor | OpenCode => return None,
+        // Retired choices have no live case. OpenCode reports no conversation for a child to take over.
+        Cursor | Grok | OpenCode => return None,
         // Shells and custom agents have no vendor subagents; a custom agent's reporter owns its own children.
         Bash | Zsh | Custom => return None,
         // A directly integrated agent reports its conversation over its own protocol, with no hooks, so a child it
@@ -288,14 +289,14 @@ fn child_plan(harness: LaunchHarness, inputs: &ChildInputs<'_>) -> anyhow::Resul
                 replies: false,
             }
         }
-        Grok => {
-            // `--no-leader` keeps the child off the shared leader, which would run its hooks outside this session (and
-            // could be one the maintainer runs), so its report reaches the pin rather than failing the corridor's
-            // option check (R-ZWC3B, R-5JY58).
+        GrokBuild => {
+            // The nested CLI sends an unmarked SessionStart. Give it a private backend of its own so the report
+            // reaches the parent's pin rather than failing the backend ownership check (R-ZWC3B, R-5JY58).
             let argv = words(&[
                 "grok",
                 "--no-leader",
-                "--always-approve",
+                "--permission-mode",
+                "auto",
                 "-p",
                 inputs.prompt,
             ]);
@@ -306,7 +307,7 @@ fn child_plan(harness: LaunchHarness, inputs: &ChildInputs<'_>) -> anyhow::Resul
             argv.extend(words(&["--effort", "low", "-p", inputs.prompt]));
             headless(argv, Vec::new())
         }
-        Goose | Pi | Cursor | OpenCode | Bash | Zsh | Custom | AntigravityAcp => {
+        Goose | Pi | Cursor | Grok | OpenCode | Bash | Zsh | Custom | AntigravityAcp => {
             anyhow::bail!("{harness:?} has no subagent-rejection case")
         }
     })
@@ -1055,7 +1056,7 @@ drift_cases! {
     drift_codex => Codex,
     drift_muse => Muse,
     drift_omp => Omp,
-    drift_grok => Grok,
+    drift_grok => GrokBuild,
     drift_antigravity => Antigravity,
 }
 
@@ -1076,7 +1077,7 @@ mod tests {
             .collect();
         assert_eq!(described.len(), HARNESSES.len(), "{described:?}");
         use LaunchHarness::*;
-        for harness in [Claude, Codex, Muse, Omp, Grok, Antigravity] {
+        for harness in [Claude, Codex, Muse, Omp, GrokBuild, Antigravity] {
             assert!(described.contains(&harness), "{harness:?}");
             assert!(HARNESSES.contains(&harness), "{harness:?} has no case");
             let profile = profile(harness).expect("a covered harness has a drift profile");
@@ -1163,20 +1164,25 @@ mod tests {
     }
 
     /// Grok's child must never reach the shared leader (R-SJG9F, R-ZWC3B), and OMP's must load exactly the asset the
-    /// launch installed. Specified: Grok's child passes `--no-leader` before `-p`; OMP's runs the PTY helper on the
-    /// hook log with `omp --no-extensions -e <the parent's asset>`; a parent without one `-e`, or with two, is refused.
+    /// launch installed. Grok's child passes `--no-leader` and the Guarded flags before `-p`. OMP's runs the PTY
+    /// helper on the hook log with `omp --no-extensions -e <the parent's asset>`. A parent without one `-e`, or with
+    /// two, is refused.
     #[farhelm_testtrace::test]
     fn grok_and_omp_children_keep_their_ownership_flags() {
         let empty = Vec::new();
-        let grok = profile(LaunchHarness::Grok).unwrap();
-        let plan = child_plan(LaunchHarness::Grok, &inputs(&grok, &empty)).unwrap();
-        let leader = plan
-            .argv
-            .iter()
-            .position(|word| word == "--no-leader")
-            .unwrap();
-        let print = plan.argv.iter().position(|word| word == "-p").unwrap();
-        assert!(leader < print);
+        let grok = profile(LaunchHarness::GrokBuild).unwrap();
+        let plan = child_plan(LaunchHarness::GrokBuild, &inputs(&grok, &empty)).unwrap();
+        assert_eq!(
+            plan.argv,
+            [
+                "grok",
+                "--no-leader",
+                "--permission-mode",
+                "auto",
+                "-p",
+                PROMPT
+            ]
+        );
 
         let omp = profile(LaunchHarness::Omp).unwrap();
         let parent = words(&[
@@ -1297,7 +1303,7 @@ mod tests {
                 "a nested OMP process cannot report for the foreground",
             ),
             (
-                LaunchHarness::Grok,
+                LaunchHarness::GrokBuild,
                 "the Grok report came from a process other than this launch's pinned emitter",
             ),
             (

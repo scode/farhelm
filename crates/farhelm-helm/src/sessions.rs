@@ -2361,6 +2361,20 @@ pub(crate) enum CreateOrigin {
 pub(crate) type CreatedSessionCheck =
     Box<dyn Fn(&farhelm_proto::SessionInfo) -> anyhow::Result<()> + Send>;
 
+/// Explain an old Grok session's Restart offer before showing a card or
+/// dispatching an edit. A missing command takes precedence over compatibility,
+/// including for a legacy row with no declaration for the retirement check.
+/// The supervisor enforces the same restriction under the lifecycle claim.
+pub(crate) fn require_restartable_launch(
+    launch: &SessionLaunch,
+    remedy: &str,
+) -> anyhow::Result<()> {
+    if let Some(reason) = launch.restart_compatibility_refusal() {
+        return Err(SupervisorError::helm(ErrorKind::Conflict, reason.into()).into());
+    }
+    require_reusable_launch(launch, remedy)
+}
+
 /// Copies and restarts bypass the launcher. Check the recorded agent type
 /// before offering to run it again, including a command's declaration.
 /// Callers still own their separate rules for legacy launches. Reading a
@@ -3515,7 +3529,7 @@ async fn resolve_and_restart_session(
     // If the cache lacks the row, the supervisor still enforces that rule
     // and requires a resumable launch for plain Restart.
     if let Some(source) = source {
-        require_reusable_launch(
+        require_restartable_launch(
             &source,
             "use Replace with to choose another agent or command",
         )?;

@@ -23,9 +23,7 @@
 //! - [`NotificationKind::HookSilent`]: the capture pass, when the 65-second
 //!   tripwire (`capture::report_liveness_tripwire`) fires for a launch.
 //! - [`NotificationKind::HookNotAdded`]: the spawn that could not configure the reporter for this launch.
-//! - [`NotificationKind::ResumeWithdrawn`]: the Codex and Grok refreshes that
-//!   withdraw a resume offer because the agent's own record went missing or
-//!   stopped matching.
+//! - [`NotificationKind::ResumeWithdrawn`]: Restart's record check (R-8CRM9).
 //! - [`NotificationKind::ReporterMismatch`]: OMP admission, when the launch's
 //!   recorded reporter does not match this build.
 //! - [`NotificationKind::CodexPinCorrected`]: Codex admission, when the hook's
@@ -53,8 +51,8 @@
 //! The maintainer's rule (the plan's M5): every text names something the
 //! user can actually do, or, when there is nothing, says plainly what they
 //! lose. Never a pointer to a log. Tracking failures explain Restart's lost
-//! ability to resume; a corrected selection explains which conversation
-//! an earlier Restart would have resumed instead.
+//! ability to resume. A corrected selection explains what changed and
+//! what that means for Restart (R-VFKDN).
 
 use super::core::{SessionEntry, Supervisor};
 use super::sweep::Reaped;
@@ -76,8 +74,7 @@ pub(crate) enum NotificationKind {
     HookSilent,
     /// A launch Farhelm could not add its conversation hook or reporter to.
     HookNotAdded,
-    /// A resume offer withdrawn because the agent's own conversation record
-    /// went missing or stopped matching.
+    /// A withdrawal reported by Restart (R-8CRM9).
     ResumeWithdrawn,
     /// A launch whose conversation reporter does not match this build, so
     /// its reports cannot be accepted.
@@ -154,14 +151,14 @@ impl NotificationKind {
         }
     }
 
-    /// Whether this kind is only true while the session's row holds no
-    /// captured conversation, which the store then checks in the same
-    /// statement as the insert ([`crate::store::SessionStore::record_session_notification`]).
+    /// A report can arrive while the notification is in flight. The store
+    /// checks this condition in the insert itself (R-QCJ51). Hook setup
+    /// failures use the more specific [`HookSkip::requires_no_identity`].
     fn requires_no_identity(self) -> bool {
         match self {
-            // Both say Restart will not be able to resume, which is false for
-            // a launch that carries a captured conversation (a Restart keeps
-            // the one it resumed).
+            // Silence tells us nothing about the usability of an earlier
+            // capture. It can still be waiting for records or blocked by
+            // the saved command's compatibility.
             NotificationKind::HookSilent | NotificationKind::HookNotAdded => true,
             NotificationKind::ResumeWithdrawn
             | NotificationKind::ReporterMismatch
@@ -215,9 +212,15 @@ pub(crate) const CODEX_PIN_CORRECTED_TEXT: &str = "Farhelm had been following a 
     conversation. Farhelm now follows the conversation reported by one of that process's ancestors.";
 
 /// Record the previous Restart target after a Grok ancestor corrects the selection.
-pub(crate) const GROK_PIN_CORRECTED_TEXT: &str = "Farhelm had been following a Grok conversation \
+pub(crate) const GROK_PIN_CORRECTED_TEXT: &str = "Farhelm had been following a Grok Build 2.x conversation \
     reported by another process in this session. A Restart before now could have resumed that \
     conversation. Farhelm now follows the conversation reported by one of that process's ancestors.";
+
+/// An old Grok selection can change even though neither target has a verified way to reopen it.
+pub(crate) const OLD_GROK_PIN_CORRECTED_TEXT: &str = "Farhelm corrected the Grok (old) conversation \
+    it was following. It now follows the conversation reported by an ancestor of the process that \
+    reported the previous one. Restart requires proof that Grok Build 2.x can reopen the conversation \
+    with the saved command and permissions.";
 
 /// Preserve the consequence of child-first capture after the ancestor takes over.
 /// Like Codex's correction, this remains unresolved and appears once per launch.
@@ -241,18 +244,33 @@ pub(crate) const CUSTOM_PIN_CORRECTED_TEXT: &str = "Farhelm had been following a
     reported by another process in this session. A Restart before now could have resumed that \
     conversation. Farhelm now follows the conversation reported by one of that process's ancestors.";
 
-/// Explain the missed report using the same agent name and timing as Restart.
+/// Explain the missed report using the launch's report timing. Old Grok
+/// shares the current kind but still has its original first-prompt timing.
 ///
 /// Called only for a kind whose report is due by the first prompt, which
 /// guarantees both facts exist. For reporters passed as launch arguments, custom-command advice names the supported
 /// hook placeholder even for legacy sessions whose command predates it. Persistent configuration uses feedback
 /// guidance because changing the launch arguments cannot repair those hooks.
-pub(crate) fn hook_silent_text(kind: AgentKind) -> String {
+pub(crate) fn hook_silent_text(kind: AgentKind, reports_before_records: bool) -> String {
     let agent = kind.display_name().expect("a silent-hook agent has a name");
-    let timing = kind
+    let readiness = kind
         .restart_readiness()
-        .expect("a silent-hook agent has report timing")
-        .clause(ReadinessWording::ToTheUser);
+        .expect("a silent-hook agent has report timing");
+    let timing = readiness.clause(ReadinessWording::ToTheUser);
+    if readiness == farhelm_proto::RestartReadiness::GrokBuild {
+        if !reports_before_records {
+            return "Grok (old) normally reports its conversation to Farhelm after your first prompt. \
+                Farhelm hasn’t received that report. Restart needs both the report and proof that Grok Build 2.x \
+                can reopen the conversation with the saved command and permissions. Please send feedback from \
+                the help (?) menu.".into();
+        }
+        // A first turn can still be running when the timer fires. Only the
+        // startup ID is overdue, even for a conversation with no records yet.
+        return format!(
+            "Restart normally becomes available {timing}. Farhelm hasn’t received that ID. \
+             Until it does, Restart cannot resume this conversation. Please send feedback from the help (?) menu."
+        );
+    }
     let missed = format!(
         "{agent} normally reports its conversation to Farhelm {timing}, so it should have by now. \
          Until it does, Restart cannot resume this conversation."
@@ -321,7 +339,7 @@ impl HookSkip {
 }
 
 /// The text of a [`NotificationKind::ResumeWithdrawn`] notification.
-/// `agent` is the agent's name as the user knows it ("Codex", "Grok"),
+/// `agent` is the agent's name as the user knows it ("Codex", "Grok Build 2.x"),
 /// supplied by the vendor module that withdrew the offer.
 ///
 /// Past tense on purpose: a later check can find the record again and bring
@@ -652,7 +670,10 @@ mod tests {
             if !readiness.due_by_first_prompt() {
                 continue;
             }
-            let text = hook_silent_text(kind);
+            // This checks the current launch for each kind. The capture
+            // tests also exercise launches with the old report timing.
+            let reports_before_records = readiness == farhelm_proto::RestartReadiness::GrokBuild;
+            let text = hook_silent_text(kind, reports_before_records);
             assert!(text.contains(kind.display_name().expect("eligible agent name")));
             assert!(text.contains(readiness.clause(ReadinessWording::ToTheUser).as_ref()));
             assert!(text.contains("Restart cannot resume this conversation"));

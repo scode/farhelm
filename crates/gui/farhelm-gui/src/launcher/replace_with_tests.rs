@@ -323,7 +323,7 @@ fn a_hook_setup_answer_keeps_the_replace_warning_it_showed(cx: &mut TestAppConte
     assert_eq!(name_of(cx, "launcher-source-warning"), None);
     assert!(replaces(&mut helm, cx).is_empty());
 
-    test_support::click(cx, "launcher-harness-Grok");
+    test_support::click(cx, "launcher-harness-Grok Build 2.x");
     settle(cx);
     let [read] = &helm.commands()[..] else {
         panic!("expected one hook setup read");

@@ -24,7 +24,7 @@ filters in the session-list part, and the terminal's own behavior in the termina
 
 - R-ZW3YM: When a reachable host reports a session has no agent terminal, the pane shows its metadata and a recovery
   card explaining the missing terminal. It offers Restart if resumable and Replace. For a legacy launch or a session
-  that selected or declared Cursor it offers Replace with in place of Replace.
+  that selected or declared Cursor or old Grok it offers Replace with in place of Replace.
 - R-S4T8H: While the recovery card shows, the pane makes no attach attempt and hides the terminal tab strip.
 - R-2ASCV: An Interrupted session keeps its explanation about the reboot or update.
 - R-5Z5D9: Lifecycle operations on an unreachable host are refused with a clear error and never queued (environment
@@ -104,9 +104,13 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-1DHJ0: For conversation-reporting agents, the reason names the agent and when Restart normally becomes available, or
   says the conversation was never captured, and invites feedback; a directly integrated agent's reason instead says
   Farhelm has no conversation it can resume for the session, points to Restart with… in the Restart menu, and invites
-  feedback.
+  feedback. When compatibility prevents restarting an old Grok session, explain instead that Farhelm cannot verify that
+  Grok Build 2.x can reopen this conversation with its saved command and permissions. Point to Replace with where
+  available and invite feedback.
 - R-C34JG: The supervisor's refusal of such a Restart and the agent instructions state the same timing, without the
   feedback invitation; a directly integrated agent's refusal names the conversation the session kept instead (R-A6JEC).
+  When 2.x compatibility prevents restarting old Grok, the supervisor and agent instructions explain the same
+  restriction as the UI, without a timing claim or feedback invitation.
 - R-CTR2H: An unavailable plain Restart does not hide an independently available Restart with; the menu stays available
   to inspect reasons.
 - R-GG433: Replace has its own anchored danger confirmation with neutral cancellation.
@@ -162,6 +166,7 @@ enforced_by: review
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::missing_terminal_opens_on_recovery_until_the_host_reports_one,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::a_legacy_sessions_card_offers_replace_with_in_place_of_replace,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::old_grok_recovery_explains_both_restart_refusals,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::cursor_recovery_requires_replace_with
 
 ### R-S4T8H: No attach behind the recovery card
@@ -425,9 +430,12 @@ test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::restart_says_why_i
 
 ### R-1DHJ0: Restart's reason for a reporting agent
 
-For an agent that reports conversations, a running session's explanation says, naming the agent, when Restart normally
-becomes available for it (Codex, for instance, once the first prompt is submitted), and an ended session's explanation
-says its conversation was never captured. Both invite the user to send feedback if that is not what happened.
+When compatibility prevents restarting an old Grok session, explain instead that Farhelm cannot verify that Grok Build
+2.x can reopen this conversation with its saved command and permissions. Point to Replace with where available and
+invite feedback. Otherwise, for an agent that reports conversations a running session's explanation says, naming the
+agent, when Restart normally becomes available for it (Codex, for instance, once the first prompt is submitted), and an
+ended session's explanation says its conversation was never captured. Both invite the user to send feedback if that is
+not what happened.
 
 A directly integrated agent's explanation is the same whether the session runs or ended: it names the agent, says
 Farhelm has no conversation it can resume for the session, and says that Restart with… in the Restart menu can restart
@@ -441,6 +449,7 @@ Why: Farhelm cannot tell a report still to come from one that never will.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::restart_says_why_it_is_unavailable_and_sends_nothing,
+test:crates/gui/farhelm-gui/src/session_list/restart.rs::old_grok_restart_refusal_does_not_promise_a_callback_will_help,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_direct_agents_unavailable_restart_points_to_restart_with,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::a_direct_agents_recovery_card_points_to_restart_with_before_replace,
 test:crates/gui/farhelm-gui/src/session_list/restart.rs::a_direct_agents_restart_reason_points_to_restart_with_before_replace,
@@ -448,8 +457,9 @@ review
 
 ### R-C34JG: The same timing everywhere
 
-For a conversation-reporting agent other than a directly integrated one, the timing is the same per-agent timing as the
-UI explanation of R-1DHJ0.
+When 2.x compatibility prevents restarting old Grok, the supervisor and agent instructions explain the same restriction
+as the UI, without a timing claim or feedback invitation. Otherwise, a conversation-reporting agent other than a
+directly integrated one uses the same timing as the UI explanation of R-1DHJ0.
 
 A directly integrated agent's refusal states no timing. When the session kept a conversation its current run cannot
 continue, the refusal names that conversation (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). The agent

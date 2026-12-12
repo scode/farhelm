@@ -131,12 +131,13 @@ fn new_draft() -> LaunchDraft {
 }
 
 /// Saving from the launcher and replaying the template must preserve both the registered ID and an effort
-/// outside the built-in model catalog. A template never captures the selector for one named start.
+/// outside the built-in model catalog. Even an ID that has since become a built-in word still names the
+/// registration. A template never captures the selector for one named start.
 #[test]
 fn custom_agent_template_replays_the_saved_registration_and_effort() {
     let fixture = Fixture::new();
     let agent = farhelm_proto::custom_agents::CustomAgent {
-        id: "acme-code".into(),
+        id: "grok-build".into(),
         display_name: "Acme Code".into(),
         command: "acme-code".into(),
         supports_resumption: true,
@@ -850,6 +851,17 @@ fn a_retired_container_template_is_refused_and_changes_nothing() {
 /// the whole sequence, including earlier changes to unrelated fields.
 #[test]
 fn a_cursor_template_refuses_the_batch_even_when_overridden() {
+    check_retired_batch(LaunchHarness::Cursor, LaunchHarness::Claude);
+}
+
+/// Sharing a program and hook file doesn't make the retired choice a valid step toward a 2.x launch.
+#[test]
+fn a_grok_template_refuses_the_batch_even_when_overridden() {
+    check_retired_batch(LaunchHarness::Grok, LaunchHarness::GrokBuild);
+}
+
+/// Check both tabs and a destination change, so dropping only the incompatible step would fail the test.
+fn check_retired_batch(retired: LaunchHarness, replacement: LaunchHarness) {
     let fixture = Fixture::new();
     for kind in [LauncherKind::Agent, LauncherKind::Command] {
         let mut draft = new_draft();
@@ -874,15 +886,13 @@ fn a_cursor_template_refuses_the_batch_even_when_overridden() {
         let refusal = fixture
             .apply(
                 &mut draft,
-                &[
-                    first,
-                    step("old", LaunchHarness::Cursor),
-                    step("later", LaunchHarness::Claude),
-                ],
+                &[first, step("obsolete", retired), step("later", replacement)],
             )
             .unwrap_err();
         assert!(
-            refusal.contains("old") && refusal.contains("Cursor") && refusal.contains("agent type"),
+            refusal.contains("obsolete")
+                && refusal.contains(retired.display_name())
+                && refusal.contains("agent type"),
             "{refusal}"
         );
         assert_eq!(draft, before);

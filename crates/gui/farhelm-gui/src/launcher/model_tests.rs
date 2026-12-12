@@ -123,7 +123,7 @@ fn model_options_filter_and_keep_harness_defaults() {
         ]
     );
     assert!(
-        model_options(&catalog, Some(LaunchHarness::Grok), "", false).is_empty(),
+        model_options(&catalog, Some(LaunchHarness::GrokBuild), "", false).is_empty(),
         "an agent type with no model choice has no list"
     );
 }

@@ -68,26 +68,27 @@ fn repo(owner: &str, name: &str) -> GithubRepo {
 
 // ---- Which setups, in what order -----------------------------------------------------------------------------------
 
-/// The newest Cursor launch can still supply New's folder. Neither the search nor the strip may
-/// offer its setup, even when it would be the most frequent one in that folder.
+/// A retired launch can still supply New's folder. Neither the search nor the strip may
+/// offer its setup, even beside a new agent that runs the same program.
 #[test]
 fn a_retired_setup_keeps_its_folder_but_is_never_offered_again() {
-    let retired = launch("/work", selection(LaunchHarness::Cursor));
+    let retired = launch("/work", selection(LaunchHarness::Grok));
     let history = history(vec![
         retired.clone(),
         retired,
+        launch("/work", selection(LaunchHarness::Cursor)),
         launch("/other", selection(LaunchHarness::Muse)),
-        launch("/work", selection(LaunchHarness::Codex)),
+        launch("/work", selection(LaunchHarness::GrokBuild)),
     ]);
     assert_eq!(remembered_folder(&history), "/work");
     let filter = RecentFilter::default();
     assert_eq!(
         harnesses(&ranked(&history, &filter, None)),
-        [LaunchHarness::Muse, LaunchHarness::Codex]
+        [LaunchHarness::Muse, LaunchHarness::GrokBuild]
     );
     assert_eq!(
         harnesses(&strip(&history, &filter, DraftDestination::Folder("/work"))),
-        [LaunchHarness::Codex]
+        [LaunchHarness::GrokBuild]
     );
 }
 

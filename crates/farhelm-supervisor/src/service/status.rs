@@ -987,6 +987,7 @@ mod tests {
         SessionEntry {
             snapshot: IntegrationSnapshot {
                 custom_reporting: None,
+                restart_compatibility_refusal: None,
                 kind,
                 wrapper_prefix_words: 0,
                 resume_template: None,

@@ -680,11 +680,22 @@ fn begin_template_wake(
 /// New with the refusal before any attempt to resume the target host, and leave its prefill intact.
 #[gpui::test]
 fn a_retired_declaration_on_a_shortcut_never_wakes_the_host(cx: &mut TestAppContext) {
+    check_retired_shortcut(cx, LaunchHarness::Grok);
+}
+
+/// Retirement without a successor has the same effect. A saved Cursor shortcut must leave the host suspended.
+#[gpui::test]
+fn a_cursor_declaration_on_a_shortcut_never_wakes_the_host(cx: &mut TestAppContext) {
+    check_retired_shortcut(cx, LaunchHarness::Cursor);
+}
+
+/// Check Resume as well as create. A refusal after attempting to wake the host comes too late.
+fn check_retired_shortcut(cx: &mut TestAppContext, retired: LaunchHarness) {
     let (mut helm, cx, _) = press_template_on_suspended_host(
         cx,
         TemplateFields {
             kind: Some(LauncherKind::Command),
-            agent: Some(LaunchHarness::Cursor),
+            agent: Some(retired),
             command: Some("my-tool {farhelm_args}".into()),
             yolo: Some(false),
             ..TemplateFields::default()
@@ -700,7 +711,9 @@ fn a_retired_declaration_on_a_shortcut_never_wakes_the_host(cx: &mut TestAppCont
     assert!(sent.is_empty(), "the refused shortcut sent {sent:?}");
     let shown = note(cx).expect("New opened with a refusal");
     assert!(
-        shown.contains("paused") && shown.contains("Cursor") && shown.contains("agent type"),
+        shown.contains("paused")
+            && shown.contains(retired.display_name())
+            && shown.contains("agent type"),
         "{shown}"
     );
     let draft = crate::launcher::view_tests::shown_draft(cx);

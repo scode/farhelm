@@ -37,11 +37,6 @@ rows are in `crates/farhelm-supervisor/src/store.rs`. The connection and journal
 - R-D2PVJ: A relaunch writes its new launch's kind as it opens the generation and saves the previous kind; an abort
   restores the kind together with the address.
 
-**The pending create row**
-
-- R-ZQ2KZ: The pending create row records hook-setup consent, so a keyed retry finishes the accepted create with the
-  same choice.
-
 ## Rules
 
 ### R-401EN: Schema 34 refuses a tmux name it would not derive
@@ -149,10 +144,3 @@ so a restored address is read the way it was written.
 enforced_by:
 test:crates/farhelm-supervisor/src/store.rs::a_relaunch_into_a_host_writes_the_kind_and_an_abort_restores_tmux,
 test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_and_survives_an_aborted_relaunch
-
-### R-ZQ2KZ: Consent survives a keyed retry
-
-The consent is the create request's opt-in to writing the agent's persistent hook files (the Grok and Antigravity hook
-setup).
-
-enforced_by: review

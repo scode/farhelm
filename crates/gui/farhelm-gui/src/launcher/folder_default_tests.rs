@@ -250,7 +250,7 @@ fn hook_setup_during_folder_history(
         assert!(answer(&mut helm, cx, Some(&remote_history())).is_empty());
     }
 
-    test_support::click(cx, "launcher-harness-Grok");
+    test_support::click(cx, "launcher-harness-Grok Build 2.x");
     let reads = sent(&mut helm, cx);
     let [read_hook] = &reads[..] else {
         panic!("one setup read expected, got {reads:?}");

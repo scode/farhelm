@@ -2771,6 +2771,74 @@ fn only_node<'a>(nodes: &'a [gpui::DriverNode], id: &str) -> &'a gpui::DriverNod
     }
 }
 
+/// The short tooltip cuts off the end of Grok Build's Restart explanation, including the invitation to send
+/// feedback. A command launch needs a captured conversation for both choices. The button and both menu items
+/// must all use the wider, unclamped tooltip. The driver records the full string even when the text is cut,
+/// so check the width laid out with the bundled fonts as well as the words.
+#[test]
+fn grok_build_restart_help_keeps_the_feedback_invitation_visible() {
+    let row = session("a")
+        .agent_kind("grok")
+        .launch(json!({
+            "kind": "command", "agent": "grok-build", "yolo": false,
+            "command": "grok --no-leader {farhelm_args}",
+            "resume": "grok --no-leader --resume {conversation} {farhelm_args}"
+        }))
+        .waiting_for_hooks(farhelm_proto::PersistentHookSetup::Installed);
+    let mut pane = RealPane::open(1100., snapshot_of(vec![row.entry()], false));
+    // Leave room for both descriptions in the open menu.
+    pane.cx
+        .update_window(pane.window, |_, window, cx| {
+            window.resize(size(px(1100.), px(900.)));
+            window.bounds_changed(cx);
+        })
+        .unwrap();
+    let nodes = pane.draw();
+    let button = drawn_node(&nodes, Action::Restart);
+    assert_eq!(button.label.as_deref(), Some("Restart unavailable"));
+    let check = |pane: &mut RealPane, target: &str, help: &str| {
+        let at = only_node(&pane.draw(), target).bounds.center();
+        pane.cx
+            .update_window(pane.window, |_, window, cx| {
+                window.simulate_mouse_move(at, cx)
+            })
+            .unwrap();
+        pane.cx.run_until_parked();
+        pane.cx.advance_clock(layers::HOVER_DELAY);
+        let nodes = pane.draw();
+        let tooltip = only_node(&nodes, help);
+        let words = tooltip.label.as_deref().unwrap();
+        for part in [
+            "ID at startup",
+            "after the first reply",
+            "on load",
+            "send feedback",
+        ] {
+            assert!(words.contains(part), "{target}: {words}");
+        }
+        assert!(
+            tooltip.bounds.size.width > crate::theme::metrics::TOOLTIP_MAX_WIDTH,
+            "{target} used the short tooltip: {:?}",
+            tooltip.bounds
+        );
+        assert_eq!(tooltip.visible_bounds, tooltip.bounds, "{target}");
+    };
+    check(&mut pane, Action::Restart.id(), "header-restart-help");
+
+    let caret = only_node(&nodes, RESTART_CARET).bounds.center();
+    pane.cx
+        .update_window(pane.window, |_, window, cx| {
+            window.simulate_next_frame(cx);
+            window.simulate_mouse_move(caret, cx);
+            test_support::click_before_redraw(caret, window, cx);
+        })
+        .unwrap();
+    for choice in ["plain", "with"] {
+        let id = format!("{RESTART_CARET}-{choice}");
+        check(&mut pane, &id, &format!("{id}-help"));
+    }
+}
+
 /// A snapshot with an idle session `a` on the pinned host list's SSH host 2, so its terminal reads its tunnels as it
 /// opens.
 fn remote_session() -> Vec<CollectionState> {

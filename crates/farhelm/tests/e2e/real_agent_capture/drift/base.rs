@@ -176,8 +176,8 @@ fn command_probe(kind: LaunchHarness) -> Option<CommandProbe> {
     match kind {
         Codex => Some(CommandProbe::Codex),
         OpenCode => Some(CommandProbe::OpenCode),
-        Claude | Antigravity | Goose | Grok | Muse | Pi | Omp | Cursor | Bash | Zsh | Custom
-        | AntigravityAcp => None,
+        Claude | Antigravity | Goose | GrokBuild | Grok | Muse | Pi | Omp | Cursor | Bash | Zsh
+        | Custom | AntigravityAcp => None,
     }
 }
 
@@ -848,7 +848,7 @@ drift_cases! {
     drift_codex => Codex,
     drift_antigravity => Antigravity,
     drift_goose => Goose,
-    drift_grok => Grok,
+    drift_grok => GrokBuild,
     drift_muse => Muse,
     drift_pi => Pi,
     drift_omp => Omp,

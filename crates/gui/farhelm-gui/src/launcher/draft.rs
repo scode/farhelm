@@ -121,7 +121,7 @@ impl RestartBaseline {
     /// Offered: an agent launch that can resume a conversation at all ([`SessionLaunch::has_resume`]), which is one
     /// with a stored resume command or a directly integrated agent's, which resumes over its protocol and so never
     /// stores one (R-CWSC0), and a command launch that declared an agent type and opted into Resume. A retired
-    /// declaration rules out Restart with even if the command supplied its own Resume. Also excluded are an
+    /// selection or declaration rules out Restart with even if the launch has a resume command. Also excluded are an
     /// agent launch with neither (Cursor, OpenCode, an old Muse launch), any other command launch, and a launch from
     /// before launch kinds. Asking `has_resume` rather than looking at `resume` keeps the directly integrated case on
     /// proto's one answer (`AgentKind::stream_kind`), so no harness is named here.
@@ -1574,6 +1574,7 @@ const EFFORT_CLEARED: &str =
     "The selected effort is not in Farhelm's offering for that model, so it was cleared";
 
 /// The agent type's name as the launcher shows it.
+#[warn(clippy::wildcard_enum_match_arm)]
 pub const fn harness_label(harness: LaunchHarness) -> &'static str {
     match harness {
         LaunchHarness::Codex => "Codex",
@@ -1582,7 +1583,7 @@ pub const fn harness_label(harness: LaunchHarness) -> &'static str {
         LaunchHarness::AntigravityAcp => "Antigravity (ACP)",
         LaunchHarness::Muse => "Muse",
         LaunchHarness::Cursor => "Cursor",
-        LaunchHarness::Grok => "Grok",
+        LaunchHarness::Grok | LaunchHarness::GrokBuild => harness.display_name(),
         LaunchHarness::Goose => "Goose",
         LaunchHarness::Pi => "Pi",
         LaunchHarness::Omp => "OMP",

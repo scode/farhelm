@@ -1,7 +1,7 @@
 +++
 summary = "Everything pure the supervisor knows per agent harness: the kind seam and integration snapshot, argv/hook/locator grammar, record verification, screen readers (activity, permission footers, workspace trust), reporter assets, Claude workspace-trust edits, persistent hook files."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-terminal-emulator","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store","crates/farhelm-common","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/service","crates/terminal-host","crates/farhelm-proto/src/grid"]
-implements = ["agent-integration","session-status-row","launch-agent-options","sessions-restart","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","session-creation","notifications-notices","notifications-alerts","environments-credentials","direct-agents","process-cleanup"]
+implements = ["agent-integration","session-status-row","launch-agent-options","sessions-restart","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","session-creation","notifications-notices","notifications-alerts","environments-credentials","direct-agents","process-cleanup","security"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/asset-js-tests/mock-child-process.mjs"
@@ -112,7 +112,8 @@ run. The map of where each per-harness answer lives is the module docs of
 
 **Records and hook files**
 
-- R-G1VV8: The shared bounded record readers only verify exact reported files; they never discover a conversation.
+- R-G1VV8: The shared bounded record readers verify only exact reported files and Grok's prescribed companion records
+  (R-BJG3D). They never discover a conversation.
 - R-4RW2Y: Grok's Farhelm hook file is hooks/farhelm.json under `GROK_HOME` (SessionStart, UserPromptSubmit, Stop);
   Antigravity's is a Farhelm plugin under its config's `plugins/farhelm/` (SessionStart, Stop).
 - R-DZ94T: The persistent hook command uses the stable `farhelm` forwarder without `--announce`, and the hook files hold
@@ -259,8 +260,9 @@ test:crates/farhelm-supervisor/src/agent_kind/mod.rs::locator_round_trips_hostil
 
 ### R-G1VV8: Record readers verify, never discover
 
-Beyond R-H4XZZ and R-JY2D3: the shared bounded readers in `crates/farhelm-supervisor/src/agent_kind/records.rs` read
-only the exact file a report named; no directory is searched for an identity.
+The shared bounded readers in `crates/farhelm-supervisor/src/agent_kind/records.rs` never search a directory for an
+identity (R-H4XZZ, R-JY2D3). Only verification of the reported Grok UUID may use the companion records located relative
+to the exact reported path (R-MJ1HM).
 
 enforced_by: review
 

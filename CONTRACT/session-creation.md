@@ -507,7 +507,7 @@ The resume selector Farhelm adds:
 - Goose `session --resume --session-id <conversation-id>`;
 - Pi `--session <verified-absolute-file>`;
 - OMP `--resume <verified-absolute-file>`;
-- Grok `--no-leader --resume <verified-conversation-id>`;
+- Grok uses the unified CLI's exact conversation selector with the verified UUID (R-VCH5M);
 - Antigravity (TUI) `--conversation <conversation-id>`.
 
 A directly integrated agent (Antigravity (ACP)) has no resume command and no `{conversation}`: its stored launch is its
@@ -526,7 +526,7 @@ enforced_by: test:crates/farhelm/tests/e2e/command_shell.rs::restart_and_restart
 ### R-T396D: What {conversation} means
 
 For Pi and OMP, the verified file path, not Farhelm's internal durable locator; for Codex, the verified persistent
-thread ID, not the runtime session ID or encoded locator; for Grok, the verified UUID, not the `grok:` locator or either
+thread ID, not the runtime session ID or encoded locator; for Grok, the verified UUID, never the `grok:` locator or any
 evidence path; for Claude, the reported session ID, not the `claude:` locator or its transcript path.
 
 enforced_by: review

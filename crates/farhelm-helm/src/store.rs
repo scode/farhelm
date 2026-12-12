@@ -857,6 +857,18 @@ fn write_seen_stamp(conn: &Connection, key: &SessionKey, activity_at: i64) -> an
     Ok(changed > 0)
 }
 
+/// A host can be offline through an upgrade. Its last Grok Resume offer
+/// predates the check that the saved invocation works with Grok Build 2.x.
+/// No such invocation has been verified. Withdraw only the offer on read,
+/// preserving the command, permissions and any more specific refusal.
+fn decode_cached_session(json: &str) -> serde_json::Result<SessionInfo> {
+    let mut info: SessionInfo = serde_json::from_str(json)?;
+    if info.restart_offer.can_restart() && info.launch.restart_compatibility_refusal().is_some() {
+        info.restart_offer = farhelm_proto::RestartOffer::NotCaptured;
+    }
+    Ok(info)
+}
+
 /// Decode the cache row only if its payload still belongs to the recorded
 /// session. Mute transitions call this with the same connection as the write
 /// so an intervening host refresh cannot make the captured activity stale.
@@ -873,7 +885,7 @@ fn cached_session_on_connection(
         )
         .optional()
         .context("reading one cached session")?;
-    Ok(json.and_then(|json| match serde_json::from_str::<SessionInfo>(&json) {
+    Ok(json.and_then(|json| match decode_cached_session(&json) {
         // The payload must AGREE with the id it was filed under. Serving a row whose own id says something else
         // would show the caller one session's metadata under another's name — the same column/payload
         // contradiction the page scan treats as poison, and the same answer: nothing is shown, and it is said out
@@ -10865,7 +10877,7 @@ impl HelmStore {
                     });
                     Ok(rows
                         .into_iter()
-                        .filter_map(|(session_id, _, json)| match serde_json::from_str::<SessionInfo>(&json) {
+                        .filter_map(|(session_id, _, json)| match decode_cached_session(&json) {
                             Ok(info) => {
                                 if let Err(error) = crate::session_cache::ensure_recordable_session(&info) {
                                     tracing::warn!(host, session_id, %error, "skipping an unaddressable cached session");
@@ -10991,7 +11003,7 @@ impl HelmStore {
         let rows = rows
                 .into_iter()
                 .filter_map(|(host, session_id, created_at, json)| {
-                    let info = match serde_json::from_str::<SessionInfo>(&json) {
+                    let info = match decode_cached_session(&json) {
                         Ok(info) if info.id == session_id && info.created_at == created_at => info,
                         Ok(info) => {
                             tracing::warn!(

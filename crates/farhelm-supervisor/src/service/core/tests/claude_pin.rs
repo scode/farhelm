@@ -54,6 +54,7 @@ const ANTIGRAVITY: PinCase = PinCase {
 async fn seed_pin_session(sup: &Arc<Supervisor>, id: &str, case: PinCase) {
     let integration = IntegrationSnapshot {
         custom_reporting: None,
+        restart_compatibility_refusal: None,
         kind: case.kind,
         wrapper_prefix_words: 0,
         resume_template: Some(vec![

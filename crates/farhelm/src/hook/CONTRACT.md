@@ -37,8 +37,10 @@ sessions hold are in the running-sessions shared contract.
 - R-86WE2: A hook never writes a report that names a sub-agent.
 - R-2XD34: Antigravity's `SessionStart` (after the first prompt) and `Stop` each report a conversation ID and transcript
   path from its camelCase payload, under the same process pin as Claude and Muse (detail).
-- R-B8WFP: The Grok hook parser accepts snake_case and camelCase field spellings, and duplicate spellings must agree
-  after event-name normalization.
+- R-B8WFP: The Grok hook parser accepts snake_case and camelCase for session id, event name and transcript path, and
+  duplicate spellings must agree after event-name normalization. See R-8JX2B for the child marker.
+- R-8JX2B: Grok's `subagentType` and `subagent_type` map to the same child marker. Conflicting spellings and
+  child-marked callbacks are refused at the common doorway before vendor I/O.
 - R-3ZGTQ: Beyond R-F9NYV (it always prints `{}` and a newline), the Antigravity callback writes that reply after its
   report attempt, ignores `--announce`, exits zero and keeps stderr quiet.
 - R-0S6BN: The Goose reporter's empty MCP interface reports `AGENT_SESSION_ID` only when current Farhelm credentials
@@ -88,6 +90,10 @@ requires duplicate spellings to agree after event-name normalization.
 
 enforced_by: test:crates/farhelm/src/hook.rs::grok_accepts_agreeing_dual_spellings_and_normalizes_the_event,
 test:crates/farhelm/src/hook.rs::grok_rejects_conflicting_or_malformed_callback_fields
+
+### R-8JX2B: Grok's child marker
+
+enforced_by: test:crates/farhelm/src/hook.rs::grok_child_prompts_preserve_the_pending_parent_report, review
 
 ### R-3ZGTQ: The Antigravity callback's reply
 

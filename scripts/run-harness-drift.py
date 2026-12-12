@@ -23,6 +23,11 @@ CaseKey = tuple[str, str]
 VERDICT_ENV = "FARHELM_DRIFT_VERDICT_FILE"
 EVIDENCE_PREFIX = "test-run evidence: "
 LABELS = {"passed": "PASSED", "could_not_run": "COULD NOT RUN", "failed": "FAILED"}
+# Grok's release line can name two versions, e.g. "grok 2.0.15 (..., public 1.0.106) [unified]".
+# Only the leading version identifies the CLI. A plain update leaves the user's channel alone.
+REQUIRED_VERSIONS = {
+    "grok": (re.compile(r"(?:grok )?2\.[0-9]+\.[0-9]+(?:\s|$)"), "Grok Build 2.x"),
+}
 
 
 class Result(NamedTuple):
@@ -240,7 +245,7 @@ def summarize(results: dict[CaseKey, Result], explicit: bool, upgrades: dict[str
                 print(f"{title:<14}  {category:<22}  {name:<13}  {tested:<34}  {detail}{evidence}")
     stale = [name for name, result in upgrades.items() if result.status == "failed"]
     if stale:
-        print(f"UPGRADE FAILED for {', '.join(stale)}: those cases ran against the version that was already installed")
+        print(f"UPGRADE FAILED for {', '.join(stale)}. See the installed versions above.")
     return int(bool(stale) or any(
         result.verdict == "failed" or (explicit and result.verdict == "could_not_run")
         for result in results.values()
@@ -314,6 +319,13 @@ def main(argv: list[str] | None = None) -> int:
     results = {}
     for category, name in selected:
         key = (category, name)
+        # Consult the final probe, including on --no-upgrade. A case would spend turns even when the
+        # installed CLI cannot exercise the integration under test.
+        if requirement := REQUIRED_VERSIONS.get(name):
+            version, label = requirement
+            if not version.match(upgrades[name].after):
+                results[key] = Result("could_not_run", f"requires {label}")
+                continue
         try:
             results[key] = recorded_case(binary, cases[key], f"{category}/{name}", env)
         except OSError as error:

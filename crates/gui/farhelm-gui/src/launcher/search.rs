@@ -608,13 +608,17 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
     let harness = inputs.harness.filter(|_| agent_tab);
     let agent_without_harness = agent_tab && inputs.harness.is_none();
     let family_word = is_catalog_family_word(value);
-    // A word such as `grok` has two meanings. An unset agent gives the agent name priority. With an agent set,
-    // use model scope so a missing model cannot switch agents or become a session name.
+    // A word such as `grok` has two meanings. Match the first word so a versioned label like "Grok Build 2.x"
+    // still gets priority before an agent is set. With an agent set, use model scope so a missing model cannot
+    // switch agents or become a session name.
     let colliding_harness = (scope == Scope::All && family_word)
         .then(|| {
-            HARNESS_SEARCH_ORDER
-                .into_iter()
-                .find(|kind| harness_label(*kind).eq_ignore_ascii_case(value))
+            HARNESS_SEARCH_ORDER.into_iter().find(|kind| {
+                harness_label(*kind)
+                    .split_ascii_whitespace()
+                    .next()
+                    .is_some_and(|word| word.eq_ignore_ascii_case(value))
+            })
         })
         .flatten();
     let (scope, preferred_harness) = match (colliding_harness, harness) {

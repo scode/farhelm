@@ -1,6 +1,6 @@
 +++
 summary = "Launch vocabulary both sides must agree on exactly: LaunchSelection and LaunchHarness capability methods, SessionLaunch as one resolved value end to end, launcher template application and catalog families, command placeholder filling, conversation selectors, YOLO classification, custom-agent catalog entries."
-implements = ["launcher-composer","launch-agent-options","templates","session-creation","sessions-restart","agent-cli-core","agent-cli-launch","agent-cli-approvals","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","templates-quick-launch","durability-and-upgrades","direct-agents","environments-containers"]
+implements = ["launcher-composer","launch-agent-options","templates","session-creation","sessions-restart","agent-cli-core","agent-cli-launch","agent-cli-approvals","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","templates-quick-launch","durability-and-upgrades","direct-agents","environments-containers","notifications-notices","session-view","sessions-lifecycle","agent-integration"]
 
 [[owns]]
 path = "crates/farhelm-proto/src/command_shell.rs"
@@ -109,8 +109,9 @@ rule here names the shared type or function every side uses, so no side keeps it
   digests are unchanged.
 - R-63DTB: Custom flag text is split by one shared `shell_words::split` in editors and the helm: quotes and backslashes
   group, a `#` starting a word begins a comment, nothing expands.
-- R-EC7RJ: The compiler refuses the five reserved supervisor placeholders as whole custom words, and places custom words
-  where YOLO flags go, before trust flags and resume suffix.
+- R-EC7RJ: The compiler refuses the five reserved supervisor placeholders as whole custom words. Custom option words go
+  where YOLO flags go, before trust flags and the resume selector. For Antigravity (TUI) and Grok Build 2.x, a bare `--`
+  and any following words come after those options.
 - R-XTVNJ: Templates store custom words explicitly paired with Custom; editing the permission to anything else clears
   them.
 - R-JY8JV: Custom is never the remembered permission (read, write validation, create projection), while recent setups
@@ -125,14 +126,14 @@ rule here names the shared type or function every side uses, so no side keeps it
 - R-TZYXB: Model changes drop unsupported efforts; on an agent-type change a matching catalog entry keeps the model,
   else the old type's custom model clears; a borrowed catalog is read but never owned, and a model survives a switch
   between a borrower and its lender (list in detail).
-- R-Q9RWS: The fold refuses inapplicable fields, retired agent choices or declarations (R-WQSFF), ownerless agent
-  choices, model IDs the catalog reserves, unsupported effort/permission, undeclarable command agents, fixed or unknown
-  hosts. Any refusal leaves the launcher unchanged (list in detail).
+- R-Q9RWS: The fold refuses inapplicable fields, retired agent choices or declarations (R-WQSFF and R-SN1KA), ownerless
+  agent choices, model IDs the catalog reserves, unsupported effort/permission, undeclarable command agents, fixed or
+  unknown hosts. Any refusal leaves the launcher unchanged (list in detail).
 - R-1Z1R5: The helm's `farhelm spawn` keeps its strict host flag (no equal-value removal there).
 - R-M72RW: The eligibility fold lives in the protocol crate and also judges ⚡ marking, hints and agent writes; only the
   active kind counts (Agent needs an agent, including a registration ID for Custom; Command a nonblank command; no kind
   means Agent), except that a retired agent choice or declaration on either kind fails it, even in a stack whose later
-  template overrides it (R-WQSFF).
+  template overrides it (R-WQSFF and R-SN1KA).
 - R-4AVYG: The eligibility fold keeps the Agent tab's custom registration choice across tab switches; an explicit null
   ID or a switch to a built-in agent on that tab clears it.
 - R-JGKYE: Saving a template that chooses the custom agent type or names a custom registration checks its literal model
@@ -323,7 +324,9 @@ enforced_by: test:crates/farhelm-proto/src/launch.rs::custom_flags_preserve_lite
 
 enforced_by:
 test:crates/farhelm-helm/src/launches.rs::custom_permissions_refuse_unsupported_modes_and_placeholder_words,
-test:crates/farhelm-helm/src/launches.rs::custom_permission_words_replace_flags_on_every_supported_harness
+test:crates/farhelm-helm/src/launches.rs::custom_permission_words_replace_flags_on_every_supported_harness,
+test:crates/farhelm-helm/src/launches.rs::antigravity_custom_delimiter_keeps_both_conversation_selectors_in_options,
+test:crates/farhelm-helm/src/launches.rs::grok_build_custom_delimiter_never_turns_the_selector_into_prompt_text
 
 ### R-XTVNJ: Templates keep custom words with Custom
 
@@ -380,6 +383,7 @@ Command tab it also refuses a shell or directly integrated agent such as Antigra
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_field_that_does_not_apply_refuses_the_template_naming_it,
 test:crates/farhelm-proto/src/launcher.rs::a_cursor_template_requires_repair_before_save_or_application,
+test:crates/farhelm-proto/src/launcher.rs::an_old_grok_template_requires_repair_before_save_or_application,
 test:crates/farhelm-proto/src/launcher.rs::a_command_template_cannot_declare_a_direct_agent, review
 
 ### R-1Z1R5: Spawn's fixed host stays strict
@@ -396,7 +400,8 @@ single template for ⚡ marking, its hints and agent writes.
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::quick_launch_requires_the_active_kinds_choice,
 test:crates/farhelm-proto/src/launcher.rs::a_shell_template_is_eligible_and_only_applies_on_the_agent_tab,
-test:crates/farhelm-proto/src/launcher.rs::a_cursor_template_requires_repair_before_save_or_application
+test:crates/farhelm-proto/src/launcher.rs::a_cursor_template_requires_repair_before_save_or_application,
+test:crates/farhelm-proto/src/launcher.rs::an_old_grok_template_requires_repair_before_save_or_application
 
 ### R-4AVYG: The Agent tab keeps its registration
 

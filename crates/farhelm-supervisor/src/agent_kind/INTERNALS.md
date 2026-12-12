@@ -111,8 +111,8 @@ shim, teardown, capture passes); they sit here until the harness crate exists.
 
 **Grok's transcript locator**
 
-- R-YXH2N: A bounded `grok:` locator stores UUID, optional absolute updates file, canonical event timestamp and
-  readiness; transitions run under the claim after a row reload.
+- R-YXH2N: A bounded `grok:` locator stores UUID, optional absolute reported evidence path with unambiguous format,
+  canonical event timestamp and readiness. Transitions run under the claim after a row reload.
 
 **Persistent hook files**
 
@@ -552,9 +552,11 @@ test:crates/farhelm-supervisor/src/service/core.rs::codex_app_server_transcripts
 
 ### R-YXH2N: The Grok locator
 
-The updates file is Grok's updates.jsonl; the event timestamp is kept in canonical arbitrary-precision form.
+An updates-file locator names Grok's updates.jsonl. Distinguish a new format before verification. Keep earlier locators
+readable and the event timestamp in canonical arbitrary-precision form.
 
-enforced_by:
+enforced_by: test:crates/farhelm-supervisor/src/agent_kind/grok.rs::grok_reports_require_the_recorded_launch_format,
+test:crates/farhelm-supervisor/src/agent_kind/grok.rs::unified_selection_survives_reload_and_a_late_stop,
 test:crates/farhelm-supervisor/src/agent_kind/grok.rs::event_time_is_canonical_and_preserves_fractional_order, review
 
 ### R-EDK1T: Installing the persistent hook files

@@ -45,7 +45,7 @@ pub(crate) const fn glyph(harness: LaunchHarness) -> HarnessGlyph {
         LaunchHarness::Goose => HarnessGlyph::Goose,
         LaunchHarness::Pi => HarnessGlyph::Pi,
         LaunchHarness::Omp => HarnessGlyph::Omp,
-        LaunchHarness::Grok => HarnessGlyph::Grok,
+        LaunchHarness::Grok | LaunchHarness::GrokBuild => HarnessGlyph::Grok,
         LaunchHarness::OpenCode => HarnessGlyph::OpenCode,
         LaunchHarness::Bash => HarnessGlyph::Bash,
         LaunchHarness::Zsh => HarnessGlyph::Zsh,
@@ -80,6 +80,8 @@ pub(crate) const fn name(harness: LaunchHarness) -> &'static str {
 }
 
 /// Settings navigation IDs also identify the agent's search results. They stay stable when display names change.
+/// Only the offered Grok variant has a page, so the hook settings keep their existing navigation ID.
+#[warn(clippy::wildcard_enum_match_arm)]
 pub(crate) const fn settings_button_id(harness: LaunchHarness) -> &'static str {
     match harness {
         LaunchHarness::Codex => "settings-section-codex",
@@ -91,7 +93,7 @@ pub(crate) const fn settings_button_id(harness: LaunchHarness) -> &'static str {
         LaunchHarness::Goose => "settings-section-goose",
         LaunchHarness::Pi => "settings-section-pi",
         LaunchHarness::Omp => "settings-section-omp",
-        LaunchHarness::Grok => "settings-section-grok",
+        LaunchHarness::Grok | LaunchHarness::GrokBuild => "settings-section-grok",
         LaunchHarness::OpenCode => "settings-section-opencode",
         LaunchHarness::Bash => "settings-section-bash",
         LaunchHarness::Zsh => "settings-section-zsh",
@@ -111,7 +113,7 @@ pub(crate) const fn settings_button_id(harness: LaunchHarness) -> &'static str {
 pub(crate) const fn screen_yolo_mode(harness: LaunchHarness) -> Option<&'static str> {
     match harness {
         LaunchHarness::Claude => Some("bypass permissions on"),
-        LaunchHarness::Grok => Some("always-approve"),
+        LaunchHarness::Grok | LaunchHarness::GrokBuild => Some("always-approve"),
         LaunchHarness::Muse => Some("YOLO"),
         LaunchHarness::Cursor => Some("Run Everything"),
         LaunchHarness::Codex
@@ -298,15 +300,14 @@ mod tests {
         }
     }
 
-    /// R-X3YRS names the observed mode as seen on screen, and these are the words of each vendor's status line
-    /// that the supervisor's reader recognizes; a typo would put a mode no agent shows into the shield's description.
-    /// Specified: Claude's, Grok's, Muse's and Cursor's words, and none for the agents the supervisor reads no
-    /// permission footer for.
+    /// The shield names the mode the supervisor read on screen (R-X3YRS). Check the exact words for Claude,
+    /// both generations of Grok, Muse and Cursor. Other agents have no footer reader and shouldn't name a mode.
     #[test]
     fn each_status_line_reading_names_its_agents_own_words() {
         let read = [
             (LaunchHarness::Claude, "bypass permissions on"),
             (LaunchHarness::Grok, "always-approve"),
+            (LaunchHarness::GrokBuild, "always-approve"),
             (LaunchHarness::Muse, "YOLO"),
             (LaunchHarness::Cursor, "Run Everything"),
         ];

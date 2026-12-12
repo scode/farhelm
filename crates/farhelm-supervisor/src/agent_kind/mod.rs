@@ -52,6 +52,10 @@
 //!   `LaunchHarness::BUILT_INS` for the choices Farhelm offers and
 //!   `LaunchHarness::is_retired` to check new requests. Existing Cursor
 //!   sessions, OpenCode, Bash and Zsh all run as `AgentKind::Generic`.
+//!   Grok Build 2.x and old Grok share `AgentKind::Grok`. The stored
+//!   launch distinguishes the two for report admission, Restart and the
+//!   silent-hook warning. The helm's `agent_requests::agent_label` chooses
+//!   the closed-vocabulary label agents see in session listings.
 //!   Muse shares Claude's positional capture and has its own screen reader
 //!   for work, rest and workspace trust.
 //! - **When Restart becomes available.** `AgentKind::display_name` and
@@ -61,7 +65,19 @@
 //!   refusal (`RestartOffer::unavailable_reason`), the agent instructions,
 //!   the silent-hook notification, and the desktop app's Restart explanations
 //!   all word that one fact; a new kind that reports conversations needs an entry there, or every surface
-//!   falls back to wording that names no agent.
+//!   falls back to wording that names no agent. The GUI asks
+//!   `SessionLaunch::reports_before_records` when it needs to distinguish
+//!   the first report from the saved records required for Restart.
+//!   `SessionLaunch::restart_compatibility_refusal` in proto covers a stored
+//!   launch that cannot resume even with a verified capture. The supervisor
+//!   carries that decision in [`IntegrationSnapshot`] for listings and Restart.
+//! - **Starting a stored launch.** `SessionLaunch::require_start_supported`
+//!   applies at create, interrupted-create recovery and Restart with. A
+//!   retired choice can still be readable for replay. For a structured
+//!   launch, the supervisor's `launch::requires_grok_build` combines
+//!   `LaunchHarness::requires_unified_version_check` with the absence of a
+//!   wrapper. Restart checks the executable before stopping the agent,
+//!   and the launch shim checks it before execution.
 //! - **What a launch can choose.** Exhaustive `LaunchHarness` methods in
 //!   `farhelm-proto/src/launch.rs` (`agent_kind`, `display_name`, `offers_model`,
 //!   `offers_effort`, `offers_permission`, `offers_workspace_trust`,
@@ -74,11 +90,12 @@
 //!   name and the model, effort, and YOLO flags; guarded flags are shared with
 //!   pre-launch help through `LaunchHarness::guarded_flags` in proto. New
 //!   requests use `request_permission`. `stored_permission` treats old agent
-//!   launches with no recorded mode as YOLO. The compiler also has harness-specific
-//!   branches (Goose's environment and subcommand, Grok's `--no-leader`,
-//!   OMP's approval mode, the workspace-trust flags) that were deliberately
-//!   left as they are. A new harness gets compile errors for the former and
-//!   has to be checked against the latter by hand.
+//!   launches with no recorded mode as YOLO. `program_arguments` supplies
+//!   fixed words such as Goose's subcommand and Grok Build's `--no-leader`.
+//!   `launches::validate_custom_options` checks the custom permission words
+//!   against the selected harness's requirements.
+//!   Check Goose's environment, OMP's approval mode and the workspace-trust
+//!   flags by hand when adding a harness.
 //! - **How the GUI shows it.** The GPUI app's harness marks are plain
 //!   geometry in `crates/gui/farhelm-gui/src/marks.rs`, with provenance in
 //!   `docs/harness-marks.md`. The launcher's harness names and permission
@@ -131,7 +148,7 @@
 //!   rows the type offers, so a borrowing variant is never a second owner)
 //!   and `declarable_by_command` (whether a command launch may declare the
 //!   type). The helm compiles such a launch in `compile_direct`, with
-//!   `direct_protocol_arguments` (the words that make the program speak its
+//!   `program_arguments` (the words that make the program speak its
 //!   protocol) and the shared `yolo_flag`, in `farhelm-helm/src/launches.rs`.
 //!   In this module, `DirectAgentIntegration` is the [`AgentIntegration`]
 //!   such a kind uses (no `{farhelm_args}`, hooks or record parsing) and
@@ -180,7 +197,8 @@
 //!   pinned kind (those plus Codex and Grok) judges its process pin through `judge_report_pin`
 //!   in `vendor/mod.rs`.
 //! - **Process-tree attribution:** `procs/positional.rs` and the durable `ReportPin`
-//!   are the default for a new agent. Grok adds an emitter option check. OMP keeps
+//!   are the default for a new agent. Grok adds a backend check specific to
+//!   the saved launch. OMP keeps
 //!   its launch-shape proof in `procs/omp.rs`. See R-VRGQ8 for the evidence
 //!   required for an exception.
 //!   Custom agents use the same process pin with a separate reporter invocation grammar.
@@ -425,6 +443,8 @@ pub use screen_reader::{
 };
 #[cfg(test)]
 mod status_line_fixtures;
+#[cfg(feature = "test-seams")]
+pub use grok::test_helper as write_grok_build_evidence;
 pub use grok::{
     encode_report as encode_grok_report, validate_event_time as validate_grok_event_time,
 };
@@ -743,6 +763,7 @@ impl FarhelmArgs {
             | LaunchHarness::Cursor
             | LaunchHarness::Goose
             | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Muse
             | LaunchHarness::Omp
             | LaunchHarness::Pi
@@ -2213,6 +2234,7 @@ pub(crate) fn edits_config_for_workspace_trust(harness: LaunchHarness) -> bool {
         | LaunchHarness::Cursor
         | LaunchHarness::Goose
         | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
         | LaunchHarness::Muse
         | LaunchHarness::Omp
         | LaunchHarness::OpenCode
@@ -2235,6 +2257,10 @@ pub(crate) fn edits_config_for_workspace_trust(harness: LaunchHarness) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntegrationSnapshot {
     pub kind: AgentKind,
+    /// The integration kind alone cannot establish compatibility. Old Grok
+    /// keeps reporting, but no saved 1.x invocation is known to reopen the
+    /// exact conversation with its original permissions under 2.x.
+    pub restart_compatibility_refusal: Option<&'static str>,
     /// The reporting capability belongs to the stored launch, so catalog changes cannot grant or revoke it.
     pub custom_reporting: Option<bool>,
     /// Stored selection words before the composed program. OMP's launch
@@ -2258,6 +2284,7 @@ impl IntegrationSnapshot {
     pub fn of(launch: &SessionLaunch) -> IntegrationSnapshot {
         IntegrationSnapshot {
             kind: launch.agent_kind(),
+            restart_compatibility_refusal: launch.restart_compatibility_refusal(),
             custom_reporting: launch.custom_reporting(),
             wrapper_prefix_words: match launch {
                 SessionLaunch::Agent { selection, .. } => {
@@ -2279,15 +2306,13 @@ impl IntegrationSnapshot {
         }
     }
 
-    /// Whether restarting this session can resume its own conversation,
-    /// given whatever identity is DURABLY claimed for it, and why not when
-    /// it cannot.
+    /// Whether the stored launch and durable capture support a resume
+    /// attempt. The offer can't guarantee a successful vendor lookup
+    /// (see R-X7AK4 for Grok Build).
     ///
-    /// R-75ND8: Restart preserves the conversation, so the only available
-    /// offer is [`RestartOffer::Resume`]. (Its one exception, a Claude
-    /// session that saved nothing, still offers Resume here; Restart decides
-    /// it once the old agent has stopped, in
-    /// `Supervisor::restart_session_named`.) A session with no integration
+    /// R-75ND8: the only available offer is [`RestartOffer::Resume`]. A
+    /// Claude session that saved nothing still offers Resume here. Restart
+    /// checks for that case after stopping the agent. A session with no integration
     /// has nothing to resume and offers
     /// [`RestartOffer::NoConversationReporting`]; any explicit resume
     /// template it carries is stored but never run. An integrated session
@@ -2313,6 +2338,9 @@ impl IntegrationSnapshot {
         }
         if self.resume_template.is_none() {
             return RestartOffer::NoResumeCommand;
+        }
+        if self.restart_compatibility_refusal.is_some() {
+            return RestartOffer::NotCaptured;
         }
         // Provenance gate: kinds with an implemented ownership proof offer
         // exact Resume only for bindings admitted under this contract
@@ -2349,7 +2377,8 @@ impl IntegrationSnapshot {
             AgentKind::Grok => {
                 match captured.and_then(|value| grok::GrokLocator::parse(value).ok()) {
                     Some(locator)
-                        if locator.resume_id().is_some()
+                        if locator.is_unified()
+                            && locator.resume_id().is_some()
                             && locator.selected_at.is_some()
                             && self.resume_template.is_some() =>
                     {
@@ -2446,7 +2475,10 @@ impl IntegrationSnapshot {
                     .session_file?
             }
             AgentKind::Grok => grok::GrokLocator::parse(conversation)
-                .ok()?
+                .ok()
+                .filter(|locator| {
+                    self.restart_compatibility_refusal.is_none() && locator.is_unified()
+                })?
                 .resume_id()?
                 .to_string(),
             AgentKind::Claude => claude::session_id(conversation)?,
@@ -2910,6 +2942,7 @@ fn antigravity_trust_slot(
         | LaunchHarness::Cursor
         | LaunchHarness::Goose
         | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
         | LaunchHarness::Muse
         | LaunchHarness::Omp
         | LaunchHarness::OpenCode
@@ -3408,6 +3441,7 @@ mod tests {
     /// snapshots come only from [`IntegrationSnapshot::of`].
     fn test_snapshot(kind: AgentKind, resume_template: Option<Vec<String>>) -> IntegrationSnapshot {
         IntegrationSnapshot {
+            restart_compatibility_refusal: None,
             custom_reporting: None,
             kind,
             wrapper_prefix_words: 0,
@@ -4124,7 +4158,26 @@ mod tests {
         );
     }
 
-    /// A Grok resume command is filled with only the exact UUID a ready
+    const GROK_ID: &str = "90eb0359-cc6c-4a22-8f85-81170cea043e";
+
+    /// Model the binding after an attributed report and successful file
+    /// verification. The argv tests need to distinguish both file layouts
+    /// even when they name the same conversation and both claim readiness.
+    fn ready_grok_locator(unified: bool) -> String {
+        let path = if unified {
+            format!("/grok/agent-host/projects/work/agent-transcripts/{GROK_ID}/{GROK_ID}.jsonl")
+        } else {
+            format!("/grok/{GROK_ID}/updates.jsonl")
+        };
+        let mut locator =
+            grok::GrokLocator::reported(GROK_ID.into(), Some(path), Some("2026-09-22T12:00:00Z"))
+                .expect("valid locator");
+        assert_eq!(locator.is_unified(), unified);
+        locator.resumable = true;
+        locator.encode().expect("ready locator encodes")
+    }
+
+    /// A Grok Build resume command is filled with only the exact UUID a ready
     /// locator carries, everything else in it left as stored.
     #[farhelm_testtrace::test]
     fn grok_resume_argv_fills_only_the_verified_uuid() {
@@ -4141,14 +4194,17 @@ mod tests {
         .to_vec();
         let snapshot = test_snapshot(AgentKind::Grok, Some(expected_template));
 
-        let mut locator = grok::GrokLocator::reported(
-            "grok-session-1".to_string(),
-            Some("/tmp/grok-session-1/updates.jsonl".to_string()),
-            Some("2026-09-22T12:00:00Z"),
-        )
-        .expect("valid locator");
-        locator.resumable = true;
-        let token = locator.encode().expect("ready locator encodes");
+        let token = ready_grok_locator(true);
+        let old_token = ready_grok_locator(false);
+        assert_eq!(
+            snapshot.restart_offer(Some(&token), 0),
+            RestartOffer::NotCaptured
+        );
+        assert_eq!(
+            snapshot.restart_offer(Some(&old_token), 1),
+            RestartOffer::NotCaptured
+        );
+        assert!(snapshot.filled_resume_argv(&old_token).is_none());
         assert_eq!(
             snapshot.restart_offer(Some(&token), 1),
             RestartOffer::Resume
@@ -4164,7 +4220,7 @@ mod tests {
                 "--no-leader",
                 "--no-plan",
                 "--resume",
-                "grok-session-1",
+                GROK_ID,
             ]
         );
     }
@@ -4195,15 +4251,8 @@ mod tests {
                 "{conversation}".into(),
             ]),
         );
-        let mut locator = grok::GrokLocator::reported(
-            "grok-session-1".to_string(),
-            Some("/tmp/grok-session-1/updates.jsonl".to_string()),
-            Some("2026-09-22T12:00:00Z"),
-        )
-        .expect("valid captured Grok locator");
-        locator.resumable = true;
         let resumed = replacement
-            .filled_resume_argv(&locator.encode().expect("resumable locator encodes"))
+            .filled_resume_argv(&ready_grok_locator(true))
             .expect("replacement template fills the captured identity");
         assert_eq!(
             resumed,
@@ -4212,7 +4261,7 @@ mod tests {
                 "--no-leader",
                 "--always-approve",
                 "--resume",
-                "grok-session-1"
+                GROK_ID
             ]
         );
         assert_ne!(replacement.resume_template, previous.resume_template);
@@ -4869,6 +4918,7 @@ mod tests {
         // to avoid advertising a restart command that cannot be run.
         let unfillable = IntegrationSnapshot {
             custom_reporting: None,
+            restart_compatibility_refusal: None,
             kind: AgentKind::Generic,
             wrapper_prefix_words: 0,
             resume_template: Some(vec![

@@ -23,7 +23,7 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 - R-AX2Y8: After a supervisor restart, a hooked launch restarts its silent-hook clock at the next qualifying Enter;
   launches stored before this behavior stay unchecked.
 - R-QCJFR: Only a launch with a resume command can receive the silent conversation hook warning.
-- R-X8YP0: A launch still carrying an earlier-captured conversation is never told Restart cannot resume it.
+- R-X8YP0: A launch carrying an earlier capture gets no silent-hook warning.
 - R-4JYT3: A missing conversation report cannot take away Restart for a launch that already has Resume off.
 - R-MN1BR: A notification also covers a launch Farhelm could not add its conversation hook to, unless the user turned
   hooks off for that agent.
@@ -36,7 +36,8 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 - R-S25PS: Each session-tracking notification says what happened and what the user can do, or what they lose; it never
   points at a log.
 - R-TPNTJ: The silent-hook warning names the agent and its normal report timing and says Restart cannot resume until the
-  report arrives (more in detail).
+  report arrives (more in detail). For Grok Build 2.x, the warning and Restart's explanation both distinguish the
+  conversation ID from the saved records, and only a missing ID report triggers the warning.
 - R-7WX44: There is at most one notification of each such problem per launch of the session's agent.
 - R-W6C2T: The never-reported and Restart-stopped-offering warnings resolve when Restart can resume that launch again;
   other kinds and older launches' notices stay.
@@ -178,13 +179,14 @@ A directly integrated agent's launch has no resume command and no hook: its conv
 enforced_by:
 test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_notifies_once_unless_the_store_holds_an_identity
 
-### R-X8YP0: A launch with a captured conversation is never told Restart cannot resume
+### R-X8YP0: A launch carrying an earlier capture gets no silent-hook warning
 
 A Resume carries its identity, so it gets no silent-hook warning even if its new hook never reports.
 
-Why: Restart can resume it.
+Silence alone does not invalidate the earlier capture.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/capture.rs::identities_and_unstarted_deadlines_stay_silent,
+test:crates/farhelm-supervisor/src/service/capture.rs::late_grok_reports_suppress_new_warnings_but_only_resume_resolves_them,
 test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_is_not_recorded_over_a_stored_identity_or_a_reporter_mismatch
 
 ### R-4JYT3: A missing report cannot take away Restart with Resume off
@@ -205,10 +207,12 @@ test:crates/farhelm-supervisor/src/service/core.rs::codex_record_restoration_res
 This covers Claude, Codex, Grok, Muse, Antigravity and custom agent launches whose selected conversation is corrected by
 a report from a recorded ancestor of the process that reported it. For Codex, Grok and custom agents, the notice says a
 Restart before now could have resumed the earlier conversation and that Farhelm now follows the conversation reported by
-one of that process's ancestors. The Claude, Muse and Antigravity notices describe what Restart would have resumed and
-name the agent process now followed. A higher recorded ancestor can still correct the choice.
+one of that process's ancestors. For old Grok, when compatibility of the earlier target was not established, the notice
+instead describes the corrected selection and the need to verify that Restart can resume it. The Claude, Muse and
+Antigravity notices describe what Restart would have resumed and name the agent process now followed. A higher recorded
+ancestor can still correct the choice.
 
-enforced_by:
+enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::grok_parent_corrects_a_child_first_selection,
 test:crates/farhelm-supervisor/src/service/core.rs::codex_pin_ancestor_correction_is_verified_and_notified_once,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_pin_corrects_ancestors_once_and_keeps_version_zero_resume
 
@@ -231,9 +235,10 @@ review
 ### R-TPNTJ: The silent-hook warning's wording
 
 The warning names the agent and when it normally reports its conversation, using the same timing as Restart's
-explanation, and says Restart cannot resume until that report arrives. For agents whose hooks are passed as launch
-arguments, it asks users of custom commands to check that they pass on `{farhelm_args}`. Grok and Antigravity's warning
-invites feedback from the help (?) menu, as it does for ordinary launches of the other agents.
+explanation, and says Restart cannot resume until that report arrives. For Grok Build 2.x both explanations distinguish
+the ID from the saved records (R-S249S). Only a missing ID report triggers this warning. For agents whose hooks are
+passed as launch arguments, it asks users of custom commands to check that they pass on `{farhelm_args}`. Grok and
+Antigravity's warning invites feedback from the help (?) menu, as it does for ordinary launches of the other agents.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/notifications.rs::silent_hook_advice_follows_each_eligible_agents_restart_timing

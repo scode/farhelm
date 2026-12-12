@@ -443,13 +443,24 @@ fn restart_with_menu_reason(words: &str) -> HostSentence {
 /// `not_captured_with_reason`).
 fn not_captured_reason(info: &SessionInfo) -> HostSentence {
     let sentence = HostSentence::new("restart-with-menu-reason");
+    let ended = info.status.has_ended();
+    // Even with automatic setup off, a previously installed hook can report. Restart with needs the same
+    // verification as plain Restart before it can use that report for a command launch.
+    let finish = |sentence: HostSentence| {
+        let verification = restart::verification_note(info);
+        let feedback = restart::feedback_note(info, ended);
+        if verification.is_empty() && feedback.is_empty() {
+            sentence
+        } else {
+            sentence.text(".").text(verification).text(feedback)
+        }
+    };
     if let Some(blocker) = info
         .persistent_hook_setup
         .restart_blocker_parts(info.agent_kind, ReadinessWording::ToTheUser)
     {
-        return restart::append_restart_blocker(sentence, blocker);
+        return finish(restart::append_restart_blocker(sentence, blocker));
     }
-    let ended = info.status.has_ended();
     let readiness = info
         .agent_kind
         .display_name()
@@ -463,17 +474,15 @@ fn not_captured_reason(info: &SessionInfo) -> HostSentence {
             "Restart with becomes available once Farhelm captures this session's conversation"
                 .to_owned()
         }
+        (Some((name, _)), true) if info.launch.reports_before_records() => {
+            format!("Farhelm could not verify a saved conversation for this {name} session")
+        }
         (Some((name, _)), true) => {
             format!("Farhelm never captured this {name} session's conversation")
         }
         (None, true) => "Farhelm never captured this session's conversation".to_owned(),
     };
-    let note = restart::feedback_note(info, ended);
-    if note.is_empty() {
-        sentence.text(reason)
-    } else {
-        sentence.text(reason).text(".").text(note)
-    }
+    finish(sentence.text(reason))
 }
 
 /// The note under Host when a Clone's source host no longer names the install the session ran on (retargeted onto

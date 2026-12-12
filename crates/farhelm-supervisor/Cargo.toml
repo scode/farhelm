@@ -50,6 +50,9 @@ serde_json.workspace = true
 sha2.workspace = true
 shell-words.workspace = true
 subtle.workspace = true
+# SQLite can write sidecars on a read-only open. Verify Grok Build's
+# database and WAL in a private temporary directory.
+tempfile.workspace = true
 # The terminal host's wire format: the child spec a spawn writes to a host's
 # stdin, and the limits (`MAX_TAG`) the client tag must keep within. Only the
 # pure `protocol` module is used; the host itself runs as `farhelm internal
@@ -66,7 +69,6 @@ farhelm-teststate.workspace = true
 # Per-test capture owns each test's dispatcher and Tokio runtime without
 # installing a subscriber shared by concurrently running tests.
 farhelm-testtrace.workspace = true
-tempfile.workspace = true
 # test-util enables tokio's virtual clock (`#[tokio::test(start_paused =
 # true)]`), used by the drain_writer tests so they assert real-time
 # behavior deterministically instead of racing wall-clock sleeps against

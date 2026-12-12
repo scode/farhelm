@@ -968,12 +968,15 @@ fn the_ages_and_the_command_line_are_drawn_in_the_monospace_face() {
 /// programs differ by more than 10 pixels in the interface face (the premise, at 12 pixels).
 #[test]
 fn the_menu_summary_draws_a_commands_program_in_the_monospace_face() {
-    let rows = [
-        session("narrow")
+    // The menu consults the saved launch, so changing the fixture's displayed invocation alone would
+    // leave it naming the fixture's default agent instead of the program under test.
+    let command = |key, program: &str| {
+        session(key)
             .agent_kind("generic")
-            .invocation("iiiiiiii"),
-        session("wide").agent_kind("generic").invocation("MMMMMMMM"),
-    ];
+            .launch(json!(farhelm_proto::SessionLaunch::plain_command(program)))
+            .invocation(program)
+    };
+    let rows = [command("narrow", "iiiiiiii"), command("wide", "MMMMMMMM")];
     let ((narrow_face, _), (wide_face, _)) =
         (face_widths("iiiiiiii", 12.), face_widths("MMMMMMMM", 12.));
     assert!(

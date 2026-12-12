@@ -18,8 +18,7 @@
 //! What it does not show. The leak check knows Farhelm's own hook output and Antigravity's protocol reply
 //! (`hook_invisible`), not a vendor's own wording for a failed hook. The first phase assumes the accepted report came
 //! from the installed files, not from a manual Farhelm hook the mirror links to in the vendor's real configuration.
-//! And Grok's outside run uses its private backend (`outside_argv`), so Grok's default shared leader, which runs the
-//! hooks in whatever environment it started with, is not covered.
+//! Grok Build's outside run uses its private backend (`outside_argv`). It never exercises a shared leader.
 //!
 //! The outside run is a plain command session (`DriftEnv::with_plain_session`), so the test's own terminal host,
 //! attachment and Delete still own it. Its command removes every `FARHELM_*` variable before the CLI starts, so
@@ -203,16 +202,18 @@ async fn check_outside_scope(env: &DriftEnv<'_>, term: &Terminal<'_>, id: &str) 
 /// way, and nothing of Farhelm's. `None` for an agent without persistent hooks, which has no case here. Each arm spells
 /// every flag its agent gets, the way Farhelm's own launch does: Grok takes no model or effort from Farhelm.
 ///
-/// Grok also gets `--no-leader`, which a user need not pass, so the case covers Grok's private backend running the
-/// hooks, not its default shared leader. Its default leader listens at `~/.grok/leader.sock`, and the mirror links every
-/// entry of the real directory, so the test could reach a leader the maintainer runs, one that never ran the installed
-/// files and may carry another environment.
+/// Keep Grok Build on a private backend explicitly. A shared leader would run hooks with the environment and
+/// configuration it started with, even after the outside command stripped its own Farhelm variables.
 #[warn(clippy::wildcard_enum_match_arm)]
 fn outside_argv(harness: LaunchHarness, profile: &Harness) -> Option<Vec<String>> {
     use LaunchHarness::*;
     let mut argv = vec![profile.binary.to_owned()];
     match harness {
-        Grok => argv.push("--no-leader".into()),
+        GrokBuild => argv.extend([
+            "--no-leader".into(),
+            "--permission-mode".into(),
+            "auto".into(),
+        ]),
         Antigravity => {
             if let Some(effort) = profile.effort {
                 argv.extend(["--effort".into(), effort.as_cli_arg().into()]);
@@ -221,8 +222,8 @@ fn outside_argv(harness: LaunchHarness, profile: &Harness) -> Option<Vec<String>
                 argv.extend(["--model".into(), model.into()]);
             }
         }
-        Claude | Codex | Goose | Muse | Pi | Omp | Cursor | OpenCode | Bash | Zsh | Custom
-        | AntigravityAcp => {
+        Claude | Codex | Goose | Muse | Pi | Omp | Cursor | Grok | OpenCode | Bash | Zsh
+        | Custom | AntigravityAcp => {
             return None;
         }
     }
@@ -282,7 +283,7 @@ fn check_outside_environ(environ: &[u8], redirects: &[(&str, &Path)]) -> anyhow:
 
 drift_cases! {
     execute;
-    drift_grok => Grok,
+    drift_grok => GrokBuild,
     drift_antigravity => Antigravity,
 }
 
@@ -366,7 +367,7 @@ fn the_outside_environment_check_refuses_farhelm_or_another_configuration() {
 
 /// The outside launch is meant to be the one a user types, so its words are pinned as literals; a profile change shows
 /// up here as a deliberate edit. Specified: Antigravity gets the profile's effort and model in the vendor's spelling;
-/// Grok gets `--no-leader` and nothing else (see `outside_argv`); an agent without persistent hooks gets none.
+/// Grok Build gets the private backend and auto review. An agent without persistent hooks gets none.
 #[farhelm_testtrace::test]
 fn the_outside_argv_is_the_vendors_own_launch() {
     let argv = |harness| outside_argv(harness, &profile(harness).unwrap());
@@ -379,8 +380,12 @@ fn the_outside_argv_is_the_vendors_own_launch() {
         )
     );
     assert_eq!(
-        argv(LaunchHarness::Grok),
-        Some(["grok", "--no-leader"].map(String::from).to_vec())
+        argv(LaunchHarness::GrokBuild),
+        Some(
+            ["grok", "--no-leader", "--permission-mode", "auto"]
+                .map(String::from)
+                .to_vec()
+        )
     );
     assert_eq!(argv(LaunchHarness::Claude), None);
 }

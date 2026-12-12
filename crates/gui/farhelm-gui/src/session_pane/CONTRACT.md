@@ -2,7 +2,7 @@
 summary = "The pane beside the list: header, details bar, interrupted/retired/unavailable cards, hook band and the workspace trust hint band, around the session's terminal set."
 depends = ["crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/approvals","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel"]
-implements = ["session-view","launch-agent-options","agent-integration","sessions-restart","terminal-tabs","keyboard-focus","desktop-chrome-and-ui","destructive-consent","sessions-delete","durability-and-upgrades","notifications-alerts","session-status-row","direct-agents","harness-cursor","sessions-lifecycle","helm-connection","hosts-ui","environments-sandbox-sessions","environments-containers","tensorlake-hosts"]
+implements = ["session-view","launch-agent-options","agent-integration","sessions-restart","terminal-tabs","keyboard-focus","desktop-chrome-and-ui","destructive-consent","sessions-delete","durability-and-upgrades","notifications-alerts","session-status-row","direct-agents","harness-cursor","harness-grok","sessions-lifecycle","helm-connection","hosts-ui","environments-sandbox-sessions","environments-containers","tensorlake-hosts"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/session_pane.rs"
