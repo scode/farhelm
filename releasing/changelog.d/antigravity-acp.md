@@ -102,5 +102,9 @@ agent starts and hide once it is ready, staying if setup fails. When the agent c
 Farhelm lost its connection to it, a calm line replaces the prompt editor and the transcript stays readable. Its review
 fixes also stop a Restart of an agent that had ended from opening on an "ended" line with no prompt editor.
 
+With the editor empty, Ctrl+C can interrupt a turn as soon as you send a prompt, even before the app shows the turn
+starting. Escape does the same once the local queue is empty. If another turn has already taken over when the
+interrupt arrives, it interrupts that turn.
+
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.

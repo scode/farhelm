@@ -1,7 +1,7 @@
 +++
 summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity (ACP)), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host"]
-implements = ["direct-agents","environments-credentials","agent-integration","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts"]
+implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/direct_agent.rs"
@@ -126,7 +126,7 @@ reason = "checkpoint format 2 golden's expected view (never regenerated)"
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "Sixteen summaries come to about 5.1 KB. R-S4ME6 names the holds on prompts. R-BWGME and R-650Q4 distinguish a queue discard from a new conversation and cover recovery. R-A6JEC spells out what R-3XDE5 means for an agent that cannot continue a conversation (nothing new captured, an earlier capture kept, and no Restart of the launch offered)."
+reason = "Sixteen summaries come to about 5.7 KB. R-S4ME6 names the holds on prompts. R-BWGME and R-650Q4 distinguish a queue discard from a new conversation and cover recovery, and R-650Q4 also names the notices for input a broken stdin or a lost connection lost. R-HCKBW names the lock that keeps a viewer's input in order with its ownership check, and what a cancel acts on, since the desktop sends one before it knows a turn has started. R-A6JEC spells out what R-3XDE5 means for an agent that cannot continue a conversation (nothing new captured, an earlier capture kept, and no Restart of the launch offered)."
 
 [[allowance]]
 file = "CONTRACT.md"
@@ -179,11 +179,14 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 **What the user does reaches the agent once**
 
 - R-650Q4: A prompt, permission answer, cancel or conversation clear is checkpointed with its input position before it
-  is sent; a new runtime sends again only what the host never accepted. Uncheckpointed actions, including a queue
-  discard, can be lost (detail). A discard alone requests an immediate checkpoint and warns on possible loss during live
-  core replacement (detail).
+  is sent. A new runtime sends again only what the host never accepted. Input lost to a broken stdin gets a notice.
+  After a lost connection the replacement runtime warns about each input missing from the latest accepted checkpoint
+  (detail). Uncheckpointed actions, including a queue discard, can be lost (detail). A discard alone requests an
+  immediate checkpoint and warns on possible loss during live core replacement (detail).
 - R-2G0T3: A pending permission request survives viewers leaving and supervisor restarts, and is answered by the option
-  shown (bounds in detail); one lost in an output gap (journal eviction included) is withdrawn.
+  shown (bounds in detail). An output gap (journal eviction included) withdraws pending requests with a notice and makes
+  the open turn uncertain, so a cancel ends it locally. The runtime still reads the first line after the gap if it is a
+  whole message.
 
 **The protocol**
 
@@ -209,9 +212,11 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   live events never checkpointed, each told ahead of its step's events except the move to ready, told after its own
   step's events and before any later step's; a step that detaches the viewers leaves its change to their next snapshot
   (detail).
-- R-HCKBW: A viewer's input the runtime refuses is shown to that viewer as a warning (past a small backlog of waiting
-  refusals, later ones are dropped: R-1RGP7) and keeps its attachment; a message that is not direct-agent input ends the
-  attachment.
+- R-HCKBW: The supervisor holds the attachments lock from checking ownership through delivering the viewer's input. A
+  refusal by the runtime keeps the attachment and warns that viewer (later refusals past a small backlog are dropped,
+  R-1RGP7). A message that is not direct-agent input ends the attachment. A cancel acts on the turn open when the
+  runtime handles it and sends the agent's protocol cancel at most once per turn; with no turn open it does nothing and
+  draws no refusal of its own (detail).
 - R-D4659: (Dormant: R-JWP00) A prompt another agent delivers is sent as the agent's next turn: at once, ending the open
   turn, to an agent that takes a prompt mid-turn and whose session is open, unless R-S4ME6 or a conversation clear
   (R-BWGME) holds it; otherwise queued behind a running one unless discarded by `/clear` (up to 16 prompts and 128 KiB;
@@ -623,8 +628,17 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_stays_
 The ownership check and the delivery happen under one hold of the attachments lock, so a viewer displaced by a takeover
 cannot answer the winner's permission request.
 
+A cancel names no turn. The runtime applies it to whichever turn is open when it handles the input, which may be a newer
+one than the viewer has seen. A second cancel for the same turn sends no second protocol cancel (Antigravity (ACP):
+`session/cancel`); like the first, it answers as cancelled any permission request pending then. With no turn open, a
+cancel is accepted and changes nothing: nothing reaches the agent and no warning is raised. The desktop relies on this
+to send an interrupt before it knows whether a turn has started (R-DBDAA). The refusals every input gets still apply: a
+cancel to an agent that has ended, or that is not reading its input (R-PS4ZX), is refused like any other.
+
 enforced_by:
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_input_is_shown_and_a_malformed_one_detaches
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_input_is_shown_and_a_malformed_one_detaches,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_cancel_with_no_turn_open_does_nothing_and_a_turn_is_cancelled_once,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::cancelling_after_a_mid_turn_prompt_ends_the_carried_commands
 
 ### R-D4659: Prompts from other agents
 
