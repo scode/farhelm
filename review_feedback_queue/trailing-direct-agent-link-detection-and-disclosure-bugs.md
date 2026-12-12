@@ -175,3 +175,125 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 - `g20/f2` (finding, verified), group `g20-gui-direct-agent-view-and-links`, findings log line 3
 - `g20/f3` (finding, verified), group `g20-gui-direct-agent-view-and-links`, findings log line 4
 - `g20/f17` (finding, verified), group `g20-gui-direct-agent-view-and-links`, findings log line 31
+
+## Follow-up through f677bd92
+
+A second click can open a previously refused tunnel. The larger tunnel preview can cover its own link and a card can
+hide the reason a click was refused.
+
+From the trailing review through `f677bd92` (run `f187755b-4a23-460b-8dec-d25b17040ee8`, Codex `gpt-6.3-astra`, high
+effort). Source and contract analysis only.
+
+### An oversized ACP tunnel hover can hide the link and swallow the click
+
+Reviewer `link/l15`, log line 67, reviewed `dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f`.
+
+Location — `crates/gui/farhelm-gui/src/direct_agent/links.rs:568-582`
+
+TLDR: In a short window a long remote link’s new tunnel hover can sit over the link. Clicking there does nothing and
+gives no advice on making the destination readable.
+
+Details: crates/gui/farhelm-gui/src/direct_agent/links.rs:483-494 opens a floating disclosure. Lines 568-582 keep it
+open over a stationary pointer, and layers.rs:2477-2504 occludes the row. It never reaches
+direct_agent/view.rs:2006-2025 to show the refusal. terminal/attached.rs:2267-2279,2995-3014 explicitly handles this
+placement by withholding its panel so the link itself receives and refuses the press.
+
+R-5V0FF (CONTRACT/terminal-links.md:72-73,291-295) calls for holdback, and direct_agent/CONTRACT.md R-99F5K:134-142
+requires the terminal explanation. direct_agent/tests.rs:3019-3068 only changes the captured bounds, bypassing actual
+occlusion. Reuse the terminal's holdback for the web hover and check a panel the layer manager has to place across its
+own pointer.
+
+Bucket other, confirmed source behavior for intersecting bounds, no unwanted open demonstrated.
+
+possible_cover: direct_agent/INTERNALS.md R-NFHM0:248-251 explicitly keeps the hover rather than repeatedly closing and
+reopening it, in the paragraph about file displays. That does not address the terminal’s holdback workaround or clearly
+exempt tunnel displays. proposed_drop: false. Shared old behavior for shorter pre-tunnel ACP displays, expanded text
+makes more placements affected.
+
+At f677bd92fbe8e8a2e05117c293808c31e9ce5f61 the trigger requires BOTH dimensions. At pointer (x,y) in a Mac content area
+W by H, the anchor is at x+12 and y−4 to y+12 (direct_agent/links.rs:61-65,407-428). When the wrapped panel is wider
+than W−x and taller than both y and H−y, it cannot flip above and is clamped over that pointer
+(layers.rs:2788-2798,2815-2819). terminal/disclosure.rs:152-171,345-391 caps width at W−8 with wrapped target and hint,
+no corresponding height cap. This can occur with a wide multiline address and the pointer near mid-height in a short
+window. The floating wrapper blocks input (layers.rs:935-944,2571-2598), so the transcript row listener at
+direct_agent/view.rs:2589-2609 never gets that press. The failure is missing guidance, not opening an unreadable link.
+
+R-NFHM0 at direct_agent/INTERNALS.md:437-443 explicitly describes self-covering file displays.
+
+R-5V0FF is in the program hyperlink section at CONTRACT/terminal-links.md:66-75,291-295. Treat this as a parity
+discrepancy for ACP web offers under R-99F5K, not an independent claim about required file-display behavior. No specific
+font/window combination measured. Mac minimum is 720 × 560 (bootstrap.rs:58,186), so the terminal unit fixture at
+terminal/attached/tests.rs:5437-5477 using 520 × 300 is evidence of intended behavior only. At the actual minimum the
+vertical condition at mid-height needs over 280 px, not the whole window height. A wrapped target inside the 4096-byte
+cap and its hint can require that much room.
+
+Confidence confirmed on the geometric conditional, likely on occurrence with actual text metrics.
+direct_agent/tests.rs:3653-3674 at tip displaces the recorded bounds only.
+
+### An approval card can hide the ACP link refusal it caused
+
+Reviewer `link/l16`, log line 63, reviewed `dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f`.
+
+Location — `crates/gui/farhelm-gui/src/direct_agent/view.rs:2742-2759,2955-2969`
+
+TLDR: When a card overlaps a remote link’s hover, Cmd-click correctly opens nothing, but the explanation can be hidden
+underneath that same card.
+
+Details: crates/gui/farhelm-gui/src/direct_agent/links.rs:645-655,757-763,510-521 records a covered disclosure and
+returns an inline status. direct_agent/view.rs:2742-2759,2955-2969 places that status near the top of the transcript
+under all layers. approvals/region.rs:116-136 places an expanded card from the top of the terminal area plus a small
+margin, over the transcript. A link outside its edge whose panel reaches under it can be clicked. The later card covers
+the center of the inline line (layers.rs:2348-2359,2541), particularly in a narrow pane. The terminal addresses this by
+temporarily raising the explanation (terminal/attached.rs:3151-3196, layers/CONTRACT.md:506-514 R-FV5SS).
+
+R-99F5K (direct_agent/CONTRACT.md:140-142) promises a refusal with the terminal explanation, R-KJ5VF expects parity.
+Share the raised slot and placeholder, lowering it when the hover reopens.
+
+Check a genuinely overlapping approval card and visual ordering, not just the presence of an accessible label. Other,
+likely, exact extent depends on window geometry.
+
+possible_cover: terminal-specific slot text, but no acceptance of an unreadable explanation for ACP. proposed_drop:
+false. Synthesis at f677bd92fbe8e8a2e05117c293808c31e9ce5f61: With a single expanded card, no band/banner or pending tab
+failures and ordinary turn header, session_pane.rs:990-1000 anchors the card to the terminal area.
+approvals/region.rs:58,124-139,480-488,507-543 uses top +12 and centers a width min(660,pane width−24).
+approvals/card.rs:42,160-199 paints a solid background over the header, origin, body and answers.
+direct_agent/view.rs:394,2689-2705,3514-3526,3758-3778 insets the refusal 12 px each side and places it 4 px below the
+single-line turn header. In a pane ≤684 px wide the horizontal bounds coincide. The message is capped at 54 px
+(terminal/disclosure.rs:215-224). A card extending beyond that header plus 58 px covers the refusal text. A click below
+the card on an offered link before its panel paints also suffices (direct_agent/links.rs:645-655,757-763), without
+requiring any coincidental panel/card overlap. For a painted panel a link left of a centered card in a wider pane can
+put its panel under the card. The deferred region sits above both page and ordinary popovers
+(layers.rs:2431-2442,2628-2642). The terminal's test terminal/attached/tests.rs:4785-4829 explicitly checks ordering.
+This is a conditional presentation failure, not a failure to block the click.
+
+Confidence likely for complete obscuration, confirmed for lower paint order. A measured ACP frame would establish exact
+coverage with a given font and card.
+
+### A refused transcript link immediately reopens its tunnel panel under a stationary pointer
+
+Reviewer `link/l25`, log line 79, reviewed `dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f`.
+
+Location — `crates/gui/farhelm-gui/src/direct_agent/links.rs:345-378,757-763`
+
+Reviewed commit: dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f, checked at f677bd92fbe8e8a2e05117c293808c31e9ce5f61
+
+TLDR: After a click is refused because the destination is covered, a second click at the same spot can open it once the
+cover goes away. In the terminal the refusal stands until the user moves the pointer.
+
+Details: direct_agent/links.rs:615-629 marks the display pressed. A press outside the floating panel closes it
+(layers.rs:2587-2598 at tip). A covered click stores refused (757-763), but the guard at 308-310,320-327 applies only to
+file links. With the hover still on the link and the button now up, lines 345-401 replace the closed panel even if the
+same link is refused, and 640-655,757-771 can then admit a fresh click if the coverage has cleared. Compare
+terminal/attached.rs:2647-2654,2919-2936,2483-2502. The terminal explicitly suppresses redisplay and hence an immediate
+repeat open until the pointer reaches a new cell.
+
+R-KJ5VF (CONTRACT/global.md:49-50) requires parity for the same operation unless the GUI strictly requires a difference.
+direct_agent/links.rs:199-200 also promises no new display for that refused link. Hold back the web panel until a fresh
+hover, and check a repeat click after the cover leaves with the pointer stationary.
+
+Bucket other, source-confirmed behavior difference, no bypass of the second click's visibility check or established
+security effect. Caveat: a particular overlap with the inline refusal depends on geometry and is not needed for this
+discrepancy.
+
+possible_cover: R-99F5K (direct_agent/CONTRACT.md:205-217 at tip) requires visibility but does not expressly address
+stationary retries. No explicit exception to parity. proposed_drop: false.

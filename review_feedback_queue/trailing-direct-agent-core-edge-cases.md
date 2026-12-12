@@ -137,3 +137,88 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 - `g14/f4` (finding, verified), group `g14-direct-agent-runtime-and-checkpoint`, findings log line 18
 - `g14/f5` (finding, verified), group `g14-direct-agent-runtime-and-checkpoint`, findings log line 19
 - `g14/f9` (finding, verified), group `g14-direct-agent-runtime-and-checkpoint`, findings log line 25
+
+## Follow-up through f677bd92
+
+A clear forces reattachment and duplicate current modes can prevent that attachment. Output after exit can push the exit
+out of the transcript and make a reopened session look ready.
+
+From the trailing review through `f677bd92` (run `f187755b-4a23-460b-8dec-d25b17040ee8`, Codex `gpt-6.3-astra`, high
+effort). Source and contract analysis only.
+
+### A truncated transcript can make an exited agent look ready on reattach
+
+Reviewer `restore/r16`, log line 59, reviewed `74a9e325c794b4e56ff7cc3c38e36343b2642878`.
+
+Location — `crates/farhelm-supervisor/src/direct_agent/runtime.rs:545-569,1326-1355`
+
+Reviewed commit 74a9e325c794b4e56ff7cc3c38e36343b2642878, with desktop consumer
+9b2ddc5f806ac2aa203bef3df570abd5d210a0cf. TLDR Reopening an ended session can show an active editor, even though every
+prompt is refused.
+
+At f677bd92fbe8e8a2e05117c293808c31e9ce5f61 crates/agent-host/CONTRACT.md:343-350 R-W8GJX explicitly allows arbitrary
+output after exit from inherited pipes. In crates/farhelm-supervisor/src/direct_agent/, runtime.rs:2357-2372,545-569
+feeds later output after emitting Exited at :680-683. acp.rs:2221-2232,2017-2026 accepts later text updates. Enough
+retained output displaces Exited in transcript.rs:321-329 or just from the bounded snapshot at :435-448.
+runtime.rs:1326-1355 reports Ready for a previously ready run and omits the separate stored exit. GUI
+direct_agent/transcript.rs:276-297,512-517,686-688 relies on the event, so GUI direct_agent/view.rs:1369-1396 allows a
+send that runtime.rs:797-800 refuses. Preserve current-run exit as snapshot state independent of the bounded history or
+guarantee its inclusion on every rebuild.
+
+Check a reattach after the exit falls outside the snapshot suffix.
+
+Bucket other.
+
+Confidence confirmed by source conditional on substantial post-exit output, no execution. Caveats the listing still
+knows the exit, and no routine occurrence in the shipped harness is established. This is an interaction of the new phase
+with existing transcript retention.
+
+possible_cover R-ZE9PQ supervisor direct_agent/CONTRACT.md:596-603 leaves phase unchanged on normal exit but does not
+waive R-0HQSX CONTRACT/direct-agents.md:62-63,290-294 or R-F20D9
+crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md:248,262 requiring the ended presentation. proposed_drop false.
+Reviewed revision runtime.rs:502-526,605-640,754-757,1182-1212 and transcript.rs:321-329,404-449.
+
+At tip service/handlers.rs:1798-1817 admits an attach when the host is present even if its child exited. GUI
+direct_agent/transcript.rs:257-271 resets exited to its default on rebuild. R-F20D9:255-259 allows a renewed ready cue
+if no turns survive, subject to the agent still running at :252-253. No exception for lost exit state. proposed_drop
+false.
+
+### Duplicate current modes can make the required reattachment snapshot unsendable
+
+Reviewer `restore/r18`, log line 64, reviewed `74a9e325c794b4e56ff7cc3c38e36343b2642878`.
+
+Location — `crates/farhelm-supervisor/src/direct_agent/transcript.rs:412-436`
+
+Reviewed commit 74a9e325c794b4e56ff7cc3c38e36343b2642878 and the /clear reset in
+5d78ce0a6053a5e9f9f6abd0e709742dcfd4f32f. TLDR The desktop can fail to reconnect to a session after a fresh conversation
+opens and permission requests are waiting.
+
+At f677bd92fbe8e8a2e05117c293808c31e9ce5f61, crates/farhelm-supervisor/src/direct_agent/acp.rs:1397-1415,1159-1176
+accepts up to 64 mode entries without requiring unique IDs. transcript.rs:397-404 assumes one remaining mode, but
+:424-448 retains every entry matching the current ID even when over budget. The bound for the two escaped labels alone
+across 64 modes is 768 KiB (:55-77, :605-622), before identifiers and wrapper bytes. Pending permissions are
+independently allowed up to 256 KiB (acp.rs:120-136,1981-1995). These limits permit more than 1 MiB without any
+transcript. crates/farhelm-proto/src/direct_agent.rs:625-636 does not check uniqueness. :498-502 refuses oversized
+output, so service/direct_stream.rs:174-179 fails each new attachment, leaving no viewer to answer the pending question.
+The largest-state test assumes distinct mode IDs (transcript.rs:605-622). Keep at most one advertised current mode on
+reduction, including after checkpoint recovery.
+
+Check repeated IDs in the existing size proof.
+
+R-ZE9PQ supervisor direct_agent/CONTRACT.md:605-608 “must fit the stream's bound ... with room for recent transcript”
+and proto R-7KWMV.
+
+Bucket high for potential sustained inability to attach, no demonstrated loss of work.
+
+Confidence confirmed source bounds only. Caveats unusual metadata and large pending state required. Existing reducer
+relied upon by the new forced reattach and phase snapshot, not a size regression attributed solely to the phase field.
+
+possible_cover none. proposed_drop false. At the reviewed revision see acp.rs:1121-1138,1265ff,1891-1897 and
+transcript.rs:424-448,614-622. The independent cap for an incoming line is 4 MiB (checkpoint.rs:85). These mode entries
+fit it.
+
+At tip transcript.rs:214-217 leaves metadata to its own bounds. acp.rs:2640-2665 measures permissions by their
+serialized viewer size. The current-mode subset can by itself exceed the half-frame assumption and the two independent
+allocations together exceed the output ceiling at crates/farhelm-proto/src/grid.rs:416. No held queue, disabled agent
+relay, or simultaneous clear and ask is required. Permission state can accumulate once setup finishes, before the fresh
+attach. No evidence of an ordinary agent advertising such metadata. proposed_drop false.

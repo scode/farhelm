@@ -114,3 +114,94 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 
 - `g20/f14` (finding, verified), group `g20-gui-direct-agent-view-and-links`, findings log line 24
 - `g21/f4` (finding, duplicate), group `g21-gui-direct-agent-transcript-and-tests`, findings log line 4
+
+## Follow-up through f677bd92
+
+The new tunnel gesture also uses links split by Markdown styling, including links touching visible escapes.
+
+From the trailing review through `f677bd92` (run `f187755b-4a23-460b-8dec-d25b17040ee8`, Codex `gpt-6.3-astra`, high
+effort). Source and contract analysis only.
+
+### A link touching a visible escape across Markdown formatting stays clickable
+
+Reviewer `link/l29`, log line 91, reviewed `dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f`.
+
+Location — `CONTRACT/direct-agents.md:33-36,102-108`
+
+Reviewed commit: dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f checked at f677bd92fbe8e8a2e05117c293808c31e9ce5f61.
+
+TLDR: Changing the emphasis beside an agent’s web address can make the address actionable even though a visible escape
+runs right into it. The new tunnel gesture accepts the link too.
+
+Details: R-Z6HX9 CONTRACT/direct-agents.md:33-36,102-108 (tip 41-44,186-193) requires “an address or path that contains
+or touches a visible escape (R-TVR0D) stays plain text.” At tip under crates/gui/farhelm-gui/src,
+direct_agent/transcript.rs:1304-1342,1345-1353 strips style markers without a separator and retains non-layout controls.
+direct_agent/view.rs:2455-2483 builds a separate HostText per span, so a complete address at the end of a plain span and
+a visible escape at the start of an adjacent emphasized span share no check. Both spans can even have the same bold
+style in a heading. host_text.rs:171-218 tests neighbor bytes within one part, :508-550 concatenates visible spellings
+and accepts links on individual parts. direct_agent/links.rs:84-123 constructs a Web or File action immediately, with no
+cross-part veto. The existing protection misses this case. An otherwise valid loopback address thus enters new tunnel
+handling despite the edited rule.
+
+Check escape adjacency in displayed row order before committing link ranges and targets. Cover both edges across
+differently marked spans.
+
+Bucket other.
+
+Confidence confirmed by source for eligibility and rule mismatch. No observed execution, wrong destination or consent
+bypass claimed. An established deceptive destination or disclosure bypass would raise severity.
+
+possible_cover: the single-part recognition predates this change. The edited product rule and new tunnel consumer rely
+on it. proposed_drop: false. Basis: no cross-span exception in R-Z6HX9 or R-TVR0D (tip
+CONTRACT/direct-agents.md:181-216). At dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f read R-Z6HX9 through
+CONTRACT/direct-agents.md:109. Same paths direct_agent/view.rs:1872-1908, direct_agent/transcript.rs:1014-1062.
+
+R-NFHM0 (tip direct_agent/INTERNALS.md:425-430,445-453) describes per-part recognition, still says “kept only where the
+stretch neither contains nor touches an escape” and does not accept an exception. Tip direct_agent/tests.rs:1891-1914
+checks mixed styles for escaping, :2335-2359 checks escape adjacency in a single plain span. Neither checks the joint
+case.
+
+### Markdown can make a single displayed address open a different host
+
+Reviewer `link/l30`, log line 96, reviewed `dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f`.
+
+Location — `CONTRACT/direct-agents.md:102-109`
+
+Reviewed commit: dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f checked at f677bd92fbe8e8a2e05117c293808c31e9ce5f61.
+
+TLDR: An agent can show one continuous web address in a heading, yet a click on its first part opens a different site
+without showing the destination. This also lets the new tunnel flow act on a shorter address.
+
+Details: At the reviewed commit crates/gui/farhelm-gui/src/direct_agent/transcript.rs:1004-1050 strips Markdown markers.
+direct_agent/view.rs:1872-1908 applies the same strong emphasis to both plain and emphasized heading text while
+recognizing each piece separately. See tip transcript.rs:1257-1291,1304-1342 and view.rs:2455-2483. A style boundary
+after a complete web host but before additional domain labels leaves one visibly uninterrupted hostname, yet the first
+run is a complete accepted address on its own. host_text.rs:508-523,634-671 inserts only direction isolates and maps
+links per part. direct_agent/links.rs:84-123 passes the first part alone to
+crates/gui/farhelm-grid-model/src/paths.rs:150-179 and links.rs:84-102. direct_agent/links.rs:634-665,735-775 uses the
+shorter URL itself on release. For a non-loopback host the prefix needs no destination display at all. There is no check
+against the longer displayed name. For a loopback prefix, the new gesture and hint use the prefix too, with the usual
+disclosure and consent checks. CONTRACT/direct-agents.md:102-109 (R-Z6HX9) adopts the printed link rules.
+CONTRACT/terminal-links.md:74-75,297-302 R-2VP7A relies on “what is shown is what opens”. Tip
+direct_agent/INTERNALS.md:425-430,445-453 R-NFHM0 promises “A web address opens on click as printed.” R-99F5K
+direct_agent/CONTRACT.md:205-214 covers the loopback branch. Recognize whole displayed words before mapping them back to
+runs, or suppress partial links crossing boundaries.
+
+Check adjacent, equally styled heading spans with a hostname boundary.
+
+Bucket highest.
+
+Confidence confirmed by source for dispatch to a different host. A pointer hover may underline only the recognized
+portion (direct_agent/links.rs:286-301), but is not required for a plain web click. No browser behavior observed and no
+bypass of tunnel consent claimed.
+
+possible_cover: shared per-span issue with l29, predating this patch for plain clicks, now consumed by new tunnel
+routing and the revised as-printed guarantee. Unlike l29 this needs no escape and changes the host. proposed_drop:
+false. Basis: per-part wording of R-NFHM0 does not explicitly accept a destination change or explain why it would be
+safe. At the reviewed hash direct_agent/INTERNALS.md:236-264, CONTRACT.md:132-144 (under
+crates/gui/farhelm-gui/src/direct_agent), transcript.rs:965-1000.
+crates/gui/farhelm-grid-model/src/links.rs:19-24,136-148,155-182 shows the recognizer accepts ordinary canonical domain
+labels and would take the full hostname including subsequent labels if given the whole line. The prefix and the
+displayed hostname can be different ordinary domains. No normalization or invisible character required.
+direct_agent/links.rs:315-319 also classifies loopback from the prefix, not the full displayed name. The plain case
+predates the change, the tunnel route is new.

@@ -66,3 +66,82 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 `persistent-review`.
 
 - `g13/l1` (finding, verified), group `g13-direct-agent-acp-protocol-and-antigravity`, findings log line 6
+
+## Follow-up through f677bd92
+
+Fast interruption can leave a late permission question waiting. A waiting prompt can reach the agent while its
+permission question is still open if the asking turn ends first.
+
+From the trailing review through `f677bd92` (run `f187755b-4a23-460b-8dec-d25b17040ee8`, Codex `gpt-6.3-astra`, high
+effort). Source and contract analysis only.
+
+### A held prompt can reach the agent before its permission question is answered
+
+Reviewer `send/s2`, log line 54, reviewed `e8c8f0ae711a54939abeca3e16fd4453f046b658`.
+
+Location — `crates/farhelm-supervisor/src/direct_agent/acp.rs:1543-1555,1584-1586`
+
+TLDR If a question outlasts the turn that asked it, Farhelm can send the waiting prompt while still asking you what to
+allow.
+
+Details acp.rs:1837-1918 retains requests without a turn requirement. The desktop can dispatch while it has not yet
+received the question. If the supervisor has already read it, 2168-2189 queues. On the turn answer 1699-1713,1560-1586
+removes the turn but leaves permissions and drains. 1544 short-circuits mid_turn_open and releases the first prompt;
+also the startup release 1033-49. Tip acp.rs:1633-45,1674-76 unchanged logic. CONTRACT/harness-antigravity.md:230-231
+R-7SXR6 “While a permission request is pending, a prompt waits as for any agent.” R-S4ME6 holds pending requests.
+
+possible_cover R-S4ME6 supervisor direct_agent/CONTRACT.md:681-685 only permits a request arriving after the runtime
+took a prompt for delivery. Here it knew before taking it. GUI tests in c1beab44c9e1a83ae97bec6c16b327c34be3dd51
+crates/gui/farhelm-gui/src/direct_agent/tests.rs:625 a_pending_permission_request_holds_a_prompt_with_no_turn_running
+only cover an already informed desktop. Move the permission check outside the turn-present branch, check a queued prompt
+through turn completion and release on last answer.
+
+Bucket other.
+
+Confidence confirmed for source event order. No premise that a supported agent regularly leaves a request open after
+answering a turn. No permission grant or security bypass asserted. proposed_drop false. Synthesis
+f677bd92fbe8e8a2e05117c293808c31e9ce5f61: acp.rs:1927-1939 excludes clear and mismatched conversations, but not a
+question surviving its turn. :1789-1803,1650-1676,1633-1645 release even if an answer is outstanding. The old no-turn
+bypass already existed at e8c8f0ae711a54939abeca3e16fd4453f046b658^ acp.rs:1470-1476,1498,2078. What changed is the
+desktop now sends a mid-turn prompt before it hears of a racing question (view.rs:1369-1377,1407-1437), and the new
+R-7SXR6 promise applies.
+
+R-S4ME6 :673-686 applies the exception in the other order. This is an integration gap with a conditional agent sequence,
+not an introduced bypass of approval. No other-agent route needed. The answer handler :2336-2348 already rechecks the
+queue, so the no-turn case can safely wait there. Other retained. Tip GUI direct_agent/tests.rs:627-647 explicitly notes
+“for an agent with no turn open it would forward a prompt rather than hold it”. The test supplies the question before
+submission. It leaves the already-in-transit case uncovered. That test comment does not supply a contract exception.
+
+### A permission question can keep a turn waiting after a fast interrupt
+
+Reviewer `send/s26`, log line 84, reviewed `453f7e5eeff9b78ed802ad2599ef2cdb984493b8`.
+
+Location — `crates/farhelm-supervisor/src/direct_agent/acp.rs:1927-1953,2005-2008,2292-2309`
+
+TLDR Pressing Escape or Ctrl+C immediately after sending can leave the agent waiting for approval. A second interrupt
+may be needed. GUI direct_agent/view.rs:1596-1606 now sends before the prompt echo. In acp.rs:2292-2309 the supervisor
+sets cancel_sent and cancels only requests it already knows. It can process a question after queuing that cancel even
+when the agent asked before receiving it. :1927-1953,2005-2008 admit the new request without checking cancel_sent. The
+shipped test fixture demonstrates the dependency in source: crates/farhelm-fixtures/src/fake_acp.rs:570-599,387 waits
+for an explicit answer to its permission and consumes session/cancel without ending the wait.
+runtime.rs:1298-1301,1522-1526 then reads Waiting and GUI view.rs:1407-1412 holds further prompts. A second press
+withdraws the request while the turn is open. If the agent returns cancelled independently, acp.rs:1789-1803,1650-1676
+leaves the request pending with no open turn and a second interrupt no longer clears it. Consider immediately answering
+questions arriving during cancellation as cancelled when known to belong to that turn, and check both orderings of the
+request and the interrupt.
+
+Bucket other, confirmed source sequence with the fixture, vendor ordering and effect not observed. No unauthorized grant
+demonstrated.
+
+possible_cover R-HCKBW supervisor direct_agent/CONTRACT.md:631-636 “like the first, it answers as cancelled any
+permission request pending then” specifically promises only requests already pending. It does not state why keeping a
+cancelled turn waiting is accepted.
+
+R-DBDAA GUI direct_agent/INTERNALS.md:139-141 requires no automatic repeat by the client. This is a cancellation edge,
+distinct from s2 sending past an outstanding question. proposed_drop false. The fixture explicitly relies on the
+client's cancelled answer (crates/farhelm-fixtures/src/fake_acp.rs:566-569). The new exposure is the early input branch
+at GUI view.rs:1603-1604 with sending set and no displayed turn. A later manual Ctrl+C with no draft or selection and an
+open turn can take :1584 again.
+
+R-HCKBW :631-636 permits withdrawal on the second press without transmitting a second protocol cancel. The server-side
+timing window predates the new desktop branch.

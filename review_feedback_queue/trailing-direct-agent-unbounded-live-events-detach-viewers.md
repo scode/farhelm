@@ -125,3 +125,130 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 
 - `g13/f6` (finding, duplicate), group `g13-direct-agent-acp-protocol-and-antigravity`, findings log line 11
 - `g14/l4` (finding, verified), group `g14-direct-agent-runtime-and-checkpoint`, findings log line 16
+
+## Follow-up through f677bd92
+
+A large settings list can hide the discard count and the warning that discarded prompts might still run. Restoring
+settings can disconnect the viewer again.
+
+From the trailing review through `f677bd92` (run `f187755b-4a23-460b-8dec-d25b17040ee8`, Codex `gpt-6.3-astra`, high
+effort). Source and contract analysis only.
+
+### The first snapshot after /clear can omit the discard count behind a large settings list
+
+Reviewer `queue/q23`, log line 88, reviewed `21123d0a545e5c3502fb3924dd0631ef3d02af7c`.
+
+Location — `crates/farhelm-supervisor/src/direct_agent/acp.rs:1409-1415`
+
+Reviewed 21123d0a545e5c3502fb3924dd0631ef3d02af7c, still at f677bd92fbe8e8a2e05117c293808c31e9ce5f61. TLDR: If the new
+conversation advertises enough choices, the immediate refresh can show neither the number of prompts discarded at the
+agent nor their attachment count, even without an intervening connection loss.
+
+Details: crates/farhelm-supervisor/src/direct_agent/acp.rs:1271-1297,1409-1415 repeats counts from a nonempty discard
+during opening just before SessionMetaUpdated. runtime.rs:984-1001,1034-1036,1076-1079,1895-1903 replaces the transcript
+and detaches viewers, so one still refreshing from the discard gets only the new snapshot. Its recent transcript is
+selected backwards from the end and stops at the first event that will not fit (transcript.rs:408-449).
+SessionMetaUpdated goes through fit_event unchanged even beyond the 128 KiB single event limit
+(transcript.rs:40,159-166,214-217). A valid new opening reply can report more than 1 MiB of choices in under the 4 MiB
+line limit (runtime.rs:557-568, checkpoint.rs:85, acp.rs:497-500,1405-1408,1738-1739,2774-2832, transcript.rs:55-59). Up
+to 64 options each with 64 labels of 1 KiB allows over 4 MiB of labels in aggregate, well beyond the 1 MiB output bound
+(crates/farhelm-proto/src/direct_agent.rs:46, grid.rs:416). No exotic IDs, duplicate modes or unbounded field needed.
+Even an event between 1 and 2 MiB stays with the count in the live transcript (transcript.rs:43,316-329), while the
+snapshot trims choices from its own metadata only, then stops at that oversized event and never visits the preceding
+warning.
+
+R-QHC43 CONTRACT/direct-agents.md:232-234 “Counts survive an immediate conversation switch within the same run of the
+supervisor.” Supervisor direct_agent/CONTRACT.md R-BWGME:528-531, R-ZE9PQ:605-608, R-PS4ZX:324 “A single event is cut to
+fit its own bound.” Fix/check: omit redundant metadata changes from the snapshot transcript when the current state
+already carries them, or bound these events and reserve room for counts.
+
+Check the first snapshot with large choices after a discard during opening.
+
+Bucket other, confirmed source path for a large valid settings list, no claim a specific installed agent emits that
+volume. This concerns the newly carried count, with pre-existing event fitting. Distinct from q3 (live re-adoption) and
+restore:r18 (unsendable snapshot).
+
+possible_cover ordinary bounded history, but no subsequent output here and the count is promised on this immediate
+switch. proposed_drop false. The intervening layers runtime.rs:583-590, acp.rs:2194-2215 and driver.rs:181-193 impose no
+smaller total size. runtime/tests.rs:1277-1283,1319-1336 checks both the count and absence of an omission marker on the
+first successful snapshot with the small response at 1269-1275. The same cutoff also hides the separately repeated
+discarded-prompts-may-still-go warning at runtime.rs:994-1001 before the metadata when a single adoption replays this
+opening (R-650Q4, supervisor direct_agent/CONTRACT.md:351-354). Unlike q4 this needs no second disconnect. The missing
+warning can affect whether the user sends again, though duplicate action would require a further user decision. No claim
+of automatic second delivery. Fourth discovery synthesis: clear:l32 matches the one-reconnect warning consequence here,
+count together with q23. The count-only case needs no rollback. During rollback runtime/tests.rs:1391-1449 and
+acp.rs:1059-1073,1433-1434 establish that the prompt can follow the metadata, reaching a viewer in the retained suffix
+despite the warning being absent.
+
+R-650Q4 supervisor direct_agent/CONTRACT.md:351-354 explicitly requires that warning. clear:l33 involves a later live
+event terminating the attachment via service/direct_stream.rs:174-179, not this snapshot. send:s35 concerns repeating
+keyboard input and cancellation under GUI direct_agent/INTERNALS.md:125-126 R-DBDAA, with no dependence on a snapshot or
+opening. No change to priority, possible_cover or proposed_drop false.
+
+### A single reconnect can hide the warning that discarded work may still run behind fresh settings
+
+Reviewer `clear/l32`, log line 105, reviewed `5d78ce0a6053a5e9f9f6abd0e709742dcfd4f32f`.
+
+Location —
+`crates/farhelm-supervisor/src/direct_agent/runtime.rs:873-877 and acp.rs:1281-1284 (clear), runtime.rs:883-899,994-1001 (queue follow-up)`
+
+Reviewed commit 5d78ce0a6053a5e9f9f6abd0e709742dcfd4f32f, affected follow-up 21123d0a545e5c3502fb3924dd0631ef3d02af7c,
+checked at f677bd92fbe8e8a2e05117c293808c31e9ce5f61. TLDR: After losing the host connection a viewer can see a prompt
+run despite a discard and get no warning that discarded work may still go.
+
+Details: crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs:1391-1449 establishes the intended boundary: a
+checkpoint holds a prompt during an opening, another clear discards it before a disconnect, and replay releases that
+prompt. runtime.rs:2191-2210 replaces the viewers, :883-899 and :994-1001 reissue the required warning before :1034-1036
+applies the opening's events. acp.rs:1409-1415 emits full metadata after that warning, then :1433-1434,1059-1073
+releases work. transcript.rs:155-166,214-217 does not shrink SessionMetaUpdated. Its retained 64 options of up to 64
+choices with labels up to 1024 bytes (acp.rs:2774-2820, transcript.rs:55-59) can exceed the 1 MiB output limit while
+within checkpoint.rs:85's 4 MiB input line bound. transcript.rs:412-449 shrinks the state but stops at the first
+nonfitting event, excluding the warning. runtime.rs:1895-1903 discards the live batch on reset. A viewer first
+reattaching after replay can see the prompt and no warning.
+
+R-650Q4 direct_agent/CONTRACT.md:351-354 requires “warn that waiting prompts may still go and to check before clearing
+again”. R-ZE9PQ:605-608 allows fitting metadata, not removing that warning without delivering it. Reserve room in the
+fresh snapshot for this warning and skip redundant metadata already represented by snapshot state.
+
+Check runtime/tests.rs:1397 with a large advertised list.
+
+Bucket other for missing diagnostic under large metadata.
+
+Confidence confirmed from source under those conditions, no observed vendor behavior. This does not cause the rollback
+itself.
+
+possible_cover queue q23 same fitting mechanism, group together as another consequence, not a second count defect.
+Unlike q4 no second disconnect, unlike l16 this warning is reissued. No desktop loss of work established. proposed_drop
+false.
+
+### Applying carried settings can disconnect a viewer that just reattached after /clear
+
+Reviewer `clear/l33`, log line 108, reviewed `5d78ce0a6053a5e9f9f6abd0e709742dcfd4f32f`.
+
+Location — `crates/farhelm-supervisor/src/direct_agent/acp.rs:1277-1303,1627-1633,1667-1687`
+
+Reviewed commit 5d78ce0a6053a5e9f9f6abd0e709742dcfd4f32f, checked at f677bd92fbe8e8a2e05117c293808c31e9ce5f61. TLDR: A
+viewer can successfully reconnect to a freshly cleared session and then be disconnected again just because the agent
+confirmed a setting.
+
+Details: crates/farhelm-supervisor/src/direct_agent/acp.rs:1397-1434 installs the new full configuration, resets viewers
+and starts the new clear setup. A viewer may reattach between responses since :2490-2498 reports Ready,
+runtime.rs:1765-1779 takes a snapshot and transcript.rs:412-449 trims choices and omits events that do not fit. On a
+subsequent mode or carried setting confirmation acp.rs:1805-1811,1844-1865 emits all metadata again even on an empty
+successful reply. No new reset, so runtime.rs:1076-1079,1878-1905 publishes that event live.
+transcript.rs:155-166,214-217 leaves metadata untouched. Per-list limits (acp.rs:2774-2821, transcript.rs:55-59) allow
+64 options with 64 choices each, so names averaging 300 ordinary bytes alone exceed 1 MiB while the corresponding reply
+can stay under checkpoint.rs:85's 4 MiB input line ceiling. crates/farhelm-proto/src/direct_agent.rs:498-502 rejects
+this event and crates/farhelm-supervisor/src/service/direct_stream.rs:137-166,174-179 terminates the attachment.
+
+R-7KWMV crates/farhelm-proto/src/direct_agent/CONTRACT.md:42,149-155 sets the output bound, supervisor
+direct_agent/CONTRACT.md:321-324 R-PS4ZX requires fitting individual events. Apply a byte-bounded display projection to
+live metadata as well as snapshot state, leaving carry selection independent.
+
+Check a reattachment before a delayed Guarded confirmation.
+
+Bucket other, confidence confirmed from source conditional on a large configuration and timing. Agent frequency unknown,
+recovery by another attach possible. The general event sizing flaw predates this patch, which adds this automatic
+post-reset path. Unlike q23 this fails a live event, unlike restore r18 the snapshot itself fits.
+
+possible_cover none, proposed_drop false.

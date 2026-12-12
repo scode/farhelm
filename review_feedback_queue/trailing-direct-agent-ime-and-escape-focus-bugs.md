@@ -216,3 +216,34 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 - `g23/f4` (finding, duplicate), group `g23-gui-launcher-sessions-settings`, findings log line 9
 - `g20/f10` (finding, verified), group `g20-gui-direct-agent-view-and-links`, findings log line 20
 - `g22/l1` (finding, verified), group `g22-gui-terminal-chrome-and-files`, findings log line 5
+
+## Follow-up through f677bd92
+
+After setup fails, a selection left in the hidden editor can block copying the visible transcript on a Mac.
+
+From the trailing review through `f677bd92` (run `f187755b-4a23-460b-8dec-d25b17040ee8`, Codex `gpt-6.3-astra`, high
+effort). Source and contract analysis only.
+
+### An invisible editor selection blocks Mac Copy after setup fails
+
+Reviewer `ready/r22`, log line 60, reviewed `9b2ddc5f806ac2aa203bef3df570abd5d210a0cf`.
+
+Location — `crates/gui/farhelm-gui/src/direct_agent/view.rs:2850-2852,3576-3582`
+
+TLDR On a Mac, leaving draft text selected when the agent fails can make Copy stop recopying the selected transcript
+lines, even with only the transcript visible.
+
+Details: crates/gui/farhelm-gui/src/direct_agent/view.rs:2850-2852 hides the composer on failure or loss while keeping
+its state. :2216-2231 directs focus to the transcript. :3576-3582 suppresses the transcript's Copy whenever the stored
+composer has a selection. components/text_input.rs:373-379 reads selected_range without considering focus. Pinned
+gpui-base 0.9.1 src/input/base/state.rs:3564-3566,4012-4033 expressly retains selection on blur (“Do not cancel select,
+when blur”). Tip view.rs:2198-2207 selects rows without touching the draft, :2338-2353,2970-2974,3733-3741 retain the
+guard. Drag release still copies (:2235-2246) and Linux uses its own chord.
+
+R-NZ6AQ GUI INTERNALS.md:414-420 and CONTRACT/direct-agents.md R-Z6HX9:181-195 concern what the selection copies. GUI
+tests.rs:1992-2032 expects the Copy key to recopy a selection. Only prioritize a selection in a drawn editor. Check Mac
+Copy after selecting draft text, setup failure, transcript drag and another clipboard write.
+
+Bucket other, confirmed by local source only. No claim that hidden text is copied.
+
+possible_cover editor selection precedence when visible, no express exception for a removed editor. proposed_drop false.

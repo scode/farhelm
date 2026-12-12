@@ -1165,3 +1165,269 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 - `g15/f8` (finding, verified), group `g15-direct-agent-supervisor-core-and-hosts`, findings log line 13
 - `g22/l2` (finding, verified), group `g22-gui-terminal-chrome-and-files`, findings log line 10
 - `g23/f5` (finding, duplicate), group `g23-gui-launcher-sessions-settings`, findings log line 10
+
+## Follow-up through f677bd92
+
+Routing also misses rules for launch comparisons, retired agents, Restart, slash menus and tunnels.
+
+From the trailing review through `f677bd92` (run `f187755b-4a23-460b-8dec-d25b17040ee8`, Codex `gpt-6.3-astra`, high
+effort). Source and contract analysis only.
+
+### The Mac-only tunnel offer depends on an undeclared platform type
+
+Reviewer `link/l19`, log line 49, reviewed `dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f`.
+
+Location — `crates/gui/farhelm-gui/src/approvals/CONTRACT.md:3`
+
+TLDR: Changing the desktop platform definitions can miss review of which users see the tunnel option on approval cards.
+
+Details: crates/gui/farhelm-gui/src/approvals/tunnel.rs:31,44-49 takes farhelm_input_mapping::Platform directly to
+enforce the Mac-only offer under R-34JY5. crates/gui/farhelm-input-mapping/src/keys.rs:60 declares that type. The
+approvals manifest at line 3 omits crates/gui/farhelm-input-mapping. Add it to depends and check the reverse routing.
+
+Bucket other, confirmed by source. Caveat and possible_cover: pre-existing dependency in the touched module, not a
+platform behavior regression. .agents/spec-compliance-review.md:196-202 requires checking “the dependencies it uses”.
+proposed_drop: false.
+
+### The layer manager’s tunnel warning is absent from tunnel routing
+
+Reviewer `link/l21`, log line 48, reviewed `dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f`.
+
+Location — `crates/gui/farhelm-gui/src/layers/CONTRACT.md:5,619-626`
+
+TLDR: A change to the tunnel warning can miss the code that keeps it visible above other requests.
+
+Details: R-4PRNS (crates/gui/farhelm-gui/src/layers/CONTRACT.md:619-626) expressly covers this patch's ACP clicks.
+
+R-JTDP4 at 630-632 assigns the actual press to the warning in an overlap. This is how the warning remains prominent as
+R-NM54E (CONTRACT/open-url-and-tunnels.md:66-68,277-283) requires it to be. The manifest line 5 lists terminal-links but
+omits open-url-and-tunnels. Add that part and check routing from the product promise alone.
+
+Bucket other. Confirmed by source, a spec routing omission only. Caveat and possible_cover: approvals asks for the
+raised layer, but layers determines actual visibility and hit ownership, meeting
+.agents/spec-compliance-review.md:196-202 “can change whether the part's promises hold”. proposed_drop: false.
+
+### Security routing misses the tunnel approval card’s destination display
+
+Reviewer `link/l22`, log line 52, reviewed `dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f`.
+
+Location — `crates/gui/farhelm-gui/src/approvals/CONTRACT.md:5`
+
+TLDR: Review of changes to how remote text is shown can miss the card on which a user approves opening a remote address.
+
+Details: crates/gui/farhelm-gui/src/approvals/model.rs:393-403 decides the URL and site facts for OpenUrl and 1217-1225
+its tunnel option. The same module's region.rs:377 and tunnel.rs:151 route that approval.
+
+R-07RYQ (CONTRACT/security.md:107-108,380-388) applies “wherever the text appears and however it reached the helm”. The
+approvals manifest at line 5 does not declare security, though it decides how to present those agent-supplied facts. Add
+security to implements and check product-only routing as required by .agents/spec-compliance-review.md:196-202.
+
+Bucket other. Confirmed source only, no current escaping violation claimed. Caveat and possible_cover: pre-existing
+omission in a touched module, distinct from actual rendering. proposed_drop: false.
+
+### Approval rules omit the helm compiler that decides whether copied commands match
+
+Reviewer `agents/l5`, log line 34, reviewed `3edd3e9d732bf9fe29ac151b62ec94785bf8a7c8`.
+
+Location — `crates/farhelm-helm/src/launches/CONTRACT.md:5`
+
+TLDR: Future reviews of launch changes can miss that a flag change stops agents from copying previously permitted
+sessions on hosts that ask before YOLO.
+
+Details: launches/INTERNALS.md:247-254 R-XAPXM now expressly relies on R-6HYAQ.
+CONTRACT/agent-cli-approvals.md:171-172,731-737 requires 'exactly what this version composes'.
+crates/farhelm-helm/src/yolo_guard.rs:123-127 compares the entire launch to launches::compile(selection.clone()), whose
+launches.rs:611-620,639-652 choose the guarded words, placement and resume copy. The new test yolo_guard.rs:406-463
+proves changing either argv alone changes admission. This directly determines approval semantics per
+.agents/spec-compliance-review.md:197-201. The patch adds agent-cli-approvals to proto/src/launch/CONTRACT.md but not
+the helm compiler. scripts/spec-for:1849-1859,1898-1903 does not inherit implements through depends and won't include
+this module among implementers when the approvals part changes. Still absent at
+f677bd92fbe8e8a2e05117c293808c31e9ce5f61. Add agent-cli-approvals to helm launches implements, check both routing
+directions.
+
+Bucket other, confidence confirmed routing omission. No runtime vulnerability claimed.
+
+possible_cover unknown, proposed_drop false. Synthesis checked both directions with scripts/spec-for
+crates/farhelm-helm/src/launches.rs (no approvals product part) and scripts/spec-for CONTRACT/agent-cli-approvals.md (no
+helm launches module) at f677bd92fbe8e8a2e05117c293808c31e9ce5f61. launches/CONTRACT.md:22-25 owns the compiler.
+approvals/CONTRACT.md:3-4,16-19 owns the guard and depends on launches but that does not supply reverse routing. The
+manifest gap predates the patch.
+
+R-XAPXM :248-252 and crates/SHARED/agent-relay.md:552-558 R-N7W3Q retain saved arguments other than trust, and
+yolo_guard.rs:123-131,146-149 still requires current composition on checking hosts.
+
+R-6HYAQ :733-734 explicitly anticipates an older composition. Refusal of a copied old command is intentional, not a
+runtime regression. This is independent of Cursor persistence and relay size wording. Related retire r8 reconciliation
+at tip: the exact inherited command comes from supervisor service/handlers.rs:3653-3701. The independent pre-relay
+checks at :3893-3916 include spawn/host exclusion, conversation validation and a parent-length charge in addition to
+edits JSON. r8 concerns that narrower account of the checks in R-MT5QX (crates/SHARED/agent-relay.md:96-99,484-488). It
+does not change R-N7W3Q's substitution or the helm's eligibility check in agent_requests.rs:2720-2758. The compiler
+manifest finding remains distinct.
+
+### Helm store manifest omits the Cursor persistence contract
+
+Reviewer `retire/r5`, log line 26, reviewed `b6913e8adcae70703f332af438f55d705cdc6c78`.
+
+Location — `crates/farhelm-helm/src/store/CONTRACT.md:6-14`
+
+TLDR: Future reviews of storage changes can miss the requirement to keep saved Cursor setups, bindings and sessions
+readable after an upgrade.
+
+Details: store.rs is claimed here. Its launch_templates at 6286-6309 decides whether a stored template can still load,
+launch_history at 10631-38 can skip entries, and cached_rows at 10927-29 reads the persisted sessions.
+CONTRACT/harness-cursor.md:14-17 R-WQSFF requires “Existing Cursor sessions and saved choices remain readable without
+conversion” and names the module's new regression test at line 32. The store uses the protocol launch module’s
+TemplateFields and LaunchSelection directly at store.rs:6284-88,10116, yet neither harness-cursor nor
+crates/farhelm-proto/src/launch appears in the corresponding implements/dependency list. Add these edges, then check
+routing specifically for store.rs and harness-cursor.
+
+Bucket other, confidence confirmed by source. No observed data loss.
+
+possible_cover: indirect routing via launches, but .agents/spec-compliance-review.md:196-202 requires direct
+declarations. proposed_drop: no. Environment admission examined separately. Synthesis at
+f677bd92fbe8e8a2e05117c293808c31e9ce5f61 preserves both edges. crates/farhelm-proto/src/launch/CONTRACT.md:20-28 claims
+launch.rs and launcher.rs. Helm store.rs:6321-6338 encodes TemplateFields directly and :6293-6308 decodes it.
+scripts/spec-for:1849-1857,1898-1910 lists direct contracts and implementers, so the intervening helm
+launches/CONTRACT.md:3-5 does not supply these edges. Distinct from agents/l5 (compiler and agent approvals) and
+drift/d2 (supervisor fixture). Picker/p5 loses words before this storage boundary. No data loss in storage established.
+
+### Environment admission rule omits the module it relies on
+
+Reviewer `retire/r6`, log line 25, reviewed `b6913e8adcae70703f332af438f55d705cdc6c78`.
+
+Location — `crates/farhelm-helm/src/environment/CONTRACT.md:3-9,454-459`
+
+TLDR: A review of the environment admission rule can miss the code responsible for refusing retired launches before a
+new environment is registered.
+
+Details: R-HGDWZ newly specifies validation of retired agents before registration. The environment-owned
+sessions/sandbox.rs:40,82-92 passes the sessions module’s CreateReq to the Tensorlake-owned
+provisioning/tensorlake_add.rs:346-359 (owner crates/farhelm-helm/src/tensorlake/CONTRACT.md:12-15), where
+prepare_sandbox_launch must precede register_session at 411-419. The launch check is in
+sessions.rs:1260-1278,2702-2729,2764-2773. The environment manifest depends on tensorlake but lacks a direct sessions
+dependency despite using its CreateReq and importing the parent module at sandbox.rs:15. It also omits harness-cursor
+even though R-HGDWZ explicitly commits that route to retirement before admission. Add the sessions dependency and map
+the responsible admission boundary to harness-cursor. Verify routing a change in the environment route alone.
+
+Bucket other.
+
+Confidence confirmed direct dependency missing, caveat which module should implement harness-cursor depends on whether
+the shared task is split out, actual ordering is correct and no billed resource leak shown.
+
+possible_cover: indirect route via Tensorlake and sessions. proposed_drop: no. Basis
+.agents/spec-compliance-review.md:196-202, manifest honesty. Synthesis at f677bd92fbe8e8a2e05117c293808c31e9ce5f61
+preserves the direct dependency finding. sessions/CONTRACT.md:3-4 names environment and harness-cursor,
+tensorlake/CONTRACT.md:3-4,12-15 names sessions and owns the shared orchestration. Neither gives environment the forward
+sessions dependency or automatically maps the admission contract to harness-cursor. scripts/spec-for:1849-1857,1898-1910
+checks each owner directly. The precise code distinction matters: sessions.rs:1263-1266 compiles a user request but
+receives an already approved agent launch.
+
+R-HGDWZ concerns an environment create before registration. Picker/p3 instead concerns replacement in an existing
+reconnected environment (sessions.rs:4843-4846,4877-4891,5067-5074), where this admission step provides no veto. No new
+product failure alleged.
+
+### Direct-agent restart checks are missing from destructive-consent routing
+
+Reviewer `restore/r10`, log line 52, reviewed `5d78ce0a6053a5e9f9f6abd0e709742dcfd4f32f`.
+
+Location — `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:4,16-19`
+
+TLDR A future change to the safety check for stopping work on Restart can miss the product rule requiring consent. In
+crates/farhelm-supervisor/src/, direct_agent/CONTRACT.md:4,16-19 owns service/core/direct_agents.rs but omits
+destructive-consent from implements. At that commit service/core/direct_agents.rs:1731-1732,1754-1767 decides when to
+check permission and whether to stop the agent. CONTRACT/destructive-consent.md:85-96 R-9BG71 requires refusal “at the
+moment it acts” for an unconfirmed restart while working. Add destructive-consent to this owning module and verify
+routing from either end.
+
+Bucket other, confidence confirmed by source. Caveat existing omission, service/CONTRACT.md:6 lists the part and broader
+changes may still route it.
+
+possible_cover none. proposed_drop false. Basis .agents/spec-compliance-review.md:196-203 “report it even when the
+change itself complies”. Synthesis at f677bd92fbe8e8a2e05117c293808c31e9ce5f61: direct_agent/CONTRACT.md:4,16-19 still
+owns the stop decision in service/core/direct_agents.rs:1733-1734 without declaring destructive-consent. Separate from
+ready/r9 about the protocol module and restart separators. Keep other, manifest-only. proposed_drop false.
+
+### Restart rule is missing from stream routing
+
+Reviewer `ready/r9`, log line 16, reviewed `9b2ddc5f806ac2aa203bef3df570abd5d210a0cf`.
+
+Location — `crates/farhelm-proto/src/direct_agent/CONTRACT.md:4,66-70`
+
+TLDR A future stream change can break where Restart marks the new run without the spec router bringing the Restart
+requirements into that review.
+
+Details: R-TK73X in CONTRACT/sessions-restart.md:251-254 requires “a subtle separator line marks where the new run
+begins”. crates/farhelm-proto/src/direct_agent/CONTRACT.md R-MG4R6:66-70 makes its shared constant the identity of that
+separator in new and retained transcripts, used by service/core/direct_agents.rs:82-87 and GUI
+direct_agent/transcript.rs:496-510. This module now determines whether the line is recognizable, but implements at :4
+omits sessions-restart. Add it and check routing of the stream module.
+
+Bucket other, confirmed source, no present behavior failure.
+
+possible_cover the two consumers' manifests include sessions-restart but .agents/spec-compliance-review.md “Manifest
+honesty” requires each responsible module. proposed_drop false.
+
+### Layer routing omits the direct-agent menu contract
+
+Reviewer `slash/l8`, log line 21, reviewed `4c88ac40108fc0fb2f92619a778024de93db3377`.
+
+Location — `crates/gui/farhelm-gui/src/layers/CONTRACT.md:5`
+
+TLDR: A change to popover placement can hide a permission request or move the command menu without the review being
+routed to the affected product rules.
+
+Details: The edited manifest declares keyboard-focus and launcher-flow but omits direct-agents, even at tip.
+
+R-JARBF and R-X9JFN in layers/CONTRACT.md:311-327,353-357 implement the placement and visibility decision for
+direct_agent/slash.rs:590-627. layers.rs:2872-2908 alone decides to hide and size the layer in that frame.
+
+R-QHC43 CONTRACT/direct-agents.md:41-44 at reviewed commit expressly requires the menu “above the editor (and above any
+pending ask bar)”. direct_agent/INTERNALS.md R-51AQN delegates the same-frame decision to R-JARBF. Per
+.agents/spec-compliance-review.md:196-203 “implements means the module can change whether the part's promises hold”. Add
+direct-agents and check routing for a layer-only change. No present rendering failure claimed.
+
+Bucket: other.
+
+Confidence: confirmed. Source analysis only, no execution.
+
+possible_cover: none. proposed_drop: false. Basis: cited source and contract above.
+
+### The helm’s tunnel consent boundary is missing from security routing
+
+Reviewer `link/l7`, log line 17, reviewed `dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f`.
+
+Location — `crates/farhelm-helm/src/sessions/CONTRACT.md:4,28-30`
+
+TLDR: A review scoped to security can miss the helm code that decides whether a remote tunnel can open.
+
+Details: crates/farhelm-helm/src/sessions/CONTRACT.md:4,28-30 claims crates/farhelm-helm/src/tunnels.rs and declares
+open-url-and-tunnels but omits security. The rule being expanded (R-VZT7S, native user selection exempt from
+agent-origin checks) describes this boundary. tunnels.rs:334-386,400-432,315-325 decides shared consent, remote
+eligibility, routing and relay target. These can determine CONTRACT/security.md:60-61 R-ZRGPV (“a separate, consented
+raw-TCP relay inside Farhelm's protocol, from the Mac to the session host's loopback only”). Add security to the helm
+sessions manifest and check routing for the security part. Confirmed source, other bucket, no runtime defect alleged.
+Caveat: pre-existing omission in a changed contract, reported per .agents/spec-compliance-review.md, “Manifest honesty”.
+
+possible_cover: open-url-and-tunnels is declared but does not supply the missing implements edge. proposed_drop: false.
+
+### Tunnel changes alone do not route all pages describing the warning and switch
+
+Reviewer `link/l11`, log line 68, reviewed `dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f`.
+
+Location — `website/CONTRACT.md:104-105,148-149`
+
+TLDR: A tunnel-only change can leave the security and settings pages out of the documentation review.
+
+Details: website/src/content/docs/docs/how-it-works/security-model.md:53-55 names the warning and its browser risks
+(R-NM54E), and website/src/content/docs/docs/using/settings.md:43-44 describes the Mac-only control (R-6D9A7). The
+respective website/CONTRACT.md entries omit open-url-and-tunnels. They were routed here through direct-agents, but a
+change confined to CONTRACT/open-url-and-tunnels.md such as the subsequent 15dfec7d3947ce15fb3031627d42efb60defb2b5
+lacks that route. Add the part to those docs entries. Other, confirmed routing omission, pre-existing in an affected
+consumer, no assertion of current incorrect wording on those two pages.
+
+possible_cover: direct-agents routing in the first commit only. proposed_drop: false per
+.agents/spec-compliance-review.md:196-204.
+
+At f677bd92fbe8e8a2e05117c293808c31e9ce5f61 the focused routing command scripts/spec-for
+CONTRACT/open-url-and-tunnels.md listed custom-commands.md, approve-agent-requests.md and work-in-a-session.mdx only.
+website/CONTRACT.md:104-105,148-149 remain unchanged on this point. This check observed routing only.

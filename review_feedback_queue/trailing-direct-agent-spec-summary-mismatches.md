@@ -159,3 +159,107 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 - `g15/f8` (finding, verified), group `g15-direct-agent-supervisor-core-and-hosts`, findings log line 13
 - `g19/f4` (finding, verified), group `g19-gui-helm-client-and-grid-model`, findings log line 5
 - `g20/l1` (finding, verified), group `g20-gui-direct-agent-view-and-links`, findings log line 14
+
+## Follow-up through f677bd92
+
+More summaries omit rules for YOLO, editable host text, setting fallback and startup notices.
+
+From the trailing review through `f677bd92` (run `f187755b-4a23-460b-8dec-d25b17040ee8`, Codex `gpt-6.3-astra`, high
+effort). Source and contract analysis only.
+
+### The YOLO summary describes an unrestricted mode as sufficient to latch the run
+
+Reviewer `clear/f3`, log line 37, reviewed `5d78ce0a6053a5e9f9f6abd0e709742dcfd4f32f`.
+
+Location — `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:183-184`
+
+TLDR: The YOLO summary describes an unrestricted mode as sufficient to latch the run.
+
+R-3CZP5 says 'An unrestricted mode latches YOLO for the run' while detail says 'a report that repeats the mode already
+recorded is no switch and latches nothing'. acp.rs:1124-1131 and the new repeat-report test require a switch, not merely
+seeing that mode. The summary's detail pointer follows the separate Guarded failure clause. State 'A switch to an
+unrestricted mode' to avoid reversing the tested rule when skimming. .agents/spec-compliance-review.md Checks beyond the
+verdicts. No runtime consequence asserted.
+
+Bucket other.
+
+Confidence confirmed from source only.
+
+possible_cover none identified. proposed_drop false.
+
+### Host text summary omits the new editor exception
+
+Reviewer `slash/l13`, log line 24, reviewed `4c88ac40108fc0fb2f92619a778024de93db3377`.
+
+Location — `crates/gui/farhelm-gui/src/components/CONTRACT.md:60-61`
+
+TLDR: Someone following only the shared text rules can miss the requirement to show escaped commands in the editor and
+recover their raw values when sending.
+
+Details: The reviewed change adds R-3K9DF detail at components/CONTRACT.md:167-170, “One exception puts an escaped
+spelling in a text field the user edits” and requires decoding while advertised. Its summary at 60-61 still only says
+“an escaped spelling never becomes a saved value” and does not point to the exception. The editor keeps completed values
+in the session draft via direct_agent/view.rs:1761-1762,1600-1612. .agents/spec-compliance-review.md:224-230 requires a
+conservative summary naming decision-changing exceptions or pointing to detail. Mention the editor exception or point
+there. No persistent disk write claimed.
+
+Bucket: other.
+
+Confidence: confirmed. Source analysis only, no execution.
+
+possible_cover: none. proposed_drop: false. Basis: cited source and contract above.
+
+### Slash setting guarantees omit fallback on clear and restart
+
+Reviewer `slash/l14`, log line 55, reviewed `4c88ac40108fc0fb2f92619a778024de93db3377`.
+
+Location — `CONTRACT/direct-agents.md:171-178`
+
+TLDR: The product promise says the chosen model and effort survive a clear. A new conversation can instead start on the
+agent’s own settings with a warning.
+
+Details: R-QHC43 added an unqualified “a /model or /effort choice lasts for the agent's run and survives /clear” and
+reset on Restart.
+
+At tip crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:528-533 R-BWGME explicitly says “a model or effort the new
+conversation does not offer is a warning, leaving the agent's own”. acp.rs:1405-1434,1089-1108 and 2857-2874 carry only
+what is available by exact ID. On restart acp.rs:921-943 skips an omitted selector and warns for unavailable settings.
+The new e2e test crates/farhelm/tests/e2e/direct_agents.rs:713-801 exercises explicit supported selectors only. Align
+the promise with attempted reapplication and visible fallback, including mapped
+website/src/content/docs/docs/using/work-in-a-session.mdx:293-298, or change the implementation after settling the
+conflict per R-STXSN.
+
+Check a changed choice list. No assertion about a particular vendor’s actual offerings.
+
+Bucket: other.
+
+Confidence: confirmed. Source analysis only, no execution.
+
+possible_cover: R-BWGME names the fallback but gives no exception rationale overriding R-QHC43. proposed_drop: false.
+Basis: cited source and contract above. Synthesis at f677bd92fbe8e8a2e05117c293808c31e9ce5f61: Retain as contract
+mismatch only. CONTRACT/direct-agents.md:249-251 and mapped page :295-298 promise survival. An explicit new choice list
+lacking the prior ID and with a different current value suffices for the warning fallback in
+acp.rs:1405-1434,2857-2874,1089-1108. This requires a changed agent offering, not a manual selector outside the GUI. No
+claim of silent loss here. Clear l4 concerns stale displayed state after rejection and clear l19 concerns an absent
+current value defaulted at :2784-2789. This conflict exists even if both are repaired. For restart, an omitted launch
+selector is unspecified and is not by itself evidence of wrong behavior. The explicit selector unavailable case at
+:921-943 is the evidence.
+
+### Load replay gained a requirement absent from the supervisor summary
+
+Reviewer `ready/r10`, log line 18, reviewed `9b2ddc5f806ac2aa203bef3df570abd5d210a0cf`.
+
+Location — `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:178-181,377-380`
+
+TLDR A future change can follow the supervisor's summary yet remove startup diagnostics during a conversation load.
+
+Details: R-A6JEC’s added “only after the current run's checkout-preparation notices, which stay” at
+crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:379-380 imposes a preservation and ordering requirement. Its
+summary at :178-181 mentions resume/load and capture, ending “no Restart of that launch is offered (detail)”, without
+this duty. .agents/spec-compliance-review.md “Spec edits” says “A detail section may add nuance and exceptions but never
+a new obligation.” Name retained notices ahead of replay in the summary as well.
+
+Bucket other, confirmed spec omission only.
+
+possible_cover R-20EX4 sets product behavior and the summary links details on Restart availability, neither puts the
+added duty into this summary. proposed_drop false.
