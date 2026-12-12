@@ -12,7 +12,7 @@
 - Completion criteria: Use the hook switch’s check for a displayed, available choice. Test Space before and after the
   reversal appears. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
   plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/visible-control-actions.md`.
 
 ## trailing-bulk-replace-before-first-report-drained.md
 
@@ -26,7 +26,7 @@
 - Completion criteria: Enforce R-CH7N8 and R-T6SEX. Check pending reports before bulk replacement, refuse changed offers
   and skip unverifiable queued rows with a reason. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/safe-session-replacement.md`.
 
 ## trailing-delete-guard-ends-unseen-tab.md
 
@@ -40,7 +40,7 @@
 - Completion criteria: Explicitly add the no-tabs case to R-9BG71. Carry it through single and bulk actions and refuse
   before teardown, including when the supervisor cannot enforce it. If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/safe-session-replacement.md`.
 
 ## trailing-upgrade-leaves-claude-oauth-token-on-host.md
 
@@ -55,7 +55,7 @@
   unrecorded delivery. Clarify retry timing in R-VRQS8 and user docs. Preserve Codex logins. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/host-credentials-and-cleanup.md`.
 
 ## trailing-podman-trust-stance-widened-to-all-hosts.md
 
@@ -68,7 +68,7 @@
   alone.
 - Completion criteria: Limit R-4H1R8 to Podman place checks. Preserve R-0T985's existing exception for concurrent SSH
   configuration edits.
-- Execution: pending.
+- Execution: planned in `plans/queue/host-credentials-and-cleanup.md`.
 
 ## trailing-launch-spec-summary-denies-bearer-token.md
 
@@ -79,7 +79,7 @@
 - Decision: Say which secret is present and warn readers to keep the file private.
 - Completion criteria: Narrow R-1N0VC's summary and detail to managed provider credentials and flag the session token
   explicitly so readers keep the file private.
-- Execution: pending.
+- Execution: planned in `plans/queue/host-credentials-and-cleanup.md`.
 
 ## trailing-refused-destructive-answer-enter-resends.md
 
@@ -90,7 +90,7 @@
 - Decision: Keep the existing focus choice and spell out the retry risk.
 - Completion criteria: Keep the decided focus rule. Clarify in R-VMEW7 and R-53Q3V why Enter can retry after intervening
   input and when it dismisses instead.
-- Execution: pending.
+- Execution: planned in `plans/queue/visible-control-actions.md`.
 
 ## trailing-mac-uninstall-mount-guard-off-when-mount-fails.md
 
@@ -104,7 +104,7 @@
 - Completion criteria: Require refusal on a failed listing in R-KKKEH, as Linux does under R-2JS9V. Test both stages and
   retain separate handling for ambiguous names. If execution reveals significant complexity the plan didn’t anticipate,
   use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/host-credentials-and-cleanup.md`.
 
 ## trailing-reused-ssh-master-port-forwards-reason-unstated.md
 
@@ -117,7 +117,7 @@
   disable this feature.
 - Completion criteria: Explain in R-X13TX that renaming the socket would permanently consume another path character, and
   qualify which old connections could carry forwards.
-- Execution: pending.
+- Execution: planned in `plans/queue/host-credentials-and-cleanup.md`.
 
 ## trailing-ssh-creds-adopt-races-save.md
 
@@ -131,7 +131,7 @@
 - Completion criteria: Clarify R-M6FBY and R-KRECB. Serialize adoption with saves and reject choices for a superseded
   identity, preserving R-NQMYN and R-MXNY1 in either order. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/host-credentials-and-cleanup.md`.
 
 ## trailing-ssh-creds-save-not-full-sync.md
 
@@ -145,7 +145,7 @@
 - Completion criteria: Include SSH credential saves in R-7D4YH. Require and test full synchronization before
   acknowledgement, retaining the Mac drive-cache limit in R-0MBZD. If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/host-credentials-and-cleanup.md`.
 
 ## trailing-ssh-creds-reconnect-false-sent.md
 
@@ -159,7 +159,7 @@
 - Completion criteria: Change R-KRECB and R-VJ0D4 to report delivery explicitly. Test failed reconnects and reserve
   “sent” for confirmed delivery. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/host-credentials-and-cleanup.md`.
 
 ## trailing-ssh-creds-takeover-settle-not-retried.md
 
@@ -173,7 +173,7 @@
 - Completion criteria: Require retry on reconnect in R-VFXDK and R-QXX9C while the helm runs. Keep local failures
   log-only and warn on managed hosts until reconciled. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/host-credentials-and-cleanup.md`.
 
 ## trailing-acp-approval-cards-hide-conversation.md
 
@@ -188,7 +188,7 @@
   unseen targets. Test ordinary, prompt and wrapper requests without saving the selector. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/agent-launch-and-mode.md`.
 
 ## trailing-acp-approval-cards-hide-restart-command.md
 
@@ -201,7 +201,7 @@
 - Completion criteria: Show the full stored command on Restart and explain protocol resume on both cards. Test wrapped
   and YOLO launches. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
   plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/agent-launch-and-mode.md`.
 
 ## trailing-direct-agent-mode-update-bypasses-guarded.md
 
@@ -216,7 +216,7 @@
   interrupted clears. Preserve earlier valid YOLO observations (R-3CZP5). If execution reveals significant complexity
   the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
   gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/agent-launch-and-mode.md`.
 
 ## trailing-direct-agent-ask-bar-truncation-and-update-loss.md
 
@@ -230,7 +230,7 @@
 - Completion criteria: Keep exact details with each request through reconnect. Cancel with a warning when they cannot
   fit R-2G0T3, so approval never relies on partial history. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/permission-request-integrity.md`.
 
 ## trailing-direct-agent-unbounded-intents-brick-checkpoint.md
 
@@ -244,7 +244,7 @@
 - Completion criteria: Enforce R-PS4ZX across all producers. Keep accepted input and test recovery under both limits.
   Bound outstanding replies while honoring R-GB1W8. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/agent-launch-and-mode.md`.
 
 ## trailing-direct-agent-reload-skips-launch-records.md
 
@@ -258,7 +258,7 @@
 - Completion criteria: Align R-1PMHJ, R-HQJ57 and R-T7E3N with R-RRTQ6 and R-JBGB5. Recover and confirm matching
   recorded launches without repeating input or adopting stale runs. If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/agent-run-cleanup.md`.
 
 ## trailing-direct-agent-reload-skips-agents-dir-check.md
 
@@ -272,7 +272,7 @@
   than 0700. Keep affected sessions unavailable and cleanup pending without blocking other sessions. If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/agent-run-cleanup.md`.
 
 ## trailing-direct-agent-delete-skips-recorded-hosts.md
 
@@ -287,7 +287,7 @@
   uncertain agents. Keep verified connections through cleanup without displacing the active runtime. If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/agent-run-cleanup.md`.
 
 ## trailing-direct-agent-missing-child-sweep-root.md
 
@@ -301,7 +301,7 @@
 - Completion criteria: Pin and recheck the child’s process ID and start time per R-KQHJK. Include recorded hosts and
   test unmarked foreground trees. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/agent-run-cleanup.md`.
 
 ## trailing-direct-agent-restart-skips-current-gen-settle.md
 
@@ -315,7 +315,7 @@
 - Completion criteria: Exempt only a host the runtime actually holds. Settle every other start before relaunch, refuse
   uncertainty and retain records until cleanup succeeds. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/agent-run-cleanup.md`.
 
 ## trailing-direct-agent-restart-drops-consent-recheck.md
 
@@ -330,7 +330,7 @@
   run stops accepting input. Test both races and keep viewers attached on refusal. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/agent-run-cleanup.md`.
 
 ## trailing-direct-agent-restart-reply-drops-open-tabs.md
 
@@ -345,7 +345,7 @@
   availability after cleanup under R-NMG3V. Distinguish checkout lookup failure from Restart failure. Test the reply
   itself. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/agent-run-cleanup.md`.
 
 ## trailing-direct-agent-attachment-enter-approves-ask.md
 
@@ -359,7 +359,7 @@
 - Completion criteria: Count completed attachments as a draft in R-N40W8 and R-P8XKC and all four checks. Test queuing
   and retain Alt+digit for deliberate answers. If execution reveals significant complexity the plan didn’t anticipate,
   use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/permission-request-integrity.md`.
 
 ## trailing-direct-agent-held-key-approves-ask.md
 
@@ -373,7 +373,7 @@
 - Completion criteria: Require fresh presses in R-N40W8 and R-K1HWE. Test letters, digits and Alt+digits across a click
   while preserving normal typing repeats. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/permission-request-integrity.md`.
 
 ## trailing-direct-agent-ask-bar-stale-rendered-ask.md
 
@@ -388,7 +388,7 @@
   when changes restart the 400 ms delay. Test replacement, reordered options, duplicates and changed details. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/permission-request-integrity.md`.
 
 ## trailing-direct-agent-markdown-link-spoofing.md
 
@@ -403,7 +403,7 @@
   fragments, and test visible escapes on either side across formatting changes, including tunnel clicks. If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/link-and-tunnel-consent.md`.
 
 ## trailing-direct-agent-remote-loopback-opens-undisclosed.md
 
@@ -418,7 +418,7 @@
   explanation until the destination is known and any required preview shown. If execution reveals significant complexity
   the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
   gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/link-and-tunnel-consent.md`.
 
 ## trailing-direct-agent-multiline-tool-title-truncated.md
 
@@ -432,7 +432,7 @@
   entire command in the scrollable approval, even with a separate summary. If execution reveals significant complexity
   the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
   gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/permission-request-integrity.md`.
 
 ## trailing-direct-agent-trim-evicts-pending-ask-tool.md
 
@@ -446,7 +446,7 @@
   and test both limits. Preserve history trimming without changing what you can approve. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/permission-request-integrity.md`.
 
 ## trailing-acp-gui-ignores-screen-yolo-latch.md
 
@@ -459,7 +459,7 @@
 - Completion criteria: Show the YOLO shield and summary, and identify protocol evidence in hover and accessible text
   while preserving launch facts. Keep agent prompts disabled. If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/agent-launch-and-mode.md`.
 
 ## trailing-direct-agent-error-row-missing-ended-guard.md
 
@@ -472,7 +472,7 @@
 - Completion criteria: Clarify R-9BG71 and revise R-5939G. Bind these actions to the run shown so an old Error row
   cannot stop a replacement. Keep the failed process stoppable. If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/safe-session-replacement.md`.
 
 ## trailing-restart-template-enter.md
 
@@ -487,7 +487,7 @@
 - Completion criteria: Use the same displayed-choice check as the other modes. Test that only a fresh Enter after the
   resize can restart. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
   plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/visible-control-actions.md`.
 
 ## trailing-bulk-held-back-replace.md
 
@@ -502,7 +502,7 @@
 - Completion criteria: Keep the displayed exclusion and reason alongside live checks, as bulk Delete does. Test
   reconnect before redraw with both confirmation settings. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/safe-session-replacement.md`.
 
 ## trailing-clear-mode-reply.md
 
@@ -516,7 +516,7 @@
 - Completion criteria: Skip the incomplete reply and leave the switch pending under R-3CZP5. Use existing warnings and
   test both paths with a later valid reply. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/agent-launch-and-mode.md`.
 
 ## trailing-clear-reconnect-reverts.md
 
@@ -530,7 +530,7 @@
 - Completion criteria: Make the new ID recoverable before showing success or prevent rollback to the older ID. Test
   journal eviction and subsequent prompts and Restart under R-QHC43. If execution reveals significant complexity the
   plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/clear-and-restart.md`.
 
 ## trailing-clear-during-restart.md
 
@@ -542,7 +542,7 @@
 - Decision: Keep that cutoff and document it. A change already visible when Restart makes its choice must still count.
 - Completion criteria: Clarify R-BPTZ2 and R-BQ832. Accept the matched pair at the decision because it is consistent.
   Keep refusing mismatches already visible then.
-- Execution: pending.
+- Execution: planned in `plans/queue/clear-and-restart.md`.
 
 ## trailing-clear-restart-held-prompts.md
 
@@ -557,7 +557,7 @@
   detaching so users can retry after delivery without silently transferring work to another run. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/clear-and-restart.md`.
 
 ## trailing-clear-replay-lost-prompt.md
 
@@ -571,7 +571,7 @@
 - Completion criteria: Apply the existing discard warning handling to each missing prompt so its warning survives replay
   in the fresh snapshot. Test that case without resending. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/clear-and-restart.md`.
 
 ## trailing-escape-draining-queue.md
 
@@ -586,7 +586,7 @@
   test Escape before presentation, preserving intentional early interrupts. If execution reveals significant complexity
   the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
   gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/queued-prompt-delivery.md`.
 
 ## trailing-startup-queue-unmount.md
 
@@ -601,7 +601,7 @@
   ordered delivery once ready, including while another session is selected. Never resend previously dispatched work. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/queued-prompt-delivery.md`.
 
 ## trailing-startup-queue-retarget.md
 
@@ -615,7 +615,7 @@
 - Completion criteria: Specify in R-ATSYP and R-A70GF that waiting prompts belong to one run. Warn on replacement and
   test that ordinary reconnects still work. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/queued-prompt-delivery.md`.
 
 ## trailing-slash-tab-clear.md
 
@@ -630,7 +630,7 @@
   that Tab then Enter sends the same prompt as clicking the row and preserves queued work. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/slash-command-selection.md`.
 
 ## trailing-slash-retry-clear.md
 
@@ -644,7 +644,7 @@
 - Completion criteria: Amend R-P8XKC and R-51AQN to keep recovered or recalled prompts as prompts until edited. Test
   both routes and keep explicitly typed /clear working. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/slash-command-selection.md`.
 
 ## trailing-slash-inert-clear.md
 
@@ -659,7 +659,7 @@
   Farhelm’s /clear. Require a fresh choice and test that draft, attachments and queue survive. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/slash-command-selection.md`.
 
 ## trailing-slash-arrow-clear.md
 
@@ -674,7 +674,7 @@
   refuse the pick and preserve the queue. Test withdrawal between display and Down. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/slash-command-selection.md`.
 
 ## trailing-slash-scrolled-clear.md
 
@@ -688,7 +688,7 @@
   scrolling without arrow keys and preserve explicit arrow choices. The menu needs to distinguish both kinds of
   highlight. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/slash-command-selection.md`.
 
 ## trailing-slash-hidden-recall.md
 
@@ -702,7 +702,7 @@
 - Completion criteria: Keep the full command name separate from arguments. Test both return paths after withdrawal and
   handle older history safely when the boundary is unknown. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/prompt-history-drafts.md`.
 
 ## trailing-slash-literal-escape.md
 
@@ -716,7 +716,7 @@
 - Completion criteria: Distinguish raw and displayed history. Escape once and test both names through recall, reconnect
   and Ctrl+C under R-3K9DF. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on
   that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/prompt-history-drafts.md`.
 
 ## trailing-slash-recovery-notice.md
 
@@ -730,7 +730,7 @@
 - Completion criteria: Show both notices independently beside the editor. Test refusal with a new draft and scrolled
   transcript so neither message hides the other. If execution reveals significant complexity the plan didn’t anticipate,
   use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/queued-prompt-delivery.md`.
 
 ## trailing-tunnel-tab-change.md
 
@@ -743,7 +743,7 @@
 - Completion criteria: Cancel pending link presses and drags when hiding the transcript. Test movement and release on
   another tab so returning requires a fresh click. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/link-and-tunnel-consent.md`.
 
 ## trailing-tunnel-normalized-length.md
 
@@ -757,7 +757,7 @@
 - Completion criteria: Keep the printed address for tunnel checks and requests. Test both sides of the limit and refuse
   when the required preview cannot fit. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/link-and-tunnel-consent.md`.
 
 ## trailing-template-delete-after-save.md
 
@@ -772,7 +772,7 @@
   switching, renaming and repairing after Save without changing focus policy. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/visible-control-actions.md`.
 
 ## trailing-checkpoint-permission-details.md
 
@@ -787,7 +787,7 @@
   large starts and updates across recovery, including older checkpoints under R-AE47K. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/permission-request-integrity.md`.
 
 ## trailing-approval-previous-run.md
 
@@ -800,7 +800,7 @@
 - Completion criteria: Use only current-run details and preserve paths supplied without content. Keep prior rows
   readable but withhold approval when the current action is ambiguous. If execution reveals significant complexity the
   plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/permission-request-integrity.md`.
 
 ## trailing-tunnel-before-presentation.md
 
@@ -814,7 +814,7 @@
 - Completion criteria: Use the existing presentation signal for each new preview. Refuse early presses even if the
   preview appears by release. Test both plain and Cmd-click. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/link-and-tunnel-consent.md`.
 
 ## trailing-tunnel-mixed-gestures.md
 
@@ -828,7 +828,7 @@
 - Completion criteria: Cancel the old press and drag on mismatched releases or intervening presses. Test translated
   button pairs and ordinary clicks. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/link-and-tunnel-consent.md`.
 
 ## trailing-carried-tool-identity.md
 
@@ -843,7 +843,7 @@
   that carried commands retain their own details and endings under R-N40W8 and R-S4ME6. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/permission-request-integrity.md`.
 
 ## trailing-replace-before-repair-shown.md
 
@@ -857,7 +857,7 @@
 - Completion criteria: Bind clicks and keys to the displayed availability and applied template. Test delayed repair and
   preserve deliberate Enter on a choice button under R-YPHS5. If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/visible-control-actions.md`.
 
 ## trailing-held-escape-retracts.md
 
@@ -871,7 +871,7 @@
 - Completion criteria: Ignore repeats for these two editor actions. Test both held and fresh presses, keeping ordinary
   copy and menu behavior intact. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/queued-prompt-delivery.md`.
 
 ## trailing-slash-pasted-command.md
 
@@ -885,7 +885,7 @@
 - Completion criteria: Track which name Farhelm inserted. Decode only that intact name while advertised. Compare paste
   and Tab with arguments, edits and newlines. If execution reveals significant complexity the plan didn’t anticipate,
   use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/slash-command-selection.md`.
 
 ## trailing-tunnel-warning-accessibility.md
 
@@ -900,7 +900,7 @@
   tree before Allow from the transcript, terminal, Settings and approval cards. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/link-and-tunnel-consent.md`.
 
 ## trailing-recalled-command-draft.md
 
@@ -914,7 +914,7 @@
 - Completion criteria: Keep the original draft while browsing, including during command completion. Test Down and
   reopening without another edit. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/prompt-history-drafts.md`.
 
 ## trailing-slash-release-undo.md
 
@@ -928,7 +928,7 @@
 - Completion criteria: Require the same open menu and unchanged draft through release in R-51AQN. Test Undo during a
   press and an ordinary click. If execution reveals significant complexity the plan didn’t anticipate, use `queue block`
   on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/slash-command-selection.md`.
 
 ## trailing-startup-history-upload.md
 
@@ -942,4 +942,4 @@
 - Completion criteria: Save the chip with the original draft while browsing. Test late success after failure and
   reopening. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate.
-- Execution: pending.
+- Execution: planned in `plans/queue/prompt-history-drafts.md`.
