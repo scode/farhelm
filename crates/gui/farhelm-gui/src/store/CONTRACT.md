@@ -144,7 +144,8 @@ code is `crates/gui/farhelm-gui/src/session.rs`, `crates/gui/farhelm-gui/src/sto
 
 **Drafts**
 
-- R-67WK1: Each draft field records whether the user touched it, and a pushed change never overwrites a touched field.
+- R-67WK1: Each draft field records whether the user touched it. Pushes never overwrite touched fields. Untouched fields
+  follow pushes, except while their save is in flight and in a whole-object editor (R-Z9S77).
 - R-P63VN: Saves keep the API's semantics; partial saves only where the API supports them or where needed so a GUI write
   does not undo an agent's or the command line's change.
 - R-68T9A: A failed save is reported, never retried and never treated as saved; whether the field reverts or keeps its
@@ -445,7 +446,8 @@ review
 
 ### R-67WK1: Touched fields
 
-An untouched field follows pushed changes, except in a whole-object editor (R-Z9S77).
+An untouched field follows pushed changes, except while its save is in flight (the save's answer reloads it) and in a
+whole-object editor (R-Z9S77).
 
 enforced_by: test:crates/gui/farhelm-gui/src/drafts.rs::a_pushed_change_never_overwrites_a_touched_field
 

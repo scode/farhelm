@@ -3,9 +3,9 @@ summary = "helm.db: where it lives and what it holds, WAL/NORMAL with FULL for t
 # The supervisor store stays a dependency for its rules, not its code: the helm's durability rules are stated against
 # it (R-0MBZD shares its macOS limit, R-GTAAP relies on the identity it keeps durable), and both stores open through
 # the same shared SQLite plumbing.
-depends = ["crates/farhelm-common","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/session_list","crates/farhelm-supervisor/src/store"]
+depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/store"]
 wire_depends = ["crates/farhelm-supervisor"]
-implements = ["durability-and-upgrades","environments-credentials","harness-claude","settings-and-preferences","session-list","sessions-restart","destructive-consent","terminal-links","open-url-and-tunnels","file-links","hosts-provisioning","terminal-core","app-updates","feedback-announcements-help","desktop-chrome-and-ui","agent-integration","launch-agent-options","templates-quick-launch","session-view","hosts-connection","templates","launcher-flow","harness-grok","agent-cli-approvals","agent-cli-launch","session-status-row"]
+implements = ["durability-and-upgrades","environments-credentials","harness-claude","settings-and-preferences","session-list","sessions-restart","destructive-consent","terminal-links","open-url-and-tunnels","file-links","hosts-provisioning","terminal-core","app-updates","feedback-announcements-help","desktop-chrome-and-ui","agent-integration","launch-agent-options","templates-quick-launch","session-view","hosts-connection","templates","launcher-flow","harness-grok","agent-cli-approvals","agent-cli-launch","session-status-row","session-identity","environments-sandbox-sessions","environments-containers","tensorlake-hosts","harness-cursor","checkouts","notifications-notices","notifications-alerts"]
 mixed = ["crates/farhelm-helm/src/store"]
 
 [[owns]]

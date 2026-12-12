@@ -1,19 +1,5 @@
 # Triage outcomes
 
-## trailing-ssh-creds-adopt-races-save.md
-
-- Outcome: `fix spec+code`.
-- Assessment: After the app reconnects, adopting a new SSH host identity can overlap a save still running on the helm.
-  The new machine can receive tokens chosen for the old one. Confirmed by inspection. R-17MA0 orders commands within one
-  connection. Adopt skips the lock used by Save, which checks only the host entry. A late commit can undo the reset. A
-  late cache update alone cannot send tokens because delivery rereads the database.
-- Decision: Check which machine you chose when saving. Reject the old save if that machine has changed. The maintainer
-  requires “a gate on actual complexity”.
-- Completion criteria: Clarify R-M6FBY and R-KRECB. Serialize adoption with saves and reject choices for a superseded
-  identity, preserving R-NQMYN and R-MXNY1 in either order. If execution reveals significant complexity the plan didn’t
-  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/host-credentials-and-cleanup.md`.
-
 ## trailing-ssh-creds-save-not-full-sync.md
 
 - Outcome: `fix spec+code`.

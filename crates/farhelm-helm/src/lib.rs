@@ -1722,6 +1722,7 @@ fn error_kind(e: &anyhow::Error) -> ErrorKind {
             | store::HostStoreError::SshModeChanged(_)
             | store::HostStoreError::SshModeManaged
             | store::HostStoreError::CredentialsManaged
+            | store::HostStoreError::CredentialIdentityChanged
             | store::HostStoreError::TensorlakeSetupRequired(_)
             | store::HostStoreError::SandboxNotDeleted(_)
             | store::HostStoreError::IdentityMismatch { .. }

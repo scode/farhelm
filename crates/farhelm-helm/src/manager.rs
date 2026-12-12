@@ -3393,6 +3393,14 @@ impl ConnectionManager {
     /// retirement is preserved: only a successful revival below can replace
     /// it with a status backed by a new actor.
     pub async fn adopt(&self, host: HostId, approved: &str) -> anyhow::Result<()> {
+        // Take the locks in the same order as a retarget. Keep the host
+        // write lock through the bump so a credential save cannot publish
+        // the old selection after we forget it, or have its new selection
+        // forgotten here (R-M6FBY). Every actor already has this lock.
+        let serialized = self
+            .host_write_lock(host)
+            .await
+            .ok_or(ManagerError::NoSuchHost(host))?;
         let places = self.podman_places.get().and_then(std::sync::Weak::upgrade);
         let publication = match &places {
             Some(places) => Some(places.lock_claim_publication().await),
@@ -3428,6 +3436,7 @@ impl ConnectionManager {
             .await
         {
             drop(publication);
+            drop(serialized);
             // Another entry holds the identity this mismatch offered, which
             // no adoption can take (R-JWFRY: never two entries on one
             // machine). That is a duplicate, and the actor would only learn
@@ -3501,6 +3510,7 @@ impl ConnectionManager {
         // below manages to do: the purge is already visible in the merged
         // list, and the window is still showing the rows it deleted.
         self.events.bump();
+        drop(serialized);
         // The adoption is already durable; reconnecting is how it takes
         // effect. A failure to do so is worth saying out loud but must not
         // undo the decision the user just made. A live actor reconnects on
@@ -11704,6 +11714,8 @@ mod tests {
     /// read needed to revive the actor fails. The store mutex gates the real
     /// adoption before commit; manual polling then keeps its post-await
     /// publication pending until the scripted actor has actually panicked.
+    /// The same gates let us check that adoption excludes a credential
+    /// save during the write but releases the lock before reconnecting.
     #[farhelm_testtrace::test]
     async fn adoption_preserves_concurrent_retirement_when_revival_fails() {
         let fixture = fixture(Cadence::default(), |store, transport| async move {
@@ -11756,13 +11768,23 @@ mod tests {
         );
 
         let connection = fixture.store.connection_for_test();
-        let mut adoption = std::pin::pin!(fixture.manager.adopt(host, "identity-reinstalled"));
+        // A single poll must get to the write even at the end of a tokio
+        // budget. The mismatch is frozen, so there is no actor writing.
+        let write = fixture.manager.cache_lock_entry(host);
+        assert!(write.try_lock().is_ok());
+        let mut adoption = std::pin::pin!(tokio::task::unconstrained(
+            fixture.manager.adopt(host, "identity-reinstalled")
+        ));
         {
             let _commit_gate = connection.lock();
             let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
             assert!(
                 adoption.as_mut().poll(&mut cx).is_pending(),
                 "adoption must capture the mismatch and await the gated store write"
+            );
+            assert!(
+                write.try_lock().is_err(),
+                "adoption must exclude saves before commit"
             );
         }
         // Do not poll adoption again yet. Its snapshot is now fixed, but
@@ -11805,6 +11827,7 @@ mod tests {
         )
         .await
         .expect("adoption must commit and publish before attempting revival");
+        assert!(write.try_lock().is_ok(), "revival must not hold up saves");
         assert_eq!(
             recorded_identity(&fixture.store, host).await,
             Some("identity-reinstalled".to_string()),

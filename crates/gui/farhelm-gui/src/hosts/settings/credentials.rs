@@ -18,6 +18,8 @@
 //!   and token) is a draft of its own over the host's pushed [`HostView::credentials`]: an untouched one follows a push
 //!   (another client's save, an adoption that reset the host), a touched one keeps what the user chose. Switching an
 //!   agent to None and back keeps its endpoint fields (R-R7KJH).
+//! - **The installation is fixed at opening** (R-KRECB). If the registry learns or replaces its identity while
+//!   settings are open, the user can still see their edits but has to reopen settings to choose for that installation.
 //! - **Save credentials sends the whole selection** (`PUT /api/hosts/{id}/credentials`, a complete replacement) as
 //!   [`Work::Save`] under the host's key ([`OpKey::host`]), so it and the dialog's other saves on the host wait for each
 //!   other; a press while another holds the key sends nothing and says so beside the button ([`Refused`]). The button is
@@ -31,11 +33,11 @@
 //!   also runs) refuses before sending. A refusal keeps every draft with the helm's words under the button
 //!   (R-0GZCQ). A done save reloads every draft from the saved host and says what happened, worded from the host's own
 //!   connection state rather than from the reply's `delivery_failure`, which is absent both when the helm delivered and
-//!   when the host was not connected (R-KRECB): connected, "saved and sent"; not connected, saved and sent when it
-//!   connects. A delivery failure is a warning beside a successful save, not a refusal: the choices are saved, and the
-//!   helm retries at the next connection (R-HK5RP). Its reason may be that the delivery was still being carried out
-//!   when the helm's reply bound ran out (R-WTKZZ, R-VGMBW), so the line says "not yet delivered" rather than
-//!   claiming it never will be.
+//!   when the host was not connected (R-KRECB). With the same identity, that means "saved and sent" when connected
+//!   and sent on next connection otherwise. After an identity change, the reply still describes that save (R-97RYH)
+//!   but can't tell us what the installation now on record received. A delivery failure is a warning beside a
+//!   successful save. The helm retries at the next connection (R-HK5RP). Its reason may be that delivery was still
+//!   in progress when the helm's reply bound ran out (R-WTKZZ, R-VGMBW), so the line never rules out later delivery.
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::credentials::{CredentialKind, check_credential_selections};
@@ -56,6 +58,7 @@ use crate::components::{
 use crate::drafts::{Draft, DraftInput};
 use crate::host_text::{HostSentence, HostText};
 use crate::operations::{Command, OpKey, Outcome, Work};
+use crate::prompt::ActionFrame;
 use crate::session;
 use crate::settings::Refused;
 use crate::settings::named_credentials::{
@@ -196,6 +199,14 @@ enum Saved {
 pub(crate) struct HostCredentialsSection {
     /// The host's registry id. Fixed for the section's life.
     host: i64,
+    /// Also fixed. Taking this from the latest push at Save could send an old draft to a new installation.
+    expected_identity: Option<String>,
+    /// Once a different installation has supplied even the untouched choices, this form can't be saved again,
+    /// even if the original identity comes back.
+    identity_changed: bool,
+    /// A push can change an untouched choice between drawing Save and handling the press. The snapshot covers the
+    /// whole replacement and whether Save was available (R-G9KB0).
+    save_frame: ActionFrame<HostCredentialsView, bool>,
     /// The credential catalog's names for the pickers, read once as the section opens.
     catalog: Catalog,
     /// The GitHub token's catalog name, empty for None.
@@ -206,8 +217,8 @@ pub(crate) struct HostCredentialsSection {
     codex: AgentFields,
     /// Whether Save credentials' request is out. The section, not a draft, holds it: one save covers every draft.
     saving: bool,
-    /// Why the last Save credentials did not save: the form's own check or the helm's refusal. Cleared by the next one
-    /// that starts.
+    /// Why the last Save credentials did not save. The instruction to reopen a stale form is independent of the
+    /// request's outcome, since a refusal can arrive after the change of identity.
     error: Option<HostText>,
     /// What the last done save said; see [`Saved`].
     saved: Option<Saved>,
@@ -233,6 +244,9 @@ impl HostCredentialsSection {
         });
         let mut section = HostCredentialsSection {
             host: view.id,
+            expected_identity: view.identity.clone(),
+            identity_changed: false,
+            save_frame: ActionFrame::default(),
             catalog: Catalog::default(),
             github: Draft::load(stored.github_token_credential.clone().unwrap_or_default()),
             claude: Self::agent_fields(Agent::Claude, &stored, window, cx),
@@ -327,34 +341,40 @@ impl HostCredentialsSection {
         self.agent(agent).url.input().clone()
     }
 
-    /// The host's choices as the store holds them now; `None` once the registry stopped listing it. A host the helm
-    /// sends without choices (never an ordinary SSH host from a current helm) reads as all None.
-    fn stored(&self, cx: &App) -> Option<HostCredentialsView> {
-        let store = session::current_store(cx)?;
-        let view = store
-            .read(cx)
-            .collections()
-            .get::<HostView>(&HostView::key(self.host))?
-            .credentials
-            .clone();
-        Some(view.unwrap_or_default())
-    }
-
-    /// The store changed: each untouched draft takes the host's pushed choice, a touched one keeps the user's
-    /// (R-67WK1). Nothing follows while a save is out: the drafts on screen must stay the ones being saved, and the
-    /// save's answer reloads them.
-    fn pushed(&mut self, store: &Entity<HelmStore>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving {
-            return;
-        }
-        let Some(stored) = store
+    /// The registry can change before the observer gets to update the drafts. Check it directly on a press.
+    fn listed<'a>(&self, cx: &'a App) -> Option<&'a HostView> {
+        session::current_store(cx)?
             .read(cx)
             .collections()
             .get::<HostView>(&HostView::key(self.host))
-            .map(|view| view.credentials.clone().unwrap_or_default())
+    }
+
+    /// The host's choices as the store holds them now; `None` once the registry stopped listing it. A host the helm
+    /// sends without choices (never an ordinary SSH host from a current helm) reads as all None.
+    fn stored(&self, cx: &App) -> Option<HostCredentialsView> {
+        Some(self.listed(cx)?.credentials.clone().unwrap_or_default())
+    }
+
+    /// The store changed: each untouched draft takes the host's pushed choice, a touched one keeps the user's
+    /// (R-67WK1). While a save is out the drafts stay the ones being saved, but even then a change of identity
+    /// invalidates the form. The push can arrive before the reply.
+    fn pushed(&mut self, store: &Entity<HelmStore>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = store
+            .read(cx)
+            .collections()
+            .get::<HostView>(&HostView::key(self.host))
         else {
             return;
         };
+        let stored = view.credentials.clone().unwrap_or_default();
+        if !self.identity_changed && view.identity != self.expected_identity {
+            self.identity_changed = true;
+            self.refused = Refused::default();
+            cx.notify();
+        }
+        if self.saving {
+            return;
+        }
         let mut changed = self
             .github
             .follow(stored.github_token_credential.clone().unwrap_or_default());
@@ -421,27 +441,23 @@ impl HostCredentialsSection {
         }
     }
 
-    /// The request body for the drafted selection, or the first problem the user can fix here: an API endpoint with no
+    /// The request body for the shown selection, or the first problem the user can fix here: an API endpoint with no
     /// base URL, or what the helm's own selection check refuses ([`check_credential_selections`], run again there).
-    fn to_save(&self) -> Result<SaveHostCredentials, String> {
+    fn to_save(&self, shown: &HostCredentialsView) -> Result<SaveHostCredentials, String> {
         let endpoint = |agent: Agent| -> Result<_, String> {
-            let fields = self.agent(agent);
-            if *fields.mode.value() == AgentMode::None {
+            let Some(endpoint) = agent.stored(shown) else {
                 return Ok(None);
-            }
-            EndpointDraft {
-                base_url: fields.url.draft().value().clone(),
-                token_credential: fields.token.value().clone(),
-            }
-            .to_save()
-            .map(Some)
-            .ok_or_else(|| agent.needs_url().to_owned())
+            };
+            EndpointDraft::of(Some(endpoint))
+                .to_save()
+                .map(Some)
+                .ok_or_else(|| agent.needs_url().to_owned())
         };
         let save = SaveHostCredentials {
+            expected_identity: self.expected_identity.clone(),
             claude: endpoint(Agent::Claude)?,
             codex: endpoint(Agent::Codex)?,
-            github_token_credential: Some(self.github.value().clone())
-                .filter(|name| !name.is_empty()),
+            github_token_credential: shown.github_token_credential.clone(),
         };
         check_credential_selections(
             save.claude.as_ref(),
@@ -462,19 +478,26 @@ impl HostCredentialsSection {
         ))
     }
 
-    /// Save credentials: send the drafted selection (the module docs). Does nothing before the catalog is read, while a
-    /// save is out, or when the drafts match the stored choices, all of which the button shows busy.
-    fn save(&mut self, cx: &mut Context<Self>) {
-        if self.saving || !self.catalog.is_loaded() {
+    /// The same checks make Save busy at draw time and refuse a press that beats the redraw.
+    fn can_save(&self, selection: &HostCredentialsView, cx: &App) -> bool {
+        !self.saving
+            && !self.identity_changed
+            && self.catalog.is_loaded()
+            && self.listed(cx).is_some_and(|view| {
+                view.identity == self.expected_identity
+                    && view
+                        .credentials
+                        .as_ref()
+                        .is_some_and(|stored| stored != selection)
+            })
+    }
+
+    /// Save the selection the user saw. An edit or push since then can veto the press (R-2TZ5M).
+    fn save(&mut self, shown: &HostCredentialsView, cx: &mut Context<Self>) {
+        if !self.can_save(shown, cx) || &self.drafted() != shown {
             return;
         }
-        if self
-            .stored(cx)
-            .is_none_or(|stored| stored == self.drafted())
-        {
-            return;
-        }
-        let body = match self.to_save() {
+        let body = match self.to_save(shown) {
             Ok(body) => body,
             Err(problem) => {
                 self.error = Some(HostText::from_host(problem));
@@ -690,8 +713,8 @@ impl HostCredentialsSection {
             .into_any_element()
     }
 
-    /// The lines under Save credentials: why the last one did not save, why the last press sent nothing, and what the
-    /// last done save said, which shows until a choice changes.
+    /// A save can commit before first contact records the identity, yet the push can beat the reply. Keep the
+    /// result of that save separate from the instruction to reopen the form before making further changes.
     fn outcome_lines(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let palette = theme::palette(cx);
         let line = |id: &'static str, role: Role, ink| {
@@ -705,8 +728,24 @@ impl HostCredentialsSection {
                 .text_color(ink)
         };
         let mut lines = Vec::new();
-        if let Some(reason) = &self.error {
-            let sentence = HostSentence::new("host-credentials-error-text").host(reason);
+        let shown = self
+            .saved
+            .as_ref()
+            .filter(|_| !self.saving && !self.touched());
+        if self.error.is_some() || self.identity_changed {
+            let mut sentence = HostSentence::new("host-credentials-error-text");
+            sentence = match &self.error {
+                Some(reason) => sentence.host(reason),
+                None => sentence.text("The host identity changed."),
+            };
+            // Even an unrelated refusal can arrive after the identity push. The form still needs reopening.
+            if self.identity_changed {
+                sentence = sentence.text(if shown.is_some() {
+                    " Reopen Host settings to review the current choices."
+                } else {
+                    " Reopen Host settings to choose credentials for the current host identity."
+                });
+            }
             lines.push(
                 line(
                     "host-credentials-error",
@@ -730,13 +769,18 @@ impl HostCredentialsSection {
                 .child(words)
                 .into_any_element()
         }));
-        let shown = self
-            .saved
-            .as_ref()
-            .filter(|_| !self.saving && !self.touched());
         match shown {
             Some(Saved::Sent { connected }) => {
-                let words = if *connected { SENT } else { SENT_ON_CONNECT };
+                let words = match (self.identity_changed, *connected) {
+                    (false, true) => SENT,
+                    (false, false) => SENT_ON_CONNECT,
+                    (true, true) => {
+                        "Your choices were saved. The host was connected when the helm replied."
+                    }
+                    (true, false) => {
+                        "Your choices were saved. The host was offline when the helm replied."
+                    }
+                };
                 lines.push(
                     line(
                         "host-credentials-saved",
@@ -750,7 +794,11 @@ impl HostCredentialsSection {
             }
             Some(Saved::Undelivered(reason)) => {
                 let sentence = HostSentence::new("host-credentials-undelivered-text")
-                    .text("Credentials saved, but not yet delivered: ")
+                    .text(if self.identity_changed {
+                        "Your choices were saved. Delivery was unconfirmed. "
+                    } else {
+                        "Credentials saved, but not yet delivered: "
+                    })
                     .host(reason);
                 lines.push(
                     line(
@@ -770,7 +818,7 @@ impl HostCredentialsSection {
 }
 
 impl Render for HostCredentialsSection {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         let weak = cx.weak_entity();
         let catalog = self.catalog.state(
@@ -790,9 +838,9 @@ impl Render for HostCredentialsSection {
         let github = self
             .picker_group(&GITHUB, None, self.github.value(), cx)
             .child(help(GITHUB_HELP, palette));
-        let dirty = self
-            .stored(cx)
-            .is_some_and(|stored| stored != self.drafted());
+        let drafted = self.drafted();
+        let busy = !self.can_save(&drafted, cx);
+        let action = self.save_frame.capture(drafted, busy, window);
         let weak = cx.weak_entity();
         let save = Button::new(
             SAVE,
@@ -806,9 +854,12 @@ impl Render for HostCredentialsSection {
         )
         .tier(Tier::Primary)
         // Busy, not disabled, so a clicked Save keeps focus through its save (R-7P3DR), as the checkout folder's does.
-        .busy(self.saving || !self.catalog.is_loaded() || !dirty)
+        .busy(busy)
         .on_click(move |_, _, cx| {
-            let _ = weak.update(cx, |section, cx| section.save(cx));
+            let Some(shown) = action.shown() else {
+                return;
+            };
+            let _ = weak.update(cx, |section, cx| section.save(shown, cx));
         });
         div()
             .id("host-credentials")

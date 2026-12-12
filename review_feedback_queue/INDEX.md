@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-ssh-creds-adopt-races-save.md`](trailing-ssh-creds-adopt-races-save.md) — Adopting a new SSH host identity
-  does not take the host write lock, so an overlapping credential save can corrupt the adopted host's snapshot or
-  deliver pre-adoption credentials to the new machine (bucket uncertain).
-
 - [`trailing-ssh-creds-save-not-full-sync.md`](trailing-ssh-creds-save-not-full-sync.md) — Revoking or changing
   credentials assigned to an ordinary SSH host commits under WAL/NORMAL instead of FULL sync, so power loss can restore
   and re-deliver a revoked credential (bucket uncertain).
@@ -615,8 +611,8 @@ consequences.
 - [`trailing-module-manifests-under-declare.md`](trailing-module-manifests-under-declare.md) — GUI, helm, supervisor and
   proto manifests omit dependencies or product parts (some guarding credential, consent, direct-agent and
   session-identity promises), so `spec-for` does not route those rules to changes there. The missing GUI dependencies in
-  m01/f3 remain in hosts, focus, desktop and approvals. The remaining m03/f1 gaps are in terminal and store. Routing
-  also misses rules for launch comparisons, retired agents, Restart, slash menus and tunnels.
+  m01/f3 remain in focus, desktop and approvals. The remaining m03/f1 gaps are in terminal and store. Routing also
+  misses rules for launch comparisons, retired agents, Restart, slash menus and tunnels.
 
 - [`trailing-startup-sweep-approval-list-incomplete.md`](trailing-startup-sweep-approval-list-incomplete.md) — The root
   rule R-7NVTN requires maintainer approval for start-up sweeps and inter-process locks and lists those approved so far,

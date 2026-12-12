@@ -276,6 +276,7 @@ async fn a_malformed_host_choice_names_nothing_and_blocks_no_catalog_operation()
                     github_token_credential: Some("work".into()),
                     ..Default::default()
                 },
+                None,
             )
             .await
             .unwrap()

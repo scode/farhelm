@@ -736,9 +736,9 @@ async fn set_browser_permission(
     }
 }
 
-/// The request-size cap for `PUT /api/hosts/{id}/credentials`, far above any
-/// valid body: two base URLs of at most `BASE_URL_CAP` (2048) bytes each and
-/// three catalog names. A body never carries a token value, only names.
+/// The request-size cap for `PUT /api/hosts/{id}/credentials` allows for
+/// the installation identity, two base URLs of at most `BASE_URL_CAP`
+/// (2048) bytes each and three catalog names. No token values.
 pub(crate) const CREDENTIALS_BODY_LIMIT: usize = 16 * 1024;
 
 /// `PUT /api/hosts/{id}/credentials` — replace an ordinary SSH host's own
@@ -748,18 +748,20 @@ pub(crate) const CREDENTIALS_BODY_LIMIT: usize = 16 * 1024;
 /// Refused with a 4xx and nothing written: a body that does not decode
 /// (fixed text, like the recipe routes, so no decoder diagnostic quotes it),
 /// choices that fail the shared selection checks or name a credential the
-/// catalog does not hold with the right kind (400), the local host or an
-/// environment host (409, [`HostStoreError::CredentialsManaged`]), and an
-/// unknown host (404).
+/// catalog does not hold with the right kind (400), the local host, an
+/// environment host or a changed installation identity (409), and an
+/// unknown host (404). During Add, an ordinary SSH row can exist before
+/// it has a write lock or appears in the host list (R-1A68K). A save
+/// then gets 404 too. Once listed, the host can take choices even before
+/// first contact, with an explicit null for the still unknown identity.
 ///
-/// The host write lock covers only the reference checks, the commit, the
-/// update of the connection's selection snapshot and the event bump (the
-/// shape checks run before it), so the save serializes with the host's other
-/// registry writes but a slow host never holds them up: delivery runs after
-/// the lock is released, bounded by the helm's host reply bound counted from
-/// this handler's start (`crate::sessions::HOST_REPLY_BOUND`). A failed
-/// delivery does not undo the save; it is reported in the reply's
-/// `delivery_failure`.
+/// The host write lock covers the identity and reference checks, the
+/// commit, the update of the connection's selection snapshot and the event
+/// bump. Shape checks run before it. Adoption takes the same lock through
+/// publication (R-M6FBY). Delivery runs after release so a slow host never
+/// holds up registry writes. Its bound runs from this handler's start
+/// (`crate::sessions::HOST_REPLY_BOUND`). The reply reports a failed
+/// delivery in `delivery_failure` and the choices stay saved.
 ///
 /// Accepted gap (R-VWMFB): when that delivery gives up unfinished (its
 /// deadline passes while it waits for the host's delivery lock or the
@@ -785,16 +787,26 @@ pub(crate) async fn put_host_credentials(
         )
             .into_response();
     };
+    let expected_identity = save.expected_identity.clone();
     let credentials = match crate::credentials::StoredHostCredentials::saved(save) {
         Ok(credentials) => credentials,
         Err(reason) => {
             return http_error(HostStoreError::InvalidCredentials(reason).into());
         }
     };
-    let serialized = state.manager.host_write_lock(host).await;
+    let Some(serialized) = state.manager.host_write_lock(host).await else {
+        // No actor has made this host visible yet, or it was removed.
+        // Preserve the refusal for a managed row even before its first
+        // actor, but never race actor startup by saving without the lock.
+        return http_error(match registry_row(&state, host).await {
+            Ok(row) if !row.kind.has_own_credentials() => HostStoreError::CredentialsManaged.into(),
+            Ok(_) => HostStoreError::HostNotFound(host).into(),
+            Err(error) => error,
+        });
+    };
     let changed = match state
         .store
-        .save_host_credentials(host, credentials.clone())
+        .save_host_credentials(host, credentials.clone(), expected_identity)
         .await
     {
         Ok(changed) => changed,
@@ -3781,6 +3793,13 @@ mod tests {
         serde_json::json!({ "claude": null, "codex": null, "github_token_credential": null })
     }
 
+    /// The request names the installation the user chose credentials
+    /// for. That field is separate from the choices a listing returns.
+    fn credential_save(mut choices: Value, identity: Option<&str>) -> Value {
+        choices["expected_identity"] = serde_json::json!(identity);
+        choices
+    }
+
     /// Spec: `PUT /api/hosts/{id}/credentials` on an ordinary SSH host stores
     /// its choices, answers with the host view carrying them and no delivery
     /// failure, and lists them on the host; the catalog then names the host
@@ -3830,7 +3849,7 @@ mod tests {
             &harness,
             "PUT",
             &format!("/api/hosts/{host}/credentials"),
-            Some(choices.clone()),
+            Some(credential_save(choices.clone(), None)),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{text}");
@@ -3859,7 +3878,7 @@ mod tests {
             &harness,
             "PUT",
             &format!("/api/hosts/{host}/credentials"),
-            Some(serde_json::json!({})),
+            Some(credential_save(serde_json::json!({}), None)),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{text}");
@@ -3882,6 +3901,37 @@ mod tests {
             .await;
             assert_eq!(status, StatusCode::OK, "{name} is no longer chosen: {text}");
         }
+    }
+
+    /// A client must say which installation it chose, even before first
+    /// contact. Otherwise a request missing the check altogether could
+    /// silently authorize sending credentials to the first machine to answer.
+    #[farhelm_testtrace::test]
+    async fn a_host_credential_save_requires_the_identity_even_before_first_contact() {
+        let harness = lone_local_helm().await;
+        harness.fleet.take_down_next_host();
+        let host = add_ssh_host(&harness, "user@offline").await;
+        harness
+            .await_state(host, |state| state.phase() == "unreachable-reprobing")
+            .await;
+        create_credential(&harness, "gh", "github_token").await;
+        let row = listed_host(&harness, host).await;
+        assert_eq!(row["identity"], Value::Null);
+        assert_eq!(row["credentials"], no_credentials());
+
+        let (status, _, text) = call(
+            &harness,
+            "PUT",
+            &format!("/api/hosts/{host}/credentials"),
+            Some(serde_json::json!({ "github_token_credential": "gh" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+        assert_eq!(text, "could not read the host credentials request");
+        assert_eq!(
+            listed_host(&harness, host).await["credentials"],
+            no_credentials()
+        );
     }
 
     /// Spec (R-KRECB): saving credentials for an ordinary SSH host that is
@@ -3922,7 +3972,7 @@ mod tests {
             &harness,
             "PUT",
             &format!("/api/hosts/{host}/credentials"),
-            Some(choices.clone()),
+            Some(credential_save(choices.clone(), None)),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{text}");
@@ -3964,7 +4014,13 @@ mod tests {
             "github_token_credential": "gh",
         });
         let path = format!("/api/hosts/{host}/credentials");
-        let (status, _, text) = call(&harness, "PUT", &path, Some(kept.clone())).await;
+        let (status, _, text) = call(
+            &harness,
+            "PUT",
+            &path,
+            Some(credential_save(kept.clone(), None)),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK, "premise: a valid save: {text}");
 
         let endpoint = |token: &str| serde_json::json!({ "base_url": "https://llm.example", "token_credential": token });
@@ -3976,7 +4032,13 @@ mod tests {
             serde_json::json!({ "claude": { "base_url": "ftp://llm.example", "token_credential": null } }),
             serde_json::json!({ "github_token_credential": "Not A Name" }),
         ] {
-            let (status, _, text) = call(&harness, "PUT", &path, Some(refused.clone())).await;
+            let (status, _, text) = call(
+                &harness,
+                "PUT",
+                &path,
+                Some(credential_save(refused.clone(), None)),
+            )
+            .await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}: {text}");
             assert_eq!(
                 listed_host(&harness, host).await["credentials"],
@@ -3988,7 +4050,10 @@ mod tests {
             &harness,
             "PUT",
             &path,
-            Some(serde_json::json!({ "github_token_credential": "gh", "secret": "pasted" })),
+            Some(credential_save(
+                serde_json::json!({ "github_token_credential": "gh", "secret": "pasted" }),
+                None,
+            )),
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -4023,7 +4088,7 @@ mod tests {
             })
             .await
             .unwrap();
-        let choices = serde_json::json!({ "github_token_credential": "gh" });
+        let choices = credential_save(serde_json::json!({ "github_token_credential": "gh" }), None);
         for host in [local, sandbox] {
             let (status, _, text) = call(
                 &harness,
@@ -4120,7 +4185,9 @@ mod tests {
 
     /// Spec: adopting a new identity for an ordinary SSH host through
     /// `POST /api/hosts/{id}/adopt` resets its credential choices to none,
-    /// and the catalog stops naming it as a use.
+    /// and the catalog stops naming it as a use. A save for the previous
+    /// installation that reaches the write after adoption cannot restore
+    /// those choices. A fresh save for the adopted installation can.
     ///
     /// Why it matters (R-NQMYN): the choices said which tokens to hand one
     /// install; a new identity at the same address is a reinstall or another
@@ -4139,13 +4206,10 @@ mod tests {
             .expect("the host exists");
         harness.await_refreshed_as(host, "identity-before", 0).await;
         create_credential(&harness, "gh", "github_token").await;
-        let (status, _, text) = call(
-            &harness,
-            "PUT",
-            &format!("/api/hosts/{host}/credentials"),
-            Some(serde_json::json!({ "github_token_credential": "gh" })),
-        )
-        .await;
+        let path = format!("/api/hosts/{host}/credentials");
+        let choices = serde_json::json!({ "github_token_credential": "gh" });
+        let old = credential_save(choices.clone(), Some("identity-before"));
+        let (status, _, text) = call(&harness, "PUT", &path, Some(old.clone())).await;
         assert_eq!(status, StatusCode::OK, "{text}");
         assert_eq!(
             listed_credential(&harness, "gh").await["used_by_hosts"],
@@ -4177,6 +4241,23 @@ mod tests {
             listed_credential(&harness, "gh").await["used_by_hosts"],
             serde_json::json!([])
         );
+
+        harness.await_refreshed_as(host, "identity-after", 0).await;
+        let delivery = harness.state.provisioning.credential_delivery();
+        assert!(!delivery.snapshot_uses(host, "gh"));
+        let (status, _, text) = call(&harness, "PUT", &path, Some(old)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{text}");
+        assert_eq!(text, "The host identity changed.");
+        assert_eq!(
+            listed_host(&harness, host).await["credentials"],
+            no_credentials()
+        );
+        assert!(!delivery.snapshot_uses(host, "gh"));
+
+        let fresh = credential_save(choices, Some("identity-after"));
+        let (status, _, text) = call(&harness, "PUT", &path, Some(fresh)).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert!(delivery.snapshot_uses(host, "gh"));
     }
 
     /// Spec: a credential delivery warning the host shows (here, from a save
@@ -4196,12 +4277,7 @@ mod tests {
         let refused = "could not install the GitHub token";
         let path = format!("/api/hosts/{host}/credentials");
         let ((status, saved, text), slot) = tokio::join!(
-            call(
-                &harness,
-                "PUT",
-                &path,
-                Some(serde_json::json!({ "github_token_credential": "gh" })),
-            ),
+            call(&harness, "PUT", &path, Some(build_host_save())),
             async {
                 let (req_id, slot, _) = next_file_sync(&mut peer).await;
                 peer.send(&farhelm_proto::ControlMsg::Error {
@@ -4299,6 +4375,14 @@ mod tests {
         (harness, host, peer)
     }
 
+    /// Choose the fixture token for the installation in [`spliced_ssh_helm`].
+    fn build_host_save() -> Value {
+        credential_save(
+            serde_json::json!({ "github_token_credential": "gh" }),
+            Some("identity-build"),
+        )
+    }
+
     /// The next request the supervisor end receives, which must be a
     /// credential file sync: its request id, slot and content.
     async fn next_file_sync(
@@ -4332,12 +4416,7 @@ mod tests {
         create_credential(&harness, "gh", "github_token").await;
         let path = format!("/api/hosts/{host}/credentials");
         let ((status, saved, text), requests) = tokio::join!(
-            call(
-                &harness,
-                "PUT",
-                &path,
-                Some(serde_json::json!({ "github_token_credential": "gh" })),
-            ),
+            call(&harness, "PUT", &path, Some(build_host_save())),
             async {
                 let (req_id, slot, content) = next_file_sync(&mut peer).await;
                 peer.send(&farhelm_proto::ControlMsg::CredentialFileSynced { req_id })
@@ -4389,12 +4468,7 @@ mod tests {
         let mut bumps = harness.state.manager.events().subscribe();
         let path = format!("/api/hosts/{host}/credentials");
         let ((status, saved, text), slot) = tokio::join!(
-            call(
-                &harness,
-                "PUT",
-                &path,
-                Some(serde_json::json!({ "github_token_credential": "gh" })),
-            ),
+            call(&harness, "PUT", &path, Some(build_host_save())),
             async {
                 // Checked before each wait, after subscribing, so the save's
                 // bump still wakes it if it lands in between.
@@ -4433,12 +4507,7 @@ mod tests {
         let path = format!("/api/hosts/{host}/credentials");
         let started = tokio::time::Instant::now();
         let ((status, saved, text), (_, slot, _)) = tokio::join!(
-            rest_harness::within_reply_bound(call(
-                &harness,
-                "PUT",
-                &path,
-                Some(serde_json::json!({ "github_token_credential": "gh" })),
-            )),
+            rest_harness::within_reply_bound(call(&harness, "PUT", &path, Some(build_host_save()))),
             // Received and never answered.
             next_file_sync(&mut peer)
         );
@@ -4460,6 +4529,9 @@ mod tests {
     /// own state has already stopped being an identity mismatch — so the UI
     /// channel's re-read of the hosts collection on that bump cannot push the
     /// newly adopted identity sitting beside an offer to adopt it.
+    /// Adoption must still hold the host write lock here. Otherwise a
+    /// credential save can publish its old selection after adoption has
+    /// reset it, or adoption can forget a save for the new installation.
     ///
     /// The ordering is the entire content of this test, and the bug it
     /// closes is a loop rather than a cosmetic glitch: the top-level identity
@@ -4505,11 +4577,11 @@ mod tests {
             .await_state(host, |state| state.phase() == "identity-mismatch")
             .await;
 
-        // Every phase published to the feed from here on, recorded at the
-        // instant the invalidation goes out. A `Weak` because the closure
+        // The first bump is adoption's. Later ones can be the reconnect,
+        // which no longer needs the host write lock. A `Weak` because the closure
         // outlives nothing and the manager owns the events it is installed
         // on — a strong handle would be a cycle that never drops.
-        let seen: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         harness.manager.events().observe_bumps({
             let manager = std::sync::Arc::downgrade(&harness.manager);
             let seen = std::sync::Arc::clone(&seen);
@@ -4517,9 +4589,10 @@ mod tests {
                 if let Some(manager) = manager.upgrade()
                     && let Some(status) = manager.status(host)
                 {
-                    seen.lock()
-                        .expect("phase log poisoned")
-                        .push(status.state.phase().to_string());
+                    seen.lock().expect("phase log poisoned").push((
+                        status.state.phase().to_string(),
+                        held_locks(&manager, host).write,
+                    ));
                 }
             }
         });
@@ -4540,7 +4613,11 @@ mod tests {
              reconnect"
         );
         assert!(
-            !seen.contains(&"identity-mismatch".to_string()),
+            seen[0].1,
+            "adoption must serialize with credential saves through publication: {seen:?}"
+        );
+        assert!(
+            seen.iter().all(|(phase, _)| phase != "identity-mismatch"),
             "the state a client is woken to re-read must not still be offering the adoption it \
              was just told about: {seen:?}"
         );

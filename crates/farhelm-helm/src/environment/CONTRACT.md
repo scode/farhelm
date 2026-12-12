@@ -248,6 +248,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   `POST /api/hosts/{id}/podman-probe`; no read schedules one and nothing gates opening the launcher on them.
 - R-PD32Z: Each local and ssh host's `/api/hosts` entry carries `container_check`, and a check's start and end bump the
   fleet feed.
+- R-25TBR: Adopting a new installation releases the unused claim in the same transaction and invalidates cached and
+  in-flight checks before publishing.
 - R-A7P8K: Settings → Containers' leftover listing and Delete, and removing a host whose removal deletes its machine,
   answer within the host reply bound; late outcomes show in the next list read or the hosts list (in detail).
 - R-9W3V3: A leftover that has a host row is removed through the ordinary confirmed whole-host Delete, with its actor
@@ -902,6 +904,13 @@ collection.
 
 enforced_by:
 test:crates/farhelm-helm/src/ui_channel_tests.rs::a_container_check_reaches_the_connected_ui_when_it_starts_and_when_it_ends
+
+### R-25TBR: Adoption and the old claim
+
+Beyond R-H69T6.
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman_probe.rs::adoption_clears_the_previous_podman_check_and_unused_claim
 
 ### R-A7P8K: Bounded container replies
 

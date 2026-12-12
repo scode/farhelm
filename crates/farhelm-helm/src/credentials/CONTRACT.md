@@ -1,6 +1,6 @@
 +++
 summary = "Named write-only credential catalog and per-host credential delivery: immutable name and kind, revisions, recipe and ordinary SSH host references protecting deletion, host credential saves, nonsecret delivery stamps, slot ordering, connect-hook leases deciding which connections a replacement pushes to, secrets never in Debug, argv or logs."
-depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
+depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm-supervisor","crates/farhelm-supervisor/src/service"]
 implements = ["environments-credentials","environments-recipes","environments-containers","harness-codex","harness-claude","session-creation","sessions-restart","tensorlake-hosts","hosts-connection","hosts-ui","settings-and-preferences"]
 
@@ -90,8 +90,12 @@ R-..." adds only what this module does past that product rule.
 
 **Host credential saves**
 
-- R-M6FBY: `PUT /api/hosts/{id}/credentials` replaces an ordinary SSH host's choices under the host write lock, then
-  delivers after releasing it; a failed delivery is reported beside the saved host and never undoes the save.
+- R-M6FBY: `PUT /api/hosts/{id}/credentials` replaces an ordinary SSH host's choices. Cap the body at 16 KiB and check
+  its shape before locking (fixed 400 on decode failure, including an omitted identity). The installation identity seen
+  when editing began (explicit null if unknown) must match the registry at commit or the save writes nothing (409). The
+  host write lock serializes the save with adoption through publication. Deliver outside the lock and report failure
+  beside the saved host without undoing the save. See detail for validation, refusals (including 404 during Add) and
+  publication order.
 
 **When delivery runs**
 
@@ -121,14 +125,16 @@ R-..." adds only what this module does past that product rule.
   and holds it, with the tunnel lease, through Connected and serving until Suspend or Remove drops both; every connected
   ordinary SSH host holds one, and deliveries use the newest live lease's client.
 - R-VWMFB: A replacement pushes to every active lease, hooks not yet Connected included, using the connection's
-  nonsecret selection snapshot; pending recipe edits wait for a later connection. An ordinary SSH host's snapshot is its
-  stored choices, and its push re-reads them, sending nothing if they do not use the credential (accepted gap in
-  detail).
+  nonsecret selection snapshot. Pending recipe edits wait for a later connection. On ordinary SSH hosts, saves update
+  the snapshot in commit order under the host write lock. An older read cannot overwrite it. A replacement push re-reads
+  the stored choices under the delivery mutex and sends nothing if they no longer use the credential (ordering and
+  accepted gap in detail).
 - R-MWEF5: A hook that has not loaded its binding reads the committed replacement itself or reports its own delivery
   failure; a skipped push does not supersede that warning.
 - R-B4ZQZ: Dropping the final lease cancels in-progress pushes before their next transport poll; a new lifetime gets a
   new generation, so a push on the old one stays cancelled.
 - R-GNCXH: Host removal and identity adoption forget the host's retained delivery runtime state, warnings included.
+  Adoption does so before invalidating the host feed.
 - R-S8F1D: An ordinary SSH host Farhelm no longer reaches (removed; uninstalled, which keeps the data directory; or the
   old machine after the host's entry adopts another machine's identity) keeps the credential files Farhelm delivered in
   its supervisor's state directory until a helm connects that supervisor again and reconciles them (accepted).
@@ -307,13 +313,19 @@ test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_githu
 
 ### R-M6FBY: Saving a host's credentials
 
-The route is owned (R-97TAW), carries names only and caps its body at 16 KiB. It refuses with nothing written a body
-that does not decode (fixed text), choices that fail the shared selection checks or name a credential the catalog does
-not hold with the right kind (400), the local host or an environment host (409), and an unknown host (404).
+The route is owned (R-97TAW), names credentials without their values and caps its body at 16 KiB. It requires the
+installation identity from the start of editing (R-KRECB). Explicit null means the registry must still have no identity.
+A body that does not decode (including an omitted identity) gets a fixed 400. Invalid selections and missing or
+wrong-kind catalog references also get 400. The local host, an environment host or a changed identity get 409. An
+unknown host gets 404. That includes an ordinary SSH host whose row Add has written but whose write lock does not exist
+yet. The host is still invisible to clients and Add can still roll the row back (R-1A68K). Each refusal writes nothing.
 
-The host write lock covers the reference checks, the commit, the update of the connection's selection snapshot (R-VWMFB)
-and the host feed bump (the shape checks run before it), so the save serializes with the host's other registry writes,
-but delivery runs after the lock is released so a slow host never holds them up. Delivery is bounded by the host reply
+The host write lock covers the identity and reference checks in the write transaction, the commit, the update of the
+connection's selection snapshot (R-VWMFB) and the host feed bump. Shape checks run before it. Adoption holds the same
+lock through its reset, forgetting the old selection and publishing the change (R-NQMYN, R-GNCXH). A save that commits
+first is reset. A save for the old installation that arrives later cannot restore the choices.
+
+Delivery runs outside the lock so a slow host never holds up registry writes. Delivery is bounded by the host reply
 bound counted from the handler's start (R-VGMBW) and reads the stored choices itself (R-VWMFB) rather than taking them
 from the request. On an ordinary SSH host it skips Claude's onboarding seed and the legacy settings cleanup and never
 runs gh's Git setup, so it writes only Farhelm's own files in the supervisor's state directory (R-AHMF8).
@@ -321,6 +333,10 @@ runs gh's Git setup, so it writes only Farhelm's own files in the supervisor's s
 enforced_by:
 test:/crates/farhelm-helm/src/hosts.rs::an_ssh_hosts_credential_choices_save_and_block_deleting_what_they_name,
 test:/crates/farhelm-helm/src/hosts.rs::host_credential_saves_refuse_names_the_catalog_does_not_hold_with_that_kind,
+test:/crates/farhelm-helm/src/hosts.rs::a_host_credential_save_requires_the_identity_even_before_first_contact,
+test:/crates/farhelm-helm/src/hosts.rs::adopting_a_new_identity_resets_the_hosts_credential_choices,
+test:/crates/farhelm-helm/src/hosts.rs::an_adoption_settles_the_hosts_state_before_it_invalidates,
+test:/crates/farhelm-helm/src/manager.rs::adoption_preserves_concurrent_retirement_when_revival_fails,
 test:/crates/farhelm-helm/src/hosts.rs::only_ordinary_ssh_hosts_take_credential_choices, review
 
 ### R-HK5RP: When delivery converges

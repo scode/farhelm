@@ -3011,14 +3011,17 @@ impl SshFixture {
         }
     }
 
-    /// Commit the host's choices to the store: Claude and Codex as API
-    /// endpoints with token `work`, GitHub as `git-work`, each only when asked
-    /// for. Only the commit, which leaves the connection's selection snapshot
-    /// as it was; [`Self::save`] is the whole of what the host route does
-    /// before it delivers.
+    /// Commit against the identity seen at setup, leaving the connection's
+    /// selection snapshot alone. Use [`Self::save`] to update both as the
+    /// host route does before delivery. When selected, Claude and Codex use
+    /// API endpoints with token `work` and GitHub uses `git-work`.
     async fn choose(&self, claude: Option<&str>, codex: bool, github: bool) {
         self.store
-            .save_host_credentials(self.row.id, Self::choices(claude, codex, github))
+            .save_host_credentials(
+                self.row.id,
+                Self::choices(claude, codex, github),
+                self.row.host_identity.clone(),
+            )
             .await
             .unwrap();
     }
@@ -5023,6 +5026,7 @@ impl TakeOverFixture {
                     github_token_credential: Some("git-work".into()),
                     ..Default::default()
                 },
+                None,
             )
             .await
             .unwrap();
