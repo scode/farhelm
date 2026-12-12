@@ -1,6 +1,6 @@
 //! A switch over helm configuration: a choice of the helm's behind a route of its own that answers and takes
-//! `{enabled}`, read once per opening and saved at once. Agent trust's switches ([`super::agent_trust`]) and Checkouts'
-//! spare switch ([`super::checkouts`]) are this kind of control; what they share lives here.
+//! `{enabled}`, read once per opening and saved at once. Agent trust, hook setup and Checkouts' spare switch share this
+//! state. The two agent opt-ins also share [`Configured::consent_switch`].
 //!
 //! The section reads the switch's route when it is first shown in an opening, and the switch is unavailable rather
 //! than shown off until that read answers (R-FPC4P: a failed settings read never counts as an off switch). A flip saves
@@ -9,12 +9,14 @@
 //! helm's reason under the switch ([`failure`]). Nothing is retried or read back.
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
-use gpui::{App, Div, Stateful};
+use gpui::{App, Div, ElementId, Stateful, Window};
 
 use super::choices;
+use crate::components::{Checkbox, HoverHelp, Role};
 use crate::drafts::Draft;
 use crate::host_text::{HostSentence, HostText};
 use crate::operations::{Command, Work};
+use crate::prompt::ActionFrame;
 
 /// `PUT` of `path` with `{enabled}`, the save of a [`Configured`] switch. A path that does not build is the caller's
 /// failed save, as for any command.
@@ -60,7 +62,7 @@ struct EnabledReply {
     enabled: bool,
 }
 
-/// What the section knows of a configuration switch's choice (an agent's trust, the spare switch).
+/// What the section knows of a configuration switch's choice, independently of a pending save.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Known {
     /// The read has not answered.
@@ -113,6 +115,35 @@ impl Configured {
     /// Whether the switch takes a toggle: only once the choice is known.
     pub(super) fn available(&self) -> bool {
         matches!(self.known, Known::Read(_))
+    }
+
+    /// A press can change trust or hook setup only once the user has seen this agent's switch with its current
+    /// value and availability. GPUI can redraw a refused opt-in as off to dispatch Space while the user still sees
+    /// on. Inverting that newly drawn value would turn an attempt to opt out into another opt-in.
+    pub(super) fn consent_switch(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        tooltip: &'static str,
+        on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Checkbox {
+        let checked = self.shown();
+        let available = self.available();
+        let frame = window.use_keyed_state((ElementId::from(id), "consent"), cx, |_, _| {
+            ActionFrame::default()
+        });
+        let toggle = frame.update(cx, |frame, _| frame.capture(!checked, available, window));
+        Checkbox::new(id, label, HoverHelp::tooltip(tooltip), Role::Switch)
+            .switch()
+            .checked(checked)
+            .value_unknown(!available)
+            .on_toggle(move |_, window, cx| {
+                if let Some(&enabled) = toggle.shown() {
+                    on_toggle(enabled, window, cx);
+                }
+            })
     }
 }
 

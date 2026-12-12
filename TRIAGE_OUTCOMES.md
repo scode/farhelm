@@ -1,19 +1,5 @@
 # Triage outcomes
 
-## trailing-agent-trust-switch-acts-on-unshown-state.md
-
-- Outcome: `fix code`.
-- Assessment: In an agent’s Settings, press Space to turn trust off while a refused save still looks on. The next save
-  can turn it on instead. Confirmed in the GUI. Space inverts the newly drawn value before it appears. A refusal clears
-  the busy flag, so the second save can go through. R-DT3YT and R-TS3VJ favor the visible value, though R-5NHH8 allows
-  some early input.
-- Decision: Ignore the press until the switch shows the value it would change. The maintainer requires “a gate on actual
-  complexity”.
-- Completion criteria: Use the hook switch’s check for a displayed, available choice. Test Space before and after the
-  reversal appears. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
-  plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/visible-control-actions.md`.
-
 ## trailing-bulk-replace-before-first-report-drained.md
 
 - Outcome: `fix code`.

@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-agent-trust-switch-acts-on-unshown-state.md`](trailing-agent-trust-switch-acts-on-unshown-state.md) — After
-  the helm refuses an agent trust save, a Space press in the moment before the reverted switch is drawn can turn
-  workspace trust on against the state the user saw; be7cfc065c bound only the hook switch to its shown state.
-
 - [`trailing-bulk-replace-before-first-report-drained.md`](trailing-bulk-replace-before-first-report-drained.md) — A
   marked-bar Restart/Replace pressed within about a second (up to two with the report watcher off) of an agent's first
   report and exit, or reaching a queued row hidden from the list, starts over a session that could have resumed; bucket
@@ -673,8 +669,8 @@ consequences.
 - [`trailing-module-manifests-under-declare.md`](trailing-module-manifests-under-declare.md) — GUI, helm, supervisor and
   proto manifests omit dependencies or product parts (some guarding credential, consent, direct-agent and
   session-identity promises), so `spec-for` does not route those rules to changes there. The missing GUI dependencies in
-  m01/f3 remain in hosts, focus, desktop and approvals. Routing also misses rules for launch comparisons, retired
-  agents, Restart, slash menus and tunnels.
+  m01/f3 remain in hosts, focus, desktop and approvals. The remaining m03/f1 gaps are in templates, terminal and store.
+  Routing also misses rules for launch comparisons, retired agents, Restart, slash menus and tunnels.
 
 - [`trailing-startup-sweep-approval-list-incomplete.md`](trailing-startup-sweep-approval-list-incomplete.md) — The root
   rule R-7NVTN requires maintainer approval for start-up sweeps and inter-process locks and lists those approved so far,

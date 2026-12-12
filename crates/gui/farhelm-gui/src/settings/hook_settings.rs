@@ -3,9 +3,7 @@
 use gpui::{App, Div, FocusHandle, ParentElement as _, Styled as _, Window, div, px};
 
 use super::{card, choices, configured};
-use crate::components::{Checkbox, HoverHelp, Role};
 use crate::hook_setup::HookAgent;
-use crate::prompt::ActionFrame;
 
 pub(super) const LABEL: &str = "Set up conversation hooks on all hosts";
 pub(super) const TOOLTIP: &str = "Let Farhelm install its conversation hooks in this agent's configuration whenever it starts the agent";
@@ -17,6 +15,8 @@ pub(super) struct HookSwitch {
     pub(super) read_started: bool,
 }
 
+/// The agent's hook setup opt-in and its consequences stay in one click target. The hint preference has its own
+/// switch and can change independently.
 pub(super) fn row(
     agent: HookAgent,
     switch: &HookSwitch,
@@ -25,13 +25,6 @@ pub(super) fn row(
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    let checked = switch.state.shown();
-    let available = switch.state.available();
-    // A refusal can reverse the switch during a keyboard redraw. Only a shown state can authorize all-hosts setup.
-    let frame = window.use_keyed_state(("hook-consent", agent.index()), cx, |_, _| {
-        ActionFrame::default()
-    });
-    let toggle = frame.update(cx, |frame, _| frame.capture(!checked, available, window));
     let contents = div()
         .flex()
         .items_start()
@@ -53,18 +46,12 @@ pub(super) fn row(
         .flex_col()
         .gap(px(6.))
         .child(
-            Checkbox::new(agent.id(), LABEL, HoverHelp::tooltip(TOOLTIP), Role::Switch)
-                .switch()
+            switch
+                .state
+                .consent_switch(agent.id(), LABEL, TOOLTIP, on_toggle, window, cx)
                 .content(contents)
                 .accessible_description(format!("{} {}", agent.consent(), agent.removal()))
-                .checked(checked)
-                .value_unknown(!available)
-                .focus(&switch.focus)
-                .on_toggle(move |_, window, cx| {
-                    if let Some(&enabled) = toggle.shown() {
-                        on_toggle(enabled, window, cx);
-                    }
-                }),
+                .focus(&switch.focus),
         )
         .children(configured::failure(
             agent.error_id(),

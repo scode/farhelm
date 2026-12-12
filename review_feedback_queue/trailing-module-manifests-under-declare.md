@@ -271,7 +271,7 @@ proposed_drop: none.
 
 possible_cover: the spec-for check warning prints it; nothing else known.
 
-### Settings, templates, terminal and store CONTRACT manifests under-declare `depends`
+### Templates, terminal and store CONTRACT manifests under-declare `depends`
 
 Reviewer record `m03/f1` (finding, narrowed); location: crates/gui/farhelm-gui/src/templates/CONTRACT.md:3.
 
@@ -291,10 +291,6 @@ their own CONTRACT that are missing from the caller's `depends`:
   (terminal/set.rs:668,1658,2301), `crate::desktop::linux_title_bar::content_area` (terminal/disclosure.rs:158,180;
   terminal/drag_notice.rs:203), `crate::desktop::title_band` (terminal/text_size.rs:43), `crate::hosts::identity::tint`
   (terminal/attached.rs:2610).
-- settings: `crate::desktop::updates` (settings/app.rs:26; settings.rs:660,941,1344), `crate::update_readout` and
-  `crate::whats_new` (desktop-claimed; settings/app.rs:27, settings/choices.rs:499),
-  `crate::terminal::tunnels::ask_consent` (settings.rs:1464), `crate::session_list::age` (settings/recipes.rs:103,
-  settings/tensorlake_sandboxes.rs:73).
 - store (depends: helm-client, gui_api, components, layers): `crate::focus` (operations.rs:76,1101: the moved-on test
   R-51X61 in store/CONTRACT.md relies on), `crate::actions` (focus-claimed; session.rs:55,218
   `actions::reset_key_capture`), `crate::terminal::attached::OpenStream` (session.rs:61). Verify: grep `crate::<module>`
