@@ -50,8 +50,9 @@
 //! - **Delete** (stored templates only) sends `DELETE /api/templates/{name}` at once, unsaved edits or not (R-F116A:
 //!   "Template Delete is immediate"). Its label is decided from the stored template when the footer is drawn: one that
 //!   fails today's save rules says "Delete permanently", since Undo restores through the ordinary save, which the helm
-//!   would refuse. The press carries out the kind its label said ([`DeleteKind`]). Once the helm has deleted it, the
-//!   dialog drops the editor and offers Undo ([`Ended::Deleted`]); a refusal is said in the status line.
+//!   would refuse. The enabled button must have appeared for this editor, stored name and [`DeleteKind`] together
+//!   (R-95N90). On success the dialog drops the editor and offers Undo for ordinary deletions ([`Ended::Deleted`]).
+//!   A refusal goes in the status line.
 
 use std::collections::HashMap;
 
@@ -80,6 +81,7 @@ use crate::host_text::{HostSentence, HostText};
 use crate::launcher::draft::RunsOn;
 use crate::launcher::request::Recipes;
 use crate::operations::{Command, OpKey, Outcome, Work};
+use crate::prompt::ActionFrame;
 use crate::session;
 use crate::theme::{self, Palette, metrics};
 
@@ -179,8 +181,8 @@ pub(super) enum Ended {
 
 /// Which Delete the footer offers for the stored template, decided when it is drawn: an ordinary one, which offers
 /// Undo, or "Delete permanently" for a stored template that fails today's save rules, whose Undo the helm would refuse.
-/// The press carries out the kind its label said (R-NNAQK: "The label the user saw decides"), never one worked out
-/// again when the press is handled: a GPUI handler belongs to the frame that drew it, so it holds the drawn kind.
+/// The label the user saw decides (R-NNAQK). A later edit of the same stored name can change the next label,
+/// but must never change the Undo promise of a press on this one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DeleteKind {
     Restorable,
@@ -237,6 +239,9 @@ pub(super) struct Editor {
     /// The last stored definition and its delete label. Draft edits redraw the
     /// footer but need not reparse the stored definition's command placeholders.
     stored_delete: Option<(LaunchTemplate, DeleteKind)>,
+    /// Delete can keep keyboard focus across editors. Each editor owns its action so even reopening the same
+    /// name requires the new editor to show its Delete before a key can act.
+    delete_frame: ActionFrame<(String, DeleteKind), bool>,
     /// The text inputs of the fields the draft sets, and of its name. The Custom permission words live only in theirs,
     /// as typed: the draft holds them parsed, or none while they do not parse, and an input is put back to the draft's
     /// words only when its own text would not parse to them, so a half-typed quote stays as typed.
@@ -302,6 +307,7 @@ impl Editor {
             baseline,
             draft,
             stored_delete: None,
+            delete_frame: ActionFrame::default(),
             inputs: HashMap::new(),
             add_open: false,
             add_focus: cx.focus_handle().tab_stop(true),
@@ -873,7 +879,7 @@ impl Editor {
     /// The editor's write in flight settled. A save that succeeded makes the draft as sent the new baseline and the
     /// stored template this editor holds; a refused one puts the helm's words in the status line and keeps the draft
     /// for correction. A rename goes on to its next step, or stops with its step's words, the old template kept. Once
-    /// nothing is in flight the inputs take edits again, and focus stays where it is (on Save, which kept it). A
+    /// nothing is in flight the inputs take edits again, and focus stays on Save unless the user moved it. A
     /// deletion that succeeded is handed to the dialog, which drops this editor.
     pub(super) fn settled(&mut self, outcome: Outcome, cx: &mut Context<TemplatesDialog>) -> Ended {
         let Some(writing) = self.writing.take() else {
@@ -1004,6 +1010,7 @@ impl Editor {
         bindings: &Bindings,
         catalog: Option<&[LaunchCatalogModel]>,
         weak: &WeakEntity<TemplatesDialog>,
+        window: &Window,
         cx: &mut Context<TemplatesDialog>,
     ) -> AnyElement {
         let palette = theme::palette(cx);
@@ -1109,7 +1116,7 @@ impl Editor {
                 "Fields not shown are left as is. Another template can supply choices this one leaves out.",
                 palette,
             ))
-            .child(self.footer(busy, weak, palette, cx))
+            .child(self.footer(busy, weak, palette, window, cx))
             .into_any_element()
     }
 
@@ -1260,6 +1267,7 @@ impl Editor {
         busy: bool,
         weak: &WeakEntity<TemplatesDialog>,
         palette: &Palette,
+        window: &Window,
         cx: &App,
     ) -> impl IntoElement {
         let (pad_y, pad_x) = metrics::DIALOG_FOOTER_PAD;
@@ -1309,6 +1317,7 @@ impl Editor {
         // Duplicate, for a stored template only, before Save, as the old footer ordered them.
         let duplicate = self.previous.is_some().then(|| {
             let weak = weak.clone();
+            let name_focus = name_focus.clone();
             Button::new(
                 "templates-duplicate",
                 "Duplicate",
@@ -1328,11 +1337,12 @@ impl Editor {
                 });
             })
         });
-        // A click can still reach this frame's footer after the list has opened another editor. The stored name and
-        // Delete kind identify the action the footer offered together.
+        // GPUI can redraw to dispatch Enter while the user still sees a busy Delete. Capture availability too,
+        // since a save can finish without changing either the stored name or the label.
         let delete = self.previous.clone().map(|name| {
             let weak = weak.clone();
             let kind = self.delete_kind(cx);
+            let action = self.delete_frame.capture((name, kind), !busy, window);
             let (label, help) = match kind {
                 DeleteKind::Restorable => (
                     "Delete",
@@ -1347,7 +1357,14 @@ impl Editor {
                 .tier(Tier::Danger)
                 .busy(busy)
                 .on_click(move |_, window, cx| {
-                    let _ = weak.update(cx, |dialog, cx| dialog.delete_editor(&name, kind, window, cx));
+                    let (Some((name, kind)), Some(field)) = (action.shown(), name_focus.as_ref()) else {
+                        return;
+                    };
+                    let _ = weak.update(cx, |dialog, cx| {
+                        if dialog.is_open_editor(field, cx) {
+                            dialog.delete_editor(name, *kind, window, cx);
+                        }
+                    });
                 })
         });
         band.children(duplicate).children(delete).child(save)

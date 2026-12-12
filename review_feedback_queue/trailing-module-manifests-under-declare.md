@@ -271,22 +271,18 @@ proposed_drop: none.
 
 possible_cover: the spec-for check warning prints it; nothing else known.
 
-### Templates, terminal and store CONTRACT manifests under-declare `depends`
+### Terminal and store CONTRACT manifests under-declare `depends`
 
-Reviewer record `m03/f1` (finding, narrowed); location: crates/gui/farhelm-gui/src/templates/CONTRACT.md:3.
+Reviewer record `m03/f1` (finding, narrowed); location: crates/gui/farhelm-gui/src/terminal/CONTRACT.md:3.
 
-Reviewer's TLDR: No user-visible effect. A spec reader or the routing tool would believe these GUI areas do not rely on
-the session list, the desktop/title-band module, the hosts module, the session pane, the focus coordinator or each
-other, so a change to those modules' contracts (for example the session list's Delete-busy check or the focus
-coordinator's moved-on test) is not routed to the reviewers of the areas that call them.
+Reviewer's TLDR: No user-visible effect. Missing dependencies keep reviewers from seeing contracts the code relies on,
+including the session list's Delete-busy check and the focus coordinator's moved-on test.
 
 `.agents/spec-compliance-review.md`, "Checks beyond the verdicts" (Manifest honesty), asks each manifest to declare "the
 dependencies it uses"; `scripts/spec-for` routes a module's reviewers to the CONTRACT of each module it `depends` on
 (scripts/spec-for:93), so an omission removes that routing. Production (non-test) calls at the tip into modules with
 their own CONTRACT that are missing from the caller's `depends`:
 
-- templates: `crate::desktop::title_band` (templates/armed.rs:61), `crate::session_pane::details`
-  (templates/armed.rs:64).
 - terminal: `crate::session_list::menu::skips_questions` and `crate::session_list::delete::busy`
   (terminal/set.rs:668,1658,2301), `crate::desktop::linux_title_bar::content_area` (terminal/disclosure.rs:158,180;
   terminal/drag_notice.rs:203), `crate::desktop::title_band` (terminal/text_size.rs:43), `crate::hosts::identity::tint`

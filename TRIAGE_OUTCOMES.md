@@ -719,21 +719,6 @@
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: planned in `plans/queue/link-and-tunnel-consent.md`.
 
-## trailing-template-delete-after-save.md
-
-- Outcome: `fix code`.
-- Assessment: Save a template while switching to another and Tab to busy Delete. Enter or Space just as Save finishes
-  can delete the next template before you see it. Confirmed. Both editors reuse the focused button. The key redraws the
-  new handler before presentation, so the name check passes. R-NNAQK and R-95N90 require the displayed deletion kind.
-  R-5NHH8 complicates same-kind cases.
-- Decision: Require the name, kind of deletion and enabled button to have appeared together. The maintainer requires “a
-  gate on actual complexity”.
-- Completion criteria: Require the enabled button, editor, saved name and deletion kind to have appeared together. Test
-  switching, renaming and repairing after Save without changing focus policy. If execution reveals significant
-  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
-  line-count gate.
-- Execution: planned in `plans/queue/visible-control-actions.md`.
-
 ## trailing-checkpoint-permission-details.md
 
 - Outcome: `fix code`.

@@ -1,8 +1,8 @@
 +++
 summary = "Launch templates in the GUI: one dispatcher for every origin, row search shared by the switcher and launcher, sequences and armed capture, batch application to the launcher's draft, save as template, the Templates dialog editor."
-depends = ["crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store"]
-wire_depends = ["crates/farhelm-helm/src/ui_channel"]
-implements = ["templates","templates-quick-launch","launcher-composer","keyboard-focus","desktop-chrome-and-ui","session-creation","settings-and-preferences","harness-shells","harness-cursor","harness-grok","launch-agent-options","helm-connection","hosts-ui","checkouts","environments-sandbox-sessions","environments-containers","launcher-flow","sessions-lifecycle"]
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/approvals","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-input-mapping"]
+wire_depends = ["crates/farhelm-helm/src/launches","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/ui_channel"]
+implements = ["templates","templates-quick-launch","launcher-composer","keyboard-focus","desktop-chrome-and-ui","session-creation","settings-and-preferences","harness-shells","harness-cursor","harness-grok","launch-agent-options","helm-connection","hosts-ui","checkouts","environments-sandbox-sessions","environments-containers","launcher-flow","sessions-lifecycle","destructive-consent","harness-custom","security"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/templates.rs"
@@ -54,9 +54,10 @@ to this module. The eligibility fold `stacked_quick_launch_eligible` is the prot
   another template's name is refused, never overwriting.
 - R-TZWDV: The editor checks a new or changed name against the pushed templates collection; while it is unavailable or
   not yet received, a new name cannot be proven free and save is refused.
-- R-95N90: Delete judges the stored template, not the draft: one failing the shape rules says "Delete permanently" with
-  no Undo; otherwise Undo lasts about ten seconds and refuses a taken name; a press carries out the kind its drawn label
-  said.
+- R-95N90: Delete acts only after the enabled button and its label appeared together for the same editor and stored
+  name. The dialog must have no write of its own in flight at the press. The shown label decides Undo even across
+  same-name edits. Stored templates that fail the shape checks get "Delete permanently" with no Undo. Otherwise Undo
+  lasts about ten seconds and refuses a taken name.
 - R-AH1B8: Accepted gap: a template Delete with no usable reply reports that deletion may have happened, clears Undo and
   refreshes only the list; there is no lost-reply reconciliation.
 - R-DP1WE: The delete-undo notice and its timer belong to the mounted Templates dialog, with a generation so an earlier
@@ -154,12 +155,24 @@ enforced_by: test:editor_tests.rs::a_new_name_is_refused_while_the_templates_are
 Beyond R-F116A and R-NNAQK: Delete checks the stored snapshot, not the unsaved draft, against the existing template
 shape rules. If it fails, the control says "Delete permanently" and deletion clears any Undo. Otherwise Delete retains
 the stored template client-side for about ten seconds; undo freshly reads the names before restoring and refuses a taken
-name. The Delete button's handler holds the kind its drawn label said (`DeleteKind` in `editor.rs`), since a GPUI
-handler belongs to the frame that drew it, so a press can never carry out a kind whose label the user did not see.
+name.
+
+Delete acts only after the editor, stored name, deletion kind and enabled button were presented together. At the press
+the same editor must still be open on that stored name and the dialog must have no write of its own in flight. A handler
+drawn with a changed label ignores presses until that label appears (R-TS3VJ). A press reaching the shown footer deletes
+the current revision under that name with the Undo promise of the label the user saw, even if another writer changed the
+template in the meantime (R-NNAQK).
 
 Why: The ordinary save path could not restore a snapshot that fails the shape rules.
 
 enforced_by: test:leave_tests.rs::a_template_failing_save_rules_is_deleted_permanently,
+test:leave_tests.rs::delete_waits_for_the_editor_opened_after_save,
+test:leave_tests.rs::delete_waits_for_the_saved_name_after_rename,
+test:leave_tests.rs::delete_waits_for_the_enabled_button_after_save,
+test:leave_tests.rs::delete_waits_for_the_repaired_template_after_save,
+test:leave_tests.rs::delete_waits_for_the_new_label_after_an_external_repair,
+test:leave_tests.rs::delete_waits_for_the_reopened_editor_even_with_the_same_name,
+test:leave_tests.rs::the_label_the_user_saw_decides_the_undo,
 test:leave_tests.rs::undo_refuses_a_taken_name_and_keeps_a_spaced_one
 
 ### R-AH1B8: A Delete with no usable reply
