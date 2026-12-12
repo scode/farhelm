@@ -16,10 +16,11 @@
 //! then ends with the tunnel hint, which says that a plain click opens the address on this Mac and Cmd-click through a
 //! tunnel ([`super::tunnels`]). A hyperlink's panel keeps its warning and adds the hint after it.
 //!
-//! The panel is the click's safeguard: a click opens the hyperlink only while the panel is fully visible. It records
-//! its hitbox and the window's content area every frame ([`Drawn`]); its owner reads that at the click. It
-//! takes no focus and holds nothing that does: it is a non-focusing popover the layer manager draws on top, anchored to
-//! a zero-width element the terminal draws by the pointer.
+//! A click opens the hyperlink only while the panel is fully visible. It records its hitbox and the window's
+//! content area every frame ([`Drawn`]). In both the terminal and a directly integrated agent's transcript,
+//! the user must also have had a chance to see the tunnel hint before pressing either way (R-SZ05K, R-99F5K).
+//! The layer manager draws the panel on top as a non-focusing popover, anchored to a zero-width element
+//! by the pointer.
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -65,7 +66,8 @@ pub(super) fn mark_style(palette: &Palette) -> HighlightStyle {
     }
 }
 
-/// What this disclosure recorded at paint. A new disclosure starts without a witness from any earlier frame.
+/// Each new disclosure gets its own record. In particular, replacing the hint for the same URL must leave
+/// the old hint's presentation callback holding only the old record.
 pub(crate) type Drawn = Rc<Cell<Option<DrawnPanel>>>;
 
 /// The panel's geometry and its place in the frame's hitbox order. The hitbox lets the layer manager check that
@@ -77,6 +79,10 @@ pub(crate) struct DrawnPanel {
     pub(crate) bounds: Bounds<Pixels>,
     pub(super) area: Bounds<Pixels>,
     hitbox: HitboxId,
+    /// GPUI can paint the tunnel hint to dispatch a modifier change before the user sees it.
+    /// Set on each new hint's first paint and kept across repaints until [`crate::prompt::when_shown`]
+    /// acknowledges that disclosure. A replacement gets its own [`Drawn`] and starts over.
+    awaiting_presentation: bool,
 }
 
 /// What blocked the click. An absent or clipped panel has the old "not visible" explanation, even when a cover
@@ -121,16 +127,18 @@ impl Hidden {
 }
 
 /// The disclosure must fit inside the window's content area and remain uncovered in the last rendered frame.
-/// Checking the hitbox itself keeps a retained record from an earlier frame from admitting a click.
+/// Checking the hitbox itself keeps a retained record from an earlier frame from admitting a click. A tunnel
+/// hint needs its first presentation too. The owner saves this result at mouse down, before the press can
+/// close the panel, so a presentation before mouse up cannot admit an early click.
 pub(crate) fn visibility(drawn: &Drawn, window: &Window) -> Result<(), Hidden> {
     let panel = drawn.get().ok_or(Hidden::NotVisible)?;
     if !fits(panel.bounds, panel.area) {
         return Err(Hidden::NotVisible);
     }
     match crate::layers::pointer_covers(panel.hitbox, window) {
-        Some(false) => Ok(()),
+        Some(false) if !panel.awaiting_presentation => Ok(()),
         Some(true) => Err(Hidden::Covered),
-        None => Err(Hidden::NotVisible),
+        Some(false) | None => Err(Hidden::NotVisible),
     }
 }
 
@@ -173,14 +181,34 @@ pub(super) fn surface(id: &'static str, window: &Window, cx: &App) -> Stateful<D
 
 /// Witness the whole card, borders included. An absolute child of the card itself would start inside the border.
 /// The parent layer prepaints its blocker first, so the transparent probe only sees later blockers.
-pub(super) fn witnessed(panel: impl IntoElement, drawn: Drawn) -> impl IntoElement {
+/// Only a card with a tunnel hint needs the presentation callback. File panels and ordinary program
+/// hyperlinks still use the painted frame alone.
+pub(super) fn witnessed(
+    panel: impl IntoElement,
+    drawn: Drawn,
+    tunnel_hint: bool,
+) -> impl IntoElement {
     let recorder = canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal).id,
         move |bounds, hitbox, window, _| {
+            // Ask once on the hint's first paint. Further paints can update the hitbox before the callback
+            // runs, so acknowledge the hint without restoring the geometry from that first frame.
+            let previous = drawn.get();
+            if tunnel_hint && previous.is_none() {
+                let drawn = drawn.clone();
+                crate::prompt::when_shown(window, move |_| {
+                    if let Some(mut panel) = drawn.get() {
+                        panel.awaiting_presentation = false;
+                        drawn.set(Some(panel));
+                    }
+                });
+            }
             drawn.set(Some(DrawnPanel {
                 bounds,
                 area: crate::desktop::linux_title_bar::content_area(window),
                 hitbox,
+                awaiting_presentation: previous
+                    .map_or(tunnel_hint, |panel| panel.awaiting_presentation),
             }))
         },
     )
@@ -388,7 +416,7 @@ impl DisclosureView {
                     .mt(px(4.))
                     .child(hint)
             }));
-        witnessed(panel, self.drawn.clone()).into_any_element()
+        witnessed(panel, self.drawn.clone(), self.hint.is_some()).into_any_element()
     }
 }
 

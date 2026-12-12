@@ -146,9 +146,6 @@ consequences.
 - [`trailing-approval-previous-run.md`](trailing-approval-previous-run.md) — After Restart, an approval can show a
   command or diff from the previous run.
 
-- [`trailing-tunnel-before-presentation.md`](trailing-tunnel-before-presentation.md) — With consent already granted,
-  Cmd-click can open a remote page before its destination appears on screen.
-
 - [`trailing-tunnel-mixed-gestures.md`](trailing-tunnel-mixed-gestures.md) — Changing Control mid-click on a Mac can
   combine two separate gestures into one unintended tunnel open.
 

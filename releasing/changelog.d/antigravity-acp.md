@@ -56,8 +56,9 @@ editor follow the terminal text size, and the transcript is a tab stop you can s
 A web address or file path in a reply stays one link even if the agent formats part of it as bold or inline code. An
 address or path that contains or touches a visible escape such as `<U+202E>` stays plain text.
 
-For a `localhost` link in a reply, the Mac app refuses both a plain click and a Cmd-click until it knows where the
-session runs and, for a remote session, has shown the host and port. It explains why the link couldn’t open.
+For a `localhost` link in a reply, the Mac app refuses both plain clicks and Cmd-clicks until it knows where the
+session runs. In a remote session, the preview showing the host and port must already be on screen when you press
+the mouse button. If you click too soon, Farhelm explains why the link didn’t open.
 
 The 4,096-byte limit for tunneling a `localhost` link applies to the address as printed, just as in a shell tab. If the
 full destination won’t fit in the preview, Farhelm refuses the click.
