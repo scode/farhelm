@@ -31,6 +31,16 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Plan decisions to revisit
 
+- **Revisit limiting Antigravity conversation IDs to 128 bytes.** On 2026-12-12 the landing monitor answered the
+  `agent-launch-and-mode` plan's block on your behalf. Farhelm repeats an Antigravity (ACP) session's conversation ID in
+  every prompt, so a very long ID (which the agent may return at startup or Restart, though none has been seen in
+  practice) can make a batch of held prompts too large to send, leaving a session that cannot be reopened after a
+  disconnect or supervisor restart. The monitor chose to apply the 128-byte limit `/clear` already uses when opening or
+  resuming a conversation: setup fails visibly on a longer ID, older saved sessions stay readable with their
+  transcripts, and a saved session already over the limit refuses further work and shows which prompts remain unsent.
+  The alternative was sending held prompts in smaller batches, which keeps such sessions working but needs new rules for
+  prompt order, cancellation and `/clear` while part of a batch waits. Plan: `plans/queue/agent-launch-and-mode.md`.
+
 - **Revisit approving the Grok Build 2.x Restart evidence rules.** On 2026-12-12 the landing monitor answered the
   `grok-build` plan's block on your behalf. To reopen a Grok Build 2.x session's own conversation on Restart, Farhelm
   must verify the saved conversation and the process that reported it before stopping the agent, and 2.x saves and
