@@ -119,10 +119,9 @@ macro_rules! bound {
 pub enum DirectAgentOutput {
     /// The session's current state and the most recent transcript that fits, sent first on every attach.
     Snapshot(DirectAgentSnapshot),
-    /// A prompt the supervisor sent the agent, as it sent it: the user's own, or a launch's initial prompt. It comes
-    /// when the prompt goes to the agent, followed by that turn's `TurnStarted`; a prompt the supervisor holds until
-    /// the agent is free is in the snapshot's `queued_prompts` until then, with no event of its own. A viewer clears
-    /// its matching `sending…` slot when it sees this, live or replayed.
+    /// A prompt as sent to the agent, including a launch's initial prompt. The supervisor echoes the prompt when
+    /// it goes to the agent, immediately followed by its `TurnStarted`. A load can also replay past prompts
+    /// without starting turns (R-6A50T).
     UserPrompt {
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -244,9 +243,9 @@ pub struct DirectAgentSnapshot {
     /// Every permission request still waiting for an answer, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_permissions: Vec<PermissionRequest>,
-    /// Prompts the supervisor accepted and holds until the agent is free (a turn is running, or the session is not
-    /// ready yet), oldest first. Each goes to the agent, and its `UserPrompt` comes, when the agent can take it. A
-    /// viewer whose prompt's fate a reconnect cut off finds it here rather than calling it unsent.
+    /// Prompts the supervisor still holds, oldest first. Discarding a prompt produces no `UserPrompt` event,
+    /// so a discard requires a fresh snapshot even if the conversation stays open (R-6A50T). See R-A70GF for
+    /// how the editor handles a send missing from both this list and the transcript.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queued_prompts: Vec<QueuedPrompt>,
     /// The most recent transcript events that fit, oldest first. Never holds a snapshot or a phase change.
@@ -713,9 +712,9 @@ pub enum DirectAgentInput {
     SetConfigOption { option_id: String, value: String },
     /// Switch the agent's mode.
     SetMode { mode_id: String },
-    /// Replace the conversation with a fresh one on the agent that is already running: the user's `/clear`. It
-    /// carries nothing and names no way of doing it (R-119V8): the supervisor's driver decides whether and how its
-    /// agent can start a fresh conversation now, and refuses it as it refuses any input it cannot act on (R-HCKBW).
+    /// A fieldless request to discard held prompts on a ready run and open a fresh conversation if possible (R-119V8).
+    /// A discard alone counts as accepting the input. See R-BWGME for the driver's rules and R-QHC43 for
+    /// the editor's handling of `/clear`.
     NewConversation,
 }
 

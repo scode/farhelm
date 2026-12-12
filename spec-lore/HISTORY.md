@@ -1139,6 +1139,17 @@ retired: R-1F3HD
 
 retired: R-0TFT7
 
+- 2026-12-11 (R-ATSYP, R-QHC43, R-0STE1): the maintainer approved discarding waiting prompts on each built-in `/clear`,
+  without confirmation, even if the new conversation is refused or fails. A prompt queued for the old conversation could
+  otherwise go to the new one without its context. The app discards on dispatch and the supervisor on receipt by the
+  ready driver. A disconnect between the two can leave the host's prompts in place, and recovery before a checkpoint can
+  bring them back. Each side reports what it discarded. A send that could have been discarded and is missing on reattach
+  stays out of the editor. R-0STE1 now says explicitly that the ready cue starts over when a new conversation opens.
+  Source is the approved `acp-clear-queue` plan.
+- 2026-12-12 (R-QHC43): the summary now also says the menu row warns about the discard and each side reports how many
+  prompts and attachment references it discarded, duties only the detail had stated; no change of meaning; source: the
+  landing spec-compliance review of the `acp-clear-queue` plan, fixed by the landing monitor
+
 ## Agent CLI
 
 - 2026-09-28 (R-DQY5W): the maintainer confirmed that command lines are not secret from agents under the read-side

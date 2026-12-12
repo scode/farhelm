@@ -23,8 +23,8 @@ reclaim do with agent hosts.
 **Viewers**
 
 - R-05KGH: A viewer's snapshot and its receiver of later events are taken under one lock; a re-adoption replaces the
-  state and the event channel together, ending every receiver of the old one, and a transcript replay or a conversation
-  clear replaces the channel.
+  state and the event channel together, ending every receiver of the old one, and a transcript replay, a conversation
+  clear or its discard of a nonempty supervisor queue replaces the channel.
 
 **The checkpoint body**
 
@@ -95,12 +95,15 @@ that attached during the replay keep their receivers.
 
 A conversation clear (R-BWGME) empties the transcript in the step that takes the agent's answer naming the new
 conversation, and replaces the channel in that step too, so the events the step adds (the new conversation's metadata)
-reach only viewers attached after it. Until that answer, and when the clear does not happen, viewers keep their
-receivers.
+reach only viewers attached after it. Discarding a nonempty queue replaces the channel too, even if the conversation
+stays. Held rows are snapshot state. A discarded prompt will never have a delivery event to remove its row. Otherwise
+viewers keep their receivers until that answer and on a refusal.
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_readoption_ends_its_viewers,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_phase_reaches_viewers_through_snapshots_and_live_changes_alone,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_transcript_replay_ends_the_viewers_attached_before_it,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_transcript_keeps_only_the_openings_discard_counts,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_that_does_not_happen_keeps_the_transcript_and_its_viewers,
 review
@@ -229,13 +232,12 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_direct_agent_starts_streams_an
 ### R-4TAK1: Orderly stop
 
 Closing a runtime ends its connection only; the host keeps the agent running and its output in its journal for the next
-supervisor (R-1PMHJ). No final checkpoint is needed: every message the runtime sends is in an accepted checkpoint before
-its bytes go out (R-650Q4), and the next runtime rebuilds the same state by replaying the output after the stored
-checkpoint, so a final checkpoint would only shorten that replay. Closing waits, up to the stop's deadline, for each
-runtime to let go of its host; one whose host has gone holds nothing already. The stop sets `stopping` under the session
-map's lock before it closes anything, so a create or Restart that publishes a runtime afterwards must close it at
-publication (`publishable_direct`), as `publishable` does for a terminal host; otherwise that runtime would hold the
-host past the stop.
+supervisor (R-1PMHJ). Every message the runtime sends is in an accepted checkpoint before its bytes go out (R-650Q4).
+The next runtime replays output after the stored checkpoint. An input change missing from that checkpoint, including a
+queue discard, can be lost. Closing waits, up to the stop's deadline, for each runtime to let go of its host; one whose
+host has gone holds nothing already. The stop sets `stopping` under the session map's lock before it closes anything, so
+a create or Restart that publishes a runtime afterwards must close it at publication (`publishable_direct`), as
+`publishable` does for a terminal host; otherwise that runtime would hold the host past the stop.
 
 enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart, review
 

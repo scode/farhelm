@@ -89,10 +89,10 @@ pub(crate) enum OutboundKind {
     PermissionAnswer,
     /// The user's cancel of a turn.
     Cancel,
-    /// The user's request for a fresh conversation (`/clear`): the
-    /// mid-run `session/new`. Not [`OutboundKind::Protocol`], although it
-    /// is protocol bookkeeping, because the user asked for it and must hear
-    /// when it is lost (R-650Q4). Written from checkpoint format 2 on.
+    /// The mid-run `session/new` requested by `/clear`. Discarding prompts
+    /// alone sends no message (R-BWGME). Unlike [`OutboundKind::Protocol`],
+    /// it is the user's request and its loss calls for a warning (R-650Q4).
+    /// Written from checkpoint format 2 on.
     NewConversation,
     /// A step setting up the fresh conversation a clear opened (Guarded's
     /// mode, a carried model or effort). Protocol bookkeeping, but its own
@@ -155,8 +155,13 @@ pub(crate) struct Effects {
     /// included, before this step's events, so they are the first of the
     /// new conversation's, and every viewer attaches again for a snapshot
     /// of it (`CONTRACT.md`, R-ZE9PQ). Set only once the agent named the
-    /// new conversation: a clear the agent refused leaves everything shown.
+    /// new conversation. A refused opening keeps the old transcript.
     pub(crate) fresh_transcript: bool,
+    /// A `/clear` discarded at least one held prompt (R-BWGME). No live
+    /// event can remove its row, so viewers need a snapshot even if the
+    /// conversation stays. The removal can also be lost before the host
+    /// accepts a checkpoint, even when nothing went to the agent (R-650Q4).
+    pub(crate) discarded_prompts: bool,
 }
 
 /// The two ends of replaying a conversation's history into the transcript
@@ -199,7 +204,8 @@ pub(crate) enum DriverPhase {
     /// conversation the user asked for mid-run (`/clear`) is being opened
     /// and set up: the session stays Idle through it (no Running flicker,
     /// no checkout-preparation notices, never an early end), though the
-    /// driver holds prompts until the new conversation is ready.
+    /// driver holds prompts until the new conversation is ready unless a
+    /// later `/clear` discards them.
     Ready,
     /// The run failed to start, for good: the handshake or the session could
     /// not be opened, a named start or a Restart could not continue its
@@ -251,8 +257,9 @@ pub(crate) trait DirectAgentDriver: Send {
     fn on_line(&mut self, line: &[u8], plan: &LaunchPlan, now_ms: u64, out: &mut Effects);
     /// What the user did in the direct surface (or a prompt delivered for
     /// another agent). An `Err` is a refusal the viewer is told about, with
-    /// nothing sent. `plan` is the run's launch plan, which a fresh
-    /// conversation (`/clear`) opens and sets up from again.
+    /// nothing sent or discarded. A `/clear` that only discards queued
+    /// prompts succeeds so the runtime applies and checkpoints the change.
+    /// A fresh conversation opens and sets up from the same launch `plan`.
     fn on_input(
         &mut self,
         input: DirectAgentInput,
@@ -288,15 +295,13 @@ pub(crate) trait DirectAgentDriver: Send {
     /// Where the protocol session stands: [`DriverView::phase`] without
     /// building the rest of the view, for the runtime's per-line checks.
     fn phase(&self) -> DriverPhase;
-    /// The prompts accepted and held until the agent can take them (a turn
-    /// runs, or the session is still opening), oldest first.
+    /// Prompts still waiting for the agent, oldest first (R-6A50T).
     ///
-    /// Every accepted prompt is either sent, with its `UserPrompt` and
-    /// `TurnStarted`, or listed here until it is; one that can never be sent
-    /// leaves the list with a warning notice. A viewer's snapshot lists
-    /// these (R-6A50T), so a viewer whose prompt's fate a reconnect cut off
-    /// finds it; a re-adoption compares them with the restored driver's to
-    /// tell the user about prompts the stored checkpoint missed.
+    /// A prompt leaves on delivery (`UserPrompt` and `TurnStarted`), on a
+    /// failure that prevents delivery, or when `/clear` discards it. Only
+    /// delivery has a live event naming the prompt. A re-adoption compares
+    /// this list with the restored driver's to warn about queued additions
+    /// the stored checkpoint missed.
     fn queued_prompts(&self) -> Vec<QueuedPrompt>;
     fn view(&self) -> DriverView;
     /// This driver was just restored, by the runtime of a supervisor that

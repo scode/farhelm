@@ -228,18 +228,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   the agent starts. The argument comes from `opencode_model_argument` in `crates/farhelm-helm/src/launches.rs`. Plan:
   `plans/queue/opencode-model-choice.md`.
 
-- **Make `/clear` in ACP sessions clear queued prompts.** Follow up on `acp-slash-commands` (#5279, #5280, #5281) so
-  `/clear` clears queued prompts instead of refusing or letting them slip into the new conversation. Why it was not done
-  in that plan: the plan itself explicitly specified refusing `/clear` on the supervisor while prompts are queued
-  (`R-BWGME`, `crates/farhelm-supervisor/src/direct_agent/acp.rs::new_conversation_refusal`), on the rationale that a
-  queued prompt belongs to the conversation the user is looking at and clearing under it would drop it or send it into a
-  fresh conversation that lacks its context. Separately, the desktop app holds its own local prompt queue
-  (`DirectAgentView::queued` in `crates/gui/farhelm-gui/src/direct_agent/view.rs`) apart from the supervisor's queue
-  (`AcpState::queued`), and `run_slash` sends `DirectAgentInput::NewConversation` without checking or clearing
-  `self.queued`, so if a turn ends right as `/clear` goes out, a locally queued prompt can flush straight into the new
-  conversation. Handle both queues coherently (and settle whether a refused or failed `/clear` preserves or drops queued
-  prompts). Plan: `plans/queue/acp-clear-queue.md`.
-
 - **Close the brief Escape / Ctrl+C dead window in ACP sessions.** Between the supervisor relaying a prompt and the
   turn-start event reaching the desktop app, `DirectAgentView::cancel_turn` sees `self.transcript.turn().is_none()` and
   drops Escape or Ctrl+C in an empty editor (a second press works once the turn starts). This window predates

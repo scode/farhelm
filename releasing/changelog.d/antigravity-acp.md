@@ -56,12 +56,17 @@ editor follow the terminal text size, and the transcript is a tab stop you can s
 The cursor starts on the same line as the `›` prompt mark. When the prompt wraps or you press Shift+Enter, the next
 line starts under the first character.
 
-Typing `/` at the start of a prompt opens a menu of commands above the editor: `/clear` starts a new conversation,
+Typing `/` at the start of a prompt opens a menu above the editor. Farhelm's `/clear` discards queued prompts and
+starts a new conversation if the agent is idle and ready.
 `/model` and `/effort` list the agent's models and efforts and switch to the one you pick, and the commands the agent
 offers follow, each sent as a prompt. The line under the editor shows the current model and effort beside the mode.
 (Added by the plan `acp-slash-commands`.)
 
-Caveat: `/clear` is refused while the agent is working, while its question is waiting or while prompts are queued.
+Farhelm discards waiting prompts without asking, even if the agent is busy, a question is open or starting the new
+conversation fails. The app discards its queue when it sends `/clear`. The host discards its own when it processes
+the command. If the connection drops, prompts on the host may still go through. Uploaded files stay on the host
+and attachments in the editor stay there.
+
 `/clear`, `/model` and `/effort` are not queued like prompts: while the session is reconnecting, one is refused with a
 note and stays in the editor; the agent's own commands queue as prompts do. There is no `/mode` command yet. A model
 or effort picked with `/model` or `/effort` lasts until the agent stops: `/clear` keeps it, but Restart starts again from

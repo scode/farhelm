@@ -36,6 +36,12 @@ cited rule; nothing here is a current rule.
   unnamed Restart tells a conversation not yet captured apart from one the capture refuses, naming the captured one for
   the latter; and a carried setting is judged against options the agent reports after the clear opened; source: plan
   acp-slash-commands, PR 2 review.
+- 2026-12-11 (R-BWGME, R-D4659, R-S4ME6, R-ZE9PQ, R-05KGH, R-650Q4, R-4TAK1): each `/clear` on a ready run discards the
+  prompts still queued when the driver takes it. Discarding on the agent's answer or on adoption would also lose later
+  prompts. A nonempty discard refreshes viewers even if the conversation stays, since a discarded prompt has no delivery
+  event to remove its row. The counts survive an immediate switch in the same runtime. A discard alone requests a
+  checkpoint. Until the host accepts it a replacement can bring the prompts back, so a live replacement warns the user
+  to check the queue before clearing again. Source is the `acp-clear-queue` plan.
 
 ## The agent's phase
 

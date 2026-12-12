@@ -125,3 +125,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-11 (R-XJGTX): the summary now also says the text size shortcut never reaches the prompt editor, an obligation
   only the detail had stated; no change of meaning; source: the landing spec-compliance review of the
   `acp-prompt-alignment` plan, fixed by the landing monitor
+- 2026-12-11 (R-A70GF, R-F20D9, R-P8XKC, R-89Q4W, R-51AQN): dispatching the built-in `/clear` discards locally queued
+  prompts before a turn ending can send them. The app reports that loss separately from upload warnings and uncertain
+  sends. An outstanding send still waits for its echo or a snapshot. If missing on reattach it may itself have been
+  discarded, so the app names it even beside an empty editor and leaves it out of the draft. A picked row can disappear
+  while the draft says `/clear`. Running the built-in in place of another pick would now lose work. The app refuses that
+  substitution and also refuses a missing agent `/clear` pick before completion, when Enter could send a partial command
+  and its chips. The warning goes away if the row returns. Source is the `acp-clear-queue` plan and its review.

@@ -40,7 +40,8 @@ copy holds, and how a row's links are found and followed.
 
 - R-51AQN: The slash menu, a never-focus popover above the ask bar and editor, opens only on a user edit of a one-line
   `/` draft, reads its rows from the draft and holds its highlight by row; Escape closes it until the next edit.
-  Built-ins never queue, and `/clear` keeps the chips (rest in detail).
+  Built-ins never queue. Dispatching `/clear` discards locally queued prompts with a visible note and keeps the editor's
+  chips (withdrawn or hidden agent choice and feedback in detail).
 
 **Keys, attachments, drafts and copy**
 
@@ -89,8 +90,9 @@ conversation's earlier prompts, which begin no turn, so read as a prompt sent it
 never comes, or the launch prompt, whose `TurnStarted` comes before the move to ready opens the gate.
 
 The gate also stays closed while a snapshot shows prompts the supervisor holds for the agent's next turn
-(`DirectAgentSnapshot::queued_prompts`): they go first, and each leaves the held list when its `UserPrompt` comes. While
-the agent starts, a `UserPrompt` settles a held prompt only once its `TurnStarted` follows: one without (a load's
+(`DirectAgentSnapshot::queued_prompts`): they go first, and each leaves the held list when its `UserPrompt` comes,
+unless a clear discards it and a fresh snapshot replaces the list (R-BWGME). Dispatch alone never releases the gate.
+While the agent starts, a `UserPrompt` settles a held prompt only once its `TurnStarted` follows: one without (a load's
 replay, R-6A50T) is history, and taking a held prompt with the same text off the list would let the gate open while the
 supervisor still holds it.
 
@@ -99,6 +101,7 @@ and `turn_pending` do not close the gate, as the supervisor ends the open turn t
 request does, turn or no turn, since the user answers it first. One prompt in flight still keeps the order.
 
 enforced_by: test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
+test:tests.rs::clear_keeps_the_send_gate_until_the_snapshot_settles_it,
 test:tests.rs::a_queue_of_two_waits_for_each_turn_even_when_its_start_comes_late,
 test:tests.rs::a_replayed_prompt_while_starting_does_not_hold_the_queue,
 test:tests.rs::a_launch_turn_before_ready_holds_the_queue_until_it_ends,
@@ -255,8 +258,9 @@ test:tests.rs::tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_
 Beyond R-QHC43: the menu is a never-focus popover (R-RWZ0K) of option rows, so the editor keeps focus and every key, and
 a click on a row leaves focus in the editor (R-1A6DV). It opens above one element holding the ask bar and the editor,
 capped to the room above it (R-JARBF), so it never covers a waiting request's details or options (R-N40W8), not even in
-the frame where a request's arrival raises the ask bar. Where not one row fits it is not drawn: Enter, Tab and the
-arrows then treat it as closed, and Escape closes it as it would a drawn menu. It closes when the editor goes (an inert,
+the frame where a request's arrival raises the ask bar. Where not one row fits it is not drawn. Enter, Tab and the
+arrows then treat it as closed, except that Enter refuses a hidden agent `/clear` pick and never runs Farhelm's `/clear`
+in place of another hidden pick. Escape closes it as it would a drawn menu. It closes when the editor goes (an inert,
 failed, lost or ended surface).
 
 It opens only on the user's own edit that leaves a one-line draft starting with `/`, with that edit's mark (R-35JH4). A
@@ -273,19 +277,27 @@ R-TVR0D), and Enter or a click runs it. A choice the typed filter names exactly 
 by the precedence Enter with the menu closed also uses, so the choice Tab completed is the one sent. The highlight is
 held by the row's identity, never its index: the agent changing its rows never moves it to another; a completed choice
 or agent command stays the pick until the next edit or arrow; once the picked row is withdrawn nothing is highlighted,
-and Enter reads the typed text as with the menu closed. A history walk and a prompt put back after a reattach show a
-leading `/word` that holds an invisible or direction-changing character escaped, as Tab writes a command's name, whether
-or not the agent still advertises it; an entry already in that spelling stays as it is, since escaping is not
-idempotent. Escape records a dismissal that holds until the next edit; the draft is not empty, so it never drops a
-queued prompt or cancels the turn (R-DBDAA).
+and Enter reads the typed text as with the menu closed. Two exceptions apply to both withdrawn and hidden picks. Enter
+refuses the agent's `/clear` even if the draft is still a partial filter like `/cl`. It also refuses to run Farhelm's
+`/clear` in place of any other pick (for example, `/clear` typed and the agent's `/clearer` picked). Keep the draft,
+chips and queue intact and ask the user to choose again. The refusal ends when the pick is shown again or the user
+edits, chooses another row or dismisses the menu.
+
+A history walk and a prompt put back after a reattach show a leading `/word` that holds an invisible or
+direction-changing character escaped, as Tab writes a command's name, whether or not the agent still advertises it; an
+entry already in that spelling stays as it is, since escaping is not idempotent. Escape records a dismissal that holds
+until the next edit; the draft is not empty, so it never drops a queued prompt or cancels the turn (R-DBDAA).
 
 A built-in (`/clear`, `/model <choice>`, `/effort <choice>`) runs only while the surface is live and connected (not
 ended, failed, lost or inert) and the agent is ready, and is never queued as a prompt is: while it is not, the draft
 stays and a note says why. Each of them acts on the agent's protocol session, which a starting agent does not have yet,
 so while it starts the note asks the user to try again once it is ready. A running turn does not hold a built-in back;
-the supervisor refuses a `/clear` mid-turn (R-BWGME). An agent's own command and any other `/` text are prompts, queued
-as any prompt is. `/clear` keeps the attachment chips for the next prompt and follows the newest rows, so the cleared
-conversation opens at its bottom; a snapshot alone never sets following (R-Q76YA).
+the supervisor refuses to open a new conversation mid-turn but still discards prompts it holds (R-BWGME). Dispatch
+discards the local queue before a turn ending can flush it. The menu names that loss and a note counts local discards
+including attachments, warns of discard on receipt at the agent, and stays visible across stream refreshes separately
+from upload and uncertain-send notices. An agent's own command and any other `/` text are prompts, queued as any prompt
+is. `/clear` keeps the attachment chips for the next prompt and follows the newest rows, so the cleared conversation
+opens at its bottom; a snapshot alone never sets following (R-Q76YA).
 
 enforced_by: test:tests.rs::typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type,
 test:tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
@@ -294,6 +306,14 @@ test:tests.rs::escape_closes_the_menu_and_keeps_the_draft_and_the_turn,
 test:tests.rs::the_menu_opens_above_the_editor_and_any_waiting_request,
 test:tests.rs::a_restored_draft_and_a_history_walk_do_not_open_the_menu,
 test:tests.rs::clear_asks_for_a_new_conversation_and_keeps_the_attachments,
+test:tests.rs::the_clear_menu_warns_about_discard_before_the_cut,
+test:tests.rs::clear_counts_and_an_uncertain_send_stay_visible_beside_an_upload_failure,
+test:tests.rs::clear_discards_waiting_prompts_before_the_turn_can_finish,
+test:tests.rs::a_refused_clear_keeps_the_queue_and_the_upload_warning,
+test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin,
+test:tests.rs::a_withdrawn_agent_clear_never_runs_the_builtin,
+test:tests.rs::a_missing_agent_clear_never_submits_the_partial_draft,
+test:tests.rs::a_withdrawn_agent_command_never_falls_back_to_clear,
 test:tests.rs::a_built_in_command_waits_for_a_ready_agent_with_a_note,
 test:tests.rs::a_value_command_waits_for_a_ready_agent_rather_than_being_refused,
 test:tests.rs::an_ordinary_reattach_keeps_a_scrolled_up_reader_where_they_were,

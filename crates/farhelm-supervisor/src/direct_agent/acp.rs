@@ -36,8 +36,9 @@
 //!    answers. `session/cancel` answers every pending request as cancelled,
 //!    as ACP requires of a client.
 //! 5. **A fresh conversation** (`/clear`, [`DirectAgentInput::NewConversation`]):
-//!    while the session is idle (no turn, no permission request, no queued
-//!    prompt, no unanswered setting change), a `session/new` opens a new
+//!    once ready, discard the prompts still queued here, even if the
+//!    conversation stays. Only while idle (no turn, permission request,
+//!    unanswered setting change or other clear) does `session/new` open a new
 //!    conversation on the running agent ([`Phase::Clearing`]). It is not a
 //!    second startup: the session stays Idle, the initial prompt is never
 //!    sent again, and a refusal or an answer naming no new conversation
@@ -51,13 +52,13 @@
 //!    the `session/new` itself), Guarded's mode and the model and effort
 //!    the old conversation had are applied to it one at a time, as at
 //!    startup, each judged against the configuration when it comes due;
-//!    prompts sent meanwhile wait for that. Guarded failing here
-//!    fails the run, as at startup (R-3CZP5). The YOLO latch is the run's
-//!    and stays.
+//!    prompts sent meanwhile wait for that unless a later `/clear`
+//!    discards them. Guarded failing here fails the run, as at startup
+//!    (R-3CZP5). The YOLO latch is the run's and stays.
 //!
 //! A prompt that arrives while the agent cannot take it waits in a short
-//! queue and goes, oldest first, as soon as it can. When the agent cannot
-//! take one depends on the adapter
+//! queue and, unless discarded, goes oldest first as soon as it can.
+//! When the agent cannot take one depends on the adapter
 //! ([`AcpAdapter::takes_prompt_mid_turn`], copied into the session's meta
 //! when it opens and kept across a fresh conversation): an agent that takes
 //! prompts only between turns waits for the open turn to end; one that
@@ -79,14 +80,16 @@
 //! agent's process is left to the session's lifecycle verbs (Stop,
 //! Restart, Replace, Delete), as after any failed start.
 //!
-//! Everything the driver remembers is [`AcpState`], which a checkpoint
-//! carries whole: pending request IDs in both directions, the permission
-//! requests waiting for an answer (with the agent's own JSON-RPC IDs, so an
+//! A checkpoint carries [`AcpState`] whole. That includes pending
+//! request IDs in both directions, the permission requests waiting
+//! for an answer (with the agent's own JSON-RPC IDs, so an
 //! answer given after a supervisor restart still reaches the request it
 //! answers), the turn in progress, the queued prompts and the YOLO latch.
 //! The latch is kept as saved through every restore; only a supervisor
 //! restart may clear it, never set it
 //! ([`DirectAgentDriver::after_supervisor_restart`], R-P951M).
+//! The counts for a fresh transcript stay in this driver only. A restore
+//! cannot infer them from the prompts still waiting for that opening.
 
 use std::collections::VecDeque;
 
@@ -132,9 +135,8 @@ pub(crate) const MAX_PENDING_PERMISSIONS: usize = 8;
 /// snapshot keeps for its state.
 pub(crate) const MAX_PENDING_PERMISSION_BYTES: usize = 256 * 1024;
 
-/// The most prompts that wait for the running turn to end. The desktop app
-/// queues its own; this queue is for prompts delivered by other agents and
-/// for a prompt that arrives while the session is still starting.
+/// The limit here applies to every prompt held at the supervisor (R-D4659),
+/// including one the desktop app sent before it knew the agent had to wait.
 pub(crate) const MAX_QUEUED_PROMPTS: usize = 16;
 
 /// The most bytes the queued prompts take together, JSON-encoded as a
@@ -172,7 +174,7 @@ const METHOD_NOT_FOUND: i64 = -32601;
 
 // ---- State --------------------------------------------------------------------
 
-/// The ACP driver's whole state, as a checkpoint carries it. Part of
+/// The ACP driver's checkpointed state. Part of
 /// checkpoint formats 1 and 2: frozen, so a field is never changed or
 /// removed, and a new variant of one of its enums is a new format
 /// (`super::checkpoint`; format 2 added [`Phase::Clearing`] and
@@ -250,9 +252,9 @@ enum Phase {
     /// opened ([`Call::NewConversation`] out), or set up from
     /// [`AcpState::startup`] once the agent named it. Status reads it as
     /// [`DriverPhase::Ready`], so the session stays Idle; unlike `Ready`,
-    /// prompts are held until it ends, so none reaches the new conversation
-    /// before Guarded's mode, and none the old one after the user cleared
-    /// it. Never the launch's own opening, which is `Opening` and
+    /// prompts still queued wait until it ends, so none reaches the new
+    /// conversation before Guarded's mode applies. Never the launch's own
+    /// opening, which is `Opening` and
     /// `Configuring`. Added in checkpoint format 2.
     Clearing,
 }
@@ -559,6 +561,37 @@ struct AcpPermissionOption {
 pub(crate) struct AcpDriver {
     state: AcpState,
     adapter: &'static dyn AcpAdapter,
+    /// Counts to repeat if the outstanding `session/new` replaces the
+    /// transcript before the viewer sees the discard (R-BWGME). Each
+    /// opening starts its own count. A restored driver knows only what
+    /// the checkpoint held, so it never infers a discard from the queue.
+    opening_discards: DiscardCounts,
+}
+
+/// Only the counts may follow a clear into a fresh conversation. The
+/// discarded prompts and their upload paths belong to the old one.
+#[derive(Default)]
+struct DiscardCounts {
+    prompts: usize,
+    attachments: usize,
+}
+
+impl DiscardCounts {
+    /// Distinguish these from the desktop's own discard. The files stay
+    /// on the host even when no prompt refers to them (R-AR0S4).
+    fn notice(&self) -> String {
+        let Self {
+            prompts,
+            attachments,
+        } = *self;
+        let prompt = if prompts == 1 { "prompt" } else { "prompts" };
+        let attachment = if attachments == 1 {
+            "attachment"
+        } else {
+            "attachments"
+        };
+        format!("Discarded {prompts} queued {prompt} at the agent ({attachments} {attachment}).")
+    }
 }
 
 impl AcpDriver {
@@ -567,6 +600,7 @@ impl AcpDriver {
         AcpDriver {
             state: AcpState::new(),
             adapter,
+            opening_discards: DiscardCounts::default(),
         }
     }
 
@@ -673,7 +707,11 @@ impl AcpDriver {
                 return Err("a pending permission request with an unbounded id".to_string());
             }
         }
-        Ok(AcpDriver { state, adapter })
+        Ok(AcpDriver {
+            state,
+            adapter,
+            opening_discards: DiscardCounts::default(),
+        })
     }
 
     /// Mint the next request ID, recording what the request is for.
@@ -1174,20 +1212,17 @@ impl AcpDriver {
 
     // ---- A fresh conversation (`/clear`) -----------------------------------------
     //
-    // R-BWGME: a viewer's `NewConversation` opens a new conversation in the
-    // running agent, on a path of its own: the phase is `Clearing`, never a
-    // startup phase, so status stays Idle and nothing of the launch (the
-    // handshake, the initial prompt) runs again.
+    // The queue discard takes effect at the request (R-BWGME). If the
+    // request also opens a conversation, `Clearing` keeps the session
+    // Idle without repeating the handshake or the launch prompt.
 
-    /// Why a fresh conversation cannot be opened now, if it cannot: the
-    /// refusal the viewer is shown (R-HCKBW), with nothing sent.
+    /// What prevents opening a fresh conversation now. A ready run can
+    /// still discard the prompts it holds (R-BWGME).
     ///
-    /// Only an idle, ready session clears. A turn, a permission request or
-    /// a queued prompt belongs to the conversation the user is looking at;
-    /// clearing under it would drop it or carry it into a conversation that
-    /// never saw what it refers to. An unanswered mode or setting change is
-    /// the old conversation's too, and its late answer would be applied to
-    /// the new one's settings.
+    /// A turn and a permission request belong to the conversation the user
+    /// sees. A late answer to a mode or setting change would be applied
+    /// to the wrong conversation. Name a pending question even during a
+    /// turn so the user can see what the agent is waiting for.
     fn new_conversation_refusal(&self) -> Option<&'static str> {
         match &self.state.phase {
             Phase::Ready => {}
@@ -1197,31 +1232,80 @@ impl AcpDriver {
                 return Some("the agent's session is not ready");
             }
         }
-        if self.state.turn.is_some() {
-            Some("the agent is working on a turn; cancel it or wait for it to end first")
-        } else if !self.state.permissions.is_empty() {
-            Some("the agent is waiting for a permission answer")
-        } else if !self.state.queued.is_empty() {
-            Some("prompts are waiting for the agent")
+        if !self.state.permissions.is_empty() {
+            Some("the agent is waiting for a permission answer. Try /clear again when idle")
+        } else if self.state.turn.is_some() {
+            Some("the agent is working on a turn. Try /clear again after it ends")
         } else if !self.state.requests.is_empty() {
-            Some("the agent has not answered earlier changes yet")
+            Some(
+                "the agent has not answered earlier changes yet. Try /clear again after it answers",
+            )
         } else {
             None
         }
     }
 
-    /// Ask the agent for a fresh conversation: `session/new` with the
-    /// launch's working directory and instructions (`_meta`), as the launch
-    /// opened its own, but on its own path ([`Call::NewConversation`]), so
-    /// nothing of startup runs again.
-    fn start_new_conversation(&mut self, plan: &LaunchPlan, out: &mut Effects) {
+    /// Each `/clear` discards only what is waiting at this input step.
+    /// The launch prompt has its own startup step, and a prompt already
+    /// handed to the runtime for delivery is beyond recall (R-650Q4).
+    ///
+    /// Return a refusal only when neither part could run. The runtime
+    /// ignores effects on error, so a discard alone must succeed too.
+    fn clear(&mut self, plan: &LaunchPlan, out: &mut Effects) -> Result<(), String> {
+        let refusal = self.new_conversation_refusal();
+        if let Some(why) = refusal
+            && (self.phase() != DriverPhase::Ready || self.state.queued.is_empty())
+        {
+            return Err(why.to_string());
+        }
+
+        let discarded = DiscardCounts {
+            prompts: self.state.queued.len(),
+            attachments: self
+                .state
+                .queued
+                .iter()
+                .map(|prompt| prompt.attachments.len())
+                .sum(),
+        };
+        if discarded.prompts != 0 {
+            self.state.queued.clear();
+            out.discarded_prompts = true;
+            let mut notice = discarded.notice();
+            if let Some(why) = refusal {
+                if self.state.phase == Phase::Clearing {
+                    notice.push_str(" A fresh conversation is already being started.");
+                } else {
+                    notice.push_str(&format!(" The conversation stays open because {why}."));
+                }
+            }
+            out.notice(NoticeKind::Warning, notice);
+        }
+        if refusal.is_some() {
+            // An earlier clear can still replace this notice until the
+            // agent answers its session/new. During setup the new
+            // transcript is already in place.
+            if self
+                .state
+                .requests
+                .iter()
+                .any(|request| request.call == Call::NewConversation)
+            {
+                self.opening_discards.prompts += discarded.prompts;
+                self.opening_discards.attachments += discarded.attachments;
+            }
+            return Ok(());
+        }
+
+        self.opening_discards = discarded;
         self.state.phase = Phase::Clearing;
         self.open_with(Call::NewConversation, plan, out);
+        Ok(())
     }
 
     /// The fresh conversation was not opened (`why`): the current one goes
-    /// on, its transcript and everything else untouched, and prompts held
-    /// meanwhile go to it. Never a failure of the run: the agent still
+    /// on with its transcript. Prompts still held go to it. Nothing
+    /// discarded is restored. Never a failure of the run: the agent still
     /// serves the conversation it had.
     fn keep_conversation(&mut self, why: &str, now_ms: u64, out: &mut Effects) {
         self.state.phase = Phase::Ready;
@@ -1246,8 +1330,11 @@ impl AcpDriver {
     /// the session ID (so the conversation reported for capture, and with
     /// it Restart, follows: R-K32D7), the plan, the open tool calls and the
     /// advertised commands, and through [`Effects::fresh_transcript`] the
-    /// runtime's transcript and viewers. The modes and configuration
-    /// options are the agent's answer's; ones it leaves out are kept, but
+    /// runtime's transcript and viewers. Only discard counts for this
+    /// opening carry over into the new transcript (R-BWGME).
+    ///
+    /// The modes and configuration options come from the agent's answer.
+    /// Ones it leaves out are kept, but
     /// the current mode is not, since the old conversation's need not be
     /// the new one's. Then the new conversation is set up as the launch
     /// was, one step at a time ([`Self::next_startup_step`]): Guarded's mode
@@ -1320,6 +1407,9 @@ impl AcpDriver {
             self.state.meta.config_options = config_options(&options);
         }
         out.fresh_transcript = true;
+        if self.opening_discards.prompts != 0 {
+            out.notice(NoticeKind::Warning, self.opening_discards.notice());
+        }
         out.event(DirectAgentOutput::SessionMetaUpdated(
             self.state.meta.clone(),
         ));
@@ -2287,13 +2377,7 @@ impl DirectAgentDriver for AcpDriver {
                 self.send_set_mode(mode_id, false, out);
                 Ok(())
             }
-            DirectAgentInput::NewConversation => {
-                if let Some(refusal) = self.new_conversation_refusal() {
-                    return Err(refusal.to_string());
-                }
-                self.start_new_conversation(plan, out);
-                Ok(())
-            }
+            DirectAgentInput::NewConversation => self.clear(plan, out),
         }
     }
 

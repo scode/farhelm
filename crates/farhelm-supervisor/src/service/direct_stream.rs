@@ -29,11 +29,10 @@
 //! # Ends
 //!
 //! A viewer that falls more than the runtime's backlog behind, or whose
-//! runtime re-adopts its host (which rebuilds the session's state from the
-//! host's checkpoint and ends every receiver), is detached with a stream
-//! failure and attaches again to get a fresh snapshot. The agent exiting
-//! ends nothing: its transcript stays viewable, and the exit arrives as an
-//! ordinary event.
+//! runtime re-adopts its host, replaces the transcript or discards queued
+//! prompts, is detached with a stream failure and attaches again to get a
+//! fresh snapshot (R-ZE9PQ). An agent's exit arrives as an ordinary
+//! event, leaving the transcript viewable.
 //!
 //! # Input
 //!
@@ -149,8 +148,8 @@ impl DirectSender {
                 }
                 Next::Event(Err(broadcast::error::RecvError::Closed)) => {
                     return ForwarderEnd::StreamFailed(
-                        "the agent's runtime re-adopted its host, replaced its transcript or \
-                         was closed; attach again"
+                        "the agent's runtime re-adopted its host, replaced its transcript, \
+                         refreshed its prompt queue or was closed. Attach again."
                             .to_string(),
                     );
                 }

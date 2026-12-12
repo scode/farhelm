@@ -36,7 +36,8 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-ATSYP: Prompts typed while the agent is starting or working queue locally and are sent in order once it is ready or
   the turn ends, except that an agent that takes a prompt mid-turn (its harness part says which) gets each one typed
   while it works at once, in order, ending its open turn there (exception in detail); `Esc` in an empty editor drops the
-  last queued prompt or cancels the running turn.
+  last queued prompt or cancels the running turn. The built-in `/clear` discards waiting prompts as described in
+  R-QHC43.
 - R-Z6HX9: The agent's replies render as styled monospace markdown with clickable web links and file paths (none that
   contains or touches a visible escape, R-TVR0D), a web link opening on click (or through a tunnel on Cmd-click for a
   remote loopback link in the Mac app, per R-EAST9), subject to hover disclosure (R-99F5K), whatever the terminals' web
@@ -47,7 +48,11 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-QHC43: Typing / at the start of a single-line prompt opens a non-focusing command menu above the editor (and above
   any pending ask bar) with built-in commands (/clear, /model, /effort) and any commands the agent advertises, navigable
   by Up/Down, Tab, Enter and Esc (Esc closes the menu without clearing the draft or cancelling a turn); the status line
-  shows the active model and effort alongside the mode when advertised (command behavior in detail).
+  shows the active model and effort alongside the mode when advertised (command behavior in detail). Farhelm's `/clear`
+  discards waiting prompts without confirmation, which its menu row warns about, in the app when sent and on the host
+  when processed, each side reporting how many prompts and attachment references it discarded, even if a fresh
+  conversation is refused or fails. It starts a fresh conversation only when idle and ready (limits and recovery in
+  detail).
 
 **Durability and the transcript**
 
@@ -118,14 +123,14 @@ to ready is the visible transition: the header turns green, the `›` lights up,
 the transcript, which goes once the first prompt or turn begins; when a launch prompt's turn already runs at that move,
 the header shows that turn instead and no row appears. An earlier conversation the agent replays into the transcript as
 it starts is no turn of this run, so the cue still appears after it. After a Restart the new run starts again from
-`◐ starting…` and gets its own ready cue. A `/clear` opens a fresh conversation, so the cue shows again until that
+`◐ starting…` and gets its own ready cue. When `/clear` opens a fresh conversation, the cue shows again until that
 conversation's first prompt or turn. Accepted gap: reconnecting to a run whose turns have all aged out of the transcript
 the session keeps shows the cue again too, since what the desktop app then holds shows no turn.
 
-A `/clear` opens a fresh conversation (R-BWGME), and one that fails the run (R-3CZP5) reads as failed in the same words,
-which say that the setup failed rather than naming startup. A failed agent keeps its transcript and takes no prompts
-(R-0HQSX). An agent whose protocol stream ends while its process still runs reads as having lost its connection, in red,
-and is not a failed start. Once the agent exits, the header reads `ended` whatever its startup did.
+A `/clear` that opens a fresh conversation (R-BWGME) but fails the run during setup (R-3CZP5) reads as failed in the
+same words, which say that the setup failed rather than naming startup. A failed agent keeps its transcript and takes no
+prompts (R-0HQSX). An agent whose protocol stream ends while its process still runs reads as having lost its connection,
+in red, and is not a failed start. Once the agent exits, the header reads `ended` whatever its startup did.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_header_and_gutter_show_the_agent_starting_then_ready,
@@ -157,12 +162,18 @@ and the waiting prompts go in order once it is ready, or, to an agent that takes
 turn a launch prompt started there ends. `Esc` with an empty editor drops the last queued prompt, or cancels the running
 turn when nothing is queued. Which agents take a prompt mid-turn, and when such a prompt still waits, is their harness
 part's to say (Antigravity (ACP): R-7SXR6). A prompt sent at once has left the editor's queue, so `Esc` cannot take it
-back.
+back. Each built-in `/clear` discards only prompts still waiting when each side handles it (R-QHC43). It never recalls
+one already taken for delivery. Later prompts follow whichever conversation it leaves. If a send predating the command
+appears neither sent nor held on reattach, the app names it as uncertain without putting it back in the editor.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_drops_the_last_queued_prompt_before_it_cancels_the_turn,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_discards_waiting_prompts_before_the_turn_can_finish,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_keeps_the_send_gate_until_the_snapshot_settles_it,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_a_missing_send_out_of_an_empty_editor,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_discards_only_prompts_waiting_at_each_request,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ctrl_c_clears_a_draft_and_then_cancels_the_turn,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::prompts_typed_while_the_agent_starts_wait_and_go_in_order_once_it_is_ready,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_launch_turn_before_ready_holds_the_queue_until_it_ends, review
@@ -216,16 +227,43 @@ review
 
 ### R-QHC43: The slash-command menu
 
-`/clear` while idle starts a fresh conversation on the running agent (clearing the transcript and updating the
-conversation Restart resumes when the agent supports continuing), `/model` and `/effort` change the session's advertised
-configuration options, and an unrecognized `/command` submitted with `Enter` is forwarded as a normal prompt. A `/model`
-or `/effort` choice lasts for the agent's run and survives `/clear`; Restart starts again from the launch's model and
-effort, and Restart with opens on those launch settings.
+If the app cannot send Farhelm's `/clear`, the draft and queues stay as they were. When the app sends it, it discards
+the prompts still queued there. When the host processes it on a ready agent, it discards the prompts still waiting
+there. The menu warns about discarded prompts. Each side reports how many prompts and attachment references it
+discarded. Counts survive an immediate conversation switch within the same run of the supervisor. Uploaded files stay on
+the host and chips still in the editor stay there. A prompt already taken for delivery cannot be recalled. If a
+reconnect leaves a prompt sent before the command unaccounted for, the app names it as uncertain and leaves it out of
+the editor.
+
+A turn, a pending question, an unanswered setting change or a clear already in progress prevents starting another
+conversation. The discard still stands. The command neither cancels work nor answers a question. Otherwise it asks the
+running agent for a fresh conversation. Only once the agent names a valid new conversation does Farhelm clear the
+transcript and update the conversation Restart resumes when the agent supports continuing. A failed opening leaves the
+discard in effect. Later prompts follow the conversation the command leaves, subject to the ordinary delivery and
+failure rules and any later `/clear`.
+
+The two discards can happen separately. A disconnect or refusal before the host processes the command can leave its
+queue in place. Recovery from a checkpoint taken before the host saved the discard can bring those prompts back. Farhelm
+never retries the command on a guess.
+
+`/model` and `/effort` change the session's advertised configuration options, and an unrecognized `/command` submitted
+with `Enter` is forwarded as a normal prompt. A `/model` or `/effort` choice lasts for the agent's run and survives
+`/clear`; Restart starts again from the launch's model and effort, and Restart with opens on those launch settings.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_asks_for_a_new_conversation_and_keeps_the_attachments,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_clear_menu_warns_about_discard_before_the_cut,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_counts_and_an_uncertain_send_stay_visible_beside_an_upload_failure,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_discards_waiting_prompts_before_the_turn_can_finish,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refused_clear_keeps_the_queue_and_the_upload_warning,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_hidden_agent_clear_never_runs_the_builtin,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_withdrawn_agent_clear_never_runs_the_builtin,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_busy_clear_discards_without_ending_the_turn,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_transcript_keeps_only_the_openings_discard_counts,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_warns_about_an_unrecorded_discard,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::model_and_effort_drill_down_in_place_and_set_the_advertised_option,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_value_command_the_agent_does_not_offer_is_refused_with_a_note,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_unknown_slash_command_and_an_agent_command_go_out_as_prompts,

@@ -13,9 +13,9 @@
 //!
 //! ## What a command does
 //!
-//! A row the user runs (Enter, a click) becomes a [`Run`]: `/clear` asks the supervisor for a new conversation,
-//! `/model` and `/effort` either fill the editor so the menu drills down to the choices, or, on a choice, set the
-//! agent's advertised configuration option, and an agent's own command goes out as an ordinary prompt. With the menu
+//! A row the user runs (Enter, a click) becomes a [`Run`]. Farhelm's `/clear` discards waiting prompts and asks
+//! the supervisor for a new conversation (R-QHC43). `/model` and `/effort` either fill the editor so the menu drills
+//! down to the choices or, on a choice, set the advertised option. An agent's own command is a prompt. With the menu
 //! closed, Enter reads the typed text the same way ([`typed`]): a recognized built-in runs, and any other `/something`
 //! (an unadvertised command, a pasted path such as `/etc/hosts`) is a prompt like any other text. An advertised command
 //! named as a built-in is therefore reachable only from the menu, where it is a row of its own after the built-ins.
@@ -87,8 +87,8 @@ const MENU_MAX_HEIGHT: f32 = 260.;
 
 /// The least room above the anchor in which the menu is shown at all: the surface's padding and borders and one compact
 /// row (a 13 px line in 5 px of padding each way, and its border). With less, a waiting request and the editor take
-/// the pane's height, and the menu stays out of the way, closed as far as Enter, Tab and the arrows go, rather than
-/// covering the request. The layer manager does the hiding, against the frame being drawn
+/// the pane's height, and the menu stays out of the way. Even hidden, an explicit pick still prevents Enter
+/// from substituting the destructive built-in (R-51AQN). The layer manager does the hiding, against the frame being drawn
 /// ([`Anchor::capped_to_room_above`]); Escape still closes the hidden layer, and the menu then stays closed until the
 /// next edit, as any dismissal does.
 pub(crate) const MENU_MIN_ROOM: f32 = 44.;
@@ -124,10 +124,10 @@ impl Builtin {
         }
     }
 
-    /// What the menu says the command does.
+    /// The menu cuts long rows at the edge. Keep the loss of queued prompts first so it survives that cut.
     fn description(self) -> &'static str {
         match self {
-            Builtin::Clear => "Start a new conversation",
+            Builtin::Clear => "Discard queued prompts and start a new conversation if idle",
             Builtin::Model => "Choose the agent's model",
             Builtin::Effort => "Choose the agent's reasoning effort",
         }
@@ -389,7 +389,7 @@ pub(crate) fn step(from: Option<usize>, arrow: Vertical, count: usize) -> Option
 /// What running a row or an Enter on typed text asks the view to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Run {
-    /// Start a fresh conversation on the running agent (`DirectAgentInput::NewConversation`).
+    /// Discard waiting prompts even if the agent cannot start a fresh conversation (R-QHC43).
     NewConversation,
     /// Put this text in the editor and leave it there: a value command without its value, whose choices the menu then
     /// lists.
@@ -619,8 +619,8 @@ impl Slash {
     }
 
     /// Whether the layer manager drew the menu not at all in the last frame, for want of [`MENU_MIN_ROOM`] above the
-    /// ask bar and editor ([`Anchor::lacks_room_above`]): then the keys treat it as closed. `false` before the anchor
-    /// has been drawn.
+    /// ask bar and editor ([`Anchor::lacks_room_above`]). A hidden menu takes no keys except Escape, but a hidden
+    /// pick still rules out falling back to Farhelm's `/clear` (R-51AQN). `false` before the anchor has been drawn.
     pub(crate) fn lacks_room(&self, window: &Window) -> bool {
         self.anchor
             .as_ref()
@@ -654,8 +654,7 @@ impl Slash {
 
 /// What the open menu draws, read from the view's draft and the agent's advertised state at this draw: its rows, and
 /// the index of the highlighted one. `None` when there are no rows, or when the row the user picked has been withdrawn
-/// since: then nothing is highlighted, and Enter reads the typed text as with the menu closed rather than running a row
-/// the user did not pick.
+/// since. Enter usually reads the typed text then. It must never substitute Farhelm's `/clear` for the user's pick.
 pub(crate) struct Shown {
     pub(crate) entries: Vec<Entry>,
     pub(crate) highlighted: Option<usize>,
