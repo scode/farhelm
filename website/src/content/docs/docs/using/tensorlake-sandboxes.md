@@ -153,9 +153,20 @@ it to the recipe's URL even when the recipe's token picker says **None**. To use
 :::caution[Subscription logins after upgrading]
 
 Earlier releases could save Claude Code and Codex subscription logins and send them to hosts. Upgrading removes those
-saved logins, and recipes that used them switch to **None**. Hosts drop the Claude Code login Farhelm had set up for
-them when they next connect; sessions already running keep it until you use **Restart** or start a new session. A Codex
-login Farhelm already wrote to a host stays there until you sign out in Codex on that host.
+saved logins and switches the affected agents in your recipes to **None**. A Codex login already on a host stays there
+until you sign out in Codex on that host.
+
+When a host made from a recipe next connects, Farhelm removes the old Claude Code subscription token from the
+credentials it gives new sessions, even if it never recorded sending the token. If Farhelm cannot read a token selected
+for Claude Code or Codex, it leaves both agents' credentials in place and warns you in the host's details. New sessions
+can still get the old token until the next successful connection.
+
+Older releases also wrote tokens to `~/.claude/settings.json`. Farhelm cleans up those settings only where it recorded
+writing them. If cleanup fails, the token can stay there. The host's details show a warning, and Farhelm tries again
+when the host reconnects or you replace a token the host uses.
+
+Running agents keep the credentials they started with. After cleanup, use
+[**Restart**](/docs/using/stop-restart-resume/) or start a new session.
 
 :::
 

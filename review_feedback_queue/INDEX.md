@@ -13,11 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-upgrade-leaves-claude-oauth-token-on-host.md`](trailing-upgrade-leaves-claude-oauth-token-on-host.md) —
-  After the upgrade that removed subscription logins, the Claude OAuth token Farhelm delivered can stay on a host and
-  keep reaching new Claude launches: a delivery whose success was never recorded is never rewritten, and a legacy
-  settings.json cleanup that keeps failing leaves it too.
-
 - [`trailing-podman-trust-stance-widened-to-all-hosts.md`](trailing-podman-trust-stance-widened-to-all-hosts.md) — The
   migrated R-4H1R8 adds "This stance applies beyond Podman", so the spec now accepts product-wide that a hostile account
   on a wrongly reached host may read what Farhelm sends it, credentials included; the old spec accepted that only for
@@ -669,8 +664,8 @@ consequences.
   numbers, and summaries claiming more than the detail (about 14 items).
 
 - [`trailing-spec-text-helm-modules.md`](trailing-spec-text-helm-modules.md) — Helm module rules that misstate the code:
-  R-7D4YH's FULL-sync revocations omit the own-sessions grant, R-FZTH7 ignores the schema 107 migration, and closed
-  lists and descriptions in client, store and REST rules miss cases (about 7 items).
+  R-7D4YH's FULL-sync revocations omit the own-sessions grant, and lists and descriptions in client, store and REST
+  rules miss cases.
 
 - [`trailing-spec-text-gui-modules.md`](trailing-spec-text-gui-modules.md) — GUI module rules that misstate the code:
   R-12H9H's closed list of waiting readers, R-VKBN0's create keys, R-BH250's template reread, R-AH1B8's Delete report,

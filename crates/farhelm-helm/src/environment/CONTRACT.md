@@ -119,6 +119,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   never from `kind` alone.
 - R-EH3SH: A Podman environment row keeps `kind = 'ssh'` with a unique synthetic destination that the SSH-host add path
   refuses and nothing dials.
+- R-2TAVV: The credential SQL guard on a non-null `tensorlake_sandbox` admits environment credential delivery for both
+  providers.
 - R-F9GHF: An environment's ownership is independent of which sessions are members of it.
 - R-6A9D5: User-owned environment hosts are Tensorlake-only; there is no user-owned Podman host.
 - R-T7Y68: Hosts and the sidebar attention list show session-owned sandbox hosts as ordinary rows with ordinary
@@ -387,6 +389,12 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::only_an_ssh_row_can_name
 ### R-EH3SH: The Podman row's synthetic destination
 
 enforced_by: review
+
+### R-2TAVV: The credential guard serves both providers
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::container_connections_resolve_shared_recipe_selections_and_delivery_records,
+review
 
 ### R-F9GHF: Ownership is not membership
 

@@ -372,7 +372,7 @@ pub struct FolderHistoryEntry {
 /// history and the ladder future migrations extend. Crate-visible so tests
 /// that migrate an older database can assert it lands on the current version
 /// without pinning a number every later schema change would break.
-pub(crate) const SCHEMA_VERSION: i64 = 108;
+pub(crate) const SCHEMA_VERSION: i64 = 109;
 
 /// The host row owns its pending destruction record, so forgetting the host also clears the seal.
 const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sealed_at INTEGER;";
@@ -3163,11 +3163,12 @@ pub struct HelmStore {
 /// - 106: `hosts.sign_in_needed`, the "Sign-in needed" freeze (R-MX1T3) that used to live only in the running host
 ///   actor, so a restarted helm keeps the host waiting for Sign in. Existing hosts upgrade unfrozen.
 /// - 107: subscription logins removed (R-VRQS8). Deletes the `claude_login` and `codex_login` catalog rows, strips the
-///   two login selections from recipe definitions, and rewrites host delivery records so the next connection takes the
-///   Claude OAuth token out of the launch credentials file and still runs the legacy `~/.claude/settings.json` cleanup,
-///   while forgetting (never removing) a delivered Codex `auth.json`. See [`REMOVE_SUBSCRIPTION_LOGINS`].
+///   two login selections from recipe definitions, and marks recorded Claude subscriptions for launch file and
+///   legacy settings cleanup, while forgetting (never removing) a delivered Codex `auth.json`.
+///   See [`REMOVE_SUBSCRIPTION_LOGINS`].
 /// - 108: `hosts.credentials_json`, an ordinary SSH host's own credential choices, appended with nothing selected for
 ///   every existing host. See [`HOST_CREDENTIALS_COLUMN`].
+/// - 109: invalidate the Claude launch stamp on recipe hosts so delivery also clears unrecorded subscriptions.
 fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -3521,7 +3522,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
               -- Must equal SCHEMA_VERSION exactly — see the Rust comment
               -- above this whole `execute_batch` call for what goes wrong
               -- when the two drift.
-              PRAGMA user_version = 108;",
+              PRAGMA user_version = 109;",
             announcement_schema = crate::announcements::SCHEMA,
             notice_schema = crate::notices::SCHEMA,
             custom_agents_schema = crate::custom_agents::SCHEMA,
@@ -5624,6 +5625,26 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         tx.execute_batch("PRAGMA user_version = 108;")
             .context("migrating helm.db to schema version 108")?;
         version = 108;
+    }
+    if version == 108 {
+        // A host could receive a Claude login before the helm recorded the
+        // write, leaving even a Cleared stamp beside a live token. Schema
+        // 107 already discarded the recipe's choice, so refresh every recipe
+        // host once (R-2TAVV). An unknown Claude stamp forces reconciliation of
+        // the shared file. The legacy stamps still decide whether to clean
+        // up settings, and the Codex launch stamp still guards early setup.
+        // Keep malformed JSON for delivery's existing read refusal.
+        tx.execute_batch(
+            "UPDATE hosts
+             SET tensorlake_credential_delivery = json_set(tensorlake_credential_delivery, '$.claude_environment', NULL)
+             WHERE tensorlake_sandbox IS NOT NULL
+               AND CASE WHEN json_valid(tensorlake_credential_delivery)
+                   THEN json_extract(tensorlake_credential_delivery, '$.claude_environment') IS NOT NULL
+                   ELSE 0 END;
+             PRAGMA user_version = 109;",
+        )
+        .context("migrating helm.db to schema version 109")?;
+        version = 109;
     }
     if version == SCHEMA_VERSION {
         // Nothing to change; commit the otherwise-empty transaction to
@@ -18787,6 +18808,80 @@ mod tests {
             "replaying the step keeps the stored choices"
         );
         assert_eq!(schema_objects(&store.conn.lock()), fresh_schema);
+    }
+
+    /// A container and its SSH place both have kind `ssh` on disk and use the
+    /// same delivery column. Only the container could have received a recipe
+    /// subscription. An upgrade from 108 invalidates its Claude launch stamp
+    /// alone, and a later open must keep the stamp delivery put back.
+    #[farhelm_testtrace::test]
+    async fn schema_109_refreshes_a_container_once_and_leaves_its_ssh_place_alone() {
+        let (dir, store) = fresh_store().await;
+        let place = store
+            .add_ssh_host("build@node.example", None, None)
+            .await
+            .unwrap();
+        let container = store
+            .register_session_container(NewPodmanHost {
+                name: "farhelm-sess-test-refresh".into(),
+                recipe: "dev".into(),
+                place_host: place,
+                user: "developer".into(),
+                home: "/home/developer".into(),
+                uid: 1000,
+            })
+            .await
+            .unwrap();
+        let record = |store: &HelmStore, host: HostId| -> String {
+            store
+                .conn
+                .lock()
+                .query_row(
+                    "SELECT tensorlake_credential_delivery FROM hosts WHERE id = ?1",
+                    [host],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        let settled = r#"{
+            "claude": "Cleared", "claude_environment": "Cleared",
+            "codex": "Cleared", "codex_environment": "Cleared", "github": "Absent"
+        }"#;
+        let write_settled = |store: &HelmStore, host: HostId| {
+            store
+                .conn
+                .lock()
+                .execute(
+                    "UPDATE hosts SET tensorlake_credential_delivery = ?2 WHERE id = ?1",
+                    rusqlite::params![host, settled],
+                )
+                .unwrap();
+            assert_eq!(record(store, host), settled, "premise: host {host} settled");
+        };
+        write_settled(&store, place);
+        write_settled(&store, container);
+        store
+            .conn
+            .lock()
+            .execute_batch("PRAGMA user_version = 108;")
+            .unwrap();
+        drop(store);
+
+        let path = dir.path().join("helm.db");
+        let store = HelmStore::open(&path).await.unwrap();
+        assert_eq!(store.schema_version, SCHEMA_VERSION);
+        assert_eq!(record(&store, place), settled);
+        let mut expected = serde_json::from_str::<serde_json::Value>(settled).unwrap();
+        expected["claude_environment"] = serde_json::Value::Null;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&record(&store, container)).unwrap(),
+            expected
+        );
+
+        write_settled(&store, container);
+        drop(store);
+        let store = HelmStore::open(&path).await.unwrap();
+        assert_eq!(record(&store, container), settled);
     }
 
     /// Spec: adopting a new identity clears an ordinary SSH host's credential

@@ -347,6 +347,18 @@ impl Fixture {
         fixture
     }
 
+    /// Run the real upgrade on a fixture from `new`. Keep the host's files and
+    /// operation log, but discard the helm's live delivery state so the next
+    /// connection has only the reopened database to tell it what to send.
+    async fn reopen(mut self) -> Self {
+        drop((self.store, self.delivery));
+        self.store = HelmStore::open(&self._root.path().join("helm.db"))
+            .await
+            .unwrap();
+        self.delivery = CredentialDelivery::new(self.store.clone(), self.backend.clone());
+        self
+    }
+
     /// Actor cases share the manager's store rather than planting a parallel
     /// database that the connection hook could never actually consult.
     async fn with_store(root: tempfile::TempDir, store: HelmStore, codex: bool) -> Self {
@@ -654,11 +666,7 @@ async fn claude_modes_reconcile_without_touching_unstamped_settings() {
 async fn schema_107_upgrade_clears_subscription_delivery_on_next_connect() {
     const OAUTH: &str = "sk-ant-oat01-fictional-legacy-login";
     const CODEX_AUTH: &str = r#"{"tokens":{"refresh_token":"fictional-codex-refreshed"}}"#;
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("helm.db");
-    let store = HelmStore::open(&path).await.unwrap();
-    let mut f = Fixture::with_store(root, store, true).await;
-    f.admit().await;
+    let f = Fixture::new(true).await;
 
     // Plant what a schema 106 helm left behind: login rows, a recipe in Claude
     // Subscription mode beside a Codex endpoint, and the host's stamps.
@@ -721,19 +729,9 @@ async fn schema_107_upgrade_clears_subscription_delivery_on_next_connect() {
     tokio::fs::create_dir(auth.parent().unwrap()).await.unwrap();
     tokio::fs::write(&auth, CODEX_AUTH).await.unwrap();
 
-    // Reopening runs the upgrade; delivery then reads only the migrated store.
-    let Fixture {
-        _root,
-        home,
-        store,
-        row,
-        backend,
-        delivery,
-        events,
-    } = f;
-    drop((store, delivery));
-    let store = HelmStore::open(&path).await.unwrap();
-    let version: i64 = store
+    let f = f.reopen().await;
+    let version: i64 = f
+        .store
         .conn()
         .call("upgraded schema version", |conn| {
             Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?)
@@ -741,16 +739,6 @@ async fn schema_107_upgrade_clears_subscription_delivery_on_next_connect() {
         .await
         .unwrap();
     assert_eq!(version, crate::store::SCHEMA_VERSION);
-    let delivery = CredentialDelivery::new(store.clone(), backend.clone());
-    let f = Fixture {
-        _root,
-        home,
-        store,
-        row,
-        backend,
-        delivery,
-        events,
-    };
     assert_eq!(
         f.store
             .credentials()
@@ -823,11 +811,7 @@ async fn schema_107_upgrade_clears_subscription_delivery_on_next_connect() {
 /// connection does with an unknown launch stamp.
 #[farhelm_testtrace::test]
 async fn schema_107_clears_only_the_launch_stamp_of_a_cleaned_up_subscription_host() {
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("helm.db");
-    let store = HelmStore::open(&path).await.unwrap();
-    let mut f = Fixture::with_store(root, store, true).await;
-    f.admit().await;
+    let f = Fixture::new(true).await;
     assert!(
         f.delivery.read_record(&f.row).await.is_ok(),
         "premise: the host's record reads before anything is planted"
@@ -866,19 +850,9 @@ async fn schema_107_clears_only_the_launch_stamp_of_a_cleaned_up_subscription_ho
         "premise: a Subscription stamp no longer decodes, so only the upgrade can make this record readable"
     );
 
-    // Reopening runs the upgrade; delivery then reads only the migrated store.
-    let Fixture {
-        _root,
-        home,
-        store,
-        row,
-        backend,
-        delivery,
-        events,
-    } = f;
-    drop((store, delivery));
-    let store = HelmStore::open(&path).await.unwrap();
-    let (version, stored): (i64, String) = store
+    let f = f.reopen().await;
+    let (version, stored): (i64, String) = f
+        .store
         .conn()
         .call("upgraded combined record", move |conn| {
             let version = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -892,16 +866,6 @@ async fn schema_107_clears_only_the_launch_stamp_of_a_cleaned_up_subscription_ho
         .await
         .unwrap();
     assert_eq!(version, crate::store::SCHEMA_VERSION);
-    let delivery = CredentialDelivery::new(store.clone(), backend.clone());
-    let f = Fixture {
-        _root,
-        home,
-        store,
-        row,
-        backend,
-        delivery,
-        events,
-    };
 
     let stored: serde_json::Value = serde_json::from_str(&stored).unwrap();
     assert_eq!(
@@ -944,8 +908,120 @@ async fn schema_107_clears_only_the_launch_stamp_of_a_cleaned_up_subscription_ho
     );
 }
 
+/// A lost reply could leave a Claude login on the host while the helm still
+/// recorded Cleared. Schema 107 kept that stamp, so by schema 108 both launch
+/// stamps could match the recipe even with the token still in use. The upgrade
+/// must force one refresh. A failed Codex lookup defers it to the next good
+/// connection, which must keep the Codex endpoint, bearer and `auth.json`.
+#[farhelm_testtrace::test]
+async fn schema_109_clears_an_unrecorded_claude_login_once_lookup_recovers() {
+    let f = Fixture::new(true).await;
+    let mut recipe = crate::tensorlake::recipes::tests_support::save();
+    recipe.codex = Some(endpoint("https://codex.example/v1", "work"));
+    f.store
+        .update_tensorlake_recipe("recipe".into(), recipe)
+        .await
+        .unwrap()
+        .unwrap();
+    drop(f.connected().await);
+    let prior = f.delivery.read_record(&f.row).await.unwrap();
+    assert_eq!(prior.claude_environment, Some(EndpointStamp::Cleared));
+    assert_eq!(
+        prior.codex_environment,
+        Some(EndpointStamp::Endpoint {
+            base_url: "https://codex.example/v1".into(),
+            credential: Some(f.stamp("work", 1).await),
+        })
+    );
+
+    // Only the host saw the last subscription delivery. Its previous
+    // Codex-only snapshot is exactly what the recipe calls for again.
+    let codex_only = f.claude().await;
+    let mut legacy = f.snapshot().await;
+    assert_eq!(
+        legacy.env,
+        [(CODEX_ENDPOINT_TOKEN_ENV.to_owned(), FIRST.to_owned())].into()
+    );
+    legacy
+        .env
+        .insert("CLAUDE_CODE_OAUTH_TOKEN".into(), "fictional-login".into());
+    let legacy = serde_json::to_string(&legacy).unwrap();
+    tokio::fs::write(f.claude_path(), &legacy).await.unwrap();
+    let auth = f.home.join(".codex/auth.json");
+    tokio::fs::create_dir(auth.parent().unwrap()).await.unwrap();
+    let login = br#"{"tokens":{"refresh_token":"fictional-codex-refreshed"}}"#;
+    tokio::fs::write(&auth, login).await.unwrap();
+    f.store
+        .conn()
+        .call("model an already upgraded host", |conn| {
+            conn.execute_batch("PRAGMA user_version = 108;")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let f = f.reopen().await;
+    let migrated = f.delivery.read_record(&f.row).await.unwrap();
+    assert_eq!(migrated.claude_environment, None);
+    assert_eq!(migrated.codex_environment, prior.codex_environment);
+    assert_eq!(f.claude().await, legacy);
+    let before = f.operations();
+
+    // Hide the catalog on the store's one connection. Deleting and
+    // re-creating the token would change its UUID and force a rewrite
+    // even if the migration had missed this host.
+    f.store
+        .conn()
+        .call("hide the Codex credential", |conn| {
+            conn.execute_batch(
+                "CREATE TEMP VIEW credentials AS SELECT * FROM main.credentials WHERE 0;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(f.store.credentials().await.unwrap().is_empty());
+    let lease = f.delivery.enter(&f.row);
+    f.delivery.connect(&f.row, &f.events).await;
+    assert_eq!(
+        f.delivery.warning(f.row.id).as_deref(),
+        Some("could not resolve the recipe's Codex endpoint credential")
+    );
+    assert_eq!(f.operations(), before);
+    assert_eq!(f.claude().await, legacy);
+    let pending = f.delivery.read_record(&f.row).await.unwrap();
+    assert_eq!(pending.claude_environment, None);
+    assert_eq!(pending.codex_environment, prior.codex_environment);
+    drop(lease);
+
+    f.store
+        .conn()
+        .call("restore the Codex credential", |conn| {
+            conn.execute_batch("DROP VIEW temp.credentials;")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    drop(f.connected().await);
+    assert_eq!(f.claude().await, codex_only);
+    assert_eq!(tokio::fs::read(&auth).await.unwrap(), login);
+    let settled = f.delivery.read_record(&f.row).await.unwrap();
+    assert_eq!(settled.claude_environment, Some(EndpointStamp::Cleared));
+    assert_eq!(settled.codex_environment, prior.codex_environment);
+    let after = f.operations();
+    assert_eq!(
+        &after[before.len()..],
+        ["create-directories", "wrote-agent-credentials"]
+    );
+
+    let f = f.reopen().await;
+    drop(f.connected().await);
+    assert_eq!(f.operations(), after, "the refresh survives a helm restart");
+}
+
 /// A legacy URL can override the launch environment, so a failed cleanup
 /// must withhold the whole Claude snapshot while other deliveries proceed.
+/// The old OAuth token stays in the stamped settings until the retry succeeds.
 /// A later GitHub failure must leave the cleanup warning on the host and on a save that needs Claude.
 /// Once cleanup succeeds, an upload retry must leave subsequent edits alone.
 #[farhelm_testtrace::test]
@@ -960,7 +1036,11 @@ async fn stamped_claude_cleanup_gates_only_its_launch_environment() {
     tokio::fs::create_dir(settings.parent().unwrap())
         .await
         .unwrap();
-    let legacy = br#"{"env":{"KEEP":"old","ANTHROPIC_BASE_URL":"https://old.example"}}"#;
+    let legacy = br#"{"env":{
+        "KEEP":"old",
+        "ANTHROPIC_BASE_URL":"https://old.example",
+        "CLAUDE_CODE_OAUTH_TOKEN":"fictional-login"
+    }}"#;
     tokio::fs::write(&settings, legacy).await.unwrap();
     let entry = f.delivery.entry(&f.row);
     let guard = entry.serial.clone().lock_owned().await;

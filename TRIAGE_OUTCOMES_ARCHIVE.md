@@ -51179,3 +51179,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: `krlmywuoyqzmyzlkztxxrzqkswvmwtvt`, `plan/safe-session-replacement/04-exclusions`,
   [PR #5334](https://github.com/scode/farhelm/pull/5334/changes).
+
+## trailing-upgrade-leaves-claude-oauth-token-on-host.md
+
+- Outcome: `fix spec+code`.
+- Assessment: A recipe host may keep passing an old OAuth token to new sessions after upgrading and reconnecting.
+  Confirmed in source. An interrupted delivery can leave the previous Cleared record. Schema 107 resets only recorded
+  subscriptions, so unchanged Codex settings can skip the rewrite. Separately, failed cleanup of legacy Claude settings
+  warns and retries (R-5QXB1).
+- Decision: Refresh affected hosts once, explain when failed cleanup retries and leave existing Codex logins alone. The
+  maintainer requires “a gate on actual complexity”.
+- Completion criteria: Force one refresh for potentially affected hosts, including already upgraded ones. Test an
+  unrecorded delivery. Clarify retry timing in R-VRQS8 and user docs. Preserve Codex logins. If execution reveals
+  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
+  drain. No line-count gate.
+- Execution: implemented in `pyzxqnmpwltusksxsvoqrytuyrlsmrlx` on
+  `plan/host-credentials-and-cleanup/01-refresh-credentials`
+  ([#5313](https://github.com/scode/farhelm/pull/5313/changes)).
