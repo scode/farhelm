@@ -85,3 +85,76 @@ before the supervisor adds its own. Neither change affects OpenCode. I kept both
 
 Four reviewers checked the PR before the push and four fresh reviewers checked the whole stack at `7691a360`. Both
 reviews passed. No decision is outstanding for this fix.
+
+### Landing
+
+#### What landed with it
+
+The round landed two plans: this one first, then the Claude background-wait fix (`claude-stale-background-wait`, #5296),
+stacked on it. Since the stack's base, main gained only plan bookkeeping. The two plans share TODO.md, where each
+removed its own entry, and `docs/harness-drift-tests.md`, where they edit different paragraphs. The rebase keeps both
+sides. An independent cross-plan review and the landing spec reviews both found no interaction: the Claude fix changes
+only how Claude's screen is read, and OpenCode uses the generic status reader.
+
+#### Fixes made at landing
+
+None to this plan.
+
+#### Review
+
+Three spec-compliance reviewers each checked the change against a third of the rules it touches. None found a violation
+or anything that needs you. The new OpenCode rule (R-G66Q2) and the paragraph added to the agent-integration rule
+(R-EM332) match the texts you approved, word for word. The per-harness decision sits in the one place the harness map
+allows, as an exhaustive match. The docs pages are true, including the statement that sessions started before Farhelm
+0.22 from a typed command or profile keep their old behavior. Every dependency and implemented part the change added to
+the module manifests is backed by real code or a rule citation, and the change resolves eight spec-check warnings and
+adds none.
+
+#### Possible follow-ups
+
+The report's open questions and follow-ups stand, including the Goose difference between rule and behavior with hooks
+off. The reviews add these, none of which makes anything untrue:
+
+- The agent wrappers guide's "What the wrapper must pass through" names Codex's `--no-daemon` but not OpenCode's
+  `--standalone`, though the OpenCode page links there for exactly this. Someone writing a wrapper from that guide could
+  leave out `--standalone` and get the shared background service back. The guide is also not linked to the OpenCode
+  rules in the spec tree, so a later change to those rules will not prompt anyone to update it.
+- The OpenCode page opens with "Farhelm starts OpenCode with `--standalone`" and does not say that a custom command not
+  declared as OpenCode is started without the flag. The custom commands page does say so.
+- The session-creation rule on `{farhelm_args}` (R-4Y697) gives Codex's `--no-daemon` as an example and could name
+  `--standalone` beside it.
+- The widened manifests make future changes route to more rules: a change to the supervisor's session core alone now
+  brings about 500 KB of rules to review instead of about 340 KB. The entries are true, so this is a cost, not an error.
+- A change that touches only the end-to-end tests guarding the new OpenCode rule (R-G66Q2) will not bring that rule into
+  the spec review, because those tests sit in a module that does not implement OpenCode, and no manifest entry could
+  honestly say it does. Closing this gap needs a change to `scripts/spec-for`, not to the manifests.
+
+#### Checks
+
+The round's two plans were checked together, at the tip of the stack that holds both. That was before the fix made at
+landing to the Claude background-wait plan, which changed only rule text and one code comment.
+
+Run now on the maintainer's SSH test worker, an arm64 (aarch64) Ubuntu machine:
+
+- the Rust workspace tests except the desktop app crate, through the recorder
+  (`cargo nextest run --workspace --exclude farhelm-desktop`): run 76fa0343, 9785 passed; nextest skipped 167 more
+  without running them, the repository's ignored and opt-in tests. The one runtime skip is the login-zsh protocol test,
+  since the worker has no zsh;
+- `cargo clippy --all-targets` and `cargo clippy -p farhelm --bins`, with warnings not treated as errors: passed, with
+  one warning, an unused notification settings method in the helm that main already has.
+
+Run now, locally: `cargo fmt --all -- --check`, the test-sleep check (`python -B scripts/check-test-sleeps.py`),
+`python3 releasing/check-changelog.py format`, the launch-program harness's self-test
+(`python3 -B scripts/test-gui-agent.py`, since the OpenCode plan changes the arguments a launch gets) and the docs
+website build (`bun run build`): passed. At the final tree, after that fix to the Claude plan:
+`python3 -B scripts/spec-for check` (0 errors) and `dprint check` on every Markdown, MDX, JSON and TOML file the round
+touches (changelog fragments are excluded from dprint): passed. `python3 scripts/check-agents-md.py` reports the same
+eight errors and one warning main already has.
+
+Reused: the OpenCode plan's live drift run against OpenCode 2.5.1
+(`scripts/run-harness-drift.py --no-upgrade --category base --harness opencode`, run 2be74f55), at its executor's
+revision. The rebase changed nothing on the OpenCode launch path or in the probe.
+
+Skipped: the desktop app crate's tests, the GPUI screenshot goldens and the GUI smoke, since neither plan changes the
+desktop app or anything it draws; and every other live agent run, including the Claude background-subagent drift case,
+since live runs spend vendor turns and are opt-in.

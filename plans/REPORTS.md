@@ -4,3 +4,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 
 - [`codex-guarded-review`](reports/codex-guarded-review.report.md) landed 2026-12-11 in #5293: Ask Codex to review eligible actions in Guarded mode
 - [`acp-prompt-alignment`](reports/acp-prompt-alignment.report.md) landed 2026-12-12 in #5294: Align the cursor and text with the ACP prompt mark
+- [`opencode-session-commands`](reports/opencode-session-commands.report.md) landed 2026-12-12 in #5295: Keep OpenCode tool commands in the session that started them
