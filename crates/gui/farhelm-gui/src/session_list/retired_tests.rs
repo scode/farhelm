@@ -183,7 +183,7 @@ fn a_retired_rows_title_says_so_in_either_density(cx: &mut TestAppContext) {
 /// The old menu packed a retired row's commands down to Delete, and its header said why: offering Rename, Pin, Clone
 /// or Stop would only collect the helm's refusals. Specified: with an ordinary b open, a click on retired a's button
 /// opens a menu whose one command is Delete, with focus on it; its header reads "Codex · Running · " and the retired
-/// reason; Delete asks, and Confirm delete sends the ordinary unguarded `DELETE /api/sessions/a`; the helm's refusal
+/// reason. Delete asks and Confirm delete sends the ordinary Delete guarded against new tabs. The helm's refusal
 /// shows on a's row with its words.
 #[gpui::test]
 fn a_retired_rows_menu_holds_delete_alone_and_says_why(cx: &mut TestAppContext) {
@@ -209,7 +209,11 @@ fn a_retired_rows_menu_holds_delete_alone_and_says_why(cx: &mut TestAppContext) 
         "nothing before the answer"
     );
     test_support::click(cx, "prompt-confirm");
-    let (id, _) = test_support::one_command(&mut fake, Method::Delete, "/api/sessions/a");
+    let (id, _) = test_support::one_command(
+        &mut fake,
+        Method::Delete,
+        "/api/sessions/a?refuse_if_tabs_open=true",
+    );
     fake.reply(id, 409, Some(json!("retired fixture retained for retry")));
     test_support::settle(cx);
     assert_eq!(

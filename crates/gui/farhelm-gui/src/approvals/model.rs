@@ -700,7 +700,7 @@ enum Role {
 /// come from the helm's program category so an older or newer peer with an unknown kind gets neutral wording.
 fn deletion_scope(guard: DeleteGuard, kind: Option<ApprovalLaunchKind>) -> &'static str {
     use ApprovalLaunchKind::{Agent, Shell};
-    use DeleteGuard::{AgentEnded, NothingAlive, Unconditional};
+    use DeleteGuard::{AgentEnded, NoTabs, NothingAlive, Unconditional};
 
     match (guard, kind) {
         (NothingAlive, Some(Agent)) => "nothing. Refuse if the agent or any terminal tab is alive",
@@ -709,6 +709,9 @@ fn deletion_scope(guard: DeleteGuard, kind: Option<ApprovalLaunchKind>) -> &'sta
         (AgentEnded, Some(Agent)) => "terminal tabs. Refuse if the agent is running again",
         (AgentEnded, Some(Shell)) => "terminal tabs. Refuse if the shell is running again",
         (AgentEnded, _) => "terminal tabs. Refuse if the main program is running again",
+        (NoTabs, Some(Agent)) => "the agent. Refuse if any terminal tab is open",
+        (NoTabs, Some(Shell)) => "the shell. Refuse if any terminal tab is open",
+        (NoTabs, _) => "the main program. Refuse if any terminal tab is open",
         (Unconditional, Some(Agent)) => "the agent and all terminal tabs",
         (Unconditional, Some(Shell)) => "the shell and all terminal tabs",
         (Unconditional, _) => "the main program and all terminal tabs",

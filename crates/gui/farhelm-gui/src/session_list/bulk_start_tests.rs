@@ -421,21 +421,29 @@ fn each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs(
 
 /// Why this matters: R-CR7XB: Skip session confirmations makes each action run "with consent from the state shown by
 /// that render", and a row's own Replace then closes its tabs unasked, as its Restart stops a working agent unasked;
-/// the bulk action must not be more cautious than the row it stands in for once the user chose that. Specified: with
-/// Skip on, a exited, not resumable and listing a tab, and b running, resumable and with no terminal, a press sends a's
-/// Replace with the agent-ended guard (its tab authorized) and no nothing-alive guard; once that is answered, b's
-/// Restart consents to stop its working agent. Skipping confirmations keeps both live checks.
+/// the batch must carry each row's own consent. With Skip on, a's Replace can close its tab but requires the agent
+/// to stay down. Of the two running sessions missing their terminals, b can resume and its Restart can stop the
+/// working agent. The Replace of c can also stop its agent but must refuse a new tab.
 #[gpui::test]
 fn with_confirmations_skipped_each_request_carries_the_drawn_rows_consent(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
         cx,
         snapshot(
-            &[(unresumable("a"), 1), (session("b").terminal_missing(), 0)],
+            &[
+                (unresumable("a"), 1),
+                (session("b").terminal_missing(), 0),
+                (
+                    session("c")
+                        .terminal_missing()
+                        .restart_offer("not_captured"),
+                    0,
+                ),
+            ],
             true,
         ),
     );
     requests(&mut fake);
-    mark(cx, &["session-row-a", "session-row-b"]);
+    mark(cx, &["session-row-a", "session-row-b", "session-row-c"]);
     test_support::click(cx, START_ID);
     test_support::settle(cx);
     let sent = settle_queries(&mut fake);
@@ -443,12 +451,21 @@ fn with_confirmations_skipped_each_request_carries_the_drawn_rows_consent(cx: &m
     assert_eq!(field(&sent[0], "bulk"), json!(true));
     assert_eq!(field(&sent[0], "only_if_agent_ended"), json!(true));
     assert_eq!(field(&sent[0], "only_if_nothing_alive"), json!(false));
+    assert_eq!(field(&sent[0], "refuse_if_tabs_open"), Value::Null);
     fake.reply(sent[0].id, 409, Some(json!("refused")));
     test_support::settle(cx);
     let next = settle_queries(&mut fake);
     assert_eq!(paths(&next), ["/api/sessions/b/restart"]);
     assert_eq!(field(&next[0], "bulk"), json!(true));
     assert_eq!(field(&next[0], "stop_if_running"), json!(true));
+    fake.reply(next[0].id, 409, Some(json!("refused")));
+    test_support::settle(cx);
+    let last = settle_queries(&mut fake);
+    assert_eq!(paths(&last), ["/api/sessions/c/replace"]);
+    assert_eq!(field(&last[0], "bulk"), json!(true));
+    assert_eq!(field(&last[0], "only_if_agent_ended"), json!(false));
+    assert_eq!(field(&last[0], "only_if_nothing_alive"), json!(false));
+    assert_eq!(field(&last[0], "refuse_if_tabs_open"), json!(true));
 }
 
 // ---- Pacing and progress ---------------------------------------------------------------------------------------------

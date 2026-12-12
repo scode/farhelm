@@ -112,6 +112,26 @@ pub(crate) enum CheckoutDisposition {
     Abandon,
 }
 
+/// Keep the guard with the hosts it checked. If the main terminal goes
+/// silent before teardown takes its sweep root, only a guard that
+/// allowed stopping the agent can still let Delete proceed.
+pub(crate) struct GuardedDelete {
+    pub(super) guard: farhelm_proto::DeleteGuard,
+    pub(super) hosts: SessionHosts,
+}
+
+/// A no-tabs Delete can defer to other evidence for the main terminal.
+/// A runtime can identify the host it adopted by its pinned process. For
+/// a placeholder, Delete must settle the socket afresh, even if a failed
+/// retry kept an earlier pin. The host answering there may be a tab.
+pub(super) fn can_defer_main_probe(
+    guard: farhelm_proto::DeleteGuard,
+    host: &crate::hosts::HostTerminal,
+) -> bool {
+    guard == farhelm_proto::DeleteGuard::NoTabs
+        && (host.is_placeholder() || host.adopted_process().is_some())
+}
+
 /// The read-only findings of [`Supervisor::prepare_teardown`], carried to
 /// [`Supervisor::finish_teardown`] under the same lifecycle claim and
 /// directory admission. Opaque outside this module.
@@ -294,7 +314,7 @@ impl Supervisor {
     /// session is intact. Called under the same lifecycle claim and directory
     /// admission as the second half. If the caller goes ahead, it must
     /// keep both held or these findings could already be stale.
-    /// `found` carries the hosts a Delete guard already settled under
+    /// `found` carries the guard and the hosts it already settled under
     /// those holds so each record is settled once. Otherwise settle them here.
     ///
     /// Split from [`Self::finish_teardown`] so that a caller can decide
@@ -309,7 +329,7 @@ impl Supervisor {
         &'a self,
         entry: &SessionEntry,
         session_id: &str,
-        found: Option<SessionHosts>,
+        found: Option<GuardedDelete>,
     ) -> Result<PreparedTeardown<'a>, TeardownError> {
         // Held until the session's viewers are detached, or to this
         // function's end on every failure path: a viewer whose stream ends
@@ -334,30 +354,37 @@ impl Supervisor {
         // A dead terminal does not prove its detached jobs ended. The reap
         // trusts confirmed containment only; an incomplete tab inventory
         // below keeps the portable sweep even without a live root.
+        //
+        // Only a guarded Delete brings settled hosts. Its probes may
+        // have passed just before the agent or a tab went silent. Check
+        // each runtime on the snapshot we take its root from (R-NNGTQ).
+        let guarded = found.is_some();
         let root_identity = match entry.terminal.as_ref() {
             // A host terminal's root is its child as the runtime pinned it at
             // adoption, so the sweep reaches the agent's whole tree even
-            // where a reparented descendant carries no marker. Taken from
-            // the pinned identity whatever the host now says
-            // (`HostStatus::pinned_child_root`), not through the probe:
-            // Delete ends the host below in any case, by the verified
-            // signal if it must, so a host that has gone unreadable (the
-            // plan's D-16) does not keep the session from being deleted. Its
-            // child, if still the pinned process, is still a root; only a
-            // process table that cannot be read refuses. A guarded delete
-            // refuses on such a host at its guard (`still_alive_for_delete`
-            // cannot tell whether its agent runs), so ending one this way
-            // is what an unconditional delete asks for.
-            Some(host) => host
-                .status()
-                .pinned_child_root()
-                .map_err(|why| {
-                    TeardownError::Sweep(anyhow::anyhow!(
-                        "could not read the terminal host's child before deleting ({why}); \
-                         refusing to report its process tree cleaned up"
-                    ))
-                })?
-                .map(|root| (root.pid, root.start)),
+            // where a reparented descendant carries no marker. The child
+            // can survive its host, so check the pinned process even if
+            // the host is gone.
+            Some(host) => {
+                let status = host.status();
+                if let Some(checked) = &found
+                    && !can_defer_main_probe(checked.guard, host)
+                    && let crate::hosts::Liveness::Unavailable { reason, .. } = &status.liveness
+                {
+                    return Err(TeardownError::FailClosed(format!(
+                        "the terminal host is unavailable ({reason}), so nothing was deleted"
+                    )));
+                }
+                status
+                    .pinned_child_root()
+                    .map_err(|why| {
+                        TeardownError::Sweep(anyhow::anyhow!(
+                            "could not read the terminal host's child before deleting ({why}); \
+                             refusing to report its process tree cleaned up"
+                        ))
+                    })?
+                    .map(|root| (root.pid, root.start))
+            }
             None => None,
         };
         // The program of every recorded terminal host of the session that
@@ -369,7 +396,7 @@ impl Supervisor {
         // `session_hosts` keeps with them. Nothing has been killed yet, so a
         // failure here is a refusal.
         let mut hosts = match found {
-            Some(hosts) => hosts,
+            Some(checked) => checked.hosts,
             None => self
                 .session_hosts(
                     session_id,
@@ -381,7 +408,7 @@ impl Supervisor {
                 .map_err(TeardownError::HostDiscovery)?,
         };
         let host_roots = hosts
-            .sweep_roots()
+            .sweep_roots(guarded)
             .await
             .map_err(TeardownError::HostDiscovery)?;
         // Delete takes the agent and all tabs in one whole-session sweep.

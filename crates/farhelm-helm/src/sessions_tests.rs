@@ -2613,13 +2613,9 @@ async fn assert_late_checkout_notice(method: &'static str, path: &str, body: &'s
     peer.await.unwrap();
 }
 
-/// Why this matters: the desktop app's unconfirmed delete, and a confirmed one
-/// whose prompt promised less than what is alive by the time it lands, rely
-/// on the supervisor refusing, which only works if the helm forwards the
-/// precondition instead of dropping it. Spec: `?only_if_nothing_alive=true`
-/// and `?only_if_agent_ended=true` reach the supervisor as the matching
-/// `farhelm_proto::DeleteGuard`, and a plain DELETE sends neither (the
-/// unconditional delete).
+/// The supervisor can protect an unseen tab or a restarted agent only if
+/// the helm forwards every requested check. The separate agent and tab
+/// flags together must ask for both checks, even on a direct HTTP call.
 #[farhelm_testtrace::test]
 async fn delete_session_forwards_its_precondition() {
     use farhelm_proto::ControlMsg;
@@ -2636,6 +2632,14 @@ async fn delete_session_forwards_its_precondition() {
             "/api/sessions/sess-1?only_if_agent_ended=true",
             DeleteGuard::AgentEnded,
         ),
+        (
+            "/api/sessions/sess-1?refuse_if_tabs_open=true",
+            DeleteGuard::NoTabs,
+        ),
+        (
+            "/api/sessions/sess-1?only_if_agent_ended=true&refuse_if_tabs_open=true",
+            DeleteGuard::NothingAlive,
+        ),
         ("/api/sessions/sess-1", DeleteGuard::Unconditional),
     ] {
         let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
@@ -2647,13 +2651,7 @@ async fn delete_session_forwards_its_precondition() {
                 .await
                 .unwrap();
             let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
-            let ControlMsg::DeleteSession {
-                req_id,
-                only_if_nothing_alive,
-                only_if_agent_ended,
-                ..
-            } = request
-            else {
+            let ControlMsg::DeleteSession { req_id, guard, .. } = request else {
                 panic!("expected DeleteSession, got {request:?}");
             };
             writer
@@ -2664,7 +2662,7 @@ async fn delete_session_forwards_its_precondition() {
                 })
                 .await
                 .unwrap();
-            DeleteGuard::from_flags(only_if_nothing_alive, only_if_agent_ended)
+            guard
         });
 
         let harness = rest_harness::spliced_helm(client_side).await;
@@ -4512,17 +4510,11 @@ async fn bulk_replace_checks_the_live_offer_before_creating() {
     peer.await.unwrap();
 }
 
-/// Spec: the source delete that ends a successful Replace carries the
-/// precondition the request body asked for, as the matching
-/// `farhelm_proto::DeleteGuard`: `only_if_nothing_alive`, `only_if_agent_ended`,
-/// or neither.
+/// Replace must carry the user's guard all the way to the source Delete.
 ///
-/// Why: a Replace prompt that warned only about open tabs, or one that said
-/// nothing was alive, authorizes no more than that (R-MSEN9). The
-/// supervisor can refuse a source that is running again
-/// only if the helm forwards the level instead of collapsing it. A bulk
-/// Replace requires a fresh check on both calls. A single Replace remains
-/// intentional even when the source offers Resume.
+/// A tab may open during creation, even after a batch checked the source
+/// (R-MSEN9). A bulk Replace requires the same guard on both calls. A
+/// single Replace remains intentional even when the source offers Resume.
 #[farhelm_testtrace::test]
 async fn a_replace_forwards_its_source_delete_precondition() {
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
@@ -4539,16 +4531,38 @@ async fn a_replace_forwards_its_source_delete_precondition() {
             DeleteGuard::AgentEnded,
             false,
         ),
+        (
+            serde_json::json!({ "refuse_if_tabs_open": true }),
+            DeleteGuard::NoTabs,
+            false,
+        ),
+        (
+            serde_json::json!({ "only_if_agent_ended": true, "refuse_if_tabs_open": true }),
+            DeleteGuard::NothingAlive,
+            false,
+        ),
         (serde_json::json!({}), DeleteGuard::Unconditional, false),
         (
             serde_json::json!({ "bulk": true, "only_if_nothing_alive": true }),
             DeleteGuard::NothingAlive,
             true,
         ),
+        (
+            serde_json::json!({ "bulk": true, "refuse_if_tabs_open": true }),
+            DeleteGuard::NoTabs,
+            true,
+        ),
     ] {
         let mut source = replace_source("guarded-src", false);
         if bulk {
-            source.status = farhelm_proto::SessionStatus::Interrupted;
+            if expected == DeleteGuard::NoTabs {
+                // A missing terminal qualifies for a batch without proving exit.
+                source.status = farhelm_proto::SessionStatus::Unknown;
+                source.terminal_missing = true;
+            } else {
+                source.status = farhelm_proto::SessionStatus::Interrupted;
+            }
+            assert_eq!(DeleteGuard::for_session(&source), expected);
         } else {
             source.restart_offer = farhelm_proto::RestartOffer::Resume;
         }
@@ -4592,8 +4606,7 @@ async fn a_replace_forwards_its_source_delete_precondition() {
                 req_id,
                 bulk_replace,
                 session_id,
-                only_if_nothing_alive,
-                only_if_agent_ended,
+                guard,
                 ..
             } = request
             else {
@@ -4612,7 +4625,7 @@ async fn a_replace_forwards_its_source_delete_precondition() {
                 })
                 .await
                 .unwrap();
-            DeleteGuard::from_flags(only_if_nothing_alive, only_if_agent_ended)
+            guard
         });
 
         harness.await_refreshed(local).await;
@@ -14384,19 +14397,27 @@ mod client_bodies {
         }
     }
 
-    /// `POST /api/sessions/{id}/replace`: a plain Replace and a Replace with
-    /// (whose create is an ordinary create body) decode into `ReplaceReq`,
-    /// each delete guard flag landing on its own field.
+    /// Both Replace and Replace with must preserve the source guard
+    /// when the helm decodes the GUI's request. Losing a flag here could
+    /// silently authorize stopping more than the user saw.
     #[test]
     fn a_replace_body_decodes_into_the_helms_replace_request() {
-        for (with, nothing_alive) in [(None, true), (Some(create(Some(selection()), None)), false)]
-        {
+        use farhelm_proto::DeleteGuard;
+        for (with, guard) in [
+            (None, DeleteGuard::NothingAlive),
+            (
+                Some(create(Some(selection()), None)),
+                DeleteGuard::AgentEnded,
+            ),
+            (Some(create(Some(selection()), None)), DeleteGuard::NoTabs),
+        ] {
             let body = ReplaceSessionBody {
                 bulk: true,
                 confirm_yolo: true,
                 with,
-                only_if_nothing_alive: nothing_alive,
-                only_if_agent_ended: !nothing_alive,
+                only_if_nothing_alive: guard.only_if_nothing_alive(),
+                only_if_agent_ended: guard.only_if_agent_ended(),
+                refuse_if_tabs_open: guard.refuse_if_tabs_open(),
             };
             let req: ReplaceReq = decode(&body);
             // Without `..`, so a new client field must be checked here.
@@ -14406,11 +14427,21 @@ mod client_bodies {
                 with,
                 only_if_nothing_alive,
                 only_if_agent_ended,
+                refuse_if_tabs_open,
             } = &body;
             assert_eq!(&req.bulk, bulk);
             assert_eq!(&req.confirm_yolo, confirm_yolo);
             assert_eq!(&req.only_if_nothing_alive, only_if_nothing_alive);
             assert_eq!(&req.only_if_agent_ended, only_if_agent_ended);
+            assert_eq!(&req.refuse_if_tabs_open, refuse_if_tabs_open);
+            assert_eq!(
+                DeleteGuard::from_flags(
+                    req.only_if_nothing_alive,
+                    req.only_if_agent_ended,
+                    req.refuse_if_tabs_open,
+                ),
+                guard
+            );
             assert_eq!(req.intent_key, None, "the GUI sends no launch request key");
             match (with, &req.with) {
                 (None, None) => {}

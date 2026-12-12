@@ -271,8 +271,8 @@ pub(super) fn asks(target: &menu::Actionable, ask_when_nothing_alive: bool) -> b
 /// agreeing; a bulk Delete of marked sessions still follows the preference (`super::bulk`). The header's hover help
 /// reads it too, so that it does not promise a Delete without a question.
 ///
-/// NOTE: It judges the row as drawn, like every Delete's consent. A tab opened elsewhere between that frame and the
-/// press is ended without a question, since a skipped Delete of a running session sends no guard that tabs could fail.
+/// A tab can open between the last frame and the press. Even when the question is skipped, [`guard`] uses
+/// the row that supplied this decision, so seeing no tabs still gives the request a tab precondition (R-9BG71).
 pub(crate) fn asks_despite_skipping(row: &SessionRow) -> bool {
     !row.info.tabs.is_empty()
 }
@@ -336,6 +336,7 @@ pub(crate) fn command(session: &str, guard: DeleteGuard) -> Result<Command, Path
     let flag = match guard {
         DeleteGuard::NothingAlive => Some("only_if_nothing_alive"),
         DeleteGuard::AgentEnded => Some("only_if_agent_ended"),
+        DeleteGuard::NoTabs => Some("refuse_if_tabs_open"),
         DeleteGuard::Unconditional => None,
     };
     let (path, shown) = match flag {
@@ -447,7 +448,7 @@ pub(crate) fn busy(key: &str, cx: &App) -> bool {
 
 /// The row, header and terminal scrim all describe the same pending Delete. The guard says which processes the
 /// request is allowed to stop, even while a bulk Delete is held before sending. The session's launch names the
-/// program the unconditional Delete stops. A filtered or truncated listing can omit an open session, so the
+/// program the Delete can stop. A filtered or truncated listing can omit an open session, so the
 /// pending label uses "Stopping…" if the program is unavailable.
 ///
 /// Environment Delete has no request guard, so its label follows the current session row, or says "Deleting…"
@@ -464,7 +465,7 @@ pub(crate) fn in_flight(key: &str, cx: &App) -> Option<&'static str> {
         _ => return None,
     };
     Some(match guard {
-        DeleteGuard::Unconditional => match row {
+        DeleteGuard::Unconditional | DeleteGuard::NoTabs => match row {
             Some(row) if row.info.launch.is_shell() => "Stopping shell…",
             Some(_) => "Stopping agent…",
             None => "Stopping…",
@@ -525,6 +526,10 @@ mod tests {
         for (guard, path) in [
             (DeleteGuard::Unconditional, "/api/sessions/a"),
             (
+                DeleteGuard::NoTabs,
+                "/api/sessions/a?refuse_if_tabs_open=true",
+            ),
+            (
                 DeleteGuard::AgentEnded,
                 "/api/sessions/a?only_if_agent_ended=true",
             ),
@@ -548,11 +553,10 @@ mod tests {
     /// Replace answered "still running", so the app could not end it at all. A terminal agent's Error is a program that
     /// never ran, so its row keeps the guards that refuse an agent started behind the user's back.
     ///
-    /// Specified, for a row with no tabs: the ACP Error row's Stop sends no agent guard, its Delete does not show
-    /// nothing alive (so it asks unless confirmations are skipped), sends no guard and says the agent may still be
-    /// running, its Replace says the same, Restart's reason says the agent failed, and an environment's Stop names the
-    /// agent; the terminal agent's Error row keeps Stop's agent guard, deletes under the nothing-alive guard, and says
-    /// it never started, and an environment's Stop names nothing left to stop.
+    /// For a direct Error without tabs, Stop sends no agent guard. Delete asks unless confirmations are skipped,
+    /// guards against new tabs and says the agent may still run. Replace says the same, Restart's reason says the
+    /// agent failed, and an environment's Stop names the agent. A terminal agent's Error row keeps Stop's agent guard,
+    /// deletes under the nothing-alive guard and says it never started. An environment's Stop names nothing left to stop.
     #[test]
     fn a_direct_agents_error_row_does_not_promise_that_nothing_runs() {
         let error =
@@ -565,7 +569,7 @@ mod tests {
 
         assert!(!super::super::stop::guard(&direct).refuse_if_agent_running);
         assert!(!shows_nothing_alive(&direct));
-        assert_eq!(guard(&direct), DeleteGuard::Unconditional);
+        assert_eq!(guard(&direct), DeleteGuard::NoTabs);
         assert_eq!(
             consequence(&direct),
             "The agent failed and may still be running; deleting kills it and discards the session:"

@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
+use farhelm_proto::DeleteGuard;
 use farhelm_proto::ui_channel::{
     Collection, CollectionChanges, CollectionState, KeyedEntry, PREFERENCES_KEY, Preferences,
 };
@@ -761,7 +762,7 @@ fn the_headers_replace_asks_the_rows_question_and_sends_its_guard(cx: &mut TestA
             the conversation; a fresh session with the same settings takes its place:"));
     assert!(texts(cx).iter().any(|text| text == "Confirm replace"));
     test_support::click(cx, "prompt-confirm");
-    assert_eq!(answered(&mut fake), [replace("a", false, true)]);
+    assert_eq!(answered(&mut fake), [replace("a", DeleteGuard::AgentEnded)]);
 }
 
 /// An ended a without tabs, open, beside a running b, a's Replace sent from the header through its question and
@@ -814,7 +815,10 @@ fn a_yolo_refused_replace_from_the_header_asks_below_its_top_row(cx: &mut TestAp
     );
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     test_support::click(cx, "prompt-confirm");
-    assert_eq!(answered(&mut fake), [consented("a", true, false)]);
+    assert_eq!(
+        answered(&mut fake),
+        [consented("a", DeleteGuard::NothingAlive)]
+    );
     assert_eq!(pending(&mut fake), [], "exactly once");
 }
 
@@ -1247,7 +1251,7 @@ fn restart_and_replace_wait_for_a_host_change(cx: &mut TestAppContext) {
     test_support::click(cx, "session-menu-replace");
     assert!(drawn(cx, "prompt"), "the menu's Replace asks");
     test_support::click(cx, "prompt-confirm");
-    assert_eq!(answered(&mut fake), [replace("a", false, false)]);
+    assert_eq!(answered(&mut fake), [replace("a", DeleteGuard::NoTabs)]);
 }
 
 /// Start Add host's probe with nothing else outstanding, and return its envelope id, to answer it by: the fake answers
@@ -1289,7 +1293,7 @@ fn a_newly_available_replace_waits_for_presentation(cx: &mut TestAppContext) {
     );
 
     test_support::keys(cx, "enter");
-    assert_eq!(answered(&mut fake), [replace("a", false, false)]);
+    assert_eq!(answered(&mut fake), [replace("a", DeleteGuard::NoTabs)]);
 }
 
 /// R-0GZCQ: "Every failed operation surfaces a concrete, actionable error", and no dialog

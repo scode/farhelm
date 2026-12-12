@@ -225,8 +225,8 @@ async fn a_never_started_host_launch_quotes_the_emulators_screen() {
     ));
 }
 
-/// A host that cannot be read is left alone: no exit is concluded or
-/// recorded, and the verbs refuse.
+/// An unreadable main terminal proves no exit. Only a Delete with
+/// permission to end it can still prepare to sweep its child.
 ///
 /// Why: the host may run a live agent that a newer supervisor, or a
 /// recovering one, can still read; recording an exit, or killing nothing
@@ -236,16 +236,23 @@ async fn a_never_started_host_launch_quotes_the_emulators_screen() {
 /// host speaking a protocol it does not know, the root that probe would
 /// authorize cannot be taken (an error, not "no root"), the session lists
 /// as unknown, an observation offers nothing (no transition and no
-/// sentinel), the process probe and the delete guard are errors, and a
-/// prompt is refused for the host's unavailability, with nothing reaching
-/// the host.
+/// sentinel), the process probe and Deletes requiring agent exit fail,
+/// and a prompt is refused for the host's unavailability. A Delete
+/// requiring only an empty tab list can still prepare for teardown
+/// if it loses contact after checking tabs.
 #[farhelm_testtrace::test]
 async fn an_unreadable_host_records_nothing_and_its_verbs_refuse() {
     let state = StateDir::new();
-    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
-        .await
-        .expect("supervisor");
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        dummy_exe(),
+        SupervisorTimeouts::default(),
+        scopeless_seams(),
+    )
+    .await
+    .expect("supervisor");
     let (host, test_host) = adopt_test_host(None).await;
+    assert!(host.adopted_process().is_some(), "premise: a pinned host");
     let mut entry = entry_with(Some(host.clone()), LastOutcome::Running);
     entry.snapshot.kind = AgentKind::Claude;
     entry.info.agent_kind = AgentKind::Claude;
@@ -265,6 +272,14 @@ async fn an_unreadable_host_records_nothing_and_its_verbs_refuse() {
     let crate::terminal_process::TerminalProbe::Running(live) = terminal.probe().unwrap() else {
         panic!("premise: the child runs");
     };
+    let admission = sup.working_copy_operations.lock().await;
+    let lifecycle = sup.lifecycle_locks.claim("s1").await;
+    let (refused, hosts) = sup
+        .still_alive_for_delete(&entry, farhelm_proto::DeleteGuard::NoTabs)
+        .await
+        .expect("the host answers");
+    assert_eq!(refused, None);
+    assert!(hosts.is_some(), "the guarded Delete settled its hosts");
 
     test_host.become_unreadable();
     wait_for(&host, "the host becoming unreadable", |host| {
@@ -276,6 +291,12 @@ async fn an_unreadable_host_records_nothing_and_its_verbs_refuse() {
         terminal.sweep_root(live).is_err(),
         "a root the earlier probe authorized cannot be taken from an unreadable host"
     );
+    assert!(
+        sup.prepare_teardown(&entry, "s1", hosts).await.is_ok(),
+        "a Delete allowed to end this adopted host can still proceed"
+    );
+    drop(lifecycle);
+    drop(admission);
     let observed = crate::service::status::observe_entry(&sup, &entry)
         .await
         .expect("observe");
@@ -302,12 +323,56 @@ async fn an_unreadable_host_records_nothing_and_its_verbs_refuse() {
     assert_eq!(test_host.received(), b"");
 }
 
-/// A nothing-alive approval must not end a tab that becomes unreadable
-/// during the guard. Force the running-to-unavailable transition after
-/// the initial uncertainty check, between it and the tab count, and require
-/// a refusal rather than treating the now-uncountable tab as absent.
+/// A Delete requiring agent exit still refuses a main host lost after
+/// its first probe. Even finding the child gone cannot substitute for a
+/// readable host when the guard didn't authorize stopping the agent.
+#[farhelm_testtrace::test]
+async fn an_ended_agent_guard_refuses_a_host_lost_before_taking_its_root() {
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .expect("supervisor");
+    let (entry, host, peer) = host_entry().await;
+    peer.kill_child();
+    assert!(matches!(
+        host.probe(),
+        Ok(crate::terminal_process::TerminalProbe::Dead)
+    ));
+    let _admission = sup.working_copy_operations.lock().await;
+    let _lifecycle = sup.lifecycle_locks.claim("s1").await;
+    let (refused, hosts) = sup
+        .still_alive_for_delete(&entry, farhelm_proto::DeleteGuard::AgentEnded)
+        .await
+        .expect("the host answers");
+    assert_eq!(refused, None);
+    assert!(hosts.is_some(), "the guarded Delete settled its hosts");
+    peer.become_unreadable();
+    wait_for(&host, "main terminal becoming unreadable", |host| {
+        matches!(host.liveness(), Liveness::Unavailable { .. })
+    })
+    .await;
+    assert!(matches!(
+        sup.prepare_teardown(&entry, "s1", hosts).await,
+        Err(crate::service::teardown::TeardownError::FailClosed(why))
+            if why.contains("terminal host is unavailable")
+    ));
+}
+
+/// When the screen showed no tabs, losing contact with a tab while
+/// counting it must refuse Delete, regardless of the agent warning.
 #[farhelm_testtrace::test]
 async fn delete_refuses_a_tab_that_becomes_unreadable_between_its_checks() {
+    for guard in [
+        farhelm_proto::DeleteGuard::NothingAlive,
+        farhelm_proto::DeleteGuard::NoTabs,
+    ] {
+        check_tab_becoming_unreadable(guard).await;
+    }
+}
+
+/// Force a fresh tab from running to unavailable after the first
+/// uncertainty check, just before the count would miss it.
+async fn check_tab_becoming_unreadable(guard: farhelm_proto::DeleteGuard) {
     let state = StateDir::new();
     let (host, peer) = adopt_test_host(None).await;
     let peer = Arc::new(peer);
@@ -333,6 +398,54 @@ async fn delete_refuses_a_tab_that_becomes_unreadable_between_its_checks() {
     )
     .await
     .expect("supervisor");
+    let entry = ended_agent_with_tab(host);
+    let (refusal, settled) = sup
+        .still_alive_for_delete(&entry, guard)
+        .await
+        .expect("guard");
+    assert!(refusal.is_some_and(|why| why.contains("cannot be read")));
+    assert!(settled.is_none(), "a refusal must not authorize teardown");
+}
+
+/// Even with permission to close tabs, a guarded Delete must refuse if
+/// a held tab becomes unreadable before teardown takes its kill root.
+/// The shell still has the PID and start time recorded at adoption, so
+/// checking the process alone would let this Delete through.
+#[farhelm_testtrace::test]
+async fn guarded_delete_refuses_a_tab_lost_before_taking_its_root() {
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .expect("supervisor");
+    let (host, peer) = adopt_test_host(None).await;
+    let entry = ended_agent_with_tab(host.clone());
+    let _admission = sup.working_copy_operations.lock().await;
+    let _lifecycle = sup.lifecycle_locks.claim("s1").await;
+    let (refused, hosts) = sup
+        .still_alive_for_delete(&entry, farhelm_proto::DeleteGuard::AgentEnded)
+        .await
+        .expect("the tab answers");
+    assert_eq!(refused, None);
+    assert!(hosts.is_some(), "the guarded Delete settled its hosts");
+    assert!(host.child_root().is_some(), "premise: a live tab");
+    peer.become_unreadable();
+    wait_for(&host, "tab becoming unreadable", |host| {
+        matches!(host.liveness(), Liveness::Unavailable { .. })
+    })
+    .await;
+    assert_eq!(
+        host.status().pinned_child_root().unwrap().unwrap().pid,
+        peer.child_pid()
+    );
+    assert!(matches!(
+        sup.prepare_teardown(&entry, "s1", hosts).await,
+        Err(crate::service::teardown::TeardownError::HostDiscovery(error))
+            if error.to_string().contains("terminal tab t1's host cannot be read")
+    ));
+}
+
+/// Keep the tab as the only possible reason to refuse a guarded Delete.
+fn ended_agent_with_tab(host: HostTerminal) -> SessionEntry {
     let entry = entry_with(
         None,
         LastOutcome::Exited {
@@ -354,12 +467,7 @@ async fn delete_refuses_a_tab_that_becomes_unreadable_between_its_checks() {
             failed_ends: 0,
             retry_at: None,
         });
-    let (refusal, settled) = sup
-        .still_alive_for_delete(&entry, farhelm_proto::DeleteGuard::NothingAlive)
-        .await
-        .expect("guard");
-    assert!(refusal.is_some_and(|why| why.contains("cannot be read")));
-    assert!(settled.is_none(), "a refusal must not authorize teardown");
+    entry
 }
 
 /// A host agent's exit is recorded as soon as its runtime announces it,
@@ -553,8 +661,7 @@ async fn bulk_replace_keeps_the_source_on_a_retry_and_on_a_late_resume() {
                 req_id: 1,
                 session_id: "s1".into(),
                 bulk_replace: true,
-                only_if_nothing_alive: true,
-                only_if_agent_ended: false,
+                guard,
                 refuse_if_agent_request_in_flight: false,
             },
         )
@@ -648,8 +755,7 @@ async fn bulk_replace_finishes_when_the_last_tab_closed_after_admission() {
                 req_id: 2,
                 session_id: id.clone(),
                 bulk_replace: true,
-                only_if_nothing_alive: guard.only_if_nothing_alive(),
-                only_if_agent_ended: guard.only_if_agent_ended(),
+                guard,
                 refuse_if_agent_request_in_flight: false,
             },
         )
@@ -1282,8 +1388,7 @@ async fn delete_s1(sup: &Arc<Supervisor>, guard: farhelm_proto::DeleteGuard) -> 
             bulk_replace: false,
             req_id: 1,
             session_id: "s1".to_string(),
-            only_if_nothing_alive: guard.only_if_nothing_alive(),
-            only_if_agent_ended: guard.only_if_agent_ended(),
+            guard,
             refuse_if_agent_request_in_flight: false,
         },
     )
@@ -1449,13 +1554,24 @@ async fn delete_roots_an_unreadable_hosts_child_and_keeps_the_session_if_the_hos
 /// command line names no host socket). Spec: with `s1` terminal-less over a
 /// tmux row and a launch record naming a stand-in in the socket directory
 /// that answers only with a protocol no supervisor speaks (premise: its
-/// child runs), a Delete guarded on the agent having ended is refused
+/// child runs), either an agent-exit or a no-tabs guard refuses
 /// because the recorded host cannot be read, and the child still runs; an
 /// unconditional Delete fails naming the socket and saying the process is
 /// not the host there, having connected to the stand-in only to settle the
 /// record (two connections in all, one per Delete), and the row is kept.
 #[farhelm_testtrace::test]
 async fn a_recorded_host_that_cannot_be_read_is_guarded_and_signalled() {
+    for guard in [
+        farhelm_proto::DeleteGuard::AgentEnded,
+        farhelm_proto::DeleteGuard::NoTabs,
+    ] {
+        check_unreadable_recorded_host(guard).await;
+    }
+}
+
+/// A recorded socket alone cannot tell a guard what program it would
+/// end. The exception for an adopted main terminal does not apply.
+async fn check_unreadable_recorded_host(guard: farhelm_proto::DeleteGuard) {
     let state = StateDir::new();
     let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
         .await
@@ -1468,7 +1584,7 @@ async fn a_recorded_host_that_cannot_be_read_is_guarded_and_signalled() {
     assert!(runs(child), "premise: the host's child {child} runs");
 
     let refused = refusal(
-        delete_s1(&sup, farhelm_proto::DeleteGuard::AgentEnded).await,
+        delete_s1(&sup, guard).await,
         "the guard cannot tell whether the recorded host's program runs",
     );
     assert!(refused.contains("cannot be read"), "{refused}");
@@ -2516,7 +2632,7 @@ async fn delete_roots_children_after_failed_agent_and_tab_reconnects() {
                     .unwrap();
                 let root = host.status().pinned_child_root().unwrap().unwrap();
                 assert_eq!(root.pid, test_host.child_pid());
-                let roots = hosts.sweep_roots().await.unwrap();
+                let roots = hosts.sweep_roots(false).await.unwrap();
                 assert_eq!(roots.tabs, [root], "Delete's shell hangup needs this root");
                 assert!(roots.agents.is_empty());
             }
@@ -3462,6 +3578,68 @@ fn a_runtime_dropped_with_its_tokio_runtime_cancels_its_encode() {
     drop(test_host);
 }
 
+/// A main placeholder can outlast the problem that prevented adoption.
+/// With consent to end the agent, a no-tabs Delete can prepare teardown
+/// if the host now identifies itself as this session's agent. Even at
+/// the agent's recorded socket a live tab counts, and an unreadable tag
+/// leaves the role uncertain. Both must refuse before teardown.
+#[farhelm_testtrace::test]
+async fn no_tabs_delete_checks_the_host_at_a_main_placeholders_socket() {
+    let tab_tag = crate::hosts::HostTag {
+        session_id: "s1".into(),
+        created_ns: 1,
+        role: crate::hosts::HostRole::Tab {
+            tab_id: "t1".into(),
+            scoped: false,
+        },
+    }
+    .encode()
+    .expect("encode the tab's tag");
+    for (tag, reason) in [
+        (agent_tag("s1"), None),
+        (tab_tag, Some("1 terminal tab open")),
+        (Vec::new(), Some("cannot be read")),
+    ] {
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_seams(
+            state.path(),
+            dummy_exe(),
+            SupervisorTimeouts::default(),
+            scopeless_seams(),
+        )
+        .await
+        .expect("supervisor");
+        let socket = socket_in_state(&state);
+        let test_host = start_test_host_at(&socket, tag, false);
+        record_s1(&state, &socket);
+        let placeholder =
+            HostTerminal::unavailable(&socket, crate::hosts::Unavailability::Busy, None);
+        assert!(placeholder.is_placeholder() && placeholder.probe().is_err());
+        let entry = entry_with(Some(placeholder), LastOutcome::Running);
+        let _admission = sup.working_copy_operations.lock().await;
+        let _lifecycle = sup.lifecycle_locks.claim("s1").await;
+        assert!(runs(test_host.child_pid()), "premise: the child runs");
+
+        let (refused, checked) = sup
+            .still_alive_for_delete(&entry, farhelm_proto::DeleteGuard::NoTabs)
+            .await
+            .expect("settle the main terminal's record");
+        if let Some(reason) = reason {
+            let refused = refused.expect("uncertain or open tabs refuse Delete");
+            assert!(refused.contains(reason), "{refused}");
+            assert!(checked.is_none());
+        } else {
+            assert_eq!(refused, None);
+            assert!(checked.is_some(), "the guard kept the settled host");
+            assert!(sup.prepare_teardown(&entry, "s1", checked).await.is_ok());
+        }
+        assert_eq!(test_host.connections(), 1, "settle the socket once");
+        assert!(runs(test_host.child_pid()));
+        assert!(!test_host.shutdown_seen());
+        test_host.close().await;
+    }
+}
+
 /// Delete of a session whose agent terminal is a startup placeholder settles
 /// the launch record naming its socket, as for a session with no runtime,
 /// rather than taking the placeholder for a runtime that holds the host.
@@ -3475,9 +3653,9 @@ fn a_runtime_dropped_with_its_tokio_runtime_cancels_its_encode() {
 /// placeholder for a socket served by a stand-in tagged as `s1`'s agent, and
 /// a launch record naming that socket whose recorded first stage is a live
 /// process that is not a host (a `sleep`, which the verified signal never
-/// signals), an unconditional Delete is refused for the recorded start
-/// (naming its process) without having connected to the stand-in at all;
-/// the recorded process still runs and the row is kept.
+/// signals), a no-tabs Delete and an unconditional Delete both refuse
+/// for the recorded start (naming its process) without connecting to
+/// the stand-in. The recorded process still runs and the row is kept.
 #[farhelm_testtrace::test]
 async fn delete_settles_the_record_of_a_startup_placeholders_socket() {
     let state = StateDir::new();
@@ -3523,14 +3701,19 @@ async fn delete_settles_the_record_of_a_startup_placeholders_socket() {
     std::fs::create_dir_all(artifacts.host().parent().unwrap()).expect("launch dir");
     std::fs::write(artifacts.host(), record.encode()).expect("write the launch record");
 
-    let refused = refusal(
-        delete_s1(&sup, farhelm_proto::DeleteGuard::Unconditional).await,
-        "a recorded start that cannot be fenced keeps the session",
-    );
-    assert!(
-        refused.contains(&format!("process {}", identity.pid)),
-        "refused for the recorded start: {refused}"
-    );
+    for guard in [
+        farhelm_proto::DeleteGuard::NoTabs,
+        farhelm_proto::DeleteGuard::Unconditional,
+    ] {
+        let refused = refusal(
+            delete_s1(&sup, guard).await,
+            "a recorded start that cannot be fenced keeps the session",
+        );
+        assert!(
+            refused.contains(&format!("process {}", identity.pid)),
+            "{guard:?} refused for the recorded start: {refused}"
+        );
+    }
     assert_eq!(
         test_host.connections(),
         0,

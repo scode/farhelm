@@ -146,6 +146,9 @@ on them.
 
 **Session fields**
 
+- R-399SH: `DeleteSession.guard` is required even for unconditional deletion. The guard can require an ended agent, no
+  open tabs, both or neither. The helm sends all checks from the displayed action together, including for the source of
+  a Replace (flag mapping in detail). The hello excludes peers that cannot enforce the guard.
 - R-M429Y: Marked Restart and both halves of marked Replace carry the batch precondition through every YOLO answer.
   Omission means an individual action. The supervisor refuses a changed action at dispatch. Before each half of Replace
   it drains pending reports and refuses a resumable or unverifiable source. Require the same Delete guard before
@@ -466,6 +469,20 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/connection.rs::drain_writer_aborts_and_awaits_on_sustained_no_progress,
 test:crates/farhelm-supervisor/src/service/connection.rs::drain_writer_waits_through_progress_and_returns_on_completion,
 review
+
+### R-399SH: Delete guard
+
+The helm sends the guard from the displayed action (R-9BG71), including on the source Delete of a Replace. In the Delete
+query and Replace body, `only_if_agent_ended` requests `agent_ended` and `refuse_if_tabs_open` requests `no_tabs`. Both
+together, or `only_if_nothing_alive` alone or in combination, request `nothing_alive`. With no checks requested the helm
+sends `unconditional`. A supervisor that ignores the guard could close a newly opened tab, so support is required at the
+hello (R-BHMV9).
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::stop_and_delete_json_shapes_are_pinned,
+test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_forwards_its_precondition,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_forwards_its_source_delete_precondition,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_preserves_the_card_guard_and_checkout_notice,
+test:crates/farhelm-proto/src/io.rs::handshake_refuses_protocol_mismatch, review
 
 ### R-M429Y: Restart/Replace on marked sessions
 

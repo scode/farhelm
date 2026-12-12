@@ -513,18 +513,32 @@ impl SessionHosts {
     /// whose child has been reaped gives no root, never its old pid; an
     /// unreadable host gives none without a previously pinned root (module docs).
     ///
-    /// A tab runtime's child is a root as its runtime pinned it at
-    /// adoption, checked against the process table whatever the host now
-    /// says, as the agent runtime's is (the teardown's reasoning there).
+    /// A guarded Delete refuses a held tab whose host became unreadable
+    /// before we took its root. An unconditional Delete can use the pinned
+    /// child even then. A child can outlive a host known to be gone, so
+    /// both kinds of Delete still check the pinned child in that case.
     /// Preserve the tab role even when the process table hides its marker.
     ///
     /// An error when a host stops answering, or says its child runs while
     /// the child cannot be read: a child that may still run without a root
     /// is unexamined, and the caller refuses rather than sweep without it.
-    pub(super) async fn sweep_roots(&mut self) -> anyhow::Result<HostSweepRoots> {
+    pub(super) async fn sweep_roots(&mut self, guarded: bool) -> anyhow::Result<HostSweepRoots> {
         let mut roots = HostSweepRoots::default();
         for tab in self.tabs.iter().chain(&self.placeholder_tabs) {
-            match tab.host.status().pinned_child_root() {
+            let status = tab.host.status();
+            // A placeholder can retain a pinned child after a failed
+            // reconnect. The guard relied on its launch record to
+            // settle the host because the placeholder can't answer.
+            if guarded
+                && !tab.host.is_placeholder()
+                && let Liveness::Unavailable { reason, .. } = &status.liveness
+            {
+                anyhow::bail!(
+                    "terminal tab {}'s host cannot be read ({reason})",
+                    tab.tab_id
+                );
+            }
+            match status.pinned_child_root() {
                 Ok(Some(root)) => roots.tabs.push(root),
                 Ok(None) => {}
                 Err(why) => anyhow::bail!(
@@ -609,8 +623,8 @@ impl SessionHosts {
             .iter()
             .find_map(|host| match host {
                 RecordedHost::Unreadable { socket, why, .. } => Some(format!(
-                    "this session's terminal host at {} cannot be read ({why}), so whether its \
-                     program is still running cannot be told",
+                    "this session's terminal host at {} cannot be read ({why}), so Farhelm \
+                     cannot tell whether the session's main program or a terminal tab is running there",
                     socket.display()
                 )),
                 RecordedHost::Gone { .. } | RecordedHost::Ours { .. } => None,

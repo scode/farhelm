@@ -441,6 +441,7 @@ fn answer_yolo_for_source(
     if route.ends_with("/replace") {
         assert_eq!(expected["only_if_nothing_alive"], false);
         assert_eq!(expected["only_if_agent_ended"], false);
+        assert!(expected.get("refuse_if_tabs_open").is_none());
     } else {
         assert_eq!(expected["stop_if_running"], true);
         assert_eq!(expected["expected_incarnation"], host.incarnation);

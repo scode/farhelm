@@ -165,16 +165,15 @@ pub struct ReplaceSessionBody {
     /// folder with a 409. Its `github_checkout` is `None`: the helm refuses a
     /// new managed checkout with a 400 before routing.
     pub with: Option<CreateSessionBody>,
-    /// The source delete that ends the replace may proceed only while nothing
-    /// is alive: set when the question (or, with confirmations skipped, the
-    /// click) showed nothing alive (R-9BG71). Set from the question's [`crate::DeleteGuard`]
-    /// (`only_if_nothing_alive()`), never chosen independently of
-    /// `only_if_agent_ended`.
+    /// The user saw nothing alive (R-9BG71). Take all three flags from
+    /// the same [`crate::DeleteGuard`] even if the listing changes.
     pub only_if_nothing_alive: bool,
-    /// The source delete may proceed only while its agent stays ended: set
-    /// when what was shown warned only about open terminal tabs. Set from the
-    /// same [`crate::DeleteGuard`] (`only_if_agent_ended()`).
+    /// The user saw an ended agent and open terminal tabs.
     pub only_if_agent_ended: bool,
+    /// The source agent may be stopped, but the user saw no tabs to close.
+    /// Omit false to preserve the existing Replace request when it needs no new check.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub refuse_if_tabs_open: bool,
 }
 
 /// `POST /api/browse-directory`: one bounded level of a folder on a host, for the launcher's folder check and its Browse

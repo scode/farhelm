@@ -87,9 +87,9 @@ pub enum Work {
     /// A title change, from the Rename editor.
     Rename,
     /// The session's Delete, after its confirmation, with the precondition that confirmation covered. The guard is
-    /// what lets the row say what is happening while the Delete runs (R-GDF5Z): an
-    /// [`DeleteGuard::Unconditional`] Delete is stopping the agent, an [`DeleteGuard::AgentEnded`] one is stopping its
-    /// terminal tabs, and a [`DeleteGuard::NothingAlive`] one has only state to remove ("deleting"). The old app chose
+    /// what lets the row say what is happening while the Delete runs (R-GDF5Z). Both [`DeleteGuard::Unconditional`]
+    /// and [`DeleteGuard::NoTabs`] can stop the main program. [`DeleteGuard::AgentEnded`] can stop only terminal
+    /// tabs, and [`DeleteGuard::NothingAlive`] has only state to remove ("deleting"). The old app chose
     /// its in-progress label from the same status that chose the guard (`delete_guard` and `delete_progress_label` in
     /// `status.rs` at reference commit `24bc0580`); here the row reads the guard back instead of recomputing it from a
     /// status that may have moved since.

@@ -3098,7 +3098,9 @@ async fn agent_delete(
 /// The delete card and dispatch share this guard. Unknown status carries
 /// the same consent requirement as a program known to be running, and so
 /// does a directly integrated agent's Error, whose process may still run
-/// (`SessionInfo::agent_known_ended`).
+/// (`SessionInfo::agent_known_ended`). With stop permission the card for a
+/// possibly live program explicitly covers all tabs, even when the listing
+/// has none (R-9BG71).
 fn agent_delete_guard(
     info: &farhelm_proto::SessionInfo,
     stop_if_running: bool,
@@ -8364,8 +8366,9 @@ mod tests {
 
     /// Delete describes the live program it bound to the liveness guard even
     /// while the cache holds a different description. The splice verifies the
-    /// exact target and guard dispatched, and that checkout advice survives it,
-    /// both in the agent's reply and in the notices bell.
+    /// exact target and guard dispatched. The live shell's card covers all
+    /// tabs even with none listed. Checkout advice must reach both the
+    /// agent's reply and the notices bell.
     #[farhelm_testtrace::test]
     async fn agent_delete_preserves_the_card_guard_and_checkout_notice() {
         use farhelm_proto::ControlMsg;
@@ -8383,16 +8386,14 @@ mod tests {
                 bulk_replace: false,
                 req_id,
                 session_id,
-                only_if_nothing_alive,
-                only_if_agent_ended,
+                guard,
                 refuse_if_agent_request_in_flight,
             } = request
             else {
                 panic!("expected DeleteSession, got {request:?}");
             };
             assert_eq!(session_id, "target");
-            assert!(!only_if_nothing_alive);
-            assert!(!only_if_agent_ended);
+            assert_eq!(guard, farhelm_proto::DeleteGuard::Unconditional);
             assert!(refuse_if_agent_request_in_flight);
             writer
                 .write_control(&ControlMsg::SessionDeleted {
@@ -8425,6 +8426,7 @@ mod tests {
         );
         let mut shell = scripted_shell("target", "bash", SessionStatus::Running);
         shell.title = "Live shell title".into();
+        assert!(shell.tabs.is_empty());
         h.fleet.edit(local, |script| script.sessions[1] = shell);
         h.store
             .set_commands_without_asking(local, false)
@@ -8540,14 +8542,14 @@ mod tests {
                 let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
                 let ControlMsg::DeleteSession {
                     req_id,
-                    only_if_nothing_alive,
+                    guard,
                     refuse_if_agent_request_in_flight,
                     ..
                 } = request
                 else {
                     panic!("{request:?}");
                 };
-                assert!(only_if_nothing_alive);
+                assert_eq!(guard, farhelm_proto::DeleteGuard::NothingAlive);
                 assert!(refuse_if_agent_request_in_flight);
                 sent.send(()).unwrap();
                 if !lost {
@@ -18936,7 +18938,7 @@ mod tests {
                                 Verb::Delete,
                                 ControlMsg::DeleteSession {
                                     session_id,
-                                    only_if_nothing_alive,
+                                    guard: farhelm_proto::DeleteGuard::NothingAlive,
                                     refuse_if_agent_request_in_flight,
                                     ..
                                 },
@@ -18945,10 +18947,7 @@ mod tests {
                                 },
                             ) => {
                                 assert_eq!(session_id, "target", "{case}");
-                                assert!(
-                                    *only_if_nothing_alive && *refuse_if_agent_request_in_flight,
-                                    "{case}"
-                                );
+                                assert!(*refuse_if_agent_request_in_flight, "{case}");
                                 assert!(deleted.archived && deleted.notice.is_none(), "{case}");
                             }
                             (_, request, reply) => panic!(
@@ -20111,16 +20110,11 @@ mod tests {
             assert!(registered(&h, owned).await);
         }
 
-        /// Why: the guard flags say "only if nothing is alive" or "only if
-        /// the agent ended", and the environment Delete cannot honour them,
-        /// since its supervisor request carries no guard. Accepting one would
-        /// delete a live session and, for the last session, seal and destroy
-        /// the environment for a caller that asked for neither. Spec: with
-        /// either flag beside `delete_environment_session=true`, the Delete
-        /// answers 409 with the user-only refusal the whole-environment
-        /// Delete gives a guarded request, without the "nothing decided"
-        /// marker; the environment's supervisor is asked nothing, and the
-        /// environment is neither destroyed nor forgotten.
+        /// Neither environment Delete can honor a condition on the agent
+        /// or tabs. One can seal the environment and the other destroys
+        /// it outright. Any guard alongside either confirmation must give
+        /// a definite 409 before asking a supervisor, leaving the
+        /// environment intact and registered.
         #[farhelm_testtrace::test]
         async fn a_guarded_environment_delete_is_refused_before_anything_is_asked() {
             let (h, _, _, containers) = container_fleet().await;
@@ -20136,15 +20130,23 @@ mod tests {
             )
             .await;
 
-            for flag in ["only_if_nothing_alive", "only_if_agent_ended"] {
-                let query = format!("{ENVIRONMENT_DELETE}&{flag}=true");
-                let (status, unasked, text) = delete(&h, owned, "last", &query).await;
-                assert_eq!(status, axum::http::StatusCode::CONFLICT, "{flag}: {text}");
-                assert!(!unasked, "{flag}: a refusal is not a lost answer");
-                assert!(
-                    text.contains("Only the user can delete a session in a disposable environment"),
-                    "{flag}: {text}"
-                );
+            for intent in [ENVIRONMENT_DELETE, "?delete_sandbox=true"] {
+                for flag in [
+                    "only_if_nothing_alive",
+                    "only_if_agent_ended",
+                    "refuse_if_tabs_open",
+                ] {
+                    let query = format!("{intent}&{flag}=true");
+                    let (status, unasked, text) = delete(&h, owned, "last", &query).await;
+                    assert_eq!(status, axum::http::StatusCode::CONFLICT, "{query}: {text}");
+                    assert!(!unasked, "{query}: a refusal is not a lost answer");
+                    assert!(
+                        text.contains(
+                            "Only the user can delete a session in a disposable environment"
+                        ),
+                        "{query}: {text}"
+                    );
+                }
             }
             assert!(seen.lock().unwrap().is_empty(), "no supervisor was asked");
             assert_eq!(

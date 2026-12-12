@@ -225,8 +225,8 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
   terminal-less session in a new empty host, and leaves tab hosts as they are.
 - R-JDZK3: Status reads a host as: running child = live, processed exit record = exit with its code, ended host = gone,
   unreadable host = unattributed.
-- R-NNGTQ: An unreadable host records nothing durable, lists an unsettled session as unknown, and makes Stop, Restart,
-  guarded Delete and prompts refuse (exception in detail).
+- R-NNGTQ: An unreadable host records nothing durable and leaves an unsettled session unknown. Stop, Restart, prompts
+  and guarded Delete refuse. A no-tabs Delete can use an adopted main host's pin or settle a main placeholder's socket.
 - R-ZF624: The ticker samples a host's screen and title only after the runtime has caught up with the host's journal;
   the shared notifier wakes the reap pass so exits are recorded promptly.
 - R-KQHJK: Stop and Delete take their kill root from the child as pinned at adoption, re-checked against the process
@@ -839,15 +839,30 @@ test:crates/farhelm/tests/e2e/host_terminals.rs::a_host_agents_exit_is_recorded_
 
 ### R-NNGTQ: An unreadable host
 
-While a session's host cannot be read (unattributed): nothing durable is recorded at all, not even a launch sentinel; an
-unsettled session is listed as unknown; and Stop, Restart, a guarded Delete and prompt delivery refuse. The refusal also
-applies when the host becomes unreadable between a verb's liveness check and the verb taking its kill root.
+While a session's host cannot be read (unattributed), nothing durable is recorded, not even a launch sentinel. An
+unsettled session is listed as unknown. Stop, Restart, prompt delivery and guarded Delete refuse, including when the
+host becomes unreadable between checking liveness and taking the kill root.
 
-Exception: an unconditional Delete does not refuse; it ends the host instead (R-JTD92).
+An unconditional Delete can end an unreadable terminal host (R-JTD92).
+
+A Delete requiring only that no tabs be open has permission to stop the agent. It can end an unreadable main terminal if
+the supervisor still holds its runtime and the host process identity pinned at adoption. The supervisor must check the
+pinned child (R-KQHJK) and confirm the adopted host ended.
+
+A main placeholder can be unavailable even when its host now answers. For that same Delete, settle the socket (R-DMQQK).
+It must be gone or answer with a tag naming the session. Count the host by its role and keep the checked connection
+through shutdown (R-PEZB3). A pin retained after a failed retry alone cannot identify the current peer.
+
+In both cases the supervisor must establish that no tabs are open. An unreadable tab or an unreadable recorded host
+still refuses (R-JTD92).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_host_records_nothing_and_its_verbs_refuse,
-test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_refuses_a_tab_that_becomes_unreadable_between_its_checks
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::no_tabs_delete_checks_the_host_at_a_main_placeholders_socket,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_ended_agent_guard_refuses_a_host_lost_before_taking_its_root,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_refuses_a_tab_that_becomes_unreadable_between_its_checks,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::guarded_delete_refuses_a_tab_lost_before_taking_its_root,
+test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_the_adopted_host_and_never_one_that_replaced_it
 
 ### R-ZF624: Sampling and the reap pass
 

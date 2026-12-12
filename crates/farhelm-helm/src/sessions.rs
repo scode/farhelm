@@ -3997,20 +3997,19 @@ pub(crate) async fn within_host_read_bound_until<T>(
 
 /// The query string of `DELETE /api/sessions/{id}`.
 ///
-/// Both flags are passed straight to the supervisor as
-/// `farhelm_proto::DeleteGuard`: the desktop app sends the guard of the row
-/// its question (or the click that asked nothing) was drawn from
-/// (`only_if_nothing_alive` for a row that showed nothing alive,
-/// `only_if_agent_ended` for an ended agent with open tabs, neither for an
-/// agent that has not ended or whose status is unknown), so a row that looked
-/// ended but is running again is refused rather than killed. Absent means
-/// false, the unconditional delete every other caller wants.
+/// The desktop app takes the first three flags from the row it showed
+/// (R-9BG71), even with confirmations skipped. Forward every requested
+/// check as one [`farhelm_proto::DeleteGuard`]. Omitting all three asks
+/// for unconditional deletion. Environment deletion separately requires
+/// one of the explicit confirmations below.
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct DeleteQuery {
     #[serde(default)]
     only_if_nothing_alive: bool,
     #[serde(default)]
     only_if_agent_ended: bool,
+    #[serde(default)]
+    refuse_if_tabs_open: bool,
     /// The caller showed the warned whole-environment confirmation (offered
     /// when the environment's own Farhelm cannot be asked). Omission must not
     /// let an ordinary session Delete destroy a machine.
@@ -4029,11 +4028,9 @@ pub(crate) struct DeleteQuery {
 
 /// `DELETE /api/sessions/{id}` — remove a session and all its stored state
 /// (R-K3WPG's "delete"). The helm itself enforces nothing about liveness.
-/// R-PAD9D's confirm-when-alive rule is the client's to ask; what the helm
-/// adds is the `?only_if_nothing_alive=true` / `?only_if_agent_ended=true`
-/// precondition ([`DeleteQuery`]),
-/// which the supervisor checks at the moment of deletion so a client's
-/// stale "nothing is running" cannot turn into an unconfirmed kill.
+/// The client asks for confirmation under R-PAD9D. The supervisor checks
+/// the resulting precondition ([`DeleteQuery`]) at deletion so a stale
+/// listing cannot authorize more than the client asked to stop.
 /// Like `stop_session`, an ordinary success is an empty object; a delete
 /// which completed but left something the user must know about answers
 /// `{"notice": "..."}` (today a checkout it could not archive and left in
@@ -4069,6 +4066,7 @@ pub(crate) async fn delete_session(
     let guard = farhelm_proto::DeleteGuard::from_flags(
         query.only_if_nothing_alive,
         query.only_if_agent_ended,
+        query.refuse_if_tabs_open,
     );
     if query.delete_environment_session {
         if query.delete_sandbox {
@@ -4077,12 +4075,9 @@ pub(crate) async fn delete_session(
                     .into(),
             ));
         }
-        // The supervisor's delete-or-seal request carries no guard, so the
-        // environment Delete cannot honour "only if nothing is alive" or
-        // "only if the agent ended": it would delete a live session and might
-        // seal and destroy the environment. Refused as the whole-environment
-        // Delete refuses a guarded request, before any card is denied or the
-        // supervisor is asked.
+        // Delete-or-seal cannot enforce a guard on the agent or tabs.
+        // As for whole-environment Delete, refuse a guarded request
+        // before denying a card or asking the supervisor.
         if guard != farhelm_proto::DeleteGuard::Unconditional {
             return http_error(sandbox::user_only_delete());
         }
@@ -4709,9 +4704,13 @@ pub(crate) struct ReplaceReq {
     /// A batch also checks the drawn guard before creating.
     #[serde(default)]
     only_if_nothing_alive: bool,
-    /// See `only_if_nothing_alive`.
+    /// An agent restart invalidates consent that covered only tabs.
     #[serde(default)]
     only_if_agent_ended: bool,
+    /// The displayed warning covered only the agent. A tab opening
+    /// during creation must still prevent deletion of the source.
+    #[serde(default)]
+    refuse_if_tabs_open: bool,
 }
 
 /// One replace: a fresh session with the source's cwd, title, and agent
@@ -5235,6 +5234,7 @@ pub(crate) async fn replace_session(
             farhelm_proto::DeleteGuard::from_flags(
                 req.only_if_nothing_alive,
                 req.only_if_agent_ended,
+                req.refuse_if_tabs_open,
             ),
             req.confirm_yolo,
             req.bulk,

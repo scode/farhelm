@@ -2,7 +2,7 @@
 summary = "The helm-GUI API surface: UI channel envelopes, lanes and pushed collections; the ApiPath trust boundary; terminal-socket control vocabulary; UI-branching HTTP tokens; REST and channel body types (transfers, launch requests, notices, announcements, provisioning progress, approvals, settings read shapes)."
 depends = ["crates/farhelm-proto/src/launch"]
 wire_depends = ["website"]
-implements = ["helm-connection","hosts-connection","hosts-provisioning","tensorlake-hosts","agent-cli-approvals","notifications-alerts","notifications-notices","environments-credentials","hosts-ui","file-links","attachments","destructive-consent","settings-and-preferences","feedback-announcements-help","session-identity","session-list"]
+implements = ["helm-connection","hosts-connection","hosts-provisioning","tensorlake-hosts","agent-cli-approvals","notifications-alerts","notifications-notices","environments-credentials","hosts-ui","file-links","attachments","destructive-consent","settings-and-preferences","feedback-announcements-help","session-identity","session-list","sessions-lifecycle"]
 
 [[owns]]
 path = "crates/farhelm-proto/src/announcements.rs"

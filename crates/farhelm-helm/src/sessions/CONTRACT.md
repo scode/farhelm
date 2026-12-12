@@ -90,8 +90,8 @@ The merged list and the viewer marks are the session list module's.
   and the supervisor uses only the session's own kind's.
 - R-F2SRF: An agent-requested fresh checkout keeps the trust choice shown on its approval card through dispatch and any
   environment startup.
-- R-B2QVC: At the HTTP edge an omitted tab guard defaults to true and an omitted agent guard keeps legacy agent-stop
-  authority; the result is `SessionStopOutcome`.
+- R-B2QVC: On HTTP Stop, an omitted tab guard defaults to true and an omitted agent guard allows stopping the agent. The
+  desktop app sends both guards explicitly. Stop returns `SessionStopOutcome`.
 - R-CJASV: The session Delete reply includes `archived: true` only when its last-reference teardown moved a checkout;
   other replies keep their JSON shapes.
 - R-P28Q5: The helm routes each trash request to one connected supervisor after checking host incarnation, and keeps no

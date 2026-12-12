@@ -3485,10 +3485,9 @@ async fn delete_removes_session_terminal_and_row() {
 /// its agent ended without asking first, and that row can be stale (another
 /// client or an agent restarted it, or a cached status right after a
 /// relaunch), so an unconditional delete could kill a live agent nobody
-/// agreed to stop. Spec (`DeleteSession::only_if_nothing_alive`): with the
-/// flag, the supervisor itself refuses with `Conflict` while the agent is
-/// running or any terminal tab is open, and deletes once nothing is alive;
-/// without it, delete stays unconditional.
+/// agreed to stop. With `DeleteGuard::NothingAlive` the supervisor itself
+/// refuses with `Conflict` while the agent is running or any terminal tab
+/// is open, and deletes once nothing is alive.
 #[farhelm_testtrace::test]
 async fn an_unconfirmed_delete_is_refused_while_anything_is_alive() {
     let h = harness().await;
@@ -3534,12 +3533,55 @@ async fn an_unconfirmed_delete_is_refused_while_anything_is_alive() {
         .expect("with nothing alive the precondition holds and the delete goes ahead");
     assert!(h.client.list_sessions().await.unwrap().sessions.is_empty());
 
-    // Without the flag a live agent is deleted, exactly as before.
+    // Explicit permission to end everything still covers a live agent.
     let (live, _work2) = basic_session(&h).await;
     h.client
         .delete_session(&live.id)
         .await
-        .expect("an unflagged delete stays unconditional");
+        .expect("an unconditional delete can end the agent");
+    assert!(h.client.list_sessions().await.unwrap().sessions.is_empty());
+}
+
+/// A new tab can open after the frame that authorized stopping the agent.
+/// The supervisor must keep both programs alive until a Delete covers the
+/// tab too or the tab closes. Refusing every running agent would also
+/// protect that tab, so check that closing it alone lets Delete proceed.
+#[farhelm_testtrace::test]
+async fn an_agent_only_confirmation_refuses_a_new_tab() {
+    let h = harness().await;
+    let (session, _work) = basic_session(&h).await;
+    let agent = agent_host(&h.sup, h.state.path(), &session.id).await;
+    let shown = h.client.list_sessions().await.unwrap().sessions.remove(0);
+    assert_eq!(shown.id, session.id);
+    assert!(shown.tabs.is_empty());
+    let guard = farhelm_proto::DeleteGuard::for_session(&shown);
+    assert_eq!(guard, farhelm_proto::DeleteGuard::NoTabs);
+
+    let tab = h.client.open_tab(&session.id).await.expect("open a tab");
+    let shell = crate::host_tabs::tab_host(&h.sup, &session.id, &tab.id).await;
+    assert!(agent.child_root().is_some(), "premise: the agent runs");
+    assert!(shell.child_root().is_some(), "premise: the tab runs");
+    let refused = h
+        .client
+        .delete_session_with(&session.id, guard)
+        .await
+        .expect_err("the confirmation covered only the agent");
+    let error = refused.downcast_ref::<SupervisorError>().unwrap();
+    assert_eq!(error.kind(), ErrorKind::Conflict);
+    assert!(error.message().contains("1 terminal tab open"), "{error}");
+    assert!(agent.child_root().is_some(), "Delete stopped the agent");
+    assert!(shell.child_root().is_some(), "Delete closed the tab");
+    assert_eq!(
+        crate::terminal_tabs::listed_tabs(&h.client, &session.id).await,
+        vec![tab.id.clone()]
+    );
+
+    h.client.close_tab(&session.id, &tab.id).await.unwrap();
+    assert!(agent.child_root().is_some(), "the agent still runs");
+    h.client
+        .delete_session_with(&session.id, guard)
+        .await
+        .expect("stopping the agent alone was authorized");
     assert!(h.client.list_sessions().await.unwrap().sessions.is_empty());
 }
 

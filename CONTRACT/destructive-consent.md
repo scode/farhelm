@@ -17,8 +17,10 @@ bulk bar and marks in the session-list part.
 
 - R-MSEN9: A destructive confirmation authorizes only what the prompt on screen at the click said; a skipped prompt
   authorizes only the state the screen showed (exception: R-A4QZ1).
-- R-9BG71: Destructive requests carry the shown state as a precondition; the supervisor refuses when the session has
-  more alive than that (cases, the Restart exception and tab Close's exemption in detail).
+- R-9BG71: Destructive requests carry the shown state as a precondition. The supervisor refuses when the session has
+  more alive than that. Delete and Replace (including Replace with) showing no tabs require verified absence of tabs
+  before teardown, even in bulk or with confirmations skipped. See detail for all-tab warnings, the Restart exception
+  and tab Close's exemption.
 - R-T55JR: A destructive prompt names the processes that are still running and says which ones the action would stop; a
   tab Close's question names the shell and everything it started as a whole.
 - R-SBZ3E: A consent refusal deletes, replaces or stops nothing (a Replace's new session already exists), opens no
@@ -95,13 +97,20 @@ the session has more alive than that:
 
 Exception: as for a Restart with no prompt, an idle, waiting or unknown agent is still stopped unasked (R-ZHVGQ).
 
+A Delete or Replace that showed no open terminal tabs must refuse before teardown if any tab is open or the supervisor
+cannot verify that none are open, even if the agent was shown as running. This includes Replace with and applies to
+individual and bulk actions and when confirmations are skipped. A warning that explicitly covers all tabs still covers
+them.
+
 A tab Close carries no such liveness precondition: its question says that closing kills the terminal's shell and every
 process it started, so the answer covers whatever runs in that tab at the click. What it must match is the tab
 (R-MSEN9).
 
 Why: these races are reachable in ordinary use because the command line and agents act on sessions while a GUI is open.
 
-enforced_by:
+enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::an_agent_only_confirmation_refuses_a_new_tab,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::marked_delete_sends_the_drawn_no_tabs_guard,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_guards_against_new_tabs_when_the_warning_names_only_the_agent,
 test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_tabs_only_confirmation_refuses_a_running_agent_but_closes_tabs,
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_guards_roots_and_ends_a_host_agent,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::stop_tab_consent_is_checked_for_host_tabs_and_for_an_ended_agent,

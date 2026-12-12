@@ -380,8 +380,9 @@ fn a_delete_in_flight_reports_the_guard_its_command_sent(cx: &mut TestAppContext
         ("a", DeleteGuard::Unconditional),
         ("b", DeleteGuard::AgentEnded),
         ("c", DeleteGuard::NothingAlive),
+        ("d", DeleteGuard::NoTabs),
     ];
-    let (mut fake, _connection) = connected(&["a", "b", "c"], cx);
+    let (mut fake, _connection) = connected(&guards.map(|(key, _)| key), cx);
     let operations = operations(cx);
     let delivered = Delivered::default();
     for (key, guard) in guards {
@@ -391,7 +392,7 @@ fn a_delete_in_flight_reports_the_guard_its_command_sent(cx: &mut TestAppContext
     cx.run_until_parked();
     assert_eq!(
         fake.commands().len(),
-        3,
+        guards.len(),
         "the premise: every Delete was sent"
     );
     for (key, guard) in guards {

@@ -1038,7 +1038,7 @@ fn the_menus_rename_is_refused_while_a_delete_of_its_row_is_in_flight(cx: &mut T
     choose_delete(cx, "session-menu-b");
     assert_eq!(
         paths(&deletes(&mut fake)),
-        ["/api/sessions/b"],
+        ["/api/sessions/b?refuse_if_tabs_open=true"],
         "the premise: b's Delete is in flight"
     );
 
@@ -1140,7 +1140,7 @@ fn assert_menu_shortcuts(cx: &mut VisualTestContext, rename: bool, delete: bool)
 /// (wrapping from Rename to the last command) and Enter asks with focus on Confirm and sends nothing, the question
 /// standing beside the row (right of its menu button, as the old app turned the menu into the question); its lines are
 /// the consequence, the quoted title and the checkout line; a click on the question's empty space leaves focus on
-/// Confirm; Enter then sends the Delete with no precondition flag and closes the question.
+/// Confirm. Enter sends the Delete guarded against new tabs and closes the question.
 #[gpui::test]
 fn delete_then_enter_asks_about_a_live_session_and_enter_deletes_it(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0)], false));
@@ -1185,7 +1185,10 @@ fn delete_then_enter_asks_about_a_live_session_and_enter_deletes_it(cx: &mut Tes
     test_support::check(cx);
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
     test_support::keys(cx, "enter");
-    assert_eq!(paths(&deletes(&mut fake)), ["/api/sessions/a"]);
+    assert_eq!(
+        paths(&deletes(&mut fake)),
+        ["/api/sessions/a?refuse_if_tabs_open=true"]
+    );
     assert!(!any_layer(cx));
 }
 
@@ -1275,18 +1278,19 @@ fn a_huge_title_leaves_the_delete_questions_words_and_answers_whole(cx: &mut Tes
     }
     assert_eq!(deletes(&mut fake), [], "nothing is sent before the answer");
     test_support::click(cx, "prompt-confirm");
-    assert_eq!(paths(&deletes(&mut fake)), ["/api/sessions/a"]);
+    assert_eq!(
+        paths(&deletes(&mut fake)),
+        ["/api/sessions/a?refuse_if_tabs_open=true"]
+    );
 }
 
 /// The precondition is what makes a stale row safe: R-9BG71 has the supervisor refuse a Delete when the session has
 /// more alive than the click showed. The old app's `delete-precondition.spec.ts` pinned three cases, and its
 /// `terminal.spec.ts` three more (reference commit `24bc0580`): an unknown status confirms first with words that admit
 /// the uncertainty, since the agent may be running after all, while an interrupted session and one whose agent never
-/// started have nothing alive and go at once. Specified: a running session asks and sends no flag; an ended session
-/// with two tabs asks about the tabs and sends `only_if_agent_ended`; an ended session with no tabs asks nothing and
-/// sends `only_if_nothing_alive` at once; a session whose status is unknown asks "Status unknown — the agent may still
-/// be running and will be killed:" above its quoted title, sends nothing until Confirm and then no flag; an interrupted
-/// session and an errored one with no tabs ask nothing and send `only_if_nothing_alive` at once.
+/// started have nothing alive and go at once. A running or unknown agent without tabs asks about the agent alone
+/// and sends `refuse_if_tabs_open`. An ended agent with tabs asks about them and sends `only_if_agent_ended`.
+/// Exited, interrupted and failed-to-start agents without tabs send `only_if_nothing_alive` without asking.
 #[gpui::test]
 fn each_delete_carries_the_precondition_of_what_its_row_showed(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(
@@ -1324,7 +1328,7 @@ fn each_delete_carries_the_precondition_of_what_its_row_showed(cx: &mut TestAppC
     assert_eq!(
         paths(&deletes(&mut fake)),
         [
-            "/api/sessions/a",
+            "/api/sessions/a?refuse_if_tabs_open=true",
             "/api/sessions/b?only_if_agent_ended=true",
             "/api/sessions/c?only_if_nothing_alive=true",
         ]
@@ -1353,7 +1357,7 @@ fn each_delete_carries_the_precondition_of_what_its_row_showed(cx: &mut TestAppC
     assert_eq!(
         paths(&deletes(&mut fake)),
         [
-            "/api/sessions/d",
+            "/api/sessions/d?refuse_if_tabs_open=true",
             "/api/sessions/e?only_if_nothing_alive=true",
             "/api/sessions/f?only_if_nothing_alive=true",
         ]
@@ -1397,20 +1401,26 @@ fn a_question_stays_open_and_answers_across_a_failed_listing(cx: &mut TestAppCon
     }
     assert_eq!(deletes(&mut fake), [], "nothing was sent before the answer");
     test_support::click(cx, "prompt-confirm");
-    assert_eq!(paths(&deletes(&mut fake)), ["/api/sessions/b"]);
+    assert_eq!(
+        paths(&deletes(&mut fake)),
+        ["/api/sessions/b?refuse_if_tabs_open=true"]
+    );
     assert!(!any_layer(cx));
 }
 
 /// R-CR7XB: with **Skip session confirmations** on, a row Delete "runs on the first click through the ordinary action
 /// path, with consent from the state shown by that render". Specified: with the preference on, Delete on a running
-/// session with no terminal tab opens no question and sends the Delete with no flag.
+/// session with no terminal tab opens no question and guards against any tab opened since.
 #[gpui::test]
 fn skipped_confirmations_delete_on_the_click_with_the_rows_guard(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0)], true));
     deletes(&mut fake);
     choose_delete(cx, "session-menu-a");
     assert!(!any_layer(cx));
-    assert_eq!(paths(&deletes(&mut fake)), ["/api/sessions/a"]);
+    assert_eq!(
+        paths(&deletes(&mut fake)),
+        ["/api/sessions/a?refuse_if_tabs_open=true"]
+    );
 }
 
 /// Why this matters: a session's open terminal tabs are work a single Delete ends with no undo, and the maintainer
@@ -1476,9 +1486,8 @@ fn skipped_delete_keeps_the_shown_guard_after_an_agent_restarts(cx: &mut TestApp
 
 /// The prompt's guarantee at the real question (R-CYFE7): the answer acts on what the question showed, and only the
 /// first answer runs, even when the session changes under the open question and both answers land before a redraw.
-/// Specified: with a's question open, a pushed change ends a's agent, and Cancel then Confirm delivered with no frame
-/// between them sends nothing; with b's question open and b ended the same way, Confirm then Cancel sends b's Delete
-/// with no flag, the guard of the running row the question was drawn from.
+/// While each question is open the agent exits and a tab appears. Cancel then Confirm on a sends nothing.
+/// Confirm then Cancel on b authorizes stopping the agent and still refuses to close the new tab.
 ///
 /// At this real question the second click finds the question closed and its view already released, which is what
 /// stops it here; the prompt's own first-answer guard, which matters when both answers reach a prompt that is still
@@ -1502,12 +1511,23 @@ fn a_question_answers_once_for_what_it_showed_even_after_the_session_changed(
             "b",
             "session-menu-b",
             ["prompt-confirm", "prompt-cancel"],
-            vec!["/api/sessions/b"],
+            vec!["/api/sessions/b?refuse_if_tabs_open=true"],
         ),
     ] {
         choose_delete(cx, button);
         assert!(any_layer(cx), "the premise: {key}'s question is open");
-        push(&mut fake, &["a", "b"], &[(ended(key), 0)], cx);
+        assert!(
+            painted(&frame(cx))
+                .iter()
+                .any(|text| text == "Still running — deleting kills the agent:")
+        );
+        push(&mut fake, &["a", "b"], &[(ended(key), 1)], cx);
+        cx.update(|_, cx| {
+            let store = session::current_store(cx).unwrap();
+            let row = store.read(cx).collections().get::<SessionRow>(key).unwrap();
+            assert!(row.info.status.has_ended());
+            assert_eq!(row.info.tabs.len(), 1, "the new tab is in the live listing");
+        });
         assert!(any_layer(cx), "{key}: an ended session is not gone");
         let points = [
             test_support::center(cx, order[0]),
@@ -1560,7 +1580,10 @@ fn a_pending_delete_shows_on_its_row_refuses_another_and_leaves_the_rest_alone(
     deletes(&mut fake);
     choose_delete(cx, "session-menu-a");
     test_support::click(cx, "prompt-confirm");
-    assert_eq!(paths(&deletes(&mut fake)), ["/api/sessions/a"]);
+    assert_eq!(
+        paths(&deletes(&mut fake)),
+        ["/api/sessions/a?refuse_if_tabs_open=true"]
+    );
 
     let texts = painted(&frame(cx));
     assert!(texts.iter().any(|text| text == "Stopping agent…"));
@@ -1833,7 +1856,10 @@ fn the_shortcut_asks_about_the_open_session_and_waits_while_a_question_is_open(
     assert_eq!(deletes(&mut fake), []);
 
     test_support::keys(cx, "enter");
-    assert_eq!(paths(&deletes(&mut fake)), ["/api/sessions/a"]);
+    assert_eq!(
+        paths(&deletes(&mut fake)),
+        ["/api/sessions/a?refuse_if_tabs_open=true"]
+    );
 }
 
 /// The shortcut's two quiet cases: with no session open it does nothing (and the key must still be taken, as a

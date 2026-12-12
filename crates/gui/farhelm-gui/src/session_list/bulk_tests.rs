@@ -465,7 +465,7 @@ enum Later {
 /// The old spec's "completion preserves a later intent" case for `later`: a's Stop (no tabs, so unasked) is held, the
 /// user makes the `later` choice, then the helm refuses the Stop. The refusal shows on a's row, and the marks, the menu
 /// or the question the later choice left are untouched by the batch's completion. The question over a then still sends
-/// a's Delete with the guard it drew (a live agent: none).
+/// a's Delete with the guard it drew (a live agent and no tabs).
 fn completion_preserves(later: Later, cx: &mut TestAppContext) {
     let (mut fake, list, cx) = open_list(cx, fleet(&["a", "b", "c"]));
     requests(&mut fake);
@@ -520,7 +520,7 @@ fn completion_preserves(later: Later, cx: &mut TestAppContext) {
         test_support::settle(cx);
         assert_eq!(
             owned(&fake.commands()),
-            [delete("/api/sessions/a")],
+            [delete("/api/sessions/a?refuse_if_tabs_open=true")],
             "the preserved question still acts on a, with the live agent's guard it drew"
         );
     }
@@ -550,7 +550,7 @@ fn completion_keeps_the_marks_under_a_later_menu(cx: &mut TestAppContext) {
 
 /// Why this matters: see [`completion_keeps_the_marks_of_a_later_question`]; clearing a would make the open question's
 /// answer act on nothing. Specified: a bulk Delete question over a stays open, a stays marked, and Confirm sends a's
-/// Delete with no precondition flag.
+/// Delete guarded against new tabs.
 #[gpui::test]
 fn completion_keeps_the_marks_of_a_later_question_about_them(cx: &mut TestAppContext) {
     completion_preserves(Later::SameQuestion, cx);
@@ -846,7 +846,8 @@ fn a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks(cx: &mut 
 /// Why this matters: R-CR7XB: Skip session confirmations "skips session row, header and bulk Stop, session row and bulk
 /// Delete", and each runs "with consent from the state shown by that render"; the old spec's "direct Delete skips the
 /// live question". Specified: with Skip on, Stop of a (one tab) and b asks nothing and sends a's Stop with no
-/// precondition; once both are done, Delete of a and b asks nothing and sends a's Delete with no precondition.
+/// precondition. Delete of a and b asks nothing and can end tabs only on a. The second request must carry b's
+/// own guard even though it waited for a.
 #[gpui::test]
 fn skip_session_confirmations_runs_bulk_stop_and_delete_unasked(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) =
@@ -870,7 +871,14 @@ fn skip_session_confirmations_runs_bulk_stop_and_delete_unasked(cx: &mut TestApp
     test_support::click(cx, DELETE_ID);
     test_support::settle(cx);
     assert!(!drawn(cx, "prompt"));
-    assert_eq!(owned(&fake.commands()), [delete("/api/sessions/a")]);
+    let a = fake.commands();
+    assert_eq!(owned(&a), [delete("/api/sessions/a")]);
+    done(&mut fake, &a[0]);
+    test_support::settle(cx);
+    assert_eq!(
+        owned(&lifecycle(fake.commands()).0),
+        [delete("/api/sessions/b?refuse_if_tabs_open=true")]
+    );
 }
 
 /// A preference update can arrive before the window shows it. Stop on the presented bar still needs the confirmation
@@ -918,7 +926,7 @@ fn marked_stop_sends_the_drawn_no_tabs_guard(cx: &mut TestAppContext) {
     let position = test_support::center(cx, STOP_ID);
 
     cx.update(|window, cx| {
-        add_tab_before_marked_stop(cx);
+        add_tab_before_marked_action(cx);
         test_support::click_before_redraw(position, window, cx);
     });
     test_support::settle(cx);
@@ -926,6 +934,29 @@ fn marked_stop_sends_the_drawn_no_tabs_guard(cx: &mut TestAppContext) {
     let (commands, _) = lifecycle(fake.commands());
     assert_eq!(owned(&commands), [stop("a")]);
     assert_eq!(commands[0].body, Some(stop_body(true, false)));
+}
+
+/// Skipping the bulk question leaves the last presented bar as the only source of consent. A live tab appearing
+/// just before the press must not turn the Delete into one that can close tabs.
+#[gpui::test]
+fn marked_delete_sends_the_drawn_no_tabs_guard(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(session("a"), 0)], true));
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    show_next_frame(cx);
+    let position = test_support::center(cx, DELETE_ID);
+
+    cx.update(|window, cx| {
+        add_tab_before_marked_action(cx);
+        test_support::click_before_redraw(position, window, cx);
+    });
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    let (commands, _) = lifecycle(fake.commands());
+    assert_eq!(
+        owned(&commands),
+        [delete("/api/sessions/a?refuse_if_tabs_open=true")]
+    );
 }
 
 /// GPUI can install new listeners before presenting their frame. The latest listener has a different tab guard
@@ -939,7 +970,7 @@ fn marked_stop_refuses_a_drawn_but_unpresented_action(cx: &mut TestAppContext) {
     let position = test_support::center(cx, STOP_ID);
 
     cx.update(|window, cx| {
-        add_tab_before_marked_stop(cx);
+        add_tab_before_marked_action(cx);
         window.draw(cx).clear(cx);
         test_support::click_before_redraw(position, window, cx);
     });
@@ -954,7 +985,7 @@ fn marked_stop_refuses_a_drawn_but_unpresented_action(cx: &mut TestAppContext) {
 }
 
 /// Put the same marked row's tab-list update in the live store without advancing the bar's presentation.
-fn add_tab_before_marked_stop(cx: &mut gpui::App) {
+fn add_tab_before_marked_action(cx: &mut gpui::App) {
     let store = session::current_store(cx).unwrap();
     let tab_count = |cx: &gpui::App| {
         store
@@ -1241,8 +1272,8 @@ fn a_status_word_change_rewords_the_question_in_place(cx: &mut TestAppContext) {
 /// back on a starting answer each time; a reword in place must leave it on the control the user chose, and the answers
 /// must then act on the reworded targets. Specified: with the Delete question over running a and b and Shift+Tab
 /// pressed (focus on Cancel), b exiting (checked in the store) rewords b's row to "Delete anyway:" with focus still on
-/// Cancel; Tab to Confirm and, once the new words are on screen, Enter sends a's Delete with no flag, then b's with
-/// the reworded row's `only_if_nothing_alive`.
+/// Cancel. Tab to Confirm and, once the new words are on screen, Enter sends a's Delete with `refuse_if_tabs_open`,
+/// then b's with the reworded row's `only_if_nothing_alive`.
 #[gpui::test]
 fn a_reword_keeps_focus_where_the_user_put_it_in_the_question(cx: &mut TestAppContext) {
     let unmanaged = |key| session(key).unmanaged();
@@ -1282,7 +1313,7 @@ fn a_reword_keeps_focus_where_the_user_put_it_in_the_question(cx: &mut TestAppCo
     let first = fake.commands();
     assert_eq!(
         owned(&lifecycle(first.clone()).0),
-        [delete("/api/sessions/a")]
+        [delete("/api/sessions/a?refuse_if_tabs_open=true")]
     );
     for command in &first {
         done(&mut fake, command);
@@ -1337,7 +1368,7 @@ fn a_bulk_stop_leaves_a_retired_session_out_and_delete_takes_it(cx: &mut TestApp
     let first = fake.commands();
     assert_eq!(
         owned(&lifecycle(first.clone()).0),
-        [delete("/api/sessions/r")]
+        [delete("/api/sessions/r?refuse_if_tabs_open=true")]
     );
     for command in &first {
         done(&mut fake, command);
@@ -1345,7 +1376,7 @@ fn a_bulk_stop_leaves_a_retired_session_out_and_delete_takes_it(cx: &mut TestApp
     test_support::settle(cx);
     assert_eq!(
         owned(&lifecycle(fake.commands()).0),
-        [delete("/api/sessions/b")]
+        [delete("/api/sessions/b?refuse_if_tabs_open=true")]
     );
 }
 
@@ -1388,7 +1419,7 @@ fn a_bulk_action_leaves_out_a_session_being_deleted_and_says_why(cx: &mut TestAp
     test_support::settle(cx);
     assert_eq!(
         owned(&lifecycle(fake.commands()).0),
-        [delete("/api/sessions/b")]
+        [delete("/api/sessions/b?refuse_if_tabs_open=true")]
     );
     assert_eq!(
         label_of(cx, "session-outcome-a"),
@@ -1422,7 +1453,7 @@ fn the_bulk_question_leaves_out_a_session_being_deleted(cx: &mut TestAppContext)
     test_support::settle(cx);
     assert_eq!(
         owned(&lifecycle(fake.commands()).0),
-        [delete("/api/sessions/b")]
+        [delete("/api/sessions/b?refuse_if_tabs_open=true")]
     );
 }
 
@@ -1467,7 +1498,7 @@ fn a_reconnected_environment_stays_out_of_the_delete_from_an_older_bar(cx: &mut 
     test_support::click(cx, "prompt-confirm");
     assert_eq!(
         owned(&lifecycle(fake.commands()).0),
-        [delete("/api/sessions/b")]
+        [delete("/api/sessions/b?refuse_if_tabs_open=true")]
     );
 }
 
@@ -1757,7 +1788,7 @@ fn mixed_marks_keep_each_rows_delete_and_a_404_counts_as_deleted(cx: &mut TestAp
         sorted_paths(&first),
         [
             "/api/sessions/a?delete_environment_session=true",
-            "/api/sessions/c"
+            "/api/sessions/c?refuse_if_tabs_open=true"
         ],
         "both hosts at once"
     );
@@ -1863,7 +1894,7 @@ fn a_504_settles_its_row_quietly_and_stops_its_environments_queue(cx: &mut TestA
         sorted_paths(&first),
         [
             "/api/sessions/a?delete_environment_session=true",
-            "/api/sessions/e"
+            "/api/sessions/e?refuse_if_tabs_open=true"
         ],
         "both hosts at once"
     );

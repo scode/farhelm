@@ -261,7 +261,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// remembered launcher defaults never travel here: the helm resolves them
 /// into a concrete launch bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_102` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_103` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -272,7 +272,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 102;
+pub const PROTOCOL_VERSION: u32 = 103;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -3282,80 +3282,74 @@ pub struct BulkReplace {
     /// Bare id on the supervisor receiving both requests.
     pub session_id: String,
     /// Creation requires the live source to yield the same guard as the
-    /// marked row. The later Delete carries its own flags (R-M429Y).
+    /// marked row. The later Delete carries this same guard (R-M429Y).
     pub guard: DeleteGuard,
 }
 
-/// How much of a session a delete may find still alive and go ahead anyway:
-/// the precondition a client derives from the confirmation it showed, or
-/// from showing none.
+/// What the supervisor must establish before deleting a session (R-9BG71).
 ///
-/// R-MSEN9: a destructive confirmation authorizes only
-/// what the prompt the user answered said would happen. Each level is what one
-/// kind of prompt covered, and the supervisor refuses, at the moment of the
-/// kill, when the session has more alive than that:
+/// Permission to stop the agent and permission to close terminal tabs are
+/// independent. The client takes both from the question the user answered,
+/// or the row they acted on when confirmations were skipped (R-MSEN9).
+/// An explicit warning about all tabs covers even a tab opened after the
+/// warning (R-7KJS4). A warning about the agent alone covers no tabs.
 ///
-/// - [`DeleteGuard::NothingAlive`]: no prompt at all, or one that said nothing
-///   was alive. Any live agent or open tab refuses.
-/// - [`DeleteGuard::AgentEnded`]: a prompt that warned only about open tabs.
-///   An agent running again refuses; tabs, including one opened after the
-///   prompt, are closed (an accepted residual: the prompt need not name the
-///   exact tabs it showed).
-/// - [`DeleteGuard::Unconditional`]: a prompt that warned the agent was
-///   running. Nothing refuses.
-///
-/// On `ControlMsg::DeleteSession` it travels as two flags rather than as one
-/// field, so the two levels that predate this type keep the wire shape they
-/// already had. `AgentEnded` is what moved the protocol
-/// to version 35: a supervisor that ignored its flag would delete
-/// unconditionally, killing the agent the prompt never mentioned, so an older
-/// supervisor is refused at the hello rather than trusted to honor it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Replace carries the same guard through creation to the source Delete.
+/// Recomputing it then could authorize ending something the user never saw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeleteGuard {
     /// Delete whatever is alive.
-    #[default]
     Unconditional,
-    /// Refuse while the agent has not ended; close any tabs.
+    /// Require proof the agent ended. Close any tabs.
     AgentEnded,
-    /// Refuse while the agent has not ended or any tab is open.
+    /// Require proof no tabs are open. The agent may still be running.
+    NoTabs,
+    /// Require proof the agent ended and no tabs are open.
     NothingAlive,
 }
 
 impl DeleteGuard {
-    /// What the row warned could be running, including the agent behind a
-    /// directly integrated session's Error. A batch checks this same choice
-    /// against the source again even when the queued row has left the list.
+    /// The ordinary GUI row authorizes stopping the main program unless
+    /// it showed an ended agent, and closing tabs only if it showed tabs.
+    /// A batch checks this same choice against the source again even when
+    /// the queued row has left the list.
     pub fn for_session(info: &SessionInfo) -> Self {
-        if !info.agent_known_ended() {
-            Self::Unconditional
-        } else if info.tabs.is_empty() {
-            Self::NothingAlive
-        } else {
-            Self::AgentEnded
-        }
+        Self::from_flags(false, info.agent_known_ended(), info.tabs.is_empty())
     }
 
-    /// The guard a `DeleteSession`'s two flags ask for; the stricter wins
-    /// when both are set.
-    pub fn from_flags(only_if_nothing_alive: bool, only_if_agent_ended: bool) -> Self {
+    /// Honor every condition requested in the Delete query or Replace body.
+    /// Asking separately for an ended agent and no tabs is equivalent to
+    /// asking for nothing alive.
+    pub fn from_flags(
+        only_if_nothing_alive: bool,
+        only_if_agent_ended: bool,
+        refuse_if_tabs_open: bool,
+    ) -> Self {
         if only_if_nothing_alive {
-            Self::NothingAlive
-        } else if only_if_agent_ended {
-            Self::AgentEnded
-        } else {
-            Self::Unconditional
+            return Self::NothingAlive;
+        }
+        match (only_if_agent_ended, refuse_if_tabs_open) {
+            (true, true) => Self::NothingAlive,
+            (true, false) => Self::AgentEnded,
+            (false, true) => Self::NoTabs,
+            (false, false) => Self::Unconditional,
         }
     }
 
-    /// `DeleteSession::only_if_nothing_alive` for this guard.
+    /// The HTTP flag that asks for both checks at once.
     pub fn only_if_nothing_alive(self) -> bool {
         self == Self::NothingAlive
     }
 
-    /// `DeleteSession::only_if_agent_ended` for this guard.
+    /// The HTTP flag for just the agent check.
     pub fn only_if_agent_ended(self) -> bool {
         self == Self::AgentEnded
+    }
+
+    /// The HTTP flag for just the tab check.
+    pub fn refuse_if_tabs_open(self) -> bool {
+        self == Self::NoTabs
     }
 }
 
@@ -4273,39 +4267,10 @@ pub enum ControlMsg {
         /// This is in addition to the caller's ordinary delete guards.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         bulk_replace: bool,
-        /// Refuse, with `Conflict`, instead of deleting when anything of the
-        /// session is still alive at handling time: an agent that has not
-        /// ended (a program still running in its terminal, or a launch not
-        /// yet confirmed that has no terminal to probe) or any open
-        /// terminal tab.
-        ///
-        /// A client sets it on a delete it did NOT ask the user to confirm,
-        /// because its own row said nothing was running, and on a confirmed
-        /// delete whose prompt said nothing was alive. That row can be
-        /// stale (the command line or an agent restarted the session, a
-        /// cached status right after a relaunch), and an unconditional
-        /// delete would then kill a live agent nobody agreed to stop. It is
-        /// the delete counterpart of `RestartSession::stop_if_running`: the
-        /// supervisor, not the client's snapshot, decides at the moment of
-        /// the kill. `#[serde(default)]` false is the unconditional delete
-        /// (the confirmed delete of a prompt that warned the agent runs, and
-        /// any sender that does not set it). Serialized only when true, so
-        /// an unconditional delete keeps its original wire shape. See
-        /// [`DeleteGuard`] for how a client picks it.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        only_if_nothing_alive: bool,
-        /// The narrower precondition: refuse, with `Conflict`, only when the
-        /// agent has not ended (the same agent test as
-        /// `only_if_nothing_alive`), and close any open terminal tab.
-        ///
-        /// A client sets it on a delete whose confirmation warned about open
-        /// tabs but said the agent had ended, so an agent restarted between
-        /// that prompt and the click is refused rather than killed. Serialized
-        /// only when true; when both flags are set the stricter one applies.
-        /// Unlike `only_if_nothing_alive`'s, this field's arrival bumped the
-        /// protocol (see [`DeleteGuard`]).
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        only_if_agent_ended: bool,
+        /// Required even for an unconditional Delete (R-399SH). Check
+        /// liveness before teardown. More alive than the user authorized
+        /// is a `Conflict`. Uncertainty cannot satisfy a check either.
+        guard: DeleteGuard,
         /// Agent deletes must not wait on a target's active command: two
         /// sessions deleting each other would each retain the other's fence.
         /// UI deletes and Replace keep their ordinary wait when false.
@@ -6239,9 +6204,10 @@ mod tests {
 
     /// A missing terminal is positive evidence for a batch. An unknown
     /// status alone is insufficient even with confirmations skipped. The
-    /// drawn guard must match before creation. Once teardown has checked
-    /// liveness, a closed tab is harmless but a new Resume offer still
-    /// rules out Replace.
+    /// drawn guard must match before creation, so even with a missing
+    /// terminal a newly opened tab invalidates a no-tabs Replace. Once
+    /// teardown has checked liveness, a closed tab is harmless but a new
+    /// Resume offer still rules out Replace.
     #[farhelm_testtrace::test]
     fn bulk_replace_requires_current_eligibility_and_the_drawn_guard() {
         let mut row: SessionInfo = serde_json::from_value(serde_json::json!({
@@ -6250,18 +6216,25 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(row.status, SessionStatus::Unknown);
-        assert_eq!(DeleteGuard::for_session(&row), DeleteGuard::Unconditional);
+        assert_eq!(DeleteGuard::for_session(&row), DeleteGuard::NoTabs);
         assert!(
-            row.bulk_replace_refusal(Some(DeleteGuard::Unconditional))
+            row.bulk_replace_refusal(Some(DeleteGuard::NoTabs))
                 .is_some()
         );
         assert!(row.bulk_replace_refusal(None).is_some());
         row.terminal_missing = true;
+        assert_eq!(row.bulk_replace_refusal(Some(DeleteGuard::NoTabs)), None);
+        row.tabs.push(TabInfo { id: "t".into() });
+        assert!(
+            row.bulk_replace_refusal(Some(DeleteGuard::NoTabs))
+                .is_some()
+        );
         assert_eq!(
             row.bulk_replace_refusal(Some(DeleteGuard::Unconditional)),
             None
         );
 
+        row.tabs.clear();
         row.terminal_missing = false;
         row.status = SessionStatus::Interrupted;
         assert_eq!(
@@ -6794,6 +6767,8 @@ mod tests {
     /// Version 102 guards a batch's Restart and both halves of its Replace.
     /// An older supervisor could ignore those fields and erase a session
     /// whose conversation became resumable after the batch started.
+    /// Version 103 requires a Delete guard. An older supervisor could
+    /// ignore it and close a tab the user never agreed to stop.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -6804,8 +6779,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_102() {
-        assert_eq!(PROTOCOL_VERSION, 102);
+    fn protocol_version_is_pinned_at_103() {
+        assert_eq!(PROTOCOL_VERSION, 103);
     }
 
     /// Discovery is a read-only relay with a fixed reply tag and only the fields needed to choose
@@ -7054,8 +7029,7 @@ mod tests {
             bulk_replace: false,
             req_id: 3,
             session_id: "target".into(),
-            only_if_nothing_alive: true,
-            only_if_agent_ended: false,
+            guard: DeleteGuard::NothingAlive,
             refuse_if_agent_request_in_flight: true,
         };
         let value = serde_json::to_value(&message).unwrap();
@@ -7651,12 +7625,10 @@ mod tests {
         );
     }
 
-    /// `StopSession`/`SessionStopped` and `DeleteSession`/`SessionDeleted`
-    /// are the wire-format additions `PROTOCOL_VERSION` 3 exists for, so
-    /// they get the same golden-JSON treatment as `Attach` and `Error`
-    /// above: a serde attribute change here would compile and pass a
-    /// round-trip test while quietly producing bytes an unmodified peer
-    /// cannot parse.
+    /// Pin the Stop and Delete requests and replies, including every
+    /// spelling of the required Delete guard. A serde attribute change
+    /// could pass a round trip while giving a peer on the same protocol
+    /// bytes it cannot parse.
     #[farhelm_testtrace::test]
     fn stop_and_delete_json_shapes_are_pinned() {
         let stop = ControlMsg::StopSession {
@@ -7748,52 +7720,35 @@ mod tests {
             SessionStopOutcome::default()
         );
 
-        let delete = ControlMsg::DeleteSession {
-            bulk_replace: false,
-            req_id: 12,
-            session_id: "s1".to_string(),
-            only_if_nothing_alive: false,
-            only_if_agent_ended: false,
-            refuse_if_agent_request_in_flight: false,
-        };
-        assert_eq!(
-            serde_json::to_value(&delete).unwrap(),
-            serde_json::json!({
+        // Every Delete spells out what it can stop. An omitted guard
+        // must never confer permission to stop everything.
+        for (guard, name) in [
+            (DeleteGuard::Unconditional, "unconditional"),
+            (DeleteGuard::AgentEnded, "agent_ended"),
+            (DeleteGuard::NoTabs, "no_tabs"),
+            (DeleteGuard::NothingAlive, "nothing_alive"),
+        ] {
+            let delete = ControlMsg::DeleteSession {
+                bulk_replace: false,
+                req_id: 12,
+                session_id: "s1".to_string(),
+                guard,
+                refuse_if_agent_request_in_flight: false,
+            };
+            let mut value = serde_json::json!({
                 "type": "delete_session",
                 "req_id": 12,
                 "session_id": "s1",
-            })
-        );
-
-        // The precondition appears on the wire only when set, and a body
-        // without it (every sender before the field existed) decodes as the
-        // unconditional delete.
-        let guarded = ControlMsg::DeleteSession {
-            bulk_replace: false,
-            req_id: 13,
-            session_id: "s1".to_string(),
-            only_if_nothing_alive: true,
-            only_if_agent_ended: false,
-            refuse_if_agent_request_in_flight: false,
-        };
-        assert_eq!(
-            serde_json::to_value(&guarded).unwrap(),
-            serde_json::json!({
-                "type": "delete_session",
-                "req_id": 13,
-                "session_id": "s1",
-                "only_if_nothing_alive": true,
-            })
-        );
-        assert_eq!(
-            serde_json::from_value::<ControlMsg>(serde_json::json!({
-                "type": "delete_session",
-                "req_id": 12,
-                "session_id": "s1",
-            }))
-            .unwrap(),
-            delete
-        );
+                "guard": name,
+            });
+            assert_eq!(serde_json::to_value(&delete).unwrap(), value);
+            assert_eq!(
+                serde_json::from_value::<ControlMsg>(value.clone()).unwrap(),
+                delete
+            );
+            value.as_object_mut().unwrap().remove("guard");
+            assert!(serde_json::from_value::<ControlMsg>(value).is_err());
+        }
 
         let deleted = ControlMsg::SessionDeleted {
             req_id: 12,
@@ -7855,8 +7810,7 @@ mod tests {
                 bulk_replace: false,
                 req_id: 2,
                 session_id: "s1".to_string(),
-                only_if_nothing_alive: false,
-                only_if_agent_ended: false,
+                guard: DeleteGuard::Unconditional,
                 refuse_if_agent_request_in_flight: false,
             },
             ControlMsg::SessionDeleted {

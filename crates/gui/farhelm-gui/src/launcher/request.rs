@@ -799,6 +799,7 @@ impl LaunchDraft {
             with: Some(with),
             only_if_nothing_alive: guard.only_if_nothing_alive(),
             only_if_agent_ended: guard.only_if_agent_ended(),
+            refuse_if_tabs_open: guard.refuse_if_tabs_open(),
         })
     }
 

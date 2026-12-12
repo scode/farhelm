@@ -764,8 +764,8 @@ fn a_restart_card_shows_the_resume_command_only() {
     );
 }
 
-/// Stop names the program in the heading alone. Delete names the scope of
-/// the guard, so a tabs-only warning never covers a restarted main program.
+/// Stop names the program in the heading alone. Delete must distinguish permission to stop the main program
+/// from permission to close tabs, even when the helm couldn't identify the program.
 #[test]
 fn stop_and_delete_cards_describe_the_target_program() {
     use ApprovalLaunchKind::{Agent, Command, Legacy, Shell, Unknown};
@@ -806,6 +806,10 @@ fn stop_and_delete_cards_describe_the_target_program() {
             (
                 DeleteGuard::AgentEnded,
                 format!("terminal tabs. Refuse if the {program} is running again"),
+            ),
+            (
+                DeleteGuard::NoTabs,
+                format!("the {program}. Refuse if any terminal tab is open"),
             ),
             (
                 DeleteGuard::Unconditional,
