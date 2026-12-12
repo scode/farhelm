@@ -228,15 +228,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   the agent starts. The argument comes from `opencode_model_argument` in `crates/farhelm-helm/src/launches.rs`. Plan:
   `plans/queue/opencode-model-choice.md`.
 
-- **Fix the ACP 32-attachment limit uploading excess files and hiding refusal notes.** Surfaced by `acp-agent-ready-cue`
-  (#5285, #5286, #5287): in `DirectAgentView` (`R-1S9PD` in `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`), the
-  32-attachment cap (`DIRECT_AGENT_MAX_ATTACHMENTS`) is checked once per drop against existing chips only, so a drop
-  that crosses the limit (or runs alongside in-flight uploads) still uploads the excess files to the host even though
-  they get no chip. In addition, the prompt editor has only one note line, so while an unsent or handed-back prompt note
-  is shown, the attachment refusal note is masked and the extra uploads disappear silently, violating `R-EDBS2` (upload
-  failures visible, no attachment disappears silently). Enforce or trim at the limit before uploading and show both
-  notes so refusal notices are never hidden. Plan: `plans/queue/acp-attachment-limit.md`.
-
 - **Reconsider where ACP prompts queue.** I want a single queue in the helm and nothing else, unless there's an actual
   user experience reason we can't do that. Having separate queues in the desktop app and the supervisor makes things
   like `/clear` more complicated.

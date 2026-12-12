@@ -17,17 +17,17 @@ reason = "Nine rules cover the set, stream, escaping, queue, transcript defaults
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "Nine summaries come to about 3.5 KB. R-F20D9 needs the transcript defaults, when `● ready` and the ready row show, which run's checkout notices hide and how to explain a closed surface (R-0HQSX). R-A70GF and R-P8XKC need the exceptions for a send outstanding at /clear and a menu choice the user can no longer see."
+reason = "Nine summaries come to about 3.6 KB. R-F20D9 needs the transcript defaults, when `● ready` and the ready row show, which run's checkout notices hide and how to explain a closed surface (R-0HQSX). R-A70GF and R-P8XKC need the exceptions for a send outstanding at /clear and a menu choice the user can no longer see."
 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "size"
-reason = "13 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links. The slash menu's lifecycle, the two link paths, the mid-turn send gate and when an interrupt can go out before a turn's start each need their own reasoning. With the enforcing tests they take the file to about 37 KB. Splitting the file would separate the send and interrupt rules from the queue and transcript state they read."
+reason = "13 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links. The slash menu's lifecycle, the two link paths, the mid-turn send gate and when an interrupt can go out before a turn's start each need their own reasoning. With the enforcing tests they take the file to about 38 KB. Splitting the file would separate the send and interrupt rules from the queue and transcript state they read."
 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "R-DBDAA distinguishes when to interrupt immediately, when to wait for the next event and when to discard the press. R-51AQN's summary says the highlight stays with the row, built-ins never queue and /clear discards queued prompts but keeps the chips. R-1S9PD covers how the attachment limit and a closed surface refuse files. Together with the other rules these take the summary to about 4.5 KB."
+reason = "R-DBDAA distinguishes when to interrupt immediately, when to wait for the next event and when to discard the press. R-51AQN's summary says the highlight stays with the row, built-ins never queue and /clear discards queued prompts but keeps the chips. R-1S9PD covers how outstanding uploads count toward the limit, when to refuse a whole offer, which notes stay visible and how a closed surface refuses files. Together with the other rules these take the summary to about 4.9 KB."
 +++
 
 # Direct-agent surface: contract
@@ -41,9 +41,9 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 - R-CZFGC: The surface opens its own direct-agent stream at creation through the opener the set hands it, and the set
   treats it as it treats an attached terminal: home focus, held notices, the inert veil, Reconnect now, pane measurement
   and the session's tunnels.
-- R-A70GF: No prompt is ever resent: one cut off by a reattach is settled against the next snapshot and handed back in
+- R-A70GF: No prompt is ever resent. One cut off by a reattach is settled against the next snapshot and handed back in
   an empty editor or named in a note beside a draft when that shows it neither sent nor held, except that a send
-  outstanding at `/clear` dispatch is always named as uncertain in that case; prompts left when the agent ends, fails to
+  outstanding at `/clear` dispatch is always named as uncertain in that case. Prompts left when the agent ends, fails to
   set up or loses its connection are dropped, the first one named (gaps in detail).
 - R-48NJ4: Each attachment's catch-up starts with its one snapshot; a breach is a protocol fault the surface restarts on
   the terminal's fault ladder, ending on a red "Agent stream error" band.

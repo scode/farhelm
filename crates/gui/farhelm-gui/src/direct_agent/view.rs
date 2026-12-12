@@ -108,19 +108,20 @@
 //! never read as an answer; with a draft typed, Alt with a digit answers instead, and the bar's hints say which keys
 //! apply. Every key waits out a short guard after the request appears ([`ASK_GUARD`]), so a key the user was already
 //! pressing as it arrived types through into nothing rather than approving something unread. A key answers with the
-//! option ID the bar drew (R-N40W8), frozen when the request first showed. The bar shows the request's title in full
-//! and, when it is about a tool call, that call's locations and body uncapped in a scrolling box, so what is approved
-//! is what was read.
+//! option ID the bar drew (R-N40W8), frozen when the request first showed. One scrolling box holds the complete
+//! title and, when the request is about a tool call, that call's locations and body. The answers stay visible.
 //!
 //! ## Attachments
 //!
-//! A file or an image pasted into the editor or dropped on the surface, or anything pasted via file upload (its key, or
-//! the Mac Edit menu item, which is enabled while the surface holds focus), is uploaded through the same attachments
-//! pipeline a terminal uses (R-PGWZB, R-E2PP7), with its strip at the transcript's bottom right. Where a terminal types
-//! an uploaded file's host path at the cursor, this surface shows it as a chip above the editor, removable until the
-//! prompt goes, and the prompt carries the chips' paths in `SendPrompt.attachments`. Offered while the surface cannot
-//! send, it is refused visibly, as a terminal refuses it (R-ZQQ17); so it is once the agent takes no more prompts,
-//! though the attachment stays live, since no editor is left to carry a chip.
+//! Files and images pasted into the editor, files dropped on the surface and anything pasted via file upload (its
+//! key or the Mac Edit menu item while the surface holds focus) use the terminal's upload queue and status strip
+//! (R-PGWZB, R-E2PP7). A successful upload gives the editor a removable chip. Its host path goes in
+//! `SendPrompt.attachments`. A disconnected or inert surface refuses files visibly (R-ZQQ17), as does one whose
+//! agent takes no more prompts, even if the attachment stays live.
+//!
+//! Each chip and each outstanding upload occupies one of the prompt's 32 slots (R-1S9PD, R-MQ6EB). A drop or paste
+//! that does not fit is refused whole, before any of its uploads start. Its warning stays beside the note about an
+//! unsent prompt. Submitting takes only the chips, leaving unfinished uploads for the next draft.
 //!
 //! ## Selection and copy
 //!
@@ -134,9 +135,10 @@
 //!
 //! Shift+PageUp and Shift+PageDown page the transcript from the editor, as they page a terminal's scrollback
 //! (R-W4PPP). The transcript is also a scroll stop of its own, the component layer's one (R-A06TZ, R-KNSJK), and
-//! while it holds focus the scroll keys scroll it. GPUI orders tab stops as they are drawn, and the transcript is drawn
-//! above the editor, so the stop comes just before the editor: Shift+Tab from the editor reaches it. The view's own
-//! focus handle is no tab stop (see "Focus"). A press on the transcript still sends focus to the editor, since the
+//! while it holds focus the scroll keys scroll it. GPUI orders tab stops as they are drawn. Shift+Tab from the editor
+//! reaches the transcript, passing any attachment and permission buttons and the permission details' own stop.
+//! The view's own focus handle
+//! is no tab stop (see "Focus"). A press on the transcript still sends focus to the editor, since the
 //! innermost focus target under a press wins and the transcript's own is the view's handle. A drawer's head folds and
 //! opens by click only: rows take no focus, so a keyboard user reads a folded drawer's summary but cannot open it.
 //!
@@ -155,8 +157,10 @@
 //! the `Agent ready` cue, the prompts the supervisor holds, the `sending…` slot and the local queue), the ask bar while
 //! a permission request waits (R-N40W8), the prompt editor, or once the agent takes no more prompts a calm line in its
 //! place, and the status line (the agent's mode, model and effort, the queue's length) with `· exp` at its right for an
-//! experimental integration (R-X7A0R). The ask bar and the editor share one wrapper, the slash menu's anchor, so the
-//! menu opens above both and closes when the editor is not drawn.
+//! experimental integration (R-X7A0R). An unsent prompt and a refused attachment each get a warning between the ask
+//! bar and editor (or the closed line), clear of the transcript's upload strip, and `/clear`'s notes follow them
+//! there. The ask bar, warnings, notes and editor share the slash menu's anchor, so the menu opens above all of them
+//! and closes when the editor goes.
 //!
 //! ## Following the newest rows
 //!
@@ -242,7 +246,8 @@ use crate::actions::{self, THIS_PLATFORM};
 use crate::assets::TERMINAL_FONT;
 use crate::components::{
     Button, HoverHelp, Ring, Role, Spinner, TextInput, TextInputEvent, TextInputState, Tier,
-    Vertical, activate_on_click, scroll_stop_on, with_hover_help, write_clipboard,
+    Vertical, activate_on_click, scroll_from_controls, scroll_handle, scroll_stop, scroll_stop_on,
+    with_hover_help, write_clipboard,
 };
 use crate::drafts::{self, PromptDraft};
 use crate::focus::{self, OnPress};
@@ -307,9 +312,9 @@ pub(crate) const NOT_CONNECTED_TEXT: &str =
 pub(crate) const UNSENT_TEXT: &str =
     "The connection dropped before this prompt was confirmed; it is back in the editor.";
 
-/// The same, when the editor already held a new draft, so the prompt is named instead.
-pub(crate) const UNSENT_NAMED_TEXT: &str =
-    "The connection dropped before this prompt was confirmed: ";
+/// The same, when the editor already held a new draft. Keep the prefix short enough to show the start of
+/// the quoted prompt in two lines even at the minimum pane width.
+pub(crate) const UNSENT_NAMED_TEXT: &str = "Connection dropped before confirmation: ";
 
 /// Falling back to the draft could run Farhelm's `/clear` in place of another pick, or send a partial
 /// filter and its chips as a prompt in place of the agent's `/clear`.
@@ -328,12 +333,9 @@ pub(crate) const CLOSED_UNSENT_TEXT: &str =
 pub(crate) const NOT_READY_TEXT: &str =
     "The agent is still starting, so the command was not sent. Try again once it is ready.";
 
-/// What a prompt is refused with when it would carry more files than one prompt may (R-0GZCQ): the count, never the
-/// length, since a prompt within its length is not too long.
+/// A kept draft can predate the attachment limit. Name the count so the user knows shortening the text won't help.
 pub(crate) fn too_many_files_text() -> String {
-    format!(
-        "At most {DIRECT_AGENT_MAX_ATTACHMENTS} files can go with one prompt. Remove one to attach another."
-    )
+    format!("At most {DIRECT_AGENT_MAX_ATTACHMENTS} files per prompt. Remove extra files.")
 }
 
 /// The editor's note in the app's own words alone, as a host sentence with no host part.
@@ -368,6 +370,9 @@ pub(crate) const NOTE_ID: &str = "direct-agent-note";
 pub(crate) const DISCARD_ID: &str = "direct-agent-discard";
 pub(crate) const CLEAR_REFUSAL_ID: &str = "direct-agent-clear-refusal";
 pub(crate) const UNCERTAIN_ID: &str = "direct-agent-clear-uncertain";
+pub(crate) const NOTE_ROW_ID: &str = "direct-agent-note-row";
+pub(crate) const ATTACHMENT_NOTE_ID: &str = "direct-agent-attachment-note";
+pub(crate) const ATTACHMENT_NOTE_ROW_ID: &str = "direct-agent-attachment-note-row";
 pub(crate) const STATUS_ID: &str = "direct-agent-status";
 pub(crate) const EXP_ID: &str = "direct-agent-exp";
 pub(crate) const NEW_LINES_ID: &str = "direct-agent-new-lines";
@@ -377,6 +382,7 @@ pub(crate) const CONNECTING_ID: &str = "direct-agent-connecting";
 pub(crate) const ASK_DETAILS_ID: &str = "direct-agent-ask-details";
 pub(crate) const ASK_KEYS_ID: &str = "direct-agent-ask-keys";
 pub(crate) const CHIP_ID: &str = "direct-agent-chip";
+pub(crate) const CHIPS_ID: &str = "direct-agent-chips";
 pub(crate) const SELECTION_ID: &str = "direct-agent-select";
 
 /// How long a permission request must have shown before a key answers it (see "Answering by key" in the module docs):
@@ -387,8 +393,13 @@ pub(crate) const ASK_GUARD: Duration = Duration::from_millis(400);
 /// How far, in pixels, a press must travel before it is a drag that selects rows rather than a click.
 const DRAG_SLOP: f32 = 4.;
 
-/// How many lines the ask bar's details box shows before it scrolls.
+/// At most this many lines of a call fit above the permission buttons. Short panes can show fewer.
 const ASK_DETAIL_LINES: f32 = 12.;
+
+/// Rough height in pixels to leave for fixed-size controls with a request up. The two warnings can take
+/// six 17 px lines, the chip row 27 px and the strip or menu 44 px. That leaves about 145 px for the
+/// permission buttons, their key hint and the bar's spacing at the narrowest width.
+const ASK_CONTROLS: f32 = 320.;
 
 /// The surface's inner padding, the terminal pane's.
 const PANE_PADDING: f32 = 8.;
@@ -423,7 +434,7 @@ struct Sending {
     before_clear: bool,
 }
 
-/// The dim note under the transcript about a prompt that did not go as the user may think.
+/// What happened to the first prompt the agent never confirmed (R-A70GF).
 enum Unsent {
     /// A prompt of unknown fate, put back in the editor.
     Restored,
@@ -494,9 +505,25 @@ struct Queued {
     attachments: Vec<String>,
 }
 
+/// Reopening the editor invalidates a refusal about the agent's state. It says nothing about a refused batch.
+enum AttachmentRefusal {
+    Closed,
+    Limit(String),
+}
+
+/// A completed upload on the draft. Its button keeps the same identity when an earlier chip goes away, even if
+/// two uploads came back with the same name and path. Only the name and path go in the kept draft (R-F8PMQ).
+struct Chip {
+    id: usize,
+    name: HostText,
+    path: String,
+}
+
 /// The ask bar's request as the bar first drew it: what the keys answer with (see "Answering by key").
 struct RenderedAsk {
     request_id: String,
+    /// A new request starts at its own title, even when it replaces a scrolled request.
+    details: ScrollHandle,
     /// The options as drawn, in order, by the ID each button carries. Frozen with the request: a key answers with the
     /// option the user saw, never a position in whatever the request holds now (R-N40W8).
     options: Vec<(String, PermissionOptionKind)>,
@@ -535,6 +562,10 @@ impl Selection {
 /// The prompt editor and its one subscription ([`TextInputState::subscribe`]).
 struct Composer {
     state: TextInputState,
+    /// Kit asks for a redraw even if told the same cap again.
+    max_rows: usize,
+    /// Whether there's room to keep the menu's minimum height above a permission request.
+    room_for_menu: bool,
     _events: Subscription,
 }
 
@@ -582,8 +613,10 @@ pub struct DirectAgentView {
     rendered_ask: Option<RenderedAsk>,
     /// The uploads a paste or a drop starts, and their strip ([`attachments`]).
     attachments: Entity<Attachments>,
-    /// The uploaded attachments the next prompt carries, as each chip's name and host path.
-    chips: Vec<(HostText, String)>,
+    /// The completed attachments the next prompt carries, in upload order.
+    chips: Vec<Chip>,
+    /// Never reuse an id in this view. A click from an older frame must still name the upload the button showed.
+    next_chip_id: usize,
     /// The paste via file upload waiting for its clipboard read; each waits for the one before it.
     paste: Option<Task<()>>,
     /// The selected transcript rows.
@@ -602,7 +635,7 @@ pub struct DirectAgentView {
     cancel_on_start: bool,
     /// A prompt of unknown fate to put back in the editor at the next draw, which has the window it needs.
     restore: Option<String>,
-    /// The dim note under the transcript about the last prompt that did not go as the user may think.
+    /// The prompt warning stays visible even when an attachment is refused (R-1S9PD).
     unsent: Option<Unsent>,
     /// What the last dispatched clear did here. The next prompt or setting the user submits retires the note.
     /// A stream refresh can replace the entire transcript but says nothing about the local discard.
@@ -616,6 +649,9 @@ pub struct DirectAgentView {
     /// The editor's refusal of the last submission or command, as the note's sentence: a host sentence, since a
     /// command's refusal can quote what the user typed (R-67S0N).
     refusal: Option<HostSentence>,
+    /// A count refusal stays beside the unsent prompt until a later offer or successful submission supersedes it.
+    /// An earlier upload can still be finishing.
+    attachment_refusal: Option<AttachmentRefusal>,
     /// The slash-command menu's state besides the draft ([`slash`]).
     slash: Slash,
     /// The permission request this view answered and the supervisor has not resolved yet, by ID.
@@ -740,6 +776,7 @@ impl DirectAgentView {
             rendered_ask: None,
             attachments,
             chips: Vec::new(),
+            next_chip_id: 0,
             paste: None,
             selection: None,
             links,
@@ -753,6 +790,7 @@ impl DirectAgentView {
             uncertain_before_clear: None,
             cache: None,
             refusal: None,
+            attachment_refusal: None,
             slash: Slash::default(),
             answering: None,
             composer: None,
@@ -936,7 +974,7 @@ impl DirectAgentView {
     /// The attachment chips' host paths, for tests.
     #[cfg(test)]
     pub(crate) fn chips(&self) -> Vec<String> {
-        self.chips.iter().map(|(_, path)| path.clone()).collect()
+        self.chips.iter().map(|chip| chip.path.clone()).collect()
     }
 
     /// The prompt on its way, for tests.
@@ -1118,6 +1156,11 @@ impl DirectAgentView {
         if cancel {
             // The turn is known now. Interrupt it before the flush at the end of this batch can send another prompt.
             self.cancel_turn();
+        }
+        if matches!(self.attachment_refusal, Some(AttachmentRefusal::Closed))
+            && self.closed().is_none()
+        {
+            self.attachment_refusal = None;
         }
         // The still-starting refusal is stale once the agent is ready or the pane has closed (it exited, or its setup
         // failed or lost its session), by a live change or a reattach's snapshot: left up, it would contradict the
@@ -1499,8 +1542,8 @@ impl DirectAgentView {
         }
     }
 
-    /// Queue `text` with the chips as a prompt, and send it if the agent can take it: the editor's Enter on a prompt,
-    /// and an agent's own slash command. An empty or blank prompt with nothing attached does nothing; one the stream
+    /// Queue `text` with the completed chips and send it if the agent can take it. Unfinished uploads still count
+    /// towards the next draft in `offer`. Enter with only whitespace and no chips does nothing. A prompt the stream
     /// would refuse, or one for an agent that ended, stays in the editor with the reason.
     fn send_prompt(
         &mut self,
@@ -1509,7 +1552,7 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let attachments: Vec<String> = self.chips.iter().map(|(_, path)| path.clone()).collect();
+        let attachments: Vec<String> = self.chips.iter().map(|chip| chip.path.clone()).collect();
         if text.trim().is_empty() && attachments.is_empty() {
             return;
         }
@@ -1518,11 +1561,13 @@ impl DirectAgentView {
             cx.notify();
             return;
         }
-        // The chips are refused past the bound as they arrive (`uploaded`); a kept draft from before that rule is the
-        // only way here, and its refusal says what is wrong rather than calling the prompt too long.
+        // A kept draft from before the check in `offer` may already have too many chips. Refuse it intact before
+        // encoding, or the codec's failure would tell the user the prompt was too long. A refusal on that draft
+        // already says to remove files. Keep its count of the files that never uploaded too.
         if attachments.len() > DIRECT_AGENT_MAX_ATTACHMENTS {
-            self.refusal = Some(note(too_many_files_text()));
-            cx.notify();
+            if self.attachment_refusal.is_none() {
+                self.refuse_attachment(AttachmentRefusal::Limit(too_many_files_text()), cx);
+            }
             return;
         }
         let refused = DirectAgentInput::SendPrompt {
@@ -1542,6 +1587,7 @@ impl DirectAgentView {
         self.keep_draft(cx);
         self.follow_slash(false, window, cx);
         self.refusal = None;
+        self.attachment_refusal = None;
         self.unsent = None;
         self.clear_refusal = None;
         self.discard = None;
@@ -1881,7 +1927,11 @@ impl DirectAgentView {
             .unwrap_or_default();
         let draft = PromptDraft {
             text,
-            attachments: self.chips.clone(),
+            attachments: self
+                .chips
+                .iter()
+                .map(|chip| (chip.name.clone(), chip.path.clone()))
+                .collect(),
         };
         drafts::keep_prompt(&self.target.session, draft, cx);
     }
@@ -2033,10 +2083,9 @@ impl DirectAgentView {
             if let Some(sending) = &mut self.sending {
                 sending.before_clear = true;
             }
-            // Retire refusals that belong to the old draft. The chips stay, so keep the warning about a file
-            // that didn't fit alongside them.
-            self.refusal
-                .take_if(|reason| *reason != note(too_many_files_text()));
+            // Retire refusals that belong to the old draft. The chips stay, and so does a warning about files that
+            // didn't fit, which lives apart from these (R-1S9PD).
+            self.refusal = None;
             // Follow on dispatch. An ordinary reattach still preserves the reader's place (R-Q76YA).
             self.jump = true;
         } else {
@@ -2091,50 +2140,69 @@ impl DirectAgentView {
 
     // ---- Attachments -----------------------------------------------------------------------------------------------
 
-    /// An upload finished: its host path becomes a chip the next prompt carries (see "Attachments" in the module
-    /// docs). Shown even while the surface cannot send, since the file is on the host already and the prompt waits.
-    ///
-    /// One prompt carries at most [`DIRECT_AGENT_MAX_ATTACHMENTS`] files, so an upload past that makes no chip and
-    /// says so by the count (R-0GZCQ); the file stays on the host, as a removed chip's does.
+    /// The attachment warning has its own sentence so it can show alongside an unsent prompt's explanation.
+    fn refuse_attachment(&mut self, refusal: AttachmentRefusal, cx: &mut Context<Self>) {
+        self.attachment_refusal = Some(refusal);
+        cx.notify();
+    }
+
+    /// Take over the slot `offer` counted for this upload, even if the surface cannot send right now. Keep this
+    /// synchronous with the `Uploaded` event (see `Attachments::finished`). The bound here is defensive. By now the
+    /// file is on the host, so a refusal must say that it was uploaded.
     fn uploaded(&mut self, uploaded: &Uploaded, cx: &mut Context<Self>) {
         if self.chips.len() >= DIRECT_AGENT_MAX_ATTACHMENTS {
-            self.refusal = Some(note(too_many_files_text()));
-            cx.notify();
+            self.refuse_attachment(
+                AttachmentRefusal::Limit(format!(
+                    "File uploaded but not attached. Limit {DIRECT_AGENT_MAX_ATTACHMENTS} per prompt."
+                )),
+                cx,
+            );
             return;
         }
-        self.chips
-            .push((uploaded.name().clone(), uploaded.path().to_owned()));
+        self.add_chip(uploaded.name().clone(), uploaded.path().to_owned());
         self.keep_draft(cx);
         cx.notify();
     }
 
-    /// Upload what a paste or a drop offered, or refuse it visibly where the surface cannot send (R-ZQQ17), or by the
-    /// count when the next prompt already carries as many files as it may (no upload that could only be refused).
+    /// Admit a whole drop or paste at once (R-1S9PD). Uploading only what fits could leave the user thinking all
+    /// the files went with the prompt. Check the path limit (R-MQ6EB) against the draft and queue as they stand
+    /// when the files are known, since a clipboard read can take time.
     ///
     /// An agent that ended, failed or lost its session takes no prompt, though its attachment can stay live: the
     /// editor and its chips are gone, so an upload would put a file on the host for a chip nobody can see or remove.
     /// It is refused with the closed line's words instead. A starting agent still takes attachments, since the editor
     /// is there and the prompt waits for it.
     fn offer(&mut self, offered: Vec<Offered>, cx: &mut Context<Self>) {
-        if let Some(closed) = self.closed() {
-            self.refusal = Some(note(closed.line()));
-            cx.notify();
+        if self.closed().is_some() {
+            self.refuse_attachment(AttachmentRefusal::Closed, cx);
             return;
         }
-        if self.chips.len() >= DIRECT_AGENT_MAX_ATTACHMENTS {
-            self.refusal = Some(note(too_many_files_text()));
-            cx.notify();
+        self.attachment_refusal = None;
+        if !self.is_live() || self.inert {
+            // The strip clears this refusal when the surface can send again (R-ZQQ17).
+            self.attachments.update(cx, |attachments, cx| {
+                attachments.refuse_preserving_failures(self.inert, cx);
+            });
             return;
         }
-        let live = self.is_live() && !self.inert;
-        let inert = self.inert;
-        self.attachments.update(cx, |attachments, cx| {
-            if live {
-                attachments.attach(offered, cx);
-            } else {
-                attachments.refuse(inert, cx);
+        let available = DIRECT_AGENT_MAX_ATTACHMENTS
+            .saturating_sub(self.chips.len())
+            .saturating_sub(self.attachments.read(cx).outstanding());
+        let count = offered.len();
+        if count > available {
+            let files = if count == 1 { "file" } else { "files" };
+            let verb = if available == 1 { "was" } else { "were" };
+            let mut words = format!(
+                "{count} {files} not uploaded. {available} of {DIRECT_AGENT_MAX_ATTACHMENTS} slots {verb} free."
+            );
+            if self.chips.len() > DIRECT_AGENT_MAX_ATTACHMENTS {
+                words.push_str(" Remove extra files.");
             }
-        });
+            self.refuse_attachment(AttachmentRefusal::Limit(words), cx);
+            return;
+        }
+        self.attachments
+            .update(cx, |attachments, cx| attachments.attach(offered, cx));
     }
 
     /// The editor's paste, offered before Kit pastes: files or an image are uploaded and taken (`true`); text is left
@@ -2183,9 +2251,17 @@ impl DirectAgentView {
         }
     }
 
-    /// Take the chip at `index` off the next prompt. The upload stays on the host; only the prompt no longer names it.
-    fn remove_chip(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < self.chips.len() {
+    /// Give an upload its identity for as long as this view draws it, whether it just finished or came from a kept
+    /// draft. Restoring a draft takes every chip, even if it predates the limit.
+    fn add_chip(&mut self, name: HostText, path: String) {
+        let id = self.next_chip_id;
+        self.next_chip_id += 1;
+        self.chips.push(Chip { id, name, path });
+    }
+
+    /// Remove just the chip the user saw, if still there. The upload stays on the host (R-1S9PD).
+    fn remove_chip(&mut self, id: usize, cx: &mut Context<Self>) {
+        if let Some(index) = self.chips.iter().position(|chip| chip.id == id) {
             self.chips.remove(index);
             self.keep_draft(cx);
             cx.notify();
@@ -2775,11 +2851,10 @@ impl DirectAgentView {
         self.gutter_tone()
     }
 
-    /// The ask bar for the oldest waiting permission request, pinned above the editor (R-N40W8): the request's title
-    /// in full, a line per line, the whole of the tool call it is about (uncapped, scrolling past
-    /// [`ASK_DETAIL_LINES`]), one button per option carrying the option ID the bar showed, and the keys that answer
-    /// (see "Answering by key"). Records the request as drawn, which the keys act on.
-    fn ask_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Pin the oldest waiting request above the editor (R-N40W8). Its title alone can wrap past the bottom
+    /// of the pane. Scroll it together with the whole call, keeping the answers and their keys in reach.
+    /// Record the request as drawn, which the keys act on (see "Answering by key").
+    fn ask_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Some(ask) = self.transcript.ask().cloned() else {
             self.rendered_ask = None;
             return None;
@@ -2791,6 +2866,7 @@ impl DirectAgentView {
         {
             self.rendered_ask = Some(RenderedAsk {
                 request_id: ask.request_id.clone(),
+                details: ScrollHandle::new(),
                 options: ask
                     .options
                     .iter()
@@ -2800,10 +2876,8 @@ impl DirectAgentView {
                 pick: 0,
             });
         }
-        let pick = self
-            .rendered_ask
-            .as_ref()
-            .map_or(0, |rendered| rendered.pick);
+        let rendered = self.rendered_ask.as_ref()?;
+        let pick = rendered.pick;
         let typed = self
             .composer
             .as_ref()
@@ -2824,9 +2898,10 @@ impl DirectAgentView {
                     sentence,
                     None,
                 )
+                .flex_none()
                 .into_any_element()
             });
-        let details: Vec<AnyElement> = ask
+        let details = ask
             .tool_call
             .as_deref()
             .and_then(|id| self.transcript.tool_call(id))
@@ -2845,16 +2920,40 @@ impl DirectAgentView {
                     None,
                 )
                 .into_any_element()
-            })
-            .collect();
-        let details = (!details.is_empty()).then(|| {
-            div()
+            });
+        let request = {
+            // A keyboard user must be able to inspect the whole call before deciding (R-A06TZ, R-N40W8).
+            let region = div()
                 .id(ASK_DETAILS_ID)
                 .debug_selector(|| ASK_DETAILS_ID.into())
+                .flex()
+                .flex_col()
+                .min_h(self.metrics.line_height())
                 .max_h(self.metrics.line_height() * ASK_DETAIL_LINES)
-                .overflow_y_scroll()
-                .children(details)
-        });
+                .child(
+                    div()
+                        .id("direct-agent-ask-scroller")
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&rendered.details)
+                        .children(title)
+                        .children(details),
+                );
+            if self.inert {
+                region
+            } else {
+                scroll_stop(
+                    region,
+                    &ASK_DETAILS_ID.into(),
+                    &rendered.details,
+                    Role::Region,
+                    "Permission details".into(),
+                    Ring::default(),
+                    window,
+                    cx,
+                )
+            }
+        };
         let options = ask.options.iter().enumerate().map(|(index, option)| {
             // The key that answers with this option now: its digit in an empty editor, Alt with it past a draft.
             let key = if typed {
@@ -2898,16 +2997,12 @@ impl DirectAgentView {
             })
             .into_any_element()
         });
-        let hint = self
-            .rendered_ask
-            .as_ref()
-            .map(|rendered| ask_hint(&rendered.options, typed))
-            .unwrap_or_default();
+        let hint = ask_hint(&rendered.options, typed);
         Some(
             div()
                 .id(ASK_BAR_ID)
                 .debug_selector(|| ASK_BAR_ID.into())
-                .flex_none()
+                .min_h_0()
                 .flex()
                 .flex_col()
                 .gap(px(4.))
@@ -2915,10 +3010,10 @@ impl DirectAgentView {
                 .py(px(4.))
                 .border_t_1()
                 .border_color(tone_color(Tone::Dim))
-                .children(title)
-                .children(details)
+                .child(request)
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .flex_row()
                         .flex_wrap()
@@ -2930,6 +3025,10 @@ impl DirectAgentView {
                     div()
                         .id(ASK_KEYS_ID)
                         .debug_selector(|| ASK_KEYS_ID.into())
+                        .flex_none()
+                        // Match the controls these shortcuts describe, leaving the room for the request itself.
+                        .text_size(theme::metrics::TEXT_MD)
+                        .line_height(px(17.))
                         .pl(self.gutter())
                         .text_color(tone_color(Tone::Dim))
                         .child(hint),
@@ -2956,10 +3055,14 @@ impl DirectAgentView {
             // A view made again for the session opens on the draft the last one kept.
             if let Some(draft) = drafts::prompt(&self.target.session, cx) {
                 state.set_text(draft.text, window, cx);
-                self.chips = draft.attachments;
+                for (name, path) in draft.attachments {
+                    self.add_chip(name, path);
+                }
             }
             self.composer = Some(Composer {
                 state,
+                max_rows: TextInputState::COMPOSER_MAX_ROWS,
+                room_for_menu: true,
                 _events: events,
             });
             // Focus that reached the view before its editor existed goes on now.
@@ -3018,47 +3121,13 @@ impl DirectAgentView {
                 .update(cx, |view, cx| view.composer_paste(item, cx))
                 .unwrap_or(false)
         });
-        let chips = self.chips.iter().enumerate().map(|(index, (name, _))| {
-            let label = HostSentence::new(ElementId::named_usize("direct-agent-chip-label", index))
-                .host(name)
-                .text(" ×");
-            let view = cx.weak_entity();
-            Button::new(
-                format!("{CHIP_ID}-{index}"),
-                HostSentence::new(ElementId::named_usize("direct-agent-chip-name", index))
-                    .text("Remove attachment ")
-                    .host(name)
-                    .accessible_name(),
-                HoverHelp::tooltip("Attached to the next prompt; press to remove it"),
-                Role::Button,
-            )
-            .content(label.named_by_parent())
-            .tier(Tier::Neutral)
-            .compact()
-            .on_click(move |_, _, cx| {
-                let _ = view.update(cx, |view, cx| view.remove_chip(index, cx));
-            })
-            .into_any_element()
-        });
-        let chips: Vec<AnyElement> = chips.collect();
         Some(
             div()
                 .flex_none()
                 .flex()
                 .flex_col()
                 .px(px(PANE_PADDING))
-                .when(!chips.is_empty(), |editor| {
-                    editor.child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .gap(px(6.))
-                            .pl(self.gutter())
-                            .py(px(2.))
-                            .children(chips),
-                    )
-                })
+                .children(self.chip_list(window, cx))
                 .child(
                     div()
                         .flex()
@@ -3075,6 +3144,118 @@ impl DirectAgentView {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// Fit a long draft to the whole pane. Basing the cap on the remaining transcript height would make it
+    /// depend on the editor's own height. Changing it when a warning arrives could grow the transcript and
+    /// clamp a scrolled-up reader to the bottom (R-Q76YA).
+    fn fit_composer(&mut self, height: Pixels, cx: &mut Context<Self>) {
+        let Some(composer) = &mut self.composer else {
+            return;
+        };
+        // When even the fixed controls might not fit, let the menu yield to the request (R-51AQN).
+        // Keep this independent of the current warnings and of how much text the request happens to hold.
+        let room_for_menu = height >= px(ASK_CONTROLS);
+        if composer.room_for_menu != room_for_menu {
+            composer.room_for_menu = room_for_menu;
+            cx.notify();
+        }
+        // Without a request, budget 240 px for six 17 px warning lines, three chip rows (85 px) and
+        // the strip or menu (44 px). Allow two terminal lines for the header and one for the status,
+        // plus at least one for the request's scrolling text when it is up.
+        let (controls, lines) = if self.transcript.ask().is_some() {
+            (ASK_CONTROLS, 4)
+        } else {
+            (240., 3)
+        };
+        let rows = ((height - px(controls)) / self.metrics.line_height()) as usize;
+        let max_rows = rows
+            .saturating_sub(lines)
+            .clamp(1, TextInputState::COMPOSER_MAX_ROWS);
+        if composer.max_rows != max_rows {
+            composer.max_rows = max_rows;
+            composer.state.set_composer_max_rows(max_rows, cx);
+        }
+    }
+
+    /// Leave room for the editor and its warnings even when the chips wrap to 32 rows (R-1S9PD). The buttons are
+    /// the list's tab stops. Tab reveals the button it reaches and the page keys scroll the list from there.
+    fn chip_list(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.chips.is_empty() {
+            return None;
+        }
+        let scroll = scroll_handle(format!("{CHIPS_ID}-scroll"), window, cx);
+        // Measure the escaped spelling at the compact button's text size (R-44AXK). The chip's width
+        // includes both 8 px pads, the borders, the gap and the ×, which stays outside the ellipsis.
+        let measure = |text: SharedString| {
+            let run = gpui::TextStyle {
+                font_family: TERMINAL_FONT.into(),
+                font_weight: gpui::FontWeight::MEDIUM,
+                ..Default::default()
+            }
+            .to_run(text.len());
+            window
+                .text_system()
+                .shape_line(text, theme::metrics::TEXT_SM, &[run], None)
+                .width
+                .ceil()
+        };
+        let controls = px(2. * (8. + 1.) + 4.) + measure("×".into());
+        let chips = self.chips.iter().map(|chip| {
+            let id = chip.id;
+            let label = HostSentence::new(ElementId::named_usize("direct-agent-chip-label", id))
+                .host(&chip.name);
+            let view = cx.weak_entity();
+            let width = measure(label.accessible_name()).min(px(224.));
+            let button = Button::new(
+                format!("{CHIP_ID}-{id}"),
+                HostSentence::new(ElementId::named_usize("direct-agent-chip-name", id))
+                    .text("Remove attachment ")
+                    .host(&chip.name)
+                    .accessible_name(),
+                HoverHelp::tooltip("Attached to the next prompt; press to remove it"),
+                Role::Button,
+            )
+            // Leave the × visible even at the pane's 320 px floor, with room for the gutter and button padding.
+            .content(
+                div()
+                    .flex()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(width)
+                            .truncate()
+                            .child(label.named_by_parent()),
+                    )
+                    .child("×"),
+            )
+            .tier(Tier::Neutral)
+            .compact()
+            .on_click(move |_, _, cx| {
+                let _ = view.update(cx, |view, cx| view.remove_chip(id, cx));
+            });
+            div().flex_none().w(width + controls).child(button)
+        });
+        // A compact button takes a 17 px line, 2 px padding and a border on each side. While a request
+        // is up, leave room for its answers and the editor even at the largest terminal size.
+        let rows = if self.transcript.ask().is_some() {
+            1.
+        } else {
+            3.
+        };
+        let list = div()
+            .id(CHIPS_ID)
+            .debug_selector(|| CHIPS_ID.into())
+            .flex()
+            .flex_wrap()
+            .gap(px(6.))
+            .pl(self.gutter())
+            .py(px(2.))
+            .max_h(px(4. + rows * 23. + (rows - 1.) * 6.))
+            .overflow_y_scroll()
+            .children(chips);
+        Some(focus::scroll_region(scroll_from_controls(list, &scroll), &scroll).into_any_element())
     }
 
     /// The status line: the agent's mode, model and effort as it advertises them, and the queue, on the left, on one
@@ -3186,9 +3367,9 @@ impl DirectAgentView {
         .flatten()
     }
 
-    /// The rows after the transcript's own: the `Agent ready` cue ([`DirectAgentView::shows_ready_cue`]), the prompts
-    /// the supervisor holds, the prompt in flight, the local queue, and the note about a prompt that did not go as the
-    /// user may think.
+    /// The rows after the transcript's own. Command and submission refusals keep their place here, giving way to
+    /// an unsent prompt as before. The unsent prompt itself, attachment refusals and the clear's notes stay by the
+    /// editor.
     fn local_rows(&self) -> Vec<AnyElement> {
         let dim = tone_color(Tone::Dim);
         let mut rows = Vec::new();
@@ -3246,31 +3427,76 @@ impl DirectAgentView {
                 .into_any_element(),
             );
         }
-        let note = match &self.unsent {
-            Some(Unsent::Restored) => Some(HostSentence::new(NOTE_ID).text(UNSENT_TEXT)),
-            Some(Unsent::Named(text)) => Some(
-                HostSentence::new(NOTE_ID)
-                    .text(UNSENT_NAMED_TEXT)
-                    .host(&HostText::from_host(first_line(text))),
-            ),
-            Some(Unsent::Dropped(closed, text)) => Some(
-                HostSentence::new(NOTE_ID)
-                    .text(closed.unsent())
-                    .host(&HostText::from_host(first_line(text))),
-            ),
-            None => self.refusal.clone(),
-        };
-        if let Some(note) = note {
+        if self.unsent.is_none()
+            && let Some(note) = &self.refusal
+        {
             rows.push(
                 self.line(
                     Mark::Notice.glyph(),
                     false,
                     tone_color(Tone::Warning),
-                    note,
+                    note.clone(),
                     None,
                 )
                 .into_any_element(),
             );
+        }
+        rows
+    }
+
+    /// Neither warning can replace the other or scroll away with the transcript (R-1S9PD). A quoted prompt can
+    /// fill the pane, so limit its preview to two wrapped lines while keeping the whole first line in the
+    /// sentence's escaped accessible name. The attachment count always gets its full row.
+    fn prompt_warnings(&self) -> Vec<AnyElement> {
+        let warning = |id: &'static str, sentence| {
+            self.line(
+                Mark::Notice.glyph(),
+                false,
+                tone_color(Tone::Warning),
+                sentence,
+                None,
+            )
+            .id(id)
+            .debug_selector(|| id.into())
+            .flex_none()
+            // These pinned notices use the compact controls' type. They keep the transcript's gutter, but
+            // growing both with terminal text would crowd out the editor at the narrowest width (R-7V91N).
+            .text_size(theme::metrics::TEXT_MD)
+            .line_height(px(17.))
+            .px(px(PANE_PADDING))
+        };
+        let mut rows = Vec::new();
+        if let Some(unsent) = &self.unsent {
+            let sentence = HostSentence::new(NOTE_ID);
+            let sentence = match unsent {
+                Unsent::Restored => sentence.text(UNSENT_TEXT),
+                Unsent::Named(text) => sentence
+                    .text(UNSENT_NAMED_TEXT)
+                    .host(&HostText::from_host(first_line(text))),
+                Unsent::Dropped(closed, text) => sentence
+                    .text(closed.unsent())
+                    .host(&HostText::from_host(first_line(text))),
+            };
+            rows.push(
+                warning(NOTE_ROW_ID, sentence)
+                    .when(!matches!(unsent, Unsent::Restored), |row| {
+                        row.line_clamp(2).text_ellipsis()
+                    })
+                    .into_any_element(),
+            );
+        }
+        if let Some(refusal) = &self.attachment_refusal {
+            let sentence = HostSentence::new(ATTACHMENT_NOTE_ID);
+            let note = match refusal {
+                AttachmentRefusal::Closed => {
+                    let Some(reason) = self.closed() else {
+                        return rows;
+                    };
+                    sentence.text(reason.line())
+                }
+                AttachmentRefusal::Limit(words) => sentence.text(words.clone()),
+            };
+            rows.push(warning(ATTACHMENT_NOTE_ROW_ID, note).into_any_element());
         }
         rows
     }
@@ -3660,10 +3886,9 @@ impl Render for DirectAgentView {
             .absolute()
             .size_0()
         };
-        let mut ask = self.ask_bar(cx);
-        // The slash-command menu opens above the ask bar and the editor together, so it never covers a waiting
-        // request's details or options (R-N40W8); the anchor is drawn only with the editor, so the menu closes when
-        // the editor goes (inert, ended).
+        // Keep the prompt and attachment warnings and the clear's notes under the menu and out of the transcript (and
+        // thus clear of the upload strip), so a short window hides the menu before it covers one. The anchor goes away
+        // with the editor, but the warnings and notes stay beside a closed agent's status line.
         self.slash.follow(window, cx);
         // A resize or a change to the advertised rows can bring the pick back without an edit. Retire
         // the warning as soon as Enter would run that row again.
@@ -3675,32 +3900,47 @@ impl Render for DirectAgentView {
         {
             self.clear_refusal = None;
         }
-        // Keep the notes inside the anchor too, so a short window hides the menu before it covers a warning.
-        // As with the ask bar, a closed pane still draws them even though it has no editor to anchor to.
-        let mut notes = self.clear_notes();
-        let prompt_area = composer.map(|composer| {
-            div()
+        let warnings = self.prompt_warnings();
+        // When a long call can take up the whole pane, leave room for the upload strip and one menu row
+        // (R-51AQN) even before the first warning. Growing a short transcript when the menu opens or an
+        // offer is refused can clamp a scrolled-up reader to the bottom.
+        let reserve = self.transcript.ask().is_some()
+            && self
+                .composer
+                .as_ref()
+                .is_some_and(|editor| editor.room_for_menu);
+        let prompt_area = div()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .children(self.ask_bar(window, cx))
+            .children(warnings)
+            .children(self.clear_notes());
+        let prompt_area = if let Some(composer) = composer {
+            prompt_area
                 .id(slash::ANCHOR_ID)
                 .debug_selector(|| slash::ANCHOR_ID.into())
                 .relative()
-                .flex_none()
-                .flex()
-                .flex_col()
                 .child(self.slash.track_anchor(window, cx))
-                .children(ask.take())
-                .children(notes.by_ref())
                 .child(composer)
-        });
+                .into_any_element()
+        } else {
+            prompt_area.into_any_element()
+        };
         let strip = self.attachments.read(cx).strip(cx);
         let view = cx.weak_entity();
-        // Measures the whole pane after the frame, as the terminal's does, for the set's hidden tabs.
+        // Fit the editor and the set's hidden tabs after the frame. Kit's notify must land outside
+        // layout (R-6A4K7).
         let measure = canvas(
             |_, _, _| (),
             move |bounds, (), window, cx| {
                 let scale = window.scale_factor();
                 window.defer(cx, move |_, cx| {
                     let measured = view
-                        .update(cx, |view, _| view.measured.clone())
+                        .update(cx, |view, cx| {
+                            view.fit_composer(bounds.size.height, cx);
+                            view.measured.clone()
+                        })
                         .ok()
                         .flatten();
                     if let Some(measured) = measured {
@@ -3764,6 +4004,7 @@ impl Render for DirectAgentView {
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    .when(reserve, |body| body.min_h(px(slash::MENU_MIN_ROOM)))
                     .children(self.frame.map(|color| chrome::host_frame(color, cx)))
                     .child(transcript)
                     .child(offset_recorder)
@@ -3777,9 +4018,7 @@ impl Render for DirectAgentView {
                     .children(strip)
                     .children(connecting),
             )
-            .children(ask)
-            .children(notes)
-            .children(prompt_area)
+            .child(prompt_area)
             .children(ended)
             .child(self.status_line_element())
             .children(card)

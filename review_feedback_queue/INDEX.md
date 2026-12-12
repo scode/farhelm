@@ -259,10 +259,6 @@ consequences.
   Direct-agent Restart's failed-spawn unwind sweeps processes before shutting down a remaining host, rolls back even
   after a failed sweep, and hides cleanup failures from its error message.
 
-- [`trailing-direct-agent-ask-details-not-keyboard-scrollable.md`](trailing-direct-agent-ask-details-not-keyboard-scrollable.md)
-  — The direct-agent ask bar's scrollable tool-call details box has no keyboard scroll stop, so keyboard-only users
-  cannot read commands or diffs longer than 12 lines before approving.
-
 - [`trailing-direct-agent-inert-surface-leaks-focus-and-links.md`](trailing-direct-agent-inert-surface-leaks-focus-and-links.md)
   — An inert direct-agent view leaves the new-lines pill focusable beneath the scrim, keeps its key context and capture
   active, and fails to clear floating link disclosures or selection.
@@ -698,8 +694,8 @@ consequences.
   and idle Escape in an empty prompt editor blocks tooltip and focus-help dismissal.
 
 - [`trailing-direct-agent-composer-attachments-and-refusals.md`](trailing-direct-agent-composer-attachments-and-refusals.md)
-  — Direct-agent composer removes chips by index (and prints bogus ask hints >9), shadows refusals behind stale unsent
-  notes, drops attachment chips on reconnect restore, and uploads past the 32-file cap or onto ended agents.
+  — The direct-agent composer drops attachment chips when restoring a prompt on reconnect. An unsent-prompt note can
+  hide refusals of commands or long prompts, and the ask bar shows unusable shortcuts past option 9.
 
 - [`trailing-direct-agent-transcript-memory-and-drawer-bugs.md`](trailing-direct-agent-transcript-memory-and-drawer-bugs.md)
   — Direct-agent view leaks paste/timer tasks on retire, grows `seen_asks`/thoughts unbounded, normalizes away

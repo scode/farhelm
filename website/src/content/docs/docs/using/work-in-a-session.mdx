@@ -195,9 +195,13 @@ the agent starts. They are hidden once it is ready, and stay if the start fails,
 [Restart](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session), the line goes back to `◐ starting…`
 and the earlier run's notices are hidden.
 
-Scroll with the wheel, the scrollbar, or Shift+PageUp and Shift+PageDown from the prompt editor. The transcript is also
-a stop of its own, named **Transcript**, that Shift+Tab from the editor reaches; there Up, Down, Page Up, Page Down,
-Space, Home and End scroll it. At the bottom, the transcript follows new output. Scrolling up, even a little, stops that:
+Scroll with the wheel, the scrollbar, or Shift+PageUp and Shift+PageDown from the prompt editor. You can also press
+Shift+Tab in the editor until **Transcript** has focus, then scroll with Up, Down, Page Up, Page Down, Space, Home
+and End. You may pass buttons to remove attachments or answer the agent's
+[permission request](#answer-the-agents-questions) on the way. To read a long request without answering it, stop
+at **Permission details** and use the same keys.
+
+At the bottom, the transcript follows new output. Scrolling up, even a little, stops that:
 new output no longer moves you, and a `↓ N new lines` pill counts the lines that arrived since you left the bottom, not
 rows you opened or folded. Scrolling back to the bottom, clicking the pill or sending a prompt follows again.
 
@@ -321,11 +325,16 @@ the transcript.
 
 ### Attach files and screenshots
 
-Paste or drop a file or a screenshot on the session, or use Paste via file upload, and Farhelm uploads it to the
-session's host [as it does for a terminal](#copy-paste-and-links). Instead of typing its path, it shows the file as a
-chip above the prompt editor. You can remove a chip until you send; the next prompt carries the files with it, up to 32
-of them, and Farhelm refuses more before uploading them. Typing goes on while a file uploads. Plain text you paste goes
-into the editor. While the session is not connected, Farhelm refuses an attachment and says so rather than dropping it.
+Paste or drop a file or screenshot on the session, or use **Paste via File Upload**, and Farhelm uploads it to the
+session's host [as it does for a terminal](#copy-paste-and-links). You can keep typing while it uploads. Plain text you
+paste goes into the editor. While the session is disconnected, Farhelm refuses attachments and says so.
+
+Each file appears as a removable chip above the editor once it finishes uploading. When you send a prompt, only the
+files shown as chips go with it. Uploads that finish later add their chips to your next draft.
+
+You can attach up to 32 files per prompt. Files waiting to upload or already uploading count toward that limit. If a
+drop or paste would put you over the limit, Farhelm tells you and uploads none of the files in that drop or paste.
+Try again with fewer files or remove some chips first.
 
 The rest of this page applies to these sessions too: the session's actions, shell tabs, and
 [what happens when the connection drops](#when-the-connection-drops). When the connection comes back, the transcript

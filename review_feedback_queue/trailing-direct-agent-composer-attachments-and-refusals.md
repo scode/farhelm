@@ -1,13 +1,13 @@
-# Direct-agent composer has four attachment-chip, reconnect-restore, refusal-shadowing, and ask-hint bugs
+# The direct-agent composer drops chips on reconnect, hides refusals and shows unusable shortcuts
 
 Reviewed commit: 25e286d63a03e492e3a73b84ca6c84f641a47c22
 
 ## TLDR
 
-Four composer and ask-bar edge cases: removing attachment chips uses list index instead of stable identity (and the ask
-bar prints bogus key hints past 9 options); a stale unsent-prompt note permanently shadows later prompt or
-attachment-cap refusals; restoring an unconfirmed prompt on reconnect drops attached file chips and mishandles
-attachment-only prompts; and dropping or pasting files can exceed the 32-file cap or upload onto an ended agent.
+Restoring an unconfirmed prompt after reconnect drops its attachment chips. For a prompt with only attachments, the
+editor can be empty even as the note says the prompt is back. An unsent-prompt note can still hide a command refusal or
+the explanation that a prompt is too long. The permission bar shows shortcuts like `⌥10` even though it accepts only the
+digits 1 through 9 for numbered options.
 
 ## Details
 
@@ -15,6 +15,9 @@ Bucket: `other`. From the trailing review of
 `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee7dc386d6da49e49b9c09bb02aa8` (run
 `ebd2ae9e-5860-45e6-ad25-7c84dc9f251c`, Antigravity CLI `agy -p`, `gemini-4-neon` at high reasoning effort under
 `persistent-review`). The reviewer records below are copied from the run's findings logs.
+
+Only the shortcut hints in `g20/f11`, refusals unrelated to attachments in `g20/f16` and prompt restoration in `g20/l3`
+remain open. Chips now have stable identities and attachment refusals have their own row.
 
 ### Attachment chip removal uses list position instead of stable identity, and ask bar prints bogus key hints past 9 options
 
@@ -86,34 +89,6 @@ and `composer` (`view.rs:2326-2335`). **Fix**: Keep `chips: Vec<(HostText, Strin
 `Unsent::Named` naming the text and/or attachment count), and account for attachments when displaying `sending…`,
 `queued`, and `Ended` rows. **possible_cover**: none **proposed_drop**: none
 
-### DirectAgentView::offer uploads batches past the 32-file cap and uploads files dropped/pasted onto an ended agent
-
-Reviewer record `g20/l5` (finding); location: crates/gui/farhelm-gui/src/direct_agent/view.rs:1545-1561,2928-2934
-(commit 25e286d63).
-
-**Reviewed commit**: 25e286d63a03e492e3a73b84ca6c84f641a47c22 **Suggested bucket**: other **Confidence**: confirmed
-**TLDR**: Dropping more than 32 files at once (or enough files to exceed 32 total) uploads the extra files to the host
-before rejecting them, and dropping or pasting files onto an already-ended direct-agent session uploads them even though
-no prompt can ever be sent. **Details**: In `DirectAgentView::offer`
-(`crates/gui/farhelm-gui/src/direct_agent/view.rs:1545-1561`):
-
-1. **Batch past the 32-file bound**: `offer()` only checks `if self.chips.len() >= DIRECT_AGENT_MAX_ATTACHMENTS`
-   (line 1546) instead of checking whether `self.chips.len() + offered.len()` (or remaining slots) exceeds
-   `DIRECT_AGENT_MAX_ATTACHMENTS` (32). If the user has 31 chips and drops 5 files — or 0 chips and drops 40 files — all
-   offered files are passed to `attachments.attach(offered, cx)` and uploaded to the host, only for `uploaded()`
-   (`view.rs:1532-1536`) to reject files past 32 after upload. This violates `direct_agent/INTERNALS.md` R-1S9PD ("A
-   file offered past it is refused before it uploads, with a note that names the count").
-2. **Uploads accepted after agent exit**: `offer()` checks `let live = self.is_live() && !self.inert;` (`view.rs:1551`)
-   without checking `!self.transcript.exited()`, while `render()` (`view.rs:2928-2934`) still registers
-   `on_action::<PasteViaFileUpload>` and `on_drop` after the agent has exited. Because an exited session's stream stays
-   attached (`self.is_live() == true`), dropping files or invoking Paste via file upload uploads them to the host and
-   appends them to `self.chips` and `PromptDrafts`, even though the composer is no longer rendered (`ENDED_TEXT`) and no
-   prompt can be sent (violating `CONTRACT/global.md` R-0GZCQ). **How to verify**: Inspect `view.rs:1530-1561` and
-   `view.rs:2928-2934`. **Fix**: In `offer()`, refuse with `ENDED_TEXT` (without uploading) when
-   `self.transcript.exited()`, and trim/refuse any portion of `offered` past the remaining capacity
-   `DIRECT_AGENT_MAX_ATTACHMENTS.saturating_sub(self.chips.len())` (also accounting for in-flight uploads if tracked)
-   before calling `attachments.attach`. **possible_cover**: none **proposed_drop**: none
-
 ### Provenance
 
 Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee7dc386d6da49e49b9c09bb02aa8` (run
@@ -123,4 +98,3 @@ Trailing code review of `0707b8918569d7e6cbfe7be26310413179fc1784..c077ca07355ee
 - `g20/f11` (finding, verified), group `g20-gui-direct-agent-view-and-links`, findings log line 21
 - `g20/f16` (finding, verified), group `g20-gui-direct-agent-view-and-links`, findings log line 30
 - `g20/l3` (finding, verified), group `g20-gui-direct-agent-view-and-links`, findings log line 13
-- `g20/l5` (finding, verified), group `g20-gui-direct-agent-view-and-links`, findings log line 17

@@ -41,3 +41,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-11 (R-3K9DF): the detail names one place an escaped spelling goes into a field the user edits: a directly
   integrated agent's command or choice completed into its prompt editor, read back to the raw value when sent (R-51AQN,
   R-67S0N); source: the landing monitor's fix for the `acp-slash-commands` plan's landing spec-compliance review.
+- 2026-12-11 (R-KNSJK, R-2ZY9Q, R-PQ114): the `acp-attachment-limit` spec review caught wording that made the scroll box
+  and dialog body sound like the only uses of the shared scroll stop. A direct agent's permission details use
+  `components::scroll_stop` directly. The same keyboard rules apply, as `the_ask_bar_shows_the_whole_call_it_asks_about`
+  checks with End.

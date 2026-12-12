@@ -132,3 +132,15 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   while the draft says `/clear`. Running the built-in in place of another pick would now lose work. The app refuses that
   substitution and also refuses a missing agent `/clear` pick before completion, when Enter could send a partial command
   and its chips. The warning goes away if the row returns. Source is the `acp-clear-queue` plan and its review.
+- 2026-12-11 (R-1S9PD, R-MQ6EB, R-EDBS2, R-A70GF): the maintainer chose to refuse the whole drop or paste before upload
+  if it would take a prompt over 32 attachments. Uploading only the files that fit could leave the user thinking the
+  whole drop succeeded. Waiting and running uploads count alongside chips. A separate refusal note stays visible with
+  the unsent-prompt note, closing the gap against R-EDBS2. R-A70GF's summary now reflects its existing distinction
+  between returning a prompt to an empty editor and naming it beside a draft. The `acp-attachment-limit` plan's tests in
+  `tests.rs` (listed under R-1S9PD) check which uploads the desktop requests, which prompt carries the resulting paths
+  and when a slot becomes free. They check both warnings together during upload, after completion and on a closed
+  surface. Source: `acp-attachment-limit`.
+- 2026-12-11 (R-7Q1B1): a long permission request can have little room when both warnings show. Its title and details
+  scroll together at one named stop (R-A06TZ), keeping the answers in view. Shift+Tab reaches the transcript through any
+  intervening stops even with the slash menu open, when plain Tab completes the highlighted row. The
+  `acp-attachment-limit` spec review called out the distinction.

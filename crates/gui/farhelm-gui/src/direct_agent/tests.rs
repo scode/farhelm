@@ -4,7 +4,7 @@
 //! (R-PXT0D), sticky folds (R-P2FZ3), the ended state
 //! (R-0HQSX), and the catch-up's shape, whose breach restarts the stream as a terminal's protocol fault does. Part B's
 //! keys and extras follow: the ask's answer keys and their guard, the post-dialog Escape guard, the prompt history and
-//! kept draft, attachment chips, markdown and row selection with its copy. Then the transcript's clickable web
+//! kept draft, attachment admission and chips, markdown and row selection with its copy. Then the transcript's clickable web
 //! addresses and file paths, which go through the terminal's own link rules and file links.
 //!
 //! The fake stream (`farhelm_helm_client::fake::terminal::FakeDirectAgent`) lets a test pause delivery between
@@ -13,15 +13,15 @@
 //! focus and layer invariants are checked after every step.
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use farhelm_helm_client::UploadSource;
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_helm_client::fake::terminal::{FakeDirectAgent, FakeDirectAgentRequest};
-use farhelm_helm_client::fake::transfers::{FakeTransfer, FakeTransfers};
+use farhelm_helm_client::fake::transfers::{FakeAnswer, FakeTransfer, FakeTransfers};
 use farhelm_helm_client::terminal::AttachmentLease;
+use farhelm_helm_client::{TransferError, UploadSource};
 use farhelm_proto::direct_agent::{
     ActiveTurn, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DirectAgentInput,
     DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, ModeInfo, NoticeKind,
@@ -30,19 +30,21 @@ use farhelm_proto::direct_agent::{
 };
 use farhelm_proto::ui_channel::CollectionState;
 use gpui::{
-    AppContext as _, Context, Entity, ExternalPaths, FileDropEvent, IntoElement, Modifiers,
-    MouseButton, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window, div, px,
+    AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths, FileDropEvent,
+    IntoElement, Modifiers, MouseButton, ParentElement, Render, Styled, TestAppContext,
+    VisualTestContext, Window, div, px,
 };
 
 use super::transcript::Tone;
 use super::view::{
-    ASK_BAR_ID, ASK_DETAILS_ID, ASK_GUARD, CLEAR_REFUSAL_ID, CLOSED_UNSENT_TEXT, COMPOSER_ID,
-    DISCARD_ID, ENDED_ID, EXP_ID, FAILED_TEXT, HEADER_CONNECTING, HEADER_FAILED, HEADER_LOST,
-    HEADER_READY, HEADER_STARTING, LOST_TEXT, NOT_READY_TEXT, NOTE_ID, READY_TEXT, UNCERTAIN_ID,
-    UNSENT_TEXT, VIEW_ID, elapsed,
+    ASK_BAR_ID, ASK_DETAILS_ID, ASK_GUARD, ATTACHMENT_NOTE_ID, CLEAR_REFUSAL_ID,
+    CLOSED_UNSENT_TEXT, COMPOSER_ID, DISCARD_ID, ENDED_ID, EXP_ID, FAILED_TEXT, HEADER_CONNECTING,
+    HEADER_FAILED, HEADER_LOST, HEADER_READY, HEADER_STARTING, LOST_TEXT, NOT_READY_TEXT, NOTE_ID,
+    READY_TEXT, UNCERTAIN_ID, UNSENT_TEXT, VIEW_ID, elapsed,
 };
 use super::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
 use crate::session::Connection;
+use crate::terminal::attachments::STRIP_ID;
 use crate::terminal::{CellMetrics, text_size};
 use crate::test_support::{self, advance, click, keys, settle};
 use crate::{focus, root};
@@ -1680,16 +1682,71 @@ fn an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option(cx: &mut
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
 }
 
+/// Long enough to wrap at the pane's 320 px floor.
+const WRAPPING_ASK_TITLE: &str = "Run make check in crates/farhelm-supervisor";
+
 /// Why: the bar is where the user decides whether a command or an edit runs, so it must show all of it; a drawer's
 /// twelve-line cap there would hide the part of a diff that matters.
 ///
 /// Spec: a request about an edit call whose diff adds 20 lines shows every one of them in the bar's details box, the
-/// 20th included, where the transcript's drawer stops at its cap.
-#[gpui::test]
-fn the_ask_bar_shows_the_whole_call_it_asks_about(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
+/// 20th included, where the transcript's drawer stops at its cap. End reaches that line and Home returns to
+/// the start of the wrapping title without leaving the request.
+#[test]
+fn the_ask_bar_shows_the_whole_call_it_asks_about() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.cx.update(|_, cx| {
+            h.pane.update(cx, |pane, cx| {
+                pane.width = px(320.);
+                cx.notify();
+            })
+        });
+        let mut request = three_way_ask("r1", Some("t1"));
+        request.title = WRAPPING_ASK_TITLE.into();
+        h.attach(snapshot(vec![long_edit()], turn_one(), vec![request]));
+        assert!(test_support::drawn(h.cx, ASK_DETAILS_ID));
+        h.choose();
+        assert!(h.editor_focused());
+        let start_visible = |cx: &mut gpui::VisualTestContext, text: &str| {
+            crate::session_list::tests::texts_within(&test_support::frame(cx), ASK_DETAILS_ID)
+                .iter()
+                .any(|line| {
+                    line.text.contains(text)
+                        && !line.visible_bounds.is_empty()
+                        && line.visible_bounds.top() == line.bounds.top()
+                })
+        };
+        // On a Mac, button stops depend on the user's keyboard navigation setting.
+        for _ in 0..=3 {
+            keys(h.cx, "shift-tab");
+            if test_support::focused_id(h.cx).as_deref() == Some(ASK_DETAILS_ID) {
+                break;
+            }
+        }
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(ASK_DETAILS_ID)
+        );
+        assert!(start_visible(h.cx, WRAPPING_ASK_TITLE));
+        assert!(!start_visible(h.cx, "line 20"));
+        keys(h.cx, "end");
+        assert!(start_visible(h.cx, "line 20"));
+        assert!(!start_visible(h.cx, WRAPPING_ASK_TITLE));
+        keys(h.cx, "home");
+        assert!(start_visible(h.cx, WRAPPING_ASK_TITLE));
+        assert!(!start_visible(h.cx, "line 20"));
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(ASK_DETAILS_ID)
+        );
+        assert!(h.sent().is_empty());
+    });
+}
+
+/// A request about this call needs a scrolling detail area even with the entire pane to itself.
+fn long_edit() -> DirectAgentOutput {
     let new_text: String = (1..=20).map(|line| format!("line {line}\n")).collect();
-    let call = DirectAgentOutput::ToolCallStarted {
+    DirectAgentOutput::ToolCallStarted {
         id: "t1".into(),
         kind: ToolKind::Edit,
         title: "Edit notes.md".into(),
@@ -1699,18 +1756,7 @@ fn the_ask_bar_shows_the_whole_call_it_asks_about(cx: &mut TestAppContext) {
             old_text: None,
             new_text,
         }],
-    };
-    h.attach(snapshot(
-        vec![call],
-        turn_one(),
-        vec![three_way_ask("r1", Some("t1"))],
-    ));
-    assert!(test_support::drawn(h.cx, ASK_DETAILS_ID));
-    let (texts, _) = h.painted();
-    assert!(
-        texts.iter().any(|text| text.contains("line 20")),
-        "{texts:?}"
-    );
+    }
 }
 
 // ---- Escape after a dialog -----------------------------------------------------------------------------------------
@@ -1794,6 +1840,19 @@ impl Harness<'_> {
     /// Drop `path` on the surface, as a file manager does, and answer its one upload with host path `landed`.
     fn attach_file(&mut self, path: PathBuf, landed: &str) {
         self.drop_file(&path);
+        self.finish_upload(&path, landed);
+    }
+
+    /// Finish the file already at the head of the queue. A waiting upload can start only after this answer.
+    fn finish_upload(&mut self, path: &Path, landed: &str) {
+        self.upload(UploadSource::File(path.to_path_buf()))
+            .answer(Ok(landed.into()));
+        settle(self.cx);
+    }
+
+    /// Hold the one request the serial uploader made since the last answer. Checking the source at each step
+    /// catches an extra file even if it would have landed on a full draft and made no chip.
+    fn upload(&mut self, expected: UploadSource) -> FakeAnswer<String> {
         let mut uploads = self.transfers.take();
         let lines = self.read(|view, cx| view.attachment_lines(cx));
         assert_eq!(
@@ -1808,17 +1867,25 @@ impl Harness<'_> {
             ..
         } = uploads.remove(0)
         else {
-            panic!("only an upload goes out on a drop");
+            panic!("expected an upload");
         };
-        assert_eq!((session.as_str(), source), ("s1", UploadSource::File(path)));
-        answer.answer(Ok(landed.into()));
-        settle(self.cx);
+        assert_eq!((session.as_str(), source), ("s1", expected));
+        answer
     }
 
     /// Drop `path` on the surface, as a file manager does, and leave whatever that started to the test.
-    fn drop_file(&mut self, path: &std::path::Path) {
-        let path = path.to_path_buf();
+    fn drop_file(&mut self, path: &Path) {
+        self.drop_files(&[path.to_path_buf()]);
+    }
+
+    /// A single gesture offers all these paths together. Dropping them separately would let a prefix fit.
+    fn drop_files(&mut self, paths: &[PathBuf]) {
         let position = test_support::center(self.cx, VIEW_ID);
+        self.drop_files_at(paths, position);
+    }
+
+    /// Let a test target an uncovered part of the surface when a popover covers the middle of the pane.
+    fn drop_files_at(&mut self, paths: &[PathBuf], position: gpui::Point<gpui::Pixels>) {
         // The pointer comes over the window before the drag does. GPUI judges hover by the last input's modality, set
         // from the raw event before it turns a drop into mouse events, so a drop straight after a key press would find
         // nothing hovered and land nowhere.
@@ -1826,7 +1893,7 @@ impl Harness<'_> {
             .simulate_mouse_move(position, None, Modifiers::default());
         self.cx.simulate_event(FileDropEvent::Entered {
             position,
-            paths: ExternalPaths(vec![path.clone()].into()),
+            paths: ExternalPaths(paths.to_vec().into()),
         });
         self.cx.simulate_event(FileDropEvent::Submit { position });
         settle(self.cx);
@@ -1874,7 +1941,9 @@ fn a_dropped_file_rides_the_next_prompt_as_a_removable_chip(cx: &mut TestAppCont
     h.send(turn_one_started());
     h.send(turn_one_done());
     h.attach_file(real_file(), "/srv/up/Cargo-2.toml");
-    click(h.cx, "direct-agent-chip-0");
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo-2.toml"]);
+    // The second chip has its own id even though the first prompt took the first chip with it.
+    click(h.cx, "direct-agent-chip-1");
     assert!(h.read(|view, _| view.chips().is_empty()));
     h.submit("never mind");
     assert_eq!(h.sent(), [send_prompt("never mind")]);
@@ -3134,6 +3203,9 @@ fn the_status_line_offers_escape_only_while_a_turn_runs(cx: &mut TestAppContext)
 
 // ---- The attachment bound ------------------------------------------------------------------------------------------
 
+const ONE_REFUSED: &str = "1 file not uploaded. 0 of 32 slots were free.";
+const TWO_REFUSED: &str = "2 files not uploaded. 0 of 32 slots were free.";
+
 impl Harness<'_> {
     /// Keep a draft of `text` with `count` chips for session `s1` and mount a view on it, which opens with them.
     fn remount_with_chips(&mut self, text: &str, count: usize) {
@@ -3157,6 +3229,285 @@ impl Harness<'_> {
         });
         self.remount();
     }
+
+    /// Start at a known distance from the limit. Return the paths so the test can check exactly what survived
+    /// the offer and what the agent got, including the order of the original chips.
+    fn live_draft(&mut self, text: &str, count: usize) -> Vec<String> {
+        self.remount_with_chips(text, count);
+        self.attach(snapshot(Vec::new(), None, Vec::new()));
+        self.choose();
+        assert!(self.read(|view, _| view.is_live()));
+        assert!(self.editor_focused());
+        assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some(text));
+        let paths = self.read(|view, _| view.chips());
+        assert_eq!(paths.len(), count, "the kept chips");
+        paths
+    }
+
+    /// Check what the user can read now, even when an earlier upload has yet to finish.
+    fn assert_attachment_note(&mut self, words: &str) {
+        assert_eq!(
+            test_support::label(self.cx, ATTACHMENT_NOTE_ID).as_deref(),
+            Some(words)
+        );
+    }
+
+    /// Check both ends of the queue. The fake sees a file only once the uploader starts the request.
+    /// A file still waiting for another upload or for a directory check would be invisible there.
+    fn assert_uploads_done(&mut self) {
+        let extra = self.transfers.take();
+        assert!(extra.is_empty(), "unexpected transfers {extra:?}");
+        assert_eq!(
+            self.read(|view, cx| view.attachments().read(cx).outstanding()),
+            0
+        );
+    }
+
+    /// Enter must send precisely these chips, in order, with the editor's own text and no inserted paths.
+    fn send_chips(&mut self, text: &str, paths: Vec<String>) {
+        assert!(self.editor_focused());
+        assert_eq!(self.read(|view, _| view.chips()), paths);
+        keys(self.cx, "enter");
+        assert_eq!(
+            self.sent(),
+            [(
+                DirectAgentInput::SendPrompt {
+                    text: text.into(),
+                    attachments: paths
+                },
+                true
+            )]
+        );
+        assert!(self.read(|view, _| view.chips().is_empty()));
+    }
+}
+
+/// With two slots left, a drop of three uploads nothing. The next two fit exactly. While one runs and
+/// the other waits, even a single file must be refused. Making a chip frees no room either (R-1S9PD).
+/// Looking only at the final chip count would miss files uploaded and then discarded at the limit.
+#[gpui::test]
+fn a_drop_must_fit_beside_chips_and_outstanding_uploads(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut paths = h.live_draft("review", 30);
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let refused = [
+        src.join("direct_agent.rs"),
+        src.join("terminal.rs"),
+        src.join("actions.rs"),
+    ];
+    h.drop_files(&refused);
+    h.assert_attachment_note("3 files not uploaded. 2 of 32 slots were free.");
+    h.assert_uploads_done();
+    assert_eq!(h.read(|view, _| view.chips()), paths);
+
+    let second = src.join("lib.rs");
+    h.drop_files(&[real_file(), second.clone()]);
+    let first = h.upload(UploadSource::File(real_file()));
+    assert_eq!(
+        test_support::label(h.cx, STRIP_ID).as_deref(),
+        Some("Attaching 2 files…")
+    );
+    h.drop_file(&refused[0]);
+    h.assert_attachment_note(ONE_REFUSED);
+    assert_eq!(h.read(|view, _| view.chips()), paths);
+
+    first.answer(Ok("/srv/up/Cargo.toml".into()));
+    settle(h.cx);
+    paths.push("/srv/up/Cargo.toml".into());
+    assert_eq!(h.read(|view, _| view.chips()), paths);
+    h.assert_attachment_note(ONE_REFUSED);
+    h.drop_files(&refused[..2]);
+    h.assert_attachment_note(TWO_REFUSED);
+    h.finish_upload(&second, "/srv/up/lib.rs");
+    paths.push("/srv/up/lib.rs".into());
+    h.assert_uploads_done();
+    h.assert_attachment_note(TWO_REFUSED);
+    h.send_chips("review", paths);
+}
+
+/// A connected agent can take files before it can take prompts. With 30 chips and one upload in progress,
+/// a pair of files cannot fit. If the upload fails, the pair fits but still waits for a fresh drop.
+#[gpui::test]
+fn a_starting_agent_can_reuse_a_failed_uploads_slot(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.remount_with_chips("review", 30);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    assert!(h.read(|view, _| view.is_live()));
+    assert_eq!(
+        h.read(|view, _| view.transcript().phase()),
+        Some(DirectAgentPhase::Starting)
+    );
+    let mut paths = h.read(|view, _| view.chips());
+    assert_eq!(paths.len(), 30);
+    h.drop_file(&real_file());
+    let held = h.upload(UploadSource::File(real_file()));
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let pair = [src.join("lib.rs"), src.join("actions.rs")];
+    h.drop_files(&pair);
+    h.assert_attachment_note("2 files not uploaded. 1 of 32 slots was free.");
+    held.answer(Err(TransferError::File("read error".into())));
+    settle(h.cx);
+    h.assert_uploads_done();
+    h.assert_attachment_note("2 files not uploaded. 1 of 32 slots was free.");
+    assert!(
+        test_support::label(h.cx, STRIP_ID)
+            .unwrap()
+            .contains("read error")
+    );
+    assert_eq!(h.read(|view, _| view.chips()), paths);
+
+    h.drop_files(&pair);
+    h.finish_upload(&pair[0], "/srv/up/lib.rs");
+    h.finish_upload(&pair[1], "/srv/up/actions.rs");
+    h.assert_uploads_done();
+    paths.extend(["/srv/up/lib.rs".to_owned(), "/srv/up/actions.rs".to_owned()]);
+    assert_eq!(h.read(|view, _| view.chips()), paths);
+}
+
+/// A queued directory has yet to be checked, so it takes the last slot. Once the check fails visibly,
+/// only a fresh offer may use that slot. A refused drop must leave the failure on screen. The next
+/// directory submitted on its own holds the slot as soon as the uploader starts checking it.
+#[gpui::test]
+fn a_queued_directory_holds_its_slot_until_it_fails(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut paths = h.live_draft("look", 30);
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let refused = directory.join("lib.rs");
+    assert!(directory.is_dir());
+    h.drop_files(&[real_file(), directory.clone()]);
+    let held = h.upload(UploadSource::File(real_file()));
+    assert_eq!(
+        test_support::label(h.cx, STRIP_ID).as_deref(),
+        Some("Attaching 2 files…")
+    );
+    h.drop_file(&refused);
+    h.assert_attachment_note(ONE_REFUSED);
+    held.answer(Ok("/srv/up/Cargo.toml".into()));
+    settle(h.cx);
+    paths.push("/srv/up/Cargo.toml".into());
+    h.assert_uploads_done();
+    assert_eq!(h.read(|view, _| view.chips()), paths);
+    let failure = "src is a directory — this version attaches files only, so nothing was uploaded";
+    assert_eq!(
+        test_support::label(h.cx, STRIP_ID).as_deref(),
+        Some(failure)
+    );
+    h.drop_files(&[refused.clone(), refused]);
+    h.assert_attachment_note("2 files not uploaded. 1 of 32 slots was free.");
+    assert_eq!(
+        test_support::label(h.cx, STRIP_ID).as_deref(),
+        Some(failure)
+    );
+    h.assert_uploads_done();
+
+    // simulate_event runs the executor until parked. Dispatch the submit directly so the background
+    // metadata check can't finish before we inspect the slot that a second offer would have to count.
+    let position = test_support::center(h.cx, VIEW_ID);
+    h.cx.simulate_mouse_move(position, None, Modifiers::default());
+    h.cx.simulate_event(FileDropEvent::Entered {
+        position,
+        paths: ExternalPaths(vec![directory].into()),
+    });
+    let view = h.view.clone();
+    h.cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::FileDrop(FileDropEvent::Submit { position }),
+            cx,
+        );
+        assert_eq!(view.read(cx).attachments().read(cx).outstanding(), 1);
+    });
+    settle(h.cx);
+    h.assert_uploads_done();
+    assert_eq!(
+        test_support::label(h.cx, STRIP_ID).as_deref(),
+        Some(failure)
+    );
+    h.attach_file(real_file(), "/srv/up/Cargo-2.toml");
+    paths.push("/srv/up/Cargo-2.toml".into());
+    h.assert_uploads_done();
+    h.send_chips("look", paths);
+}
+
+/// The editor's ordinary paste and the asynchronous Paste via File Upload must both consult the draft.
+/// Two files cannot share one slot. While a single file occupies it, text can still be pasted into the
+/// editor, and uploading that text takes a fresh action after removing a chip.
+#[gpui::test]
+fn paste_shares_the_attachment_limit_and_removing_a_chip_frees_a_slot(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut paths = h.live_draft("", 31);
+    let files = |paths: Vec<PathBuf>| ClipboardItem {
+        entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(paths.into()))],
+    };
+    h.cx.write_to_clipboard(files(vec![real_file(), real_file()]));
+    h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    h.assert_attachment_note("2 files not uploaded. 1 of 32 slots was free.");
+    h.assert_uploads_done();
+
+    h.cx.write_to_clipboard(files(vec![real_file()]));
+    h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    let held = h.upload(UploadSource::File(real_file()));
+    let text = "notes é";
+    h.cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
+    h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(text));
+    h.cx.dispatch_action(crate::actions::PasteViaFileUpload);
+    settle(h.cx);
+    h.assert_attachment_note(ONE_REFUSED);
+    held.answer(Ok("/srv/up/Cargo.toml".into()));
+    settle(h.cx);
+    h.assert_uploads_done();
+    paths.push("/srv/up/Cargo.toml".into());
+    assert_eq!(h.read(|view, _| view.chips()), paths);
+
+    click(h.cx, "direct-agent-chip-0");
+    paths.remove(0);
+    assert_eq!(h.read(|view, _| view.chips()), paths);
+    h.assert_uploads_done();
+    h.choose();
+    assert!(h.editor_focused());
+    h.cx.dispatch_action(crate::actions::PasteViaFileUpload);
+    settle(h.cx);
+    let upload = h.upload(UploadSource::Bytes(text.as_bytes().to_vec()));
+    assert_eq!(
+        test_support::label(h.cx, STRIP_ID).as_deref(),
+        Some("Attaching pasted-1.txt…")
+    );
+    upload.answer(Ok("/srv/up/pasted-1.txt".into()));
+    settle(h.cx);
+    paths.push("/srv/up/pasted-1.txt".into());
+    h.assert_uploads_done();
+    h.send_chips(text, paths);
+}
+
+/// Enter sends completed chips immediately. Clearing those chips cannot grant the next draft 32 free
+/// slots while an earlier upload still needs one, and its path belongs only to that next draft.
+#[gpui::test]
+fn submitting_leaves_outstanding_uploads_for_the_next_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let paths = h.live_draft("first", 1);
+    h.drop_file(&real_file());
+    let held = h.upload(UploadSource::File(real_file()));
+    h.send_chips("first", paths.clone());
+    // The pending upload is the only thing that keeps this entire batch from fitting the empty editor.
+    h.drop_files(&vec![real_file(); 32]);
+    h.assert_attachment_note("32 files not uploaded. 31 of 32 slots were free.");
+    h.type_in("second");
+    held.answer(Ok("/srv/up/Cargo.toml".into()));
+    settle(h.cx);
+    h.assert_uploads_done();
+    h.send(DirectAgentOutput::UserPrompt {
+        text: "first".into(),
+        attachments: paths,
+    });
+    h.send(turn_one_started());
+    h.send(turn_one_done());
+    h.send_chips("second", vec!["/srv/up/Cargo.toml".into()]);
 }
 
 /// Why: a run that failed (or lost its session, or ended) takes no prompt, yet its attachment usually stays live, so a
@@ -3183,44 +3534,58 @@ fn a_file_dropped_on_a_closed_surface_is_refused(cx: &mut TestAppContext) {
     };
     assert_eq!(shown(&mut h), 1, "the premise: the failed line");
     h.drop_file(&real_file());
-    assert!(h.transfers.take().is_empty(), "nothing was uploaded");
+    h.assert_uploads_done();
     assert!(h.read(|view, _| view.chips().is_empty()));
     assert_eq!(shown(&mut h), 2, "the refusal says why");
+    h.assert_attachment_note(FAILED_TEXT);
+
+    // A later live snapshot brings the editor back. The old refusal would contradict it.
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    assert!(h.has_element(COMPOSER_ID));
+    assert!(!h.has_element(ATTACHMENT_NOTE_ID));
 }
 
-/// Why: one prompt carries at most `DIRECT_AGENT_MAX_ATTACHMENTS` files, which the stream's codec enforces; a file
-/// past that must be refused when it is offered and say why by the count (R-0GZCQ), never as a prompt that is too
-/// long, which would send the user shortening text that was never the problem.
+/// The stream limits the attachment count independently of the prompt's length. Reporting the wrong
+/// limit would send the user shortening text that was never the problem (R-0GZCQ).
 ///
-/// Spec: with 32 chips kept, a dropped file uploads nothing, makes no chip, and the note says at most 32 files can go
-/// with one prompt; with 33 kept (a draft from before the bound), Enter sends nothing and says the same.
+/// With 32 chips kept, a drop uploads nothing and reports the limit. With 33 kept (a draft from before
+/// the bound), Enter reports the limit and leaves the text and all the chips available for editing,
+/// even after a refused drop whose outcome must stay visible too.
 #[gpui::test]
 fn a_file_past_the_bound_is_refused_by_the_count(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    h.remount_with_chips("", 32);
-    h.attach(snapshot(Vec::new(), None, Vec::new()));
-    h.choose();
-    assert_eq!(h.read(|view, _| view.chips().len()), 32, "the premise");
+    let full = h.live_draft("", 32);
     h.drop_file(&real_file());
-    assert!(h.transfers.take().is_empty(), "nothing was uploaded");
-    assert_eq!(h.read(|view, _| view.chips().len()), 32);
-    let words = super::view::too_many_files_text();
-    let (_, labels) = h.painted();
-    assert!(labels.contains(&words), "{labels:?}");
+    h.assert_uploads_done();
+    assert_eq!(h.read(|view, _| view.chips()), full);
+    h.assert_attachment_note(ONE_REFUSED);
 
-    h.remount_with_chips("look", 33);
-    h.attach(snapshot(Vec::new(), None, Vec::new()));
-    h.choose();
+    let over = h.live_draft("look", 33);
     keys(h.cx, "enter");
     assert!(h.sent().is_empty(), "nothing was sent");
+    assert_eq!(h.read(|view, _| view.chips()), over);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("look"));
+    h.assert_attachment_note("At most 32 files per prompt. Remove extra files.");
     let (_, labels) = h.painted();
-    assert!(labels.contains(&words), "{labels:?}");
     assert!(
         labels
             .iter()
             .all(|label| label != super::view::TOO_LONG_TEXT),
         "{labels:?}"
     );
+
+    h.drop_file(&real_file());
+    h.assert_uploads_done();
+    let words = format!("{ONE_REFUSED} Remove extra files.");
+    h.assert_attachment_note(&words);
+    assert!(h.editor_focused());
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    h.assert_attachment_note(&words);
+    assert_eq!(h.read(|view, _| view.chips()), over);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("look"));
 }
 
 // ---- A loopback address in a remote session ------------------------------------------------------------------------
@@ -4627,7 +4992,7 @@ fn a_refused_clear_keeps_the_queue_and_the_upload_warning(cx: &mut TestAppContex
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
 }
 
-/// The attachment limit warns in the editor itself. Both a refusal and a dispatch of `/clear` need their own
+/// The attachment limit warns beside the editor. Both a refusal and a dispatch of `/clear` need their own
 /// line even with that warning up, or the user can't tell why the extra file never became a chip.
 #[gpui::test]
 fn clear_keeps_the_attachment_limit_warning(cx: &mut TestAppContext) {
@@ -4640,19 +5005,18 @@ fn clear_keeps_the_attachment_limit_warning(cx: &mut TestAppContext) {
     h.choose();
     assert_eq!(h.read(|view, _| view.chips().len()), 32);
     h.drop_file(&real_file());
-    let warning = super::view::too_many_files_text();
-    assert_eq!(test_support::label(h.cx, NOTE_ID).as_ref(), Some(&warning));
+    h.assert_attachment_note(ONE_REFUSED);
     assert!(h.editor_focused());
     keys(h.cx, "enter");
     assert!(h.sent().is_empty());
     assert!(h.has_element(CLEAR_REFUSAL_ID));
-    assert_eq!(test_support::label(h.cx, NOTE_ID).as_ref(), Some(&warning));
+    h.assert_attachment_note(ONE_REFUSED);
     h.send(phase_changed(DirectAgentPhase::Ready));
     assert!(h.editor_focused());
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
     assert!(h.has_element(DISCARD_ID));
-    assert_eq!(test_support::label(h.cx, NOTE_ID), Some(warning));
+    h.assert_attachment_note(ONE_REFUSED);
     assert_eq!(h.read(|view, _| view.chips().len()), 32);
 }
 
@@ -6684,4 +7048,338 @@ fn a_value_command_waits_for_a_ready_agent_rather_than_being_refused(cx: &mut Te
             true
         )]
     );
+}
+
+// ---- Simultaneous prompt and attachment warnings --------------------------------------------------------------------
+
+/// A clipped row still has a label in the driver's record. Check the painted sentence under its own id as well,
+/// allowing the long prompt's tail to be abbreviated. Only the painted spelling has direction isolates, and the
+/// line clamp can cut the closing isolate off with the rest of the prompt.
+fn check_warning(
+    nodes: &[gpui::DriverNode],
+    row: &str,
+    id: &str,
+    label: &str,
+    visible: &str,
+) -> gpui::Bounds<gpui::Pixels> {
+    use crate::session_list::tests::within;
+
+    let parts = within(nodes, row);
+    let sentence = parts
+        .iter()
+        .find(|node| node.element_id.as_deref() == Some(id))
+        .unwrap_or_else(|| panic!("{row} has no {id}"));
+    assert_eq!(sentence.role, Some(gpui::Role::Label));
+    assert_eq!(sentence.label.as_deref(), Some(label));
+    let lines = crate::session_list::tests::texts_within(nodes, id);
+    let [line] = lines.as_slice() else {
+        panic!("expected one wrapped sentence in {row}, got {lines:?}");
+    };
+    let painted = line.text.replace(['\u{2066}', '\u{2069}'], "");
+    assert!(painted.starts_with(visible), "{row} drew {painted:?}");
+    assert!(!painted.contains('\u{202e}'));
+    let bounds = parts[0].bounds;
+    // The driver records a wrapped line as one rectangle, before rounding to whole pixels.
+    assert!(
+        !line.visible_bounds.is_empty()
+            && line.visible_bounds.size.height >= line.bounds.size.height - px(1.)
+            && line.visible_bounds.size.width >= line.bounds.size.width - px(1.)
+            && line.bounds.top() >= bounds.top() - px(1.)
+            && line.bounds.bottom() <= bounds.bottom() + px(1.),
+        "{row} at {bounds:?} clips {line:?}"
+    );
+    bounds
+}
+
+/// A reattach can leave a prompt named beside the user's new draft. That note used to hide a file refusal.
+/// At the pane's width floor even separate rows could disappear under the menu or scroll away with the transcript.
+///
+/// While reading back, the escaped prompt and the refusal both show and have separate accessible names. They
+/// leave the request, the editor and the selected command alone as the last upload becomes the 32nd chip.
+/// At the largest text size the request must still fit above the warnings even as the editor fills up.
+#[test]
+fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes() {
+    use super::view::{ATTACHMENT_NOTE_ROW_ID, CHIPS_ID, NOTE_ROW_ID, UNSENT_NAMED_TEXT};
+    use crate::session_list::tests::within;
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        h.choose();
+        assert!(h.editor_focused());
+        let tail = " review this change".repeat(40);
+        let prompt = format!("\u{202e}check{tail}");
+        h.submit(&prompt);
+        assert_eq!(h.sent(), [send_prompt(&prompt)]);
+        h.type_in("/m");
+        keys(h.cx, "escape");
+        assert!(!h.menu_open());
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.attach(advertising(
+            snapshot(Vec::new(), turn_one(), Vec::new()),
+            settings(),
+        ));
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/m"));
+        let prefix = format!("{UNSENT_NAMED_TEXT}<U+202E>check");
+        let label = format!("{prefix}{tail}");
+        assert_eq!(
+            test_support::label(h.cx, NOTE_ID).as_deref(),
+            Some(label.as_str())
+        );
+
+        // A kept draft's chips would have gone with the first prompt. Attach to the next one and hold the last
+        // transfer open so the refusal has to share the frame with the busy strip as well as the wrapping chips.
+        let file = real_file();
+        h.drop_files(&vec![file.clone(); 32]);
+        for n in 0..31 {
+            h.finish_upload(&file, &format!("/srv/up/{n}.toml"));
+        }
+        assert_eq!(h.read(|view, _| view.chips().len()), 31);
+        h.send(long_reply(60));
+        h.send(long_edit());
+        let mut request = three_way_ask("r1", Some("t1"));
+        request.title = WRAPPING_ASK_TITLE.into();
+        h.send(DirectAgentOutput::PermissionRequested(request));
+        h.cx.update(|_, cx| {
+            h.pane.update(cx, |pane, cx| {
+                pane.width = px(320.);
+                pane.height = px(460.);
+                cx.notify();
+            });
+        });
+        settle(h.cx);
+        assert_eq!(test_support::bounds(h.cx, VIEW_ID).size.width, px(320.));
+        assert!(h.editor_focused());
+        let bottom = h.scroll().0;
+        keys(h.cx, "shift-pageup");
+        let up = h.scroll().0;
+        assert!(
+            up > bottom,
+            "the reader scrolled up from {bottom:?} to {up:?}"
+        );
+        // Reopen over the draft and pick a non-default row. If a redraw resets the highlight, Enter would
+        // run /clear instead of filling in /model.
+        keys(h.cx, "backspace");
+        assert!(h.menu_open());
+        keys(h.cx, "down");
+        let picked = super::slash::Entry::Builtin(super::slash::Builtin::Model);
+        assert_eq!(h.highlighted().as_ref(), Some(&picked));
+        assert!(test_support::drawn(h.cx, STRIP_ID));
+        assert_eq!(h.scroll().0, up, "opening the menu moved the reader");
+        assert!(up > -h.scroll().1);
+        assert!(!h.has_element(ATTACHMENT_NOTE_ID));
+        let at = test_support::center(h.cx, CHIPS_ID);
+        assert!(at.y > test_support::bounds(h.cx, super::slash::MENU_ID).bottom());
+        h.drop_files_at(&[real_file(), real_file(), real_file()], at);
+
+        let refusal = "3 files not uploaded. 0 of 32 slots were free.";
+        // The title scrolls with the details. Even if only its first line fits, all three answers
+        // and the hint must stay in the bar.
+        let check_pane = |nodes: &[gpui::DriverNode]| {
+            let bounds = |id: &str| within(nodes, id)[0].bounds;
+            let named = check_warning(nodes, NOTE_ROW_ID, NOTE_ID, &label, &prefix);
+            let refused = check_warning(
+                nodes,
+                ATTACHMENT_NOTE_ROW_ID,
+                ATTACHMENT_NOTE_ID,
+                refusal,
+                refusal,
+            );
+            let pane = bounds(VIEW_ID);
+            let ask = bounds(ASK_BAR_ID);
+            let heading = within(nodes, ASK_DETAILS_ID)
+                .into_iter()
+                .find(|node| node.label.as_deref() == Some(WRAPPING_ASK_TITLE))
+                .expect("the full request title");
+            let details = bounds(ASK_DETAILS_ID);
+            let hint = bounds(super::view::ASK_KEYS_ID);
+            let answers = [0, 1, 2].map(|i| bounds(&format!("{}-{i}", super::view::ASK_OPTION_ID)));
+            let chips = bounds(CHIPS_ID);
+            let editor = bounds(COMPOSER_ID);
+            let geometry = || {
+                format!(
+                    "pane {pane:?}, ask {ask:?}, title {heading:?}, details {details:?}, answers {answers:?}, \
+                     hint {hint:?}, warnings {named:?} {refused:?}, chips {chips:?}, editor {editor:?}"
+                )
+            };
+            for row in [ask, named, refused, chips, editor] {
+                assert!(
+                    !row.is_empty() && row.intersect(&pane) == row,
+                    "{}",
+                    geometry()
+                );
+            }
+            for item in [details, hint].into_iter().chain(answers) {
+                assert!(
+                    !item.is_empty() && item.intersect(&ask) == item,
+                    "{}",
+                    geometry()
+                );
+            }
+            assert!(
+                !heading.visible_bounds.is_empty()
+                    && heading.visible_bounds.top() == heading.bounds.top(),
+                "{}",
+                geometry()
+            );
+            for answer in answers {
+                assert!(
+                    details.bottom() <= answer.top() && answer.bottom() <= hint.top(),
+                    "{}",
+                    geometry()
+                );
+            }
+            assert!(!named.intersects(&refused), "{}", geometry());
+            for warning in [named, refused] {
+                assert!(
+                    warning.top() >= ask.bottom() && warning.bottom() <= editor.top(),
+                    "{}",
+                    geometry()
+                );
+                assert!(!warning.intersects(&chips), "{}", geometry());
+            }
+            (ask, named, refused)
+        };
+        for (busy, large) in [(true, false), (false, false), (false, true)] {
+            if large {
+                // At the largest terminal size the two warnings used to push the editor out of the pane.
+                h.cx.update(|_, cx| text_size::step(14, cx));
+                settle(h.cx);
+                assert_eq!(
+                    h.read(|view, _| view.text_size()).points(),
+                    crate::terminal::TextSize::MAX
+                );
+            } else if !busy {
+                h.finish_upload(&file, "/srv/up/31.toml");
+                assert_eq!(h.read(|view, _| view.chips().len()), 32);
+                assert!(h.transfers.take().is_empty());
+            }
+            if !large {
+                assert_eq!(h.scroll().0, up);
+            }
+            assert!(h.editor_focused());
+            assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/"));
+            let nodes = test_support::frame(h.cx);
+            let (ask, named, refused) = check_pane(&nodes);
+            let menu = test_support::bounds(h.cx, super::slash::MENU_ID);
+            assert!(menu.bottom() <= ask.top(), "{menu:?} above {ask:?}");
+            if busy {
+                let strip = test_support::bounds(h.cx, STRIP_ID);
+                assert!(
+                    strip.bottom() <= named.top().min(refused.top()),
+                    "{strip:?} above {named:?} {refused:?}"
+                );
+            }
+            assert_eq!(test_support::drawn(h.cx, STRIP_ID), busy);
+            let selection: Vec<_> = nodes
+                .iter()
+                .filter(|node| {
+                    node.role == Some(gpui::Role::ListBoxOption) && node.selected == Some(true)
+                })
+                .map(|node| node.element_id.clone())
+                .collect();
+            assert_eq!(selection, [Some(super::slash::row_id(&picked))]);
+        }
+        keys(h.cx, "enter");
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("/model ")
+        );
+        assert!(h.sent().is_empty());
+
+        // The last chip started below the fold. Reaching its remove button has to reveal it too.
+        let last = "direct-agent-chip-31";
+        assert!(
+            test_support::bounds(h.cx, last).top() >= test_support::bounds(h.cx, CHIPS_ID).bottom()
+        );
+        keys(h.cx, "escape shift-tab");
+        assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(last));
+        let button = test_support::bounds(h.cx, last);
+        let chips = test_support::bounds(h.cx, CHIPS_ID);
+        assert!(button.top() >= chips.top() && button.bottom() <= chips.bottom());
+
+        // Filling the editor takes height away from the request, even with the menu closed.
+        keys(h.cx, "tab");
+        assert!(h.editor_focused());
+        h.resize(760.);
+        let more = "\nnext line".repeat(12);
+        h.type_in(&more);
+        let tall = within(&test_support::frame(h.cx), COMPOSER_ID)[0].bounds;
+        // Put the caret inside the last word. Resetting it to either end on resize would change
+        // where the next character goes even if the editor kept the draft.
+        keys(h.cx, "left");
+        h.resize(460.);
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)),
+            Some(format!("/model {more}"))
+        );
+        assert!(!h.menu_open());
+        assert!(h.editor_focused());
+        let nodes = test_support::frame(h.cx);
+        check_pane(&nodes);
+        let short = within(&nodes, COMPOSER_ID)[0].bounds;
+        assert!(
+            short.size.height < tall.size.height,
+            "editor {tall:?} to {short:?}"
+        );
+        h.type_in("!");
+        let mut expected = format!("/model {more}");
+        expected.insert(expected.len() - 1, '!');
+        assert_eq!(h.read(|view, cx| view.draft(cx)), Some(expected));
+
+        // Clearing the draft brings back the longer list of shortcuts for answering the request.
+        keys(h.cx, "ctrl-c");
+        assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+        check_pane(&test_support::frame(h.cx));
+    });
+}
+
+/// The closed line already uses the refusal's words. Finding them somewhere in the frame could pass even when
+/// the dropped prompt masked the refusal. A closed reattach must show all three separately and upload nothing.
+#[test]
+fn a_closed_surface_shows_both_the_dropped_prompt_and_the_file_refusal() {
+    use super::view::{ATTACHMENT_NOTE_ROW_ID, NOTE_ROW_ID};
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        h.choose();
+        assert!(h.editor_focused());
+        h.submit("read \u{202e}this");
+        assert_eq!(h.sent(), [send_prompt("read \u{202e}this")]);
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.attach(in_phase(
+            DirectAgentPhase::SessionLost,
+            snapshot(Vec::new(), None, Vec::new()),
+        ));
+        assert!(h.read(|view, _| view.is_live()));
+        assert!(!h.has_element(COMPOSER_ID));
+        assert!(!h.has_element(ATTACHMENT_NOTE_ID));
+        let label = format!("{CLOSED_UNSENT_TEXT}read <U+202E>this");
+        assert_eq!(
+            test_support::label(h.cx, NOTE_ID).as_deref(),
+            Some(label.as_str())
+        );
+        h.drop_file(&real_file());
+        assert!(h.transfers.take().is_empty());
+        let nodes = test_support::frame(h.cx);
+        let dropped = check_warning(&nodes, NOTE_ROW_ID, NOTE_ID, &label, &label);
+        let refused = check_warning(
+            &nodes,
+            ATTACHMENT_NOTE_ROW_ID,
+            ATTACHMENT_NOTE_ID,
+            LOST_TEXT,
+            LOST_TEXT,
+        );
+        let closed = test_support::bounds(h.cx, ENDED_ID);
+        assert!(dropped.bottom() <= refused.top() || refused.bottom() <= dropped.top());
+        assert!(dropped.bottom() <= closed.top() && refused.bottom() <= closed.top());
+        assert!(
+            crate::session_list::tests::texts_within(&nodes, ENDED_ID)
+                .iter()
+                .any(|line| line.text.as_ref() == LOST_TEXT)
+        );
+    });
 }
