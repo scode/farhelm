@@ -1390,7 +1390,6 @@ impl TerminalSet {
     /// draw.
     fn set_choice(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         self.restore = None;
-        self.chosen_reveal.set(ChosenReveal::Wanted);
         let shown = cx.default_global::<ShownTerminals>();
         match &id {
             Some(id) => {
@@ -1400,7 +1399,21 @@ impl TerminalSet {
                 shown.0.remove(&self.key);
             }
         }
+        self.show_tab(id, cx);
+    }
+
+    /// Switch the drawn surface, including during automatic restoration. The transcript stays mounted behind a
+    /// shell tab, but misses any mouse moves and releases there. End its gesture as soon as the choice changes.
+    /// The caller notifies so the strip can reveal the chosen tab even when restoring a saved choice.
+    fn show_tab(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if self.chosen.is_none()
+            && id.is_some()
+            && let Some(view) = self.main.direct_agent()
+        {
+            view.update(cx, |view, cx| view.tab_hidden(cx));
+        }
         self.chosen = id;
+        self.chosen_reveal.set(ChosenReveal::Wanted);
     }
 
     /// Return the nearest earlier tab in the old strip that still appears in the roster and has no confirmed close.
@@ -1524,7 +1537,7 @@ impl TerminalSet {
         if let Some(Restore::WaitingForRow(mark)) = waiting_for_row
             && !focus::has_moved_on(&mark, cx)
         {
-            self.chosen = cx
+            let chosen = cx
                 .try_global::<ShownTerminals>()
                 .and_then(|shown| shown.0.get(&self.key))
                 .filter(|wanted| {
@@ -1534,9 +1547,8 @@ impl TerminalSet {
                         .any(|tab| &tab.id == *wanted && tab.terminal.is_some())
                 })
                 .cloned();
-            self.restore = self.chosen.clone().map(Restore::Attaching);
-            // Restoring is a choice the user made in an earlier view, and its tab may sit far out of the new strip.
-            self.chosen_reveal.set(ChosenReveal::Wanted);
+            self.restore = chosen.clone().map(Restore::Attaching);
+            self.show_tab(chosen, cx);
         }
         // One push can remove the restoring tab and list the tab New requested. Let the deferred choice
         // settle before delivering notices, so they reach the terminal the user will see after this push.
@@ -1569,10 +1581,7 @@ impl TerminalSet {
         }
         match terminal.read(cx).initial_tab_attach() {
             InitialTabAttach::Pending => return,
-            InitialTabAttach::Refused => {
-                self.chosen = None;
-                self.chosen_reveal.set(ChosenReveal::Wanted);
-            }
+            InitialTabAttach::Refused => self.show_tab(None, cx),
             InitialTabAttach::Settled => {}
         }
         self.restore = None;

@@ -59,6 +59,9 @@ address or path that contains or touches a visible escape such as `<U+202E>` sta
 For a `localhost` link in a reply, the Mac app refuses both a plain click and a Cmd-click until it knows where the
 session runs and, for a remote session, has shown the host and port. It explains why the link couldn’t open.
 
+Switching to a shell tab while holding the mouse button down on a link in an agent's reply cancels the click, even if
+you return to the same link before letting go.
+
 Only files that have finished uploading go with a prompt, but waiting and running uploads count toward its limit of 32
 attachments. If a drop or paste would put you over the limit, Farhelm uploads none of those files and says so even when
 it also shows a note about an unsent prompt.

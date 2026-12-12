@@ -29,7 +29,7 @@
 //!   over the top of the transcript.
 //! - **A click is a press and a release on the same link** within the terminal's jitter (R-Y6G4A), with no drag
 //!   selection in between. A press on a link still starts a row selection (R-D132T): a drag from a link selects rows
-//!   and opens nothing.
+//!   and opens nothing. A hidden transcript misses moves and releases, so a switch to a shell tab ends any press.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -184,7 +184,7 @@ struct Disclosure {
 /// press, display and refusal they drive.
 pub(super) struct TranscriptLinks {
     files: Entity<FileLinks>,
-    /// Indexed by transcript row, replaced on every draw.
+    /// Indexed by transcript row, replaced on every draw and emptied when a shell tab hides the transcript.
     rows: Vec<RowLinks>,
     hover: Option<Hover>,
     press: Option<Press>,
@@ -283,6 +283,11 @@ impl TranscriptLinks {
         {
             self.press = None;
         }
+    }
+
+    /// A hidden tab has no rows to press, even while GPUI still dispatches to the previous frame's listeners.
+    pub(super) fn row_drawn(&self, row: usize) -> bool {
+        row < self.rows.len()
     }
 
     /// Web links underline immediately, even while a loopback address awaits the helm's answer. Paths underline

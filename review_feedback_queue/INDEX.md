@@ -140,9 +140,6 @@ consequences.
 - [`trailing-slash-recovery-notice.md`](trailing-slash-recovery-notice.md) — A refused setting change can erase the last
   readable copy of a prompt if it fit on one line.
 
-- [`trailing-tunnel-tab-change.md`](trailing-tunnel-tab-change.md) — A link press can survive switching to a shell tab
-  and back, opening a tunnel after a drag intended to cancel.
-
 - [`trailing-tunnel-normalized-length.md`](trailing-tunnel-normalized-length.md) — A link that grows during URL
   normalization can open a service on the Mac instead of the remote host.
 
