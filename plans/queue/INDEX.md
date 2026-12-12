@@ -3,4 +3,4 @@
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
 - [in-flight 33d6db] `grok-build.md` — Offer Grok Build 2.x as a separate agent and keep existing Grok sessions (after `remove-cursor.md`)
-- [complete] `opencode-model-choice.md` — Fix OpenCode 2.x startup with a chosen model (after `opencode-session-commands.md`)
+- [landing d9dd3e] `opencode-model-choice.md` — Fix OpenCode 2.x startup with a chosen model (after `opencode-session-commands.md`)
