@@ -37,9 +37,11 @@ copy holds, and how a row's links are found and followed.
 
 - R-40VYY: Focus that lands on the surface's own handle goes on to the prompt editor through the focus coordinator, or,
   once the agent is failed, lost or ended, to the transcript's scroll stop; an inert surface keeps none.
-- R-7Q1B1: The transcript is a named tab stop before the prompt editor, through the component layer's scroll stop, whose
-  scroll keys scroll it; the surface's own handle is no stop. Shift+PageUp/PageDown scroll it from the editor. Its fold
-  rows are clicked, not focused.
+- R-7Q1B1: The transcript has a named scroll stop from the component layer. A permission request's title and details
+  share another. The scroll keys scroll whichever has focus. Shift+Tab from the editor reaches the transcript through
+  intervening controls even with the slash menu open, when plain Tab completes the highlighted row.
+  Shift+PageUp/PageDown scroll the transcript from the editor. Fold rows are clickable only. The surface's own handle is
+  no tab stop.
 
 **The slash-command menu**
 
@@ -52,12 +54,13 @@ copy holds, and how a row's links are found and followed.
 
 - R-K1HWE: A permission request is answered by key only through the surface's capture-phase key listener and the
   editor's arrow and Enter hooks, past a 400 ms guard on the executor's clock, with the option IDs the bar first drew.
-- R-1S9PD: An uploaded attachment becomes a chip whose host path the next prompt carries in `SendPrompt.attachments`, at
-  most 32 to a prompt (with a note naming the count, an offer to a full draft is refused before it uploads, one admitted
-  with room queues all its files and any that finishes past the limit makes no chip, and an over-full draft is refused
-  when sent; a known gap hides the note behind an unsent-prompt note); nothing is typed into the editor, and carried
-  notices reach it only through the set; a surface whose agent ended, failed or lost its session refuses an offered file
-  before it uploads, with the closed line's words.
+- R-1S9PD: A direct agent's draft has 32 attachment slots. Chips and outstanding uploads each occupy one. Refuse an
+  entire offer that does not fit before uploading any of it and show how many were refused and the limit. A refusal
+  stays visible alongside an unsent-prompt note, even while uploads finish or the transcript is scrolled up. A
+  successful upload becomes a removable chip. Submitting sends only finished chips' raw host paths in
+  `SendPrompt.attachments`, never typed text, leaves outstanding uploads for the next draft and refuses an over-full
+  draft intact by count. A starting agent takes files, a closed one refuses them before upload in the closed line's
+  words, and carried notices come through the set (slot lifetime, note lifetime and paste handling in detail).
 - R-F8PMQ: The editor's draft and chips are kept per UI session and session key, and a view made again opens on them.
 - R-NZ6AQ: A copy of selected rows is built from the same sentences the rows draw, through the tracked clipboard write.
 
@@ -261,22 +264,25 @@ test:tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts,
 
 ### R-7Q1B1: Keyboard scrolling
 
-The transcript holds nothing focusable, so by R-A06TZ it gets the component layer's one scroll stop (R-KNSJK): a tab
-stop named "Transcript" that the scroll keys scroll while it is focused. It is drawn above the prompt editor, and GPUI
-orders tab stops as they are drawn, so it comes before the editor: Shift+Tab from the editor reaches it, and Tab from
-the editor goes on to whatever the window draws next. The surface's own focus handle is not a tab stop: it is the
-programmatic home that R-40VYY hands on to the editor, and as a stop it would hand Shift+Tab straight back to the editor
-and trap it there.
+The transcript and the text of a permission request hold nothing focusable, so each gets the component layer's scroll
+stop (R-A06TZ, R-KNSJK). The scroll keys scroll whichever has focus. "Permission details" scrolls the title and details
+together, leaving the answers in place. That way the user can read the whole request before answering, even when the
+editor and its warnings leave room for only part of it.
 
-While the slash-command menu is open, plain Tab from the editor completes the menu's highlighted row instead of moving
-focus (R-Y35VV, R-51AQN); once the menu is closed Tab moves focus again. Shift+Tab is never taken, so the transcript
-stays reachable backwards from the editor either way.
+GPUI orders tab stops as they are drawn. From the prompt editor, Shift+Tab (repeated as needed) reaches "Transcript"
+after any attachment and permission buttons in the tab order and the "Permission details" stop when a request is
+pending. This works even with the slash-command menu open. Plain Tab from the editor then completes the highlighted row
+(R-Y35VV, R-51AQN). With the menu closed it goes on to whatever the window draws next.
+
+The surface's own focus handle is the programmatic home that R-40VYY hands on to the editor. Making it a tab stop would
+hand Shift+Tab straight back to the editor and trap it there.
 
 From the editor, Shift+PageUp and Shift+PageDown scroll the transcript as they scroll a terminal's scrollback, so a
 keyboard user can read back without leaving the prompt. Fold rows are clickable only: they are not tab stops, since a
 stop per drawer would put hundreds of stops between the editor and the rest of the window.
 
 enforced_by: test:tests.rs::tab_reaches_the_transcript_and_the_scroll_keys_scroll_it,
+test:tests.rs::the_ask_bar_shows_the_whole_call_it_asks_about,
 test:tests.rs::a_reader_scrolled_up_stays_put_and_the_pill_counts_what_arrived,
 test:tests.rs::tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_transcript
 
@@ -371,34 +377,39 @@ test:tests.rs::answer_keys_wait_while_an_input_method_composes
 
 ### R-1S9PD: Attachments become chips
 
-Beyond R-PGWZB: the surface owns its own `Attachments` (the terminal's pipeline and strip) and takes its `Uploaded`
-events itself. Where a terminal types the shell-quoted path, the surface keeps the raw host path on a chip; `submit`
-sends the chips' paths with the text and clears them, and a chip removed before then is never sent. A paste in the
-editor hands files and images to the pipeline before Kit pastes; text stays Kit's.
+Beyond R-PGWZB, each surface has its own uploads. An ordinary paste in the editor offers files and images before the
+editor takes text. A drop and Paste via file upload use the same admission rule, including text offered as a file. An
+agent still starting can take files. Once the agent ends, fails to start or loses its session, refuse files before
+upload with the closed line's words. Keep the line itself.
 
-One prompt carries at most `DIRECT_AGENT_MAX_ATTACHMENTS` (32) files, the stream codec's bound. A file offered once the
-draft already holds that many is refused before it uploads, with a note that names the count. The check is made once per
-offer against the chips there are, so an offer admitted while the draft has room queues all its files for upload,
-whatever else is still uploading, with no trimming at the limit: one that finishes past the limit makes no chip and gets
-the same note, and its file stays on the host, as a removed chip's does. `submit` refuses an over-full set the same way
-(a kept draft can predate the bound). None of them ever says the prompt is too long.
+The 32 slots are the prompt's path bound (R-MQ6EB). Count each admitted item once, from admission through any wait,
+directory check and transfer until its chip takes the slot or it fails visibly. No other offer can take that slot in the
+handoff. When the offer exceeds the available slots, refuse it before queueing any item and say that none of that offer
+was uploaded. A later free slot never retries the offer. Earlier offers keep their slots. A failure or chip removal
+frees a slot for a later offer.
 
-Known gap against R-EDBS2 (upload failures visible, no attachment disappearing silently): each of these notes takes the
-editor's one note line, which an unsent-prompt note (R-A70GF) holds while it shows, so a refusal made then goes unseen,
-and a file that finished past the limit stays on the host with no chip and no message. The fix would show both notes.
+Show the refused count and the limit at once. An upload finishing, scrolling the transcript or showing the note about a
+prompt that did not go (R-A70GF) must never hide the refusal. A later attachment offer or successful prompt submission
+can replace it. Show a closed surface's refusal alongside that prompt note too.
 
-A surface whose agent ended, failed or lost its session refuses any file offered, before it uploads, with the closed
-line's words: its attachment usually stays live, but the editor and its chips are gone, so an upload would make a chip
-the user can neither see nor remove. Its note gives way to an unsent-prompt note too, but the closed line in place of
-the editor says the same. A starting agent's surface still takes attachments, since its editor is there.
+Submission never waits for uploads. Each completed upload gives the draft a removable chip. Submission takes the
+remaining chips' raw host paths as attachments and clears the chips, leaving outstanding uploads for the next draft.
+Removing a chip drops its path from the prompt and leaves the uploaded file alone. Refuse a kept draft with more than 32
+chips by count, leaving it intact. An attachment count refusal never says the prompt is too long.
 
-Upload notices an old view left (carried lines) are the terminal set's to route, as for a terminal (R-6YTCT): the
-surface's `Attachments` does not take them itself, and the set hands them to whatever the pane shows once a remembered
-tab's restore settles, the surface only when no tab is chosen.
+The terminal set alone routes carried upload notices once a remembered tab's restore settles (R-6YTCT, R-P79B4). Only
+when no shell tab is chosen does it hand them to the direct-agent surface.
 
 enforced_by: test:tests.rs::a_dropped_file_rides_the_next_prompt_as_a_removable_chip,
 test:tests.rs::a_file_past_the_bound_is_refused_by_the_count,
 test:tests.rs::a_file_dropped_on_a_closed_surface_is_refused,
+test:tests.rs::a_drop_must_fit_beside_chips_and_outstanding_uploads,
+test:tests.rs::a_starting_agent_can_reuse_a_failed_uploads_slot,
+test:tests.rs::a_queued_directory_holds_its_slot_until_it_fails,
+test:tests.rs::paste_shares_the_attachment_limit_and_removing_a_chip_frees_a_slot,
+test:tests.rs::submitting_leaves_outstanding_uploads_for_the_next_draft,
+test:tests.rs::a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes,
+test:tests.rs::a_closed_surface_shows_both_the_dropped_prompt_and_the_file_refusal,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agent_sessions_restored_tab_takes_the_carried_upload_notice
 
 ### R-F8PMQ: The draft outlives the view, not the UI session

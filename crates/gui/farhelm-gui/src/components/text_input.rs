@@ -305,14 +305,17 @@ impl TextInputState {
         )
     }
 
+    /// A composer starts with the growing box's cap. Its owner can lower it to fit the pane.
+    pub(crate) const COMPOSER_MAX_ROWS: usize = GROWING_MAX_ROWS;
+
     /// A new, empty composer `rows` rows tall: the growing box of [`Self::new_growing`], except that plain Enter
     /// submits ([`TextInputEvent::Submitted`]) and Shift+Enter types a line break (the module docs, "The composer").
     /// For a chat-style prompt editor, where sending is the common action and a line break the deliberate one.
     pub fn new_composer(rows: usize, window: &mut Window, cx: &mut App) -> Self {
-        let rows = rows.clamp(1, GROWING_MAX_ROWS);
+        let rows = rows.clamp(1, Self::COMPOSER_MAX_ROWS);
         let area = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(rows, GROWING_MAX_ROWS)
+                .auto_grow(rows, Self::COMPOSER_MAX_ROWS)
                 .submit_on_enter(true)
                 .context_menu(false)
         });
@@ -323,6 +326,14 @@ impl TextInputState {
             Rc::new(Cell::new(None)),
             Rc::new(Cell::new(0)),
         )
+    }
+
+    /// Grow a prompt from one line to `max_rows`, then scroll. Keep the same editor, including its selection
+    /// and undo history. Call only when the cap changes, since Kit asks for a redraw even on a no-op.
+    pub(crate) fn set_composer_max_rows(&self, max_rows: usize, cx: &mut App) {
+        if let Field::Composer(area) = &self.0 {
+            area.update(cx, |state, cx| state.set_auto_grow(1, max_rows, cx));
+        }
     }
 
     /// The field's focus handle, for a dialog whose focus starts in the field (the Rename editor's title field:

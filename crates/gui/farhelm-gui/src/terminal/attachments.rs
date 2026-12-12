@@ -16,7 +16,7 @@
 //! - Every failure is shown in the strip at the bottom right of the terminal ([`strip`]), which takes no room from the
 //!   grid, and says whether the upload was definitely not attached or its outcome cannot be told
 //!   ([`TransferError::upload_outcome`]). A failure stays until the next paste or drop this module acts on, never on a
-//!   timer, and outlives its terminal ([`Carried`]).
+//!   timer, and outlives its terminal ([`Carried`]). On a direct agent's surface, only an admitted offer clears it.
 //! - Files or an image offered to a terminal that is not live, or text pasted via file upload there, are refused
 //!   ([`DETACHED_TEXT`]), and the refusal goes once the terminal is live again.
 //! - A terminal that goes away with uploads running or waiting preserves each outcome ([`Attachments::hand_over`]).
@@ -599,6 +599,12 @@ impl Attachments {
         attachments
     }
 
+    /// Count every item waiting plus the one running, including the time spent checking for a directory. A direct
+    /// agent's draft needs a slot for each (R-1S9PD), even before the request goes to the helm client.
+    pub(crate) fn outstanding(&self) -> usize {
+        self.queue.len() + usize::from(self.running.is_some())
+    }
+
     /// Attach what a paste or a drop offered, in order, behind any upload still waiting. The lines before it go: a line
     /// stays on screen until the user does something that supersedes it, and offering files is that (the old `accept`).
     /// A generated name (an image's, or text's pasted via file upload) is taken now, so names follow the order offered.
@@ -669,8 +675,15 @@ impl Attachments {
     /// Files, an image or text to upload were offered to a terminal that could not take their path: say so instead,
     /// replacing the lines before it, as the old app's refusal did. Nothing is uploaded.
     pub(crate) fn refuse(&mut self, inert: bool, cx: &mut Context<Self>) {
-        let reason = if inert { INERT_TEXT } else { DETACHED_TEXT };
         self.lines.clear();
+        self.refuse_preserving_failures(inert, cx);
+    }
+
+    /// Report that a direct agent's surface is disconnected or inert. An earlier upload's failure stays visible
+    /// until a drop or paste is admitted again. Only the previous refusal gives way here.
+    pub(crate) fn refuse_preserving_failures(&mut self, inert: bool, cx: &mut Context<Self>) {
+        let reason = if inert { INERT_TEXT } else { DETACHED_TEXT };
+        self.lines.retain(|line| !line.refusal);
         self.lines.push(Line {
             sentence: HostSentence::new(line_id()).text(reason),
             refusal: true,
@@ -750,7 +763,10 @@ impl Attachments {
         }
     }
 
-    /// An upload ended: hand a path to the owner to type, or show the failure, then start the next.
+    /// Hand a path to the owner or show the failure. A direct agent counts the upload until the chip takes its
+    /// place (R-1S9PD). Keep this in the foreground task's own entity update. GPUI queues the `Uploaded` event
+    /// and runs its subscriber when that outermost update finishes, before another input or clipboard task can
+    /// observe the smaller outstanding count. Deferring the event to another task would open a slot in between.
     fn finished(&mut self, name: HostText, outcome: Outcome, cx: &mut Context<Self>) {
         self.running = None;
         match outcome {

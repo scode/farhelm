@@ -166,7 +166,7 @@ parts = ["install-local","app-updates"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/work-in-a-session.mdx"
-parts = ["session-view","terminal-core","terminal-tabs","terminal-links","file-links","open-url-and-tunnels","attachments","helm-connection","sessions-delete","destructive-consent","direct-agents","checkouts"]
+parts = ["session-view","terminal-core","terminal-tabs","keyboard-focus","terminal-links","file-links","open-url-and-tunnels","attachments","helm-connection","sessions-delete","destructive-consent","direct-agents","checkouts"]
 
 [[bookkeeping]]
 path = "website/src/release-notes/"

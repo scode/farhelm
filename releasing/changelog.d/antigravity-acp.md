@@ -47,11 +47,15 @@ The desktop view draws the session as a transcript with a prompt editor: a promp
 once and ends the turn it was on, while one typed before the previous prompt reached the agent, or while a permission
 question waits, waits in a local queue; a permission question shows the whole command or diff and is answered with its
 buttons, with `y`, `a`, `n` or a digit while the editor is empty, or with Option and a digit while a draft is typed;
-files and images pasted or dropped in upload to the host and ride the next prompt as removable chips; Up and Down recall
+files and images you paste or drop appear as removable chips once they finish uploading to the host. Up and Down recall
 earlier prompts; a drag across rows copies them as shown; web addresses open on click (in the Mac app, a remote
 session's `localhost` address says whose port it is on hover, and Cmd-click opens it through a tunnel, as in a
 terminal); file paths offer the same checked download and copy as a path printed in a terminal. The transcript and the
 editor follow the terminal text size, and the transcript is a tab stop you can scroll with the keyboard.
+
+Only files that have finished uploading go with a prompt, but waiting and running uploads count toward its limit of 32
+attachments. If a drop or paste would put you over the limit, Farhelm uploads none of those files and says so even when
+it also shows a note about an unsent prompt.
 
 The cursor starts on the same line as the `›` prompt mark. When the prompt wraps or you press Shift+Enter, the next
 line starts under the first character.

@@ -264,11 +264,11 @@ review
 
 ### R-KNSJK: One scroll stop
 
-Beyond R-A06TZ (such a region gets its own named tab stop): the stop comes from one scroll stop in the component layer,
-drawn either as a `ScrollBox` around a card's bounded text (a stop whenever drawn) or through `DialogFrame::scroll_stop`
-for a dialog's body (a stop whenever the body holds no tab stop, a button counting as one). For the dialog body the
-focus coordinator detects that as the body is laid out, so the stop follows one frame behind with one redraw, rather
-than each dialog declaring it.
+The named tab stop R-A06TZ requires comes from the component layer's one scroll stop. A region can use
+`components::scroll_stop` directly, as the permission details in a direct agent's ask bar do. A `ScrollBox` around a
+card's bounded text gets the same stop whenever drawn. `DialogFrame::scroll_stop` gives a dialog body the stop whenever
+the body holds no tab stop (a button counts as one). The focus coordinator detects that during layout, so the stop
+follows one frame behind with one redraw, without each dialog having to declare whether its body holds a tab stop.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::a_dialog_body_has_its_own_stop_whenever_it_holds_nothing_to_focus,
@@ -276,9 +276,9 @@ test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_i
 
 ### R-2ZY9Q: What a scroll stop is
 
-Both scroll stops take the region role, the inset focus ring and the scroll keys (unmodified Up, Down, Page Up, Page
-Down, Space, Home and End), and both count as text fields for macOS's Tab reach, so plain Tab reaches them whatever the
-Keyboard navigation setting.
+Scroll stops take the region role, the inset focus ring and the scroll keys (unmodified Up, Down, Page Up, Page Down,
+Space, Home and End). They count as text fields for macOS's Tab reach, so plain Tab reaches them whatever the Keyboard
+navigation setting.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::the_scroll_keys_scroll_a_dialog_body_through_its_stop,
@@ -287,9 +287,9 @@ review
 
 ### R-PQ114: Built on the focus stop
 
-Both scroll stops are built on the layer's focus stop (`components::focus_stop`): the same ring, accessible role and
-name, and Tab reach without the keys, with the role and the ring's geometry given by the caller, on a focus handle its
-caller passes in (a scroll stop passes one kept in its element state).
+Scroll stops add the scroll keys to `components::focus_stop`, which supplies the ring, accessible role and name, and Tab
+reach. Its caller gives it the role, ring geometry and focus handle. `components::scroll_stop` keeps the handle in
+element state. `components::scroll_stop_on` takes a handle its caller owns (R-Q56DY).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/focus_stop.rs::plain_tab_reaches_the_stop_which_shows_its_ring_role_and_name
