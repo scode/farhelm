@@ -1,7 +1,7 @@
 +++
 summary = "Disposable environments across providers: the EnvironmentProvider seam and exhaustive decision homes, rows and bindings, status policy, ownership and the seal, environment Delete, environment sessions, shared recipes and prepared artifacts, recipe tunnels; and the rootless Podman provider (probe requirements, place claims, per-command identity checks, scoped containers, managed images and Rebuild, leftovers, Suspend/Resume)."
 depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
-implements = ["environments-sandbox-sessions","environments-recipes","environments-containers","agent-cli-environments","agent-cli-approvals","sessions-lifecycle","sessions-delete","destructive-consent","tensorlake-hosts","launcher-flow","security"]
+implements = ["environments-sandbox-sessions","environments-recipes","environments-containers","agent-cli-environments","agent-cli-approvals","sessions-lifecycle","sessions-delete","destructive-consent","tensorlake-hosts","launcher-flow","security","hosts-connection"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/sessions/sandbox.rs"

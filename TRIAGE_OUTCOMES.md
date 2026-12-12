@@ -1,18 +1,5 @@
 # Triage outcomes
 
-## trailing-podman-trust-stance-widened-to-all-hosts.md
-
-- Outcome: `fix spec`.
-- Assessment: Farhelm checks that a container host still reaches the expected account. A broader exception could lead
-  reviewers to accept sending credentials to a wrong SSH host or sandbox. Confirmed wording. R-4H1R8 extends its
-  exception beyond Podman. Its summary and the original wording discuss Podman places. No broader decision surfaced.
-  R-569FE and R-BN9KY still govern remote hosts.
-- Decision: Keep that exception specific to Podman. Leave the separate rule for editing SSH settings during a connection
-  alone.
-- Completion criteria: Limit R-4H1R8 to Podman place checks. Preserve R-0T985's existing exception for concurrent SSH
-  configuration edits.
-- Execution: planned in `plans/queue/host-credentials-and-cleanup.md`.
-
 ## trailing-launch-spec-summary-denies-bearer-token.md
 
 - Outcome: `fix spec`.

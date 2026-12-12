@@ -137,8 +137,8 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
   in detail).
 - R-96JHS: Leftover discovery and Delete read the place's stored claim before anything can probe the route, and bind
   their commands to it.
-- R-4H1R8: Place identity checks are cheap sanity checks against a moved SSH destination, not defenses against
-  concurrent ssh config edits or a hostile account on the wrong host.
+- R-4H1R8: Podman place identity checks are cheap sanity checks against a moved SSH destination. They do not defend
+  against concurrent SSH configuration edits or a hostile account on the wrong host.
 
 **Podman containers**
 
@@ -593,9 +593,9 @@ enforced_by: test:podman/tests.rs::leftover_cleanup_is_bound_to_the_claim_stored
 
 ### R-4H1R8: Identity checks are sanity checks
 
-Beyond R-0T985 (the local security boundary is the Unix account on a host): where cheap, Farhelm applies basic sanity
-checking to behave sanely, but it adds no significant complexity to protect against concurrent `~/.ssh/config` edits or
-against a hostile account on the wrong host reading what it is sent. This stance applies beyond Podman.
+For Podman place identity checks only, Farhelm adds no significant complexity to guard against concurrent SSH
+configuration edits or a hostile account on the wrong host reading what Farhelm sends it (R-420ZY). R-0T985 separately
+covers the user changing a host's alias or destination in `~/.ssh/config` while Farhelm operates.
 
 enforced_by: review
 

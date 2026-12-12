@@ -51196,3 +51196,17 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: implemented in `pyzxqnmpwltusksxsvoqrytuyrlsmrlx` on
   `plan/host-credentials-and-cleanup/01-refresh-credentials`
   ([#5313](https://github.com/scode/farhelm/pull/5313/changes)).
+
+## trailing-podman-trust-stance-widened-to-all-hosts.md
+
+- Outcome: `fix spec`.
+- Assessment: Farhelm checks that a container host still reaches the expected account. A broader exception could lead
+  reviewers to accept sending credentials to a wrong SSH host or sandbox. Confirmed wording. R-4H1R8 extends its
+  exception beyond Podman. Its summary and the original wording discuss Podman places. No broader decision surfaced.
+  R-569FE and R-BN9KY still govern remote hosts.
+- Decision: Keep that exception specific to Podman. Leave the separate rule for editing SSH settings during a connection
+  alone.
+- Completion criteria: Limit R-4H1R8 to Podman place checks. Preserve R-0T985's existing exception for concurrent SSH
+  configuration edits.
+- Execution: implemented in `tnplpwkqoytllkolyyxzzswrsovttzor` on `plan/host-credentials-and-cleanup/02-podman-trust`
+  ([#5315](https://github.com/scode/farhelm/pull/5315/changes)).
