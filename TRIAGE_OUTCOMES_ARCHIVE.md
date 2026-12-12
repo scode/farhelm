@@ -51210,3 +51210,15 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   configuration edits.
 - Execution: implemented in `tnplpwkqoytllkolyyxzzswrsovttzor` on `plan/host-credentials-and-cleanup/02-podman-trust`
   ([#5315](https://github.com/scode/farhelm/pull/5315/changes)).
+
+## trailing-launch-spec-summary-denies-bearer-token.md
+
+- Outcome: `fix spec`.
+- Assessment: A reader could treat a session's launch file as safe to print or copy because the launch rules say it
+  carries no bearer token. Confirmed. The supervisor writes the session token into the private file and passes it to the
+  child (R-SSCZG, R-FXNS8). R-1N0VC lost the provider credential context of the original rule.
+- Decision: Say which secret is present and warn readers to keep the file private.
+- Completion criteria: Narrow R-1N0VC's summary and detail to managed provider credentials and flag the session token
+  explicitly so readers keep the file private.
+- Execution: implemented in `llpvzkqtsqywkmrtmqtomntxnpnpryss` on `plan/host-credentials-and-cleanup/03-launch-file`
+  ([#5318](https://github.com/scode/farhelm/pull/5318/changes)).

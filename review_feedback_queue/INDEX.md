@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-launch-spec-summary-denies-bearer-token.md`](trailing-launch-spec-summary-denies-bearer-token.md) — The
-  supervisor launch spec's summary (R-1N0VC) says the per-launch spec file carries no bearer, but every such file holds
-  the session's own token (R-SSCZG), so a reader could treat those files as harmless to print or copy.
-
 - [`trailing-mac-uninstall-mount-guard-off-when-mount-fails.md`](trailing-mac-uninstall-mount-guard-off-when-mount-fails.md)
   — On a Mac, if `mount` fails during uninstall the mount guard reports no mounts and the lib directory is removed
   without the nested-mount check; R-KKKEH's summary names only the ambiguous-name gap, and nothing accepts the

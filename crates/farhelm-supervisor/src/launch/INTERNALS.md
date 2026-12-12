@@ -44,8 +44,8 @@ error classification, how command text is filled and turned into one Bash line, 
 
 **Secrets and tests**
 
-- R-1N0VC: Beyond R-4Z3DG, credential values reach the terminal host only through stdin for `ChildSpec.env` (an agent
-  host: `AgentChildSpec.env`); the launch spec, launch records, logs, host argv and host environment carry no bearer.
+- R-1N0VC: Keep the launch spec private. It holds the session token. At spawn, pass managed provider credentials only on
+  stdin in `ChildSpec.env` or `AgentChildSpec.env`, never in launch specs or records, logs or host argv or environment.
 - R-N26NZ: Host agent, agent-host and tab spawns inject the GitHub token into the child spec's env after
   `host_child_env` and before the login shell, managed clone and launch shim; Restart reuses the agent seam.
 - R-9T9EZ: Tests pass inherited browser state explicitly rather than editing or depending on their process environment.
@@ -177,11 +177,14 @@ enforced_by: review
 
 enforced_by: review
 
-### R-1N0VC: Credentials only through stdin
+### R-1N0VC: Managed provider credentials only through stdin
 
-Beyond R-4Z3DG (Farhelm never logs credentials or passes them as command-line arguments): the terminal host receives
-credential values through stdin for `ChildSpec.env`, and an agent host likewise for `AgentChildSpec.env`; `LaunchSpec`
-contains only the nonsecret provider arguments.
+Beyond R-4Z3DG, the terminal host receives managed provider credentials only on stdin in `ChildSpec.env`, and an agent
+host likewise in `AgentChildSpec.env`. Keep those credentials out of launch records, logs and the host's own argv and
+environment.
+
+The only provider settings in `LaunchSpec` are nonsecret arguments. Keep the file private. The shim reads the session's
+own bearer token from it (R-SSCZG) and sets `FARHELM_SESSION_TOKEN` in the session's environment (R-FXNS8).
 
 enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::the_host_holds_no_credential_or_marker, review
 
