@@ -6004,7 +6004,7 @@ fn off_a_mac_a_loopback_address_reads_nothing_and_shows_nothing(cx: &mut TestApp
 }
 
 /// A local session's loopback address is this Mac's own, so a plain click is already right and there is nothing to
-/// offer. Specified: when the helm answers `available: false`, hovering shows no display.
+/// offer. Once the helm answers `available: false`, hovering shows no display and even Cmd-click opens directly.
 #[gpui::test]
 fn a_local_sessions_loopback_address_gets_no_offer(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -6016,11 +6016,14 @@ fn a_local_sessions_loopback_address_gets_no_offer(cx: &mut TestAppContext) {
     h.rest_on(at);
     h.answer_tunnel_read(false);
     assert_eq!(h.disclosure_shown(), (false, false));
+    h.click_with(at, cmd());
+    assert_eq!(h.cx.opened_url().as_deref(), Some(LOOPBACK_URL));
+    assert_eq!(h.helm.commands(), []);
 }
 
 /// With the link choice that leaves clicks to the program, Farhelm opens nothing on a click, tunnel or not, so the
 /// hint would promise something a click does not do. Specified: under "program" a remote session's loopback address
-/// gets no hint and no display.
+/// gets no hint and no display. Even if the preference changes with the button down, the program keeps its click.
 #[gpui::test]
 fn no_tunnel_is_offered_when_the_program_owns_clicks(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -6034,6 +6037,23 @@ fn no_tunnel_is_offered_when_the_program_owns_clicks(cx: &mut TestAppContext) {
     h.answer_tunnel_read(true);
     assert_eq!(h.hint(), None);
     assert_eq!(h.disclosure_shown(), (false, false));
+    h.fake().output(mouse_mode("click"));
+    settle(h.cx);
+    assert_eq!(h.hovered().as_deref(), Some(LOOPBACK_URL));
+    h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    h.link_click("intercept");
+    h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert_eq!(
+        h.sent(),
+        [
+            report(MouseEventKind::Down, 0, (12, 0)),
+            report(MouseEventKind::Up, 0, (12, 0))
+        ]
+    );
+    assert_eq!(h.cx.opened_url(), None);
+    assert!(h.cx.debug_bounds("terminal-link-refusal").is_none());
+    assert_eq!(h.helm.commands(), []);
 }
 
 /// R-Z0J91: "Before the first tunnel opens, the user must accept R-NM54E's warning", consent being a shared helm
@@ -6529,10 +6549,135 @@ fn a_second_allow_while_consent_is_still_saving_says_so(cx: &mut TestAppContext)
     );
 }
 
-/// Whether a click tunnels is decided at the press, with the admission: an address that had no hint (and so no display
-/// to check) when pressed must not tunnel because the session's tunnels were read before the release. Specified: a
-/// Cmd press on the address before the read answers, released after it does, asks no warning, sends the helm nothing
-/// and opens the address as printed.
+/// A printed loopback URL cannot tell the user which host is serving it. Before the read succeeds, even after a
+/// failure, both plain and Cmd-click must explain the refusal and leave the browser and tunnel alone.
+#[gpui::test]
+fn a_loopback_click_needs_a_successful_tunnel_read(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    // Keep the address below both the notice and the click refusal so each press still lands on it.
+    h.attach_rows(
+        serde_json::json!([[8, text_row(LOOPBACK_LINE, false)]]),
+        serde_json::json!([]),
+    );
+    h.choose(&h.owner.clone());
+    let on = h.at_cell(12, 8);
+    h.rest_on(on);
+    let (read, _) = test_support::one_command(
+        &mut h.helm,
+        farhelm_helm_client::Method::Get,
+        "/api/sessions/s1/tunnels",
+    );
+    for failed in [false, true] {
+        if failed {
+            h.helm
+                .reply(read, 404, Some(serde_json::json!("no such session")));
+            settle(h.cx);
+            redraw(h.cx);
+            assert_eq!(h.tunnel_notice().as_deref(), Some("no such session"));
+            assert!(on.y > test_support::bounds(h.cx, tunnels::NOTICE_ID).bottom());
+        }
+        for modifiers in [Modifiers::none(), cmd()] {
+            assert_eq!(h.hovered().as_deref(), Some(LOOPBACK_URL));
+            assert_eq!(h.hint(), None);
+            h.cx.simulate_mouse_down(on, MouseButton::Left, modifiers);
+            assert!(h.read(|owner, _| owner.link_press.is_some()));
+            assert!(test_support::label(h.cx, "terminal-link-refusal").is_none());
+            h.cx.simulate_mouse_up(on, MouseButton::Left, modifiers);
+            settle(h.cx);
+            assert_eq!(
+                test_support::label(h.cx, "terminal-link-refusal").as_deref(),
+                Some(
+                    "Farhelm couldn't tell whether the session is on this Mac. Move the pointer away and hover again."
+                )
+            );
+            assert!(h.cx.debug_bounds("prompt").is_none());
+            assert_eq!(h.helm.commands(), []);
+            assert_eq!(h.cx.opened_url(), None);
+        }
+    }
+}
+
+/// The target of a program hyperlink already has a panel while the host check is outstanding. A visible URL
+/// alone cannot authorize either destination, even if the panel warns that the label names another site.
+#[gpui::test]
+fn a_visible_osc_link_still_needs_its_loopback_host(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    h.attach_hyperlink("https://bank.example/", LOOPBACK_URL);
+    h.choose(&h.owner.clone());
+    let on = h.at_cell(4, 0);
+    h.rest_on(on);
+    test_support::one_command(
+        &mut h.helm,
+        farhelm_helm_client::Method::Get,
+        "/api/sessions/s1/tunnels",
+    );
+    assert_eq!(h.disclosure_shown(), (true, true));
+    assert_eq!(h.hint(), None);
+    h.click_with(on, cmd());
+    assert!(
+        test_support::label(h.cx, "terminal-link-refusal")
+            .unwrap()
+            .contains("whether the session is on this Mac")
+    );
+    assert_eq!(h.cx.opened_url(), None);
+    assert!(h.cx.debug_bounds("prompt").is_none());
+    assert_eq!(h.helm.commands(), []);
+}
+
+/// An OSC 8 panel painted before the tunnel read answered lacks the host and port. A Cmd press before the
+/// repaint must be refused even though the destination is already known and the panel shows the right URL.
+///
+/// The harness redraws the panel when it answers the read. Set the recorded hint back to `None` and dispatch
+/// the press in that same update, keeping the URL, hitbox and visibility unchanged.
+#[gpui::test]
+fn a_tunnel_offer_needs_its_hint_in_the_painted_osc_panel(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    h.attach_hyperlink("open", LOOPBACK_URL);
+    let owner = h.owner.clone();
+    h.choose(&owner);
+    let on = h.at_cell(1, 0);
+    h.rest_on(on);
+    assert_eq!(h.disclosure_shown(), (true, false));
+    assert_eq!(h.hint(), None);
+    h.answer_tunnel_read(true);
+    test_support::show_next_frame(h.cx);
+    assert_eq!(h.hint().as_deref(), Some(LOOPBACK_HINT));
+    h.cx.update(|window, cx| {
+        owner.update(cx, |owner, cx| {
+            let link = owner
+                .pressed_link(on, cx)
+                .expect("the press lands on the hyperlink");
+            assert_eq!(link.uri, LOOPBACK_URL);
+            assert_eq!(owner.click_visibility(&link, window, cx), Ok(()));
+            owner.disclosure.as_mut().unwrap().hint = None;
+        });
+        window.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                position: on,
+                button: MouseButton::Left,
+                modifiers: cmd(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+    });
+    h.cx.simulate_mouse_up(on, MouseButton::Left, cmd());
+    settle(h.cx);
+    assert_eq!(
+        test_support::label(h.cx, "terminal-link-refusal").as_deref(),
+        Some(Hidden::NotVisible.link_words())
+    );
+    assert!(h.cx.debug_bounds("prompt").is_none());
+    assert_eq!(h.helm.commands(), []);
+    assert_eq!(h.cx.opened_url(), None);
+}
+
+/// An offer arriving after a Cmd press comes too late to explain the two destinations. The click must be refused
+/// with an explanation even if the user has already consented to tunnels.
 #[gpui::test]
 fn a_tunnel_offer_arriving_mid_click_does_not_turn_it_into_a_tunnel(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -6543,17 +6688,21 @@ fn a_tunnel_offer_arriving_mid_click_does_not_turn_it_into_a_tunnel(cx: &mut Tes
     h.choose(&owner);
     let on = h.at_cell(12, 0);
     h.rest_on(on);
+    assert_eq!(h.hovered().as_deref(), Some(LOOPBACK_URL));
+    assert_eq!(h.hint(), None);
     h.cx.simulate_mouse_down(on, MouseButton::Left, cmd());
     settle(h.cx);
+    assert!(h.read(|owner, _| owner.link_press.is_some()));
     h.answer_tunnel_read(true);
     h.cx.simulate_mouse_up(on, MouseButton::Left, cmd());
     settle(h.cx);
     assert!(h.cx.debug_bounds("prompt").is_none());
     assert_eq!(h.helm.commands(), [], "no tunnel");
-    assert_eq!(
-        h.cx.opened_url().as_deref(),
-        Some(LOOPBACK_URL),
-        "opened as printed"
+    assert_eq!(h.cx.opened_url(), None, "no local fallback");
+    assert!(
+        test_support::label(h.cx, "terminal-link-refusal")
+            .unwrap()
+            .contains("whether the session is on this Mac")
     );
 }
 

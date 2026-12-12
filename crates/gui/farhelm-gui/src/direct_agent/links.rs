@@ -9,21 +9,20 @@
 //! - **Only unescaped host text links.** [`HostText::plain_stretches`] checks a whole Markdown line at once. Even
 //!   across a style change a link never contains or touches an escape (R-07RYQ), and an address hidden behind a
 //!   `<U+…>` stays plain text.
-//! - **A web address opens on click.** It is a printed address, so what is shown is what opens and it needs no
-//!   destination display (R-2VP7A); the click opens it through the platform opener, as a terminal's intercepted link
-//!   click does. The Terminal settings' link-click choice is about which of Farhelm and a terminal program gets a
+//! - **An ordinary web address opens on click.** The printed address is the target, so it needs no destination
+//!   display (R-2VP7A). The click opens it through the platform opener, as a terminal's intercepted link click does.
+//!   The Terminal settings' link-click choice is about which of Farhelm and a terminal program gets a
 //!   click (R-VSRPH, R-MMYJW), and there is no program here to give it to. The transcript has no program hyperlinks, so
 //!   no label can differ from its target and no mismatch warning arises.
 //! - **A loopback address in a remote session offers a tunnel, on a Mac, as in a terminal** (R-EAST9, R-Z6HX9,
 //!   R-99F5K). The session's tunnels, which its terminals share ([`Tunnels`]), are read as a terminal reads them
 //!   ([`tunnels::follow_loopback_hover`]), and the hover shows the terminal's destination display ([`DisclosureView`])
-//!   with the terminal's tunnel hint ([`Tunnels::hint`]): the host and port, ⌘-click to open it through a tunnel, and
-//!   that a plain click opens it on this Mac. The terminal's tunnel gesture ([`tunnels::is_open_gesture`], Cmd alone)
-//!   opens it through [`Tunnels::open`], with its first-tunnel warning; any other click opens the address as printed,
-//!   on this Mac. As for any hover disclosure (R-2VP7A), either click is judged on that display, and refused with the
-//!   terminal's explanation while it was not in full view; a local session's address gets no display, since the helm
-//!   says its host is not remote. A failed tunnel action shows in the terminal's notice
-//!   ([`tunnels::notice_line`]), which the view stacks under this module's message line.
+//!   with the terminal's tunnel hint ([`Tunnels::destination`]). It names the host and port, offers ⌘-click to open
+//!   through a tunnel and says a plain click opens the address on this Mac. The terminal's tunnel gesture
+//!   ([`tunnels::is_open_gesture`], Cmd alone) goes through [`Tunnels::open`] with its first-tunnel warning.
+//!   Both clicks require a successful tunnel read and, for a remote session, a fully visible hint at the press.
+//!   A failed tunnel action shows in the terminal's notice ([`tunnels::notice_line`]), which the view stacks under
+//!   this module's message line.
 //! - **A file path is a terminal's file link.** Hovering one checks it on the session's host; only a downloadable
 //!   file gets the underline, the pointing hand and the disclosure, drawn by the pointer through the same popover as a
 //!   terminal's; a click is judged on that painted disclosure; the status line and a refused click's explanation sit
@@ -155,10 +154,9 @@ struct Press {
     link: usize,
     target: LinkTarget,
     at: Point<Pixels>,
-    /// The address had its host-and-port display at the press, so the click is judged on that display (a tunnel read
-    /// answering between press and release changes nothing), as a terminal judges a click on a hinted link.
-    hinted: bool,
-    /// The disposition of the file disclosure at mouse down, before the layer manager closes it.
+    /// The web link's destination at mouse down. A later answer cannot authorize an earlier press.
+    destination: tunnels::Destination,
+    /// The disposition of the disclosure at mouse down, before the layer manager closes it.
     visibility: Result<(), Hidden>,
     /// The painted file disclosure that vouched for the press, by generation; a later disclosure cannot borrow it.
     disclosure: Option<u64>,
@@ -250,11 +248,14 @@ impl TranscriptLinks {
         self.platform = platform;
     }
 
-    /// The tunnel hint a printed address `url` gets in its display, naming the host and port and offering ⌘-click, if
-    /// the session's tunnels say it is a remote host's loopback port (on a Mac). No program can own a click here, so
-    /// the link-click choice never withholds it (R-XVKZJ).
-    fn hint(&self, url: &str, cx: &App) -> Option<HostSentence> {
-        self.tunnels.read(cx).hint(url, self.platform, false)
+    /// The session's shared destination for a web link, or `Direct` for a path whose click uses the file check.
+    /// A transcript has no program to own a click, so the terminal's link-click choice never withholds an offer
+    /// here (R-XVKZJ).
+    fn destination(&self, target: &LinkTarget, cx: &App) -> tunnels::Destination {
+        match target {
+            LinkTarget::Web(url) => self.tunnels.read(cx).destination(url, self.platform),
+            LinkTarget::File(_) => tunnels::Destination::Direct,
+        }
     }
 
     // ---- Drawing --------------------------------------------------------------------------------------------------
@@ -284,20 +285,19 @@ impl TranscriptLinks {
         }
     }
 
-    /// Which of row `row`'s links to draw underlined: the hovered one, once a click on it would act (a web address at
-    /// once, a path once its check found a downloadable file).
+    /// Web links underline immediately, even while a loopback address awaits the helm's answer. Paths underline
+    /// only once their check finds a downloadable file.
     pub(super) fn underlined(&self, row: usize, cx: &App) -> Option<usize> {
         let hover = self.hover.as_ref().filter(|hover| hover.row == row)?;
         self.acts(&hover.target, cx).then_some(hover.link)
     }
 
-    /// Whether the pointer rests on one of row `row`'s links that a click would act on, which shows the pointing hand.
+    /// The pointing hand follows the underline, including while a tunnel read is pending.
     pub(super) fn points_at(&self, row: usize, cx: &App) -> bool {
         self.underlined(row, cx).is_some()
     }
 
-    /// Whether a click on `target` would act now: a web address always, a path only while the current hover's check
-    /// is a ready file for that very path and place.
+    /// Hover feedback identifies web links before click admission. A path needs a ready file at that very place.
     fn acts(&self, target: &LinkTarget, cx: &App) -> bool {
         match target {
             LinkTarget::Web(_) => true,
@@ -349,8 +349,9 @@ impl TranscriptLinks {
                 Some((hover.target.clone(), hover.at, None))
             }
             LinkTarget::File(_) => None,
-            LinkTarget::Web(url) => self
-                .hint(url, cx)
+            LinkTarget::Web(_) => self
+                .destination(&hover.target, cx)
+                .hint()
                 .map(|hint| (hover.target.clone(), hover.at, Some(hint))),
         });
         if let Some(shown) = &mut self.disclosure
@@ -630,24 +631,25 @@ impl TranscriptLinks {
         }
     }
 
-    /// A web address with no host-and-port line needs no display. A path, or a remote loopback address, needs its
-    /// open, painted, uncovered display, as in a terminal.
+    /// A panel for the right address can still name the wrong host if the tunnel read beat the next paint.
+    /// Only a matching, open, uncovered panel can vouch for a file or remote loopback click.
     fn click_visibility(
         &self,
         target: &LinkTarget,
         window: &Window,
         cx: &App,
     ) -> Result<(), Hidden> {
-        if let LinkTarget::Web(url) = target
-            && self.hint(url, cx).is_none()
-        {
-            return Ok(());
-        }
+        let hint = self.destination(target, cx).hint();
         let shown = self
             .disclosure
             .as_ref()
+            .filter(|shown| shown.link == *target);
+        if matches!(target, LinkTarget::Web(_)) && hint.is_none() && shown.is_none() {
+            return Ok(());
+        }
+        let shown = shown
             .filter(|shown| {
-                shown.link == *target
+                shown.hint == hint
                     && shown
                         .layer
                         .is_some_and(|layer| layers::is_open(layer, window, cx))
@@ -658,12 +660,21 @@ impl TranscriptLinks {
 
     /// A primary press on row `row`: remember the link under it, if any, for its release.
     pub(super) fn pressed(&mut self, row: usize, position: Point<Pixels>, cx: &App) {
-        let visibility = self
-            .press_visibility
-            .take()
-            .unwrap_or(Err(Hidden::NotVisible));
-        self.press = self.link_at(row, position).map(|(link, target)| Press {
-            hinted: matches!(&target, LinkTarget::Web(url) if self.hint(url, cx).is_some()),
+        let visibility = self.press_visibility.take();
+        let Some((link, target)) = self.link_at(row, position) else {
+            self.press = None;
+            return;
+        };
+        let destination = self.destination(&target, cx);
+        // Ordinary printed addresses can open without a preceding hover. Every required panel must have
+        // passed the capture-phase check before this press closed it.
+        let visibility = visibility.unwrap_or(match &target {
+            LinkTarget::Web(_) if destination == tunnels::Destination::Direct => Ok(()),
+            _ => Err(Hidden::NotVisible),
+        });
+        self.press = Some(Press {
+            destination,
+            visibility,
             disclosure: match &target {
                 LinkTarget::File(file) => self
                     .disclosure
@@ -680,7 +691,6 @@ impl TranscriptLinks {
             link,
             target,
             at: position,
-            visibility,
         });
     }
 
@@ -752,13 +762,11 @@ impl TranscriptLinks {
         if press.row != row || still != Some((press.link, press.target.clone())) {
             return;
         }
+        let current = self.destination(&press.target, cx);
         match press.target {
             LinkTarget::Web(url) => {
-                // A remote loopback address acts only once the user could read its display, whichever way it opens.
-                if press.hinted
-                    && let Err(hidden) = press.visibility
-                {
-                    self.refusal = Some(hidden.link_words().into());
+                if let Err(reason) = press.destination.check(current, press.visibility) {
+                    self.refusal = Some(reason.into());
                     self.refused = Some((press.row, press.link));
                     cx.notify();
                     return;
@@ -766,7 +774,9 @@ impl TranscriptLinks {
                 // Cmd and nothing else, on an address the display offered a tunnel for: through the session's tunnel,
                 // as a terminal does (R-EAST9). The address is the one `web_target` accepted, which the helm parses the
                 // same way it would the printed text. Anything else opens it as it is, on this Mac, as the hint says.
-                if press.hinted && tunnels::is_open_gesture(modifiers, self.platform) {
+                if matches!(press.destination, tunnels::Destination::Remote(_))
+                    && tunnels::is_open_gesture(modifiers, self.platform)
+                {
                     let mark = Mark::take(cx);
                     self.tunnels
                         .update(cx, |tunnels, cx| tunnels.open(url, &mark, window, cx));

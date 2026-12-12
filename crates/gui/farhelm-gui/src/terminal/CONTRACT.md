@@ -76,8 +76,8 @@ hovers and clicks) is in `INTERNALS.md`.
 
 **Link displays**
 
-- R-8CCXS: A link display the shared clamp pushes back over its resting pointer is held back until the pointer reaches
-  another cell, so a click there gets the "not visible" refusal.
+- R-8CCXS: A panel clamped over its pointer hides until the pointer changes cells. Clicks get "not visible".
+- R-SZ05K: Refuse and explain Mac loopback clicks on unknown or changed destinations (detail).
 
 ## Rules
 
@@ -230,3 +230,21 @@ of its own (the hover the window could only show over the link itself), not the 
 fit the content area uncovered.
 
 enforced_by: test:files/tests.rs::a_file_panel_held_back_over_its_pointer_explains_the_refusal
+
+### R-SZ05K: A loopback click needs a known destination at mouse down
+
+This applies to clicks Farhelm handles on links in R-RN9SB's address set that meet the tunnel URL length limit and other
+URL checks. The Mac app uses the session's tunnel list to tell whether the session runs locally or remotely. Until the
+first successful read, a terminal or a directly integrated agent's transcript refuses both plain clicks and Cmd-clicks
+with an explanation. An answer that arrives after mouse down cannot authorize that press.
+
+For a remote session the display must already show the host and port (R-EAST9). If the destination at release differs
+from the one at mouse down, including a change to the host named in the hint, Farhelm refuses the click and explains
+why.
+
+enforced_by: test:attached/tests.rs::a_loopback_click_needs_a_successful_tunnel_read,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_loopback_click_needs_a_successful_tunnel_read,
+test:attached/tests.rs::a_tunnel_offer_arriving_mid_click_does_not_turn_it_into_a_tunnel,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_tunnel_reply_after_a_transcript_press_cannot_authorize_the_click,
+test:attached/tests.rs::a_tunnel_offer_needs_its_hint_in_the_painted_osc_panel,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_changed_tunnel_hint_invalidates_a_transcript_press

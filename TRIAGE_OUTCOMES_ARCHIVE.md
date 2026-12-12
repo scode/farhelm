@@ -51327,3 +51327,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   continue the drain. No line-count gate.
 - Execution: change `swvzozpotmutlzxnrzkstlpuwzltsrto`, bookmark `plan/link-and-tunnel-consent/01-whole-links`,
   [#5327](https://github.com/scode/farhelm/pull/5327/changes).
+
+## trailing-direct-agent-remote-loopback-opens-undisclosed.md
+
+- Outcome: `fix code`.
+- Assessment: Before the first tunnel list arrives or after it fails, clicking localhost in a remote agent reply skips
+  the warning. Even Cmd-click can open the Mac's own port. Confirmed. The transcript loads independently. At mouse down,
+  a missing list counts like a confirmed local host. A reply before release changes nothing. The failure notice doesn't
+  block clicks. R-99F5K requires prior disclosure.
+- Decision: Wait until the destination is known. If the check fails, explain why the link can’t open safely. The
+  maintainer requires “a gate on actual complexity”.
+- Completion criteria: Distinguish unknown from local in transcripts and terminals. Refuse both clicks with an
+  explanation until the destination is known and any required preview shown. If execution reveals significant complexity
+  the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
+  gate.
+- Execution: change `qwruqrxkpwpkzlpmnypxqqrlvrzztvvx`, bookmark `plan/link-and-tunnel-consent/02-known-destination`,
+  [#5331](https://github.com/scode/farhelm/pull/5331/changes).

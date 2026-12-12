@@ -2428,9 +2428,8 @@ struct LinkPress {
     at: Point<Pixels>,
     /// The disposition of the disclosure at mouse down, before the layer manager can close the panel or the cover.
     visibility: Result<(), Hidden>,
-    /// Whether the link was offered a tunnel at the press, so a Cmd-click tunnels only an address whose display the
-    /// admission checked (a tunnel read answering between press and release changes nothing).
-    hinted: bool,
+    /// What the helm had established at mouse down. A reply at release cannot authorize an earlier press.
+    destination: tunnels::Destination,
     /// The painted file disclosure that vouched for the press. A new stat cannot borrow that panel's authorization
     /// even if the terminal restores the original path text before release.
     file_disclosure: Option<u64>,
@@ -2576,8 +2575,9 @@ impl AttachedTerminal {
     /// the jitter, with nothing selected, is a click, and opens the link's web address in the browser with no prompt
     /// (R-MMYJW) unless the link choice leaves clicks to the program. A link that has a destination display (a
     /// program's hyperlink, or a printed address with a tunnel hint) opens only while that display is fully visible;
-    /// otherwise the click is refused, and says why at the top of the terminal. On a Mac, Cmd alone on a link that was
-    /// offered a tunnel at the press opens it through one ([`super::tunnels`]) instead of as printed. A click on a file
+    /// otherwise the click is refused, and says why at the top of the terminal. On a Mac, both loopback clicks need
+    /// the helm's answer before mouse down. Cmd alone on a link offered a tunnel at the press opens it through one
+    /// ([`super::tunnels`]) instead of as printed. A click on a file
     /// link (a printed path) goes to its host check instead ([`super::files`]), whatever the link choice, and never
     /// reaches the browser. A program's hyperlink that is not a web address is never pressed here: the view finds no
     /// link over it ([`TerminalView::link_at`]).
@@ -2644,8 +2644,12 @@ impl AttachedTerminal {
         let Some(target) = link_web_target(&press.link) else {
             return;
         };
-        if let Err(hidden) = press.visibility {
-            self.refusal = Some(hidden.link_words().into());
+        let current = self
+            .tunnels
+            .read(cx)
+            .destination(&press.link.uri, self.platform);
+        if let Err(reason) = press.destination.check(current, press.visibility) {
+            self.refusal = Some(reason.into());
             self.refusal_waits_for_hover = true;
             self.refusal_target = Some(RefusalTarget::Link(press.link));
             // The refusal takes the file status line's place, as it took the old app's one message's.
@@ -2656,7 +2660,9 @@ impl AttachedTerminal {
         // Cmd and nothing else, on a link the display offered a tunnel for: through the tunnel, with the link as
         // printed (the helm rewrites it to the tunnel's local address). Anything else opens the link as it is, on this
         // Mac, which the hint says too.
-        if tunnels::is_open_gesture(event.modifiers, self.platform) && press.hinted {
+        if matches!(press.destination, tunnels::Destination::Remote(_))
+            && tunnels::is_open_gesture(event.modifiers, self.platform)
+        {
             let mark = Mark::take(cx);
             let uri = press.link.uri.clone();
             self.tunnels
@@ -2846,10 +2852,13 @@ impl AttachedTerminal {
 
     /// The tunnel hint `link` gets in its destination display, if the session's tunnels offer one for it.
     fn tunnel_hint(&self, link: &TerminalLink, cx: &App) -> Option<HostSentence> {
-        let program_owns_clicks = LinkClick::current(cx) == LinkClick::Program;
+        if LinkClick::current(cx) == LinkClick::Program {
+            return None;
+        }
         self.tunnels
             .read(cx)
-            .hint(&link.uri, self.platform, program_owns_clicks)
+            .destination(&link.uri, self.platform)
+            .hint()
     }
 
     /// Decide the tunnel offer, the file opening hint and the opening modifier for `platform` instead of this
@@ -3111,27 +3120,24 @@ impl AttachedTerminal {
         )
     }
 
-    /// Authorize the panel side of a click before the press closes popovers. Printed web addresses without a tunnel
-    /// hint need no disclosure. All other links need an open panel for the exact link and an uncovered rendered
-    /// hitbox. File links also check the host's answer separately.
+    /// Check the panel before the press closes popovers. An ordinary printed address needs none. A loopback link
+    /// still needs a known destination at the press, which [`Self::link_released`] checks separately.
     fn click_visibility(
         &self,
         link: &TerminalLink,
         window: &Window,
         cx: &App,
     ) -> Result<(), Hidden> {
-        let disclosed = match link.kind {
-            LinkKind::Text => self.tunnel_hint(link, cx).is_some(),
-            LinkKind::Osc { .. } | LinkKind::Path => true,
-        };
-        if !disclosed {
+        // An OSC 8 panel may have been painted before the tunnel read answered. A matching URL alone cannot
+        // establish that the panel showed the host and port.
+        let hint = self.tunnel_hint(link, cx);
+        let shown = self.disclosure.as_ref().filter(|shown| shown.link == *link);
+        if link.kind == LinkKind::Text && hint.is_none() && shown.is_none() {
             return Ok(());
         }
-        let panel = self
-            .disclosure
-            .as_ref()
+        let panel = shown
             .filter(|shown| {
-                shown.link == *link
+                shown.hint == hint
                     && shown
                         .layer
                         .is_some_and(|layer| layers::is_open(layer, window, cx))
@@ -3881,13 +3887,17 @@ impl AttachedTerminal {
         // Output may have moved a new address under the pointer before paint. Mouse reporting follows its own
         // setting, but Farhelm cannot open that address until the terminal has drawn it at the press position.
         let admitted = link.clone().filter(|link| {
+            // A change of preference before release cannot turn a program's press into a Farhelm open.
+            if link.file_path().is_none() && LinkClick::current(cx) == LinkClick::Program {
+                return false;
+            }
             link.kind != LinkKind::Text
                 || self.link_cell(event.position, cx).is_some_and(|cell| {
                     view.read(cx).printed_link_was_painted(event.position, cell)
                 })
         });
         self.link_press = admitted.map(|link| LinkPress {
-            hinted: self.tunnel_hint(&link, cx).is_some(),
+            destination: self.tunnels.read(cx).destination(&link.uri, self.platform),
             file_held_back: self.held_back_file.as_ref() == Some(&link),
             file_disclosure: self
                 .disclosure

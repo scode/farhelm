@@ -56,6 +56,9 @@ editor follow the terminal text size, and the transcript is a tab stop you can s
 A web address or file path in a reply stays one link even if the agent formats part of it as bold or inline code. An
 address or path that contains or touches a visible escape such as `<U+202E>` stays plain text.
 
+For a `localhost` link in a reply, the Mac app refuses both a plain click and a Cmd-click until it knows where the
+session runs and, for a remote session, has shown the host and port. It explains why the link couldn’t open.
+
 Only files that have finished uploading go with a prompt, but waiting and running uploads count toward its limit of 32
 attachments. If a drop or paste would put you over the limit, Farhelm uploads none of those files and says so even when
 it also shows a note about an unsent prompt.

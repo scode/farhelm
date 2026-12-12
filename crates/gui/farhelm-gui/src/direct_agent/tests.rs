@@ -3819,6 +3819,106 @@ impl Harness<'_> {
     }
 }
 
+/// The transcript can arrive before the tunnel list. With the read pending or failed, neither click may open
+/// this Mac's localhost or ask for a tunnel. The link must still underline and a refusal must explain the wait.
+#[gpui::test]
+fn a_loopback_click_needs_a_successful_tunnel_read(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    // Keep the link clear of the failure notice and the previous click's explanation.
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: format!("1\n\n2\n\n3\n\n4\n\n5\n\n6\n\n{LOOPBACK_URL}"),
+        }],
+        None,
+        Vec::new(),
+    ));
+    let (row, on) = (1..64)
+        .find_map(|row| {
+            h.read(|view, _| view.links.link_point(row, 0))
+                .map(|on| (row, on))
+        })
+        .expect("the reply shows its loopback address");
+    h.rest_on(on);
+    assert!(h.points_at(row));
+    let (read, _) = test_support::one_command(
+        &mut h.helm,
+        farhelm_helm_client::Method::Get,
+        "/api/sessions/s1/tunnels",
+    );
+    for failed in [false, true] {
+        if failed {
+            h.helm
+                .reply(read, 404, Some(serde_json::json!("no such session")));
+            settle(h.cx);
+            assert_eq!(h.notice_label().as_deref(), Some("no such session"));
+            assert!(
+                on.y > test_support::bounds(h.cx, crate::terminal::tunnels::NOTICE_ID).bottom()
+            );
+        }
+        for modifiers in [Modifiers::none(), cmd()] {
+            assert_eq!(h.hint(), None);
+            h.cx.simulate_mouse_down(on, MouseButton::Left, modifiers);
+            assert!(h.read(|view, _| view.links.pressing()));
+            assert_eq!(h.refusal(), None, "the previous refusal cleared");
+            h.cx.simulate_mouse_up(on, MouseButton::Left, modifiers);
+            settle(h.cx);
+            assert_eq!(
+                h.refusal().as_deref(),
+                Some(
+                    "Farhelm couldn't tell whether the session is on this Mac. Move the pointer away and hover again."
+                )
+            );
+            assert!(h.cx.debug_bounds("prompt").is_none());
+            assert_eq!(h.helm.commands(), []);
+            assert_eq!(h.cx.opened_url(), None);
+        }
+    }
+}
+
+/// A tunnel offer first seen during a Cmd-click cannot authorize that press. With consent already given, a
+/// mistaken tunnel would send the command immediately, and a mistaken direct open would reach the local browser.
+#[gpui::test]
+fn a_tunnel_reply_after_a_transcript_press_cannot_authorize_the_click(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    h.tunnel_consent(true);
+    let on = h.loopback_reply();
+    h.rest_on(on);
+    assert_eq!(h.hint(), None);
+    h.cx.simulate_mouse_down(on, MouseButton::Left, cmd());
+    assert!(h.read(|view, _| view.links.pressing()));
+    h.answer_tunnel_read(true);
+    h.cx.simulate_mouse_up(on, MouseButton::Left, cmd());
+    settle(h.cx);
+    assert!(
+        h.refusal()
+            .unwrap()
+            .contains("whether the session is on this Mac")
+    );
+    assert!(h.cx.debug_bounds("prompt").is_none());
+    assert_eq!(h.helm.commands(), []);
+    assert_eq!(h.cx.opened_url(), None);
+}
+
+/// A re-read can change the host named in a still-open panel. A press on the original offer cannot stand in
+/// for a click on the new one, even though the printed address is identical.
+#[gpui::test]
+fn a_changed_tunnel_hint_invalidates_a_transcript_press(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let on = h.tunnel_offered();
+    h.cx.simulate_mouse_down(on, MouseButton::Left, cmd());
+    assert!(h.read(|view, _| view.links.pressing()));
+    h.tunnel_consent(true);
+    h.answer_tunnel_read_naming(true, "devbox");
+    h.cx.simulate_mouse_up(on, MouseButton::Left, cmd());
+    settle(h.cx);
+    assert!(h.refusal().unwrap().contains("destination changed"));
+    assert!(h.cx.debug_bounds("prompt").is_none());
+    assert_eq!(h.helm.commands(), []);
+    assert_eq!(h.cx.opened_url(), None);
+}
+
 /// Why: R-EAST9 and R-Z6HX9 (the maintainer's decision superseding approval 17): a remote session's `localhost` in a
 /// directly integrated agent's reply is not this Mac's, so the hover must say whose port it is and offer the tunnel a
 /// terminal offers, while a plain click keeps opening the address here, as the hover says.
