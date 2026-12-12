@@ -4167,10 +4167,10 @@ fn a_cmd_click_needs_the_whole_unescaped_markdown_address(cx: &mut TestAppContex
 /// helm's shared preference, and the helm, not the app, opens the browser at the tunnel's own address. The transcript's
 /// Cmd-click must go through exactly that path, as a terminal's does (R-KJ5VF), not around it.
 ///
-/// Spec: on a Mac, with no consent, a Cmd-click on an address offered a tunnel asks the warning, its box above the
-/// approval cards, and sends nothing; Allow saves `tunnel_consent: true`; the helm's push of the saved preference opens
-/// nothing, and once the save is answered the address goes to the helm's open route; nothing opens in the app, and the
-/// tunnels are read again once the open answers.
+/// On a Mac without consent, Cmd-click asks above the approval cards and sends nothing. The dialog exposes the
+/// whole warning to a screen reader before Allow. Allow saves `tunnel_consent: true`. The helm's push of the saved
+/// preference opens nothing. Once the save is answered, the address goes to the helm's open route. Nothing opens
+/// in the app, and the tunnels are read again once the open answers.
 #[gpui::test]
 fn a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -4188,6 +4188,7 @@ fn a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm(cx: &mut 
         [],
         "and nothing is sent before it is answered"
     );
+    crate::terminal::tunnels::assert_accessible_warning(h.cx);
     click(h.cx, "prompt-confirm");
     let save = h.helm.commands();
     assert_eq!(

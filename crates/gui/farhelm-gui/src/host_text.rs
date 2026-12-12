@@ -467,9 +467,9 @@ impl HostSentence {
         self
     }
 
-    /// Expose the same escaped words as the value of a label inside a live region. AccessKit's macOS adapter
-    /// announces the value, and its Linux adapter derives the spoken name of a Label from that value.
-    /// The enclosing region sets the announcement priority.
+    /// Give the label the same escaped words as its accessible name and value. AccessKit's macOS adapter reads
+    /// the value, and its Linux adapter derives the spoken name of a Label from that value. This applies to
+    /// static text too, such as the tunnel warning. In a live region, the region sets the announcement priority.
     pub(crate) fn with_live_value(mut self) -> Self {
         self.live_value = true;
         self

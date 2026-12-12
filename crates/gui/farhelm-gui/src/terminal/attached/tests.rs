@@ -6059,9 +6059,10 @@ fn no_tunnel_is_offered_when_the_program_owns_clicks(cx: &mut TestAppContext) {
 
 /// R-Z0J91: "Before the first tunnel opens, the user must accept R-NM54E's warning", consent being a shared helm
 /// preference that is off until accepted; and the helm, not the app, opens the browser at the tunnel's own address.
-/// Specified: a Cmd-click without consent asks the warning, its box drawn above the approval cards, and sends nothing;
-/// Allow saves `tunnel_consent: true`, and once that is saved the link goes to the helm's open route as printed;
-/// nothing opens in the app itself, and the tunnels are read again after the open answers.
+/// A Cmd-click without consent asks above the approval cards and sends nothing. The dialog exposes the whole
+/// warning to a screen reader before Allow. Allow saves `tunnel_consent: true`, and once that is saved the link
+/// goes to the helm's open route as printed. Nothing opens in the app, and the tunnels are read again after the
+/// open answers.
 #[gpui::test]
 fn a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -6086,6 +6087,7 @@ fn a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm(cx: &mut 
         [],
         "and nothing is sent before it is answered"
     );
+    tunnels::assert_accessible_warning(h.cx);
     click(h.cx, "prompt-confirm");
     let save = h.helm.commands();
     assert_eq!(

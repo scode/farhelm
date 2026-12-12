@@ -2438,13 +2438,15 @@ fn the_tunnel_switch_is_drawn_only_on_the_mac(cx: &mut TestAppContext) {
     assert!(drawn(cx, TUNNELS), "the switch on the Mac");
 }
 
-/// R-Z0J91: tunnel consent is "off until accepted", so the switch must never grant it on its own, and
-/// with no optimistic copy it must not claim consent the helm has not stored. Specified: a click on the off switch
-/// sends nothing and puts up the warning; Cancel sends nothing, leaves the switch off with no failure line and hands
-/// focus back to what held it when the warning opened, here the switch, which the click focused under the test's Linux
-/// click rule (on a Mac a click leaves a checkbox unfocused, so focus goes back to what held it before); a second click and Allow send `PUT /api/preferences` with only `{"tunnel_consent": true}`
-/// under the preference row's key, and the switch stays off while that save is in flight; once the helm pushes the
-/// stored consent and answers, the switch is on.
+/// R-Z0J91 keeps tunnel consent off until accepted. Clicking the switch asks first, with focus on Cancel.
+/// Shift-Tab reaches the risk text so the user can scroll it even in a short window. Cancel sends nothing, leaves
+/// the switch off with no failure line and returns focus to the switch. The test uses Linux's click rule here.
+/// On a Mac a click leaves a checkbox unfocused, so focus goes back to what held it before.
+///
+/// On a second click the dialog exposes the whole warning to a screen reader before Allow. Allow sends
+/// `PUT /api/preferences` with only `{"tunnel_consent": true}` under the preference row's key. The switch must
+/// stay off during the save, since only the helm can confirm it stored the consent. Once it pushes the stored
+/// consent and answers, the switch is on.
 #[gpui::test]
 fn the_tunnel_switch_turns_on_only_through_the_warning(cx: &mut TestAppContext) {
     let (mut helm, cx) = show_terminal(cx, &Preferences::default());
@@ -2452,6 +2454,9 @@ fn the_tunnel_switch_turns_on_only_through_the_warning(cx: &mut TestAppContext) 
     assert!(warning_up(cx), "the click asked the warning");
     assert_eq!(sent(&mut helm), [], "and sent nothing yet");
 
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    keys(cx, "shift-tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-body-stop"));
     click(cx, "prompt-cancel");
     assert!(!warning_up(cx), "Cancel closed the warning");
     assert_eq!(sent(&mut helm), [], "Cancel saved nothing");
@@ -2464,6 +2469,7 @@ fn the_tunnel_switch_turns_on_only_through_the_warning(cx: &mut TestAppContext) 
     );
 
     click(cx, TUNNELS);
+    crate::terminal::tunnels::assert_accessible_warning(cx);
     click(cx, "prompt-confirm");
     let (id, body) = one_save(&mut helm);
     assert_eq!(body, json!({ "tunnel_consent": true }));

@@ -51402,3 +51402,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: change `xxlmpvvmmoymlyvpxskmyzsywoxwuwum`, bookmark `plan/link-and-tunnel-consent/06-separate-clicks`,
   [#5338](https://github.com/scode/farhelm/pull/5338/changes).
+
+## trailing-tunnel-warning-accessibility.md
+
+- Outcome: `fix code`.
+- Assessment: When enabling tunnels on a Mac, a screen reader can offer Allow without explaining shared cookies, skipped
+  private-network checks or access by other programs. Confirmed in source. The shared dialog exposes its title and
+  buttons. Its summary and three paragraphs render as plain strings without accessibility nodes. R-R6TZG requires the
+  warning. R-4BWD2 accepts local access after disclosure. No screen reader run.
+- Decision: Make the full warning readable before Allow everywhere Farhelm asks. The maintainer requires “a gate on
+  actual complexity”.
+- Completion criteria: Expose the complete text in reading order through the shared dialog. Verify the accessibility
+  tree before Allow from the transcript, terminal, Settings and approval cards. If execution reveals significant
+  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
+  line-count gate.
+- Execution: change `ovxxukppqzqmwmlrrquxxlskmpvyoqqn`, bookmark `plan/link-and-tunnel-consent/07-accessible-warning`,
+  [#5340](https://github.com/scode/farhelm/pull/5340/changes).
