@@ -13,11 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-podman-trust-stance-widened-to-all-hosts.md`](trailing-podman-trust-stance-widened-to-all-hosts.md) — The
-  migrated R-4H1R8 adds "This stance applies beyond Podman", so the spec now accepts product-wide that a hostile account
-  on a wrongly reached host may read what Farhelm sends it, credentials included; the old spec accepted that only for
-  Podman's cheap identity checks.
-
 - [`trailing-launch-spec-summary-denies-bearer-token.md`](trailing-launch-spec-summary-denies-bearer-token.md) — The
   supervisor launch spec's summary (R-1N0VC) says the per-launch spec file carries no bearer, but every such file holds
   the session's own token (R-SSCZG), so a reader could treat those files as harmless to print or copy.
