@@ -55,8 +55,9 @@ own local configuration (shell setup, custom command flags, agent settings files
   never offered to other hosts (accepted gap in detail).
 - R-R70J7: SSH config governs reaching and authenticating to a host only; Farhelm's ssh connections always disable
   agent, X11 and port forwarding and override remote and local commands.
-- R-X13TX: Right after an upgrade, a helm started within a minute of the old one stopping can reuse its shared ssh
-  connection, whose port forwards last until it closes (accepted).
+- R-X13TX: A helm started within a minute of the old one stopping can reuse its shared SSH connection. Of the
+  connections Farhelm opened, only those from before v0.22.0 could have inherited port forwards from the user's SSH
+  config. Those forwards last until the connection closes (accepted).
 - R-ZRGPV: Explicit localhost tunnels are a separate, consented raw-TCP relay inside Farhelm's protocol, from the Mac to
   the session host's loopback only, not SSH forwarding.
 
@@ -253,9 +254,14 @@ enforced_by: test:crates/farhelm-helm/src/ssh.rs::every_connection_overrides_for
 
 ### R-X13TX: Port forwards on a reused shared connection
 
-The previous version's shared connection stays open for its 60 seconds of persistence, which is the ordinary path for
-the Mac app (quit, install, reopen). Its forwards last until it exits: left unused for over a minute, its connection to
-the host dropped, or `ssh -O exit` on its socket.
+On a Mac, quitting the app, installing an update and reopening it can all happen within the 60 seconds SSH keeps a
+shared connection open after its last client leaves. The new helm's SSH options don't cancel existing port forwards.
+Reusing the connection can keep them alive much longer than a minute. They end when the connection sits unused for over
+a minute, the link to the host drops or someone runs `ssh -O exit` on its socket.
+
+Farhelm has disabled forwarding on new connections since v0.22.0 (R-R70J7), before the v0.23.0 upgrade floor (R-Q1FGJ).
+Farhelm kept the socket name because adding a prefix to prevent reuse would permanently cost one character of the socket
+path budget. A connection whose socket no longer fits loses sharing and interactive sign-in (R-VE1SC).
 
 enforced_by: review
 

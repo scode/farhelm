@@ -13,11 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-reused-ssh-master-port-forwards-reason-unstated.md`](trailing-reused-ssh-master-port-forwards-reason-unstated.md)
-  — Right after an upgrade, a helm reopened within a minute can reuse the old build's shared ssh connection, whose port
-  forwards keep working until it closes; R-X13TX accepts this but gives no reason (the reason lives only in ssh.rs
-  docs).
-
 - [`trailing-ssh-creds-adopt-races-save.md`](trailing-ssh-creds-adopt-races-save.md) — Adopting a new SSH host identity
   does not take the host write lock, so an overlapping credential save can corrupt the adopted host's snapshot or
   deliver pre-adoption credentials to the new machine (bucket uncertain).
