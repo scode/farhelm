@@ -533,7 +533,7 @@ async fn stop_reaps_a_child_that_outlived_its_killed_host() {
     let survivor = kill_host_leaving_its_child(&h, &session.id, work.path()).await;
 
     h.client
-        .stop_session_guarded(&session.id, false, true)
+        .stop_session_guarded(&session.id, false, true, None)
         .await
         .expect("a Stop with an ended agent's consent succeeds");
     assert!(

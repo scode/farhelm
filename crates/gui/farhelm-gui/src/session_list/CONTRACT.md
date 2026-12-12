@@ -1,8 +1,8 @@
 +++
 summary = "The sidebar's session list and host rail: rows, status marks, selection, filters, marking and bulk actions, pins and groups, hold, quick switcher, attention list, the row operations (Stop, Restart, Replace, Delete, environment Delete, rename), and checkout trash (the header's Trash button and cue, archive reads, the Trash dialog)."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
-wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
-implements = ["session-list","session-status-row","session-view","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","session-identity","checkouts-trash","hosts-ui","desktop-chrome-and-ui","environments-sandbox-sessions","environments-containers","environments-credentials","settings-and-preferences","keyboard-focus","templates-quick-launch","launch-agent-options","launcher-flow","harness-custom","notifications-alerts","notifications-notices","security","harness-cursor","harness-grok","helm-connection","tensorlake-hosts","durability-and-upgrades"]
+wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
+implements = ["session-list","session-status-row","direct-agents","session-view","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","session-identity","checkouts-trash","hosts-ui","desktop-chrome-and-ui","environments-sandbox-sessions","environments-containers","environments-credentials","settings-and-preferences","keyboard-focus","templates-quick-launch","launch-agent-options","launcher-flow","harness-custom","notifications-alerts","notifications-notices","security","harness-cursor","harness-grok","helm-connection","tensorlake-hosts","durability-and-upgrades"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/session_list.rs"
@@ -135,10 +135,10 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 
 **Row operations**
 
-- R-5939G: Row, header and bulk Stop derive both guards from the same displayed snapshot, independently: showing no tabs
-  sets the tab guard, showing an ended agent sets the agent guard, whether the question was answered or skipped; a
-  directly integrated agent's Error does not show an ended agent, so Stop gives up R-9BG71's restarted-agent refusal for
-  it (accepted gap in detail).
+- R-5939G: Stop (row, header or bulk) and Stop and suspend set the tab guard if the row shows no tabs and independently
+  set the agent guard if it shows an ended agent. On a directly integrated agent's Error, Stop, session Delete and
+  Replace may stop only the run from that same snapshot. Skipping confirmation keeps every guard. A changed or
+  unidentified run requires a fresh action. A change of run requires a fresh bulk answer even with identical wording.
 - R-M29V6: Plain Replace asks the shared YOLO question; its guarded answer sends the existing Replace-with request with
   the original host incarnation, the Delete guard and a Guarded permission selection.
 - R-GR8HA: The guarded Replace answer reads the source's title and directory from the current listing when answered: a
@@ -146,9 +146,10 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 - R-WCVME: If, before the YOLO answer, the source leaves the listing, moves to another host or its saved launch changes,
   the desktop sends no guarded Replace and records the note asking the user to choose Replace again.
 - R-GX1XF: The desktop app's Replace with sends no `intent_key`.
-- R-P529B: The desktop deletes an environment's session with `?delete_environment_session=true`; on the 504 that says
-  Delete carries on, it drops the pending operation and follows pushes, offering no immediate whole-environment Delete
-  and no late count.
+- R-P529B: The desktop deletes an environment's session with `?delete_environment_session=true`, adding `failed_run` for
+  a directly integrated agent showing Error. Separate whole-environment consent covers all sessions and runs. On the 504
+  that says Delete carries on, the desktop drops the pending operation and follows pushes, offering no immediate
+  whole-environment Delete and no late count.
 
 ## Rules
 
@@ -380,17 +381,20 @@ test:crates/gui/farhelm-gui/src/trash/cue/tests.rs::reduced_motion_or_a_hidden_b
 
 ### R-5939G: Stop derives its guards from the displayed snapshot
 
-Refines R-7KJS4.
+Refines R-7KJS4 and R-9BG71.
 
-A directly integrated agent's Error can be a failed protocol session whose agent still runs, idle (R-NDD3T, the
-supervisor's R-N0Z5E), so its row does not show an ended agent and Stop sends no agent guard; a terminal agent's Error,
-a program that never ran, still does.
+Stop sets the tab guard when the row shows no tabs and the ended-agent guard when it shows an ended agent, including a
+terminal agent's Error. Stop and suspend sends the same guards. Skipping a question keeps the guards.
 
-Accepted gap: R-9BG71's race for such a row. A Stop from it also ends an agent the command line or another agent
-restarted after the row was drawn, since the request can name only whether anything runs, not which run the row showed.
+A directly integrated agent's Error can still mean a live process (R-NDD3T, R-N0Z5E). Stop, session Delete and Replace
+(including Replace with) carry the failed run from that same snapshot. Refuse before teardown and require a fresh action
+if the run has changed or cannot be identified, even when the new run shows the same Error. A change of run in an open
+bulk question requires a fresh answer even when all the words stay the same.
 
 enforced_by: test:lifecycle_tests.rs::stop_asks_only_about_tabs_and_carries_what_its_row_showed,
 test:delete.rs::a_direct_agents_error_row_does_not_promise_that_nothing_runs,
+test:bulk_tests.rs::a_new_failed_run_requires_a_fresh_bulk_answer_even_with_identical_words,
+test:lifecycle_tests.rs::a_skipped_stop_and_a_replace_yolo_retry_keep_the_displayed_failed_runs,
 test:bulk_tests.rs::marked_stop_sends_the_drawn_no_tabs_guard,
 test:lifecycle_tests.rs::skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards, review
 
@@ -416,7 +420,8 @@ enforced_by: review
 
 ### R-P529B: Environment session Delete on the wire and after a 504
 
-Beyond R-6T8VQ: The request is `DELETE /api/sessions/{id}?delete_environment_session=true` (`environment_delete.rs`). A
+Beyond R-6T8VQ, the request is `DELETE /api/sessions/{id}?delete_environment_session=true` (`environment_delete.rs`),
+with `failed_run` when R-5939G requires it. The separate whole-environment confirmation covers all sessions and runs. A
 timely success can show the remaining-session count and any cleanup notice.
 
 enforced_by: test:environment_delete_tests.rs::each_lane_sends_its_own_flag_as_environment_delete_work,

@@ -137,6 +137,7 @@ fn restart_with_hover_explains_its_sources_other_operation(cx: &mut TestAppConte
             farhelm_proto::SessionStopRequest {
                 refuse_if_tabs_open: false,
                 refuse_if_agent_running: false,
+                failed_run: None,
             },
             cx,
         );

@@ -5061,3 +5061,32 @@ assertion failed: environs.split(|&byte| byte == 0).any(|item| item == marker.as
 Class: readiness
 
 Cause: established
+
+## 2026-12-12 — `a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over` in `crates/farhelm/tests/e2e/direct_agents.rs`
+
+The first viewer attached before the direct runtime adopted its host. This was the only failure in a 743-test selection
+(`ef866f60-73e0-4ff3-9057-456e0bdc9e9b`). It failed the same way alone on attempt four of five
+(`5299c1a9-2879-4bc5-bfd1-7f8f42619061`, 0.26 s against 0.84–1.08 s for a pass), before the mid-turn assertion.
+
+```text
+the direct agent attach must be accepted: Error { create_unaccepted: false, req_id: 1002, message: "the agent's host is still being adopted; attach again shortly", kind: Unavailable }
+```
+
+Both ran on clean `ea381d3589c1106e11256550265ca08cb4cf6410`, shared x86-64 Linux 6.8.0-151-generic, 18 logical CPUs,
+locale `C.UTF-8`, four nextest slots and zero retries. The recorder removed the session variables and set only
+`FARHELM_TEST_RUN_DEFAULT_ROOT` and `FARHELM_TEST_TRACE_DIR` among Farhelm variables. Concurrent load wasn't recorded.
+The private recorder evidence is temporary. The isolated selection was
+`cargo nextest run -p farhelm-proto -p farhelm-gui -p farhelm-helm -p farhelm-supervisor --lib -p farhelm --test e2e -E 'test(=direct_agents::a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over)'`.
+
+Class: readiness
+
+Cause: established
+
+## 2026-12-12 — Closed `a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over` in `crates/farhelm/tests/e2e/direct_agents.rs`
+
+Fixed in `plan/safe-session-replacement/03-run`. Create can reply before the runtime serves viewers. The test now uses
+the existing bounded attach helper. The first turn remains held until the test sends the next prompt.
+
+Class: readiness
+
+Cause: established

@@ -59,7 +59,7 @@ use std::rc::Rc;
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::ui_channel::SessionRow;
-use farhelm_proto::{DeleteGuard, SessionDeleteOutcome};
+use farhelm_proto::{DeleteGuard, FailedRun, SessionDeleteOutcome};
 use gpui::{App, BorrowAppContext as _, Context, Global, SharedString, Window};
 use serde_json::Value;
 
@@ -141,7 +141,7 @@ pub(super) fn with_tabs(verb: &str, tabs: usize, agent: &str) -> String {
 
 /// What a confirmed Delete acts on: the session, by the key the helm files it under, the guard of the row the question
 /// was drawn from, and, for a session in a disposable environment, the environment Delete the question asked for
-/// ([`environment_delete::Asked`]), which sends no guard.
+/// ([`environment_delete::Asked`]). The session lane uses just the failed run from the guard.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Frozen {
     pub(crate) key: String,
@@ -324,9 +324,17 @@ pub(crate) fn confirming(
     }
 }
 
-/// The ordinary session Delete, `DELETE /api/sessions/{id}`, with the precondition the user's confirmation covered:
-/// `guard` is what that confirmation showed, so a session that became more alive since is refused rather than killed.
-/// Only a guard that asks for something adds its flag, as in the old app's `api::delete_url`.
+/// Session Delete can require the failed run independently of a tab guard or environment flag. Add it to the
+/// actual path only. The route shown on a refusal must keep internal ids out of the UI.
+pub(super) fn with_failed_run(path: ApiPath, run: Option<FailedRun>) -> Result<ApiPath, PathError> {
+    match run {
+        Some(run) => path.with_query(&[("failed_run", &run.to_string())]),
+        None => Ok(path),
+    }
+}
+
+/// The ordinary session Delete, `DELETE /api/sessions/{id}`, carries the guard frozen when the user saw the row
+/// or question, even if a different run now shows the same status.
 ///
 /// The helm refuses this for a session in a disposable environment, whose Delete states what happens to the environment
 /// and asks for it with a flag of its own ([`environment_delete::command`]). The row's, the header's, the shortcut's
@@ -336,7 +344,9 @@ pub(crate) fn command(session: &str, guard: DeleteGuard) -> Result<Command, Path
     let flag = match guard {
         DeleteGuard::NothingAlive => Some("only_if_nothing_alive"),
         DeleteGuard::AgentEnded => Some("only_if_agent_ended"),
-        DeleteGuard::NoTabs => Some("refuse_if_tabs_open"),
+        DeleteGuard::NoTabs | DeleteGuard::FailedRun { .. } => {
+            guard.refuse_if_tabs_open().then_some("refuse_if_tabs_open")
+        }
         DeleteGuard::Unconditional => None,
     };
     let (path, shown) = match flag {
@@ -349,7 +359,7 @@ pub(crate) fn command(session: &str, guard: DeleteGuard) -> Result<Command, Path
     Ok(Command::new(
         Work::Delete(guard),
         Method::Delete,
-        path,
+        with_failed_run(path, guard.failed_run())?,
         None,
         shown,
     ))
@@ -451,8 +461,8 @@ pub(crate) fn busy(key: &str, cx: &App) -> bool {
 /// program the Delete can stop. A filtered or truncated listing can omit an open session, so the
 /// pending label uses "Stopping…" if the program is unavailable.
 ///
-/// Environment Delete has no request guard, so its label follows the current session row, or says "Deleting…"
-/// when that row is gone.
+/// Environment Delete covers all the session's processes. Its label follows the current session row, or says
+/// "Deleting…" when that row is gone.
 pub(crate) fn in_flight(key: &str, cx: &App) -> Option<&'static str> {
     let work = outcome::in_flight(key, cx)?;
     let store = session::current_store(cx);
@@ -465,11 +475,13 @@ pub(crate) fn in_flight(key: &str, cx: &App) -> Option<&'static str> {
         _ => return None,
     };
     Some(match guard {
-        DeleteGuard::Unconditional | DeleteGuard::NoTabs => match row {
-            Some(row) if row.info.launch.is_shell() => "Stopping shell…",
-            Some(_) => "Stopping agent…",
-            None => "Stopping…",
-        },
+        DeleteGuard::Unconditional | DeleteGuard::NoTabs | DeleteGuard::FailedRun { .. } => {
+            match row {
+                Some(row) if row.info.launch.is_shell() => "Stopping shell…",
+                Some(_) => "Stopping agent…",
+                None => "Stopping…",
+            }
+        }
         DeleteGuard::AgentEnded => "Stopping tabs…",
         DeleteGuard::NothingAlive => "Deleting…",
     })
@@ -553,10 +565,11 @@ mod tests {
     /// Replace answered "still running", so the app could not end it at all. A terminal agent's Error is a program that
     /// never ran, so its row keeps the guards that refuse an agent started behind the user's back.
     ///
-    /// For a direct Error without tabs, Stop sends no agent guard. Delete asks unless confirmations are skipped,
-    /// guards against new tabs and says the agent may still run. Replace says the same, Restart's reason says the
-    /// agent failed, and an environment's Stop names the agent. A terminal agent's Error row keeps Stop's agent guard,
-    /// deletes under the nothing-alive guard and says it never started. An environment's Stop names nothing left to stop.
+    /// A cached direct Error may lack the run id. Require an explicit refusal for that case while still guarding
+    /// against new tabs independently. Delete asks unless confirmations are skipped and says the agent may still
+    /// run. Replace says the same, Restart's reason says the agent failed, and an environment's Stop names the agent.
+    /// A terminal agent's Error row keeps Stop's agent guard, deletes under the nothing-alive guard and says it never
+    /// started. An environment's Stop names nothing left to stop.
     #[test]
     fn a_direct_agents_error_row_does_not_promise_that_nothing_runs() {
         let error =
@@ -567,9 +580,15 @@ mod tests {
             .row();
         let terminal = session("a").agent_kind("claude").status(error).row();
 
-        assert!(!super::super::stop::guard(&direct).refuse_if_agent_running);
+        let stop = super::super::stop::guard(&direct);
+        assert!(!stop.refuse_if_agent_running);
+        assert!(stop.refuse_if_tabs_open);
+        assert_eq!(stop.failed_run, Some(FailedRun::Unknown));
         assert!(!shows_nothing_alive(&direct));
-        assert_eq!(guard(&direct), DeleteGuard::NoTabs);
+        assert_eq!(
+            command("a", guard(&direct)).unwrap().path().as_str(),
+            "/api/sessions/a?refuse_if_tabs_open=true&failed_run=unknown"
+        );
         assert_eq!(
             consequence(&direct),
             "The agent failed and may still be running; deleting kills it and discards the session:"
@@ -593,6 +612,7 @@ mod tests {
         );
 
         assert!(super::super::stop::guard(&terminal).refuse_if_agent_running);
+        assert_eq!(super::super::stop::guard(&terminal).failed_run, None);
         assert!(
             super::super::restart::menu_description(&terminal)
                 .accessible_name()

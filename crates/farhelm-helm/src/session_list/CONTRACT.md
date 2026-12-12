@@ -1,7 +1,7 @@
 +++
 summary = "The merged multi-host session list and helm-local viewer marks: whole-list serving with per-host truncation, the session cache, sort vocabulary and counts; seen stamps, timed mutes, blocked marks and their clearing, pins and manual order, session groups, read marks on session notifications (never sent to supervisors)."
 depends = ["crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api"]
-implements = ["session-list","session-status-row","notifications-notices","hosts-ui","session-identity","host-operation-waits","environments-containers","hosts-connection","notifications-alerts"]
+implements = ["session-list","session-status-row","destructive-consent","notifications-notices","hosts-ui","session-identity","host-operation-waits","environments-containers","hosts-connection","notifications-alerts"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/aggregate.rs"

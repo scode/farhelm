@@ -1967,7 +1967,7 @@ async fn stop_refuses_an_unconfirmed_start_and_leaves_it_for_delete() {
     assert_eq!(host_sockets, 0, "premise: no host, so no terminal to stop");
 
     let error = client
-        .stop_session_guarded(&id, false, false)
+        .stop_session_guarded(&id, false, false, None)
         .await
         .expect_err("Stop refuses the unconfirmed start");
     let message = format!("{error:#}");

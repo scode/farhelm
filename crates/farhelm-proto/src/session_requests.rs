@@ -165,7 +165,7 @@ pub struct ReplaceSessionBody {
     /// folder with a 409. Its `github_checkout` is `None`: the helm refuses a
     /// new managed checkout with a 400 before routing.
     pub with: Option<CreateSessionBody>,
-    /// The user saw nothing alive (R-9BG71). Take all three flags from
+    /// The user saw nothing alive (R-9BG71). Take all conditions from
     /// the same [`crate::DeleteGuard`] even if the listing changes.
     pub only_if_nothing_alive: bool,
     /// The user saw an ended agent and open terminal tabs.
@@ -174,6 +174,9 @@ pub struct ReplaceSessionBody {
     /// Omit false to preserve the existing Replace request when it needs no new check.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub refuse_if_tabs_open: bool,
+    /// Keep the failed run from the source warning through a YOLO answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed_run: Option<crate::FailedRun>,
 }
 
 /// `POST /api/browse-directory`: one bounded level of a folder on a host, for the launcher's folder check and its Browse

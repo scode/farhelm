@@ -143,10 +143,6 @@ consequences.
   ignores the supervisor's `screen_yolo` latch for Antigravity (ACP), leaving a green Guarded shield on rows and on
   prompt approval cards targeting an escalated session (borderline `highest`/`high`).
 
-- [`trailing-direct-agent-error-row-missing-ended-guard.md`](trailing-direct-agent-error-row-missing-ended-guard.md) —
-  Stop, Delete, and Replace on a direct-agent Error row omit the agent-ended guard (R-9BG71), so a newly restarted agent
-  can be killed unasked; module rule R-5939G names Stop only and cannot waive the product rule.
-
 - [`trailing-bulk-held-back-replace.md`](trailing-bulk-held-back-replace.md) — Bulk Restart/Replace can delete a session
   shown as excluded if its sandbox reconnects before the click takes effect.
 

@@ -28,7 +28,7 @@
 //!   Delete and the header's Stop, Clone and Delete give that reason ([`Environment::deleting`]), as does the line a
 //!   bulk action leaves on such a session, which it leaves out of its question and its batch ([`deleting_reason`]):
 //!   the old `being_deleted` and `deleting_reason`.
-//! - **The verb is frozen at the click** ([`Asked`]): Suspend, Resume or Stop and suspend, and Stop's two preconditions
+//! - **The verb is frozen at the click** ([`Asked`]): Suspend, Resume or Stop and suspend, and Stop's preconditions
 //!   as the clicked row showed them. The activity read and the question can outlast the click, and an answer given
 //!   after the phase changed (another viewer resumed it, say) still sends the captured verb, never a toggle of the new
 //!   phase.
@@ -639,8 +639,8 @@ pub(crate) fn resume(key: &str, host: i64, cx: &mut App) {
 }
 
 /// The command `asked` sends: `POST /api/hosts/{id}/suspend` or `/resume` ([`suspend_command`], [`resume_command`]),
-/// or `POST /api/sessions/{id}/stop-and-suspend` with both of Stop's preconditions spelled out, as an ordinary Stop
-/// sends them.
+/// or `POST /api/sessions/{id}/stop-and-suspend` with the same guards as an ordinary Stop, including the displayed
+/// failed run if any.
 pub(super) fn command(asked: &Asked) -> Result<Command, PathError> {
     Ok(match asked.verb {
         Verb::Suspend => suspend_command(asked.host)?,
@@ -649,7 +649,7 @@ pub(super) fn command(asked: &Asked) -> Result<Command, PathError> {
             Work::StopAndSuspend,
             Method::Post,
             ApiPath::api(&["sessions", &asked.key, "stop-and-suspend"])?,
-            // Two booleans always encode, so `json!` cannot fail here.
+            // Both booleans and the optional run string always encode.
             Some(json!(asked.guard)),
             "POST /api/sessions/[session]/stop-and-suspend",
         ),

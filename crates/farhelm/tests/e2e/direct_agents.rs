@@ -271,10 +271,10 @@ impl DirectViewer {
     }
 
     /// Like [`Self::attach`], but for a runtime that may still be adopting
-    /// its host (a Restart's replacement right after the Restart returned):
+    /// its host after Create or Restart:
     /// an attach refused as unavailable is asked again until it is
     /// accepted, within [`WAIT_SECS`]. The runtime refuses an attach until
-    /// it has restored its state, and nothing in the Restart's reply says
+    /// it has restored its state, and nothing in either reply says
     /// it has.
     async fn attach_once_served(&mut self, session: &str, channel: u32) {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(WAIT_SECS);
@@ -844,7 +844,9 @@ async fn a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over()
     )
     .await;
     let mut viewer = DirectViewer::connect(&h.sup).await;
-    viewer.attach(&session.id, 2).await;
+    // Create can reply before the runtime serves viewers. The first
+    // turn stays open at the gate even if we join it through replay.
+    viewer.attach_once_served(&session.id, 2).await;
     viewer
         .until("the first turn's marker", |viewer| {
             said(viewer.on(2)).contains("first-held")
@@ -1579,7 +1581,7 @@ async fn a_restart_whose_agent_cannot_continue_fails_and_withdraws_restart() {
             .into_iter()
             .find(|row| row.id == session.id)
             .expect("the failed row");
-        let SessionStatus::Error { detail } = &failed.status else {
+        let SessionStatus::Error { detail, .. } = &failed.status else {
             unreachable!("waited for Error");
         };
         assert!(
@@ -1740,6 +1742,146 @@ async fn a_named_create_resumes_the_named_conversation() {
 }
 
 // ---- Stop and Delete -------------------------------------------------------------
+
+/// A failed protocol session can still have a live agent. Restart it
+/// through a healthy launch and back into the same failure. Neither
+/// agent may be stopped or deleted from the first Error, even when the
+/// session, conversation and failure message all match again. A fresh
+/// action can stop the failed agent and delete it after it exits,
+/// including a tab the user agreed to close before it went unreadable.
+#[farhelm_testtrace::test]
+async fn a_failed_run_guard_spares_a_replacement_even_when_it_fails_the_same_way() {
+    use farhelm_proto::{DeleteGuard, FailedRun};
+
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    let session = create(&h, &fake, fake.launch(&[]), "text before-failure").await;
+    let id = &session.id;
+    wait_for_status(&h, id, SessionStatus::Idle).await;
+    // The agent answers initialize, then stays alive with no way to
+    // open the conversation the Restart carried over.
+    let fail = async || {
+        h.client
+            .restart_session_named(
+                id,
+                true,
+                Some(fake.launch(&["--no-resume", "--no-load"])),
+                None,
+                None,
+            )
+            .await
+            .expect("start a run that cannot continue");
+        let rows = wait_for_listing(
+            &h.client,
+            WAIT_SECS,
+            "a failed Restart with its run known",
+            |rows| {
+                rows.iter().any(|row| {
+                    &row.id == id && matches!(row.failed_run_guard(), Some(FailedRun::Id(_)))
+                })
+            },
+        )
+        .await;
+        let row = rows.into_iter().find(|row| &row.id == id).unwrap();
+        assert!(row.tabs.is_empty());
+        row
+    };
+    let first = fail().await;
+    let stale = first.failed_run_guard().unwrap();
+    // Every guard reports Conflict. Check which one fired so an
+    // unrelated refusal can't stand in for the guard under test.
+    let refuse = async |run, reasons: [&str; 2]| {
+        let before = processes_naming(&fake.marker);
+        assert_eq!(before.len(), 1, "the replacement is running");
+        let stop = h
+            .client
+            .stop_session_guarded(id, true, false, Some(run))
+            .await
+            .expect_err("refuse Stop");
+        let delete = h
+            .client
+            .delete_session_with(
+                id,
+                DeleteGuard::FailedRun {
+                    run,
+                    refuse_if_tabs_open: true,
+                },
+            )
+            .await
+            .expect_err("refuse Delete");
+        for (refusal, reason) in [stop, delete].into_iter().zip(reasons) {
+            let error = refusal
+                .downcast_ref::<SupervisorError>()
+                .expect("a supervisor refusal");
+            assert_eq!(error.kind(), ErrorKind::Conflict, "{error}");
+            assert!(
+                error.message().contains(reason),
+                "expected {reason:?} in {error}"
+            );
+        }
+        assert_eq!(
+            processes_naming(&fake.marker),
+            before,
+            "the same process survived"
+        );
+    };
+    h.client
+        .restart_session_named(id, true, Some(fake.launch(&[])), None, None)
+        .await
+        .expect("restart with a launch that can resume");
+    wait_for_status(&h, id, SessionStatus::Idle).await;
+    refuse(stale, ["different agent run"; 2]).await;
+
+    let current = fail().await;
+    let (SessionStatus::Error { detail: old, .. }, SessionStatus::Error { detail: new, .. }) =
+        (&first.status, &current.status)
+    else {
+        panic!("both Restarts failed");
+    };
+    assert_eq!(old, new);
+    assert_ne!(first.failed_run_guard(), current.failed_run_guard());
+    refuse(stale, ["different agent run"; 2]).await;
+    refuse(FailedRun::Unknown, ["can't identify"; 2]).await;
+
+    // A matching run does not waive the independent empty-tab check.
+    let tab = h
+        .client
+        .open_tab(id)
+        .await
+        .expect("open a tab after the listing");
+    let shell = crate::host_tabs::tab_host(&h.sup, id, &tab.id).await;
+    assert!(shell.child_root().is_some(), "the tab shell runs");
+    refuse(
+        current.failed_run_guard().unwrap(),
+        ["terminal tabs open", "1 terminal tab open"],
+    )
+    .await;
+    assert!(shell.child_root().is_some(), "the tab shell survived");
+    h.client
+        .close_tab(id, &tab.id)
+        .await
+        .expect("close the tab");
+    h.client
+        .stop_session_guarded(id, true, false, current.failed_run_guard())
+        .await
+        .expect("the fresh action may stop this failed agent");
+    assert!(processes_naming(&fake.marker).is_empty(), "the agent ended");
+    // This time the user saw a tab. A matching run authorizes Delete
+    // even after the tab's host stops answering its runtime (R-JTD92).
+    let tab = h.client.open_tab(id).await.expect("open a tab after Stop");
+    let shown = wait_for_status(&h, id, current.status.clone()).await;
+    assert!(shown.tabs.iter().any(|listed| listed.id == tab.id));
+    let shell = crate::host_tabs::tab_host(&h.sup, id, &tab.id).await;
+    assert!(shell.child_root().is_some(), "the tab shell runs");
+    crate::host_tabs::make_tab_unreadable(&shell).await;
+    let pid = crate::host_terminals::host_process(shell.socket()).expect("the tab host still runs");
+    h.client
+        .delete_session_with(id, DeleteGuard::for_session(&shown))
+        .await
+        .expect("the same failed run is still deletable after Stop");
+    assert!(process_is_gone(pid), "Delete ended the unreadable tab host");
+    assert!(h.client.list_sessions().await.unwrap().sessions.is_empty());
+}
 
 /// Spec (R-5JTFV, plan "final transcript viewable after exit/Stop"): Stop
 /// ends the agent, the session lists as exited, and a viewer attaching

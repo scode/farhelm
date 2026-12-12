@@ -1005,6 +1005,42 @@ fn add_tab_before_marked_action(cx: &mut gpui::App) {
     assert_eq!(tab_count(cx), 1);
 }
 
+/// The same agent failing twice in a row can leave the bulk Delete question word for word unchanged. The
+/// earlier answer still cannot authorize the new run. Only a press after presentation sends its id, and the
+/// warning already covers all tabs.
+#[gpui::test]
+fn a_new_failed_run_requires_a_fresh_bulk_answer_even_with_identical_words(
+    cx: &mut TestAppContext,
+) {
+    let first = "ab".repeat(16);
+    let second = "cd".repeat(16);
+    let row = |run: &str| (session("a").failed_direct(run), 1);
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[row(&first)], false));
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    test_support::click(cx, DELETE_ID);
+    show_next_frame(cx);
+    assert_eq!(question_rows(cx), ["a"]);
+    let words = status_words(cx, "a");
+    assert!(words.iter().any(|word| word.contains("Error")), "{words:?}");
+    let position = test_support::center(cx, "prompt-confirm");
+
+    push(&mut fake, &["a"], &[row(&second)], cx);
+    assert_eq!(status_words(cx, "a"), words);
+    // The listeners for the second run have been drawn. The user has only seen the first question.
+    cx.update(|window, cx| test_support::click_before_redraw(position, window, cx));
+    test_support::settle(cx);
+    assert!(lifecycle(fake.commands()).0.is_empty());
+    assert_eq!(question_rows(cx), ["a"]);
+
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    assert_eq!(
+        owned(&lifecycle(fake.commands()).0),
+        [delete(&format!("/api/sessions/a?failed_run={second}"))]
+    );
+}
+
 /// Why this matters: R-G7ACS: "An accepted changed target rewords the question and replaces its opening; authoritative
 /// disappearance can remove a target, while a filtered, partial, failed or non-authoritative omission cannot", and
 /// "answer-time admission may only remove targets that have stopped being displayed or marked"; the old spec's "Delete

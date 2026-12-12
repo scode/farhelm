@@ -3074,8 +3074,8 @@ pub(crate) fn invalid_request(message: String) -> anyhow::Error {
 
 /// Route Stop to the owning host, leaving the agent terminal viewable and
 /// closing the session's terminal tabs. Approval of an agent-requested Stop
-/// authorizes stopping the agent and closing tabs, so that path passes
-/// `false` for both guards.
+/// authorizes stopping the agent and closing tabs. It names no failed
+/// run and passes no liveness conditions.
 ///
 /// Shared verbatim between [`stop_session`] below and the agent relay's
 /// `Stop` verb (`agent_requests::HelmAgentRequests::handle`): both need
@@ -3086,10 +3086,14 @@ pub(crate) fn invalid_request(message: String) -> anyhow::Error {
 pub(crate) async fn do_stop_session(
     state: &AppState,
     key: &store::SessionKey,
-    refuse_if_tabs_open: bool,
-    refuse_if_agent_running: bool,
+    request: farhelm_proto::SessionStopRequest,
     agent_connection: Option<u64>,
 ) -> anyhow::Result<farhelm_proto::SessionStopOutcome> {
+    if request.failed_run.is_some() && request.refuse_if_agent_running {
+        return Err(invalid_request(
+            "Stop cannot ask for both a failed run and an ended agent".into(),
+        ));
+    }
     let (_claim, client) = route_active_session(state, key).await?;
     if agent_connection.is_some_and(|expected| expected != client.connection_id()) {
         return Err(anyhow::Error::new(SupervisorError::helm(
@@ -3100,8 +3104,9 @@ pub(crate) async fn do_stop_session(
     let outcome = client
         .stop_session_guarded(
             &key.session_id,
-            refuse_if_tabs_open,
-            refuse_if_agent_running,
+            request.refuse_if_tabs_open,
+            request.refuse_if_agent_running,
+            request.failed_run,
         )
         .await?;
     // A stopped agent is no longer blocked on anything (R-KAMR0).
@@ -3137,15 +3142,7 @@ pub(crate) async fn stop_session(
             Ok(key) => key,
             Err(error) => return http_error(error),
         };
-        match do_stop_session(
-            &state,
-            &key,
-            request.refuse_if_tabs_open,
-            request.refuse_if_agent_running,
-            None,
-        )
-        .await
-        {
+        match do_stop_session(&state, &key, request, None).await {
             Ok(outcome) => axum::Json(outcome).into_response(),
             Err(e) => http_error(e),
         }
@@ -3997,9 +3994,9 @@ pub(crate) async fn within_host_read_bound_until<T>(
 
 /// The query string of `DELETE /api/sessions/{id}`.
 ///
-/// The desktop app takes the first three flags from the row it showed
+/// The desktop app takes the preconditions from the row it showed
 /// (R-9BG71), even with confirmations skipped. Forward every requested
-/// check as one [`farhelm_proto::DeleteGuard`]. Omitting all three asks
+/// check as one [`farhelm_proto::DeleteGuard`]. Omitting them all asks
 /// for unconditional deletion. Environment deletion separately requires
 /// one of the explicit confirmations below.
 #[derive(Debug, Default, Deserialize)]
@@ -4010,6 +4007,9 @@ pub(crate) struct DeleteQuery {
     only_if_agent_ended: bool,
     #[serde(default)]
     refuse_if_tabs_open: bool,
+    /// Required for a direct Error even on a connected environment's
+    /// session Delete, where the warning covers every tab.
+    failed_run: Option<farhelm_proto::FailedRun>,
     /// The caller showed the warned whole-environment confirmation (offered
     /// when the environment's own Farhelm cannot be asked). Omission must not
     /// let an ordinary session Delete destroy a machine.
@@ -4024,6 +4024,34 @@ pub(crate) struct DeleteQuery {
     /// about.
     #[serde(default)]
     delete_environment_session: bool,
+}
+
+/// Delete and Replace use the same consent. A displayed direct Error
+/// authorizes stopping that run even if live. Reject a request also
+/// claiming the agent must have ended instead of dropping either check.
+fn delete_guard(
+    only_if_nothing_alive: bool,
+    only_if_agent_ended: bool,
+    refuse_if_tabs_open: bool,
+    failed_run: Option<farhelm_proto::FailedRun>,
+) -> anyhow::Result<farhelm_proto::DeleteGuard> {
+    use farhelm_proto::DeleteGuard;
+    if let Some(run) = failed_run {
+        if only_if_nothing_alive || only_if_agent_ended {
+            return Err(invalid_request(
+                "A request cannot ask for both a failed run and an ended agent".into(),
+            ));
+        }
+        return Ok(DeleteGuard::FailedRun {
+            run,
+            refuse_if_tabs_open,
+        });
+    }
+    Ok(DeleteGuard::from_flags(
+        only_if_nothing_alive,
+        only_if_agent_ended,
+        refuse_if_tabs_open,
+    ))
 }
 
 /// `DELETE /api/sessions/{id}` — remove a session and all its stored state
@@ -4063,11 +4091,15 @@ pub(crate) async fn delete_session(
         Ok(key) => key,
         Err(error) => return http_error(error),
     };
-    let guard = farhelm_proto::DeleteGuard::from_flags(
+    let guard = match delete_guard(
         query.only_if_nothing_alive,
         query.only_if_agent_ended,
         query.refuse_if_tabs_open,
-    );
+        query.failed_run,
+    ) {
+        Ok(guard) => guard,
+        Err(error) => return http_error(error),
+    };
     if query.delete_environment_session {
         if query.delete_sandbox {
             return http_error(invalid_request(
@@ -4075,10 +4107,10 @@ pub(crate) async fn delete_session(
                     .into(),
             ));
         }
-        // Delete-or-seal cannot enforce a guard on the agent or tabs.
-        // As for whole-environment Delete, refuse a guarded request
-        // before denying a card or asking the supervisor.
-        if guard != farhelm_proto::DeleteGuard::Unconditional {
+        // The environment warning covers the program and every tab.
+        // Only the displayed failed run can qualify that consent. Refuse
+        // ordinary liveness flags before denying a card or asking the host.
+        if query.only_if_nothing_alive || query.only_if_agent_ended || query.refuse_if_tabs_open {
             return http_error(sandbox::user_only_delete());
         }
     }
@@ -4115,7 +4147,8 @@ pub(crate) async fn delete_session(
     let response = within_host_reply_bound_saying(
         async move {
             let result = if environment {
-                sandbox::delete_environment_session(&request_state, &delete_key).await
+                sandbox::delete_environment_session(&request_state, &delete_key, query.failed_run)
+                    .await
             } else {
                 do_delete_session(&request_state, &delete_key, guard, None).await
             };
@@ -4701,7 +4734,8 @@ pub(crate) struct ReplaceReq {
     /// (`only_if_nothing_alive` if the source is no longer listed). A refusal
     /// lands in the existing "the replacement was created, the source could
     /// not be deleted, both sessions exist" reply. Nothing is rolled back.
-    /// A batch also checks the drawn guard before creating.
+    /// A batch also checks the drawn guard before creating. Every Replace
+    /// checks a failed run on that read, including a single Replace with.
     #[serde(default)]
     only_if_nothing_alive: bool,
     /// An agent restart invalidates consent that covered only tabs.
@@ -4711,6 +4745,9 @@ pub(crate) struct ReplaceReq {
     /// during creation must still prevent deletion of the source.
     #[serde(default)]
     refuse_if_tabs_open: bool,
+    /// Keep the displayed failure through both the live source check
+    /// and the later Delete. The run can change during creation (R-QT4W7).
+    failed_run: Option<farhelm_proto::FailedRun>,
 }
 
 /// One replace: a fresh session with the source's cwd, title, and agent
@@ -4930,7 +4967,12 @@ async fn replace_session_inner(
     // Avoid asking about YOLO if the original host's list already rules
     // out Replace, even for a filtered-out row. The list can lag the
     // agent's final conversation report (see R-M429Y for the supervisor checks).
-    if bulk && let Some(reason) = source.bulk_replace_refusal(Some(guard)) {
+    let refusal = if bulk {
+        source.bulk_replace_refusal(Some(guard))
+    } else {
+        guard.failed_run_refusal(&source)
+    };
+    if let Some(reason) = refusal {
         return Err(SupervisorError::helm(ErrorKind::Conflict, reason.to_owned()).into());
     }
     // "Replace with" keeps the source's folder as well as its host, so the
@@ -5226,16 +5268,21 @@ pub(crate) async fn replace_session(
             Ok(key) => key,
             Err(error) => return http_error(error),
         };
+        let guard = match delete_guard(
+            req.only_if_nothing_alive,
+            req.only_if_agent_ended,
+            req.refuse_if_tabs_open,
+            req.failed_run,
+        ) {
+            Ok(guard) => guard,
+            Err(error) => return http_error(error),
+        };
         match do_replace_session(
             &request_state,
             &key,
             req.intent_key,
             req.with,
-            farhelm_proto::DeleteGuard::from_flags(
-                req.only_if_nothing_alive,
-                req.only_if_agent_ended,
-                req.refuse_if_tabs_open,
-            ),
+            guard,
             req.confirm_yolo,
             req.bulk,
         )

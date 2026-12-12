@@ -170,6 +170,15 @@ impl Fixture {
         self.status = status;
         self
     }
+
+    /// Two direct runs can fail with identical status text. Keep every displayed field fixed while varying the
+    /// opaque id so a test can distinguish a frozen guard from one recomputed on a later listing.
+    pub(crate) fn failed_direct(self, run: &str) -> Self {
+        self.agent_kind("antigravity-acp").status(json!({
+            "state": "error", "detail": "protocol failed", "failed_run": run
+        }))
+    }
+
     pub(crate) fn created(mut self, created: i64) -> Self {
         self.created = created;
         self

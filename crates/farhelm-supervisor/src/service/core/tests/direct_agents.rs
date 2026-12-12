@@ -487,24 +487,229 @@ fn an_agent_launch_record_round_trips_and_refuses_other_formats() {
     assert!(AgentLaunchRecord::decode("farhelm launch agent-host 1\nsocket abcd2345\n").is_err());
 }
 
+/// Reload a failed start without involving a real scope manager.
+async fn open_failed_start(state: &StateDir) -> Arc<Supervisor> {
+    Supervisor::new_with_seams(
+        state.path(),
+        dummy_exe(),
+        SupervisorTimeouts::default(),
+        scopeless_seams(),
+    )
+    .await
+    .unwrap()
+}
+
+/// The shim can leave a durable Error after a host started. Clearing
+/// the address instead models a checkout retained before that point.
+fn failed_direct_row(socket: &Path) -> crate::store::StoredSession {
+    let mut row = super::host_terminals::host_row("s1", socket);
+    row.terminal_kind = crate::store::TerminalKind::AgentHost;
+    row.launch = named_test_launch();
+    let SessionLaunch::Agent {
+        selection,
+        start,
+        resume,
+        ..
+    } = &mut row.launch
+    else {
+        unreachable!("an agent launch");
+    };
+    selection.harness = LaunchHarness::AntigravityAcp;
+    *start = vec!["agy".into(), "acp".into()];
+    *resume = None;
+    row.generation = 1;
+    row.outcome = LastOutcome::Error {
+        detail: "host refused".into(),
+    };
+    row
+}
+
+/// A create refused after checkout allocation leaves an Error with
+/// no host. Keep that row deletable across a reload. A missing or stale
+/// identity must still refuse, even on the last-session Delete where
+/// the refusal has to precede the durable seal.
+#[farhelm_testtrace::test]
+async fn a_retained_direct_start_failure_is_deletable_only_with_the_shown_attempt() {
+    use super::host_terminals::control_reply;
+    use crate::service::status::entry_info;
+    use farhelm_proto::{DeleteGuard, FailedRun};
+
+    let state = StateDir::new();
+    let sup = open_failed_start(&state).await;
+    let mut row = failed_direct_row(&state.path().join("unused"));
+    row.terminal_address.clear();
+    sup.store.insert_session(row.clone(), None).await.unwrap();
+    sup.publish_retained_stored_session(&row, false).await;
+    let shown = entry_info(&sup.sessions.lock().await["s1"]);
+    assert!(matches!(shown.failed_run_guard(), Some(FailedRun::Id(_))));
+    drop(sup);
+
+    let sup = open_failed_start(&state).await;
+    let entry = sup.sessions.lock().await["s1"].clone();
+    assert!(entry.direct.is_none() && entry.terminal.is_none());
+    assert_eq!(shown.status, entry_info(&entry).status);
+    row.generation += 1;
+    let other = super::super::direct_agents::retained_failure(&row).unwrap();
+    assert_ne!(Some(other), shown.failed_run_guard());
+    assert_refuses_seal(&sup, other).await;
+    let reply = control_reply(
+        &sup,
+        ControlMsg::DeleteSession {
+            req_id: 2,
+            session_id: row.id,
+            guard: DeleteGuard::for_session(&shown),
+            refuse_if_agent_request_in_flight: false,
+            bulk_replace: false,
+        },
+    )
+    .await;
+    assert!(
+        matches!(reply, ControlMsg::SessionDeleted { .. }),
+        "{reply:?}"
+    );
+    assert!(sup.store.session("s1").await.unwrap().is_none());
+}
+
+/// Both refusals have to precede the count that could seal this
+/// environment. Tell a missing identity apart from another attempt.
+async fn assert_refuses_seal(sup: &Arc<Supervisor>, other: farhelm_proto::FailedRun) {
+    use farhelm_proto::FailedRun;
+    for run in [FailedRun::Unknown, other] {
+        let reply = super::host_terminals::control_reply(
+            sup,
+            ControlMsg::DeleteSessionOrSeal {
+                req_id: 1,
+                session_id: "s1".into(),
+                failed_run: Some(run),
+            },
+        )
+        .await;
+        assert!(
+            matches!(
+                &reply,
+                ControlMsg::Error {
+                    kind: ErrorKind::Conflict,
+                    message,
+                    ..
+                } if message.contains(if run == FailedRun::Unknown {
+                    "can't identify"
+                } else {
+                    "different agent run"
+                })
+            ),
+            "{reply:?}"
+        );
+        assert!(!sup.store.is_sealed().await.unwrap());
+        assert!(sup.store.session("s1").await.unwrap().is_some());
+    }
+}
+
+/// A shim failure can outlive the host that ran it. Reload and a
+/// failed Delete both reopen the socket with no adopted core. Once
+/// the runtime proves the host gone, a fresh action can finish cleanup.
+#[farhelm_testtrace::test]
+async fn a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone() {
+    use super::host_terminals::control_reply;
+    use crate::service::status::entry_info;
+    use farhelm_proto::{DeleteGuard, FailedRun};
+
+    let state = StateDir::new();
+    let sup = open_failed_start(&state).await;
+    let name = crate::hosts::HostName::random().unwrap();
+    let socket = name.socket_in(&crate::hosts::agents_dir(state.path()));
+    let row = failed_direct_row(&socket);
+    let other = super::super::direct_agents::failed_attempt(&row.id, row.generation);
+    sup.store.insert_session(row, None).await.unwrap();
+    drop(sup);
+
+    let sup = open_failed_start(&state).await;
+    let entry = sup.sessions.lock().await["s1"].clone();
+    let handle = entry.direct.as_ref().unwrap();
+    assert_eq!(handle.socket(), socket);
+    assert!(!socket.exists());
+    until(handle, "the missing socket at reload", |s| s.host_missing()).await;
+    assert!(handle.status().core.is_none());
+    let shown = entry_info(&entry);
+    assert!(shown.terminal_missing);
+    assert!(matches!(shown.failed_run_guard(), Some(FailedRun::Id(_))));
+    assert_ne!(shown.failed_run_guard(), Some(other));
+    assert_refuses_seal(&sup, other).await;
+
+    let stopped = control_reply(
+        &sup,
+        ControlMsg::StopSession {
+            req_id: 2,
+            session_id: "s1".into(),
+            failed_run: shown.failed_run_guard(),
+            refuse_if_tabs_open: true,
+            refuse_if_agent_running: false,
+        },
+    )
+    .await;
+    assert!(
+        matches!(stopped, ControlMsg::SessionStopped { .. }),
+        "{stopped:?}"
+    );
+    assert_eq!(entry_info(&entry).status, shown.status);
+
+    // Refuse the final write, after Delete has closed the runtime.
+    let db = || rusqlite::Connection::open(state.path().join("supervisor.db")).unwrap();
+    db().execute_batch(
+        "CREATE TRIGGER refuse_delete BEFORE DELETE ON sessions \
+         BEGIN SELECT RAISE(ABORT, 'refused row removal'); END;",
+    )
+    .unwrap();
+    let delete = |info| ControlMsg::DeleteSession {
+        req_id: 3,
+        session_id: "s1".into(),
+        guard: DeleteGuard::for_session(info),
+        refuse_if_agent_request_in_flight: false,
+        bulk_replace: false,
+    };
+    let refused = control_reply(&sup, delete(&shown)).await;
+    assert!(
+        matches!(&refused, ControlMsg::Error { message, .. }
+        if message.contains("refused row removal")),
+        "{refused:?}"
+    );
+    assert!(handle.is_closed());
+    db().execute_batch("DROP TRIGGER refuse_delete").unwrap();
+    let reopened = sup.sessions.lock().await["s1"].clone();
+    let fresh = reopened.direct.as_ref().unwrap();
+    assert_ne!(fresh, handle);
+    until(fresh, "the missing socket after teardown", |s| {
+        s.host_missing()
+    })
+    .await;
+    let retry = entry_info(&reopened);
+    assert_eq!(retry.status, shown.status);
+    let deleted = control_reply(&sup, delete(&retry)).await;
+    assert!(
+        matches!(deleted, ControlMsg::SessionDeleted { .. }),
+        "{deleted:?}"
+    );
+    assert!(sup.store.session("s1").await.unwrap().is_none());
+}
+
 /// Why: the observers (the tick, a listing, reload) record exits and
 /// decide `Unknown` from a session's terminal evidence. A direct agent's
-/// evidence comes from its runtime, and a runtime that cannot read its
-/// host, or that a Restart has just closed, must conclude nothing, or the
-/// observer would record an exit for an agent that may be running.
+/// runtime losing its connection or closing for Restart must never
+/// make the observer infer an exit for an agent that may be running.
 ///
-/// Specified: an exit the core recorded is a dead owned terminal with its
-/// code; a gone host is absent; a connected runtime with a core is a live
-/// owned terminal; connecting, unavailable, closed, and connected without
-/// a core are unattributed.
+/// A witnessed exit and its code survive reconnects. A transient loss
+/// still lets a verb rely on that exit. A permanent refusal leaves it
+/// useful only to the observer and the launch's hold wait. Without an
+/// exit, only a connected core or a gone host settles liveness.
 #[farhelm_testtrace::test]
 fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() {
     use crate::direct_agent::DirectStatus;
     use crate::direct_agent::checkpoint::ExitV1;
     use crate::direct_agent::driver::DriverPhase;
-    use crate::direct_agent::runtime::{CoreStatus, Link};
+    use crate::direct_agent::runtime::{CoreStatus, Link, Stopped};
+    use crate::service::core::direct_agents::{direct_agent_running, direct_restart_may_stop};
     use crate::service::status::{OwnedTerminal, TerminalEvidence, direct_evidence};
     let core = |exit: Option<ExitV1>| CoreStatus {
+        run_id: None,
         phase: DriverPhase::Ready,
         turn: None,
         waiting: false,
@@ -516,19 +721,46 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
         ended_before_opening: false,
     };
     let status = |link: Link, core: Option<CoreStatus>| DirectStatus { link, core };
+    let exited = Some(core(Some(ExitV1 {
+        code: Some(3),
+        signal: None,
+    })));
+    let dead = TerminalEvidence::Owned(OwnedTerminal {
+        dead: true,
+        exit_code: Some(3),
+    });
     assert_eq!(
-        direct_evidence(&status(
-            Link::Connected,
-            Some(core(Some(ExitV1 {
-                code: Some(3),
-                signal: None
-            })))
-        )),
-        TerminalEvidence::Owned(OwnedTerminal {
-            dead: true,
-            exit_code: Some(3)
-        })
+        direct_evidence(&status(Link::Connected, exited.clone())),
+        dead
     );
+    let retrying = Link::Unavailable {
+        reason: "unreadable".into(),
+        stopped: None,
+        run_id: None,
+    };
+    let transient = status(retrying.clone(), exited.clone());
+    assert_eq!(direct_evidence(&transient), dead);
+    assert_eq!(direct_agent_running(&transient), Some(false));
+
+    let refused = status(
+        Link::Unavailable {
+            reason: "the host belongs to another session".into(),
+            stopped: Some(Stopped::Foreign),
+            run_id: None,
+        },
+        exited,
+    );
+    assert_eq!(direct_evidence(&refused), dead);
+    assert_eq!(direct_agent_running(&refused), None);
+    let error =
+        direct_restart_may_stop(Some(&refused)).expect_err("a foreign host refuses Restart");
+    assert_eq!(error.kind, ErrorKind::Conflict);
+    assert!(
+        error.message.contains("leaves that host running"),
+        "{}",
+        error.message
+    );
+
     assert_eq!(
         direct_evidence(&status(Link::Gone, None)),
         TerminalEvidence::Absent
@@ -540,14 +772,7 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
             exit_code: None
         })
     );
-    for link in [
-        Link::Connecting,
-        Link::Unavailable {
-            reason: "unreadable".into(),
-            stopped: None,
-        },
-        Link::Closed,
-    ] {
+    for link in [Link::Connecting, retrying, Link::Closed] {
         assert_eq!(
             direct_evidence(&status(link.clone(), Some(core(None)))),
             TerminalEvidence::Unattributed,
@@ -572,6 +797,7 @@ fn a_direct_agent_s_yolo_latch_is_the_listing_s_yolo_marker() {
     use crate::direct_agent::driver::DriverPhase;
     use crate::direct_agent::runtime::{CoreStatus, Link};
     let core = |yolo_latched| CoreStatus {
+        run_id: None,
         phase: DriverPhase::Ready,
         turn: None,
         waiting: false,
@@ -1023,6 +1249,142 @@ fn any_kill(ops: &std::sync::Mutex<Vec<crate::scope::ScopeOp>>) -> bool {
 
 // ---- A host the runtime stopped retrying ------------------------------------------
 
+/// A shim failure outlives the shim. If a new supervisor can't read the
+/// checkpoint, the recorded Error still has to let the user delete that
+/// host. A foreign host or a later launch at the recorded address must
+/// never supply the missing identity. Stop should explain each refusal.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unreadable_checkpoint()
+{
+    use super::host_terminals::control_reply;
+    use crate::direct_agent::runtime::tests::{
+        agent_host_answers, agent_host_ended, agent_host_in,
+    };
+    use crate::direct_agent::runtime::{Link, Stopped, run_digest};
+    use crate::hosts::agent_client::AgentConnection;
+    use crate::hosts::client::ClientDeadlines;
+    use crate::service::core::direct_agents::AgentLaunchRecord;
+    use crate::service::status::entry_info;
+    use farhelm_proto::{DeleteGuard, FailedRun};
+
+    for (owner, generation, cause, remedy) in [
+        (
+            "s1",
+            1,
+            Stopped::NewerCheckpoint,
+            "update Farhelm on this host",
+        ),
+        ("s2", 1, Stopped::Foreign, "leaves that host running"),
+        ("s1", 2, Stopped::Unusable, "deletion is blocked"),
+    ] {
+        let state = StateDir::new();
+        let sup = open_failed_start(&state).await;
+        let socket = agent_host_in(
+            state.path(),
+            owner,
+            generation,
+            "exit 127",
+            b"FHDA\x00\x09from the future".to_vec(),
+        )
+        .await;
+        let row = failed_direct_row(&socket);
+        // Delete ends hosts through their launch records. Plant the
+        // record too so a successful reply has to end the real host.
+        let artifacts = LaunchArtifacts::for_launch(state.path(), &row.id, row.generation);
+        std::fs::create_dir_all(artifacts.host().parent().unwrap()).unwrap();
+        std::fs::write(
+            artifacts.host(),
+            AgentLaunchRecord {
+                socket: crate::hosts::HostName::parse(&row.terminal_address).unwrap(),
+                // An already-ended starter, as on reload after launch.
+                starter: crate::hosts::HostProcess {
+                    pid: std::process::id(),
+                    start: 0,
+                },
+            }
+            .encode(),
+        )
+        .unwrap();
+        sup.store.insert_session(row, None).await.unwrap();
+        drop(sup);
+
+        let sup = open_failed_start(&state).await;
+        let entry = sup.sessions.lock().await["s1"].clone();
+        let runtime = entry.direct.as_ref().unwrap();
+        until(
+            runtime,
+            "the permanent refusal",
+            |s| matches!(s.link, Link::Unavailable { stopped: Some(why), .. } if why == cause),
+        )
+        .await;
+        assert!(runtime.status().core.is_none());
+        let shown = entry_info(&entry);
+        assert!(
+            matches!(&shown.status, SessionStatus::Error { detail, .. } if detail == "host refused")
+        );
+        let (connection, info) = AgentConnection::connect_with(&socket, ClientDeadlines::default())
+            .await
+            .expect("the refused host answers");
+        drop(connection);
+        let verified = cause == Stopped::NewerCheckpoint;
+        if verified {
+            let expected = run_digest(b"agent-host\0", &info.tag);
+            assert_eq!(shown.failed_run_guard(), Some(expected));
+            assert_refuses_seal(&sup, FailedRun::Id([0; 16])).await;
+        } else {
+            assert_eq!(shown.failed_run_guard(), Some(FailedRun::Unknown));
+        }
+        let stop = control_reply(
+            &sup,
+            ControlMsg::StopSession {
+                req_id: 2,
+                session_id: shown.id.clone(),
+                failed_run: shown.failed_run_guard(),
+                refuse_if_tabs_open: true,
+                refuse_if_agent_running: false,
+            },
+        )
+        .await;
+        assert!(
+            matches!(&stop, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
+                if message.contains(remedy) && !message.contains("try again")
+                    && (!verified || !message.contains("deletion is blocked"))),
+            "{stop:?}"
+        );
+        assert!(agent_host_answers(&socket).await);
+        let delete = control_reply(
+            &sup,
+            ControlMsg::DeleteSession {
+                req_id: 3,
+                session_id: shown.id.clone(),
+                guard: DeleteGuard::for_session(&shown),
+                refuse_if_agent_request_in_flight: false,
+                bulk_replace: false,
+            },
+        )
+        .await;
+        if verified {
+            assert!(
+                matches!(delete, ControlMsg::SessionDeleted { .. }),
+                "{delete:?}"
+            );
+            assert!(sup.store.session("s1").await.unwrap().is_none());
+            assert!(agent_host_ended(&socket).await);
+        } else {
+            assert!(
+                matches!(&delete, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
+                    if message.contains("can't identify")),
+                "{delete:?}"
+            );
+            assert!(sup.store.session("s1").await.unwrap().is_some());
+            assert!(agent_host_answers(&socket).await);
+            sup.end_agent_host(&socket, owner)
+                .await
+                .expect("end the test host");
+        }
+    }
+}
+
 /// Why: a runtime that stopped retrying its host will never say whether its
 /// agent runs, and for a checkpoint this build cannot read R-HADPJ promises
 /// the host is left running and untouched: a newer Farhelm's agent may
@@ -1039,7 +1401,8 @@ fn any_kill(ops: &std::sync::Mutex<Vec<crate::scope::ScopeOp>>) -> bool {
 /// signalled, the host still answers with its original checkpoint, the row
 /// keeps its generation, and the runtime is not replaced. A host of this
 /// session unusable for another reason (no checkpoint) is refused naming
-/// only deleting the session; the other causes' wording is
+/// only deleting the session, qualified for a recorded Error that lacks
+/// an identified run. The other causes' wording is
 /// `a_refusal_offers_delete_exactly_where_delete_ends_the_host`'s.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
@@ -1104,10 +1467,12 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
         link: Link::Unavailable {
             reason: "the host holds no checkpoint".into(),
             stopped: Some(Stopped::Unusable),
+            run_id: None,
         },
         core: None,
     };
     let refused = direct_restart_may_stop(Some(&unusable)).expect_err("refused");
+    assert_eq!(unusable.run_id(), None);
     assert_eq!(refused.kind, ErrorKind::Conflict);
     assert!(
         refused.message.contains("the host holds no checkpoint")
@@ -1140,6 +1505,7 @@ fn restart_refuses_a_runtime_that_cannot_tell_yet() {
     use crate::direct_agent::runtime::{CoreStatus, Link};
     use crate::service::core::direct_agents::direct_restart_may_stop;
     let core = CoreStatus {
+        run_id: None,
         phase: DriverPhase::Ready,
         turn: None,
         waiting: false,
@@ -1161,6 +1527,7 @@ fn restart_refuses_a_runtime_that_cannot_tell_yet() {
         Link::Unavailable {
             reason: "the connection was lost".into(),
             stopped: None,
+            run_id: None,
         },
     ] {
         let refused =
@@ -1185,7 +1552,8 @@ fn restart_refuses_a_runtime_that_cannot_tell_yet() {
 /// wrote, naming updating Farhelm only; a host whose tag is not this
 /// session's, quoting its reason and saying Farhelm leaves that host
 /// running, with no way out; any other host that stopped the runtime,
-/// quoting its reason and naming deleting the session only. None says
+/// quoting its reason and naming deleting the session only, with the
+/// exception for an Error that lacks an identified run. None says
 /// "restart Farhelm" or "try again". A connecting or retrying runtime is
 /// refused with "try again shortly".
 #[farhelm_testtrace::test]
@@ -1198,6 +1566,7 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
         unreadable_direct_stop_refusal(&status(Link::Unavailable {
             reason: reason.into(),
             stopped: Some(stopped),
+            run_id: None,
         }))
     };
     let newer = refusal(
@@ -1238,6 +1607,7 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
         "{unusable}"
     );
     assert!(!unusable.contains("Farhelm"), "{unusable}");
+    assert!(unusable.contains("deletion is blocked"), "{unusable}");
     for refusal in [&newer, &newer_tag, &foreign, &unusable] {
         assert!(refusal.contains("nothing was stopped"), "{refusal}");
         assert!(!refusal.contains("restart Farhelm"), "{refusal}");
@@ -1248,6 +1618,7 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
         Link::Unavailable {
             reason: "the connection was lost".into(),
             stopped: None,
+            run_id: None,
         },
     ] {
         assert!(
@@ -1382,6 +1753,7 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
             link: Link::Unavailable {
                 reason,
                 stopped: Some(stopped),
+                run_id: None,
             },
             core: None,
         };
@@ -1414,7 +1786,8 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
 /// runtime reopened, the entry carries the claimed generation, its runtime
 /// adopts the previous host, and the conversation it reports is stored in
 /// the row; a supervisor started afterwards adopts the same host, connected
-/// and idle, rather than refusing it.
+/// and idle, rather than refusing it. A consent check must also see
+/// the same run across both adoptions despite the newer row generation.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_generation() {
@@ -1434,6 +1807,10 @@ async fn a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_genera
 
     // What a Restart does up to a definitive spawn failure: claim the next
     // generation, close the runtime, fail, and put the previous run back.
+    let run = runtime
+        .status()
+        .run_id()
+        .expect("identified the first launch");
     let claim = match stored
         .sup
         .store
@@ -1484,6 +1861,7 @@ async fn a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_genera
     stored.sup.commit_direct_conversation(&entry).await;
     let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
     assert_eq!(row.generation, 2);
+    assert_eq!(reopened.status().run_id(), Some(run));
     assert_eq!(
         row.captured_conversation.as_deref(),
         Some("s1"),
@@ -1507,6 +1885,7 @@ async fn a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_genera
         |status| status.link == Link::Connected && status.session_status() == SessionStatus::Idle,
     )
     .await;
+    assert_eq!(adopted.status().run_id(), Some(run));
     adopted.close();
     sup.end_agent_host(&socket, &id)
         .await

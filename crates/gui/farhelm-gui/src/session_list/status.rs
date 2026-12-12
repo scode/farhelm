@@ -434,7 +434,7 @@ pub(crate) fn ended_words(row: &SessionRow, unknown_code: bool) -> Option<EndedW
             words: "Interrupted".to_owned(),
             host: None,
         }),
-        SessionStatus::Error { detail } => Some(EndedWords {
+        SessionStatus::Error { detail, .. } => Some(EndedWords {
             kind: Ended::Error,
             words: "Error — ".to_owned(),
             host: Some(HostText::from_host(detail.as_str())),

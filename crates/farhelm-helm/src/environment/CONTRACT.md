@@ -1,7 +1,7 @@
 +++
 summary = "Disposable environments across providers: the EnvironmentProvider seam and exhaustive decision homes, rows and bindings, status policy, ownership and the seal, environment Delete, environment sessions, shared recipes and prepared artifacts, recipe tunnels; and the rootless Podman provider (probe requirements, place claims, per-command identity checks, scoped containers, managed images and Rebuild, leftovers, Suspend/Resume)."
-depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
-implements = ["environments-sandbox-sessions","environments-recipes","environments-containers","agent-cli-environments","sessions-delete","destructive-consent","tensorlake-hosts","launcher-flow","security"]
+depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
+implements = ["environments-sandbox-sessions","environments-recipes","environments-containers","agent-cli-environments","agent-cli-approvals","sessions-lifecycle","sessions-delete","destructive-consent","tensorlake-hosts","launcher-flow","security"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/sessions/sandbox.rs"
@@ -183,8 +183,9 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 - R-6EA17: Environment session Delete, the whole-environment Delete and Retry of a failed destruction answer within the
   20-second bound from their handler's start, replying 504 and carrying on.
 - R-E0MQN: Because the route answers within the host reply bound, only a marker decided within it reaches the client.
-- R-ZAA63: Refusals before anything is asked, and a "nothing decided" decided in time, answer directly with their
-  markers rather than at the bound (list in detail).
+- R-ZAA63: Refusals before anything is asked and timely "nothing decided" replies return immediately with their markers
+  (cases in detail). Connected session Delete forwards any failed-run check to the supervisor, which must verify the run
+  before counting sessions or sealing the environment. Whole-environment Delete refuses the check.
 - R-GMSJ7: When the request was not sent or got no timely answer, the helm returns `ENVIRONMENT_UNASKED_HEADER` and the
   client offers the warned whole-environment Delete.
 - R-MGMZY: Past the bound, late environment Delete outcomes show through the pushed session list and the seal record
@@ -649,12 +650,17 @@ test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_answers_at
 
 ### R-ZAA63: Immediate Delete refusals
 
-The refusals before anything is asked are: not an environment session, a guarded or two-flag request, a busy
-provisioning lock once the Delete has its turn, and a Retry for a host whose deletion has not failed. The "nothing
-decided" answer in time is chiefly the one for a host the helm is not connected to.
+Both environment Delete routes refuse ordinary agent and tab liveness flags and a request naming both routes. Only
+connected session Delete accepts a failed-run check. It sends that check to the supervisor for verification before
+counting and sealing. Whole-environment Delete cannot verify the run and refuses that condition.
+
+The other immediate refusals are a target outside an environment, a busy provisioning lock once the Delete has its turn
+and a Retry for a host whose deletion has not failed. The "nothing decided" answer in time is chiefly the one for a host
+the helm is not connected to.
 
 enforced_by:
-test:crates/farhelm-helm/src/agent_requests.rs::a_guarded_environment_delete_is_refused_before_anything_is_asked, review
+test:crates/farhelm-helm/src/agent_requests.rs::a_guarded_environment_delete_is_refused_before_anything_is_asked,
+test:crates/farhelm-helm/src/agent_requests.rs::only_the_connected_environment_delete_can_check_a_failed_run, review
 
 ### R-GMSJ7: The unasked header
 

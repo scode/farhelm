@@ -468,6 +468,29 @@ fn with_confirmations_skipped_each_request_carries_the_drawn_rows_consent(cx: &m
     assert_eq!(field(&last[0], "refuse_if_tabs_open"), json!(true));
 }
 
+/// A marked direct Error can be replaced without a question only with Skip on. The first request still has
+/// to name the failed run, since even a matching live Error can describe a different agent by dispatch.
+#[gpui::test]
+fn a_skipped_marked_replace_requires_the_failed_run(cx: &mut TestAppContext) {
+    let run = "ab".repeat(16);
+    let source = session("a")
+        .failed_direct(&run)
+        .restart_offer("not_captured");
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(source, 0)], true));
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    assert_eq!(count(cx).as_deref(), Some("1 marked"));
+    test_support::click(cx, START_ID);
+    test_support::settle(cx);
+    let sent = settle_queries(&mut fake);
+    assert_eq!(paths(&sent), ["/api/sessions/a/replace"]);
+    assert_eq!(field(&sent[0], "bulk"), json!(true));
+    assert_eq!(field(&sent[0], "failed_run"), json!(run));
+    assert_eq!(field(&sent[0], "refuse_if_tabs_open"), json!(true));
+    assert_eq!(field(&sent[0], "only_if_agent_ended"), json!(false));
+    assert_eq!(field(&sent[0], "only_if_nothing_alive"), json!(false));
+}
+
 // ---- Pacing and progress ---------------------------------------------------------------------------------------------
 
 /// Why this matters: R-YRP81: "Each bulk Stop, Delete or Restart/Replace batch sends one request at a time per host",

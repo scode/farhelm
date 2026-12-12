@@ -91,7 +91,9 @@ The merged list and the viewer marks are the session list module's.
 - R-F2SRF: An agent-requested fresh checkout keeps the trust choice shown on its approval card through dispatch and any
   environment startup.
 - R-B2QVC: On HTTP Stop, an omitted tab guard defaults to true and an omitted agent guard allows stopping the agent. The
-  desktop app sends both guards explicitly. Stop returns `SessionStopOutcome`.
+  desktop app sends both liveness flags explicitly and limits Stop on a direct Error to the displayed failed run. Stop
+  and suspend uses the same request. The helm refuses requests requiring both an ended agent and a failed run. Stop
+  returns `SessionStopOutcome`.
 - R-CJASV: The session Delete reply includes `archived: true` only when its last-reference teardown moved a checkout;
   other replies keep their JSON shapes.
 - R-P28Q5: The helm routes each trash request to one connected supervisor after checking host incarnation, and keeps no
@@ -308,13 +310,13 @@ enforced_by: review
 ### R-B2QVC: Stop's guards at the HTTP edge
 
 An old browser's bodyless or empty-object Stop can still stop the agent but cannot newly close tabs it never warned
-about. The desktop app always sends both guards explicitly. `SessionStopOutcome` is an optional notice, and an empty
-object when cleanup was complete.
-
-Why: an old browser never warned about tabs, so it must not gain the power to close them.
+about. The desktop app always sends both liveness flags explicitly. A direct Error also sends `failed_run` (R-399SH).
+Stop and suspend uses the same request. The helm refuses a request requiring both an ended agent and a failed run.
+`SessionStopOutcome` is an optional notice, and an empty object when cleanup was complete.
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::stop_session_happy_path_returns_200_with_empty_object_body,
-test:crates/farhelm-helm/src/sessions_tests.rs::stop_session_forwards_tab_guard_and_cleanup_notice
+test:crates/farhelm-helm/src/sessions_tests.rs::stop_session_forwards_tab_guard_and_cleanup_notice,
+test:crates/farhelm-helm/src/sessions_tests.rs::stop_forwards_the_failed_run_and_the_tab_guard_together
 
 ### R-CJASV: The archived fact on Delete
 

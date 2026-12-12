@@ -151,5 +151,5 @@
       }
     ]
   },
-  "status": "CoreStatus { phase: Ready, turn: None, waiting: false, exit: None, error: None, last_activity_ms: 1006, conversation: Some(\"conv-1\"), yolo_latched: false, ended_before_opening: false }"
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: None, waiting: false, exit: None, error: None, last_activity_ms: 1006, conversation: Some(\"conv-1\"), yolo_latched: false, ended_before_opening: false }"
 }

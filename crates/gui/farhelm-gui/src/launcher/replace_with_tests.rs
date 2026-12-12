@@ -332,6 +332,36 @@ fn replace_with_guards_against_new_tabs_when_the_warning_names_only_the_agent(
     assert_eq!(body["refuse_if_tabs_open"], json!(true));
 }
 
+/// Replace with can launch from a direct agent's Error while its process still runs. Only the failed run in
+/// the warning may be stopped, and a tab opened after launch must still prevent source removal.
+#[gpui::test]
+fn replace_with_keeps_the_failed_run_and_no_tabs_from_its_warning(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    let run = "ab".repeat(16);
+    let mut update = change(
+        listing_meta(&["a", "b", "c", "d"], 5, false),
+        &[session("a").host(9).failed_direct(&run)],
+        &[],
+    );
+    update.upsert[0].value["host_identity"] = json!("identity9");
+    helm.push(update);
+    settle(cx);
+    let warning = name_of(cx, "launcher-source-warning").expect("the process might still run");
+    assert!(
+        warning.contains("agent failed and may still be running"),
+        "{warning}"
+    );
+    assert!(!warning.contains("terminal tab"), "{warning}");
+    let body = pressed(&mut helm, cx)
+        .body
+        .expect("a Replace carries a body");
+    assert_eq!(body["failed_run"], json!(run));
+    assert_eq!(body["refuse_if_tabs_open"], json!(true));
+    assert_eq!(body["only_if_agent_ended"], json!(false));
+    assert_eq!(body["only_if_nothing_alive"], json!(false));
+}
+
 /// The warning follows the source while the launcher stays open, and the guard matches what is drawn at the press, so a
 /// source that ended meanwhile is replaced only if it is still ended (R-2PHC8: "Launching carries the precondition
 /// matching what the launcher showed at the click"). Specified: once a is listed exited with no tabs, the warning is

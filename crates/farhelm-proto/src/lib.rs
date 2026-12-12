@@ -261,7 +261,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// remembered launcher defaults never travel here: the helm resolves them
 /// into a concrete launch bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_103` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_104` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -272,7 +272,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 103;
+pub const PROTOCOL_VERSION: u32 = 104;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -947,7 +947,15 @@ pub enum SessionStatus {
     /// `Exited::exit_code`) because either source is only ever read when it
     /// exists — there is no "error, but no detail" case the way there is
     /// an "exited, but its terminal could not reduce it to a code" case.
-    Error { detail: String },
+    Error {
+        detail: String,
+        /// Keep the launch identity with the failure. A Restart reply can
+        /// say Unknown while the helm still shows this cached Error. Taking
+        /// an identity from the new reply would then authorize the new run.
+        /// Terminal errors and older cached rows carry no identity.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failed_run: Option<FailedRun>,
+    },
     /// A reboot or retirement of a legacy tmux terminal interrupted a
     /// session recorded as launching, running or stopping. The terminal
     /// can no longer report how the program ended. This outcome persists
@@ -1487,12 +1495,27 @@ impl SessionInfo {
             Some("This session can now resume. Use Restart to keep its conversation.")
         } else if !self.bulk_startable() {
             Some("Farhelm can't confirm this session has ended or lost its terminal.")
+        } else if let Some(reason) = queued_guard.and_then(|guard| guard.failed_run_refusal(self)) {
+            Some(reason)
         } else if queued_guard.is_some_and(|guard| DeleteGuard::for_session(self) != guard) {
             Some(
                 "The session's running program or open tabs changed. Check the session and try again.",
             )
         } else {
             None
+        }
+    }
+
+    /// Only a direct Error authorizes stopping a particular failed run.
+    /// An older cached Error without an identity still requires this check
+    /// and must fail it until the user acts on an identified run (R-9BG71).
+    pub fn failed_run_guard(&self) -> Option<FailedRun> {
+        match &self.status {
+            SessionStatus::Error { failed_run, .. } => match self.agent_kind.stream_kind() {
+                StreamKind::Grid => None,
+                StreamKind::DirectAgent => Some(failed_run.unwrap_or(FailedRun::Unknown)),
+            },
+            _ => None,
         }
     }
 
@@ -3286,6 +3309,71 @@ pub struct BulkReplace {
     pub guard: DeleteGuard,
 }
 
+/// A direct Error can outlive its agent. Only the supervisor can identify
+/// the actual launch, which may predate the row's current generation after
+/// a failed Restart. Clients carry its opaque answer back unchanged.
+///
+/// On a request, `None` requests no run check (R-399SH). An action bound
+/// to a direct Error missing its evidence sends `Some(Unknown)` instead,
+/// so a lost identity can never turn into permission to stop any run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub enum FailedRun {
+    Unknown,
+    Id([u8; 16]),
+}
+
+impl FailedRun {
+    /// Only a positive match authorizes teardown. A direct Error without
+    /// evidence yields `Some(Unknown)` even if it looks identical on both
+    /// reads. A current `None` means the session no longer shows that Error.
+    pub fn check(self, current: Option<Self>) -> Result<(), &'static str> {
+        match (self, current) {
+            (Self::Unknown, _) | (_, Some(Self::Unknown)) => {
+                Err("Farhelm can't identify the failed agent run")
+            }
+            (Self::Id(shown), Some(Self::Id(now))) if shown == now => Ok(()),
+            _ => Err("this session may have a different agent run"),
+        }
+    }
+}
+
+/// Use the same scalar in Delete's query string and in JSON. A fixed
+/// lowercase alphabet also keeps arbitrary host text out of the query.
+impl std::fmt::Display for FailedRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unknown => f.write_str("unknown"),
+            Self::Id(bytes) => write!(f, "{:032x}", u128::from_be_bytes(*bytes)),
+        }
+    }
+}
+
+impl Serialize for FailedRun {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl TryFrom<String> for FailedRun {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value == "unknown" {
+            return Ok(Self::Unknown);
+        }
+        if value.len() == 32
+            && value
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            && let Ok(id) = u128::from_str_radix(&value, 16)
+        {
+            return Ok(Self::Id(id.to_be_bytes()));
+        }
+        Err("expected a failed run identifier or unknown")
+    }
+}
+
 /// What the supervisor must establish before deleting a session (R-9BG71).
 ///
 /// Permission to stop the agent and permission to close terminal tabs are
@@ -3307,18 +3395,50 @@ pub enum DeleteGuard {
     NoTabs,
     /// Require proof the agent ended and no tabs are open.
     NothingAlive,
+    /// The user saw a failed direct agent which may still run. Permission
+    /// to stop it covers only this launch, independently of the tabs.
+    FailedRun {
+        run: FailedRun,
+        refuse_if_tabs_open: bool,
+    },
 }
 
 impl DeleteGuard {
     /// The ordinary GUI row authorizes stopping the main program unless
     /// it showed an ended agent, and closing tabs only if it showed tabs.
+    /// A direct Error limits that permission to the failed run shown.
     /// A batch checks this same choice against the source again even when
     /// the queued row has left the list.
     pub fn for_session(info: &SessionInfo) -> Self {
+        if let Some(run) = info.failed_run_guard() {
+            return Self::FailedRun {
+                run,
+                refuse_if_tabs_open: info.tabs.is_empty(),
+            };
+        }
         Self::from_flags(false, info.agent_known_ended(), info.tabs.is_empty())
     }
 
-    /// Honor every condition requested in the Delete query or Replace body.
+    /// The run to check on both sides of a Replace, including when the
+    /// source showed tabs and no other check is needed.
+    pub fn failed_run(self) -> Option<FailedRun> {
+        match self {
+            Self::FailedRun { run, .. } => Some(run),
+            Self::Unconditional | Self::AgentEnded | Self::NoTabs | Self::NothingAlive => None,
+        }
+    }
+
+    /// Refuse an already stale Replace before creating another session.
+    /// The supervisor must still check the source again at deletion.
+    pub fn failed_run_refusal(self, source: &SessionInfo) -> Option<&'static str> {
+        self.failed_run()?
+            .check(source.failed_run_guard())
+            .is_err()
+            .then_some("Farhelm can't confirm this is the same failed run. Check the session and try again.")
+    }
+
+    /// Combine the liveness flags in the Delete query or Replace body
+    /// when the action has no failed-run condition.
     /// Asking separately for an ended agent and no tabs is equivalent to
     /// asking for nothing alive.
     pub fn from_flags(
@@ -3347,9 +3467,16 @@ impl DeleteGuard {
         self == Self::AgentEnded
     }
 
-    /// The HTTP flag for just the tab check.
+    /// The separate tab flag still applies when the user saw a failed run.
     pub fn refuse_if_tabs_open(self) -> bool {
-        self == Self::NoTabs
+        matches!(
+            self,
+            Self::NoTabs
+                | Self::FailedRun {
+                    refuse_if_tabs_open: true,
+                    ..
+                }
+        )
     }
 }
 
@@ -3479,6 +3606,10 @@ pub struct SessionStopRequest {
     pub refuse_if_tabs_open: bool,
     /// Refuse if the agent is alive again, or cannot be confirmed ended: the click showed it ended.
     pub refuse_if_agent_running: bool,
+    /// A direct Error authorizes stopping just the displayed launch, even
+    /// when the same action also suspends the environment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed_run: Option<FailedRun>,
 }
 
 impl Default for SessionStopRequest {
@@ -3488,6 +3619,7 @@ impl Default for SessionStopRequest {
         Self {
             refuse_if_tabs_open: true,
             refuse_if_agent_running: false,
+            failed_run: None,
         }
     }
 }
@@ -4237,6 +4369,9 @@ pub enum ControlMsg {
         /// Stop before recording intent or closing any tab.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         refuse_if_agent_running: bool,
+        /// Check the launch before recording Stop intent or closing tabs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failed_run: Option<FailedRun>,
     },
     /// Acknowledges `StopSession`: sent only once the kill sweep has
     /// actually run to completion (or been confirmed unnecessary — an
@@ -4268,8 +4403,8 @@ pub enum ControlMsg {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         bulk_replace: bool,
         /// Required even for an unconditional Delete (R-399SH). Check
-        /// liveness before teardown. More alive than the user authorized
-        /// is a `Conflict`. Uncertainty cannot satisfy a check either.
+        /// liveness and any failed run before teardown. An unauthorized
+        /// run or tab is a `Conflict`. Uncertainty cannot satisfy a check.
         guard: DeleteGuard,
         /// Agent deletes must not wait on a target's active command: two
         /// sessions deleting each other would each retain the other's fence.
@@ -4317,9 +4452,9 @@ pub enum ControlMsg {
     /// Meant only for environment supervisors: on an ordinary host a seal
     /// would refuse every create for good. The helm sends it only for a
     /// session-owned host whose removal deletes its machine; a
-    /// session-authenticated connection is refused. Unconditional like the
-    /// environment Delete it replaces, whose confirmation is never skipped,
-    /// and without an intent key: a sealed supervisor answers
+    /// session-authenticated connection is refused. Its confirmation
+    /// covers all tabs, but a displayed direct Error still limits which
+    /// run may be stopped. No intent key is needed. A sealed supervisor answers
     /// [`SealOutcome::Sealed`] to any repeat, and on an unsealed one a
     /// repeat that finds its session gone gets `NotFound`, meaning the
     /// earlier attempt deleted only that session.
@@ -4327,7 +4462,13 @@ pub enum ControlMsg {
     /// [`ControlMsg::DeleteSession`] stays the delete that never seals:
     /// Replace's removal of its source and an agent's delete of another
     /// session in its own environment use it.
-    DeleteSessionOrSeal { req_id: u64, session_id: String },
+    DeleteSessionOrSeal {
+        req_id: u64,
+        session_id: String,
+        /// Verify the failed run before the count and seal transaction.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failed_run: Option<FailedRun>,
+    },
     /// Acknowledges [`ControlMsg::DeleteSessionOrSeal`]. `Deleted` is sent
     /// only once the session is positively gone, like `SessionDeleted`.
     /// `Sealed` is sent once the seal is durable, even when the teardown
@@ -6261,6 +6402,44 @@ mod tests {
         assert!(row.bulk_replace_refusal(None).is_some());
     }
 
+    /// An old cache can show Error without saying which run failed. It
+    /// must still load, but two such errors must never count as a match.
+    /// A newer Error with identical words can also be a different launch.
+    #[farhelm_testtrace::test]
+    fn a_direct_error_requires_positive_evidence_of_the_same_failed_run() {
+        let mut row: SessionInfo = serde_json::from_value(serde_json::json!({
+            "id": "s", "title": "demo", "cwd": "/work", "invocation": "agent",
+            "launch": SessionLaunch::plain_command("agent"),
+            "agent_kind": "antigravity-acp",
+            "status": { "state": "error", "detail": "session closed" }
+        }))
+        .unwrap();
+        assert_eq!(row.failed_run_guard(), Some(FailedRun::Unknown));
+        let missing = DeleteGuard::for_session(&row);
+        assert_eq!(missing.failed_run(), Some(FailedRun::Unknown));
+        assert!(row.bulk_replace_refusal(Some(missing)).is_some());
+        let failed = |byte| SessionStatus::Error {
+            detail: "session closed".into(),
+            failed_run: Some(FailedRun::Id([byte; 16])),
+        };
+        row.status = failed(1);
+        let shown = DeleteGuard::for_session(&row);
+        assert_eq!(shown.failed_run(), Some(FailedRun::Id([1; 16])));
+        assert!(shown.refuse_if_tabs_open());
+        assert_eq!(row.bulk_replace_refusal(Some(shown)), None);
+        assert!(row.bulk_replace_refusal(Some(missing)).is_some());
+        row.status = failed(2);
+        assert!(row.bulk_replace_refusal(Some(shown)).is_some());
+        row.tabs.push(TabInfo { id: "tab".into() });
+        let with_tabs = DeleteGuard::for_session(&row);
+        assert_eq!(with_tabs.failed_run(), Some(FailedRun::Id([2; 16])));
+        assert!(!with_tabs.refuse_if_tabs_open());
+        assert!(!with_tabs.only_if_agent_ended() && !with_tabs.only_if_nothing_alive());
+        row.agent_kind = AgentKind::Generic;
+        assert_eq!(row.failed_run_guard(), None);
+        assert_eq!(DeleteGuard::for_session(&row), DeleteGuard::AgentEnded);
+    }
+
     /// The GitHub-checkout vocabulary is protocol 24's surface, so its wire
     /// JSON is golden-pinned like every request/reply pair before it: a
     /// serde-attribute change here would compile and pass a round-trip
@@ -6769,6 +6948,8 @@ mod tests {
     /// whose conversation became resumable after the batch started.
     /// Version 103 requires a Delete guard. An older supervisor could
     /// ignore it and close a tab the user never agreed to stop.
+    /// Version 104 binds actions on a direct Error to that launch. An
+    /// older supervisor could stop a replacement or seal its environment.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -6779,8 +6960,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_103() {
-        assert_eq!(PROTOCOL_VERSION, 103);
+    fn protocol_version_is_pinned_at_104() {
+        assert_eq!(PROTOCOL_VERSION, 104);
     }
 
     /// Discovery is a read-only relay with a fixed reply tag and only the fields needed to choose
@@ -7625,6 +7806,41 @@ mod tests {
         );
     }
 
+    /// A failed run crosses both the Delete query and JSON. The same
+    /// bounded spelling must survive both, including leading zeroes.
+    /// Malformed input must fail decoding before it can lose the check.
+    #[farhelm_testtrace::test]
+    fn failed_run_uses_one_strict_spelling_for_query_and_json() {
+        let id = FailedRun::Id(std::array::from_fn(|i| i as u8));
+        for (run, word) in [
+            (id, "000102030405060708090a0b0c0d0e0f"),
+            (FailedRun::Unknown, "unknown"),
+        ] {
+            assert_eq!(run.to_string(), word);
+            assert_eq!(serde_json::to_value(run).unwrap(), word);
+            assert_eq!(
+                serde_json::from_value::<FailedRun>(serde_json::json!(word)).unwrap(),
+                run
+            );
+        }
+        for invalid in [
+            "",
+            "0",
+            "000102030405060708090A0b0c0d0e0f",
+            "000102030405060708090a0b0c0d0e0f0",
+            "+00102030405060708090a0b0c0d0e0f",
+            "unknown&x",
+        ] {
+            assert!(
+                serde_json::from_value::<SessionStopRequest>(serde_json::json!({
+                    "failed_run": invalid
+                }))
+                .is_err(),
+                "{invalid:?}"
+            );
+        }
+    }
+
     /// Pin the Stop and Delete requests and replies, including every
     /// spelling of the required Delete guard. A serde attribute change
     /// could pass a round trip while giving a peer on the same protocol
@@ -7636,6 +7852,7 @@ mod tests {
             session_id: "s1".to_string(),
             refuse_if_tabs_open: false,
             refuse_if_agent_running: false,
+            failed_run: None,
         };
         assert_eq!(
             serde_json::to_value(&stop).unwrap(),
@@ -7663,6 +7880,7 @@ mod tests {
             session_id: "s1".to_string(),
             refuse_if_tabs_open: true,
             refuse_if_agent_running: false,
+            failed_run: None,
         };
         assert_eq!(
             serde_json::to_value(&guarded_stop).unwrap(),
@@ -7675,6 +7893,7 @@ mod tests {
             session_id: "s1".to_string(),
             refuse_if_tabs_open: false,
             refuse_if_agent_running: true,
+            failed_run: None,
         };
         let guarded_agent_wire = serde_json::json!({
             "type": "stop_session", "req_id": 11, "session_id": "s1", "refuse_if_agent_running": true,
@@ -7750,6 +7969,52 @@ mod tests {
             assert!(serde_json::from_value::<ControlMsg>(value).is_err());
         }
 
+        let run = FailedRun::Id([0xab; 16]);
+        for (msg, wire) in [
+            (
+                ControlMsg::StopSession {
+                    req_id: 11,
+                    session_id: "s1".into(),
+                    refuse_if_tabs_open: true,
+                    refuse_if_agent_running: false,
+                    failed_run: Some(run),
+                },
+                serde_json::json!({
+                    "type": "stop_session", "req_id": 11, "session_id": "s1",
+                    "refuse_if_tabs_open": true, "failed_run": "abababababababababababababababab"
+                }),
+            ),
+            (
+                ControlMsg::DeleteSession {
+                    req_id: 12,
+                    session_id: "s1".into(),
+                    bulk_replace: false,
+                    refuse_if_agent_request_in_flight: false,
+                    guard: DeleteGuard::FailedRun {
+                        run,
+                        refuse_if_tabs_open: true,
+                    },
+                },
+                serde_json::json!({
+                    "type": "delete_session", "req_id": 12, "session_id": "s1",
+                    "guard": {"failed_run": {"run": "abababababababababababababababab", "refuse_if_tabs_open": true}}
+                }),
+            ),
+            (
+                ControlMsg::DeleteSessionOrSeal {
+                    req_id: 13,
+                    session_id: "s1".into(),
+                    failed_run: Some(FailedRun::Unknown),
+                },
+                serde_json::json!({
+                    "type": "delete_session_or_seal", "req_id": 13, "session_id": "s1", "failed_run": "unknown"
+                }),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(&msg).unwrap(), wire);
+            assert_eq!(serde_json::from_value::<ControlMsg>(wire).unwrap(), msg);
+        }
+
         let deleted = ControlMsg::SessionDeleted {
             req_id: 12,
             archived: false,
@@ -7798,6 +8063,7 @@ mod tests {
         for msg in [
             ControlMsg::StopSession {
                 req_id: 1,
+                failed_run: None,
                 session_id: "s1".to_string(),
                 refuse_if_tabs_open: false,
                 refuse_if_agent_running: false,
@@ -8105,6 +8371,7 @@ mod tests {
             SessionStatus::Exited { exit_code: None },
             SessionStatus::Error {
                 detail: "exec: no such file or directory".to_string(),
+                failed_run: None,
             },
             SessionStatus::Interrupted,
         ] {
@@ -8116,7 +8383,7 @@ mod tests {
                 SessionStatus::Exited { exit_code } => {
                     serde_json::json!({ "state": "exited", "exit_code": exit_code })
                 }
-                SessionStatus::Error { detail } => {
+                SessionStatus::Error { detail, .. } => {
                     serde_json::json!({ "state": "error", "detail": detail })
                 }
                 SessionStatus::Interrupted => serde_json::json!({ "state": "interrupted" }),
@@ -8155,6 +8422,7 @@ mod tests {
             (
                 SessionStatus::Error {
                     detail: "exec failed".to_string(),
+                    failed_run: None,
                 },
                 false,
                 true,
@@ -10436,6 +10704,7 @@ mod tests {
         for echoed in [
             ControlMsg::StopSession {
                 req_id: 7,
+                failed_run: None,
                 session_id: "s1".to_string(),
                 refuse_if_tabs_open: false,
                 refuse_if_agent_running: false,
@@ -11375,6 +11644,7 @@ mod tests {
             SessionStatus::Exited { exit_code: Some(0) },
             SessionStatus::Error {
                 detail: "exec failed".into(),
+                failed_run: None,
             },
             SessionStatus::Interrupted,
         ] {
@@ -11412,6 +11682,7 @@ mod tests {
             SessionStopRequest {
                 refuse_if_tabs_open: true,
                 refuse_if_agent_running: false,
+                failed_run: None,
             }
         );
         let wire =

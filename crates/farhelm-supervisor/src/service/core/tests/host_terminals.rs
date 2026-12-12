@@ -719,6 +719,7 @@ async fn bulk_replace_finishes_when_the_last_tab_closed_after_admission() {
     let stopped = control_reply(
         &sup,
         ControlMsg::StopSession {
+            failed_run: None,
             req_id: 1,
             session_id: id.clone(),
             refuse_if_tabs_open: true,
@@ -937,7 +938,7 @@ async fn a_prompt_to_a_host_agent_is_gated_on_its_paste_mode() {
 }
 
 /// Send `message` through the control dispatcher and return its reply.
-async fn control_reply(sup: &Arc<Supervisor>, message: ControlMsg) -> ControlMsg {
+pub(super) async fn control_reply(sup: &Arc<Supervisor>, message: ControlMsg) -> ControlMsg {
     let (tx, mut rx) = mpsc::channel(CONNECTION_WRITER_QUEUE);
     let mut channels = ConnectionChannels::default();
     let mut tasks = tokio::task::JoinSet::new();
@@ -1021,6 +1022,7 @@ async fn a_stop_before_the_exit_record_records_no_launch_failure() {
     let reply = control_reply(
         &sup,
         ControlMsg::StopSession {
+            failed_run: None,
             req_id: 1,
             session_id: "s1".to_string(),
             refuse_if_tabs_open: false,
@@ -1092,6 +1094,7 @@ async fn a_stop_classifies_a_host_launch_from_its_exit_record() {
             control_reply(
                 &sup,
                 ControlMsg::StopSession {
+                    failed_run: None,
                     req_id: 1,
                     session_id: "s1".to_string(),
                     refuse_if_tabs_open: false,
@@ -1207,6 +1210,7 @@ async fn a_stop_before_the_exit_record_still_records_the_shims_report() {
     let reply = control_reply(
         &sup,
         ControlMsg::StopSession {
+            failed_run: None,
             req_id: 1,
             session_id: "s1".to_string(),
             refuse_if_tabs_open: false,

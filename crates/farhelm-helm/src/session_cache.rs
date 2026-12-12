@@ -231,11 +231,17 @@ mod tests {
     /// A mutation's reply can carry `Unknown` as a placeholder rather than an
     /// observation (see `SessionStatus`); recording it erased a known status
     /// in the list, which is the regression [`merged_status`] exists to
-    /// prevent.
+    /// prevent. Keeping an Error also keeps the identity that qualified
+    /// consent for it, even when a Restart was the operation that replied.
     #[farhelm_testtrace::test]
     fn unknown_keeps_the_previous_status_and_definite_replaces_it() {
         let running = SessionStatus::Running;
         assert_eq!(merged_status(&running, SessionStatus::Unknown), running);
+        let error = SessionStatus::Error {
+            detail: "session failed".into(),
+            failed_run: Some(farhelm_proto::FailedRun::Id([1; 16])),
+        };
+        assert_eq!(merged_status(&error, SessionStatus::Unknown), error);
         let exited = SessionStatus::Exited { exit_code: Some(0) };
         assert_eq!(merged_status(&running, exited.clone()), exited);
     }

@@ -11,8 +11,8 @@
 //!   question too. "Agent ended" changes the wording and a precondition, not whether it asks.
 //! - **The preconditions are what the row showed.** The request refuses a tab the click did not show
 //!   (`refuse_if_tabs_open` when the row listed none) and an agent that is alive again after the row showed it ended
-//!   (`refuse_if_agent_running`), both frozen from the row the question, or the skipped click, was drawn from
-//!   (R-9BG71). A question that named tabs authorizes closing every tab, one opened since included (accepted there).
+//!   (`refuse_if_agent_running`). For a directly integrated agent showing Error it names the only run Stop may end
+//!   (`failed_run`). A question that named tabs authorizes closing every tab, one opened since included (R-7KJS4).
 //!   What "showed it ended" means is [`shows_agent_ended`], which every consent drawn from a row shares.
 //! - **A pending Stop is an expected wait, beside the title.** The row shows the spinner and "Stopping…" before its
 //!   title, which stays, unlike Delete's, since the session stays too.
@@ -61,12 +61,13 @@ pub(crate) const PROGRESS_LABEL: &str = "Stopping…";
 /// The preconditions a Stop of `row` as drawn carries, as the route's own request type, shared with the helm.
 /// `refuse_if_tabs_open` is set when the row listed no terminal tab, so a tab open by the time the supervisor acts is
 /// refused rather than closed. `refuse_if_agent_running` is set when the row showed the agent ended, so an agent alive
-/// again (restarted by an agent or the command line, say) is refused rather than stopped; the name reads backwards at
-/// first glance.
+/// again is refused. A direct agent's Error requires its own run even if that row lacked a run id. In that case
+/// the explicit unknown guard makes the supervisor refuse (R-5939G).
 pub(crate) fn guard(row: &SessionRow) -> SessionStopRequest {
     SessionStopRequest {
         refuse_if_tabs_open: row.info.tabs.is_empty(),
         refuse_if_agent_running: shows_agent_ended(row),
+        failed_run: row.info.failed_run_guard(),
     }
 }
 
@@ -74,14 +75,8 @@ pub(crate) fn guard(row: &SessionRow) -> SessionStopRequest {
 /// whether Delete and Replace ask and the guard they send, and what an environment's Stop names. It is the listing's
 /// own `SessionInfo::agent_known_ended`, which the helm's agent Delete and uninstall check share: an Error row's
 /// program never ran, except for a directly integrated agent, whose program can start and its protocol session still
-/// fail; its process then stays, idle, until the user acts (R-NDD3T, the supervisor's R-N0Z5E). That row does not show
-/// its agent ended, so a Delete or Replace asks (unless confirmations are skipped) and says it may still be running,
-/// and a Stop sends no guard the supervisor would refuse for the very agent the row showed (R-9BG71, R-5939G).
-///
-/// The cost is R-9BG71's race for such a row: with no agent guard, a Stop (or a Delete or Replace with confirmations
-/// skipped) also ends an agent the command line or another agent restarted after the row was drawn, since a request
-/// can say only "refuse if anything runs", not which run the row showed. It also over-warns once that agent has
-/// exited, which the row cannot tell, as an unknown status does.
+/// fail (R-NDD3T, the supervisor's R-N0Z5E). The row stays in Error even after the process exits. Delete and Replace
+/// warn that it may still run, and all three actions guard the run the row showed (R-9BG71).
 pub(crate) fn shows_agent_ended(row: &SessionRow) -> bool {
     row.info.agent_known_ended()
 }
@@ -208,14 +203,14 @@ pub(crate) fn question(
     }
 }
 
-/// The session's Stop, `POST /api/sessions/{id}/stop`, with both preconditions always spelled out: an omitted body
+/// The session's Stop, `POST /api/sessions/{id}/stop`, always spells out both booleans. An omitted body
 /// means "refuse if any tab is open" to the helm, which is right only for a click that showed no tabs.
 pub(crate) fn command(session: &str, guard: SessionStopRequest) -> Result<Command, PathError> {
     Ok(Command::new(
         Work::Stop,
         Method::Post,
         ApiPath::api(&["sessions", session, "stop"])?,
-        // Two booleans always encode, so `json!` (which panics on a failed encode) cannot fail here.
+        // Both booleans and the optional run string always encode.
         Some(json!(guard)),
         "POST /api/sessions/[session]/stop",
     ))

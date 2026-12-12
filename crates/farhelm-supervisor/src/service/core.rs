@@ -62,7 +62,8 @@ mod direct_agents;
 pub(crate) use direct_agents::AgentLaunchRecord;
 use direct_agents::{DirectStart, LaunchedHost};
 pub(crate) use direct_agents::{
-    direct_agent_running, is_agent_launch_record, runs_direct, unreadable_direct_stop_refusal,
+    check_failed_run, direct_agent_running, is_agent_launch_record, runs_direct,
+    unreadable_direct_stop_refusal,
 };
 
 /// Ending the old terminals at startup: the private tmux server earlier
@@ -3559,11 +3560,19 @@ fn relaunched_entry_with(
         .expect("capture mutex poisoned")
         .clone();
     let snapshot = IntegrationSnapshot::of(&info.launch);
+    // A named Restart of a retained checkout can fail before it
+    // starts anything. Its restored Error still has no host.
+    let retained_failure = (entry.run.retained_failure.is_some()
+        && direct.is_none()
+        && terminal.is_none()
+        && matches!(outcome, LastOutcome::Error { .. }))
+    .then(|| direct_agents::failed_attempt(&info.id, generation));
     Arc::new(SessionEntry {
         info,
         terminal,
         direct,
         run: RunCells {
+            retained_failure,
             launch_boot_ended,
             launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -4540,6 +4549,9 @@ pub(crate) struct SessionEntry {
 /// entry's construction sites.
 #[derive(Clone)]
 pub(crate) struct RunCells {
+    /// The failed attempt that left a checkout but no host. Only a stored
+    /// row can prove it had no address. A missing runtime cannot.
+    pub(crate) retained_failure: Option<farhelm_proto::FailedRun>,
     /// Durable proof that this external run cannot write after a host reboot.
     /// Copied on same-launch replacements, restored on a definitive abort,
     /// and cleared when a new launch may exist. It permits negative caching
@@ -7499,6 +7511,7 @@ impl Supervisor {
         let mut launched: HashSet<String> = HashSet::new();
         for row in rows {
             let terminal = found_panes.remove(&row.id).map(|found| found.terminal);
+            let retained_failure = direct_agents::retained_failure(&row);
             let outcome = committed.get(&row.id).cloned().unwrap_or(row.outcome);
             if terminal.is_some() || !row.terminal_address.is_empty() {
                 // Pane provenance only (R1.2): an `Error` outcome is no
@@ -7637,6 +7650,7 @@ impl Supervisor {
                     terminal,
                     direct,
                     run: RunCells {
+                        retained_failure,
                         launch_boot_ended,
                         launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                         launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(
@@ -8284,13 +8298,18 @@ impl Supervisor {
         let tracked = match &hold.pane {
             PendingPane::Terminal(terminal) => terminal,
             PendingPane::Direct(status) => {
-                // Settled once marked, or once nothing is left to protect:
-                // the agent exited, its host ended, or its runtime was
-                // closed (a failed start or a Delete).
+                use super::status::{OwnedTerminal, TerminalEvidence, direct_evidence};
+                // The hold protects this launch. Its witnessed exit
+                // settles the wait even if a later reconnect refused
+                // the host and Stop can't act on it.
                 let status = status.borrow().clone();
                 return crate::session_hold::read_mark(&hold.held).is_some()
                     || status.link == crate::direct_agent::runtime::Link::Closed
-                    || direct_agents::direct_agent_running(&status) == Some(false);
+                    || matches!(
+                        direct_evidence(&status),
+                        TerminalEvidence::Absent
+                            | TerminalEvidence::Owned(OwnedTerminal { dead: true, .. })
+                    );
             }
         };
         let sessions = self.sessions.lock().await;
@@ -11083,6 +11102,7 @@ impl Supervisor {
                 terminal,
                 direct: None,
                 run: RunCells {
+                    retained_failure: None,
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -12528,6 +12548,7 @@ impl Supervisor {
                 terminal,
                 direct,
                 run: RunCells {
+                    retained_failure: None,
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -14316,9 +14337,12 @@ impl Supervisor {
     /// whose launch the supervisor never finished. Count each by its
     /// role, and refuse if we can't settle a record.
     ///
-    /// A successful guarded Delete passes the settled hosts to
-    /// [`Self::prepare_teardown`] so it keeps the very connections it
-    /// checked. An unconditional Delete leaves settling to teardown.
+    /// An Error drawn for a direct agent also binds consent to the
+    /// particular failed run. Check that before settling anything,
+    /// including for a Delete whose warning covered all tabs.
+    /// A liveness check passes the settled hosts to [`Self::prepare_teardown`]
+    /// so it keeps the very connections it checked. When no liveness
+    /// check is needed, teardown settles the hosts itself.
     pub(crate) async fn still_alive_for_delete(
         &self,
         entry: &SessionEntry,
@@ -14330,6 +14354,23 @@ impl Supervisor {
             DeleteGuard::AgentEnded => (true, false),
             DeleteGuard::NoTabs => (false, true),
             DeleteGuard::NothingAlive => (true, true),
+            DeleteGuard::FailedRun {
+                run,
+                refuse_if_tabs_open,
+            } => {
+                if let Err(reason) = check_failed_run(entry, run) {
+                    return Ok((Some(reason.to_owned()), None));
+                }
+                // An attempt with no host authorizes no live agent.
+                // Otherwise, if the warning covered all tabs, matching
+                // the run satisfies the only condition. Keep ordinary
+                // Delete's recovery of unreadable tabs (R-JTD92).
+                let require_ended = super::status::entry_terminal_missing(entry);
+                if !require_ended && !refuse_if_tabs_open {
+                    return Ok((None, None));
+                }
+                (require_ended, refuse_if_tabs_open)
+            }
         };
         if require_ended && terminal_less_launch_may_be_live(entry) {
             return Ok((
@@ -16087,6 +16128,7 @@ impl Supervisor {
                 terminal: None,
                 direct: None,
                 run: RunCells {
+                    retained_failure: direct_agents::retained_failure(row),
                     launch_boot_ended: row.launch_boot_ended,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -20624,6 +20666,7 @@ pub(crate) mod tests {
             terminal,
             direct: None,
             run: RunCells {
+                retained_failure: None,
                 launch_boot_ended: false,
                 launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -27126,6 +27169,7 @@ exit 1
         handle_control(
             &sup,
             ControlMsg::StopSession {
+                failed_run: None,
                 req_id: 4,
                 session_id: "s1".to_string(),
                 refuse_if_tabs_open: false,
@@ -27230,6 +27274,7 @@ exit 1
         handle_control(
             &sup,
             ControlMsg::StopSession {
+                failed_run: None,
                 req_id: 4,
                 session_id: "s1".into(),
                 refuse_if_tabs_open: false,
@@ -37992,6 +38037,7 @@ exit 1
         handle_control(
             sup,
             ControlMsg::StopSession {
+                failed_run: None,
                 req_id: 42,
                 session_id: session_id.to_string(),
                 refuse_if_tabs_open: false,

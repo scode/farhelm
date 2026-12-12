@@ -906,6 +906,7 @@ mod tests {
                 6_000_000,
                 SessionStatus::Error {
                     detail: "exec failed".to_string(),
+                    failed_run: None,
                 },
                 false,
                 1,

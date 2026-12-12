@@ -65,11 +65,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agent_host::protocol::{ChildExit, Info, InputOutcome, StdinState, Stream};
-use farhelm_proto::SessionStatus;
 use farhelm_proto::direct_agent::{
     ActiveTurn, DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentInput, DirectAgentOutput,
     DirectAgentPhase, DirectAgentSnapshot, NoticeKind, RESTART_SEPARATOR,
 };
+use farhelm_proto::{FailedRun, SessionStatus};
 use tokio::sync::{Notify, broadcast, watch};
 
 use super::checkpoint::{
@@ -307,6 +307,10 @@ fn current_run_checkout_notices(transcript: &Transcript) -> Vec<DirectAgentOutpu
 
 /// The runtime's whole state, as one agent run sees it.
 pub(crate) struct Core {
+    /// Derived from the tag the host supplied on adoption. The checkpoint
+    /// can describe the run without ever having seen its host (the initial
+    /// checkpoint is one such), so the identity stays out of it.
+    run_id: Option<FailedRun>,
     plan: LaunchPlan,
     protocol: &'static str,
     driver: Box<dyn DirectAgentDriver>,
@@ -385,6 +389,9 @@ impl std::fmt::Debug for Core {
 /// What status reads from a core.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CoreStatus {
+    /// Published with the failure so a reconnect cannot pair one host's
+    /// error with another host's identity.
+    pub(crate) run_id: Option<FailedRun>,
     pub(crate) phase: DriverPhase,
     pub(crate) turn: Option<ActiveTurn>,
     pub(crate) waiting: bool,
@@ -411,6 +418,7 @@ impl Core {
         carried: Vec<DirectAgentOutput>,
     ) -> Self {
         let mut core = Core {
+            run_id: None,
             plan,
             protocol,
             driver,
@@ -465,6 +473,7 @@ impl Core {
             .collect();
         let next_input_seq = intents.len() as u64;
         let mut core = Core {
+            run_id: None,
             plan: restored.plan,
             protocol,
             driver,
@@ -1296,6 +1305,7 @@ impl Core {
                     _ => None,
                 });
         CoreStatus {
+            run_id: self.run_id,
             waiting: !view.pending_permissions.is_empty(),
             turn: view.turn,
             phase: view.phase,
@@ -1428,6 +1438,9 @@ pub(crate) enum Link {
     Unavailable {
         reason: String,
         stopped: Option<Stopped>,
+        /// A checkpoint can be unreadable even though its host's tag
+        /// identifies the run. A retrying connection proves nothing.
+        run_id: Option<FailedRun>,
     },
     /// Nothing serves the socket: the host ended.
     Gone,
@@ -1496,22 +1509,35 @@ pub(crate) struct DirectStatus {
 }
 
 impl DirectStatus {
+    /// A reconnect keeps the previous core around. Never pair its error
+    /// with a different host's tag. A permanent checkpoint refusal can
+    /// identify the run without restoring a core, which keeps Delete
+    /// available for a launch failure recorded by the shim.
+    pub(crate) fn run_id(&self) -> Option<FailedRun> {
+        let core = self.core.as_ref();
+        match self.link {
+            Link::Connected | Link::Gone => core?.run_id,
+            Link::Unavailable {
+                stopped: Some(_),
+                run_id,
+                ..
+            } if core.is_none_or(|core| core.run_id == run_id) => run_id,
+            Link::Connecting | Link::Unavailable { .. } | Link::Closed => None,
+        }
+    }
+
     /// The session's status (`CONTRACT.md`, R-N0Z5E).
     pub(crate) fn session_status(&self) -> SessionStatus {
         if let Some(core) = &self.core {
-            if let Some(exit) = core.exit {
-                if let Some(detail) = &core.error {
-                    return SessionStatus::Error {
-                        detail: detail.clone(),
-                    };
-                }
-                return SessionStatus::Exited {
-                    exit_code: exit.code,
-                };
-            }
             if let Some(detail) = &core.error {
                 return SessionStatus::Error {
                     detail: detail.clone(),
+                    failed_run: self.run_id(),
+                };
+            }
+            if let Some(exit) = core.exit {
+                return SessionStatus::Exited {
+                    exit_code: exit.code,
                 };
             }
         }
@@ -1919,7 +1945,11 @@ enum Ended {
     /// The connection failed; connect again.
     Lost(String),
     /// The host cannot be used; leave it alone and stop trying it.
-    Unusable { reason: String, stopped: Stopped },
+    Unusable {
+        reason: String,
+        stopped: Stopped,
+        run_id: Option<FailedRun>,
+    },
     /// Nothing serves the socket any more.
     Gone,
     /// The handle was closed.
@@ -1950,13 +1980,18 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
                 set_link(&shared, Link::Gone);
                 return;
             }
-            Ended::Unusable { reason, stopped } => {
+            Ended::Unusable {
+                reason,
+                stopped,
+                run_id,
+            } => {
                 tracing::warn!(socket = %config.socket.display(), %reason, "direct agent host unusable");
                 set_link(
                     &shared,
                     Link::Unavailable {
                         reason,
                         stopped: Some(stopped),
+                        run_id,
                     },
                 );
                 wait_closed(&shared).await;
@@ -1970,6 +2005,7 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
                     Link::Unavailable {
                         reason,
                         stopped: None,
+                        run_id: None,
                     },
                 );
             }
@@ -2017,6 +2053,13 @@ fn set_link(shared: &Shared, link: Link) {
 
 /// Publish the core's fresh events and status.
 fn refresh(shared: &Shared) {
+    publish_status(shared, false);
+}
+
+/// On adoption, publish Connected and the restored core in one watch
+/// update. Otherwise a reader could mistake the previous core's failure
+/// for evidence about the host that just answered.
+fn publish_status(shared: &Shared, adopted: bool) {
     // Events are published under the lock, so an attach (which takes it
     // too) pairs its snapshot with exactly the events after it; status is
     // sent after it is released.
@@ -2035,7 +2078,10 @@ fn refresh(shared: &Shared) {
         changed
     });
     shared.status.send_if_modified(|current| {
-        let changed = current.core.as_ref() != Some(&status);
+        let changed = current.core.as_ref() != Some(&status) || adopted;
+        if adopted {
+            current.link = Link::Connected;
+        }
         current.core = Some(status);
         changed
     });
@@ -2115,6 +2161,18 @@ pub(crate) fn checkpoint_refusal(unreadable: &Unreadable) -> Stopped {
     }
 }
 
+/// Keep the host's private tag out of session listings. Each caller uses
+/// a distinct fixed domain so a retained failure before a host started
+/// can never supply the input for an adopted run.
+pub(crate) fn run_digest(domain: &[u8], identity: &[u8]) -> FailedRun {
+    use sha2::{Digest as _, Sha256};
+    let digest = Sha256::new()
+        .chain_update(domain)
+        .chain_update(identity)
+        .finalize();
+    FailedRun::Id(digest[..16].try_into().expect("SHA-256 has 32 bytes"))
+}
+
 /// Run one connection: adopt the host, then follow it.
 async fn serve(
     shared: &Arc<Shared>,
@@ -2124,12 +2182,17 @@ async fn serve(
 ) -> Ended {
     // The host must be this session's agent, of this run or an earlier one.
     if let Some((reason, stopped)) = tag_refusal(&info.tag, &config.tag) {
-        return Ended::Unusable { reason, stopped };
+        return Ended::Unusable {
+            reason,
+            stopped,
+            run_id: None,
+        };
     }
     if info.checkpoint_seq == 0 {
         return Ended::Unusable {
             reason: "the host holds no checkpoint".to_string(),
             stopped: Stopped::Unusable,
+            run_id: None,
         };
     }
     if let Err(error) = connection.start_read(info.checkpoint_offset).await {
@@ -2146,6 +2209,11 @@ async fn serve(
         }
         Err(error) => return Ended::Lost(error.to_string()),
     };
+    // A definitive Restart rollback can leave the row a generation
+    // ahead of its host. Use the actual tag, once both the tag and
+    // the presence of a checkpoint establish whose launch this is.
+    // Decoding the checkpoint decides whether we can drive the agent.
+    let run_id = Some(run_digest(b"agent-host\0", &info.tag));
     let kind = config.kind;
     // Only a starting supervisor's runtime, and only until the host has
     // stored a checkpoint this runtime took. After that the stored
@@ -2175,15 +2243,18 @@ async fn serve(
             return Ended::Unusable {
                 reason: unreadable.to_string(),
                 stopped: checkpoint_refusal(&unreadable),
+                run_id,
             };
         }
         Err(join) => {
             return Ended::Unusable {
                 reason: format!("restoring its checkpoint failed: {join}"),
                 stopped: Stopped::Unusable,
+                run_id,
             };
         }
     };
+    core.run_id = run_id;
     let mut last_seq = seq;
     if first_after_supervisor_start {
         core.after_supervisor_restart();
@@ -2206,8 +2277,7 @@ async fn serve(
         }
         state.core = Some(core);
     }
-    set_link(shared, Link::Connected);
-    refresh(shared);
+    publish_status(shared, true);
 
     let mut checkpointed_at = tokio::time::Instant::now();
     let mut checkpointed_offset = offset;
@@ -2493,6 +2563,7 @@ async fn publish_checkpoint(
             Err(Ended::Unusable {
                 reason: format!("Farhelm could not checkpoint the agent (a bug: {what})"),
                 stopped: Stopped::Unusable,
+                run_id: shared.status.borrow().run_id(),
             })
         }
         Err(error) => Err(Ended::Lost(error.to_string())),

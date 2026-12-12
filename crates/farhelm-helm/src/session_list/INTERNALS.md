@@ -10,7 +10,8 @@ Rules for changing the session cache, the list builder (`crates/farhelm-helm/src
 **The session cache**
 
 - R-W8FW7: The helm caches each host's last listing in `helm.db` as `SessionInfo` JSON whose decode ignores unknown
-  fields, so rows cached before protocol 77 still read.
+  fields, so rows cached before protocol 77 still read. A cached direct Error without a run identity still lists as
+  Error. Actions requiring that identity must refuse.
 - R-S3SEB: Cached session rows that still carry the removed `source_profile` member keep listing; the member is ignored,
   and the cache is not rewritten for it.
 - R-500CV: A refresh is one `ListSessions` request followed by one identity-bound replacement of that host's cache
@@ -40,7 +41,8 @@ Rules for changing the session cache, the list builder (`crates/farhelm-helm/src
   never moves backward.
 - R-FPCJ7: Old helm cache JSON without the work-start field is not migrated: its decode default and the creation-time
   fallback apply until an authoritative refresh.
-- R-DGZFS: A mutation reply's `unknown` status never overwrites a definite one in the cache.
+- R-DGZFS: A mutation reply's `unknown` status never overwrites a definite one in the cache, including the failed run's
+  identity on a direct Error.
 - R-2WM17: A write that keeps a definite status over `unknown` wakes that host's refresh, after the write's epoch bump.
 
 **Building the list**
@@ -136,9 +138,12 @@ Rules for changing the session cache, the list builder (`crates/farhelm-helm/src
 
 ### R-W8FW7: Cached rows decode across versions
 
-Rows cached before protocol 77 still carry a terminal kind; the decode must keep ignoring such unknown fields.
+Rows cached before protocol 77 still carry a terminal kind; the decode must keep ignoring such unknown fields. A cached
+direct Error can lack a run identity. It still lists as Error and any action requiring the identity must refuse until
+the user acts on a row with one (R-399SH).
 
-enforced_by: test:crates/farhelm-proto/src/lib.rs::a_session_cached_with_terminal_kinds_still_decodes
+enforced_by: test:crates/farhelm-proto/src/lib.rs::a_session_cached_with_terminal_kinds_still_decodes,
+test:crates/farhelm-proto/src/lib.rs::a_direct_error_requires_positive_evidence_of_the_same_failed_run
 
 ### R-S3SEB: Rows from the profile era still list
 
@@ -270,7 +275,8 @@ enforced_by: test:crates/farhelm-proto/src/lib.rs::effective_work_start_falls_ba
 
 This applies when recording a mutation reply. List and rename replies compute fresh terminal liveness; create and
 restart replies' `unknown` means "not yet known" (the terminal exists but the agent's exec inside it has not been
-observed), not "not running".
+observed), not "not running". Keeping a direct Error also keeps the failed run that produced it. Substituting the
+identity of a Restart's new run could authorize stopping that run from the previous one's Error.
 
 enforced_by: test:crates/farhelm-helm/src/session_cache.rs::unknown_keeps_the_previous_status_and_definite_replaces_it,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_reply_carrying_unknown_never_erases_a_known_status

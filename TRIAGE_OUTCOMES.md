@@ -408,19 +408,6 @@
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: planned in `plans/queue/agent-launch-and-mode.md`.
 
-## trailing-direct-agent-error-row-missing-ended-guard.md
-
-- Outcome: `fix spec+code`.
-- Assessment: After another agent restarts a failed direct session, Stop or a skipped Delete or Replace from the old
-  Error row can kill the new run. Confirmed. Under R-NDD3T the failed process may still be alive. The app deliberately
-  allows stopping it. R-5939G explicitly accepts the Stop race only. Confirmed Delete and Replace warn that it may run.
-- Decision: Let you stop the failed run you saw. Require a fresh action if another run has replaced it, including for
-  Stop where the rules currently allow this. The maintainer requires “a gate on actual complexity”.
-- Completion criteria: Clarify R-9BG71 and revise R-5939G. Bind these actions to the run shown so an old Error row
-  cannot stop a replacement. Keep the failed process stoppable. If execution reveals significant complexity the plan
-  didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/safe-session-replacement.md`.
-
 ## trailing-bulk-held-back-replace.md
 
 - Outcome: `fix code`.

@@ -274,17 +274,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   busy check (`docs/harness-drift-tests.md`, the known-failure paragraph after the `prompt_delivery` category's
   description).
 
-- **Settle Stop's guard on a failed Antigravity (ACP) session.** An Antigravity (ACP) session can show Error while its
-  agent still runs, idle, so since the `directly-integrated-harnesses-acp` plan the desktop app's Stop on such a row
-  (and Delete or Replace with confirmations skipped) sends no "refuse if the agent is running" guard. Sending it brought
-  back a bug where those sessions could not be stopped or deleted at all. The session list's module rule R-5939G calls
-  this "an accepted gap" of the product rule R-9BG71, which a module rule cannot do. The landing's spec review split on
-  it (2026-12-10): one reading says such a row does not show an ended agent, so R-9BG71 already holds and only R-5939G's
-  wording needs fixing; the other says the common failure text ("the agent ended before its session opened") does read
-  as ended, so R-9BG71's detail needs a sentence approving the gap, with R-5939G citing it. Decide which, then fix
-  R-5939G (`crates/gui/farhelm-gui/src/session_list/CONTRACT.md`) to match. Left as a follow-up at landing on the
-  maintainer's instruction to land the plan and record spec-compliance points that can wait.
-
 - **Let a stopped, failed Antigravity (ACP) session stop blocking Uninstall.** A failed Antigravity (ACP) session keeps
   showing Error after its agent exits, and the session listing carries nothing that shows the exit, so since the
   `directly-integrated-harnesses-acp` plan a host's Uninstall counts such a session as possibly running even after the
@@ -298,9 +287,9 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 - **Declare the parts `farhelm-proto` now decides.** `SessionInfo::agent_known_ended`, added by the
   `directly-integrated-harnesses-acp` plan, is the one answer the desktop app's Stop, Delete and Replace consent, the
-  agent CLI's Delete guard and the uninstall check rest on, so a change to it alone can break R-9BG71
-  (`destructive-consent`) and R-SJSYW (`hosts-provisioning`). Add both parts to `crates/farhelm-proto/CONTRACT.md`'s
-  `implements` so such a change routes those rules to its review. Found by the landing's spec review (2026-12-10).
+  agent CLI's Delete guard and the uninstall check rest on, so a change to it alone can break R-SJSYW
+  (`hosts-provisioning`). Add that part to `crates/farhelm-proto/CONTRACT.md`'s `implements` so such a change routes the
+  rule to its review; `destructive-consent` is already declared there. Found by the landing's spec review (2026-12-10).
 
 - **Show an Antigravity (ACP) turn held only by background commands as idle.** Once the
   `antigravity-acp-mid-turn-prompts` plan lands, prompts reach Antigravity while a background command holds its turn

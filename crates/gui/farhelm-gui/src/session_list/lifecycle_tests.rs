@@ -297,6 +297,52 @@ fn skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards(
     );
 }
 
+/// Skipping session confirmations still limits Stop and Replace to the displayed failed run. A later YOLO
+/// answer can authorize the new launch, but it cannot transfer the Delete to a different failed run.
+#[gpui::test]
+fn a_skipped_stop_and_a_replace_yolo_retry_keep_the_displayed_failed_runs(cx: &mut TestAppContext) {
+    let a = "ab".repeat(16);
+    let b = "cd".repeat(16);
+    let rows = [
+        (session("a").failed_direct(&a), 1),
+        (session("b").failed_direct(&b), 0),
+    ];
+    let (mut fake, cx) = open_main(cx, snapshot(&rows, true));
+    pending(&mut fake);
+    choose(cx, "session-menu-a", "session-menu-stop");
+    assert!(!any_layer(cx));
+    let (path, mut body) = stop("a", false, false);
+    body["failed_run"] = json!(a);
+    assert_eq!(answered(&mut fake), [(path, body)]);
+
+    choose(cx, "session-menu-b", "session-menu-replace");
+    assert!(!any_layer(cx));
+    let sent = pending(&mut fake);
+    let [(id, _, _)] = sent[..] else {
+        panic!("expected one Replace")
+    };
+    let (path, mut body) = replace("b", DeleteGuard::NoTabs);
+    body["failed_run"] = json!(b);
+    assert_eq!(requests(sent), [(path.clone(), body.clone())]);
+
+    refuse_for_yolo(&mut fake, cx, id);
+    push(
+        &mut fake,
+        &["a", "b"],
+        &[(session("b").failed_direct(&"ef".repeat(16)), 0)],
+        cx,
+    );
+    assert_eq!(
+        guard_now(cx, "b").unwrap().failed_run(),
+        Some(farhelm_proto::FailedRun::Id([0xef; 16]))
+    );
+    assert!(in_row(cx, "prompt-confirm", "b").is_some());
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    body["confirm_yolo"] = json!(true);
+    assert_eq!(requests(pending(&mut fake)), [(path, body)]);
+}
+
 /// The prompt's guarantee at the real Stop and Replace questions (R-CYFE7): whatever runs acts on the state the
 /// question froze when it opened, even after the session changed under it, and only the first of two answers delivered
 /// with no redraw between them runs. Each question here is opened on a running row, then the helm pushes that row with
