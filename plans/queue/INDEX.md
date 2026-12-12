@@ -2,7 +2,7 @@
 
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
-- [in-flight 8387ea] `host-credentials-and-cleanup.md` — Protect host credentials and installations
+- [complete] `host-credentials-and-cleanup.md` — Protect host credentials and installations
 - [in-flight 8724e2] `agent-launch-and-mode.md` — Show what will launch and enforce Guarded mode
 - [pending] `agent-run-cleanup.md` — Find and stop the right agent processes
 - [in-flight 2aa1d7] `permission-request-integrity.md` — Keep permission requests complete and answers deliberate

@@ -1,0 +1,133 @@
+# Protect host credentials and installations
+
+## What this was about
+
+If the app reconnected while the helm was saving SSH credentials, adopting a replacement machine could leave it with
+tokens chosen for the old one. A power loss could also restore an assignment you had removed, so rotating the token
+could send the new value to that host. And Host settings could say “sent” after a reconnect even when the host refused
+delivery.
+
+After Take over, a failed cleanup could leave another helm’s credentials in use without warning. Separately, a recipe
+host could keep an old Claude login after an upgrade, and uninstalling from a remote Mac could delete files on a mounted
+volume if the mount check failed.
+
+Triage called for refusing stale saves and unsafe removals, waiting for disk synchronization, reporting delivery
+separately and retrying cleanup. Three decisions only clarified the rules. The exception for Podman place checks doesn’t
+extend to other hosts. The private launch file carries the session token. A reused SSH connection can retain forwards
+only if Farhelm opened it before v0.22.0, older than the supported upgrade floor.
+
+## Things you should know
+
+- Save now checks the installation you saw when you opened Host settings. If adoption wins the race, the old save is
+  refused. If Save wins, adoption clears the choices. Even learning a host’s identity for the first time can make the
+  form stale. Reopen settings to choose again. If the helm already committed your save, you still see its result.
+- Every SSH credential save waits for the same disk synchronization as host removal. Even a nonempty selection can
+  withdraw a token. The Mac drive cache can still lose recent writes on power loss.
+- “Saved” means the helm recorded your choices. “Sent” requires confirmation for that selection. Even an unchanged
+  selection can show as unconfirmed if Farhelm skipped the write. A failed attempt shows the reason. If the 20-second
+  reply deadline expires, delivery can continue and a later failure shows up in the host warning.
+- After Take over, the helm retries unfinished cleanup on reconnect while it keeps running and the host stays added. SSH
+  and recipe hosts remain usable with a warning until delivery succeeds. A save or token replacement can also finish
+  that work. Local failures appear only in the helm log. A retry never reuses takeover approval.
+- An interrupted delivery could leave a recipe host marked clear while its shared credentials file still held a Claude
+  token. Potentially affected hosts get a one-time refresh on reconnect, including hosts already upgraded. A failed
+  lookup preserves both agents’ shared file until a successful retry. Failed cleanup of previously marked Claude
+  settings warns and retries on reconnect or a relevant credential replacement. Existing Codex logins and running
+  processes are unaffected. The Tensorlake sandboxes guide explains the upgrade.
+- Remote Mac uninstall stops if listing mounts fails during planning, confirmation or final removal, even with partial
+  output. A successful listing can still hide a nested mount behind an ambiguous name, as agreed in triage.
+
+## Open questions and possible follow-ups
+
+- Review flagged two existing races worth checking separately. A concurrent read can briefly show the previous
+  installation’s warning during adoption, and an earlier delivery can finish recording its result after adoption.
+  Neither restores the old choices. I haven’t established whether a late result can make the new installation’s delivery
+  status misleading.
+- Changing just the URL in Host settings can leave the edit hidden. If a host update arrives during a save that is then
+  refused, an untouched field can still show its old value. A separate review item covers refreshing the form. The
+  installation check still blocks submitting the old choices to a replacement machine.
+- A credential warning can still mask a connection error’s color or take the place of a required Update in the attention
+  list. The order of those notices is a separate triage decision.
+- The uninstall guide could also mention the new refusal when the Mac cannot list mounts.
+
+## PRs
+
+- [#5313](https://github.com/scode/farhelm/pull/5313/changes) refreshes recipe hosts after a possibly unrecorded Claude
+  login delivery.
+- [#5315](https://github.com/scode/farhelm/pull/5315/changes) limits the identity-check exception to Podman places and
+  keeps concurrent SSH configuration edits separate.
+- [#5318](https://github.com/scode/farhelm/pull/5318/changes) warns that the private launch file contains the session
+  token even though it excludes managed provider credentials.
+- [#5322](https://github.com/scode/farhelm/pull/5322/changes) refuses remote Mac uninstall when the mount listing fails.
+- [#5326](https://github.com/scode/farhelm/pull/5326/changes) explains why only SSH connections Farhelm opened before
+  v0.22.0 could retain forwards until close. Changing the socket name would permanently cost a path character.
+- [#5329](https://github.com/scode/farhelm/pull/5329/changes) binds SSH credential choices to the installation shown
+  when editing began.
+- [#5332](https://github.com/scode/farhelm/pull/5332/changes) gives SSH credential withdrawals the same power-loss
+  protection as removing a host.
+- [#5336](https://github.com/scode/farhelm/pull/5336/changes) reports saving and confirmed delivery separately.
+- [#5339](https://github.com/scode/farhelm/pull/5339/changes) retries unfinished cleanup after Take over.
+
+## Checks run, reused and skipped
+
+I reproduced each failure below before applying the fix. The focused `cargo nextest run` selections then passed without
+runtime skips. I reused these results after edits confined to comments, specs and review records.
+
+| Check                                                                                                             | Retained failure                       | Passing run and tested revision                      |
+| ----------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ---------------------------------------------------- |
+| Upgrade left the old “cleared” record intact. 63 helm upgrade and delivery tests                                  | `04ff968f-1e0a-48e9-bfff-aa6e5d2a4554` | `93365f6a-ec5e-4ecf-9741-0f61f84bfc67` at `e8186bb6` |
+| Mac mount check accepted a failed listing. Six helm uninstall tests                                               | `a5e6aa3c-bbe1-47a7-8557-c90f7a29622e` | `d567714a-4e97-4af7-9979-4290d0dd92cf` at `a7953c97` |
+| Missing identity accepted and adoption could overlap Save. 195 helm, GUI and protocol tests                       | `8670ad01-79fb-4f9d-b434-3247f274e846` | `6af3a8e2-3def-4457-9770-69bb996c2d43` at `52d55c84` |
+| SQLite used weaker synchronization. 140 credential and synchronization tests                                      | `11b17826-b444-46ad-bbc9-41ac240ae6e6` | `09ad5c5c-c367-43ca-a75a-99f3f2223544` at `5707dfd3` |
+| Save lacked a delivery result after rejection on reconnect. 202 credential, adoption, delivery and settings tests | `12a4c7ab-26bf-4ac8-b946-b74bb7c19ee7` | `d90992db-225b-4420-a0c2-16f885ab7199` at `342e65f4` |
+| Missing warning and missed local retry after Take over. 207 tests including cleanup, save and reconnect           | `605f70e1-8076-47d0-bc20-3188f013f4b0` | `ab711d4f-b694-461d-8ca3-6b53c699112e` at `939ec5bc` |
+
+The 207 tests also passed at `641db21e` (`230f597b-53c8-4bd9-ac7b-bd5e4230a36c`). I reran them after fixing the missing
+log entry when a save or token replacement retried cleanup and failed. The revised tests also check that a failed GitHub
+delivery leaves a successful update to the agent credentials intact.
+
+The 195-test run repeated the coverage after review fixes. Earlier passes covered credentials and adoption
+(`6bc75096-62a0-4eeb-b264-e408bc8f884b` at `4f9512dd`) and Host settings (`57ff1a18-25d8-4f32-8d25-02e2e717bd61` at
+`d769ed02`).
+
+Host settings screenshot comparisons passed at `f99c0f58` (`3a0e1a18-4a72-4c76-bdc9-63443e949670`) and again after the
+delivery wording changed at `342e65f4` (`ec8ffe4b-f003-4cba-8abf-7c6b585ae18b`). Later edits to each PR left the
+rendered scenes unchanged.
+
+The website build and link check passed for the guide. The relevant formatting, diff, test-delay, changelog and
+instruction checks passed, as did `python3 -B scripts/spec-for check`. Spec warnings and an existing archive heading
+warning remain. In the archive, formatting covered only the new entries.
+
+I compared each PR before and after rebasing onto `6599b9ee`. Main gained review and plan records, release tooling, and
+changes to which actions you can take on visible controls in Settings, the launcher and the template editor. Those
+changes leave Host settings and credential delivery alone. I kept main’s 18 new archive entries and reconciled the
+descriptions of the remaining review items. All the product files this plan changes still match the tested versions. I
+reused the runtime results and reran the static checks at `8e30afe8`, including the updated changelog checker. The spec
+check reported 283 warnings and no errors.
+
+During review, four more changes landed to protect resumable sessions, newly opened tabs, failed runs and sessions
+excluded from bulk actions. I rebased again onto `be2137f9`. Those checks govern which session can be replaced or ended.
+They leave the installation check, credential transport and remote uninstall commands alone. I kept both sets of spec
+references and reconciled the remaining review items. The only upstream edits in the same Rust files added failed-run
+information to two unrelated test fixtures. I compared all nine patches and verified that this plan’s Rust changes were
+identical after the rebase. I reused the runtime results and reran the static checks at `41c96cd8`. The spec check
+reported 271 warnings and no errors.
+
+`python3 scripts/summarize-test-runs.py` found all 17 cited records. Six runs against the unfixed code failed as
+expected. All 11 runs after the fixes passed.
+
+I skipped runtime tests for the three spec clarifications. Linux fixtures exercised the remote Mac shell commands
+without uninstalling on a real Mac. The durability tests checked SQLite’s settings during writes without cutting power.
+The desktop smoke test omits the credential editor. I used the focused tests to exercise the races directly and skipped
+the broader desktop, installer and agent suites.
+
+## Review outcome
+
+PRs 01–09 passed independent Opus 5.5 high-effort review and spec compliance review. Review caught a case where first
+contact could hide a completed save’s result. The fix keeps the result visible alongside the advice to reopen settings.
+Review also corrected which specs readers are directed to for the affected operations.
+
+All three parts of the whole-stack spec review passed again after the final rebase. Besides the display issues above,
+reviewers flagged older descriptions of host connection states and retries, startup registration, background checks that
+can reply before completion, the evidence needed to forget a deleted environment and the temporary arguments in the
+private launch file. Those behaviors are unchanged.
