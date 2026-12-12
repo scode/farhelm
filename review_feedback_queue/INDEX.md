@@ -80,11 +80,6 @@ consequences.
   shortcut bindings when options reorder under the same request ID (and its R-N40W8 tests miss reordered options).
   Recovery can reuse the request number for a different approval and retain the old shortcuts.
 
-- [`trailing-direct-agent-remote-loopback-opens-undisclosed.md`](trailing-direct-agent-remote-loopback-opens-undisclosed.md)
-  — On macOS, clicking a remote direct agent's loopback URL before the background tunnels fetch completes (or after it
-  fails) opens local `localhost` without the required R-99F5K hover disclosure (borderline `highest`/`high`). Cmd-click
-  can also open the Mac’s own port before the first tunnel list arrives.
-
 - [`trailing-direct-agent-multiline-tool-title-truncated.md`](trailing-direct-agent-multiline-tool-title-truncated.md) —
   Multi-line tool titles in direct-agent transcripts silently drop lines 2..N even in open drawers, and the permission
   ask bar omits the referenced tool call's title when the permission request does not repeat it.

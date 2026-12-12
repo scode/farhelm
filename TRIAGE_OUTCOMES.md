@@ -215,21 +215,6 @@
   and continue the drain. No line-count gate.
 - Execution: planned in `plans/queue/permission-request-integrity.md`.
 
-## trailing-direct-agent-remote-loopback-opens-undisclosed.md
-
-- Outcome: `fix code`.
-- Assessment: Before the first tunnel list arrives or after it fails, clicking localhost in a remote agent reply skips
-  the warning. Even Cmd-click can open the Mac's own port. Confirmed. The transcript loads independently. At mouse down,
-  a missing list counts like a confirmed local host. A reply before release changes nothing. The failure notice doesn't
-  block clicks. R-99F5K requires prior disclosure.
-- Decision: Wait until the destination is known. If the check fails, explain why the link can’t open safely. The
-  maintainer requires “a gate on actual complexity”.
-- Completion criteria: Distinguish unknown from local in transcripts and terminals. Refuse both clicks with an
-  explanation until the destination is known and any required preview shown. If execution reveals significant complexity
-  the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
-  gate.
-- Execution: planned in `plans/queue/link-and-tunnel-consent.md`.
-
 ## trailing-direct-agent-multiline-tool-title-truncated.md
 
 - Outcome: `fix code`.
