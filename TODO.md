@@ -41,6 +41,17 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   either check fails, which also happens whenever Grok changes that layout until Farhelm catches up. The alternative was
   deferring the switch to 2.x, which drops Restart. Plan: `plans/queue/grok-build.md`.
 
+- **Revisit accepting the Grok lookup failure exception to Restart.** On 2026-12-12 the landing monitor answered the
+  `grok-build` plan's third block on your behalf. When Farhelm asks Grok Build 2.x to reopen a verified conversation by
+  its exact ID and Grok cannot find it (a different data directory, or a lookup timeout), Grok shows an error and opens
+  a new conversation itself. The monitor accepted the executor's proposed product rules: a new "Grok lookup failure"
+  exception, named beside R-KFY26 in R-75ND8, R-3XDE5, R-KFY26, R-3VMY2 and R-NWSAY, under which Farhelm follows that
+  new conversation's report as usual (so the next Restart follows it if the user carries on there) while never itself
+  running a fresh command or another target; and timing wording for the missing-report warning and Restart's explanation
+  (R-S249S, R-TPNTJ) that tells Grok 2.x's ID report apart from its saved records. The alternative was deferring the
+  switch to 2.x until Grok has an option that exits on a failed lookup, which it does not have today. Plan:
+  `plans/queue/grok-build.md`.
+
 - **Revisit letting the `Agent ready` row come back after a reconnect.** On 2026-12-11 the landing monitor answered the
   `acp-agent-ready-cue` plan's block on your behalf. The plan adds an `Agent ready` row that stands in a direct-agent
   session (Antigravity) until the first turn begins, a rule you approved word for word (R-0STE1). The executor added an
