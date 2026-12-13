@@ -865,6 +865,9 @@ retired: R-M5WZD
   to the prompt editor, Paste via file upload and its Edit menu item working while the surface has focus, and a visible
   refusal while it is not connected; source: maintainer decision 2026-12-08, on the planning questions page of the
   `directly-integrated-harnesses-acp` plan
+- 2026-12-12 (R-PRYFD, R-PGWZB): the maintainer approved stating the 32-attachment per-prompt limit and whole-batch
+  refusal for directly integrated agent sessions in the product attachment rules (previously stated only in the desktop
+  and protocol module rules R-1S9PD and R-MQ6EB); source: maintainer review of the `acp-attachment-limit` plan
 
 ## Notifications and alerts
 
