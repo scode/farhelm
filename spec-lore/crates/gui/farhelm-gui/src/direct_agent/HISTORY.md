@@ -180,3 +180,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   replaces the record its resolution leaves. A reconnect that shows the identical request restarts the guard but keeps
   the highlighted choice, so it never moves a highlighted Reject back to an Allow listed first; source: plan
   permission-request-integrity, PR 5.
+- 2026-12-13 (R-F20D9): a tool call's title lines after the first lead its open drawer's body and count toward the
+  drawer's 12 lines and the count of the rest. Before, the header showed the title's first line and the drawer dropped
+  the others, so a command over several lines (`make` then `rm -rf build`) showed only its first line anywhere in the
+  transcript; source: plan permission-request-integrity, PR 6.

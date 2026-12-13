@@ -63,15 +63,16 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   when the pick is hidden or nothing is highlighted. Shift+Enter breaks the line.
 - R-F20D9: Running and failed tool calls show open, finished read, search, fetch and think calls fold to their header
   and stats, other finished calls stay open, an agent's thought starts folded to a dim first-line preview with its line
-  count, and an open drawer shows at most 12 lines of body, then a dim count of the rest; an answered permission request
-  leaves one record line; waiting prompts show as queued until sent or discarded, one on its way shows as `sending…`
-  until settled, and discard counts stay distinct from delivery and upload warnings; the header shows startup, `ended`
-  once the agent exits, `● ready` while a ready agent's conversation on screen has had no turn (a `/clear` and a
-  reattach: detail), and the turn state during and after its turns, the gutter lights once the agent is ready, an
-  `Agent ready` row shows while also the attachment is live, the agent runs and no prompt waits, is on its way or awaits
-  its turn, the run's checkout notices hide once the agent is ready or lost and an earlier run's always, and the line in
-  place of a closed editor says whether the agent ended, failed to set up or lost its connection, without blame or a
-  promised way back (detail).
+  count, and an open drawer shows at most 12 lines of body (a tool title's lines after the first lead it), then a dim
+  count of the rest; an answered permission request leaves one record line; a prompt waits while the agent starts, an
+  earlier one is on its way or a turn runs (a mid-turn taker excepted, detail) and shows as queued until sent or
+  discarded, one on its way shows as `sending…` until settled, and discard counts stay distinct from delivery and upload
+  warnings; the header shows startup, `ended` once the agent exits, `● ready` while a ready agent's conversation on
+  screen has had no turn (a `/clear` and a reattach: detail), and the turn state during and after its turns, the gutter
+  lights once the agent is ready, an `Agent ready` row shows while also the attachment is live, the agent runs and no
+  prompt waits, is on its way or awaits its turn, the run's checkout notices hide once the agent is ready or lost and an
+  earlier run's always, and the line in place of a closed editor says whether the agent ended, failed to set up or lost
+  its connection, without blame or a promised way back (detail).
 - R-XJGTX: The transcript and the prompt editor draw at the shared terminal text size and step with it, and while the
   surface is open the text size shortcut works, with or without a shell tab, and never reaches the prompt editor
   (R-Q52B9).
@@ -291,11 +292,12 @@ prompt queue (R-ATSYP). A running call, or one that failed, is what the user may
 a finished read, search, fetch or think call folds to its header and stats, since its content is the agent's working
 material; any other finished call (an edit, a command) stays open. An agent's thought starts folded, from its first
 chunk, to a dim first-line preview with its line count, until the user opens it. An open drawer shows at most 12 lines
-of its body, then a dim count of the rest. A fold the user changes keeps that state (R-W4Y0S). Once the user answers a
-permission request, the ask bar goes and the transcript keeps one line recording the answer. A prompt typed while it
-cannot go yet shows as queued, apart from the prompts already sent, until it goes or is discarded, and one on its way
-shows `sending…` until its echo or a new snapshot settles it (R-A70GF). Report discard counts separately from warnings
-about uploads and uncertain sends. A local discard proves no host action.
+of its body, then a dim count of the rest. A tool call's header shows its title's first line; the rest of a title over
+several lines (a command, say) leads the drawer's body and counts toward those 12 lines. A fold the user changes keeps
+that state (R-W4Y0S). Once the user answers a permission request, the ask bar goes and the transcript keeps one line
+recording the answer. A prompt typed while it cannot go yet shows as queued, apart from the prompts already sent, until
+it goes or is discarded, and one on its way shows `sending…` until its echo or a new snapshot settles it (R-A70GF).
+Report discard counts separately from warnings about uploads and uncertain sends. A local discard proves no host action.
 
 A prompt cannot go while the agent starts, while an earlier prompt is on its way, nor while a turn runs, except to a
 ready agent that takes a prompt mid-turn, which gets it at once unless a permission request waits.
@@ -319,6 +321,7 @@ replaces the prompt editor and says which of the three happened, without blame a
 
 enforced_by: test:transcript.rs::an_answered_ask_leaves_one_record_line,
 test:transcript.rs::an_open_drawer_is_capped_and_says_what_it_hides,
+test:transcript.rs::a_multi_line_title_heads_its_drawer_and_leads_its_body,
 test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
 test:tests.rs::clear_discards_waiting_prompts_before_the_turn_can_finish,
 test:tests.rs::clear_counts_and_an_uncertain_send_stay_visible_beside_an_upload_failure,

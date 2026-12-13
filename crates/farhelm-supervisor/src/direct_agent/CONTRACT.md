@@ -247,8 +247,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   (detail). Uncheckpointed actions, including a queue discard, can be lost (detail). A discard alone requests an
   immediate checkpoint and warns on possible loss during live core replacement (detail).
 - R-2G0T3: A pending permission request survives viewers leaving and supervisor restarts with the exact current action
-  and options, independent of trimmed history; the current action is the one it was asked with, fixed on arrival. Answer
-  only the option shown for that action. Cancel with a warning if the complete request exceeds the bounds in detail, or
+  and options, independent of trimmed history; the current action is the one it was asked with, fixed on arrival, and a
+  request that gives its call a title other than the call's own also shows the call's own title (detail). Answer only
+  the option shown for that action. Cancel with a warning if the complete request exceeds the bounds in detail, or
   cannot be shown whole (detail). One adopted from an older checkpoint without its action is offered with its refusing
   options alone and never approved (detail). An output gap (journal eviction included) withdraws pending requests with a
   notice and makes the open turn uncertain, so a cancel ends it locally. The runtime still reads the first line after
@@ -371,12 +372,14 @@ format adds its own beside them.
 Format 3 is what this build writes. It is a new number because tool calls get stream IDs of their own (R-5B6V2): the
 driver's state saves the run's tag, its call counter and the calls it still matches the agent's messages to, where
 formats 1 and 2 saved the IDs of the calls left running. Format 3 also keeps each pending permission request's whole
-action and each running call's last reported one (R-2G0T3), each read as unknown when absent, and whether a running
-call's last report held content Farhelm cannot show, read as not when absent. Formats 1 and 2 are still read and
-adopted, and each call they left running keeps its ID, which also serves as the agent ID its later messages are matched
-by; a request they held, having no action, is offered and answered only as a refusal (R-2G0T3). A blob whose driver
-state does not fit its header's format, format 3's fields under an older header or an older format's under format 3's,
-is refused as unreadable (R-HADPJ), since no writer produced one.
+action and each running call's last reported one, whose title is the call's own as R-2G0T3 defines it, each read as
+unknown when absent, and whether a running call's last report held content Farhelm cannot show, read as not when absent.
+Formats 1 and 2 are still read and adopted, and each call they left running keeps its ID, which also serves as the agent
+ID its later messages are matched by; a request they held, having no action, is offered and answered only as a refusal
+(R-2G0T3), and a call they left running keeps no action, so a request about it is cancelled until the agent's own update
+gives the call's whole action again (R-2G0T3). A blob whose driver state does not fit its header's format, format 3's
+fields under an older header or an older format's under format 3's, is refused as unreadable (R-HADPJ), since no writer
+produced one.
 
 Format 2's body is format 1's, field for field; it is a new number because the driver's state and the record's message
 kinds can hold values format 1's readers refuse, those of a conversation clear in progress (R-BWGME). A blob under
@@ -385,11 +388,11 @@ format 1's header that holds such a value is refused as unreadable (R-HADPJ), si
 Accepted gaps: a tool call left running in a checkpoint an earlier supervisor wrote, whose agent-supplied ID has exactly
 the shape of a replaced identifier (`id-` and 24 lowercase hex digits), loses the link to the agent's later messages
 about it once a supervisor that keeps passed-through and replaced tool call IDs apart adopts the host. The driver does
-not match those messages to the call, so no viewer shows its later updates, a permission request about it names a call
-of its own, and the call is reported cancelled when its turn ends. Every other call an older checkpoint left running
-keeps its ID and the agent's later messages about it. And a call that had already ended when a format 1 or 2 checkpoint
-was written is not remembered once it is adopted, so the agent's later messages about it, which before reached its
-drawer, show nowhere.
+not match those messages to the call, so no viewer shows its later updates, a permission request about it is cancelled,
+as one about any call whose action was not kept is (R-2G0T3), and the call is reported cancelled when its turn ends.
+Every other call an older checkpoint left running keeps its ID and the agent's later messages about it. And a call that
+had already ended when a format 1 or 2 checkpoint was written is not remembered once it is adopted, so the agent's later
+messages about it, which before reached its drawer, show nowhere.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_one_blobs_match_the_golden_fixtures,
@@ -403,7 +406,9 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_running_c
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_running_call_adopted_from_format_two_keeps_its_stream_id,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_three_golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_late_update_reaches_a_call_that_already_ended,
-test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_adopted_without_its_action_offers_only_a_refusal
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_an_adopted_call_under_a_digest_shaped_id_is_cancelled,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_adopted_without_its_action_offers_only_a_refusal,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_about_a_call_running_across_adoption_is_cancelled
 
 ### R-HADPJ: An unreadable checkpoint is left alone
 
@@ -512,10 +517,24 @@ A request carries the whole action it asks about beside its options: the title, 
 command), as the agent gave them, except that a diff drops identical lines around its change as R-BGGMT sets out, and
 never cut to the transcript's event bound, so a viewer needs nothing from the transcript, whose copy of the call may be
 cut or trimmed away. Only the display fields ACP defines count (the title, content and locations); `rawInput` and
-`_meta` never do. A field the request leaves out is what the agent last reported for that call while it runs; the driver
-keeps each running call's action whole for this, at most 256 KiB for one call and 512 KiB for all of them, and a call
-past either keeps none. So a whole-file diff of a large file fits when its change is small, and one whose kept lines
-pass the bounds is cancelled.
+`_meta` never do. A field the request leaves out is what the agent last reported for that call while it runs (for the
+title, the call's own title, below); the driver keeps each running call's action whole for this, at most 256 KiB for one
+call and 512 KiB for all of them, and a call past either keeps none. So a whole-file diff of a large file fits when its
+change is small, and one whose kept lines pass the bounds is cancelled.
+
+A call's own title is the one the agent's `tool_call` and `tool_call_update` messages last gave it, or, for a call no
+such message has given a non-empty title (one a request started, say), the first title a held request gives it, since
+there is no title of the agent's for it to hide; a request whose title is empty, or absent, shows generic words.
+Otherwise a request's title never becomes it, though ACP makes the request's title the call's and the call's drawer
+shows it; a request's paths and body do replace the call's. A request that gives its running call a title other than the
+call's own (a short summary over a call whose title is the command it runs, say) carries the call's own title, whole, as
+the first part of its body, then an empty part when more body follows, so the command the user approves is on screen and
+does not run into the call's output. A later request about the call shows the call's own title again: as its title when
+it gives none, and ahead of its body when it gives any other, so an earlier request's summary never stands in for a
+title the agent's call messages gave. These parts count toward the bounds above, and a request they would take past 512
+parts is cancelled. A request about a running call whose action was not kept is cancelled whatever fields it gives,
+until the agent's own update gives the call's whole action again: the driver does not know the call's own title then, so
+it cannot tell whether the request's title hides it.
 
 The "exact current action" is the one the request was asked with, fixed when it arrives. A later update to the call
 reaches its drawer in the transcript, never the pending request or the option an answer picks; a request about the call
@@ -524,11 +543,11 @@ is left out of the drawer's update.
 
 A request whose action cannot be held whole is answered cancelled at once, with a warning naming the cause: a path the
 stream cannot carry, content it cannot show (a terminal, an image), more than 512 paths or parts, more than the bounds
-above, or a field left to a call whose action was not kept, told apart from one whose earlier report held content
-Farhelm cannot show. A request restored without its action (one adopted from a format 1 or 2 checkpoint, R-AE47K, kept
-its title alone) is listed with that title and its refusing options alone, and an answer that approves is refused; with
-no refusing option, all are listed and choosing any of them answers the request cancelled, with a warning, so the ask
-bar never waits on an answer that can only fail.
+above, or a running call whose action was not kept, told apart from one whose earlier report held content Farhelm cannot
+show. A request restored without its action (one adopted from a format 1 or 2 checkpoint, R-AE47K, kept its title alone)
+is listed with that title and its refusing options alone, and an answer that approves is refused; with no refusing
+option, all are listed and choosing any of them answers the request cancelled, with a warning, so the ask bar never
+waits on an answer that can only fail.
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_pending_permission_survives_readoption,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_driver_answers_the_request_the_saved_one_held,
@@ -549,6 +568,13 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_before_i
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_request_past_the_event_bound_reaches_viewers_whole,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_small_edit_to_a_large_file_is_asked_about_and_a_large_one_is_not,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_repeating_its_call_adds_nothing_to_the_drawer,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_retitling_its_call_still_shows_the_calls_own_title,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_retitling_request_past_the_part_bound_is_cancelled,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_call_a_request_started_keeps_that_requests_title,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_call_with_an_empty_title_takes_a_requests_title,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_about_a_call_running_across_adoption_is_cancelled,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_a_call_whose_action_was_not_kept_is_cancelled,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_an_adopted_call_under_a_digest_shaped_id_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_adopted_without_its_action_offers_only_a_refusal,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_diff_reduced_to_what_is_drawn_draws_the_same,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_small_edit_to_a_large_file_reduces_to_the_changed_lines

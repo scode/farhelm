@@ -1297,6 +1297,68 @@ fn a_request_adopted_without_its_action_offers_only_a_refusal() {
     }
 }
 
+/// Why: formats 1 and 2 kept no tool call's action, so a call one of them
+/// left running is adopted without its own title (R-AE47K). A request about
+/// it could then retitle it with a summary while the command it approves is
+/// shown nowhere, and the driver cannot tell (R-2G0T3), so the request is
+/// cancelled with a warning rather than held. This is the upgrade case: a
+/// call still running when a release that wrote format 1 or 2 hands its
+/// host to this build.
+///
+/// Specified: format 2's golden mid-turn checkpoint, its edit `call-1`
+/// running, restores; a new request about `call-1` giving a title, paths
+/// and a body is shown to nobody, leaves only the adopted request pending,
+/// and brings the warning naming details Farhelm did not keep.
+#[test]
+fn a_request_about_a_call_running_across_adoption_is_cancelled() {
+    let golden = std::fs::read(golden_dir(FORMAT_V2).join("mid-turn.blob")).expect("golden");
+    let restored = decode(&golden).expect("decodes");
+    let (driver, protocol) = restore_driver(
+        AgentKind::AntigravityAcp,
+        &restored.protocol,
+        restored.driver.clone(),
+    )
+    .expect("driver");
+    let mut core = Core::restore(restored, 0, driver, protocol);
+    let pending = |core: &Core| {
+        let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+            panic!("a snapshot")
+        };
+        snapshot.pending_permissions
+    };
+    let adopted = pending(&core);
+    assert_eq!(adopted.len(), 1, "premise: the adopted request");
+    assert_eq!(adopted[0].tool_call.as_deref(), Some("call-1"));
+    // The golden ends in half a line of stdout; end it before the request.
+    stdout(&mut core, b"\n", 2_000);
+    core.take_fresh();
+    stdout(
+        &mut core,
+        &line(json!({ "jsonrpc": "2.0", "id": "ask-new",
+            "method": "session/request_permission",
+            "params": { "sessionId": "conv-1",
+                "toolCall": { "toolCallId": "call-1", "title": "Edit", "locations": [],
+                    "content": [ { "type": "content",
+                                   "content": { "type": "text", "text": "an edit" } } ] },
+                "options": [ { "optionId": "allow", "name": "Allow", "kind": "allow_once" } ] } })),
+        2_001,
+    );
+    let fresh = core.take_fresh();
+    assert!(
+        !fresh
+            .iter()
+            .any(|event| matches!(event, DirectAgentOutput::PermissionRequested(_))),
+        "{fresh:?}"
+    );
+    assert!(
+        fresh.iter().any(|event| matches!(event,
+            DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
+                if text.contains("earlier details Farhelm did not keep"))),
+        "{fresh:?}"
+    );
+    assert_eq!(pending(&core), adopted, "only the adopted request waits");
+}
+
 /// Why: whatever a host hands back, decoding must end in a result, not a
 /// panic or an unbounded allocation: the restore runs on the blocking pool
 /// of the supervisor that every session shares.
