@@ -1211,56 +1211,84 @@ text (`plans/.agents/executing.md`, step 10).
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-13 (claim 0785fb).
+### 2026-12-13: answer to a blocked question
 
-### Automatic updates one host at a time: what happens to a sign-in the user answered while another host updates?
+The question, as the executor put it:
 
-**What this plan is fixing.** With automatic updates on, background updates could take all four of the helm's
-provisioning slots at once. A host setup, a manual Update or Uninstall, or a new sandbox or container session launch
-that the user started then waited behind them, on hosts that had nothing to do with those updates. You decided at triage
-to keep a fleet-wide limit but stop automatic updates from filling it. At planning you approved spec wording saying
-automatic updates run one host at a time, in a slot of their own beside the four, so the four shared slots are left for
-work the user started (setups, manual Updates and Uninstalls, and environment launches).
+> Blocked on 2026-12-13 (claim 0785fb).
+>
+> ### Automatic updates one host at a time: what happens to a sign-in the user answered while another host updates?
+>
+> **What this plan is fixing.** With automatic updates on, background updates could take all four of the helm's
+> provisioning slots at once. A host setup, a manual Update or Uninstall, or a new sandbox or container session launch
+> that the user started then waited behind them, on hosts that had nothing to do with those updates. You decided at
+> triage to keep a fleet-wide limit but stop automatic updates from filling it. At planning you approved spec wording
+> saying automatic updates run one host at a time, in a slot of their own beside the four, so the four shared slots are
+> left for work the user started (setups, manual Updates and Uninstalls, and environment launches).
+>
+> **What execution found.** Some SSH hosts need a sign-in (a password or a second factor) before an automatic update can
+> run. The specs already say Farhelm then shows an **Answer** row for that host and keeps updating the other hosts, and
+> that answering lets Farhelm plan and run that host's update automatically. With a single automatic slot, those two
+> promises collide. Take host X, which needs a sign-in, and host Y, which does not:
+>
+> - Farhelm opens X's sign-in question. Because the other hosts must keep updating while X waits for the user, X does
+>   not hold the one automatic slot, and in the same moment Farhelm starts Y's automatic update in it. (Holding the slot
+>   for X instead would stall every other automatic update until the user comes back.)
+> - The user answers X's question. X's update cannot start until Y's finishes.
+> - An answered sign-in stays usable for about a minute. If Y's update takes longer, which is common on a slow link, X's
+>   sign-in has lapsed by the time the slot frees, and Farhelm asks the user to sign in to X again. With several hosts
+>   ahead of X, that can happen once per host.
+>
+> Before this plan, X's update started as soon as the user answered, unless all four shared slots were busy. As pushed
+> now, the plan's first PR (#5425), which gives automatic updates their own one-at-a-time slot and changes the spec
+> wording to match, behaves as option 3 below, but its spec wording does not yet mention the repeat sign-in. Whatever
+> you choose, that PR is revised before the plan is delivered: for option 3 only its wording, for options 1 and 2 its
+> behavior too. The other six PRs (#5428, #5432, #5438, #5440, #5444 and #5447) do not depend on this answer.
+>
+> **The question.** Which behavior do you want for an automatic update whose sign-in the user has answered while another
+> host's automatic update holds the slot?
+>
+> 1. **Start the answered host's update right away.** It runs beside the other automatic update, still without taking
+>    one of the four shared slots, so interactive work is no more delayed than now. Automatic updates can then overlap:
+>    the one the background scan started, plus one for each sign-in the user answered meanwhile. The code change is
+>    small. The approved wording that automatic updates run one host at a time (R-R4XDT, and the new rule this plan adds
+>    limiting provisioning work across all hosts) would gain an exception: "except an update whose sign-in the user has
+>    just answered".
+> 2. **Keep strictly one at a time, and let the answered host go next.** Farhelm would hold X's signed-in connection
+>    open while it waits and start X before any other host when the slot frees. No spec wording changes, but Farhelm has
+>    no way today to keep a sign-in alive past its minute, so this means new connection-keeping code and a waiting order
+>    for the slot. That is more machinery than this plan set out to build.
+> 3. **Accept a repeat sign-in.** Keep one at a time and let the sign-in lapse. The promise that answering lets Farhelm
+>    run the update automatically (R-8R68W) would gain a caveat: an answer given while another host's automatic update
+>    runs may have to be given again. The host docs and the release note would say so.
+>
+> **Recommendation: option 1.** The user is at the keyboard and has just answered, so starting that update right away is
+> what they expect. The overlap it allows is bounded by how many sign-ins a person answers while one update runs, and it
+> never touches the four shared slots this plan exists to protect. Option 2 costs new machinery for a narrow case, and
+> option 3 asks the user the same question twice.
 
-**What execution found.** Some SSH hosts need a sign-in (a password or a second factor) before an automatic update can
-run. The specs already say Farhelm then shows an **Answer** row for that host and keeps updating the other hosts, and
-that answering lets Farhelm plan and run that host's update automatically. With a single automatic slot, those two
-promises collide. Take host X, which needs a sign-in, and host Y, which does not:
+The maintainer's answer:
 
-- Farhelm opens X's sign-in question. Because the other hosts must keep updating while X waits for the user, X does not
-  hold the one automatic slot, and in the same moment Farhelm starts Y's automatic update in it. (Holding the slot for X
-  instead would stall every other automatic update until the user comes back.)
-- The user answers X's question. X's update cannot start until Y's finishes.
-- An answered sign-in stays usable for about a minute. If Y's update takes longer, which is common on a slow link, X's
-  sign-in has lapsed by the time the slot frees, and Farhelm asks the user to sign in to X again. With several hosts
-  ahead of X, that can happen once per host.
+The landing monitor answered this block on the maintainer's behalf, under the delegation for blocks that are not huge
+(`plans/.agents/landing.md`, "Answering blocks"). A later change of mind is a follow-up, not a reason to stop the plan.
 
-Before this plan, X's update started as soon as the user answered, unless all four shared slots were busy. As pushed
-now, the plan's first PR (#5425), which gives automatic updates their own one-at-a-time slot and changes the spec
-wording to match, behaves as option 3 below, but its spec wording does not yet mention the repeat sign-in. Whatever you
-choose, that PR is revised before the plan is delivered: for option 3 only its wording, for options 1 and 2 its behavior
-too. The other six PRs (#5428, #5432, #5438, #5440, #5444 and #5447) do not depend on this answer.
+Decision: option 1. When the user answers an automatic update's sign-in while another host's automatic update holds the
+automatic slot, the answered host's update starts right away, beside the running one. It still never takes one of the
+four shared slots, so setups, manual Updates and Uninstalls, and environment launches the user starts are no more
+delayed than with strict one-at-a-time updates. Revise the first PR (#5425) so it behaves that way, and give the
+approved wording that automatic updates run one host at a time (R-R4XDT, and the plan's new rule limiting provisioning
+work across all hosts) the exception the question names: an update whose sign-in the user has just answered may run
+beside it. The promise that answering lets Farhelm run the update automatically (R-8R68W) keeps its current wording,
+with no repeat sign-in caveat.
 
-**The question.** Which behavior do you want for an automatic update whose sign-in the user has answered while another
-host's automatic update holds the slot?
+Why: the user has just answered and is at the keyboard, so starting the update then is what they expect, and asking the
+same sign-in question again (option 3) is worse for them than a bounded overlap of automatic updates. The overlap is
+bounded by how many sign-ins a person answers while one update runs, and it never touches the four shared slots this
+plan exists to protect, which is what was decided at triage. Option 2 would add connection-keeping machinery and a
+waiting order this plan did not set out to build.
 
-1. **Start the answered host's update right away.** It runs beside the other automatic update, still without taking one
-   of the four shared slots, so interactive work is no more delayed than now. Automatic updates can then overlap: the
-   one the background scan started, plus one for each sign-in the user answered meanwhile. The code change is small. The
-   approved wording that automatic updates run one host at a time (R-R4XDT, and the new rule this plan adds limiting
-   provisioning work across all hosts) would gain an exception: "except an update whose sign-in the user has just
-   answered".
-2. **Keep strictly one at a time, and let the answered host go next.** Farhelm would hold X's signed-in connection open
-   while it waits and start X before any other host when the slot frees. No spec wording changes, but Farhelm has no way
-   today to keep a sign-in alive past its minute, so this means new connection-keeping code and a waiting order for the
-   slot. That is more machinery than this plan set out to build.
-3. **Accept a repeat sign-in.** Keep one at a time and let the sign-in lapse. The promise that answering lets Farhelm
-   run the update automatically (R-8R68W) would gain a caveat: an answer given while another host's automatic update
-   runs may have to be given again. The host docs and the release note would say so.
-
-**Recommendation: option 1.** The user is at the keyboard and has just answered, so starting that update right away is
-what they expect. The overlap it allows is bounded by how many sign-ins a person answers while one update runs, and it
-never touches the four shared slots this plan exists to protect. Option 2 costs new machinery for a narrow case, and
-option 3 asks the user the same question twice.
+Cover the exception with a test: a sign-in answered while another host's automatic update runs starts that host's update
+without waiting for the first to finish, and without taking a shared slot. The other six PRs are unaffected, as the
+question says.
