@@ -1,17 +1,39 @@
 # Session pane: internals
 
-Rules for changing the session pane. It has one rule of its own so far, on the trust hint band. Which store and
-connection state the pane follows, and how the open session's recovery card and its host's reachability decide whether
-the pane mounts terminals, is R-RXT95 in the session list's INTERNALS
-(`crates/gui/farhelm-gui/src/session_list/INTERNALS.md`), which binds both views. Tab restoration, which the pane hosts,
-is the terminal's (`crates/gui/farhelm-gui/src/terminal`).
+Rules for changing the session pane: which store and connection state decide what it mounts, and the trust hint band.
+How the session list follows the same store is R-RXT95 in the session list's INTERNALS
+(`crates/gui/farhelm-gui/src/session_list/INTERNALS.md`). Tab restoration, which the pane hosts, is the terminal's
+(`crates/gui/farhelm-gui/src/terminal`).
 
 ## Summary
 
+- R-75PZX: The pane follows the connection, keyed on the session through `PerSession`, and the store for the open
+  session's recovery card, its host's reachability and whether it is retired; these decide whether it mounts terminals
+  and whether they are inert, and when they allow terminals, a set it parked for the session is mounted rather than new
+  ones; the recovery card drops a parked set.
 - R-Z8BKW: The trust band keeps its × hide while hidden, so a redraw never brings it back before the question leaves the
   screen, and it is a row of the pane's layout above the terminal, which the terminal's ordinary fit sizes around.
 
 ## Rules
+
+### R-75PZX: What decides what the pane mounts
+
+The session pane (`crates/gui/farhelm-gui/src/session_pane.rs`) follows the connection, keyed on the session through
+`PerSession`, and follows the store for the open session's recovery card (Interrupted or `terminal_missing`), its host's
+reachability and whether the session is retired. These decide whether the pane mounts terminals, including the separate
+shell tabs and a directly integrated agent's surface in the agent terminal's place, and whether they are inert under the
+unavailable card. A set the pane parked for the session while another session showed (R-CZFGC) does not change that:
+while the unavailable card stands in for the terminals the set stays parked, and once the host answers it is mounted in
+place of new ones, so the session keeps one attachment. The recovery card drops it, parked or not, since nothing
+attaches behind that card (R-S4T8H).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::interruption_drops_the_terminal_and_recovery_mounts_a_new_one,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::an_interrupted_session_whose_host_drops_away_mounts_no_terminal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_waits_behind_the_unavailable_card_and_returns_when_the_host_answers,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_goes_when_its_session_shows_the_recovery_card,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::returning_before_the_agent_is_ready_reuses_the_surface_and_its_stream,
+review
 
 ### R-Z8BKW: The band's hide and its place in the layout
 

@@ -12,7 +12,7 @@ copy holds, and how a row's links are found and followed.
 - R-89Q4W: The oldest queued prompt goes out only while the attachment is live, the surface usable, the agent ready and
   not ended, no prompt in flight and none held by the supervisor, and either, when the session's metadata says the agent
   takes a prompt mid-turn, no permission request pending, or otherwise no turn running and no prompt relayed to the
-  ready agent without its turn's start.
+  ready agent without its turn's start; selecting another session alone does not hold it back.
 - R-DBDAA: In an empty editor Escape retracts only the newest local prompt shown for that press, and only while it is
   still the newest; a stale retraction does nothing, never an interrupt. Ctrl+C with nothing selected clears any draft
   text first. Otherwise (for Escape: no local queue shown or waiting) in the empty editor either asks once, immediately,
@@ -88,10 +88,12 @@ and `TurnStarted` come first, and its turn holds the queue as any other does. Wi
 supervisor never gets two prompts for one turn from this viewer.
 
 The gate reads the agent's phase from the transcript (`Transcript::phase`) and opens only while it is ready. A starting
-agent cannot take a prompt yet, so a prompt typed then waits in the editor's queue, where the user sees it and `Esc` can
-take it back, rather than at the supervisor; this holds whatever the session's metadata says about mid-turn prompts. A
-failed or lost agent never will, and its waiting prompts are dropped (R-A70GF). The supervisor still holds a prompt
-another client sends while the agent starts (its queue, R-D4659), which this viewer sees as held prompts.
+agent cannot take a prompt yet, so a prompt typed then waits locally under its UI session, session key and run rather
+than at the supervisor; this holds whatever the session's metadata says about mid-turn prompts. The editor shows it and
+lets Escape take it back while the session is selected. Selection changes alone do not suspend delivery when the
+ordinary send conditions are met: the surface holding it stays attached out of view until it settles (R-CZFGC). A failed
+or lost agent never will, and its waiting prompts are dropped (R-A70GF). The supervisor still holds a prompt another
+client sends while the agent starts (its queue, R-D4659), which this viewer sees as held prompts.
 
 The gate reads the turn from the transcript, which learns of a turn from `TurnStarted`. The supervisor relays a prompt's
 `UserPrompt` as it sends it to the agent and that turn's `TurnStarted` right after, but the two can reach the view in
@@ -114,6 +116,7 @@ and `turn_pending` do not close the gate, as the supervisor ends the open turn t
 request does, turn or no turn, since the user answers it first. One prompt in flight still keeps the order.
 
 enforced_by: test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_prompt_queued_while_starting_goes_once_ready_while_another_session_is_open,
 test:tests.rs::clear_keeps_the_send_gate_until_the_snapshot_settles_it,
 test:tests.rs::a_queue_of_two_waits_for_each_turn_even_when_its_start_comes_late,
 test:tests.rs::a_replayed_prompt_while_starting_does_not_hold_the_queue,

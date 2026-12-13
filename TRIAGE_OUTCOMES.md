@@ -241,21 +241,6 @@
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: planned in `plans/queue/clear-and-restart.md`.
 
-## trailing-startup-queue-unmount.md
-
-- Outcome: `fix code`.
-- Assessment: Switching away while a direct agent starts can silently discard every prompt waiting for it, including
-  attached file references. Confirmed. Submit empties the saved draft and keeps the queue only in the open pane.
-  Selecting another session destroys that pane. Reopening starts with an empty queue. R-ATSYP promises delivery in
-  order. R-F8PMQ currently protects only drafts.
-- Decision: Keep the queue with the session. Deliver messages in order when ready, even while you’re looking elsewhere.
-  The maintainer requires “a gate on actual complexity”.
-- Completion criteria: Keep unsent work per session and run across selection changes. Test an actual session switch and
-  ordered delivery once ready, including while another session is selected. Never resend previously dispatched work. If
-  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
-  and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/queued-prompt-delivery.md`.
-
 ## trailing-slash-tab-clear.md
 
 - Outcome: `fix spec+code`.

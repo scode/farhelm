@@ -188,6 +188,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_launch_turn_before_read
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_replacement_run_drops_the_waiting_queue_with_a_note_even_without_a_separator,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_reattach_to_the_same_run_keeps_and_sends_the_queue,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_snapshot_names_its_run_through_reattaches_and_a_new_one_after_restart,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_prompt_queued_while_starting_goes_once_ready_while_another_session_is_open,
 review
 
 ### R-Z6HX9: Markdown and copy
