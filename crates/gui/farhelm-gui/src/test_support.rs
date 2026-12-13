@@ -510,9 +510,11 @@ pub(crate) fn session_entry(key: &str) -> KeyedEntry {
     .unwrap();
     let mut value = fixture["sessions"][0].clone();
     // The HTTP example covers viewer metadata. The common GUI fixture
-    // starts unmuted and ungrouped until a test names either choice.
+    // starts unmuted and ungrouped until a test names either choice, and
+    // with no seen mark time, so its seen state is the activity stamp's alone.
     value["mute"] = serde_json::Value::Null;
     value["group"] = serde_json::Value::Null;
+    value["seen_marked_at"] = serde_json::Value::Null;
     KeyedEntry {
         key: key.into(),
         value,

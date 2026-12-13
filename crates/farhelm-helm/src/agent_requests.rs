@@ -5076,6 +5076,7 @@ fn agent_row_of_mutation(
         // reply carries no seen-state field at all, since that state is a
         // human-viewer fact (R-S6QD9) an agent verb has no use for.
         seen_activity_at: None,
+        seen_marked_at: None,
         // Like seen state, pins are omitted by the agent-facing projection.
         pinned: false,
         pin_position: None,
@@ -5878,6 +5879,7 @@ mod tests {
             host_identity: None,
             host_name: host_name.to_string(),
             seen_activity_at: None,
+            seen_marked_at: None,
             pinned: false,
             pin_position: None,
             group: None,

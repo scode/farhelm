@@ -69,6 +69,7 @@
       "parent": "11111111-1111-4111-8111-111111111111:fh-89abcdef",
       "restart_offer": "resume",
       "seen_activity_at": 1700000090,
+      "seen_marked_at": 1700000100,
       "stale": true,
       "status": {
         "exit_code": 3,

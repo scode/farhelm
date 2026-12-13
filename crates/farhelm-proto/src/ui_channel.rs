@@ -615,6 +615,19 @@ pub struct SessionRow {
     /// what they lose is only the toggle and the possibility of the blue
     /// variant, never a distinct legacy colour.
     pub seen_activity_at: Option<i64>,
+    /// The helm's wall-clock time (Unix seconds) of the latest seen mark
+    /// taken while the session's host was connected with a current session
+    /// list (R-S6QD9, R-E3168), or `None` when nothing is recorded, the record predates the helm
+    /// keeping it, or no mark was taken in that state. A session whose latest activity
+    /// is no newer than this reads as seen even when it is newer than
+    /// `seen_activity_at` (R-ZYMSN): a supervisor publishes a working
+    /// session's held activity late, dated by when it was sampled (R-QRGDS, R-3YG7J), and a
+    /// stamp from before the mark must not light the unseen dot.
+    ///
+    /// Omitted when absent, unlike `seen_activity_at`: a record with no mark
+    /// time compares on the activity stamp alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_marked_at: Option<i64>,
     /// Shared helm pin membership. The sidebar partitions on this flag;
     /// the served sort stays intact for clients such as the quick switcher.
     pub pinned: bool,

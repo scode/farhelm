@@ -328,14 +328,20 @@ pub(crate) fn live(row: &SessionRow) -> Option<Live> {
     }
 }
 
-/// Whether the session has output nobody has looked at: its latest activity is newer than the stamp the helm recorded
-/// the last time a client had it open, or nothing is recorded at all (never opened, or marked unread). Muted work
-/// stays out of the unseen state on every surface (R-EYMQM).
+/// Whether the session has output nobody has looked at: nothing is recorded at all (never opened, or marked unread),
+/// or its latest activity is newer than both the stamp the helm recorded the last time it was marked seen and the
+/// helm's own time of that mark (R-ZYMSN). Muted work stays out of the unseen state on every surface (R-EYMQM).
+///
+/// The mark time matters for a working session: its supervisor holds minor activity updates back and publishes them
+/// later, dated by when it sampled them (R-QRGDS, R-3YG7J), so activity from before the user looked can reach the row after the mark.
+/// The two stamps are on different machines' clocks, which R-ZYMSN accepts as a gap; a row without a mark time (a
+/// record from before the helm kept one, or marked only while its host was not reachable, R-E3168) compares on its
+/// activity stamp alone.
 pub(crate) fn unseen(row: &SessionRow) -> bool {
     !muted(row)
-        && row
-            .seen_activity_at
-            .is_none_or(|seen| row.info.effective_activity() > seen)
+        && row.seen_activity_at.is_none_or(|seen| {
+            row.info.effective_activity() > seen.max(row.seen_marked_at.unwrap_or(seen))
+        })
 }
 
 /// The helm serves this until the mute actually ends and its seen stamp is in place.

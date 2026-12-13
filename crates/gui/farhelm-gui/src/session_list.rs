@@ -625,6 +625,19 @@ impl SessionList {
             },
             &current.stamped,
         );
+        // Read by the memory's key before the memory moves on to the session now open (`selection`'s "Leaving a
+        // running session marks it once more").
+        let left = selection::leave_due(
+            &current.stamped,
+            open.as_deref(),
+            |key| collections.get::<SessionRow>(key),
+            |key| {
+                matches!(
+                    outcome::in_flight(key, cx),
+                    Some(operations::Work::Seen { .. })
+                )
+            },
+        );
 
         match change {
             Change::Keep => {}
@@ -636,6 +649,9 @@ impl SessionList {
         // Read after the change above, which took effect at once: the query names the session open from here on.
         self.name_open_session(cx);
         self.reconcile_bulk_question(cx);
+        if let Some((key, activity)) = left {
+            selection::mark_seen(&key, activity, cx);
+        }
         if let Some((stamped, send)) = seen {
             self.current.current(cx).stamped = stamped;
             if let Some((key, activity)) = send {

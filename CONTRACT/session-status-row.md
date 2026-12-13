@@ -128,18 +128,19 @@ part; each harness's own status reading is in its harness part.
 
 **Seen and unseen**
 
-- R-S6QD9: Seen state is one helm-stored activity stamp per session, shared by every client; no client keeps its own
-  copy.
-- R-ZYMSN: A session is unseen when its latest activity is newer than the recorded stamp or no stamp exists; otherwise
-  seen.
-- R-G6GBH: Opening a session records its activity as seen, and activity advancing while it stays open re-records it,
-  regardless of window focus.
-- R-PB3GC: Automatic seen marking applies to every session, stale or ended included, except retired containerized
-  sessions, which the helm refuses to mark seen.
+- R-S6QD9: Seen state is one helm-stored seen record per session (activity stamp plus the helm time it was marked; no
+  new mark time while its host is unreachable, R-ZYMSN), shared by every client; no client keeps its own copy.
+- R-ZYMSN: A session is unseen when no seen record exists or its latest activity is newer than both its recorded
+  activity stamp and the helm time it was marked seen; otherwise seen (clock-skew and unreachable-host gaps in detail).
+- R-G6GBH: Opening a session records its activity as seen, activity advancing while it stays open re-records it, and
+  leaving an open seen running session refreshes its seen mark, regardless of window focus.
+- R-PB3GC: Opening and activity-advance marking apply to every session, stale or ended included, and the on-leave
+  refresh only to a seen, unmuted running one; the helm refuses to mark retired containerized sessions seen.
 - R-X848T: A row's actions menu offers a Mark read / Mark unread toggle, also reachable by clicking the status dot, that
-  sets or clears the seen stamp directly (exceptions in detail).
+  sets or clears the seen record directly (exceptions in detail).
 - R-91S3P: A manual Mark unread on the open session sticks until the user leaves and returns or new output arrives.
-- R-M47XV: A failed automatic mark seen, from a session's opening or activity advance, is logged, not surfaced.
+- R-M47XV: A failed automatic mark seen (on opening, activity advance, or leaving a running session) is logged, not
+  surfaced.
 - R-7BYDX: A failed manual Mark unread / Mark read toggle or notification-list clear surfaces like any other failed
   operation.
 
@@ -164,7 +165,7 @@ part; each harness's own status reading is in its harness part.
 - R-7CB8V: A muted row's menu offers Unmute instead of Mute and hides Mark read and Mark unread; clicking the bell also
   unmutes, as its tooltip says.
 - R-QCJP5: When a mute ends, including by expiry, the helm marks the session seen through its current activity; only
-  later activity makes it unseen.
+  later activity makes it unseen (clock-skew and unreachable-host gaps: R-ZYMSN).
 - R-A6A1B: Mute suppresses the turn-finished sound only; waiting and approval sounds and the waiting ntfy alert follow
   their ordinary rules.
 
@@ -611,33 +612,51 @@ The blocked mark does not affect it.
 
 enforced_by: review
 
-### R-S6QD9: One shared seen stamp
+### R-S6QD9: One shared seen record
 
-The stamp is the activity recorded the last time some client looked at the session, or nothing at all if no client ever
-has. The helm keeps it and shares it with every client the same way as the list order and the last-selected session (the
-session-list part), so a window shows the same colour after a restart or reconnect as before it.
+The record holds the activity stamp current when the session was last marked seen together with the helm's wall-clock
+time of the latest mark taken while the session's host was reachable (connected, with its latest session list fetched),
+or nothing at all if no client has marked it (or after Mark unread). The helm keeps it and shares it with every client
+the same way as the list order and the last-selected session (the session-list part), so a window shows the same colour
+after a restart or reconnect as before it.
 
-enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::mark_seen_route_records_and_clears_the_stamp, review
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::mark_seen_route_records_and_clears_the_stamp,
+test:crates/farhelm-helm/src/store.rs::the_seen_mark_time_only_moves_forward_and_alone_is_no_change, review
 
 ### R-ZYMSN: Seen and unseen
 
+Comparing latest activity against the helm's mark time keeps held supervisor activity that predates a seen mark from
+turning the session unseen when published later. Accepted gap: on a remote host whose clock differs from the helm's,
+cross-machine clock skew can briefly keep post-mark activity reading as seen (host clock behind) or let pre-mark held
+activity still read as unseen (host clock ahead).
+
+Accepted gap: a mark taken while the session's host is not reachable (not connected, or connected but its latest session
+list not yet fetched), whether by opening it, Mark read, leaving it, or a mute ending, records no new mark time, because
+the helm has not seen that host's newest activity; activity from before such a mark, held-back activity included, can
+still turn the session unseen once the helm catches up.
+
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/tests.rs::an_idle_mark_inks_by_whether_its_output_was_seen,
-test:crates/gui/farhelm-gui/src/session_list/tests.rs::the_seen_mark_is_due_on_a_new_session_or_activity_and_sent_only_when_eligible_and_unseen
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::the_seen_mark_is_due_on_a_new_session_or_activity_and_sent_only_when_eligible_and_unseen,
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::activity_published_after_the_seen_mark_but_sampled_before_it_reads_seen,
+test:crates/farhelm-helm/src/sessions_tests.rs::mark_read_of_a_working_session_covers_activity_held_back_before_it
 
 ### R-G6GBH: When a session is marked seen automatically
 
-A session open in a window behind other apps is recorded as seen the same way as one in a focused window.
+A session open in a window behind other apps is recorded as seen the same way as one in a focused window. Leaving an
+open session that was manually marked unread does not refresh it (R-91S3P).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/tests.rs::a_click_opens_a_session_remembers_it_and_marks_it_seen_once,
-test:crates/gui/farhelm-gui/src/session_list/seen_tests.rs::a_carried_open_session_is_marked_seen_as_its_output_arrives
+test:crates/gui/farhelm-gui/src/session_list/seen_tests.rs::a_carried_open_session_is_marked_seen_as_its_output_arrives,
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::leaving_an_open_running_session_that_reads_seen_marks_it_once_more
 
 ### R-PB3GC: Which sessions are marked seen automatically
 
-Both automatic moments (R-G6GBH) apply to every session, a stale or ended one included.
+Opening and activity-advance marking (R-G6GBH) apply to every session, a stale or ended one included; the on-leave
+refresh applies only to a currently-seen, unmuted running session.
 
 Exception: a retired containerized session (the environments-containers part), which supports Delete only. The helm
-refuses to record such a session as seen, so neither moment marks it.
+refuses to record such a session as seen, so no automatic mark records it.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/tests.rs::opening_an_ended_or_stale_session_marks_it_seen,
 test:crates/gui/farhelm-gui/src/session_list/retired_tests.rs::a_retired_row_draws_no_bell_and_no_seen_toggle, review
@@ -645,7 +664,7 @@ test:crates/gui/farhelm-gui/src/session_list/retired_tests.rs::a_retired_row_dra
 ### R-X848T: Mark read and Mark unread by hand
 
 Beyond the lifecycle operations, a row's own actions menu offers the toggle, reachable there or by clicking the status
-dot itself, and it sets or clears the session's seen stamp directly.
+dot itself, and it sets or clears the session's seen record directly.
 
 Exceptions: a muted row's menu hides Mark read and Mark unread (R-7CB8V), and ended-state icons do not have the live
 dot's action (R-EFWC2).
@@ -742,7 +761,8 @@ test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::the_row_menu_mutes_a
 
 ### R-QCJP5: The end of a mute marks the session seen
 
-enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::mute_route_shares_state_and_unmute_marks_seen
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::mute_route_shares_state_and_unmute_marks_seen,
+test:crates/farhelm-helm/src/session_mute.rs::a_timed_expiry_dates_its_mark_by_the_deadline_not_the_scan
 
 ### R-A6A1B: What mute silences
 

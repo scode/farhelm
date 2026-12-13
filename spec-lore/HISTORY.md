@@ -762,6 +762,20 @@ retired: R-ZP6WB
   run and the row and details bar keep naming the launch's, with the live ones in the session's status line only;
   source: the landing monitor's answer on the maintainer's behalf 2026-12-11 (a decision to revisit), to the block of
   the `acp-slash-commands` plan
+- 2026-12-13 (R-S6QD9, R-ZYMSN, R-G6GBH, R-PB3GC, R-M47XV, R-QCJP5): the maintainer approved recording the helm's
+  wall-clock time of each seen mark beside its activity stamp, and counting a session unseen only when its activity is
+  newer than both, so activity a supervisor held back (R-3YG7J) and published after a mark no longer turns a watched,
+  marked-read or newly unmuted session unread. Accepted with it: cross-machine clock skew between a remote host and the
+  helm, and a refresh of the seen mark when the user leaves an open, seen, unmuted running session, which narrows the
+  2026-11-16 decision that both automatic moments apply to every session; source: the maintainer's planning answers of
+  2026-12-13 for the `notifications-and-activity-status` plan (triage outcome
+  `trailing-activity-hold-marks-watched-unseen.md`)
+- 2026-12-13 (R-S6QD9, R-ZYMSN, R-QCJP5): a seen mark taken while the session's host is not reachable (not connected, or
+  connected but its latest session list not yet fetched) records no new mark time, keeping any earlier one, so activity
+  from before it can still turn the session unseen once the helm catches up; rejected: always recording the mark time,
+  which would let hours of unfetched output read as seen after an outage. Fails toward a false unread dot rather than a
+  missed one; source: the landing monitor's answer on the maintainer's behalf 2026-12-13 (a decision to revisit), to the
+  block of the `notifications-and-activity-status` plan
 
 ## Deleting sessions
 

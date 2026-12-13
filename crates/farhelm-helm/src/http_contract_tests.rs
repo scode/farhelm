@@ -98,6 +98,7 @@ fn session_list_body() -> SessionListBody {
             host_name: "buildbox".to_string(),
             stale: true,
             seen_activity_at: Some(1_700_000_090),
+            seen_marked_at: Some(1_700_000_100),
             pinned: true,
             pin_position: Some(7),
             group: Some(3),

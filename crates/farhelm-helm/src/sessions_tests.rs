@@ -3474,6 +3474,191 @@ async fn mark_seen_route_bumps_on_change_and_not_on_a_repeat() {
     );
 }
 
+/// Why: a supervisor holds a working session's activity back for up to a
+/// minute and publishes it later, stamped with the time it was sampled. A
+/// Mark read taken in between records the older published stamp, so without
+/// the helm's own mark time the late stamp would turn the row unread for
+/// output the user had already marked read (R-ZYMSN, R-QCJP5).
+///
+/// Specified: Mark read on a working session serves the stamp it was given
+/// and a mark time taken by the helm at the request; the held activity,
+/// sampled before the mark and published after it, reaches the listing with
+/// a fleet-feed bump, served beside the unchanged stamp and that mark time
+/// (the client, which alone decides seen or unseen, compares the two); and a
+/// repeat of the same mark moves only the mark time, without waking clients
+/// (R-WYVYZ).
+#[farhelm_testtrace::test]
+async fn mark_read_of_a_working_session_covers_activity_held_back_before_it() {
+    let now = store::helm_now_secs();
+    let published = now - 120;
+    let held = now - 60;
+    let mut working = rest_harness::session("sess-1", published - 600);
+    working.last_activity_at = published;
+    let harness = rest_harness::helm_listing(vec![working]).await;
+    let local = rest_harness::local_id(&harness.store).await;
+    let (_, listing) = get_json(&harness, "/api/sessions").await;
+    assert_eq!(
+        listing["sessions"][0]["last_activity_at"], published,
+        "premise: the listing serves the published stamp, not the held one"
+    );
+
+    let before_mark = store::helm_now_secs();
+    let (status, _) = put_json(
+        &harness,
+        &harness.local_session_uri("/api/sessions/sess-1/seen"),
+        serde_json::json!({ "seen_activity_at": published }),
+    )
+    .await;
+    let after_mark = store::helm_now_secs();
+    assert_eq!(status, axum::http::StatusCode::OK);
+
+    let before_flush = harness.manager.events().revision();
+    harness.fleet.edit(local, |script| {
+        script.sessions[0].last_activity_at = held;
+    });
+    // The first of the two refreshes carries the held stamp, and it has
+    // committed once the second has started.
+    harness.refresh_to_completion(local).await;
+    assert!(
+        harness.manager.events().revision() > before_flush,
+        "the published activity is a listing change and must wake clients"
+    );
+    let (_, listing) = get_json(&harness, "/api/sessions").await;
+    let row = &listing["sessions"][0];
+    assert_eq!(row["last_activity_at"], held);
+    assert_eq!(row["seen_activity_at"], published);
+    let marked_at = row["seen_marked_at"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("the mark time must be served: {row}"));
+    assert!(
+        (before_mark..=after_mark).contains(&marked_at),
+        "the mark time is the helm's clock at the request: {marked_at} not in \
+         {before_mark}..={after_mark}"
+    );
+
+    let before_repeat = harness.manager.events().revision();
+    let (status, _) = put_json(
+        &harness,
+        &harness.local_session_uri("/api/sessions/sess-1/seen"),
+        serde_json::json!({ "seen_activity_at": published }),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(
+        harness.manager.events().revision(),
+        before_repeat,
+        "a repeat that only moves the mark time must not wake clients"
+    );
+    let (_, detail) = get_json(&harness, &harness.local_session_uri("/api/sessions/sess-1")).await;
+    assert_eq!(detail["seen_activity_at"], published);
+    assert!(detail["seen_marked_at"].as_i64() >= Some(marked_at));
+}
+
+/// Why: a mark time tells every client that activity stamped before it was
+/// seen. While the helm cannot reach a host, and after it reconnects until
+/// its first refresh has finished, that host's newer activity is still out
+/// there unfetched, and a mark time taken then would make it read as seen
+/// once it arrives although nobody saw it (R-ZYMSN, R-E3168).
+///
+/// Specified: Mark read on a session of an unreachable host still records
+/// the activity stamp it was given and bumps the feed, but records no mark
+/// time; nor does a mark once the host is connected again but its first
+/// refresh is still held; once that refresh completes, a mark records one.
+#[farhelm_testtrace::test]
+async fn mark_read_on_an_unreachable_host_records_no_mark_time() {
+    let (builder, host) = rest_harness::FleetBuilder::new()
+        .await
+        .ssh(
+            "user@breaks",
+            rest_harness::HostScript {
+                identity: Some("seen-identity".into()),
+                sessions: vec![rest_harness::session("away", 100)],
+                ..rest_harness::HostScript::default()
+            },
+        )
+        .await;
+    let harness = builder.start().await;
+    harness.await_refreshed(host).await;
+    harness.fleet.take_down(host);
+    harness
+        .await_state(host, |state| state.phase() == "unreachable-reprobing")
+        .await;
+    let uri = harness.session_uri(host, "/api/sessions/away/seen");
+
+    let before = harness.manager.events().revision();
+    let (status, reply) = put_json(
+        &harness,
+        &uri,
+        serde_json::json!({ "seen_activity_at": 100 }),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{reply}");
+    assert!(harness.manager.events().revision() > before);
+    let (_, detail) = get_json(&harness, &harness.session_uri(host, "/api/sessions/away")).await;
+    assert_eq!(detail["seen_activity_at"], 100);
+    assert_eq!(
+        detail.get("seen_marked_at"),
+        None,
+        "a mark on an unreachable host must not vouch for its unfetched activity"
+    );
+
+    harness.fleet.edit(host, |script| script.reachable = true);
+    let release = harness.fleet.hold_next_list(host);
+    assert!(
+        harness.manager.retry_now(host).await.unwrap(),
+        "the host is registered"
+    );
+    harness
+        .await_state(host, |state| {
+            matches!(
+                state,
+                crate::manager::HostState::Connected {
+                    last_refresh: crate::manager::RefreshHealth::Pending,
+                    ..
+                }
+            )
+        })
+        .await;
+    let (status, reply) = put_json(
+        &harness,
+        &uri,
+        serde_json::json!({ "seen_activity_at": 100 }),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{reply}");
+    let (_, detail) = get_json(&harness, &harness.session_uri(host, "/api/sessions/away")).await;
+    assert_eq!(
+        detail.get("seen_marked_at"),
+        None,
+        "connected but not yet refreshed still serves the old list"
+    );
+
+    let _ = release.send(());
+    harness
+        .await_state(host, |state| {
+            matches!(
+                state,
+                crate::manager::HostState::Connected {
+                    last_refresh: crate::manager::RefreshHealth::Ok { .. },
+                    ..
+                }
+            )
+        })
+        .await;
+    let (status, reply) = put_json(
+        &harness,
+        &uri,
+        serde_json::json!({ "seen_activity_at": 100 }),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{reply}");
+    let (_, detail) = get_json(&harness, &harness.session_uri(host, "/api/sessions/away")).await;
+    assert!(
+        detail["seen_marked_at"].is_i64(),
+        "a mark on a connected, refreshed host records its time: {detail}"
+    );
+}
+
 /// An OMITTED `seen_activity_at` key must be rejected outright, not
 /// silently treated as `null` (a clear/"mark unread") — see
 /// `farhelm_proto::SessionSeenRequest`'s doc for why a plain `Option<i64>`

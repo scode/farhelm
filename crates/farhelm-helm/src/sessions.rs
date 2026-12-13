@@ -3246,10 +3246,12 @@ pub(crate) async fn get_session(
     // One-id seen-state read, same table and same reason as the listing's
     // own join (`aggregate::session_list_staged`): this route answers with
     // exactly the shape a listing row has, so it must carry the same field.
-    let seen_activity_at = match state.store.seen_activity(std::slice::from_ref(&key)).await {
+    let seen = match state.store.seen_records(std::slice::from_ref(&key)).await {
         Ok(map) => map.get(&key).copied(),
         Err(e) => return http_error(e),
     };
+    let seen_activity_at = seen.map(|seen| seen.activity_at);
+    let seen_marked_at = seen.and_then(|seen| seen.marked_at);
     let placement = match state
         .store
         .session_placements(std::slice::from_ref(&key))
@@ -3299,6 +3301,7 @@ pub(crate) async fn get_session(
                     host_identity,
                     host_name,
                     seen_activity_at,
+                    seen_marked_at,
                     pinned: placement.pin_position.is_some(),
                     pin_position: placement.pin_position,
                     group: placement.group,
@@ -3338,6 +3341,7 @@ pub(crate) async fn get_session(
                         host_identity,
                         host_name,
                         seen_activity_at,
+                        seen_marked_at,
                         pinned: placement.pin_position.is_some(),
                         pin_position: placement.pin_position,
                         group: placement.group,
@@ -4318,8 +4322,8 @@ async fn forget_deleted_session(state: &AppState, claim: &manager::SessionClaim,
 /// colour — so it must still be markable. The existence check is the SAME
 /// "no host has ever reported this id" lookup [`get_session`] uses
 /// ([`resolve_owner`]) rather than a bespoke one. The resolved host scopes the
-/// viewer state; its connection status does not gate a write that never reaches
-/// a supervisor.
+/// viewer state; its connection status does not gate the write, only whether
+/// it records a mark time (`session_mute::seen_mark_time`).
 ///
 /// Bumps the fleet-events revision only when the store reports the write
 /// actually changed something. Without that check, the same stamp being
@@ -4355,12 +4359,21 @@ pub(crate) async fn mark_seen(
     if let Err(error) = cached_active_launch(&state, &key).await {
         return http_error(error);
     }
-    match resolve_owner(&state, &key).await {
-        Ok(owner) => owner,
+    let status = match resolve_owner(&state, &key).await {
+        Ok((_, status)) => status,
         Err(e) => return http_error(e),
     };
     let changed = match req.seen_activity_at {
-        Some(activity_at) => state.store.mark_seen(&key, activity_at).await,
+        Some(activity_at) => {
+            state
+                .store
+                .mark_seen_at(
+                    &key,
+                    activity_at,
+                    crate::session_mute::seen_mark_time(&status, store::helm_now_secs()),
+                )
+                .await
+        }
         None => state.store.clear_seen(&key).await,
     };
     match changed {
@@ -4452,7 +4465,16 @@ pub(crate) async fn set_mute(
             }
             state.store.mute_session(&key, until, live).await
         }
-        SessionMuteRequest::Unmute => state.store.unmute_session(&key, None, live).await.map(Some),
+        SessionMuteRequest::Unmute => state
+            .store
+            .unmute_session(
+                &key,
+                None,
+                live,
+                crate::session_mute::seen_mark_time(&status, store::helm_now_secs()),
+            )
+            .await
+            .map(Some),
     };
     match changed {
         Ok(Some(changed)) => {

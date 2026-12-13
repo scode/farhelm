@@ -57,6 +57,9 @@ pub(crate) struct Fixture {
     created: i64,
     activity: i64,
     seen: Option<i64>,
+    /// The helm's time of the latest seen mark (`seen_marked_at`), when the test names one; else none, which reads as a
+    /// mark from before the helm kept one.
+    marked: Option<i64>,
     stale: bool,
     cwd: String,
     annotation: Option<String>,
@@ -115,6 +118,7 @@ pub(crate) fn session(key: &'static str) -> Fixture {
         created: 100,
         activity: 100,
         seen: Some(100),
+        marked: None,
         stale: false,
         cwd: format!("/home/user/src/{key}"),
         annotation: None,
@@ -198,6 +202,11 @@ impl Fixture {
     }
     pub(crate) fn seen(mut self, seen: Option<i64>) -> Self {
         self.seen = seen;
+        self
+    }
+    /// The helm marked the session seen at `marked` by its own clock (`seen_marked_at`).
+    pub(crate) fn marked(mut self, marked: i64) -> Self {
+        self.marked = Some(marked);
         self
     }
     pub(crate) fn stale(mut self) -> Self {
@@ -378,6 +387,7 @@ impl Fixture {
         value["created_at"] = json!(self.created);
         value["last_activity_at"] = json!(self.activity);
         value["seen_activity_at"] = json!(self.seen);
+        value["seen_marked_at"] = json!(self.marked);
         value["stale"] = json!(self.stale);
         value["cwd"] = json!(self.cwd);
         value["annotation"] = json!(self.annotation);
@@ -697,9 +707,11 @@ fn rows_follow_the_pushed_order_and_the_selection_follows_its_session(cx: &mut T
 }
 
 /// A row is where the user opens a session, and opening is also what the helm's visit history and the unseen marks are
-/// built from. Specified: clicking an unopened row selects it, writes it as the `last_selected` preference, names it in
-/// the session query and records its unseen output as seen at its latest activity, in that order; clicking the open row
-/// again changes nothing and sends nothing.
+/// built from. It also pins the wiring of R-G6GBH's on-leave refresh, the fix for the false unread dot after watching a
+/// running session and switching away. Specified: clicking an unopened row selects it, writes it as the `last_selected`
+/// preference, names it in the session query, marks the running session it left (which reads seen) seen once more at
+/// its activity, and records the new row's unseen output as seen at its latest activity, in that order; clicking the
+/// open row again changes nothing and sends nothing.
 #[gpui::test]
 fn a_click_opens_a_session_remembers_it_and_marks_it_seen_once(cx: &mut TestAppContext) {
     let rows = [session("a"), session("b").activity(250).seen(Some(100))];
@@ -715,7 +727,7 @@ fn a_click_opens_a_session_remembers_it_and_marks_it_seen_once(cx: &mut TestAppC
     assert_eq!(selected(cx).as_deref(), Some("b"));
     assert_eq!(
         sent(&mut fake),
-        [remembered("b"), named("b"), seen("b", 250)]
+        [remembered("b"), named("b"), seen("a", 100), seen("b", 250)]
     );
 
     test_support::click(cx, "session-row-b");
@@ -749,9 +761,18 @@ fn enter_or_space_on_a_rows_open_control_opens_it_as_a_click_does(cx: &mut TestA
     );
     assert_eq!(selected(cx).as_deref(), Some("a"), "the premise: a is open");
     cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
-    for (button, control, key, opened, activity) in [
-        ("session-menu-a", "session-row-b", "enter", "b", 250),
-        ("session-menu-b", "session-row-c", "space", "c", 300),
+    // Leaving the running a, which reads seen, marks it once more; leaving b, still unseen in this fake helm's rows,
+    // does not.
+    for (button, control, key, opened, activity, left) in [
+        (
+            "session-menu-a",
+            "session-row-b",
+            "enter",
+            "b",
+            250,
+            Some(("a", 100)),
+        ),
+        ("session-menu-b", "session-row-c", "space", "c", 300, None),
     ] {
         test_support::click(cx, button);
         test_support::keys(cx, "escape tab");
@@ -765,11 +786,10 @@ fn enter_or_space_on_a_rows_open_control_opens_it_as_a_click_does(cx: &mut TestA
         test_support::keys(cx, key);
         cx.run_until_parked();
         assert_eq!(selected(cx).as_deref(), Some(opened), "{key} opened it");
-        assert_eq!(
-            sent(&mut fake),
-            [remembered(opened), named(opened), seen(opened, activity)],
-            "{key} sends what a click sends"
-        );
+        let mut expected = vec![remembered(opened), named(opened)];
+        expected.extend(left.map(|(left, at)| seen(left, at)));
+        expected.push(seen(opened, activity));
+        assert_eq!(sent(&mut fake), expected, "{key} sends what a click sends");
     }
 }
 
@@ -939,8 +959,9 @@ fn new_output_on_the_open_session_is_marked_seen_but_a_manual_unread_sticks(
 /// ended session is no exception, reversing the old app, which left both unread when opened. A regression here leaves
 /// the session reading unseen after the user has looked at it: a stale row keeps its unseen mark and its Mark read, and
 /// either session shows a blue dot once it is live again with no new output. Specified: with a open, clicking ended b,
-/// whose output is unseen at 250, sends its remembered selection, its session query and a seen mark at 250; clicking
-/// stale c, unseen at 260, sends the same three for c at 260.
+/// whose output is unseen at 250, sends its remembered selection, its session query, the on-leave mark of the running
+/// a, and a seen mark at 250; clicking stale c, unseen at 260, sends the same three for c at 260 (b, ended, is due no
+/// on-leave mark).
 #[gpui::test]
 fn opening_an_ended_or_stale_session_marks_it_seen(cx: &mut TestAppContext) {
     let unseen = |fixture: Fixture, activity: i64| fixture.activity(activity).seen(Some(100));
@@ -961,7 +982,7 @@ fn opening_an_ended_or_stale_session_marks_it_seen(cx: &mut TestAppContext) {
     assert_eq!(selected(cx).as_deref(), Some("b"));
     assert_eq!(
         sent(&mut fake),
-        [remembered("b"), named("b"), seen("b", 250)]
+        [remembered("b"), named("b"), seen("a", 100), seen("b", 250)]
     );
 
     test_support::click(cx, "session-row-c");
@@ -1581,6 +1602,114 @@ fn the_seen_mark_is_due_on_a_new_session_or_activity_and_sent_only_when_eligible
     assert!(
         due(session("a").activity(150).seen(None), &memory).is_none(),
         "shown again with the same activity: still nothing due"
+    );
+}
+
+/// Why: a working session's supervisor holds minor activity updates back and publishes them later, dated by when it
+/// sampled them, so output the user had already watched can reach the row after the seen mark. Compared with the
+/// recorded activity stamp alone, that row turned unseen (the blue dot) for output from before the mark, against
+/// R-QCJP5's "only subsequent activity can make it unseen again". The helm's time of the mark is what covers it
+/// (R-ZYMSN).
+///
+/// Specified: a row reads seen while its activity is no newer than the recorded stamp or the helm's mark time, and
+/// unseen once it is newer than both; a row with no mark time (an older helm, or a mark from before it kept one)
+/// compares on the stamp alone; a row with no seen record is unseen whatever its activity.
+#[test]
+fn activity_published_after_the_seen_mark_but_sampled_before_it_reads_seen() {
+    let unseen = |fixture: Fixture| super::status::unseen(&fixture.row());
+    let held = || session("a").activity(250).seen(Some(100));
+    assert!(
+        !unseen(held().marked(300)),
+        "sampled before the mark, published after it"
+    );
+    assert!(!unseen(held().marked(250)), "sampled in the mark's second");
+    assert!(unseen(held().marked(249)), "sampled after the mark");
+    assert!(unseen(held()), "no mark time: the stamp alone decides");
+    assert!(
+        !unseen(session("a").activity(100).seen(Some(100)).marked(50)),
+        "a mark time behind the stamp takes nothing away"
+    );
+    assert!(
+        unseen(session("a").activity(100).seen(None)),
+        "no record at all"
+    );
+}
+
+/// Why: watching a running session and then switching away was the common way to meet the false unread dot. The last
+/// mark taken while it was open is as old as the last activity the window saw, while the supervisor may still hold
+/// later output the user watched, and publish it once they left (R-G6GBH's on-leave refresh, R-ZYMSN).
+///
+/// Specified: when the open session changes (to another session, to a hidden one, or to none), the session the seen
+/// memory names is marked seen at its current activity if its row is running, reads seen, is not muted and is not
+/// retired; staying on it, a row that reads unseen (marked unread, R-91S3P), a session with a manual seen change still
+/// in flight, a muted, a retired or an idle row, a row the store no longer holds, and an empty memory send nothing.
+#[test]
+fn leaving_an_open_running_session_that_reads_seen_marks_it_once_more() {
+    let memory_of = |fixture: &Fixture| {
+        let row = fixture.row();
+        selection::seen_due(
+            Open::Shown(Listed {
+                key: fixture.key,
+                row: &row,
+            }),
+            &Stamped::default(),
+        )
+        .map(|(memory, _)| memory)
+        .unwrap()
+    };
+    let left = |leaving: Fixture, open: Option<&str>| {
+        let memory = memory_of(&leaving);
+        let row = leaving.row();
+        selection::leave_due(
+            &memory,
+            open,
+            |key| (key == leaving.key).then_some(&row),
+            |_| false,
+        )
+    };
+    let watched = || session("a").activity(150).seen(Some(150));
+    assert_eq!(
+        left(watched(), Some("b")),
+        Some(("a".to_owned(), 150)),
+        "to another session"
+    );
+    assert_eq!(
+        left(watched(), None),
+        Some(("a".to_owned(), 150)),
+        "to nothing"
+    );
+    assert_eq!(left(watched(), Some("a")), None, "still open");
+    assert_eq!(left(watched().seen(None), Some("b")), None, "marked unread");
+    let pending_memory = memory_of(&watched());
+    let pending_row = watched().row();
+    assert_eq!(
+        selection::leave_due(
+            &pending_memory,
+            Some("b"),
+            |_| Some(&pending_row),
+            |key| key == "a"
+        ),
+        None,
+        "a Mark unread still in flight"
+    );
+    assert_eq!(left(watched().muted(None), Some("b")), None, "muted");
+    assert_eq!(
+        left(watched().status(json!({"state": "idle"})), Some("b")),
+        None,
+        "idle"
+    );
+    let retired_row = retired("a").activity(150).seen(Some(150));
+    assert_eq!(left(retired_row, Some("b")), None, "retired");
+    let memory = memory_of(&watched());
+    assert_eq!(
+        selection::leave_due(&memory, Some("b"), |_| None, |_| false),
+        None,
+        "no row any more"
+    );
+    assert_eq!(
+        selection::leave_due(&Stamped::default(), Some("b"), |_| None, |_| false),
+        None,
+        "nothing remembered"
     );
 }
 

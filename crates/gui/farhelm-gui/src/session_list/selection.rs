@@ -49,6 +49,10 @@
 //!   the helm carries outside a filtered or cut list is marked like a listed one, and a moment with no row for it
 //!   leaves the memory alone ([`Open::Hidden`]). A failed mark is silent (R-M47XV): it costs a dot that is one visit
 //!   behind, and the next mark corrects it.
+//! - **Leaving a running session marks it once more.** When the user leaves an open session that is running and reads
+//!   as seen, its activity is marked seen again ([`leave_due`]), so the helm's time of the mark is when the user left
+//!   (while its host is reachable, R-E3168): output the supervisor held back and publishes later is then still seen
+//!   (R-G6GBH, R-ZYMSN). A session marked unread is not refreshed (R-91S3P), and neither is a muted or retired one.
 //! - **A Delete holds the automatic choice back.** While any Delete the list sent is in flight, no session is opened
 //!   automatically, and a selection proven gone is cleared rather than replaced ([`hold_for_deletes`]); the choice is
 //!   made once every Delete has settled. R-Y9ZAR: automatic selection after Delete waits until every admitted Delete
@@ -83,7 +87,7 @@ use farhelm_helm_client::{ApiPath, Collections, Method, PathError};
 use farhelm_proto::ui_channel::{
     Availability, Collection, PREFERENCES_KEY, Preferences, SessionRow,
 };
-use farhelm_proto::{SessionAttention, SessionAttentionRequest, SessionSeenRequest};
+use farhelm_proto::{SessionAttention, SessionAttentionRequest, SessionSeenRequest, SessionStatus};
 use gpui::{App, Window};
 
 use crate::focus::Mark;
@@ -297,6 +301,41 @@ pub(crate) fn seen_due(open: Open, stamped: &Stamped) -> Option<(Stamped, Option
         .filter(|open| !super::retired::is(open.row) && super::status::unseen(open.row))
         .map(|open| (open.key.to_owned(), open.row.info.effective_activity()));
     Some((next, send))
+}
+
+/// The seen mark leaving the open session is due, if any (R-G6GBH's on-leave refresh): the session the memory names
+/// (`stamped`) is no longer the one open (`open`), and its row (`row_of`, by that key) is a running session that reads
+/// as seen, is not muted, and is not a retired containerized one. Then its current activity is marked seen once more,
+/// which moves the helm's time of the mark up to now while its host is reachable (R-E3168).
+///
+/// Why only then: a running session's supervisor holds minor activity updates back and publishes them later, dated by
+/// when it sampled them (R-QRGDS, R-3YG7J), so output the user watched can reach the row only after they left it. The mark's own time is
+/// what keeps that late stamp seen (R-ZYMSN), and this is the last moment the user is known to have looked. Other
+/// statuses publish their activity at once (R-88N50), so the marks taken while the session was open already cover it.
+///
+/// A row that reads unseen is left alone: the user marked the open session unread (R-91S3P), or output arrived whose
+/// automatic mark the helm has not confirmed yet, and refreshing either would mark read what the user has not seen. So
+/// is a session with a manual Mark read or Mark unread still in flight (`seen_pending`, by that key): until the helm
+/// answers, the row still shows the record from before it, so a Mark unread picked just before switching away would
+/// otherwise be overwritten by this mark if the helm applied the two in that order. A muted row's seen record is the
+/// mute's to set when it ends (R-5PHKR), and the helm refuses a retired session's seen write. Nothing is due when the
+/// memory names no session, or when the session it names has no row any more.
+pub(crate) fn leave_due<'a>(
+    stamped: &Stamped,
+    open: Option<&str>,
+    row_of: impl FnOnce(&str) -> Option<&'a SessionRow>,
+    seen_pending: impl FnOnce(&str) -> bool,
+) -> Option<(String, i64)> {
+    let (key, _) = stamped.0.as_ref()?;
+    if open == Some(key.as_str()) || seen_pending(key) {
+        return None;
+    }
+    let row = row_of(key)?;
+    (matches!(row.info.status, SessionStatus::Running)
+        && !super::status::unseen(row)
+        && !super::status::muted(row)
+        && !super::retired::is(row))
+    .then(|| (key.clone(), row.info.effective_activity()))
 }
 
 /// The helm's preferences row, if the snapshot carried it.
