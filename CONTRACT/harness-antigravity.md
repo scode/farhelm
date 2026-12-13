@@ -65,7 +65,7 @@ part.
 - R-C30Z4: Antigravity (ACP) receives Farhelm's instructions through `_meta.antigravity.systemPrompt.append`; it gets no
   persistent hooks and no `--settings` trust, and Settings offers no switch for either.
 - R-7SXR6: Antigravity (ACP) takes a prompt while a turn is open: the prompt ends the open turn as finished, and
-  commands the agent left running keep running into the new turn (exception in detail).
+  commands the agent left running keep running into the new turn (exceptions in detail).
 
 ## Rules
 
@@ -228,7 +228,8 @@ enforced_by: review
 
 While only commands the agent left running hold its turn open, the session shows the turn as working and Running
 (accepted gap). Cancelling the turn, with Escape or Ctrl+C, also ends those commands. While a permission request is
-pending, a prompt waits as for any agent.
+pending, or after a cancel has been sent on the open turn and before that turn finishes, a prompt waits as for any
+agent.
 
 enforced_by:
 test:/crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one,

@@ -52403,3 +52403,31 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   and its index entry.
 - Execution: Fixed as decided. Change `zxzusyrovowpwuqyonosrszwzrqvqwrx`, bookmark
   `plan/spec-text-accuracy/13-spawn-relay-budget`, [#5384](https://github.com/scode/farhelm/pull/5384/changes).
+
+## trailing-interrupt-wait-contract.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed in specs and code on main (04a8d5a6). CONTRACT/direct-agents.md R-ATSYP (lines 36-40,163-164)
+  defers "when such a prompt still waits" for mid-turn agents to CONTRACT/harness-antigravity.md R-7SXR6. R-7SXR6 (lines
+  67-68,227-231) states only the pending-permission wait ("While a permission request is pending, a prompt waits as for
+  any agent") and omits that a prompt also waits after the user cancels/interrupts the open turn—even though R-7SXR6's
+  own `enforced_by` list (line 235) cites `prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent`. Meanwhile,
+  crates/farhelm-supervisor/src/direct_agent/CONTRACT.md R-S4ME6 (lines 225-228,675-677) explicitly requires "Nothing
+  goes after a cancel was sent on the turn either: the turn must end as cancelled when the agent says so, not as
+  finished under a newer prompt; held prompts go when it has",
+  crates/farhelm-supervisor/src/direct_agent/acp.rs:1620-1628 enforces `!turn.cancel_sent`, and
+  website/src/content/docs/docs/using/work-in-a-session.mdx:241-243 already documents this wait to users. Not
+  covered_plan: plans/queue/queued-prompt-delivery.md PR 01 updates R-ATSYP for stale Escape retractions, not R-7SXR6
+  for post-cancel waits. Spec-only omission -> needs_decision (clearly_settled applies only to fix code with no spec
+  change).
+- Decision: Accepted Q5 per-item recommendation (`fix spec`: Adding one sentence to the Antigravity product rule is a
+  tiny spec-only clarification that removes an internal contradiction between the product spec and the test it already
+  cites.) on the 2026-12-12 triage page (submission 1). Planning priority (maintainer): queue this plan at the head of
+  the queue as much as possible so spec reviewers for remaining work see these fixes first.
+- Completion criteria: Update R-7SXR6 in CONTRACT/harness-antigravity.md (detail section, and summary plural 'exceptions
+  in detail' if appropriate) to state that after a cancel/interrupt is sent on the open turn, a follow-up prompt also
+  waits until that cancelled turn finishes, matching R-S4ME6 and the already-cited test
+  `prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent`. Run `python3 -B scripts/spec-for check`. Remove the
+  feedback file and its index entry.
+- Execution: Fixed as decided. Change `kukvmmoqpkusozknkvxyqkynxopsvoyv`, bookmark
+  `plan/spec-text-accuracy/14-interrupt-wait-contract`, [#5385](https://github.com/scode/farhelm/pull/5385/changes).

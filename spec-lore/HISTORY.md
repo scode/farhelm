@@ -1296,6 +1296,11 @@ retired: R-0TFT7
   own setting, as R-BWGME and the supervisor already did. The "Work in a session" docs page was qualified the same way;
   source: the maintainer's planning answers of 2026-12-13 for the `spec-text-accuracy` plan (triage outcome
   `trailing-direct-agent-spec-summary-mismatches.md`).
+- 2026-12-13 (R-7SXR6): the maintainer approved, word for word, adding to the detail that a prompt also waits after a
+  cancel was sent on the open turn, until that turn finishes, beside the pending-permission wait the 2026-12-10 approval
+  named, with the summary's pointer made plural ("(exceptions in detail)") in the same approval. The supervisor already
+  held such a prompt (R-S4ME6) and the rule's own test checked it; source: the maintainer's planning answers of
+  2026-12-13 for the `spec-text-accuracy` plan (triage outcome `trailing-interrupt-wait-contract.md`).
 
 ## Agent CLI
 
