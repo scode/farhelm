@@ -54027,3 +54027,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   Keep refusing mismatches already visible then.
 - Execution: Fixed as decided. Change `nrrovmvzxrmrumvyzrsqrqqznstxwmww`, bookmark
   `plan/clear-and-restart/02-restart-conversation-cutoff`, [#5451](https://github.com/scode/farhelm/pull/5451/changes).
+
+## trailing-clear-restart-held-prompts.md
+
+- Outcome: `fix spec+code`.
+- Assessment: A direct agent can show a prompt as queued during setup after /clear, then lose it on Restart. Confirmed.
+  Setup reads Idle. A snapshot listing the held prompt settles the desktop send under R-A70GF. Restart carries only
+  transcript history, which lacks that prompt. R-650Q4 describes dropping unwritten input. R-BWGME promises held
+  delivery except on another clear or failure.
+- Decision: Refuse Restart while those prompts are waiting. Let you retry once they’ve gone through. The maintainer
+  requires “a gate on actual complexity”.
+- Completion criteria: Specify in R-BQ832 and R-BWGME that Restart refuses while setup holds prompts. Check before
+  detaching so users can retry after delivery without silently transferring work to another run. If execution reveals
+  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
+  drain. No line-count gate.
+- Execution: Fixed as decided. Change `wwtnsvnotkopzswotvnxprmyooyosmyv`, bookmark
+  `plan/clear-and-restart/03-restart-waits-for-held-prompts`,
+  [#5456](https://github.com/scode/farhelm/pull/5456/changes).

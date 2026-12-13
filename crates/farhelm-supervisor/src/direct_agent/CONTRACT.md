@@ -250,8 +250,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-BWGME: `/clear` on a ready run always discards held prompts with counts, and opens a fresh conversation (resetting
   transcript and refreshing viewers) only when idle, never resending the initial prompt. The switch is published only
   once a reconnect can recover it even if the host's journal lost the agent's answer; after that, prompts and Restart
-  never revert to the prior conversation, except a Restart that chose its conversation before it (R-BPTZ2) (in-flight
-  prompts and permission requests in detail).
+  never revert to the prior conversation, except a Restart that chose its conversation before it (R-BPTZ2). While the
+  clear's setup holds prompts for the new conversation and the agent runs, Restart and Restart with refuse before
+  detaching viewers, to retry after delivery (in-flight prompts and permission requests in detail).
 
 **Viewers and other agents**
 
@@ -744,7 +745,11 @@ is always refused before discarding anything.
 When no such condition holds, the runtime asks the agent for a new conversation (Antigravity (ACP): `session/new`)
 within the same process and protocol session, carrying the Farhelm instructions the launch carried (R-A6JEC). It never
 sends the launch's initial prompt again (R-JE2Q9). The session stays Idle meanwhile (R-N0Z5E); a prompt sent meanwhile
-waits and goes to whichever conversation the clear leaves, unless another clear discards it or the run fails.
+waits and goes to whichever conversation the clear leaves, unless another clear discards it or the run fails. Viewers
+are shown such a prompt as waiting at the agent, while the session's Idle status asks no consent to stop it, so Restart
+and Restart with refuse, before detaching any viewer and whatever consent they carry, while the clear holds any such
+prompt and the agent runs: the user retries once it has gone through, or stops the agent to give it up (`INTERNALS.md`,
+R-BQ832).
 
 Once the agent names the new conversation, the transcript starts with no old conversation events or omission marker,
 retaining only discard counts from this opening in this runtime (including a further discard during opening). The plan,
@@ -793,6 +798,8 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_busy_clear_disca
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_transcript_keeps_only_the_openings_discard_counts,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_opens_a_fresh_conversation_without_a_second_startup,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_reports_the_prompts_it_holds_until_they_go_out,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_while_a_clear_holds_prompts_and_keeps_the_viewer,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_the_agent_does_not_complete_keeps_the_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_reapplies_guarded_and_the_model_and_effort_the_conversation_had,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::output_lost_while_clearing_never_leaves_it_half_done,

@@ -3395,20 +3395,23 @@ async fn a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer()
 
 /// Why: a prompt sent during a `/clear` is held until the agent has opened
 /// the new conversation, and the session reads idle meanwhile. A Restart
-/// decided then passes its first consent check, and if the clear finishes
-/// while the Restart settles its earlier launches, the held prompt goes out
-/// and the agent is working by the stop. The last check must see that
-/// (R-2AHS7, R-BB0YW), even though no new input arrived during the settle.
+/// decided while a clear is in flight passes its first consent check, and
+/// if a prompt sent during the settle is held by that clear and the clear
+/// then finishes, the held prompt goes out and the agent is working by the
+/// stop. The last check must see that (R-2AHS7, R-BB0YW), although the
+/// prompt went out on the clear's last reply rather than as new input. (A
+/// prompt the clear already held when the Restart decided is refused
+/// before the settle: `a_restart_refuses_while_a_clear_holds_prompts_and_keeps_the_viewer`.)
 ///
 /// Specified: an idle session runs a `/clear` whose new conversation the
-/// agent opens only once a gate file exists, and a prompt that keeps the
-/// agent working is sent during it, so the session reads idle at the first
-/// check; its earlier launch record names a first stage that still runs.
-/// While the settle waits on that first stage, the gate is opened and the
-/// held prompt sets the agent working. The Restart without consent then
-/// fails as a `Conflict` asking for consent; the runtime is the one
-/// published before, not closed; nothing was swept and no generation was
-/// claimed.
+/// agent opens only once a gate file exists, holding nothing, so the
+/// session reads idle at the first check; its earlier launch record names a
+/// first stage that still runs. While the settle waits on that first stage,
+/// a prompt that keeps the agent working is sent and held, the gate is
+/// opened, and the held prompt sets the agent working. The Restart without
+/// consent then fails as a `Conflict` asking for consent; the runtime is the
+/// one published before, not closed; nothing was swept and no generation
+/// was claimed.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agent_working() {
@@ -3417,34 +3420,30 @@ async fn a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agen
 
     let state = StateDir::new();
     let gate = state.path().join("clear-gate");
-    // The second `session/new` is the clear's: the agent answers it only
-    // once the test opens the gate, so the clear is in flight for as long
-    // as the test needs.
-    let script = holding_agent().replacen(
-        "*'\"method\":\"session/load\"'*) reply",
-        &format!(
-            "*'\"method\":\"session/load\"'*) opened=$((opened+1)); if [ \"$opened\" -gt 1 ]; \
-             then while [ ! -e '{}' ]; do sleep 0.05; done; fi; reply",
-            gate.display()
-        ),
-        1,
-    );
-    assert_ne!(
-        script,
-        holding_agent(),
-        "premise: the agent gates the clear"
-    );
+    // The clear's opening is answered only once the test opens the gate, so
+    // the clear is in flight for as long as the test needs.
+    let script = clear_gated_agent(&gate);
     let (starter, first_stage, _first_stage_ends) = waiting_starter();
     let runtime_slot: Arc<std::sync::OnceLock<DirectAgentHandle>> = Arc::default();
+    let held: Arc<std::sync::Mutex<Option<bool>>> = Arc::default();
     let working: Arc<std::sync::Mutex<Option<bool>>> = Arc::default();
     let faults = FaultHooks {
         launch_starter_waiting: Some(Arc::new({
             let runtime_slot = Arc::clone(&runtime_slot);
+            let held = Arc::clone(&held);
             let working = Arc::clone(&working);
             let first_stage = Arc::clone(&first_stage);
             let gate = gate.clone();
             move || {
                 if let Some(runtime) = runtime_slot.get() {
+                    // Recorded rather than asserted here: a panic inside the
+                    // supervisor's settle would surface as a confusing
+                    // Restart failure instead of a failed premise.
+                    let sent = runtime.input(DirectAgentInput::SendPrompt {
+                        text: "hold".to_string(),
+                        attachments: Vec::new(),
+                    });
+                    *held.lock().unwrap() = Some(sent.is_ok() && runtime.clear_holds_prompts());
                     std::fs::write(&gate, b"").expect("open the clear's gate");
                     // The seam runs inside the settle's async wait, so the wait
                     // for the released prompt is made off the async context.
@@ -3475,16 +3474,14 @@ async fn a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agen
     runtime
         .input(DirectAgentInput::NewConversation)
         .expect("start a clear");
-    runtime
-        .input(DirectAgentInput::SendPrompt {
-            text: "hold".to_string(),
-            attachments: Vec::new(),
-        })
-        .expect("send a prompt during the clear");
     assert_eq!(
         runtime.status().session_status(),
         SessionStatus::Idle,
-        "premise: the prompt is held behind the clear, so the first check reads idle"
+        "premise: the session reads idle through the clear"
+    );
+    assert!(
+        !runtime.clear_holds_prompts(),
+        "premise: the clear holds nothing when the Restart decides"
     );
     let record = write_waiting_launch_record(&state, &stored.id, 0, starter);
     let _ = runtime_slot.set(runtime.clone());
@@ -3495,9 +3492,14 @@ async fn a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agen
         .await
         .expect_err("an agent set working during the settle is not stopped without consent");
     assert_eq!(
+        *held.lock().unwrap(),
+        Some(true),
+        "premise: during the settle a prompt was taken and the clear held it"
+    );
+    assert_eq!(
         *working.lock().unwrap(),
         Some(true),
-        "premise: the clear finished during the settle and its held prompt set the agent working"
+        "premise: a prompt held during the settle went out as the clear finished and set the agent working"
     );
     let refused = error
         .downcast_ref::<RequestError>()
@@ -3528,6 +3530,370 @@ async fn a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agen
         .end_agent_host(&stored.socket, &stored.id)
         .await
         .expect("end the session's host");
+}
+
+/// An idle direct session whose agent holds a `/clear` open: the agent
+/// answers the clear's `session/new` (the second opening; the launch's own
+/// is a `session/load`) only once `gate` exists, so the clear holds
+/// whatever is sent meanwhile for as long as the test keeps the gate shut.
+#[cfg(target_os = "linux")]
+fn clear_gated_agent(gate: &Path) -> String {
+    let script = holding_agent().replacen(
+        "*'\"method\":\"session/load\"'*) reply",
+        &format!(
+            "*'\"method\":\"session/load\"'*) opened=$((opened+1)); if [ \"$opened\" -gt 1 ]; \
+             then while [ ! -e '{}' ]; do sleep 0.05; done; fi; reply",
+            gate.display()
+        ),
+        1,
+    );
+    assert_ne!(
+        script,
+        holding_agent(),
+        "premise: the agent gates the clear"
+    );
+    script
+}
+
+/// Why: a prompt sent during a `/clear` waits until the agent has set up
+/// the new conversation, while the session reads idle and the viewer is
+/// shown the prompt waiting at the agent. A Restart carries only the
+/// transcript, so going on would lose that prompt without a word, and
+/// consent to stop a working agent does not cover it (R-BWGME, R-BQ832).
+/// The maintainer decided Restart refuses until the prompts have gone
+/// through, before anything is detached, and that a retry after delivery
+/// goes ahead.
+///
+/// Specified: an idle session with a viewer attached runs a `/clear` whose
+/// `session/new` the agent answers only once a gate file exists, and a
+/// prompt is sent during it, so the clear holds it and the session reads
+/// idle. A Restart with consent to stop a working agent fails as a
+/// `Conflict` saying prompts are waiting, to try again once they have been
+/// sent or stop the agent; the runtime is the one published before, not
+/// closed, the viewer is still attached and was told nothing, nothing was
+/// swept and no generation was claimed. Once the gate opens, the viewer sees
+/// the prompt delivered, the runtime no longer reports the hold, and a retry
+/// without consent once the turn has ended is refused by neither check: it
+/// closes the old run, and any error it returns is not this refusal.
+///
+/// Boundary: this fixture's agent answers the clear's `session/new` with the
+/// conversation it already has, so the clear ends keeping it, and what is
+/// exercised here is a hold before the agent names a conversation. The hold
+/// after it names a new one, while the new conversation's mode is set, is
+/// pinned at the driver by
+/// `direct_agent::acp::tests::a_clear_reports_the_prompts_it_holds_until_they_go_out`;
+/// Restart reads both the same way.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_refuses_while_a_clear_holds_prompts_and_keeps_the_viewer() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::launch;
+    use farhelm_proto::DeleteGuard;
+
+    let state = StateDir::new();
+    let gate = state.path().join("clear-gate");
+    let stored = stored_direct_session_with(
+        &state,
+        &clear_gated_agent(&gate),
+        launch(None),
+        Some("s1"),
+        FaultHooks::default(),
+    )
+    .await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the session to open", |status| {
+        status.link == Link::Connected && status.session_status() == SessionStatus::Idle
+    })
+    .await;
+    let mut peer = DirectPeer::connect(&stored.sup).await;
+    assert!(matches!(
+        peer.attach_session(1, &stored.id, 2).await,
+        ControlMsg::Attached { .. }
+    ));
+    peer.until("the catch-up", |peer| peer.replayed.contains_key(&2))
+        .await;
+    runtime
+        .input(DirectAgentInput::NewConversation)
+        .expect("start a clear");
+    runtime
+        .input(DirectAgentInput::SendPrompt {
+            text: "after the clear".to_string(),
+            attachments: Vec::new(),
+        })
+        .expect("send a prompt during the clear");
+    assert!(
+        runtime.clear_holds_prompts(),
+        "premise: the clear holds the prompt"
+    );
+    assert_eq!(
+        runtime.status().session_status(),
+        SessionStatus::Idle,
+        "premise: the session reads idle, so no consent guards the prompt"
+    );
+
+    let error = stored
+        .sup
+        .restart_session(&stored.id, true, None, None)
+        .await
+        .expect_err("prompts a clear holds are not dropped, consent or not");
+    let refused = error
+        .downcast_ref::<RequestError>()
+        .unwrap_or_else(|| panic!("a request error: {error:#}"));
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(
+        refused.message.contains("prompts are waiting")
+            && refused
+                .message
+                .contains("try again once they have been sent")
+            && refused.message.contains("stop the agent"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(
+        published_runtime(&stored.sup, &stored.id).await,
+        runtime,
+        "the runtime Restart found is still published"
+    );
+    assert!(!runtime.is_closed(), "and it was never closed");
+    assert!(!any_kill(&stored.scope_ops), "nothing was swept");
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.generation, 1, "no launch generation was claimed");
+    assert_still_attached(&mut peer, "no longer waiting").await;
+
+    std::fs::write(&gate, b"").expect("open the clear's gate");
+    peer.until("the held prompt, delivered", |peer| {
+        peer.on(2).iter().any(|event| {
+            matches!(event, DirectAgentOutput::UserPrompt { text, .. } if text == "after the clear")
+        })
+    })
+    .await;
+    assert!(
+        !runtime.clear_holds_prompts(),
+        "the hold ends once the prompt went out"
+    );
+    until(&runtime, "the delivered prompt's turn to end", |status| {
+        status.session_status() == SessionStatus::Idle
+    })
+    .await;
+
+    // The retry. Whether the relaunch itself succeeds depends on more than
+    // this rule (these fixtures have no agent a Restart can resume for
+    // sure), so what is pinned is that neither the decision nor the close
+    // refuses it any more: the old runtime is closed only once both checks
+    // have passed.
+    drop(peer);
+    let retried = stored
+        .sup
+        .restart_session(&stored.id, false, None, None)
+        .await;
+    if let Err(error) = &retried {
+        assert!(
+            !format!("{error:#}").contains("prompts are waiting"),
+            "the retry is not refused for prompts already delivered: {error:#}"
+        );
+    }
+    assert!(
+        runtime.is_closed(),
+        "the retry got past both checks and closed the old run (it returned {retried:?})"
+    );
+
+    let deleted = delete_reply(&stored.sup, &stored.id, DeleteGuard::Unconditional).await;
+    assert!(
+        matches!(deleted, ControlMsg::SessionDeleted { .. }),
+        "teardown: the session and whatever the retry started are deleted: {deleted:?}"
+    );
+}
+
+/// Why: Restart settles the session's earlier launches between its first
+/// check and the close, and the old runtime takes input all the while. A
+/// prompt sent then to a run whose `/clear` is still setting up is held by
+/// that clear, so the first check could not see it, and closing the run
+/// would lose it unannounced (R-BWGME). The check made where the runtime
+/// closes, under the lock input takes, must refuse it (R-BQ832).
+///
+/// Specified: an idle session runs a `/clear` whose `session/new` the agent
+/// answers only once a gate file exists, holding nothing when the Restart
+/// decides, with a viewer attached; its earlier launch record names a first
+/// stage that still runs. While the settle waits on that first stage, a
+/// prompt is sent and the clear holds it (the gate stays shut). The Restart
+/// then fails as a `Conflict` saying prompts are waiting; the runtime is the
+/// one published before and not closed, the viewer is still attached,
+/// nothing was swept, no generation was claimed and the settled record is
+/// kept. The hold exercised is one before the agent names a conversation,
+/// the same boundary as in
+/// `a_restart_refuses_while_a_clear_holds_prompts_and_keeps_the_viewer`.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_refuses_a_prompt_a_clear_holds_from_while_it_settles() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::launch;
+
+    let state = StateDir::new();
+    let gate = state.path().join("clear-gate");
+    let (starter, first_stage, _first_stage_ends) = waiting_starter();
+    let runtime_slot: Arc<std::sync::OnceLock<DirectAgentHandle>> = Arc::default();
+    let held: Arc<std::sync::Mutex<Option<bool>>> = Arc::default();
+    let faults = FaultHooks {
+        launch_starter_waiting: Some(Arc::new({
+            let runtime_slot = Arc::clone(&runtime_slot);
+            let held = Arc::clone(&held);
+            let first_stage = Arc::clone(&first_stage);
+            move || {
+                if let Some(runtime) = runtime_slot.get() {
+                    let sent = runtime.input(DirectAgentInput::SendPrompt {
+                        text: "after the clear".to_string(),
+                        attachments: Vec::new(),
+                    });
+                    *held.lock().unwrap() = Some(sent.is_ok() && runtime.clear_holds_prompts());
+                }
+                super::host_terminals::end_child(&first_stage);
+            }
+        })),
+        ..FaultHooks::default()
+    };
+    let stored = stored_direct_session_with(
+        &state,
+        &clear_gated_agent(&gate),
+        launch(None),
+        Some("s1"),
+        faults,
+    )
+    .await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the session to open", |status| {
+        status.link == Link::Connected && status.session_status() == SessionStatus::Idle
+    })
+    .await;
+    let mut peer = DirectPeer::connect(&stored.sup).await;
+    assert!(matches!(
+        peer.attach_session(1, &stored.id, 2).await,
+        ControlMsg::Attached { .. }
+    ));
+    peer.until("the catch-up", |peer| peer.replayed.contains_key(&2))
+        .await;
+    runtime
+        .input(DirectAgentInput::NewConversation)
+        .expect("start a clear");
+    assert!(
+        !runtime.clear_holds_prompts(),
+        "premise: the clear holds nothing when the Restart decides"
+    );
+    let record = write_waiting_launch_record(&state, &stored.id, 0, starter);
+    let _ = runtime_slot.set(runtime.clone());
+
+    let error = stored
+        .sup
+        .restart_session(&stored.id, false, None, None)
+        .await
+        .expect_err("a prompt the clear held during the settle is not dropped");
+    assert_eq!(
+        *held.lock().unwrap(),
+        Some(true),
+        "premise: during the settle a prompt was taken and the clear held it"
+    );
+    let refused = error
+        .downcast_ref::<RequestError>()
+        .unwrap_or_else(|| panic!("a request error: {error:#}"));
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(
+        refused.message.contains("prompts are waiting"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(
+        published_runtime(&stored.sup, &stored.id).await,
+        runtime,
+        "the runtime Restart found is still published"
+    );
+    assert!(!runtime.is_closed(), "and it was never closed");
+    assert!(runtime.clear_holds_prompts(), "the prompt is still held");
+    assert_still_attached(&mut peer, "no longer waiting").await;
+    assert!(!any_kill(&stored.scope_ops), "nothing was swept");
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.generation, 1, "no launch generation was claimed");
+    assert!(
+        record.exists(),
+        "the settled record is kept for the next attempt"
+    );
+
+    drop(peer);
+    std::fs::write(&gate, b"").expect("open the clear's gate");
+    runtime.close();
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the session's host");
+}
+
+/// Why: the check made as a Restart closes the old run decides from one
+/// reading taken under the lock input takes, and words its refusal from the
+/// same reading. A clear's held prompts must refuse there even with consent
+/// (consent covers stopping work, and those prompts are not yet work), and
+/// must stop refusing once nothing can deliver them: a refusal that waited
+/// on an agent that has ended would never let the Restart through
+/// (R-BWGME, R-BQ832).
+///
+/// Specified: for an idle, connected run whose clear holds prompts, the
+/// close is refused with and without consent, with the refusal saying
+/// prompts are waiting; the same run with no hold may close, consent or
+/// not; a run whose host is gone may close although its reading still says
+/// a clear holds prompts.
+#[farhelm_testtrace::test]
+fn restart_waits_for_prompts_a_clear_holds_only_while_its_agent_runs() {
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::driver::DriverPhase;
+    use crate::direct_agent::runtime::{ClosingReading, CoreStatus, Link};
+    use crate::service::core::direct_agents::{restart_close_refusal, restart_may_close};
+    let core = CoreStatus {
+        run_id: None,
+        phase: DriverPhase::Ready,
+        turn: None,
+        waiting: false,
+        exit: None,
+        error: None,
+        last_activity_ms: 0,
+        conversation: Some("s1".to_string()),
+        yolo_latched: false,
+        ended_before_opening: false,
+    };
+    let reading = |link: Link, clear_holds_prompts: bool| ClosingReading {
+        status: DirectStatus {
+            link,
+            core: Some(core.clone()),
+        },
+        replaying: false,
+        clear_holds_prompts,
+    };
+    let state = StateDir::new();
+    let socket = socket_passing_the_check(&state);
+    for consent in [false, true] {
+        let held = reading(Link::Connected, true);
+        assert_eq!(
+            held.status.session_status(),
+            SessionStatus::Idle,
+            "premise: the clear reads idle"
+        );
+        assert!(
+            !restart_may_close(&held, consent),
+            "held prompts keep the run (consent {consent})"
+        );
+        let refused = restart_close_refusal(&held, &socket, consent);
+        assert_eq!(refused.kind, ErrorKind::Conflict);
+        assert!(
+            refused.message.contains("prompts are waiting"),
+            "{}",
+            refused.message
+        );
+        assert!(
+            restart_may_close(&reading(Link::Connected, false), consent),
+            "nothing held, nothing refused (consent {consent})"
+        );
+        assert!(
+            restart_may_close(&reading(Link::Gone, true), consent),
+            "an agent that has ended delivers nothing more (consent {consent})"
+        );
+    }
 }
 
 /// Why: R-BQ832 refuses a Restart while the runtime cannot tell whether its

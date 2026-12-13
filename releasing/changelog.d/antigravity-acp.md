@@ -341,9 +341,7 @@ held during a `/clear` that finished meanwhile, could set the agent working; the
 asking for consent, and a prompt sent during that wait could be lost without a word. Now such a Restart is refused and
 asks again for consent to stop the working agent, the session keeps running with its viewers attached, and the prompt
 goes through. (For curation: when such a Restart was refused for another reason during that wait, the viewers were told
-the session had restarted and had to attach again; they now stay attached. Unchanged and not fixed here: a prompt queued
-behind a `/clear` whose reply has not arrived by the time the Restart stops the old agent is still dropped without a
-notice, as before; the session reads idle then, so the Restart asks no consent.)
+the session had restarted and had to attach again; they now stay attached.)
 
 The same plan's PR 07 amends this entry too (context for curation, probably too small to list): right after you restart
 an Antigravity (ACP) session that has shell tabs open, the app no longer forgets those tabs until its next refresh of
@@ -354,3 +352,9 @@ agent's status, the session's recent activity and notifications, and whether the
 there, as the session list does. If the Restart succeeds but Farhelm cannot then read the session's checkout details,
 the error now says the Restart succeeded and that restarting again would stop the agent it started, as for a terminal
 agent.
+
+The plan `clear-and-restart` amends the PR 06 paragraph of `agent-run-cleanup` above: a prompt sent while `/clear` is
+still opening the new conversation waits for it, and since the session reads idle meanwhile, Restart asked no consent and
+then dropped that prompt without a notice when it stopped the old agent. Now Restart and Restart with refuse while such
+a prompt waits, even with consent to stop the agent, and the session keeps running with its viewers attached; try again
+once the prompt has gone through, or stop the agent to give it up.

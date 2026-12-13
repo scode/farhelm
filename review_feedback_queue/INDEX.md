@@ -13,9 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-clear-restart-held-prompts.md`](trailing-clear-restart-held-prompts.md) — Restart during setup after a
-  clear can silently lose submitted prompts.
-
 - [`trailing-clear-replay-lost-prompt.md`](trailing-clear-replay-lost-prompt.md) — A reconnect can lose a later queued
   prompt and erase its delivery warning when the clear finishes.
 
