@@ -31,6 +31,15 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Plan decisions to revisit
 
+- **Revisit recording no seen-mark time while a session's host is unreachable.** On 2026-12-13 the landing monitor
+  answered the `notifications-and-activity-status` plan's block on your behalf. The approved fix for the unseen dot
+  turning on for already-seen output stamps every seen mark with the helm's clock time, but the helm has not seen a
+  host's newest activity during an outage or just after it reconnects. The monitor chose that a mark taken then (opening
+  the session, Mark read, leaving it, or a mute ending) records no new mark time, so after an outage a session already
+  looked at may show the unseen dot again; R-S6QD9 and R-ZYMSN gain that accepted gap, and the "Read the session list"
+  docs page's sentence about mutes gets the caveat. The alternative was always recording the mark time, which can leave
+  hours of output the user never saw marked as seen. Plan: `plans/queue/notifications-and-activity-status.md`.
+
 - **Revisit escaping custom permission flags in the template editor without refusing them at save.** On 2026-12-13 the
   landing monitor answered the `docs-and-comment-cleanup` plan's second block on your behalf, replacing its first
   answer: an agent can store custom flags through a template create or edit request, so the flags box showing them
