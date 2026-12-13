@@ -326,6 +326,11 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   tell which commands outlive the prompt, or wait for ACP v2's idle state (see the Mid term entry "Adopt ACP v2's prompt
   lifecycle and background work once harnesses ship it").
 
+- **Warn in `spec-for check` on unrouted paths named in rules and undeclared module dependencies.** Add two automatic
+  warnings to `scripts/spec-for check` so routing gaps surface without manual review: warn when a rule names a
+  repository path whose own routing does not reach that rule, and warn when a module's code uses another module it does
+  not declare as a dependency. Follow-up from the `spec-manifest-routing` plan review (2026-12-13).
+
 ## Near term
 
 - **Decide the testing bar for `agent-host` wire compatibility.** Running `agent-host` processes outlive Farhelm
