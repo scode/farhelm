@@ -8,7 +8,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `prompt-history-drafts.md` — Restore commands, drafts and uploads correctly (after `slash-command-selection.md`)
 - [in-flight d94e69] `codex-profile-launches.md` — Move Codex launches off the deprecated `-c` flag
 - [pending] `acp-supervisor-prompt-queue.md` — Move ACP prompt queueing into a single supervisor queue (after `acp-viewer-step-order.md`, `queued-prompt-delivery.md`, `clear-and-restart.md`)
-- [complete] `acp-failed-session-uninstall.md` — Let stopped failed Antigravity (ACP) sessions clear Uninstall and declare hosts-provisioning on farhelm-proto
+- [landing 3995dc] `acp-failed-session-uninstall.md` — Let stopped failed Antigravity (ACP) sessions clear Uninstall and declare hosts-provisioning on farhelm-proto
 - [pending] `maintainer-harness-tooling.md` — Fix maintainer drift, brick-test, boat, and screenshot harnesses
 - [in-flight 0785fb] `host-provisioning-and-creds-ui.md` — Fix host provisioning cap, sign-in freezes, and SSH credential UI
 - [in-flight 7efefd] `notifications-and-activity-status.md` — Fix blocked-agent notifications, unread activity hold, and attention rules
