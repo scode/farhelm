@@ -1704,7 +1704,7 @@ enum AttachTarget {
         // Boxed: a snapshot is a large value, and the grid variant is a
         // handle; the target lives for one attach.
         snapshot: Box<farhelm_proto::direct_agent::DirectAgentOutput>,
-        events: tokio::sync::broadcast::Receiver<farhelm_proto::direct_agent::DirectAgentOutput>,
+        events: tokio::sync::broadcast::Receiver<crate::direct_agent::DirectEventBatch>,
     },
 }
 

@@ -47,7 +47,7 @@ use crate::agent_kind::{DirectDriver, direct_driver};
 use checkpoint::Unreadable;
 use driver::{DirectAgentDriver, LaunchPlan};
 
-pub(crate) use runtime::{DirectAgentHandle, DirectStatus};
+pub(crate) use runtime::{DirectAgentHandle, DirectEventBatch, DirectStatus};
 
 /// The protocol name checkpoints (formats 1 and 2) record for the ACP
 /// driver.
