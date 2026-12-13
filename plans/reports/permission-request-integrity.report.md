@@ -221,3 +221,117 @@ back clean: reviewed clean at this revision, with no fixes after it. Record-only
   rule states. The bar's refusal of shared IDs does not rely on it. Left as is.
 - A pre-existing rule elsewhere in the supervisor's direct-agent contract cites its test with a stray leading `/`. This
   stack did not introduce it.
+
+### Landing
+
+#### What landed with it
+
+This plan was the only one in its round. Since its stack was based, main gained one code change: the plan
+acp-failed-session-uninstall (#5437). It lets a failed Antigravity (ACP) session report that its agent has ended, so
+Stop, Delete, Replace and Uninstall can treat it as ended. It changed the same supervisor files as this plan: the
+direct-agent runtime, the service code that starts direct agents, and their tests. It also changed the protocol's
+session listing, the helm's Uninstall check, and the desktop's session list (Delete, Stop and Replace), none of which
+this plan touches. Main also gained two TODO.md changes (a wording fix and a new follow-up entry) and plan bookkeeping.
+
+An independent review read main's changes and this stack against each other and found no interaction. Each run of a
+direct agent now gets a random tag of its own for numbering its tool calls. That tag is kept in the agent's saved state.
+It is separate from the run identity that session listings show and that Stop, Delete and Replace check against, which
+#5437 reworked and which comes from the process that keeps the agent running. This plan uses none of the names #5437
+renamed or removed. Both changes add meaning to the wire protocol under version 105, which has not shipped, and neither
+bumps it.
+
+The rebase applied without conflicts, and each PR's own patch is unchanged by it.
+
+#### Fixes made at landing
+
+The spec-compliance review found one problem in the eighth PR (#5418), the one about keeping large tool events across
+restarts. An agent's session description (its modes, settings and commands) or its plan can be larger than the size
+limit one transcript event is cut to. Such an event was shown whole while the session ran. With the stack as delivered,
+after a supervisor restart it was replaced by the notice "part of the earlier transcript could not be read and is not
+shown". Before this plan it was dropped silently. The stack had also rewritten the supervisor's rule on saved state to
+describe that loss, with no decision behind it, while the same PR set out to stop readable events from being lost on
+restore.
+
+The landing changed #5418's restore so that such an event comes back whole, as it was shown before the restart, and the
+rule now says so. Events that Farhelm does cut to fit (text, tool calls, permission requests) are still held to the
+limit on restore. The PR's test now checks that a session description and a plan over the limit are restored as they
+were saved. The changed test was not run against the stack as delivered; its session description and plan are both over
+the limit, which the delivered restore turned into the notice. Because this changes behavior, the part of the review
+that covers those rules ran again afterwards, as a fresh review, on the fixed stack (below).
+
+The session description and the plan are still not cut to the limit while the session runs. The queued plan
+direct-agent-runtime-stability still plans to bound both. When it does, it will need to bound them on restore too. The
+restore names in one place which kinds of event it holds to the limit, so that plan has to add both there.
+
+#### Review
+
+The cross-plan review and the spec-compliance review ran on the rebased stack. The spec-compliance review ran in two
+parts. The part covering the desktop app, the ask bar's product rules and the change as a whole came back clean. It
+confirmed that the answer of 2026-12-13 to this plan's earlier block was carried out. The three accepted gaps are
+recorded in the spec history as the landing monitor's decision on your behalf, and the summary of the rule about telling
+a fresh press from a held key's repeat names the replayed-key exception. The part covering the supervisor's and the
+protocol's direct-agent rules found the restore problem above. After the fix, a fresh reviewer reviewed that part again.
+It found the fixed restore and rule in line with the plan and the rest of the rules, and asked only that the edited rule
+paragraph be rewrapped to the line width, which the landing did without changing any word. None of the reviewers raised
+anything that needs your decision.
+
+#### Things the report should now say differently
+
+- The report says the session description and the agent's plan "become the 'unreadable' notice" after a supervisor
+  restart when they exceed the size limit. They are now kept whole on restore. The rest of that item still holds: they
+  are not cut to the limit, and direct-agent-runtime-stability owns that.
+- The report's review section says the two spec reviewers came back clean with no fixes after them. At landing, one part
+  of the review found the restore problem above, and the landing fixed it.
+- The report says `main` had gained only documentation since the stack's base. That was true for the executor's round.
+  By landing, main had gained #5437, described above.
+
+#### Checks
+
+Main gained code since the stack was based, in the same supervisor files, so the combination was tested at landing.
+Runtime tests and clippy ran on the SSH test worker (arm64 Linux), each test run through the test recorder with the
+pinned nextest; the run IDs are the recorder's.
+
+On the rebased stack before the landing fix:
+
+- `cargo clippy --workspace --all-targets` and `cargo clippy -p farhelm --bins` (the shipped binary's feature set), both
+  without `-D warnings`: only the warning main already has (the helm's unused notification-settings save);
+- the supervisor's library tests, `cargo nextest run -p farhelm-supervisor --lib`: run `8175bcaf`, 1962 passed;
+- the desktop's direct-agent, focus, actions and terminal-set tests, `cargo nextest run -p farhelm-gui --lib` with a
+  filter selecting the tests whose names start with `direct_agent::`, `focus`, `actions` or `terminal::set::`: run
+  `038d68fd`, 421 passed;
+- the protocol crate's library tests, `cargo nextest run -p farhelm-proto --lib`: run `5005796d`, 363 passed;
+- the end-to-end tests of direct agents and of launches that failed before starting,
+  `cargo nextest run -p farhelm --test e2e -E 'test(/^direct_agents::/) | test(/^launch_sentinel_error_status::/)'`: run
+  `4941a785`, 31 passed, one of which skipped its check at runtime because the worker has no zsh; it checks a login
+  shell's startup and is unrelated to this plan.
+
+After the landing fix, which changed only the supervisor's checkpoint restore, transcript fitting, one test and rule
+text:
+
+- `cargo clippy --workspace --all-targets`, without `-D warnings`: again only main's warning;
+- the supervisor's library tests: run `9f4c7867`, 1962 passed, the changed test among them;
+- the end-to-end direct-agent tests, `cargo nextest run -p farhelm --test e2e -E 'test(/^direct_agents::/)'`: run
+  `41861f3c`, 21 passed, with the same unrelated zsh skip.
+
+The desktop, protocol and binary-configuration runs above still cover the merged code: the fix touched none of what they
+test. The re-review's line-width rewrap came after these runs and changed only the line breaks of one rule paragraph, so
+they still apply.
+
+Locally, on the rebased tip before the fix, and again after it where noted:
+
+- `python3 -B scripts/spec-for check`: 0 errors and 238 warnings, both before and after the fix. The warnings match
+  main's count. Main itself currently fails this check with 4 errors: this plan's goal file on main cites rules that
+  only this plan adds, so the errors clear when it merges.
+- `cargo fmt --all -- --check`: clean, also after the fix.
+- `dprint check` on the changed Markdown, MDX and JSON files, and on the part of the triage archive this stack appends:
+  clean. The rule paragraph the fix edited was then rewrapped with `dprint fmt`.
+- `python3 releasing/check-changelog.py format`: clean.
+- `python3 -B scripts/check-test-sleeps.py`: no unexplained test delays. Not re-run after the fix, whose test change
+  adds no waits.
+- `python3 scripts/check-agents-md.py`: 0 errors.
+- the docs website build: clean.
+
+Skipped: the full workspace battery, the desktop end-to-end smoke and the GUI golden screenshots. The targeted runs
+cover every area where the stack and main's change meet: the supervisor's direct-agent code and the protocol. Main's
+changes to the helm and the desktop's session list touch nothing this stack changes, and were tested when #5437 landed.
+No golden scene shows a direct agent. Hosted CI runs only on demand and was not run.
