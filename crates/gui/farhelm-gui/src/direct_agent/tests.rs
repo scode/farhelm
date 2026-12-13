@@ -1927,6 +1927,115 @@ fn an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option(cx: &mut
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
 }
 
+/// Why: a completed attachment is part of the draft (R-1S9PD), so Enter with only a file attached means "send this
+/// file". The trailing review found it answering a waiting request instead, with the highlighted choice, Allow once by
+/// default: a user sending a screenshot approved a command they never chose to (R-N40W8, R-P8XKC).
+///
+/// Spec: with turn 1 running and a request waiting past [`ASK_GUARD`], Enter with one completed chip and no text queues
+/// a prompt with no text and answers nothing; the chip leaves the editor with it and the request stays in the bar.
+/// Once the request is resolved elsewhere and the turn ends, the queued prompt goes with the file's host path.
+#[gpui::test]
+fn enter_queues_an_attachment_only_draft_rather_than_answering(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    h.attach_file(real_file(), "/srv/up/Cargo.toml");
+    advance(h.cx, ASK_GUARD);
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    assert!(h.editor_focused(), "the premise: Enter reaches the editor");
+    keys(h.cx, "enter");
+    assert!(
+        h.sent().is_empty(),
+        "Enter answers nothing, and the running turn holds the prompt"
+    );
+    assert_eq!(h.read(|view, _| view.queued()), [""]);
+    assert!(h.read(|view, _| view.chips().is_empty()));
+    assert!(
+        test_support::drawn(h.cx, ASK_BAR_ID),
+        "the request still waits"
+    );
+    // Another viewer answers it, then the turn ends, which is what the queue waits for here.
+    h.send(resolved("r1", "o-no"));
+    h.send(turn_one_done());
+    assert_eq!(
+        h.sent(),
+        [(
+            DirectAgentInput::SendPrompt {
+                text: String::new(),
+                attachments: vec!["/srv/up/Cargo.toml".into()],
+            },
+            true
+        )]
+    );
+}
+
+/// Why: with a file attached the user is writing a prompt, as with text typed, so the plain answer keys must type and
+/// the arrows must leave the request's choice alone, while Alt with a digit stays the deliberate way to answer past a
+/// draft. The hints must follow, or they would offer keys that now type (R-N40W8).
+///
+/// Spec: past [`ASK_GUARD`] with only a completed chip in the editor, the bar's hint names the Alt chord rather than
+/// the plain keys, and Down answers nothing and leaves the pick where it was: once the chip is removed, Enter answers
+/// with the first option. For the next request, with a chip again, `n` answers nothing and types; with that letter
+/// deleted, Alt+2 answers with the second option's ID as drawn and leaves the chip in the editor.
+#[gpui::test]
+fn an_attachment_makes_the_plain_answer_keys_type_and_alt_digits_answer(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    h.attach_file(real_file(), "/srv/up/Cargo.toml");
+    advance(h.cx, ASK_GUARD);
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+    assert!(h.editor_focused());
+    let alt_hint = if cfg!(target_os = "macos") {
+        "⌥1–3 answers while you type"
+    } else {
+        "Alt+1–3 answers while you type"
+    };
+    let (texts, _) = h.painted();
+    assert!(texts.iter().any(|text| text == alt_hint), "{texts:?}");
+    assert!(
+        !texts.iter().any(|text| text.starts_with("y allow")),
+        "{texts:?}"
+    );
+    keys(h.cx, "down");
+    assert!(h.sent().is_empty(), "an arrow answers nothing");
+    click(h.cx, "direct-agent-chip-0");
+    assert!(h.read(|view, _| view.chips().is_empty()));
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [answered("r1", "o-once")],
+        "Down past the chip moved no pick"
+    );
+    h.send(resolved("r1", "o-once"));
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r2", None,
+    )));
+    test_support::redraw(h.cx);
+    h.attach_file(real_file(), "/srv/up/Cargo-2.toml");
+    advance(h.cx, ASK_GUARD);
+    keys(h.cx, "n");
+    assert!(
+        h.sent().is_empty(),
+        "a plain key past a chip answers nothing"
+    );
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("n".into()));
+    keys(h.cx, "backspace");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    keys(h.cx, "alt-2");
+    assert_eq!(h.sent(), [answered("r2", "o-always")]);
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo-2.toml"]);
+}
+
 /// Long enough to wrap at the pane's 320 px floor.
 const WRAPPING_ASK_TITLE: &str = "Run make check in crates/farhelm-supervisor";
 

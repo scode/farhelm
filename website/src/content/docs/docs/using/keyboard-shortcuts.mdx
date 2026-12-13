@@ -160,7 +160,10 @@ While the agent waits for your approval, these keys answer it:
 | `y`, `a`, `n` | Allow once, allow always, or reject, with the editor empty |
 | A choice's number | Pick that choice, with the editor empty |
 | Arrow keys, then Enter | Move to a choice and pick it, with the editor empty |
-| Option+number on a Mac, Alt+number on Linux | Pick that choice while you have a prompt half typed |
+| Option+number on a Mac, Alt+number on Linux | Pick that choice while you have a prompt half typed or a file attached |
+
+For these keys, the editor counts as empty only with nothing typed and no files attached; a file counts as attached
+once its upload finishes and it shows as a chip. With a file attached, Enter sends it as your next prompt rather than answering.
 
 The editor is a text field, so the [text editing keys](#editing-text) and the usual paste and
 [Paste via file upload](#terminal) keys work in it. On Linux, Ctrl+Shift+Backspace there edits your text rather than

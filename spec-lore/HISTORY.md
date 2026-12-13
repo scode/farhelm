@@ -1371,6 +1371,11 @@ retired: R-0TFT7
   named, with the summary's pointer made plural ("(exceptions in detail)") in the same approval. The supervisor already
   held such a prompt (R-S4ME6) and the rule's own test checked it; source: the maintainer's planning answers of
   2026-12-13 for the `spec-text-accuracy` plan (triage outcome `trailing-interrupt-wait-contract.md`).
+- 2026-12-12 (R-N40W8): the maintainer approved saying that, for permission shortcuts and option navigation, an empty
+  editor has neither text nor completed attachments, and that Alt with a digit still answers with either in the draft.
+  Until then the desktop read an editor holding only finished attachments as empty, so Enter pressed to send a file
+  answered a waiting request with its highlighted choice; source: maintainer approval at planning of the
+  `permission-request-integrity` plan, PR 3
 
 ## Agent CLI
 

@@ -160,3 +160,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-13 (R-A70GF): recorded as an accepted gap that a prompt held on the supervisor waiting behind an unfinished
   `/clear` is dropped without a warning when Restart replaces the agent, aligning the rule with existing behavior;
   source: maintainer review of the `agent-run-cleanup` plan, 2026-12-13.
+- 2026-12-12 (R-P8XKC, R-N40W8): Enter answers a waiting permission request only with neither draft text nor completed
+  attachments; a completed attachment alone is a prompt for Enter. The plain answer keys, the arrows' pick and the ask
+  bar's key hints read the draft the same way. Before, all four read the text alone, and Enter meant to send an attached
+  file answered the request with its highlighted choice; source: plan permission-request-integrity, PR 3.

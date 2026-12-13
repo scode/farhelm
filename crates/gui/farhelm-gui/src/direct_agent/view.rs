@@ -115,11 +115,13 @@
 //! While a permission request waits, the view's own key listener (never a keymap binding, R-AMSNJ) answers it: `y`
 //! allows once, `a` allows always, `n` rejects, a digit picks that option, and Up, Down and Enter pick and answer.
 //! Those plain keys act only while the editor is empty and no input method is composing, so a prompt being typed is
-//! never read as an answer; with a draft typed, Alt with a digit answers instead, and the bar's hints say which keys
-//! apply. Every key waits out a short guard after the request appears ([`ASK_GUARD`]), so a key the user was already
-//! pressing as it arrived types through into nothing rather than approving something unread. A key answers with the
-//! option ID the bar drew (R-N40W8), frozen when the request first showed. One scrolling box holds the complete
-//! title and, when the request is about a tool call, that call's locations and body. The answers stay visible.
+//! never read as an answer. Empty means no text and no completed attachment: a chip alone is a prompt, and Enter sends
+//! it (`DirectAgentView::has_draft`, R-N40W8). With a draft, Alt with a digit answers instead, and the bar's hints
+//! say which keys apply. Every key waits out a short guard after the request appears ([`ASK_GUARD`]), so a key the
+//! user was already pressing as it arrived types through into nothing rather than approving something unread. A key
+//! answers with the option ID the bar drew (R-N40W8), frozen when the request first showed. One scrolling box holds
+//! the complete title and, when the request is about a tool call, that call's locations and body. The answers stay
+//! visible.
 //!
 //! ## Attachments
 //!
@@ -1661,14 +1663,15 @@ impl DirectAgentView {
 
     /// Enter runs the visible choice or reads the draft as a command or prompt. Never substitute Farhelm's
     /// `/clear` for a different pick or submit the draft for a hidden or withdrawn agent `/clear` (R-51AQN).
-    /// In an empty editor Enter answers a waiting request with the option Up and Down picked.
+    /// With no draft ([`Self::has_draft`]: neither text nor chips) Enter answers a waiting request with the option Up and
+    /// Down picked. Chips alone are a prompt, sent or queued like any other (R-P8XKC).
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(composer) = &self.composer else {
             return;
         };
         let state = composer.state.clone();
         let text = state.text(cx).to_string();
-        if text.is_empty() && !state.is_composing(window, cx) && self.ask_keys_ready(cx) {
+        if !self.has_draft(cx) && !state.is_composing(window, cx) && self.ask_keys_ready(cx) {
             if let Some(pick) = self.rendered_ask.as_ref().map(|ask| ask.pick) {
                 self.answer_rendered(pick, cx);
             }
@@ -1901,9 +1904,22 @@ impl DirectAgentView {
         self.answer(request_id, option_id, cx);
     }
 
+    /// Whether the editor holds a draft as the answer keys see it: any text, even a space, or a completed attachment.
+    /// The one predicate for Enter, the plain answer keys, the arrows' pick and the bar's key hints, so none of them
+    /// reads an editor holding only chips as empty (R-N40W8, R-P8XKC). An attachment alone is a prompt, and Enter
+    /// pressed to send it must never approve the waiting request instead. Uploads still under way are not chips yet and
+    /// do not count (R-1S9PD).
+    fn has_draft(&self, cx: &App) -> bool {
+        !self.chips.is_empty()
+            || self
+                .composer
+                .as_ref()
+                .is_some_and(|composer| !composer.state.text(cx).is_empty())
+    }
+
     /// Whether a key may answer the waiting request now: the bar drew it, the surface can send, no answer is on its
-    /// way, and [`ASK_GUARD`] has passed since it appeared. Whether the editor is empty is the caller's to ask, since
-    /// Alt with a digit answers past a draft.
+    /// way, and [`ASK_GUARD`] has passed since it appeared. Whether the editor holds a draft
+    /// ([`Self::has_draft`]) is the caller's to ask, since Alt with a digit answers past one.
     fn ask_keys_ready(&self, cx: &App) -> bool {
         let Some(ask) = &self.rendered_ask else {
             return false;
@@ -1921,7 +1937,8 @@ impl DirectAgentView {
     }
 
     /// Which drawn option `keystroke` answers with, if it answers at all: Alt with a digit at any time, the plain
-    /// letters and digits only in an empty editor, and nothing while an input method composes or before the guard.
+    /// letters and digits only with no draft (neither text nor chips), and nothing while an input method composes or
+    /// before the guard.
     fn ask_key(
         &self,
         keystroke: &gpui::Keystroke,
@@ -1949,7 +1966,7 @@ impl DirectAgentView {
         {
             return digit;
         }
-        if modifiers.modified() || !composer.state.text(cx).is_empty() {
+        if modifiers.modified() || self.has_draft(cx) {
             return None;
         }
         let first_of = |kinds: &[PermissionOptionKind]| {
@@ -2013,7 +2030,8 @@ impl DirectAgentView {
     }
 
     /// The editor offered Up or Down: move the open slash-command menu's highlight, pick among a waiting request's
-    /// options in an empty editor, or walk the prompt history from the first or last line. `true` takes the arrow; `false` leaves it to move the caret.
+    /// options with no draft ([`Self::has_draft`]), or walk the prompt history from the first or last line. `true` takes
+    /// the arrow; `false` leaves it to move the caret.
     fn vertical(
         &mut self,
         vertical: Vertical,
@@ -2036,7 +2054,7 @@ impl DirectAgentView {
             cx.notify();
             return true;
         }
-        if state.text(cx).is_empty()
+        if !self.has_draft(cx)
             && self.history.is_none()
             && !state.is_composing(window, cx)
             && self.ask_keys_ready(cx)
@@ -2118,7 +2136,8 @@ impl DirectAgentView {
         self.clear_refusal = None;
         self.slash.highlighted = None;
         self.follow_slash(true, window, cx);
-        // The ask bar's key hints follow whether the editor is empty.
+        // The ask bar's key hints follow whether the editor holds a draft (`has_draft`). A chip's arrival or removal
+        // redraws the bar too.
         cx.notify();
     }
 
@@ -2807,15 +2826,16 @@ fn alt_digit(digit: impl std::fmt::Display) -> String {
 
 /// The ask bar's line of the keys that answer `options` now (see "Answering by key"): only the letters whose kind of
 /// option the request offers, and the digits it has options for (`1` or `1–N`, at most 9), so no hint names a key
-/// that does nothing. With a draft typed, only Alt with a digit answers.
-fn ask_hint(options: &[(String, PermissionOptionKind)], typed: bool) -> String {
+/// that does nothing. With a draft (text or a completed attachment, `DirectAgentView::has_draft`), only Alt with a
+/// digit answers.
+fn ask_hint(options: &[(String, PermissionOptionKind)], draft: bool) -> String {
     let count = options.len().min(9);
     let digits = match count {
         0 => None,
         1 => Some("1".to_owned()),
         n => Some(format!("1–{n}")),
     };
-    if typed {
+    if draft {
         return digits.map_or_else(String::new, |digits| {
             format!("{} answers while you type", alt_digit(digits))
         });
@@ -3113,10 +3133,9 @@ impl DirectAgentView {
         }
         let rendered = self.rendered_ask.as_ref()?;
         let pick = rendered.pick;
-        let typed = self
-            .composer
-            .as_ref()
-            .is_some_and(|composer| !composer.state.text(cx).is_empty());
+        // Text or a chip in the editor turns the plain keys into typing, so the hints and the keys beside the
+        // options name Alt with a digit and no option stands out as Enter's pick.
+        let draft = self.has_draft(cx);
         let answering = self.answering.as_deref() == Some(ask.request_id.as_str());
         let usable = self.is_live() && !self.inert && !answering;
         let warning = tone_color(Tone::Warning);
@@ -3185,8 +3204,8 @@ impl DirectAgentView {
             }
         };
         let options = ask.options.iter().enumerate().map(|(index, option)| {
-            // The key that answers with this option now: its digit in an empty editor, Alt with it past a draft.
-            let key = if typed {
+            // The key that answers with this option now: its digit with no draft, Alt with it past one.
+            let key = if draft {
                 alt_digit(index + 1)
             } else {
                 (index + 1).to_string()
@@ -3211,7 +3230,7 @@ impl DirectAgentView {
                     .child(div().text_color(tone_color(Tone::Dim)).child(key))
                     .child(sentence.named_by_parent()),
             )
-            .tier(if index == pick && !typed {
+            .tier(if index == pick && !draft {
                 Tier::Primary
             } else {
                 Tier::Neutral
@@ -3227,7 +3246,7 @@ impl DirectAgentView {
             })
             .into_any_element()
         });
-        let hint = ask_hint(&rendered.options, typed);
+        let hint = ask_hint(&rendered.options, draft);
         Some(
             div()
                 .id(ASK_BAR_ID)
