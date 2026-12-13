@@ -1140,95 +1140,124 @@ Decision: option (c), as recommended.
 
 Then deliver the plan as usual.
 
-## Blocked
+### 2026-12-13: answer to a blocked question
 
-Blocked on 2026-12-13 (claim d9fdae).
+The question, as the executor put it:
 
-### Custom permission flags can come from an agent: may the template editor show them unescaped, against the security rule on host text?
-
-#### Background
-
-Some Unicode characters are invisible or reorder the text around them (zero-width spaces, right-to-left overrides and
-the like). Text holding them can look different on screen from what Farhelm actually stores and later runs. The security
-rule R-07RYQ (Security part) says that host-supplied text the desktop app shows outside a terminal is escaped so those
-characters are visible, "wherever the text appears and however it reached the helm".
-
-This plan is a documentation and comment cleanup. One of its fixes concerns the template editor rule R-FFS9P (Templates
-part). The editor escapes such characters in a stored text field and makes the field read-only, but R-FFS9P mentioned
-this only for the initial prompt. At planning you approved widening R-FFS9P to every template editor text field.
-Execution then found that one field never escapes: the flags box of the Custom approvals choice, where a template stores
-its own permission flags for the agent. It shows the stored flags as typed, with only shell quoting. The plan blocked on
-that. The landing monitor answered on your behalf with option (c) of that question: no behavior change in this plan, and
-R-FFS9P names the flags box as the one field that does not escape (and notes that a custom agent's effort box refuses
-such characters at save instead). Closing the gap was recorded in TODO.md's "Plan decisions to revisit" for later.
-
-#### What execution found since
-
-That question, and so the monitor's answer, rested on a premise that turns out to be wrong. It said a hidden character
-could only get into custom flags by someone typing or pasting it, because the farhelm command line never sets custom
-flags. The command line still never sets them, but an agent does not need it: it can send the template create or edit
-request to the helm itself, that request has a field for custom flags, and the helm accepts any character there except
-NUL. So stored custom flags can be host-supplied text, which is exactly what R-07RYQ covers.
-
-Two things mitigate it today, neither fully:
-
-- The approval card for an agent's template write shows the flags escaped.
-- A host whose "Run farhelm commands from this host without asking" setting is on skips that card for template writes
-  (custom flags are not among that setting's exceptions, which are host changes, wrapper prefixes and new environments).
-  After that, the template editor is the one place that shows them unescaped: the Templates list, the launcher's flags
-  box when you launch from the template, and the session's details afterwards all spell hidden characters out.
-
-So the R-FFS9P text from the monitor's answer would state, in the Templates part, an exception that R-07RYQ does not
-allow. Making the two rules agree means either changing what R-07RYQ promises or changing the editor. A change to what a
-security rule promises needs your own decision; the landing monitor cannot make it for you. The fix to R-FFS9P is in a
-draft PR that also corrects rule citations in code comments (#5397). Everything else in the plan is built and reviewed:
-nine draft PRs, waiting only on this. None of them changes how the editor behaves today.
-
-#### R-07RYQ today
-
-> Summary: Host-supplied text the GUI shows outside a terminal is escaped so invisible and direction-changing characters
-> are visible, accessible names included; raw terminal output is exempt, a directly integrated agent's transcript is
-> not.
+> Blocked on 2026-12-13 (claim d9fdae).
 >
-> Detail: This holds wherever the text appears and however it reached the helm (example: a model name saved into a
-> template from a cloned session). [Then the exceptions for raw terminal output and for a directly integrated agent's
-> surface, unchanged by any option below.]
+> ### Custom permission flags can come from an agent: may the template editor show them unescaped, against the security rule on host text?
+>
+> #### Background
+>
+> Some Unicode characters are invisible or reorder the text around them (zero-width spaces, right-to-left overrides and
+> the like). Text holding them can look different on screen from what Farhelm actually stores and later runs. The
+> security rule R-07RYQ (Security part) says that host-supplied text the desktop app shows outside a terminal is escaped
+> so those characters are visible, "wherever the text appears and however it reached the helm".
+>
+> This plan is a documentation and comment cleanup. One of its fixes concerns the template editor rule R-FFS9P
+> (Templates part). The editor escapes such characters in a stored text field and makes the field read-only, but R-FFS9P
+> mentioned this only for the initial prompt. At planning you approved widening R-FFS9P to every template editor text
+> field. Execution then found that one field never escapes: the flags box of the Custom approvals choice, where a
+> template stores its own permission flags for the agent. It shows the stored flags as typed, with only shell quoting.
+> The plan blocked on that. The landing monitor answered on your behalf with option (c) of that question: no behavior
+> change in this plan, and R-FFS9P names the flags box as the one field that does not escape (and notes that a custom
+> agent's effort box refuses such characters at save instead). Closing the gap was recorded in TODO.md's "Plan decisions
+> to revisit" for later.
+>
+> #### What execution found since
+>
+> That question, and so the monitor's answer, rested on a premise that turns out to be wrong. It said a hidden character
+> could only get into custom flags by someone typing or pasting it, because the farhelm command line never sets custom
+> flags. The command line still never sets them, but an agent does not need it: it can send the template create or edit
+> request to the helm itself, that request has a field for custom flags, and the helm accepts any character there except
+> NUL. So stored custom flags can be host-supplied text, which is exactly what R-07RYQ covers.
+>
+> Two things mitigate it today, neither fully:
+>
+> - The approval card for an agent's template write shows the flags escaped.
+> - A host whose "Run farhelm commands from this host without asking" setting is on skips that card for template writes
+>   (custom flags are not among that setting's exceptions, which are host changes, wrapper prefixes and new
+>   environments). After that, the template editor is the one place that shows them unescaped: the Templates list, the
+>   launcher's flags box when you launch from the template, and the session's details afterwards all spell hidden
+>   characters out.
+>
+> So the R-FFS9P text from the monitor's answer would state, in the Templates part, an exception that R-07RYQ does not
+> allow. Making the two rules agree means either changing what R-07RYQ promises or changing the editor. A change to what
+> a security rule promises needs your own decision; the landing monitor cannot make it for you. The fix to R-FFS9P is in
+> a draft PR that also corrects rule citations in code comments (#5397). Everything else in the plan is built and
+> reviewed: nine draft PRs, waiting only on this. None of them changes how the editor behaves today.
+>
+> #### R-07RYQ today
+>
+>> Summary: Host-supplied text the GUI shows outside a terminal is escaped so invisible and direction-changing
+>> characters are visible, accessible names included; raw terminal output is exempt, a directly integrated agent's
+>> transcript is not.
+>>
+>> Detail: This holds wherever the text appears and however it reached the helm (example: a model name saved into a
+>> template from a cloned session). [Then the exceptions for raw terminal output and for a directly integrated agent's
+>> surface, unchanged by any option below.]
+>
+> #### Options
+>
+> **(1) Close the gap in this plan (recommended).** A new PR on top of the stack makes the custom flags box behave like
+> the other fields: when a stored flag holds such a character, the box shows it escaped and read-only and keeps its
+> value through saves that change other fields; to replace it you remove the Approvals field and add it back, as with
+> any other escaped field. (The launcher's flags box already spells such characters out but stays editable; this option
+> follows the other template editor fields instead, so a stored value cannot be half-edited.) R-FFS9P then says what you
+> approved at planning, escaping in every editor text field, with the detail listing every field (template name, session
+> name, command, resume command, model, wrapper prefix, folder or repository, custom permission flags, initial prompt)
+> and noting that a custom agent's effort box refuses such characters at save instead. R-07RYQ is untouched. The PR gets
+> an editor test and a changelog entry, and removes the "Plan decisions to revisit" entry it settles. Refusing new flags
+> that hold such characters when they are saved (the way rule R-MHSFN refuses them in commands and session names) would
+> be a stronger guard, but it is a new refusal that agents and people could hit, so this option leaves it out unless you
+> ask for it. Cost: a behavior change, and its review, inside a documentation plan, so the plan takes longer to land.
+>
+> **(2) Accept the gap explicitly, as the monitor's answer did, and say so in the security rule too.** No behavior
+> change. R-FFS9P takes the monitor's text (the flags box is the exception), and R-07RYQ's detail gains an exception:
+> "The template editor's Custom approvals flags box shows stored flags unescaped (R-FFS9P)." The spec history says
+> agents can supply those flags. The "Plan decisions to revisit" entry stays as the follow-up that removes both
+> exceptions. Cost: the security rule then states a known hole. An agent on a host where commands run without asking can
+> store flags whose hidden characters make the template editor show something other than what runs. Farhelm treats every
+> launch with custom flags as YOLO, so that agent cannot start such a session itself unless the host also has "Start
+> YOLO sessions without asking" on; on a host with only the run-commands setting, a template write is how it gets flags
+> of its choosing in front of a person, who then launches them after a YOLO question. The hole is narrow (the launcher,
+> the list and the session details all show the characters), but it sits exactly where a person reviews a template's
+> flags.
+>
+> **(3) Leave R-FFS9P's escaping wording out of this plan.** R-FFS9P keeps main's text, which describes escaping only
+> for the initial prompt and is true. The rest of the plan lands, and the "Plan decisions to revisit" entry becomes the
+> place where the flags box gets fixed and R-FFS9P widened. Cost: one of the four spec gaps the plan's triage outcome
+> asked to fix stays open. The editor's code comments keep citing R-FFS9P for escaping in every field, which the rule
+> does not say, and the editor's existing conflict with R-07RYQ stays unrecorded in the spec.
+>
+> #### Recommendation
+>
+> (1). It is what you approved at planning, it brings the editor in line with the security rule instead of writing a
+> hole into it, and it is a small, contained change to one box. Pick (2) if you would rather keep this plan free of
+> behavior changes and accept the documented hole until the follow-up lands, or (3) if you want neither a behavior
+> change nor a security rule edit here.
 
-#### Options
+The maintainer's answer:
 
-**(1) Close the gap in this plan (recommended).** A new PR on top of the stack makes the custom flags box behave like
-the other fields: when a stored flag holds such a character, the box shows it escaped and read-only and keeps its value
-through saves that change other fields; to replace it you remove the Approvals field and add it back, as with any other
-escaped field. (The launcher's flags box already spells such characters out but stays editable; this option follows the
-other template editor fields instead, so a stored value cannot be half-edited.) R-FFS9P then says what you approved at
-planning, escaping in every editor text field, with the detail listing every field (template name, session name,
-command, resume command, model, wrapper prefix, folder or repository, custom permission flags, initial prompt) and
-noting that a custom agent's effort box refuses such characters at save instead. R-07RYQ is untouched. The PR gets an
-editor test and a changelog entry, and removes the "Plan decisions to revisit" entry it settles. Refusing new flags that
-hold such characters when they are saved (the way rule R-MHSFN refuses them in commands and session names) would be a
-stronger guard, but it is a new refusal that agents and people could hit, so this option leaves it out unless you ask
-for it. Cost: a behavior change, and its review, inside a documentation plan, so the plan takes longer to land.
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". A later change of mind is a follow-up, not a reason to stop the plan.
 
-**(2) Accept the gap explicitly, as the monitor's answer did, and say so in the security rule too.** No behavior change.
-R-FFS9P takes the monitor's text (the flags box is the exception), and R-07RYQ's detail gains an exception: "The
-template editor's Custom approvals flags box shows stored flags unescaped (R-FFS9P)." The spec history says agents can
-supply those flags. The "Plan decisions to revisit" entry stays as the follow-up that removes both exceptions. Cost: the
-security rule then states a known hole. An agent on a host where commands run without asking can store flags whose
-hidden characters make the template editor show something other than what runs. Farhelm treats every launch with custom
-flags as YOLO, so that agent cannot start such a session itself unless the host also has "Start YOLO sessions without
-asking" on; on a host with only the run-commands setting, a template write is how it gets flags of its choosing in front
-of a person, who then launches them after a YOLO question. The hole is narrow (the launcher, the list and the session
-details all show the characters), but it sits exactly where a person reviews a template's flags.
+Decision: option (1), as recommended. This replaces the earlier answer (option (c) of the previous question), which
+rested on the premise that only typing or pasting could put hidden characters into custom flags.
 
-**(3) Leave R-FFS9P's escaping wording out of this plan.** R-FFS9P keeps main's text, which describes escaping only for
-the initial prompt and is true. The rest of the plan lands, and the "Plan decisions to revisit" entry becomes the place
-where the flags box gets fixed and R-FFS9P widened. Cost: one of the four spec gaps the plan's triage outcome asked to
-fix stays open. The editor's code comments keep citing R-FFS9P for escaping in every field, which the rule does not say,
-and the editor's existing conflict with R-07RYQ stays unrecorded in the spec.
+- Add a PR on top of the stack that makes the template editor's Custom approvals flags box behave like the other escaped
+  fields: when a stored flag holds an invisible or direction-changing character, the box shows it escaped and read-only
+  and keeps the stored value through saves that change other fields; removing the Approvals field and adding it back
+  replaces it. Give it an editor test and a changelog fragment.
+- Do not add a save refusal for new flags holding such characters in this plan.
+- R-FFS9P says what was approved at planning, escaping in every template editor text field, with the detail listing
+  every field (template name, session name, command, resume command, model, wrapper prefix, folder or repository, custom
+  permission flags, initial prompt) and noting that a custom agent's effort box refuses such characters at save instead.
+  Drop the flags-box exception from the earlier answer. Leave R-07RYQ unchanged.
+- Correct the spec history entry so it says the flags box did not escape before and that this plan added it.
+- The PR removes the TODO.md "Plan decisions to revisit" entry about leaving custom flags unescaped, which this settles.
+  The monitor records the calls made here (the behavior change inside this plan, and leaving the save refusal out) as a
+  new entry in that section.
 
-#### Recommendation
-
-(1). It is what you approved at planning, it brings the editor in line with the security rule instead of writing a hole
-into it, and it is a small, contained change to one box. Pick (2) if you would rather keep this plan free of behavior
-changes and accept the documented hole until the follow-up lands, or (3) if you want neither a behavior change nor a
-security rule edit here.
+Then deliver the plan as usual.
