@@ -206,3 +206,101 @@ the app and the command line is unchanged. PRs 01 to 05 talk to agent hosts more
 older builds already answer. PR 02 records an agent as running on recovery, using the state change that already existed.
 Sessions running under an older build are reattached as before. PR 01 extends the existing private-folder trust check to
 agent hosts reached by name, which is what triage decided.
+
+### Landing
+
+#### What landed with it
+
+This plan was the only one in its round. Since the stack was based, main gained fixes to the agent records tool (the
+maintainer tooling that keeps executor and landing logs), instruction changes (executors no longer rebase onto main, and
+spec-compliance reviews are no longer repeated for wording-only fixes), a "Plan decisions to revisit" entry in TODO.md,
+and plan bookkeeping. None of it touches the supervisor, the agent host or the command line, so nothing interacted; the
+spec review's lead part, which also read what main gained, agreed. The rebase conflicted only in the triage outcomes
+archive, where both sides had appended entries; it kept both, and changed nothing else in any PR.
+
+#### Fixes made at landing
+
+All three went into the top PR, #5407, so that the PRs below it did not have to be rewritten. None was re-reviewed: the
+spec sentence is the reviewer's own wording, the rewrap changes only line breaks, and the test fix changes only what the
+test waits for, which ten repeated runs confirmed.
+
+- A test this plan added was racy. `the_restart_an_earlier_runs_refusal_names_lets_the_delete_through` (added by #5374)
+  checks that Delete goes through once a Restart has ended an earlier run's leftover agent. It failed in the monitor's
+  run on the test worker and in four of five repeated runs there, though it passed in the executor's runs. In the test,
+  the new agent cannot start, so the failed Restart reopens the previous run. The test then waited only until the
+  reopened run reported anything, and the reopened run reports its agent as running until it has replayed that agent's
+  exit. The session row read in that window showed Running, so Delete's guard carried consent to stop the agent and the
+  test's premise failed. The test now waits until the reopened run shows its agent ended. It passed in ten of ten
+  repeated runs after the fix. Nothing in the product changed; the test checks the same things it did before. The app
+  may show the same brief window: right after a Restart that could not start the new agent, the reopened run can report
+  its ended agent as running until it has replayed the exit. A Delete in that window asks consent to stop an agent that
+  has in fact ended, so nothing is stopped without consent. I did not check whether the app shows it or since when, and
+  filed no follow-up.
+- A spec sentence was left stale. The stack removed, from the rule on which processes a cleanup sweep starts from
+  (R-4TBST), the condition that the agent host still report its child alive. The sweep module's rule R-E9QT5 still said
+  it "deliberately departs from" that quoted condition. It now says neither sweep root needs the host to report the
+  child alive, citing R-4TBST. This is the wording the first of the three spec-review parts asked for.
+- The triage outcome entries this plan moved to the archive had Execution lines past dprint's width. The landing
+  rewrapped only the appended entries; this changes line breaks and nothing else.
+
+#### Review
+
+The spec-compliance review ran in three parts on the rebased stack. Two found the stack compliant with nothing to fix,
+and the third asked only for the R-E9QT5 sentence above. The reviewers judged every rule the stack edits to be either
+listed in the plan or covered by the triage decision behind its PR; none needs your approval. Among the edits that
+matter: the new check of the agent socket folder before any contact with an agent host (R-9K9QQ) is what triage decided
+for #5355, and Restart stopping an agent whose state it cannot see, without asking, stays within the existing exception
+for an agent of unknown state (R-9BG71). Each PR's triage bookkeeping moved exactly its own outcome (#5401 also moved
+that of the connection-recheck item it fixed), and each PR added its paragraph to the existing direct agent release note
+rather than a new one.
+
+#### Things the report should now say differently
+
+The report gives the executor's test runs as the evidence for what lands. Those runs passed, but they missed that one of
+the plan's new tests is racy; the landing's runs, listed below, are the evidence for the stack as merged. Everything
+else in the report still holds, including its gaps and open questions.
+
+#### Possible follow-ups
+
+- The report's action item stands, and the review confirmed it: the pending plan direct-agent-supervisor-lifecycle still
+  schedules, as its PR 10, the connection recheck at Restart that #5401 already did. A planning PR should drop it before
+  an executor picks that plan up.
+- The docs page on stopping and restarting says Stop and Restart can refuse "changing nothing". A Restart can now refuse
+  after it has already stopped the old agent, when an earlier launch's agent does not confirm its end. The reviewers
+  judged the general sentence still true, since the rule states this rare exception, but a short note on the page would
+  help.
+
+#### Checks
+
+The runtime checks ran on the SSH test worker, an arm64 Linux machine, first at the rebased tip before the landing fixes
+(`dc9b8f6f`, a pre-merge commit), then at the tip with them (`5e18c78b`, also pre-merge). The merged commits differ from
+that second tip only in `plans/`.
+
+- Supervisor library tests (`cargo nextest run -p farhelm-supervisor --lib`, through the recorder): run `c11fffd6` at
+  the first tip, 1915 passed and the racy test failed; run `6e828ef3` at the second tip, all 1916 passed.
+- The racy test alone, repeated through the recorder: before the fix, runs `2a262066` (passed) and `c449700a`,
+  `d27274e1`, `3b7bb68d`, `5c0e5312` (failed; kept on the worker); after the fix, runs `1b9e5142`, `1a3fa32d`,
+  `9e64508b`, `093c67ff`, `1a36041b`, `7ac370a3`, `ca378d68`, `6b3c036f`, `535c8979` and `7f7916a9`, all passed.
+- End-to-end tests for direct agents and for the session lifecycle paths the stack touched (the `direct_agents`,
+  `host_relaunches`, `host_restarts`, `host_processes`, `host_terminals`, `session_lifecycle`,
+  `restart_under_concurrency` and `supervisor_stop` modules of `cargo nextest run -p farhelm --test e2e`, through the
+  recorder): run `660894fb` at the first tip, 166 passed. One test skipped itself at runtime because the worker has no
+  zsh (`the_protocol_survives_a_login_zsh`), the same gap as in the executor's run. The landing fixes do not touch
+  end-to-end code, so this run stands for the second tip.
+- Clippy: `cargo clippy -p farhelm-supervisor -p farhelm --all-targets -- -D warnings` and
+  `cargo clippy -p farhelm --bins -- -D warnings` at the first tip stopped in the helm, before reaching this stack's
+  crates, on a dead-code warning that main already has: an ntfy settings helper that only tests have called since #5120.
+  This plan does not touch the helm. Run again without `-D warnings` at the second tip, both report that one warning and
+  nothing in the supervisor or the command line.
+- `cargo fmt --all -- --check`: clean at both tips.
+- `python3 -B scripts/spec-for check`: 0 errors and 239 warnings at both tips. The one warning more than main is the
+  end-to-end test citation warning the report describes. The spec routing for the second tip is identical to the
+  first's.
+- `dprint check` on the changed Markdown: clean, except that the triage outcomes archive still fails on older entries
+  that were already unformatted on main. The entries this plan appended pass after the landing fix.
+- `python3 scripts/check-agents-md.py`: 0 errors, with only the 6 warnings main already has.
+- `python3 -B scripts/check-test-sleeps.py` and `python3 releasing/check-changelog.py format`: clean at the first tip;
+  the landing fixes change neither Rust test delays nor the changelog fragment.
+
+Skipped: the full workspace test battery, the GPUI app, desktop, installer and provisioning suites, since the stack
+touches none of their code. Hosted CI runs only on demand and was not run.
