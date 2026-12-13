@@ -164,6 +164,29 @@ impl Git {
         call
     }
 
+    /// Whether `ancestor` is an ancestor of (or the same commit as) `descendant` in the repo at `dir`, by `git
+    /// merge-base --is-ancestor`. Its exit status 1 is a plain "no"; anything else, a missing object included, is an
+    /// error, so a caller never mistakes "could not tell" for an answer.
+    pub fn is_ancestor(
+        &self,
+        dir: &Path,
+        ancestor: &str,
+        descendant: &str,
+    ) -> Result<bool, Failure> {
+        let output = self
+            .at(dir)
+            .args(["merge-base", "--is-ancestor", ancestor, descendant])
+            .output()?;
+        match output.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(Failure::failed(format!(
+                "git merge-base failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ))),
+        }
+    }
+
     /// Refuses (exit 1) when the host's git is older than `minimum`; `needed_for` names the commands that need it, for
     /// the message. Runs `git --version` once, in the same controlled environment as every other child, and with no
     /// token, since a command calls it before it reads one.

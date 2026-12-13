@@ -3,10 +3,12 @@
 //! The records repo lives in Cloudflare Artifacts, which documents nothing about refusing force pushes or ref
 //! deletion, so a bad push could rewrite history there. The backup is the guard: it fetches every branch with the
 //! refspec `refs/heads/*:refs/heads/*` (no leading `+`), so git refuses any update that is not a fast-forward and the
-//! backup keeps the history it already had. A refusal, like every other failure, exits 1 and sends one notification
-//! when the host has an ntfy topic file (`~/.farhelm-ntfy-topic`), through the checkout's
-//! `scripts/plans-landing/notify.sh` (the same send every plans notification uses). The message is one line in product
-//! terms with no paths, because ntfy.sh is a third party.
+//! backup keeps the history it already had. Only a refused update whose new commit does not contain the old one is
+//! reported as a rewritten history; a ref the backup repo could not update for a local reason (a stale lock, a full
+//! disk) is a failed fetch. A refusal, like every other failure, exits 1 and sends one notification when the host has
+//! an ntfy topic file (`~/.farhelm-ntfy-topic`), through the checkout's `scripts/plans-landing/notify.sh` (the same
+//! send every plans notification uses). The message is one line in product terms with no paths, because ntfy.sh is a
+//! third party.
 //!
 //! It assumes nothing about the host beyond the config's `remote` and `[artifacts]` table and the API token file: it
 //! mints its own short-lived `read` repo token for each run (`POST {api_base}/accounts/{account_id}/artifacts/
@@ -114,7 +116,10 @@ fn run_with(config: &Config, config_path: &Path, dest: &Path) -> Result<(), (Cau
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let rewritten = stdout.lines().any(|line| line.starts_with('!'));
+    // Only a refused update that would have lost commits is a rewrite. A refusal whose ancestry cannot be read (the new
+    // commit never arrived, say) stays a fetch failure: the rewritten-history alarm must not fire on a guess.
+    let rewritten = refused_updates(&stdout)
+        .any(|(old, new)| matches!(git.is_ancestor(dest, old, new), Ok(false)));
     let cause = if rewritten {
         Cause::Rewritten
     } else {
@@ -129,6 +134,23 @@ fn run_with(config: &Config, config_path: &Path, dest: &Path) -> Result<(), (Cau
         cause,
         Failure::failed(format!("{what}: {} {}", stdout.trim(), stderr.trim())),
     ))
+}
+
+/// The `(old, new)` object ids of every ref update `git fetch --porcelain` reports as refused (`! <old> <new> <ref>`),
+/// skipping new refs (an all-zero old id), which have no history to rewrite.
+///
+/// A `!` line alone does not mean a rewritten history: git uses it for any update it could not make, a non-fast-forward
+/// or a local failure such as a stale `.lock` file, a full disk or a permission error, and the porcelain format has no
+/// column saying which. The caller tells them apart by ancestry: only an update whose new commit does not contain the
+/// old one is a rewrite. The objects are already in the backup repo by then, since fetch downloads them before it
+/// updates any ref.
+fn refused_updates(porcelain: &str) -> impl Iterator<Item = (&str, &str)> {
+    porcelain.lines().filter_map(|line| {
+        let mut fields = line.strip_prefix("! ")?.split(' ');
+        let old = fields.next()?;
+        let new = fields.next()?;
+        (!old.bytes().all(|b| b == b'0')).then_some((old, new))
+    })
 }
 
 /// Creates the bare backup repo on first use; refuses an existing directory that is not a bare repo.
@@ -302,6 +324,26 @@ mod tests {
             parse_mint_response(200, token_field).is_err(),
             "only result.plaintext is the documented field"
         );
+    }
+
+    /// Only refused updates of refs the backup already had are candidates for a rewrite: `!` lines yield their old and
+    /// new ids, a refused new ref (all-zero old id) and every other flag (` ` fast-forward, `=` up to date, `*` new)
+    /// are skipped, and a malformed line is ignored rather than guessed at.
+    #[test]
+    fn refused_updates_are_read_from_porcelain() {
+        let zero = "0".repeat(40);
+        let (a, b, c) = ("a".repeat(40), "b".repeat(40), "c".repeat(40));
+        let porcelain = [
+            format!("  {a} {b} refs/heads/fast-forward"),
+            format!("= {a} {a} refs/heads/up-to-date"),
+            format!("* {zero} {c} refs/heads/new"),
+            format!("! {a} {c} refs/heads/main"),
+            format!("! {zero} {b} refs/heads/refused-new"),
+            "! garbage".to_string(),
+        ]
+        .join("\n");
+        let refused: Vec<_> = refused_updates(&porcelain).collect();
+        assert_eq!(refused, [(a.as_str(), c.as_str())]);
     }
 
     /// Every notification is one line without paths, as ntfy.sh is a third party and the topic shows the message as is.
