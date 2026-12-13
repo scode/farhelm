@@ -203,3 +203,110 @@ Skipped:
   new sentence about deleting sessions not routed to the product part that owns that promise. All were fixed (PR 02 now
   maps the Settings page to that part), and the last review was clean. What they noted only for the record is under
   "Open questions and possible follow-ups".
+
+### Landing
+
+#### What landed with it
+
+This plan was the only one in its round. Since the stack was based, main gained the agent-run-cleanup plan (how the
+supervisor finds, restarts and cleans up agents that Farhelm talks to directly rather than through a terminal), fixes to
+the agent records tool, instruction changes for plan reviews, and three spec text fixes in the root rules and the file
+links part. An independent review read main's changes against this stack. Main changed 39 rules, and this stack cites
+none of them, so every citation and comment it rewrites is still true. That includes the two comments in the
+supervisor's direct-agent code (PRs 08 and 09), which sit next to code agent-run-cleanup changed but describe parts of
+it that did not change. The review also found the stack consistent with main's new instruction that rule IDs serve as
+search handles and never as words a reader has to understand. PR 04 removes rule IDs from two `--help` texts, which fits
+that instruction.
+
+The rebase conflicted only in bookkeeping files. In the triage outcomes archive, both sides had appended entries, so the
+rebase kept both. In TODO.md, PR 10 removes the "Plan decisions to revisit" entry for the answer to this plan's first
+block, while main had already removed a neighbouring entry. The resolution drops both and keeps the entry for the second
+answer. No PR's own change was altered.
+
+#### Fixes made at landing
+
+None of these changes what the app does, so none needed another spec review.
+
+- The new helm test in PR 06 (an accepted session-list query resets the fields it leaves out) built a one-element array
+  by cloning a value. Clippy warns about that, so a clippy run with warnings as errors would fail. The executor ran
+  clippy only on the desktop crate. The test now compares against a borrowed slice of the same value, which asserts the
+  same thing.
+- PR 06's entry in the triage outcomes archive had one line past the formatter's width; it was rewrapped.
+- Two doc comments were rewrapped after the spec reviewers noticed them: one in the helm's upload code (PR 06), whose
+  rewritten citation ran past the paragraph's width, and, in the supervisor's direct-agent code, the doc comment PR 08
+  moved back onto its lookup function, which had a short line in the middle.
+
+#### Review
+
+The spec-compliance review ran in three parts on the rebased stack, and all three found it compliant with nothing to
+fix. Every rule change the stack makes is either text you approved at planning (the Skip session confirmations help, the
+two rules on which button a deletion question starts on, and the template editor's escaping rule), with the additions
+the report lists under "Things you should know", or a module rule widened under your triage decision. One more module
+rule edit, which the plan did not list, corrects stale wording: the session list query rule no longer says a command
+sets the list's cap, because the cap is fixed. None needs your approval.
+
+The reviewers found PR 10's template editor change consistent with the security rule on text that hosts and agents
+supply, R-07RYQ. Stored custom flags that hold hidden characters are now shown escaped. The helm refuses such characters
+in a custom agent's model and effort on every save, so the effort box, which does not escape, never has one to show.
+
+#### Things the report should now say differently
+
+Apart from its checks, nothing the report says became untrue. Its skipped list names clippy for the helm and the command
+line and the docs website build, which the landing ran; clippy on the helm caught the warning above. The landing also
+compared the Settings and template reference screenshots. The checks below are the evidence for the stack as merged.
+
+#### Possible follow-ups
+
+The report's open questions still stand. One more point came up in the review, recorded only, not acted on. Deleting a
+leftover container in Settings → Containers starts its question on Cancel, and the comment there says no rule names
+that. One reviewer pointed out that the rule that starts a disposable host's deletion question on Cancel (R-4PAGG)
+covers deleting a container host, and suggested the comment cite that rule when the leftover being deleted is still a
+container host Farhelm knows. The report says these leftovers are never hosts. Which is right depends on whether a
+container listed as leftover can still be a known host. Until someone checks, the comment and its copy in the desktop
+parity checklist stay as they are. Either way the question still starts on Cancel, so this only affects which rule the
+comment cites.
+
+#### Checks
+
+The runtime checks ran on the SSH test worker, an arm64 Linux machine. They ran first at the rebased tip before the
+landing fixes (`84502057`), then at the tip with the fixes (`883e2a71`) for the parts the fixes touched. Both are
+pre-merge commits. The merged commits differ from the second tip only in `plans/`.
+
+- Desktop app tests for the template editor, Settings and the provider wording module
+  (`cargo nextest run -p farhelm-gui --lib -E 'test(/^templates::/) | test(/^settings::/) | test(/^environment_ui/)'`,
+  through the recorder): run `d7113071` at the first tip, 646 passed. The landing fixes do not touch the desktop crate.
+- The helm's UI channel tests (`cargo nextest run -p farhelm-helm --lib -E 'test(/ui_channel/)'`, through the recorder),
+  which include PR 06's new test: run `7cedcfe9` at the first tip and run `2909f687` at the second, 52 passed each.
+- Doctests of the crates whose doc comments the stack rewrote
+  (`cargo test --doc -p farhelm-gui -p farhelm-helm -p farhelm-proto -p farhelm-common -p farhelm-supervisor`, through
+  the recorder): run `63de7e5d` at the first tip, all passed (the crates have no runnable doctests; five in the desktop
+  crate are ignored).
+- Clippy without `-D warnings`, because main already carries one dead-code warning in the helm (an ntfy settings helper
+  only tests have called since #5120) that stops a `-D` run: `cargo clippy --all-targets` and
+  `cargo clippy -p farhelm --bins` at the first tip reported that warning and the PR 06 test warning fixed above;
+  `cargo clippy -p farhelm-helm -p farhelm-supervisor --all-targets` at the second tip reported only main's warning.
+
+Locally, at the first tip unless noted:
+
+- `python3 -B scripts/spec-for check`: 0 errors and 238 warnings, as on main; again 0 errors at the second tip, with no
+  warning naming a file the fixes touched.
+- `cargo fmt --all -- --check`: clean at both tips.
+- `dprint check` on the changed Markdown, MDX, JSON and TOML files: clean. The triage outcomes archive still fails on
+  older entries that were already unformatted on main; the entries this plan appended pass at the second tip.
+- `python3 releasing/check-changelog.py format`, `python3 -B scripts/check-test-sleeps.py`, and
+  `python3 scripts/check-agents-md.py` (0 errors, 4 warnings, as on main, which has dropped two since the executor's
+  run): clean.
+- `sh -n scripts/install.sh` and `shellcheck scripts/install.sh scripts/test-install-sh.sh`: clean.
+- `python3 -B scripts/test-gui-e2e-smoke.py` (PR 06 rewrote rule citations in the smoke script's docstrings): passed.
+- The desktop app's reference screenshots for the Settings and template scenes
+  (`python3 scripts/check-gui-goldens.py --scene 'settings-*' --scene 'templates-*'`, through the recorder): no
+  differences.
+- The docs website build (`bun run build` in `website/`): passed.
+
+Reused from the executor, since the rebase left the code involved unchanged: `bash scripts/test-install-sh.sh` against a
+built `farhelm` (run `32ed2917`, 557 checks passed), and its check that `farhelm supervisor --help` and
+`farhelm agent rename --help` show no rule IDs.
+
+Skipped: the full workspace test battery and the end-to-end, installer acceptance and provisioning suites, since the
+stack's code changes are confined to the template editor, one Settings help string, two `--help` texts, the installer's
+closing hint and one helm test. Hosted CI runs only on demand and was not run.
