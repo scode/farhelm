@@ -515,11 +515,6 @@ consequences.
   checklist and the text input's module docs still describe the removed agent-login editor and Subscription mode, and
   cite deleted tests.
 
-- [`trailing-no-subscription-rule-unreconciled.md`](trailing-no-subscription-rule-unreconciled.md) — R-RCF9H says
-  Farhelm does not accept, store or deliver vendor OAuth or subscription logins, but R-DADGY/R-GWV9V keep a custom
-  base's logins in snapshots Farhelm builds, and the endpoint-token field accepts any token, including a pasted OAuth
-  token.
-
 - [`trailing-additive-protocol-rule-false-for-launch-types.md`](trailing-additive-protocol-rule-false-for-launch-types.md)
   — R-GHG95/R-62WE3 let a new optional field join an already released protocol version because older same-version builds
   ignore it, but the launch types decode strictly, so an older build would refuse it.

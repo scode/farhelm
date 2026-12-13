@@ -51915,3 +51915,31 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   with R-SC37A. Run `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `osormwxpysqmouupssokmyyqomxoxynp`, bookmark
   `plan/spec-text-accuracy/04-startup-sweep-approval-list`, [#5372](https://github.com/scode/farhelm/pull/5372/changes).
+
+## trailing-no-subscription-rule-unreconciled.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed on main (04a8d5a6): both bundled sub-items (2 of 2) still hold, even after commit 70e518e46
+  (#5230) clarified R-RCF9H's "agent vendor OAuth" phrasing. (1) p04/f4: CONTRACT/global.md:423-437 (R-RCF9H) states
+  Farhelm "does not accept, store, or deliver agent vendor OAuth tokens, refresh tokens, or consumer subscription login
+  files onto any host... on the user's behalf, for any harness" and requires maintainer approval for any such support;
+  CONTRACT/environments-credentials.md:425-431 (R-DADGY) and crates/farhelm-helm/src/provisioning/CONTRACT.md:1146-1149
+  (R-GWV9V) preserve a custom base image's existing authentication in the prepared snapshot and pass it to created hosts
+  without reconciling with R-RCF9H. (2) c14/c5: crates/farhelm-proto/src/credentials.rs:86-96 (`check_secret`) validates
+  `EndpointToken` with `check_token` (any 1-4096 visible-ASCII string), so a user can paste an OAuth token into an API
+  endpoint token field and Farhelm will store and deliver it, with no explicit statement in R-RCF9H on whether arbitrary
+  user-supplied endpoint tokens are out of scope. R-RCF9H explicitly requires a human-in-the-loop decision.
+- Decision: Accepted Q5 per-item recommendation (`fix spec`: Both points are naturally outside Farhelm shipping
+  subscription logins "on the user's behalf" (the user supplied the base image or pasted into an endpoint field), and
+  stating that explicitly in the spec prevents future reviewers from misapplying the policy or inventing fragile token
+  heuristics.) on the 2026-12-12 triage page (submission 1). Planning priority (maintainer): queue this plan at the head
+  of the queue as much as possible so spec reviewers for remaining work see these fixes first.
+- Completion criteria: Record the maintainer's decision in CONTRACT/global.md (R-RCF9H),
+  CONTRACT/environments-credentials.md (R-DADGY), and crates/farhelm-helm/src/provisioning/CONTRACT.md (R-GWV9V):
+  explicitly state whether (a) authentication baked into a user-supplied custom base image is the base author's content
+  outside R-RCF9H (or instead must be stripped), and (b) user-pasted arbitrary tokens in the API endpoint token field
+  are outside R-RCF9H's "on the user's behalf" rule with no heuristic token-format blocking. Run
+  `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `qqqrltvllqmnroyzsqrplpkrzsruqzsm`, bookmark
+  `plan/spec-text-accuracy/05-no-subscription-rule-unreconciled`,
+  [#5373](https://github.com/scode/farhelm/pull/5373/changes).

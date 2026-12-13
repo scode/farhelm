@@ -433,8 +433,8 @@ rule here that starts "Beyond R-..." adds to that product rule.
   prevents the checkpoint.
 - R-J8T4P: Each clone of a prepared snapshot starts with an empty supervisor state directory and mints its own identity;
   there is no identity-reset operation.
-- R-GWV9V: Authentication inherited from a custom base stays in the prepared snapshot; prepared snapshots are not
-  claimed free of inherited credentials.
+- R-GWV9V: Authentication inherited from a custom base is outside R-RCF9H and stays in the prepared snapshot; prepared
+  snapshots are not claimed free of inherited credentials.
 
 **Payload sources and release trust**
 
@@ -1149,7 +1149,8 @@ enforced_by: review
 
 ### R-GWV9V: Inherited credentials stay
 
-Beyond R-DADGY: the base author is responsible for that authentication.
+Beyond R-DADGY and R-RCF9H: the base author is responsible for that authentication, and snapshot preparation neither
+inspects nor strips it.
 
 enforced_by: review
 

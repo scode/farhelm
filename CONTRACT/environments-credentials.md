@@ -104,8 +104,8 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
   and helpers stay in place.
 - R-JABXZ: Farhelm delivers none of its endpoint credentials, GitHub tokens, gh Git configuration or tunnels to the
   snapshot preparer; they are applied per host.
-- R-DADGY: A custom base's existing authentication is preserved and may be inherited by hosts for agents whose recipe
-  choice is None; the base author is responsible (accepted).
+- R-DADGY: A custom base's existing authentication is the base author's content outside R-RCF9H: Farhelm preserves it
+  without inspecting or stripping it, and hosts for agents set to None may inherit it (accepted).
 
 ## Rules
 
@@ -430,7 +430,9 @@ enforced_by: review
 ### R-DADGY: A custom base's own authentication
 
 A custom base's existing authentication is preserved in the prepared snapshot and may be inherited by hosts created from
-it, for agents whose recipe choice is None. This is accepted because the base's author is responsible for that content;
-prepared snapshots are not promised to be free of inherited credentials.
+it, for agents whose recipe choice is None. Because that authentication comes from a user-supplied base image rather
+than Farhelm storing or shipping credentials on the user's behalf, it sits outside R-RCF9H: Farhelm neither inspects nor
+strips it, the base's author is responsible for that content, and prepared snapshots are not promised to be free of
+inherited credentials.
 
 enforced_by: review

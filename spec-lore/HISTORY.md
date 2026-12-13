@@ -1223,6 +1223,13 @@ retired: R-0TFT7
 - 2026-12-12 (R-AZTQ6, R-816JY, R-Q6EV7): the `grok-build` plan brought the existing equal-timestamp rule and the
   notification and retry details into the summaries and corrected the pointer to the notification rules. No change of
   meaning.
+- 2026-12-12 (R-RCF9H, R-DADGY, R-GWV9V): the maintainer decided two cases fall outside R-RCF9H's "on the user's
+  behalf": authentication already in a user-supplied custom base image, which belongs to the base's author and which
+  Farhelm neither inspects nor strips, and an arbitrary token the user pastes into an API endpoint token field, which
+  Farhelm stores and delivers without guessing at its format. A review had found R-DADGY and R-GWV9V preserving a base's
+  authentication without reconciling it with R-RCF9H, and R-RCF9H silent on pasted endpoint tokens; source: the
+  maintainer's triage decision of 2026-12-12 (outcome `trailing-no-subscription-rule-unreconciled.md`), with the rule
+  wording approved in the `spec-text-accuracy` plan's planning answers of 2026-12-13.
 
 ## Agent CLI
 

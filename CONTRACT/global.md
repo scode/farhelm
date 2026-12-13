@@ -101,8 +101,9 @@ are the qualities Farhelm is built around.
   agent-controlled output as untrusted, a remote host must not gain unauthorized execution or access to secrets on the
   helm's machine or another host through Farhelm, and redaction holds even against senders with local authority.
 - R-RCF9H: Farhelm does not store or ship agent vendor OAuth or consumer subscription credentials onto hosts on the
-  user's behalf, for terms-of-service reasons; introducing or reintroducing any such support requires an explicit
-  decision made with a human in the loop (the maintainer's explicit approval).
+  user's behalf, for terms-of-service reasons (user-supplied custom base images and arbitrary endpoint tokens in
+  detail); introducing or reintroducing any such support requires an explicit decision made with a human in the loop
+  (the maintainer's explicit approval).
 
 **Network**
 
@@ -426,12 +427,15 @@ Farhelm does not accept, store, or deliver agent vendor OAuth tokens, refresh to
 files onto any host (ordinary SSH hosts, Tensorlake sandboxes, or containers) on the user's behalf, for any harness.
 Introducing or reintroducing any support for shipping agent vendor OAuth or consumer subscription credentials onto hosts
 requires an explicit decision made with a human in the loop (the maintainer's explicit approval); an agent must never
-add such support or authorize it as a logged decision (AGENTS.md, "Unattended runs").
+add such support or authorize it as a logged decision (AGENTS.md, "Unattended runs"). Two cases sit outside Farhelm
+shipping credentials on the user's behalf: authentication already present in a user-supplied custom base image belongs
+to the base author and is neither inspected nor stripped (R-DADGY), and API endpoint token fields accept arbitrary
+opaque tokens the user pastes without heuristic token-format inspection or blocking.
 
 Why: shipping agent vendor OAuth credentials on a user's behalf risks violating provider terms of service.
 
 Coverage: the tests pin that no login credential kind decodes and that Claude launch credentials carry only endpoint
-keys; other harnesses and the human-in-the-loop approval requirement are review.
+keys; other harnesses, the two cases outside the rule and the human-in-the-loop approval requirement are review.
 
 enforced_by: test:crates/farhelm-proto/src/credentials.rs::removed_login_kinds_do_not_decode,
 test:crates/farhelm-helm/src/provisioning/agent_endpoints.rs::claude_environment_carries_only_the_selected_mode, review
