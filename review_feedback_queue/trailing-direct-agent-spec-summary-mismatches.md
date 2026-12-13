@@ -6,8 +6,9 @@ Reviewed commit: c077ca07355ee7dc386d6da49e49b9c09bb02aa8
 
 Spec text only; six rules across the module spec tree have summary lines that omit or disagree with obligations in their
 detail sections (`R-M3TA9`, `R-B2T5W`, `R-77XBE`, `R-HQJ57`, `R-E956A` and `R-89Q4W`). The `R-Z6HX9` part (its summary
-omitting the adjacent-escape link suppression) was fixed when the `acp-shift-click-tunnel` plan landed. Note: the
-manifest-omission part of `g15/f8` extends `trailing-module-manifests-under-declare.md`.
+omitting the adjacent-escape link suppression) was fixed when the `acp-shift-click-tunnel` plan landed. The
+manifest-omission part of `g15/f8` was fixed with `trailing-module-manifests-under-declare.md` (its outcome is in
+`TRIAGE_OUTCOMES_ARCHIVE.md`).
 
 ## Details
 
@@ -144,9 +145,8 @@ relayed without its turn's start". **possible_cover**: none **proposed_drop**: n
 ### Triage notes
 
 Record `g15/f8` spans two distinct issues: its three under-declared supervisor manifests (`launch`, `host_launch`,
-`host_handover` omitting `direct-agents`) are also recorded in the extension to
-`trailing-module-manifests-under-declare.md`, while its summary-vs-detail mismatches (`R-HQJ57`, `R-E956A`) are tracked
-here.
+`host_handover` omitting `direct-agents`) were fixed with `trailing-module-manifests-under-declare.md` (archived in
+`TRIAGE_OUTCOMES_ARCHIVE.md`), while its summary-vs-detail mismatches (`R-HQJ57`, `R-E956A`) are tracked here.
 
 ### Provenance
 

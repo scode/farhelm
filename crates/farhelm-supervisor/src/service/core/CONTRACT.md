@@ -28,12 +28,12 @@ reason = "35 rule summaries come to 5.7 KB, over the 2.5 KB summary cap for a mo
 [[allowance]]
 file = "INTERNALS.md"
 kind = "size"
-reason = "about 75 report-admission and restart rules, most of them per-harness admission (Codex, Grok, Muse, OMP) living in core until a harness module or crate takes it"
+reason = "about 59 report-admission, restart and hook-injection rules, most of them per-harness admission (Codex, Grok, Muse, OMP) living in core until a harness module or crate takes it"
 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "58 rule summaries come to 9.1 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "59 rule summaries come to 9.3 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Supervisor lifecycle verbs

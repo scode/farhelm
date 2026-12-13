@@ -1,7 +1,7 @@
 +++
 summary = "Conversation capture framework: only accepted reports introduce identities, report files and their drain, the five-step admission and default process attribution, ownership provenance and the offer gate, the per-launch identity hook and instructions pointer, the silent-hook warning."
 depends = ["crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store"]
-implements = ["sessions-restart","session-list","agent-integration","session-status-row","durability-and-upgrades","notifications-notices","harness-claude","harness-grok","session-creation"]
+implements = ["sessions-restart","session-list","agent-integration","session-status-row","durability-and-upgrades","notifications-notices","harness-claude","harness-grok","session-creation","harness-codex","harness-omp","harness-muse","harness-antigravity","harness-custom"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/hook_report.rs"
@@ -36,12 +36,12 @@ reason = "24 rule summaries come to 4.2 KB, over the 2.5 KB summary cap for a mo
 [[allowance]]
 file = "INTERNALS.md"
 kind = "size"
-reason = "about 69 rules for reconciliation, attribution, admission, provenance columns, the report drain, hook injection and the instructions pointer; splitting needs a module redesign (submodules)"
+reason = "about 62 rules for reconciliation, attribution, admission, provenance columns, the report drain and the instructions pointer; splitting needs a module redesign (submodules)"
 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "69 rule summaries come to 10.9 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "62 rule summaries come to 10.0 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Conversation capture

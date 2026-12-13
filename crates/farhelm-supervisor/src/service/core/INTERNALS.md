@@ -1,10 +1,11 @@
 # Supervisor lifecycle verbs and report admission: internals
 
-Rules for changing the supervisor's state, its lifecycle verbs and conversation report admission. Most of this file is
-report admission: the claim, pin and compare-and-swap discipline every pinned integration shares, then each harness's
-own corridor and record checks (Codex, Grok, Muse, OMP). The product promises these implement are in the harness parts
-and the sessions-restart part; rules here say "Beyond R-..." where they add to one. Terminals across supervisor restarts
-are the child module `crates/farhelm-supervisor/src/service/core/host_handover`.
+Rules for changing the supervisor's state, its lifecycle verbs, where a launch carries Farhelm's start hook, and
+conversation report admission. Most of this file is report admission: the claim, pin and compare-and-swap discipline
+every pinned integration shares, then each harness's own corridor and record checks (Codex, Grok, Muse, OMP). The
+product promises these implement are in the harness parts and the sessions-restart part; rules here say "Beyond R-..."
+where they add to one. Terminals across supervisor restarts are the child module
+`crates/farhelm-supervisor/src/service/core/host_handover`.
 
 ## Summary
 
@@ -29,6 +30,13 @@ are the child module `crates/farhelm-supervisor/src/service/core/host_handover`.
   anything spawns, with the working directory fixed.
 - R-JYCGP: Restart-mechanics tests bind a conversation through `record_conversation_for_test`, which exists only under
   `cfg(test)` and the `test-seams` feature.
+
+**Hook injection**
+
+- R-ACMZQ: Beyond R-H4XZZ, for Claude, Codex and Muse Farhelm passes itself as a per-launch `SessionStart` hook so the
+  agent reports its own conversation identity.
+- R-T37C2: Beyond R-4Y697, the hook flags go where the launch's `{farhelm_args}` stands; nothing reads the rest of the
+  command.
 
 **Capture across a named restart**
 
@@ -213,6 +221,26 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::a_named_restart_with_turni
 ### R-JYCGP: The restart test seam
 
 enforced_by: review
+
+### R-ACMZQ: Farhelm as the agent's start hook
+
+Beyond R-H4XZZ (an agent's conversation is identified only from the harness's own explicit, accepted report): Claude
+Code's `/clear`, Codex's `/new`, and Muse's `/clear` or `/new` can replace the conversation inside a live process. All
+three vendors fire a `SessionStart` hook whose payload carries that id and accept a hook supplied on the command line
+for a single launch, so Farhelm passes itself as that hook (`farhelm internal hook --vendor <adapter>`, which drops its
+report as a file for the supervisor to apply, R-NMAB1) and lets the agent state its own identity.
+
+Why: so Resume does not return to the discarded conversation after the agent replaces it inside a live process.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::with_hook_argv_appends_each_integrated_kinds_own_flags,
+test:crates/farhelm-supervisor/src/service/core.rs::a_claude_create_carries_the_hook_flags_into_its_launch_spec
+
+### R-T37C2: Where the hook flags go
+
+Beyond R-4Y697 (the launch's `{farhelm_args}` placeholder): no other part of the command is read.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::farhelm_args_expand_at_the_placeholder_per_kind_phase_and_setting
 
 ### R-MMHAC: Goose's named restart clears the capture
 

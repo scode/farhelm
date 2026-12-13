@@ -1,8 +1,8 @@
 +++
 summary = "Desktop integration and help surfaces in the GUI: menu bar, quit on main-window close, saved window frame, title band and Linux title bar, Open-Source Notices window, the updater's window side and version readout; the Help menu, Keyboard shortcuts overview, Welcome, What's new, Announcements and Send feedback."
-depends = ["crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
+depends = ["crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel","website"]
-implements = ["desktop-chrome-and-ui","app-updates","feedback-announcements-help","session-view","keyboard-focus","templates-quick-launch","terminal-tabs","attachments"]
+implements = ["desktop-chrome-and-ui","app-updates","feedback-announcements-help","session-view","keyboard-focus","templates-quick-launch","terminal-tabs","attachments","direct-agents","hosts-ui"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/announcements.rs"

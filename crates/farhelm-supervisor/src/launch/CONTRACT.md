@@ -1,7 +1,7 @@
 +++
 summary = "Starting a session's program: $SHELL -l -i -c, the exec shim and its preparation states (clone, hook, agent), launch specs/sentinels/waypoints, launch-failure classification, session environment and secrets delivery."
 depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/store"]
-implements = ["session-creation","launcher-flow","sessions-lifecycle","checkouts","environments-sandbox-sessions","environments-containers","environments-credentials","security","agent-cli-core","sessions-restart","harness-codex","harness-goose","harness-pi","harness-omp","harness-grok","open-url-and-tunnels","terminal-core","session-status-row"]
+implements = ["session-creation","launcher-flow","sessions-lifecycle","checkouts","environments-sandbox-sessions","environments-containers","environments-credentials","security","agent-cli-core","sessions-restart","harness-codex","harness-goose","harness-pi","harness-omp","harness-grok","open-url-and-tunnels","terminal-core","session-status-row","terminal-tabs","harness-claude","direct-agents","checkouts-trash"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/launch.rs"

@@ -1,6 +1,6 @@
 +++
 summary = "One terminal attachment's grid screen, history, selection and links from the supervisor's grid stream, without gpui: decode and order checks, link and file-path recognition, link-label disclosure verdicts, unseen-ink contrast."
-depends = ["crates/farhelm-proto/src/grid"]
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/grid"]
 implements = ["terminal-core","terminal-links","file-links","direct-agents","open-url-and-tunnels"]
 +++
 

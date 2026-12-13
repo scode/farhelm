@@ -1,7 +1,7 @@
 +++
 summary = "Keyboard and focus: the focus coordinator (the only code that moves focus; homes, traps, opener records, press-to-focus, reveal) and actions and keymap (actions declared once, the terminal pass-through table, physical keys, the one keystroke interceptor and capture slot)."
-depends = ["crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/layers"]
-implements = ["keyboard-focus","desktop-chrome-and-ui","terminal-core","terminal-tabs","attachments"]
+depends = ["crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/settings"]
+implements = ["keyboard-focus","desktop-chrome-and-ui","terminal-core","terminal-tabs","attachments","templates-quick-launch","direct-agents","helm-connection","open-url-and-tunnels"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/actions_tests.rs"
