@@ -2810,6 +2810,54 @@ class ReferenceChecksTest(unittest.TestCase):
         self.assertEqual(check_errors(files), "")
         self.assertFalse(sf.names_symbol("xrestart restart_x", "restart"))
         self.assertTrue(sf.names_symbol("fn restart() {}", "restart"))
+        # A real whole-word occurrence after an earlier substring-only hit must still be found, and Unicode word
+        # characters must bound symbols just like regex `\\w`.
+        self.assertTrue(sf.names_symbol("restart_keeps_conversation\nfn restart() {}", "restart"))
+        self.assertFalse(sf.names_symbol("caférestart restarté", "restart"))
+        self.assertTrue(sf.names_symbol("café restart é", "restart"))
+        self.assertTrue(sf.names_symbol("", ""))
+        self.assertFalse(sf.names_symbol("ab", ""))
+
+    def test_rule_citation_fast_scan_preserves_line_numbers_and_word_boundaries(self):
+        """Check 6 scans whole files without splitting lines; it must still report exact 1-based line numbers for
+        every unresolved citation and honor Unicode word boundaries identically to `\\bR-...\\b`.
+
+        Spec: multiple unresolved citations across lines and on the same line carry exact line numbers; citations
+        abutting ASCII or Unicode word characters are not treated as rule citations.
+        """
+        files = base_files()
+        files["crates/helm/src/lib.rs"] = (
+            "// line 1 ok\n"
+            "// xR-ZZZZ1 and R-ZZZZ2x and éR-ZZZZ3 and R-ZZZZ4é are not citations\n"
+            "// real misses: R-ZZZZ5 and R-ZZZZ6\n"
+            "// another miss on line 4: R-ZZZZ7 (plus placeholder R-XXXXX)\n"
+        )
+        errors = sf.run_checks(sf.load_mapping(sf.Tree.from_dict(files))).errors
+        citation_errors = [e for e in errors if "crates/helm/src/lib.rs:" in e]
+        self.assertEqual(
+            citation_errors,
+            [
+                "crates/helm/src/lib.rs:3: cites R-ZZZZ5, which is no rule and not retired",
+                "crates/helm/src/lib.rs:3: cites R-ZZZZ6, which is no rule and not retired",
+                "crates/helm/src/lib.rs:4: cites R-ZZZZ7, which is no rule and not retired",
+            ],
+        )
+
+    def test_history_word_fast_filter_preserves_overlapping_matches(self):
+        """Check 13 pre-filters rules before running its regexes; overlapping version patterns (such as `0.1.2`
+        matching both `\\d+.\\d+.\\d+` and `0.\\d+`) must still report every matching hit.
+
+        Spec: `_history_word_hits` returns the exact same sorted match set as running every pattern in
+        `HISTORY_WORDS` directly.
+        """
+        samples = [
+            "Updated on 2026-01-02 in Protocol 99 adds foo.",
+            "Since 0.1.2 and v1.2.3 this no longer uses the old app or reference commit.",
+            "Plain rule with 200 ms timeout and versionless prose.",
+        ]
+        for sample in samples:
+            expected = sorted({m.group() for p in sf.HISTORY_WORDS for m in p.finditer(sample)})
+            self.assertEqual(sf._history_word_hits(sample), expected)
 
     def test_enforced_by_targets_exist(self):
         """An enforced_by link to a deleted test is a rule nobody enforces any more."""
