@@ -2270,31 +2270,6 @@
   Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/docs-and-comment-cleanup.md`.
 
-## trailing-antigravity-initial-prompt-after-custom-double-dash.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed in source on main (04a8d5a6) for argv placement and absence of refusal; agy's runtime handling
-  of `--prompt-interactive=` after `--` is inferred from CLI convention and Farhelm's own custom_positional_tail_len
-  premise rather than executed here. In crates/farhelm-helm/src/launches.rs:624-649 and 976-984, compile inserts
-  workspace_trust_arguments and resume_arguments before custom_positional_tail_len for LaunchHarness::Antigravity (TUI),
-  leaving FARHELM_ARGS_PLACEHOLDER at the end. In crates/farhelm-supervisor/src/service/core.rs:15391-15397, the
-  supervisor appends harness.initial_prompt_arguments(text) after placeholder expansion;
-  crates/farhelm-proto/src/launch.rs:392 returns vec![format!("--prompt-interactive={prompt}")] for
-  LaunchHarness::Antigravity. Nothing refuses the combination in SessionLaunch::validate_initial_prompt
-  (crates/farhelm-proto/src/session_launch.rs:290-310). Note: Antigravity (ACP) is unaffected because it does not
-  support Custom permission flags and sends its initial prompt over the protocol (R-X38P6, R-JE2Q9). Spec tension:
-  CONTRACT/harness-antigravity.md R-Q3RE3 promises "Antigravity (TUI) initial prompts work for both fresh and named
-  starts", while R-DN4FH says "the supervisor appends one attached `--prompt-interactive=<prompt>` argument". Not
-  covered by FILTER.md "Rare edge cases in harnesses without first-class support" because losing/misdelivering the
-  user's initial prompt is outside that filter's enumerated consequence list (and FILTER.md requires not matching when
-  unclear).
-- Decision: Accepted Q3 per-item recommendation (`discard`, not worth engineering time at this time; Passing both a bare
-  double-dash inside Custom permission flags and a separate initial prompt on Antigravity (TUI) is a very narrow edge
-  case on a non-first-class harness (and Antigravity (ACP) does not have this problem). Unless you expect users to rely
-  on that combination, discarding saves cross-layer plumbing.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
-
 ## trailing-hook-log-parser-drops-identity-pair.md
 
 - Outcome: `fix code`.
@@ -2406,24 +2381,6 @@
   entry. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain
   the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/host-provisioning-and-creds-ui.md`.
-
-## trailing-agent-clone-log-comment-cites-removed-note.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed on 04a8d5a6. At crates/farhelm-helm/src/agent_requests.rs:4301-4308, the clone audit info! call
-  still says ``// See \``create_for_agent\`'s own note on why both logged values are safe.``and logs``asking =
-  asking_session``and``source =
-  request.source_session_id.as_str()``directly, while commit 443eac14b0 (#5032, closing archived outcome``helm-agent-create-dispatch-logs-asking-session-unescaped.md``) removed that note from ``dispatch_agent_create``(now lines 3240-3247) and changed it to``escape_for_log(asking_session).as_str()``. All 8 other audit info! sites in ``agent_requests.rs`` (``:1579``, ``:2560``, ``:3242``, ``:3564``, ``:3636``, ``:3799``, ``:3885``, ``:4865``) use ``escape_for_log``. Both binaries (``crates/farhelm/src/main.rs:3002-3011``, ``crates/farhelm-desktop/src/lib.rs:479-487``) configure ``tracing_subscriber``0.3.23's default fmt formatter, whose``DefaultVisitor::record_str`` (``tracing-subscriber-0.3.23/src/fmt/format/mod.rs:1264-1274,
-  1332-1338``) formats non-``message`` ``&str``fields via``Debug`` (``char::escape_debug``), escaping controls and Unicode format/separator characters. ``INTERNALS.md``R-RJVZX explicitly accepts safe escaping by the configured formatter and says not to add duplicate escaping where the logger already provides it. (Note: runtime equivalence between``char::escape_debug``and every entry in``farhelm_proto::text::is_presentation_unsafe``, such as ``Lo`
-  Hangul fillers, was not checked by running code.)
-- Decision: Accepted Q5 per-item recommendation (`discard`, not worth engineering time at this time; This has zero
-  user-visible effect and no security risk. Fixing just the comment leaves the create-versus-clone style mismatch
-  behind, while making all call sites consistent pulls in opposite directions between matching the local escaping helper
-  and following the logging rule's preference against duplicate escaping. Dropping it avoids churn for a minor internal
-  comment issue; if you prefer to stop future reviewers from tripping on the broken reference, a tiny comment-only or
-  consistency fix is also straightforward.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-permanent-yolo-answer-suspended-host-silent-close.md
 
@@ -2667,29 +2624,6 @@
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
 - Execution: planned in `plans/queue/records-tool-fixes.md`.
-
-## trailing-records-sync-kill-hides-recreated-log.md
-
-- Outcome: `discard`.
-- Assessment: Verified on main (04a8d5a68) via source inspection. In xtask/src/records/clone.rs:271-281,
-  `SlotClone::sync` collects `own` paths absent in the new remote tree but present in the working tree (a file the
-  slot's own accepted-but-reported-failed push deleted and the agent then re-created), calls `hold` (clone.rs:315-344)
-  to rename them to `.git/records-hold-<pid>/<i>`, runs `merge` (`read-tree -m -u` + `update-ref`, clone.rs:290-311),
-  and then calls `release` (clone.rs:347-376) to move them back. Grep confirms `HOLD_DIR` ("records-hold") appears only
-  at clone.rs:94 and clone.rs:323 (plus test assertion at xtask/tests/records.rs:1624); `SlotClone::open`
-  (clone.rs:120-154) and `sync` never check for leftover `records-hold-*` directories. If killed between `hold` and
-  `release`: `stage_remote_entry` (clone.rs:273, 742) already ran `update-index --force-remove`, so before `merge` the
-  next run's `matches(new, path)` sees absent locally and remotely (treats as synced), and after `merge` `HEAD == new`
-  so the path is not even changed. The file remains silently under `.git/records-hold-<pid>/<i>` (and PID reuse in the
-  same rare scenario could rename over `<i>`). The clone.rs:47-55 doc claims interrupted operations heal via rule 2
-  without covering this window. Checked specs: xtask/CONTRACT.md and xtask/INTERNALS.md have no rules yet; INTERNALS.md
-  R-7NVTN ("No start-up sweeps") explicitly does not apply to maintainer tooling.
-- Decision: Accepted Q6 per-item recommendation (`discard`, not worth engineering time at this time; Triggering this
-  requires an accepted-but-reported-failed push that deleted a file, re-creating that exact file, and a hard kill inside
-  a few-millisecond window in internal tooling — likely not worth extra crash-recovery code, though a small fix is
-  straightforward if you want the clone's recovery story to be airtight.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-records-config-parse-error-bypasses-redaction.md
 
@@ -3241,30 +3175,6 @@
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/core-regression-tests.md`.
 
-## trailing-two-tensorlake-keys-close-save-replaces.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed on current main (04a8d5a6). `crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs:297-353`
-  (`closing_while_a_key_save_is_out_waits_and_asks_about_the_other_draft`) explicitly pins this exact flow: typing
-  `fictional-first-key` on Tensorlake and `fictional-second-key` on Credentials, clicking Save on Tensorlake, and
-  clicking Close while the save is in flight makes Close wait for the first save (`CONTRACT/settings-and-preferences.md`
-  R-NR1D5); when it returns 200 and clears the Tensorlake field, only the Credentials draft remains unsaved, so the
-  close question opens (R-NS0X3) showing `"Unsaved: Tensorlake API key in Credentials"` without
-  `"You entered two different Tensorlake keys."` and with Save as the primary choice. This satisfies the letter of
-  R-NR1D5, R-NS0X3, and R-MBG7X ("Two different unsaved Tensorlake keys leave Settings open on Credentials with a
-  message to save the desired key first"), because only one draft is unsaved once the first save settles, and the test
-  docstring explains the rationale ("the question then names only the other draft, which the person sees and answers
-  afresh; nothing replaces the saved key without that answer"). However, no spec rule explicitly accepts or forbids this
-  close-after-pending-save sequence, so it is a product judgment call rather than `covered_spec`. Not covered by
-  `BUGS.md`, `review_feedback_queue/FILTER.md`, `TODO.md` Planned, or `plans/queue/`.
-- Decision: Accepted Q3 per-item recommendation (`discard`, not worth engineering time at this time; This requires a
-  very unusual sequence (typing two different Tensorlake keys on two pages, saving one, and clicking Close before it
-  settles), and the resulting prompt explicitly names the remaining unsaved Tensorlake key before asking the user to
-  click Save or Discard. Keeping the behavior simple avoids extra cross-wait state for an unlikely edge case.) on the
-  2026-12-12 triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
-
 ## trailing-rotation-driver-echo-matches-menu-row.md
 
 - Outcome: `fix code`.
@@ -3383,28 +3293,6 @@
   plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/core-regression-tests.md`.
-
-## trailing-second-close-inherits-first-refusal.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed from source at 04a8d5a6. wait_to_close (crates/gui/farhelm-gui/src/settings/editing.rs:998-1012)
-  retains an existing PendingClose on a repeated Close/Escape and only replaces pending.mark = mark, keeping the earlier
-  pending.refused and pending.delivery_generation. If two operations were in flight, op 1 failed (recorded via
-  PendingClose::refuse in close_settled at :1064 or close_settled_later at settings.rs:1309) while op 2 remained in
-  flight, the user interacted and pressed Close again, then once op 2 finishes close_settled (:1075-1088) sees
-  has_moved_on(&pending.mark) == false and jumps to op 1's refused page (or Credentials overview) instead of asking to
-  close or closing. Important fix caveat verified in source: because pressing Close/Escape itself increments the input
-  generation before Mark::take(cx) at editing.rs:999, checking has_moved_on(&old_mark) inside wait_to_close is ALREADY
-  true on a plain double-Escape with no other input in between—so the reviewer's suggested fix would silently drop an
-  unshown refusal from op 1 if the user pressed Escape twice while waiting! Fixing cleanly without breaking
-  double-Escape requires tracking non-close input separately. Relevant rules: R-NR1D5
-  (CONTRACT/settings-and-preferences.md:344-352), R-4EZSC and R-FCTN5 (settings/INTERNALS.md).
-- Decision: Accepted Q3 per-item recommendation (`discard`, not worth engineering time at this time; The overlap
-  requires two slow Settings operations running together while you react to one and close again before the other ends,
-  the current behavior fails safe by never hiding a failure, and fixing it without breaking double-Escape adds extra
-  input-tracking state for a minor one-extra-click annoyance.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-docs-shots-marks-left-after-failure.md
 
@@ -4737,27 +4625,6 @@
   surfaces in both light and dark themes and refresh affected GUI goldens. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/experimental-agent-labels.md`.
 
-## trailing-experimental-template-layout.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed as a spec-vs-code layout discrepancy on main 04a8d5a6; runtime performance impact is unmeasured.
-  templates::rows (crates/gui/farhelm-gui/src/templates/rows.rs:118-142) returns all matching templates with no upper
-  bound, as CONTRACT/launcher-composer.md R-7Y3X4 requires ("all templates"). Both wide typed search rows
-  (launcher/view/search/start.rs:711-735) and start-column template rows (start.rs:775-789) pass text_width = None to
-  components::command_row_content (components/command_surface.rs:97-106), selecting text.flex_1(), and the new
-  experimental badge wrappers (start.rs:711-720, launcher/view/search.rs:1224-1241) also leave text flex-sized. This
-  conflicts with components/CONTRACT.md:366-372 R-MH2DV ("A long list supplies a computed text width" to avoid shaping
-  every label during layout probes) and crates/gui/farhelm-gui/INTERNALS.md:309-315 R-44AXK ("Repeated items with text
-  get a computed width and flex_none(), not flex_1, wherever they are"). However, components/command_surface.rs:94-95
-  deliberately treats launcher lists as "short lists", the outer flex behavior predated the experimental badge change,
-  and no latency or frame-time regression was measured.
-- Decision: Accepted Q3 per-item recommendation (`discard`, not worth engineering time at this time; Most users have far
-  fewer launch templates than sessions, no slowdown has been measured, and maintaining manual pixel-width arithmetic
-  across optional badges, icons, and shortcut chips adds fragility for an unproven benefit.) on the 2026-12-12 triage
-  page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
-
 ## trailing-experimental-results-clipped.md
 
 - Outcome: `fix code`.
@@ -4784,25 +4651,6 @@
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/experimental-agent-labels.md`.
-
-## trailing-claude-wait-prefix.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed as a source-level discrepancy between `is_claude_working_line`
-  (`crates/farhelm-supervisor/src/agent_kind/screen_reader.rs:937-967`) and `R-SGKRV`
-  (`crates/farhelm-supervisor/src/agent_kind/INTERNALS.md:380-393`) on main (04a8d5a6). Lines 946-961 intercept any line
-  starting with `<glyph> Waiting for ` and return `false` unless it sits directly above the input box
-  (`rows_below == 0`) and matches `Waiting for <digits> background <word> to finish`, preventing a hypothetical timed
-  spinner whose verb begins with `"Waiting for "` from reaching the timed-spinner check at lines 962-966. `R-SGKRV`
-  specifies no reserved prefix on timed spinners. However, no live Claude Code screen or captured fixture is known to
-  emit a timed spinner starting with `"Waiting for "`, and `R-X67KB` (`CONTRACT/agent-integration.md:199-203`) scopes
-  definite gaps to screens Claude draws in ordinary use.
-- Decision: Accepted Q3 per-item recommendation (`discard`, not worth engineering time at this time; No observed Claude
-  Code screen triggers this path, so discarding avoids spending a PR cycle on a theoretical mismatch—though the code
-  fallthrough fix is also tiny if you want the code and rule to match literally.) on the 2026-12-12 triage page
-  (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-codex-reviewer-drift-control.md
 
@@ -4865,29 +4713,6 @@
   the feedback file and its index entry.
 - Execution: planned in `plans/queue/retired-cursor-polish.md`.
 
-## trailing-cursor-clone-template-approvals.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed on main (04a8d5a6). LaunchHarness::Cursor.offers_permission(LaunchPermission::Custom) is true
-  (crates/farhelm-proto/src/launch.rs:854-857), so LauncherDraft::restore_selection
-  (crates/gui/farhelm-gui/src/launcher/draft.rs:668-697) restores explicit Custom permissions and permission_flags on
-  Clone. In crates/gui/farhelm-gui/src/templates/save.rs:79-88, Candidate::from_draft populates fields.permissions and
-  fields.permission_flags, then strips both for any field where !field.offered(&fields) over [Field::Permissions,
-  Field::Prompt]. Field::offered (crates/gui/farhelm-gui/src/templates/fields.rs:200-226) returns false whenever
-  fields.agent.is_some_and(LaunchHarness::is_retired) (affecting Cursor and retired Grok (old)), and Field::remove
-  (:174-177) clears both permissions and permission_flags before the Save as template checklist is built. Meanwhile,
-  model, effort, and wrapper_prefix are not stripped there, and an agent-less template with Custom + valid flags is
-  accepted by helm/proto validation (crates/farhelm-proto/src/launcher.rs:656-659,1153-1164). Relevant rules:
-  CONTRACT/templates.md R-MRGZF, R-VB8K5, R-RP52A; CONTRACT/harness-cursor.md R-WQSFF; CONTRACT/launch-agent-options.md
-  R-P2C21 (Custom flags belong to the previous agent's CLI); crates/gui/farhelm-gui/src/templates/INTERNALS.md R-GESSP.
-  Not covered by plans/queue/visible-control-actions.md or FILTER.md.
-- Decision: Accepted Q4 per-item recommendation (`discard`, not worth engineering time at this time; Custom permission
-  flags belong to Cursor's command-line syntax and usually cannot be reused verbatim on another agent, the omission is
-  visible in the checklist before saving, and this only affects cloning pre-retirement sessions into agent-less
-  templates.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
-
 ## trailing-cursor-recovery-rule.md
 
 - Outcome: `fix spec`.
@@ -4912,29 +4737,6 @@
   card, matching R-2RVX3, R-EY4Z6, and card_tests.rs, while retaining R-C6P0Z's narrower guarantee for non-resumable
   legacy sessions. Run `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/retired-cursor-polish.md`.
-
-## trailing-cursor-adoption-tests.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed on main (04a8d5a6); both sub-items (2 of 2) remain unaddressed in
-  crates/farhelm/tests/e2e/agent_listing_real_stack.rs and crates/farhelm/tests/e2e/structured_launches.rs. Sub-item 1
-  (drift/d2): launch_saved_cursor (structured_launches.rs:860-868) seeds a Cursor agent launch without
-  selection.permissions and omit_saved_permission (agent_listing_real_stack.rs:624-638) deletes the null key on disk,
-  whereas pre-retirement helms compiled Cursor launches with explicit permissions: "yolo" and schema migration 39
-  (R-78B0E) also wrote explicit "yolo"; real-stack adoption/relay never tests a persisted Cursor agent row carrying
-  explicit permissions: "yolo" (isolated store.rs and fake-supervisor agent_requests.rs tests do cover it). Sub-item 2
-  (drift/d7): in retired_cursor_sessions_survive_adoption_without_permitting_new_launches
-  (agent_listing_real_stack.rs:682-896), after supervisor restart the test verifies Idle status and fresh screen_yolo
-  sampling (proving post-restart sampling per R-30RW7, not interactive attach) and live.status.is_live() for the adopted
-  Cursor command, then runs observed_argv_in_state only on the adopted Cursor agent (:869) and the replacement (:891),
-  never attaching to the adopted Cursor command for a post-adoption live terminal exchange (its only
-  assert_live_exchange is pre-restart at :606). Neither sub-item establishes a product bug.
-- Decision: Accepted Q7 per-item recommendation (`discard`, not worth engineering time at this time; Cursor is retired,
-  no product failure is indicated, unit tests already cover explicit-YOLO persistence, and the existing end-to-end test
-  already exercises live adoption and terminal attachment on the same shared terminal machinery.) on the 2026-12-12
-  triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-cursor-test-real-program.md
 
@@ -4964,30 +4766,6 @@
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/core-regression-tests.md`.
 
-## trailing-clear-stale-viewer.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed on main (04a8d5a6) by source inspection. In
-  crates/farhelm-supervisor/src/direct_agent/runtime.rs:1895-1906, sync_viewers replaces state.viewers with a new
-  broadcast::channel on transcript replacement or nonempty discard, which causes DirectSender::stream
-  (service/direct_stream.rs:149-155) to observe RecvError::Closed asynchronously after draining buffered events and
-  after any park_while_paused wait (direct_stream.rs:180). Until DirectSender finishes and report_forwarder_end removes
-  the attachment, route_input (direct_stream.rs:260-296) still delivers viewer inputs through DirectInput::send ->
-  DirectAgentHandle::input (runtime.rs:1791-1805), which checks only Link::Connected and not the viewer broadcast
-  generation. Thus a viewer still viewing the pre-clear transcript can send SetConfigOption, SetMode, or a second
-  NewConversation that executes against the new conversation once ready. R-ZE9PQ (direct_agent/CONTRACT.md:582-588)
-  requires detaching the viewer on replacement but does not specify synchronous input revocation; R-HCKBW covers
-  takeover ownership only; R-QHC43 intentionally routes later prompts to whichever conversation the clear leaves, so a
-  blanket rejection of all inputs on stale generation could break post-clear prompts (and refused prompts stick as
-  sending... under R-A70GF until reattach). Not covered by plans/queue/clear-and-restart.md, BUGS.md, or FILTER.md.
-  Runtime execution not run.
-- Decision: Accepted Q2 per-item recommendation (`discard`, not worth engineering time at this time; In the single-UI
-  desktop app this window is tiny (unless output is paused) and the worst effect is a redundant clear or a setting
-  change you can switch back, whereas selectively gating inputs by attachment generation adds edge cases around prompts
-  sent right after /clear.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
-
 ## trailing-clear-setting-reply-lost.md
 
 - Outcome: `fix code`.
@@ -5014,80 +4792,6 @@
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
-
-## trailing-clear-settings-display.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed on main (04a8d5a6) by source inspection. In
-  crates/farhelm-supervisor/src/direct_agent/acp.rs:1387-1435 (new_conversation_opened), when the agent's session/new
-  reply omits configOptions (result.config_options is None), self.state.meta.config_options retains the previous
-  conversation's full option list including every option.current (even for ConfigCategory::Other options that clear
-  never carries), and emits SessionMetaUpdated immediately (acp.rs:1413-1415). It schedules StartupStep::Carry {
-  unknown: true }, but if session/set_config_option is refused (acp.rs:1867-1875) or cut short by an output gap
-  (acp.rs:1495-1506), AcpDriver only emits a warning notice and leaves self.state.meta.config_options unchanged. Both
-  the desktop status line (view.rs:3269-3270,3333-3346), the slash menu's "current" marker (slash.rs:299), and any
-  subsequent /clear carry snapshot (acp.rs:1387-1396) then continue to show and treat the rejected/unconfirmed old
-  values as current. Note architectural constraint: farhelm_proto::direct_agent::ConfigOption.current is a non-optional
-  String (crates/farhelm-proto/src/direct_agent.rs:439-447), and AcpState's checkpoint format is frozen under
-  R-AE47K/R-FTVTY, so keeping picker options available while marking current unknown requires either a stream/checkpoint
-  change or dropping unconfirmed options from meta (which would hide /model and /effort choices until the agent sends
-  config_option_update). R-A6JEC permits sending old choices when no new list is reported, but does not explicitly
-  accept showing rejected settings as current. Not covered by queued plans, BUGS.md, or FILTER.md. Runtime execution not
-  run.
-- Decision: Accepted Q2 per-item recommendation (`discard`, not worth engineering time at this time; The transcript
-  already warns when the setting is refused or interrupted by a gap, the trigger requires an agent omitting its option
-  list on /clear plus a refusal or gap, and keeping the picker usable while hiding only the current value would require
-  stream and checkpoint format changes out of proportion to the cosmetic impact.) on the 2026-12-12 triage page
-  (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
-
-## trailing-clear-setting-assumption.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed on main (04a8d5a6) by source inspection. In
-  crates/farhelm-supervisor/src/direct_agent/acp.rs:2774-2808 (config_options), when an ACP config option includes
-  choices but omits currentValue (or sets it to null), lines 2787-2789 silently substitute choices.first().id as
-  option.current. On /clear, new_conversation_opened (acp.rs:1387-1396) reads that synthesized option.current as the
-  value to carry, and carried_choice (acp.rs:2857-2875) compares option.current == value on the new conversation. Thus,
-  with incomplete agent metadata lacking currentValue, /clear can either actively switch the new conversation to the
-  first listed choice (which the old conversation never reported) or falsely conclude the new conversation already uses
-  the carried choice and skip setting it. R-A6JEC (direct_agent/CONTRACT.md:429-430) states "A carried value is the
-  choice ID the old conversation reported". Caveat: ACP specifies currentValue on config options, and no shipped agent
-  is known to omit it. Not covered by queued plans, BUGS.md, or FILTER.md (Farhelm's own parser explicitly implements
-  the fallback arm, so the code path is in shipped code, though vendor occurrence is unverified). Runtime execution not
-  run.
-- Decision: Accepted Q2 per-item recommendation (`discard`, not worth engineering time at this time; No shipped agent is
-  known to omit the active value on its configuration options, and representing an unknown active value while keeping
-  the option pickable would require wire/checkpoint changes (though simply ignoring options without an active value is a
-  tiny fix if you prefer strict parsing).) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
-
-## trailing-clear-overlong-line.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed on main (04a8d5a6) by source inspection. In
-  crates/farhelm-supervisor/src/direct_agent/runtime.rs:186-269, Lines uses a single boolean skipping for both output
-  gaps (Core::on_gap sets stdout.skipping = true at :629) and overlong lines (Lines::feed sets skipping = true and
-  increments overlong at :256-259). Because Core::on_output passes whole_json = true for stdout (:557), after hitting
-  MAX_PARTIAL (4 MiB) across 64 KiB Output chunks and emitting "ignored a message from the agent longer than 4 MiB"
-  (:558-566), Lines::feed still accumulates the remaining suffix into self.partial (:263-264) and, upon newline
-  (:230-241), accepts and dispatches it if is_whole_json_object(&line) is true (e.g., >4 MiB of leading whitespace
-  before a valid JSON-RPC object, or a non-JSON overlong line ending in a JSON object—refuting the comment at :198-201
-  that no proper suffix can be a JSON object). R-2G0T3 (direct_agent/CONTRACT.md:375-377) mandates salvaging a whole
-  first line after an output gap, not after an overlong line. Architectural constraint: RuntimeV1Out/RuntimeV1In in
-  checkpoint.rs:136,161 is frozen under R-AE47K and stores only a single stdout_skipping: bool, so preserving the
-  gap-vs-overlong distinction across a checkpoint/reconnect would require checkpoint format 3 (with new golden
-  fixtures), whereas fixing it in-memory only is tiny but falls back across checkpoints. Same agent already owns stdout,
-  so no new trust boundary. Not covered by queued plans, BUGS.md, or FILTER.md. Runtime execution not run.
-- Decision: Accepted Q2 per-item recommendation (`discard`, not worth engineering time at this time; No real agent is
-  expected to send multi-megabyte messages whose trailing chunk parses as JSON, no trust boundary is crossed, and
-  preserving the distinction across restarts would require bumping the permanent checkpoint format. (If you want the
-  live code clean without touching checkpoints, an in-memory-only fix is tiny.)) on the 2026-12-12 triage page
-  (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-clear-stale-capture.md
 
@@ -5215,44 +4919,6 @@
   discard counts only when it actually discarded waiting prompts (and an empty blocked clear is an ordinary refusal),
   while the desktop app reports its local count on dispatch. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/acp-supervisor-prompt-queue.md`.
-
-## trailing-cancelled-command-status.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed in crates/farhelm-supervisor/src/direct_agent/acp.rs:153,1654-1662,2131-2138 and
-  crates/gui/farhelm-gui/src/direct_agent/transcript.rs:412-449,539-550 on main (04a8d5a6). MAX_OPEN_TOOLS is 256.
-  Superseded mid-turn prompts carry open_tools across turns (R-S4ME6). On the 257th simultaneous uncompleted tool call,
-  start_tool silently pops the oldest ID from open_tools. If the turn is later cancelled (or agent exits) without
-  explicit agent tool_call_update finished events for that evicted call, end_turn emits synthetic
-  ToolCallFinished(Cancelled) only for the remaining <=256 calls, leaving the evicted row shown as running in the
-  retained transcript (bounded to 8,192 items / 2 MiB by R-9AFFA) across reconnects until trimmed or cleared. Not
-  covered by permission-request-integrity.md PR 01 (carried-tool-identity disambiguates reused IDs, not the 256 cap) or
-  FILTER.md (wrong state persists across reconnects).
-- Decision: Accepted Q2 per-item recommendation (`discard`, not worth engineering time at this time; Reaching 257
-  simultaneously unfinished tool calls while the agent also omits explicit completion updates on cancel is
-  extraordinarily unlikely in real sessions, so it is not worth code complexity or spec churn.) on the 2026-12-12 triage
-  page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
-
-## trailing-legacy-mid-turn-wait.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed in crates/farhelm-supervisor/src/direct_agent/acp.rs:905-910,1397-1415,
-  crates/farhelm-supervisor/src/direct_agent/CONTRACT.md R-S4ME6:664-667, CONTRACT/harness-antigravity.md
-  R-7SXR6:67-68,227-231, website/src/content/docs/docs/agents/antigravity.md:147-151, and
-  website/src/content/docs/docs/using/work-in-a-session.mdx:234-239 on main (04a8d5a6). mid_turn_prompts is populated
-  only in AcpDriver::opened() and preserved across /clear. Thus checkpoints saved after opening before the flag existed
-  keep mid_turn_prompts=false until Restart (deliberately tested by
-  a_session_restored_from_before_the_flag_keeps_queueing), whereas checkpoints still before opening set it to true on
-  the opening reply. R-S4ME6 deliberately states the compatibility behavior but phrases it broadly as any pre-flag
-  checkpoint, and R-7SXR6 plus user docs omit the pre-flag upgrade caveat. Does not fully match FILTER.md's
-  upgrade+rare-condition filter because an already-open session hitting a background command needs no rare race/crash.
-- Decision: Accepted Q5 per-item recommendation (`discard`, not worth engineering time at this time; Antigravity (ACP)
-  is experimental, the compatibility behavior is already intentional and tested, and adding a temporary upgrade-boundary
-  caveat to user-facing docs adds clutter for minimal lasting value.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-checkpoint-inconsistent-turn.md
 
@@ -5448,64 +5114,6 @@
   /clear. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
-
-## trailing-slash-setting-identity.md
-
-- Outcome: `discard`.
-- Assessment: Bundled file with 6 sub-items; all 6 of 6 are confirmed on main (04a8d5a6) by source inspection (0 already
-  fixed, 0 covered by plans/specs/bugs/filters); none observed from a real agent at runtime. (1) slash/l5: slash.rs:755
-  row_id() formats Choice rows as "{MENU_ID}-choice-{id}", omitting option_id; if config_option_update
-  (acp.rs:2074-2080, 2774-2807) replaces the category's first option with another option_id sharing the same choice id,
-  view.rs:1949-1953 treats it as the same highlighted row and Enter sends the new option_id (slash.rs:445-448,
-  acp.rs:2351-2365), contradicting R-51AQN ("the agent changing its rows never moves it to another") and R-SAMRN. (2)
-  slash/l15: acp.rs:2822-2832 and transcript.rs:85-90 (wire_id) accept choice IDs with outer spaces; slash.rs:465
-  completes verbatim, Escape drops highlighted (slash.rs:643-649), and closed-menu typed() (slash.rs:484-489, 502) trims
-  whitespace before exact_choice(), so a padded choice ID can resolve to a different unpadded choice ID. (3) slash/l21:
-  after Tab completes a choice (view.rs:2133-2136), if the agent withdraws that ID and another choice has that old ID as
-  its display name or case-folded ID, view.rs:1949-1953 yields highlighted=None and submit() (view.rs:1508-1538, where
-  the stale-pick guard only protects /clear) falls through to slash::typed() -> exact_choice() (slash.rs:343-373),
-  selecting the substitute choice; note R-51AQN explicitly states the typed fallback on withdrawal while also saying
-  "the choice Tab completed is the one sent" (and R-QH32R in scrolling context). (4) slash/l43: shares root cause with
-  (1) — because row_id() omits option_id, a mouse press held across a config_option_update replacing option_id while
-  keeping choice id reuses the same GPUI ElementId (option_row.rs:180) and invokes the new option's click closure on
-  release. (5) slash/l61: acp.rs:2810-2833 flattens grouped choices without deduplicating choice.id; slash.rs:279-301
-  deduplicates by first matching choice.id before default_highlight() (slash.rs:311-331) computes exact_rank(), so an
-  exact match on a second alias label for an ID is dropped in the open menu (falling back to an active substring match),
-  whereas closed-menu exact_choice() (slash.rs:364-373) scans all entries and selects the exact alias, contradicting
-  R-51AQN's equal-precedence rule. (6) slash/l66: DirectAgentInput::SetConfigOption
-  (crates/farhelm-proto/src/direct_agent.rs:712) carries only { option_id, value } with no category; acp.rs:2351-2365
-  accepts any matching (option_id, value) regardless of ConfigCategory, so an in-transit config_option_update
-  re-categorizing that pair to ConfigCategory::Other lets the supervisor forward a setting change the slash menu cannot
-  undo; fixing (6) requires a wire/protocol change (R-BHMV9, R-62WE3, R-DRQ71).
-- Decision: Accepted Q2 per-item recommendation (`discard`, not worth engineering time at this time; Every one of the
-  six sub-items depends on contrived agent-supplied metadata (reusing value IDs across different settings, padding
-  choice IDs with outer spaces, duplicating choice IDs under alias labels, or changing a setting's category in transit
-  while keeping both IDs identical) that no real agent has been seen to emit, and the sixth requires a protocol change;
-  discarding avoids disproportionate complexity, with fixing only the tiny desktop identity/ranking bugs as a light
-  alternative.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
-
-## trailing-slash-unseen-file.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed on main (04a8d5a6) by source inspection; no runtime execution. In
-  crates/gui/farhelm-gui/src/direct_agent/view.rs:2152-2165, uploaded() appends a completed upload to self.chips
-  immediately and notifies the view. A slash row click (slash.rs:823-826) captures only the Entry and calls
-  run_slash_entry() -> send_prompt() (view.rs:1991-2004, 1548-1596), which reads live self.chips (view.rs:1555) and
-  attaches every completed chip to the outgoing DirectAgentInput::SendPrompt — the same behavior ordinary Enter already
-  has. If an upload finishes in the single-frame window before the click is processed and before the frame showing the
-  chip is presented, that file rides the clicked agent command. Tension between R-DT3YT/R-2TZ5M
-  (crates/gui/farhelm-gui/src/prompt/CONTRACT.md:154-180) and R-5NHH8/R-XRNS6
-  (CONTRACT/helm-connection.md:83-90,321-341) + R-1S9PD (direct_agent/INTERNALS.md:395-396: "Submission takes the
-  remaining chips' raw host paths as attachments and clears the chips, leaving outstanding uploads for the next draft").
-  Not covered by any plan or FILTER.md (an already-sent prompt with attachment is not trivially self-correcting).
-- Decision: Accepted Q2 per-item recommendation (`discard`, not worth engineering time at this time; The user already
-  initiated the upload for this exact session, ordinary Enter already behaves the same way, and gating attachments on
-  frame presentation would add extra state tracking for a rare sub-frame race with minimal user impact.) on the
-  2026-12-12 triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-slash-editor-focus.md
 
@@ -5762,36 +5370,6 @@
   feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
 
-## trailing-clear-checkpoint-incomplete.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed in source on main (04a8d5a6) for 2/2 sub-items; neither has an established route in shipped
-  writers. 1. clear/l24: crates/farhelm-supervisor/src/direct_agent/checkpoint.rs:311-318,344-425 and
-  crates/farhelm-supervisor/src/direct_agent/acp.rs:621-715 (AcpDriver::restore) check list bounds, queued-prompt
-  validation, and pending-permission validation, but do not check cross-field phase invariants. A format-2 blob with
-  Phase::Clearing and empty requests/startup is accepted; phase() returns DriverPhase::Ready (acp.rs:2496),
-  takes_prompt_now() returns false (acp.rs:1634) so prompts queue forever, new_conversation_refusal() rejects another
-  clear as already in progress (acp.rs:1230), and on_response ignores replies (acp.rs:1708-1714). 2. clear/l34:
-  AcpDriver::restore does not reject StartupStep::Prompt when state.phase == Phase::Clearing (normal clear only pushes
-  SetMode and Carry at acp.rs:1417-1434). If a crafted format-2 blob has Phase::Clearing with a pending step followed by
-  StartupStep::Prompt, next_startup_step (acp.rs:1080-1088) sets Phase::Ready and dispatches that prompt directly,
-  bypassing the end-of-clear Guarded check at acp.rs:1061-1070. No ordinary Farhelm writer emits either state, and
-  checkpoints live only in memory inside agent-host under the same Unix user account (CONTRACT/global.md R-0T985).
-  R-HADPJ (crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:304-310) treats restored blobs as untrusted (citing
-  R-N3SAM, R-VTYRT, R-4QTDA), requiring malformed/hostile blobs to be refused without a panic, unbounded memory, or
-  unbounded work; neither sub-item causes a panic or unbounded work, and R-HADPJ does not explicitly mandate cross-field
-  state-machine invariant checks. Not covered_plan (plans/queue/clear-and-restart.md addresses live clear
-  recovery/restart, not forged checkpoint invariants). Borderline under FILTER.md 'Harm whose route is not established
-  in shipped code' because R-HADPJ explicitly defines untrusted checkpoint blobs as a defensive boundary, so per
-  FILTER.md ('When it is unclear whether a finding matches, it does not match') it stays needs_decision.
-- Decision: Accepted Q2 per-item recommendation (`discard`, not worth engineering time at this time; No normal Farhelm
-  code path can produce either inconsistent checkpoint, checkpoints live only in memory within the user's own Unix
-  account, and the restore path already prevents panics or unbounded work; spending a PR on synthetic cross-field
-  invariant checks is low value unless you want strict defensive validation for hand-crafted checkpoints.) on the
-  2026-12-12 triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
-
 ## trailing-template-switch-custom-flags.md
 
 - Outcome: `fix spec`.
@@ -5872,60 +5450,6 @@
   the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
   gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/experimental-agent-labels.md`.
-
-## trailing-clear-setting-list.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed in source on main (04a8d5a6) for 2/2 sub-items; vendor occurrence unverified for both. 1.
-  clear/l25: crates/farhelm-supervisor/src/direct_agent/transcript.rs:55 defines `MAX_KEPT_LIST = 64`. `config_options`
-  and `collect_choices` in crates/farhelm-supervisor/src/direct_agent/acp.rs:2774-2833 truncate advertised config
-  options and their choices to 64 entries (while wire validation in crates/farhelm-proto/src/direct_agent.rs:72 allows
-  up to 512). `new_conversation_opened` (acp.rs:1405-1408) and `on_response` for `Call::SetConfig` (acp.rs:1849) project
-  through `config_options(&options)` before `carried_choice` (acp.rs:2857-2875) checks whether the previously selected
-  model/effort ID is offered. If the new conversation still offers that ID past index 64 under a different default,
-  `carried_choice` returns `CarriedChoice::NotOffered` and emits a spurious warning (acp.rs:1098-1107). 2. clear/l26:
-  Both the desktop slash menu (`option_for` at crates/gui/farhelm-gui/src/direct_agent/slash.rs:232-238) and
-  `new_conversation_opened` (acp.rs:1387-1396) pick the FIRST `ConfigOption` matching `category` (`Model` or `Effort`).
-  However, `carried_choice` (acp.rs:2863-2874) checks `options.clone().any(|option| option.current == value)` across ALL
-  options of that category, and falls back to `options.find(...)` across all of them. If an agent advertises two options
-  sharing the same category (permitted by crates/farhelm-proto/src/direct_agent.rs:637-648), a secondary option already
-  at `value` suppresses restoring the primary option without warning (or a secondary option offering `value` gets
-  updated instead of the primary). Neither sub-item is covered by any plan in plans/queue/ or BUGS.md, nor explicitly
-  accepted by R-A6JEC/R-BWGME/R-ZE9PQ (R-ZE9PQ only describes shedding choices to fit viewer snapshots). Not
-  clearly_settled because MAX_KEPT_LIST=64 is a deliberate truncation bound (transcript.rs:51-55) and repeated-category
-  behavior is unspecified in R-A6JEC. No evidence that Antigravity (ACP) currently advertises >64 choices or multiple
-  options per category.
-- Decision: Accepted Q2 per-item recommendation (`discard`, not worth engineering time at this time; Neither edge case
-  has been seen from Antigravity (ACP), and the worst outcome is a wrong fallback model/effort after `/clear` (which the
-  status line still shows). Discarding avoids spending a PR on speculative agent schemas, though fixing the
-  repeated-category inconsistency alone is tiny if you prefer tidiness.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
-
-## trailing-gap-final-message.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed in source on main (04a8d5a6); vendor occurrence unverified. In
-  crates/farhelm-supervisor/src/direct_agent/runtime.rs:620-635, `on_gap` resets `self.stdout` and `self.stderr` to
-  `Lines { partial: Vec::new(), skipping: true }` regardless of which pipe lost bytes. `Lines::feed`
-  (runtime.rs:228-268) checks `whole_json && line.len() + head.len() <= max` and `is_whole_json_object(&line)` when a
-  newline arrives while `skipping` is true, and buffers bytes into `self.partial` while `skipping && whole_json`
-  (runtime.rs:263-265). However, `Lines::finish` (runtime.rs:272-276), called by `on_stream_closed` on stdout EOF
-  (runtime.rs:695-697), unconditionally returns `None` whenever `self.skipping` is true
-  (`(!skipping && !line.is_empty()).then_some(line)`), whereas without a prior gap `finish()` forwards a final stdout
-  message lacking a trailing newline. R-2G0T3 (crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:375-377) says "A
-  whole message that is the first line after lost output is still read", while ACP is newline-delimited JSON
-  (acp.rs:1-2), so whether an EOF-terminated message without `\n` is required is not clearly settled by spec wording
-  alone. No real vendor has been shown to emit a final ACP JSON-RPC reply without a trailing newline (so
-  wrong-conversation resume on Restart is unestablished). Not covered_plan or covered_bug; because `Lines::finish`
-  explicitly handles non-newline EOF messages on stdout outside gaps, FILTER.md 'Harm whose route is not established in
-  shipped code' is unclear and does not apply per FILTER.md.
-- Decision: Accepted Q2 per-item recommendation (`discard`, not worth engineering time at this time; Because ACP
-  messages are newline-delimited, no real agent is known to send a final protocol reply without a newline right after an
-  output gap, making this very unlikely to matter in practice—though fixing it is also tiny (~5 lines) if you want the
-  two paths to stay consistent.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-slash-stale-withdrawal.md
 
@@ -6550,30 +6074,6 @@
   its index entry.
 - Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
 
-## trailing-replay-marker-comment.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed in source on main (04a8d5a6). crates/farhelm-proto/src/lib.rs:4714-4719
-  (`ControlMsg::ReplayComplete`) states: "Consumers must not branch anything but PRESENTATION on this message: it drives
-  exactly one transition — a terminal's catch-up phase ending — and no session, lifecycle, or other client behavior may
-  key off it (PLAN_M5.md's scope explicitly rules this out)." That same marker is used by direct-agent streams
-  (crates/farhelm-proto/src/direct_agent.rs:112), and the desktop direct-agent surface sets `self.live = true` on
-  `StreamEvent::ReplayComplete` (crates/gui/farhelm-gui/src/direct_agent/view.rs:1089,1269) — with an idle fallback
-  (R-48NJ4) — and gates prompt dispatch, permission answers, interrupts, and slash commands on `self.is_live()`
-  (view.rs:1413,1643,1659,1708,2057,2181). `a_ready_reattach_sends_the_queue_once_its_replay_ends`
-  (crates/gui/farhelm-gui/src/direct_agent/tests.rs:6888-6920), cited by R-89Q4W and R-A70GF, explicitly requires
-  waiting for `replay_complete()` after a `Ready` snapshot before sending queued prompts. This is a stale code-comment
-  discrepancy only (the comment predates direct-agent streams); production behavior matches R-89Q4W
-  (crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md:12-15) and R-48NJ4
-  (crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md:131-138). Not clearly_settled (no behavioral violation, optional
-  doc-comment cleanup) and not covered_plan or covered_filter.
-- Decision: Accepted Q5 per-item recommendation (`discard`, not worth engineering time at this time; It is a pure
-  internal doc-comment mismatch with no user-visible impact; discarding avoids a standalone comment-only PR, though
-  updating the comment is also trivial if you want the protocol docs strictly accurate for future readers.) on the
-  2026-12-12 triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
-
 ## trailing-slash-label-handling.md
 
 - Outcome: `fix code`.
@@ -6811,26 +6311,6 @@
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/retired-cursor-polish.md`.
 
-## trailing-clear-mode-comment.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed in source on main (04a8d5a6). In crates/farhelm-supervisor/src/direct_agent/acp.rs:2543-2546,
-  the doc comment on `AcpDriver::after_supervisor_restart` still states: "A later switch latches it again only once the
-  agent's modes are known: a dropped meta leaves none listed, and only a session/new, load or resume reply lists them,
-  so that run cannot latch again." That last clause ("so that run cannot latch again") is now false because `/clear`
-  sends `session/new` within the same running agent process, and `new_conversation_opened` (acp.rs:1402-1404) restores
-  `self.state.meta.modes` from `result.modes`, allowing a subsequent `current_mode_update` (`acp.rs:2064-2072` ->
-  `mode_changed`, `acp.rs:1203-1211`) to latch YOLO again. Note that R-3CZP5
-  (crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:478-480) already has the accurate wording ("a checkpoint whose
-  meta this build cannot read leaves none until the agent's next session/new, load or resume reply lists them"). Pure
-  stale code comment; production behavior already matches R-3CZP5, so not clearly_settled; not covered_plan or
-  covered_filter.
-- Decision: Accepted Q5 per-item recommendation (`discard`, not worth engineering time at this time; It is a pure
-  two-line stale internal comment with no runtime bug and the module spec is already accurate; discarding avoids
-  spending a PR on a trivial comment edit, though fixing it is also tiny.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
-
 ## trailing-tunnel-consent-save.md
 
 - Outcome: `fix spec+code`.
@@ -6896,32 +6376,6 @@
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
-
-## trailing-slash-caret-scroll.md
-
-- Outcome: `discard`.
-- Assessment: Confirmed in source on main (04a8d5a6) and pinned gpui-base 0.9.1. In
-  crates/gui/farhelm-gui/src/direct_agent/view.rs:2124, complete_slash calls TextInputState::set_text_at_end
-  (crates/gui/farhelm-gui/src/components/text_input.rs:448-464), which calls set_text -> TextareaState::set_value
-  (gpui-base-0.9.1/src/input/base/state.rs:1297-1302,1412-1420), resetting scroll to (0, 0) while scroll_size and
-  input_bounds still hold the previous short draft's layout. It then immediately calls set_selected_range(end..end)
-  (state.rs:3613-3617) -> move_to -> scroll_to -> scroll_to_with_padding (state.rs:3076-3168), which clamps
-  scroll_offset.y to (-self.scroll_size.height + self.input_bounds.size.height).min(0) == 0 and stores
-  deferred_scroll_offset = Some((0, 0)). On the next prepaint
-  (gpui-base-0.9.1/src/input/base/element.rs:981-1015,1057-1059,3737-3745), layout_cursors computes the correct offset
-  to reveal the caret for the new wrapped layout, but element.rs:1057-1059 overwrites it with the stale
-  deferred_scroll_offset ((0, 0)) and then saves last_selected_range = Some(selected_range) and clears
-  deferred_scroll_offset, leaving subsequent frames with selection_changed == false and the caret scrolled out of view.
-  Trigger requires the completed command/ID (up to 256 raw bytes per farhelm-proto/src/direct_agent.rs:822, longer when
-  escaped) to wrap past the composer's row cap (up to 12 rows, or fewer in a short pane via fit_composer at
-  view.rs:3171-3178). Relates to direct_agent/INTERNALS.md R-51AQN ("plain Tab completes the highlighted row with the
-  caret after it"). No runtime execution was performed.
-- Decision: Accepted Q2 per-item recommendation (`discard`, not worth engineering time at this time; Triggering this
-  requires a single slash command name or choice ID long enough to wrap past all visible rows of the editor, the bug
-  lives inside an unvendored third-party text input library whose deferred scroll field is private, and the very next
-  keystroke reveals the caret anyway.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-slash-tab-setting.md
 

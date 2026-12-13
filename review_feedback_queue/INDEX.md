@@ -272,10 +272,6 @@ consequences.
   571096872e replaced in Settings and the product spec (now R-DAWVX); they also cover persistent hosts created with Add
   host.
 
-- [`trailing-antigravity-initial-prompt-after-custom-double-dash.md`](trailing-antigravity-initial-prompt-after-custom-double-dash.md)
-  — An Antigravity launch whose Custom permission words end in `-- <operands>` and that carries an initial prompt passes
-  the prompt after the `--`, so agy treats it as an operand.
-
 - [`trailing-hook-log-parser-drops-identity-pair.md`](trailing-hook-log-parser-drops-identity-pair.md) — Test tooling
   only: the new hook-log reader misreads two kinds of hook line that do name a conversation, and a test now asserts that
   such a line names none.
@@ -291,10 +287,6 @@ consequences.
 - [`trailing-recipe-launch-combined-budget-checked-after-billing.md`](trailing-recipe-launch-combined-budget-checked-after-billing.md)
   — A new sandbox or container launch whose title, initial prompt and command together exceed 64 KiB passes every helm
   check, so the sandbox is created and billed before the supervisor refuses the launch.
-
-- [`trailing-agent-clone-log-comment-cites-removed-note.md`](trailing-agent-clone-log-comment-cites-removed-note.md) —
-  Comment accuracy: the clone dispatch's log comment points to a create note that 443eac14b0 removed, and the two sites
-  now log the asking session differently.
 
 - [`trailing-permanent-yolo-answer-suspended-host-silent-close.md`](trailing-permanent-yolo-answer-suspended-host-silent-close.md)
   — When a sandbox or container host suspends while the YOLO confirmation is open, "Start, and don't ask again on this
@@ -330,10 +322,6 @@ consequences.
 - [`trailing-records-backup-false-rewritten-history-alarm.md`](trailing-records-backup-false-rewritten-history-alarm.md)
   — `records backup` treats any `!` line from `git fetch --porcelain` as a refused rewrite, so a held lock, stale
   `.lock` file or full disk raises a false "rewritten history" alarm.
-
-- [`trailing-records-sync-kill-hides-recreated-log.md`](trailing-records-sync-kill-hides-recreated-log.md) — If the
-  records tool is killed in a narrow window of a sync, a record file the agent had re-created disappears from the slot's
-  working copy and is never restored (it stays under `.git`).
 
 - [`trailing-records-config-parse-error-bypasses-redaction.md`](trailing-records-config-parse-error-bypasses-redaction.md)
   — A small mistake in the records config makes the tool's error quote the offending line, including the repository URL
@@ -419,10 +407,6 @@ consequences.
 - [`trailing-tensorlake-key-clear-close-untested.md`](trailing-tensorlake-key-clear-close-untested.md) — Test gap:
   closing Settings while a Tensorlake key Clear or a failing key Test is out is untested.
 
-- [`trailing-two-tensorlake-keys-close-save-replaces.md`](trailing-two-tensorlake-keys-close-save-replaces.md) — With
-  two different Tensorlake keys typed, saving one and closing now offers Save for the other, with no hint that it
-  replaces the key just saved.
-
 - [`trailing-rotation-driver-echo-matches-menu-row.md`](trailing-rotation-driver-echo-matches-menu-row.md) — Test
   tooling: the rotation drift driver accepts the slash-menu row as the typed command's echo, so Enter can fire on a
   partial or different command.
@@ -442,10 +426,6 @@ consequences.
 - [`trailing-cmd-w-double-tap-test-overstates.md`](trailing-cmd-w-double-tap-test-overstates.md) — Test text: the Cmd+W
   double-tap test claims a second press can never reach the session, but it covers only the moment the tab's close is in
   flight (R-X3S14 and R-PAD9D accept the later Delete).
-
-- [`trailing-second-close-inherits-first-refusal.md`](trailing-second-close-inherits-first-refusal.md) — A second Close
-  pressed while Settings still waits on earlier work re-shows the first press's refused page when that work lands,
-  instead of asking about unsaved changes.
 
 - [`trailing-docs-shots-marks-left-after-failure.md`](trailing-docs-shots-marks-left-after-failure.md) — Maintainer
   tooling: a failed bulk Restart/Replace release-notes shot leaves sessions marked, so later shots can be captured with
@@ -617,9 +597,6 @@ consequences.
 - [`trailing-experimental-selected-color.md`](trailing-experimental-selected-color.md) — A selected experimental agent
   loses its warning color.
 
-- [`trailing-experimental-template-layout.md`](trailing-experimental-template-layout.md) — Large template lists measure
-  each experimental label despite the fixed layout rule. The cost is unmeasured.
-
 - [`trailing-experimental-results-clipped.md`](trailing-experimental-results-clipped.md) — Long experimental template
   names and model IDs can look identical in narrow search results, even on hover.
 
@@ -627,41 +604,20 @@ consequences.
   Cursor summaries can mix the experimental warning with right-to-left text from saved settings (also check retired Grok
   (old) during triage).
 
-- [`trailing-claude-wait-prefix.md`](trailing-claude-wait-prefix.md) — The Claude activity rule omits a special case for
-  lines starting with “Waiting for”. No live misclassification was observed.
-
 - [`trailing-codex-reviewer-drift-control.md`](trailing-codex-reviewer-drift-control.md) — The Codex isolation check
   rejects Guarded launches before it can test isolation.
 
 - [`trailing-cursor-command-resume-rule.md`](trailing-cursor-command-resume-rule.md) — The retirement rule overlooks
   user-written Resume commands saved with Cursor (also check retired Grok (old) during triage).
 
-- [`trailing-cursor-clone-template-approvals.md`](trailing-cursor-clone-template-approvals.md) — A template saved from a
-  cloned Cursor session can omit its Custom approval flags (also check retired Grok (old) during triage).
-
 - [`trailing-cursor-recovery-rule.md`](trailing-cursor-recovery-rule.md) — The recovery rule misses the Replace
   exception for resumable sessions that used Cursor (also check retired Grok (old) during triage).
-
-- [`trailing-cursor-adoption-tests.md`](trailing-cursor-adoption-tests.md) — The Cursor upgrade tests miss the usual
-  saved permission and never check that an adopted command still responds (also check retired Grok (old) during triage).
 
 - [`trailing-cursor-test-real-program.md`](trailing-cursor-test-real-program.md) — A replacement test can start the
   installed Cursor program if shell startup changes the search path (also check retired Grok (old) during triage).
 
-- [`trailing-clear-stale-viewer.md`](trailing-clear-stale-viewer.md) — A viewer still showing the old conversation can
-  change settings or clear the new one.
-
 - [`trailing-clear-setting-reply-lost.md`](trailing-clear-setting-reply-lost.md) — Losing a setting reply can disable
   clearing until the session restarts.
-
-- [`trailing-clear-settings-display.md`](trailing-clear-settings-display.md) — A fresh conversation can still show model
-  and effort choices the agent rejected.
-
-- [`trailing-clear-setting-assumption.md`](trailing-clear-setting-assumption.md) — When the agent omits the current
-  value, clearing can silently select the first model or effort.
-
-- [`trailing-clear-overlong-line.md`](trailing-clear-overlong-line.md) — The runtime can process the tail of an agent
-  message it says it ignored.
 
 - [`trailing-clear-stale-capture.md`](trailing-clear-stale-capture.md) — A late status update can temporarily restore an
   obsolete Restart target and cause a refusal.
@@ -677,12 +633,6 @@ consequences.
 
 - [`trailing-clear-warning-count.md`](trailing-clear-warning-count.md) — The host omits a count when it discards
   nothing.
-
-- [`trailing-cancelled-command-status.md`](trailing-cancelled-command-status.md) — After many tool calls, a cancelled
-  background command can still appear to be running.
-
-- [`trailing-legacy-mid-turn-wait.md`](trailing-legacy-mid-turn-wait.md) — The guidance misses that an already open
-  session can keep waiting indefinitely for background work after upgrade.
 
 - [`trailing-checkpoint-inconsistent-turn.md`](trailing-checkpoint-inconsistent-turn.md) — An inconsistent saved session
   can interrupt recovery in debug builds or replace a turn unexpectedly in release builds.
@@ -704,12 +654,6 @@ consequences.
 
 - [`trailing-clear-stale-restored-note.md`](trailing-clear-stale-restored-note.md) — After a clear, a notice can claim
   the empty editor still contains a recovered prompt.
-
-- [`trailing-slash-setting-identity.md`](trailing-slash-setting-identity.md) — A model or effort choice can switch
-  settings when identifiers or labels repeat or the menu closes.
-
-- [`trailing-slash-unseen-file.md`](trailing-slash-unseen-file.md) — Clicking a command can send a just-uploaded file
-  before its chip appears.
 
 - [`trailing-slash-editor-focus.md`](trailing-slash-editor-focus.md) — Choosing a command from the transcript can leave
   keyboard focus outside the editor.
@@ -741,10 +685,6 @@ consequences.
 - [`trailing-clear-reconnected-warning.md`](trailing-clear-reconnected-warning.md) — After reconnecting, an old refusal
   can say the agent is disconnected beside the Ready cue.
 
-- [`trailing-clear-checkpoint-incomplete.md`](trailing-clear-checkpoint-incomplete.md) — Recovery can accept an
-  inconsistent checkpoint that leaves a clear waiting forever while the agent appears ready. Another malformed
-  checkpoint could repeat the launch prompt. No ordinary writer was found.
-
 - [`trailing-template-switch-custom-flags.md`](trailing-template-switch-custom-flags.md) — A saved template can carry
   one agent’s Custom permission flags into another agent’s command.
 
@@ -754,12 +694,6 @@ consequences.
 
 - [`trailing-experimental-show-all-index.md`](trailing-experimental-show-all-index.md) — When the model list arrives,
   pressing Enter on Show all can select a model and close the list.
-
-- [`trailing-clear-setting-list.md`](trailing-clear-setting-list.md) — Clearing can miss a model beyond the first 64
-  choices or mistake a secondary setting for the main one.
-
-- [`trailing-gap-final-message.md`](trailing-gap-final-message.md) — After an output gap, a complete final response can
-  disappear if the agent closes output without a newline.
 
 - [`trailing-ready-unread-count.md`](trailing-ready-unread-count.md) — A shorter snapshot on reconnect can reduce the
   unread line count even though you have not read those lines. After Restart it can miss subsequent messages too.
@@ -835,9 +769,6 @@ consequences.
 - [`trailing-conflicting-guarded-mode.md`](trailing-conflicting-guarded-mode.md) — A conflicting name and ID can make
   Farhelm flag YOLO and release waiting prompts at once. Actual unguarded work is unconfirmed.
 
-- [`trailing-replay-marker-comment.md`](trailing-replay-marker-comment.md) — The startup test requires a marker to
-  control prompt delivery even though its documentation limits it to display.
-
 - [`trailing-slash-label-handling.md`](trailing-slash-label-handling.md) — The menu delays marking agent labels as
   untrusted until drawing them. No additional unsafe display was found.
 
@@ -863,9 +794,6 @@ consequences.
   session, Enter on a replacement agent can send a template’s first message without showing it (also check retired Grok
   (old) during triage).
 
-- [`trailing-clear-mode-comment.md`](trailing-clear-mode-comment.md) — A code comment overlooks that clearing a
-  conversation can restore permission information lost on restart.
-
 - [`trailing-tunnel-consent-save.md`](trailing-tunnel-consent-save.md) — The tunnel question closes before Allow is
   saved, so a failed save leaves no way to retry in the dialog. The tunnel and prompt rules disagree about when to
   close.
@@ -878,9 +806,6 @@ consequences.
 
 - [`trailing-hidden-slash-dismissal.md`](trailing-hidden-slash-dismissal.md) — Clicking elsewhere while the command menu
   has too little space leaves it open with the old selection when the pane grows.
-
-- [`trailing-slash-caret-scroll.md`](trailing-slash-caret-scroll.md) — If Tab fills more rows than the editor can show,
-  the end of the command and the caret can be out of sight.
 
 - [`trailing-slash-tab-setting.md`](trailing-slash-tab-setting.md) — If an agent command includes a model or effort
   choice in its name, Tab then Enter can change the setting instead of sending the command.
