@@ -1281,7 +1281,7 @@ class ResolutionTest(unittest.TestCase):
         self.assertTrue(text.startswith("spec-for: 1 path -> modules crates/helm\n"), text)
         for heading in ("\nMUST READ IN FULL ", "MUST READ IN FULL: SUMMARIES (the whole `## Summary` section of each)",
                         "DETAILS: read the detail section of every rule your change plausibly touches", "HISTORY:",
-                        "TOTAL MUST-READ SPECS", "(one reviewer's target, 390.6 KB (about 100,000 tokens), applies to "
+                        "TOTAL MUST-READ SPECS", "(one reviewer's target, 253.9 KB (about 65,000 tokens), applies to "
                         "this total only)", "TOTAL NESTED LEGACY SPECS", "TOTAL PROCESS", "TOTAL ALL-IN"):
             self.assertIn(heading, text)
         self.assertRegex(text, r"crates/helm/CONTRACT.md +owner +\d+\.\d KB of \d+\.\d KB")
@@ -1791,7 +1791,7 @@ class ShardingTest(unittest.TestCase):
 
     Past a size threshold the old listing told reviewers to fall back to searching the rest, and in a 2026-12-08
     experiment reviewers under that fallback read only a third to two thirds of the listed text. The maintainer replaced
-    the fallback with sharding: several reviewers of about 100,000 tokens each, each reading the root files and one
+    the fallback with sharding: several reviewers of about 65,000 tokens each, each reading the root files and one
     coherent share in full. These tests pin that the shares cover everything exactly once, never cut a concern, and keep
     related rules together.
     """

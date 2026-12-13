@@ -151,7 +151,7 @@ Sharding
 --------
 
 One spec-compliance reviewer reads the whole must-read set and keeps it in context. The shard target is that reader's
-budget: SHARD_TARGET_TOKENS (100,000 tokens, the maintainer's default) at BYTES_PER_TOKEN, or `--shard-target
+budget: SHARD_TARGET_TOKENS (65,000 tokens, the maintainer's default) at BYTES_PER_TOKEN, or `--shard-target
 TOKENS`. A must-read total within it is one shard. Above it, the set is split into shards, one reviewer each, by
 concern and never by cutting at the byte limit:
 
@@ -274,7 +274,12 @@ KB = 1024
 # One reviewer's reading budget for the spec must-read set (root files plus summaries), in tokens: the maintainer's
 # default for how much spec one spec-compliance reviewer holds in context. A must-read set above it is split into
 # shards, one reviewer each (see "Sharding" in the module docstring); `--shard-target` overrides it for one run.
-SHARD_TARGET_TOKENS = 100_000
+# Sized below the 100,000-token original default because a reviewer's peak context runs ~3-3.5x its spec must-read
+# total once the review instructions, plan, diff, detail sections, code reads and tool turns accumulate: at 100,000
+# tokens, full shards hit Claude Code's ~355k-365k compaction cliff mid-review and had to re-read the must-read set.
+# 65,000 tokens (~253.9 KB) keeps full shards well below that cliff (even when an unsharded listing also carries
+# `crates/terminal-host/SPEC.md`) while keeping product parts in one shard and avoiding over-target atomic concerns.
+SHARD_TARGET_TOKENS = 65_000
 # Bytes per token of spec text, to turn the token budget into the byte sizes everything else here measures. Measured on
 # the spec tree on 2026-12-08: a 626 KB listing came to about 160,000 tokens. Approximate by design: shards are whole
 # concerns, so their sizes miss the target by far more than this conversion's error.
