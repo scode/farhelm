@@ -2836,72 +2836,97 @@ text (`plans/.agents/executing.md`, step 10).
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-13 (claim 4099dd).
+### 2026-12-13: answer to a blocked question
 
-### R-7NVTN: the wording you approved puts three mechanisms on the wrong side of its date. Keep it, or reword?
+The question, as the executor put it:
 
-Everything else in this plan is built, reviewed and pushed (14 draft PRs, #5368 to #5385). This one question about one
-rule holds up delivery.
+> Blocked on 2026-12-13 (claim 4099dd).
+>
+> ### R-7NVTN: the wording you approved puts three mechanisms on the wrong side of its date. Keep it, or reword?
+>
+> Everything else in this plan is built, reviewed and pushed (14 draft PRs, #5368 to #5385). This one question about one
+> rule holds up delivery.
+>
+> #### Background
+>
+> R-7NVTN is the root rule that says the product gets no new start-up sweep for crash leftovers and no new cross-process
+> locking without your approval for the specific case. Its detail lists the mechanisms that are allowed anyway. A review
+> finding said that list was incomplete. At planning you chose to scope it: mechanisms that existed before the policy
+> are named as "pre-existing", and only additions since the policy are listed as approved. You then approved this
+> wording word for word, and PR 04 (#5372) carries it unchanged. The summary line ends "(pre-existing mechanisms and
+> post-policy approvals in detail)", and the detail says:
+>
+>> Pre-existing start-up cleanups and inter-process locks already specified by module contracts before this policy was
+>> adopted (2026-10-20) — attachment reconciliation, repository-cache sweeps and flocks, spare-claim and leftover
+>> build-artifact cleanup, archived-checkout trash startup recovery, vanished-session launch-spec cleanup, and the
+>> supervisor state-directory and installation locks — remain in place and are not violations (see also R-CH45P).
+>> Approved since the policy, as start-up sweeps: the terminal-host startup reclaim (R-AVBFC), [...] the installer's
+>> clearing of a killed run's staging and trash folders at its next run (R-1172X), [...]
+>
+> #### What execution found
+>
+> The rule has one date, 2026-10-20, and three mechanisms sit on the wrong side of it:
+>
+> - The installer's cleanup of a killed run's staging and trash folders (R-1172X) is listed as approved since the
+>   policy. You approved it on 2026-10-11, nine days before.
+> - Spare-claim and leftover build-artifact cleanup landed on 2026-10-21, and archived-checkout trash startup recovery
+>   on 2026-11-07. Both came after the policy, with no case approval recorded, but the rule calls them pre-existing.
+>
+> The "pre-existing" list is also not complete. Reviews found older module-owned start-up cleanups and locks it does not
+> name, among them the helm's state-directory lock (R-KRH2Q, R-FXRS8), the snapshots-folder cleanup (R-151MA), the
+> ending of the old tmux server (R-ABT0Q), another start-up cleanup (R-VCHS6) and the Claude trust lock (R-EW2HJ).
+> Nothing contradicts them, but a reader takes the list as complete.
+>
+> PR 04 noted the date problem in the spec history entry it adds, but kept your approved text, because changing the
+> wording of an approval-gated root rule is your call. The final spec review says the rule should not ship knowingly
+> wrong without your decision. None of the options below changes which existing mechanisms are allowed.
+>
+> #### Options
+>
+> - **A. Keep the approved wording.** The rule ships as approved and the history entry records that the split is
+>   inexact. A reader who trusts the rule over the history puts those three mechanisms on the wrong side of the policy
+>   date, and the spec tool keeps flagging "(2026-10-20)" as a history word in a live rule.
+> - **B. Reword without dates, keeping the limit.** In the detail, replace "Pre-existing start-up cleanups and
+>   inter-process locks already specified by module contracts before this policy was adopted (2026-10-20) — [list] —
+>   remain in place and are not violations (see also R-CH45P)." with "Start-up cleanups and inter-process locks that
+>   module contracts already specify — such as [the same list] — remain in place and are not violations (see also
+>   R-CH45P); adding a new one, or widening one, still needs approval for that case.", and replace "Approved since the
+>   policy, as start-up sweeps:" with "Approved case by case, as start-up sweeps:". In the summary, replace
+>   "(pre-existing mechanisms and post-policy approvals in detail)" with "(existing module-owned mechanisms and
+>   case-by-case approvals in detail)". The approved list stays exactly as it is, and the history entry keeps the real
+>   dates and the 2026-10-20 policy date. The cost: "already specify" no longer says when, so whether a mechanism was
+>   there before the policy lives only in the history, and the two cleanups that came after the policy without a case
+>   approval are covered by the module-owned list rather than called out.
+> - **C. Move the three mechanisms across the date.** That is two moves: the installer's cleanup (R-1172X) into the
+>   pre-existing list, and spare-claim, build-artifact and trash recovery into the approved list. The dates would then
+>   be right, but choosing C means giving those case approvals now, after the fact.
+>
+> #### Recommendation
+>
+> B. It makes the rule true without changing what it allows, keeps new mechanisms behind your approval, makes the first
+> list examples so the unnamed older ones are not read as violations, follows the planning review's suggestion to keep
+> the policy date in the history rather than the rule, and clears the warning. Answer with A, B (or B in your own
+> words), or something else.
 
-#### Background
+The maintainer's answer:
 
-R-7NVTN is the root rule that says the product gets no new start-up sweep for crash leftovers and no new cross-process
-locking without your approval for the specific case. Its detail lists the mechanisms that are allowed anyway. A review
-finding said that list was incomplete. At planning you chose to scope it: mechanisms that existed before the policy are
-named as "pre-existing", and only additions since the policy are listed as approved. You then approved this wording word
-for word, and PR 04 (#5372) carries it unchanged. The summary line ends "(pre-existing mechanisms and post-policy
-approvals in detail)", and the detail says:
+The landing monitor answered this block on your behalf, under `plans/.agents/landing.md`, "Answering blocks". A later
+change of mind is a follow-up, not a reason to stop the plan.
 
-> Pre-existing start-up cleanups and inter-process locks already specified by module contracts before this policy was
-> adopted (2026-10-20) — attachment reconciliation, repository-cache sweeps and flocks, spare-claim and leftover
-> build-artifact cleanup, archived-checkout trash startup recovery, vanished-session launch-spec cleanup, and the
-> supervisor state-directory and installation locks — remain in place and are not violations (see also R-CH45P).
-> Approved since the policy, as start-up sweeps: the terminal-host startup reclaim (R-AVBFC), [...] the installer's
-> clearing of a killed run's staging and trash folders at its next run (R-1172X), [...]
+Decision: **A. Keep the approved wording.** Ship R-7NVTN in PR 04 exactly as the maintainer approved it at planning,
+with the history entry PR 04 already adds recording that the date split is inexact (the installer's cleanup, R-1172X,
+was approved nine days before the policy date; spare-claim and build-artifact cleanup and archived-checkout trash
+recovery came after it). Do not reword the rule in this plan, and finish and deliver the stack.
 
-#### What execution found
+Why A rather than the recommended B: R-7NVTN is a root rule that makes the maintainer's approval a condition for
+specific cases, so changing its wording needs the maintainer's own explicit decision, which the monitor cannot give on
+their behalf. A is the text the maintainer already approved word for word, so it needs no new approval. None of the
+options changes which mechanisms are allowed, so shipping A changes no product behavior; it only leaves a known
+inaccuracy in which side of the policy date three mechanisms sit on, which the history entry spells out. Options B and C
+are recorded as a decision for the maintainer to revisit, in TODO.md's "Plan decisions to revisit".
 
-The rule has one date, 2026-10-20, and three mechanisms sit on the wrong side of it:
-
-- The installer's cleanup of a killed run's staging and trash folders (R-1172X) is listed as approved since the policy.
-  You approved it on 2026-10-11, nine days before.
-- Spare-claim and leftover build-artifact cleanup landed on 2026-10-21, and archived-checkout trash startup recovery on
-  2026-11-07. Both came after the policy, with no case approval recorded, but the rule calls them pre-existing.
-
-The "pre-existing" list is also not complete. Reviews found older module-owned start-up cleanups and locks it does not
-name, among them the helm's state-directory lock (R-KRH2Q, R-FXRS8), the snapshots-folder cleanup (R-151MA), the ending
-of the old tmux server (R-ABT0Q), another start-up cleanup (R-VCHS6) and the Claude trust lock (R-EW2HJ). Nothing
-contradicts them, but a reader takes the list as complete.
-
-PR 04 noted the date problem in the spec history entry it adds, but kept your approved text, because changing the
-wording of an approval-gated root rule is your call. The final spec review says the rule should not ship knowingly wrong
-without your decision. None of the options below changes which existing mechanisms are allowed.
-
-#### Options
-
-- **A. Keep the approved wording.** The rule ships as approved and the history entry records that the split is inexact.
-  A reader who trusts the rule over the history puts those three mechanisms on the wrong side of the policy date, and
-  the spec tool keeps flagging "(2026-10-20)" as a history word in a live rule.
-- **B. Reword without dates, keeping the limit.** In the detail, replace "Pre-existing start-up cleanups and
-  inter-process locks already specified by module contracts before this policy was adopted (2026-10-20) — [list] —
-  remain in place and are not violations (see also R-CH45P)." with "Start-up cleanups and inter-process locks that
-  module contracts already specify — such as [the same list] — remain in place and are not violations (see also
-  R-CH45P); adding a new one, or widening one, still needs approval for that case.", and replace "Approved since the
-  policy, as start-up sweeps:" with "Approved case by case, as start-up sweeps:". In the summary, replace "(pre-existing
-  mechanisms and post-policy approvals in detail)" with "(existing module-owned mechanisms and case-by-case approvals in
-  detail)". The approved list stays exactly as it is, and the history entry keeps the real dates and the 2026-10-20
-  policy date. The cost: "already specify" no longer says when, so whether a mechanism was there before the policy lives
-  only in the history, and the two cleanups that came after the policy without a case approval are covered by the
-  module-owned list rather than called out.
-- **C. Move the three mechanisms across the date.** That is two moves: the installer's cleanup (R-1172X) into the
-  pre-existing list, and spare-claim, build-artifact and trash recovery into the approved list. The dates would then be
-  right, but choosing C means giving those case approvals now, after the fact.
-
-#### Recommendation
-
-B. It makes the rule true without changing what it allows, keeps new mechanisms behind your approval, makes the first
-list examples so the unnamed older ones are not read as violations, follows the planning review's suggestion to keep the
-policy date in the history rather than the rule, and clears the warning. Answer with A, B (or B in your own words), or
-something else.
+For the report: say that R-7NVTN shipped with the approved wording at the landing monitor's direction, name the three
+mechanisms on the wrong side of the date and the incomplete "pre-existing" list, and point to the revisit entry. The
+spec tool's history-word warning about "(2026-10-20)" in the live rule is expected and is not a reason to block again.
