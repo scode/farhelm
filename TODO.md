@@ -31,6 +31,30 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Plan decisions to revisit
 
+- **Revisit accepting that an Antigravity drawer's fold choice can reset or move to another call after lost output.** On
+  2026-12-13 the landing monitor answered the `permission-request-integrity` plan's landing block on your behalf. A tool
+  call's drawer you folded or opened can go back to its default, or pass its state to another call, when the process
+  that keeps the agent running discarded output while nothing was attached and the supervisor then stopped twice within
+  about two seconds. The monitor accepted it as a known limitation (R-W4Y0S, R-Q76YA, R-5B6V2); approvals are
+  unaffected. The alternative was sending the plan back to number calls by their position in the agent's output. Plan:
+  `plans/queue/permission-request-integrity.md`.
+
+- **Revisit accepting a one-time jump under a scrolled-up reader when a replayed Antigravity conversation becomes
+  ready.** On 2026-12-13 the landing monitor answered the `permission-request-integrity` plan's landing block on your
+  behalf. When Restart or starting a saved conversation by name replays one that ends with a read, search, fetch or
+  thinking step the earlier run left running, Farhelm reports it cancelled and folds its drawer in the step that makes
+  the agent ready, so the rows under a reader scrolled up above it move up once. The monitor accepted it as a known
+  limitation (R-Q76YA). The alternative was making the scroll anchoring account for that fold, or reporting the
+  cancellation as a separate update. Plan: `plans/queue/permission-request-integrity.md`.
+
+- **Revisit accepting that calls in an Antigravity session saved by an older build can lose their link to the agent's
+  later messages.** On 2026-12-13 the landing monitor answered the `permission-request-integrity` plan's landing block
+  on your behalf. After an update, a call still running whose real agent ID happens to look like the made-up IDs older
+  builds used (`id-` and 24 hex digits) no longer matches the agent's later messages, and a permission request about it
+  is turned down with a warning; a call that had already ended ignores late messages. The monitor accepted it as a known
+  limitation (R-AE47K). The alternative was a different matching rule for sessions saved by older builds. Plan:
+  `plans/queue/permission-request-integrity.md`.
+
 - **Revisit recording no seen-mark time while a session's host is unreachable.** On 2026-12-13 the landing monitor
   answered the `notifications-and-activity-status` plan's block on your behalf. The approved fix for the unseen dot
   turning on for already-seen output stamps every seen mark with the helm's clock time, but the helm has not seen a
