@@ -8,7 +8,7 @@
 
 ## The goal
 
-Execute the 10 triaged review-feedback outcome(s) listed below from `TRIAGE_OUTCOMES.md` in accordance with
+Execute the 9 triaged review-feedback outcome(s) listed below from `TRIAGE_OUTCOMES.md` in accordance with
 `review_feedback_queue/.agents/execute-outcomes.md`, "Execute triage outcomes": **one reviewable commit, bookmark, and
 draft PR per outcome** in a single linear stack.
 
@@ -51,8 +51,6 @@ Planned stack (one draft PR per outcome):
 9. PR 09 (`plan/direct-agent-supervisor-lifecycle/09-direct-agent-supervisor-tab`): `TRIAGE_OUTCOMES.md` heading
    `## trailing-direct-agent-supervisor-tab-restart-lock-bugs.md`
    (`review_feedback_queue/trailing-direct-agent-supervisor-tab-restart-lock-bugs.md`)
-10. PR 10 (`plan/direct-agent-supervisor-lifecycle/10-restart-link-recheck`): `TRIAGE_OUTCOMES.md` heading
-    `## trailing-restart-link-recheck.md` (`review_feedback_queue/trailing-restart-link-recheck.md`)
 
 ### Acceptance criteria and execution complexity gate
 
@@ -503,56 +501,6 @@ independent reviewers can check every implementation choice against the original
   entry.
 - Execution: pending.
 
-#### PR 10: `trailing-restart-link-recheck.md`
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (`04a8d5a68`). `crates/farhelm-supervisor/src/direct_agent/INTERNALS.md` `R-BQ832`
-  (lines 138-149) states in so many words (no `open-question:`): "Refusals come before anything stops: a switch between
-  a directly integrated agent and a terminal agent, and a runtime that cannot tell whether its agent runs. One still
-  connecting or reconnecting is refused with \"try again shortly\", as Stop refuses it... One that has stopped retrying
-  its host is refused with or without consent, sweeping nothing and leaving the host untouched (R-HADPJ), and the
-  refusal names only what the user can do about the cause." Current code in
-  `crates/farhelm-supervisor/src/service/core/direct_agents.rs:1714-1769` contradicts this: 1.
-  `direct_restart_may_stop(old_status.as_ref())?` is called once at line 1733 before async directory checks
-  (`ensure_cwd_usable`, `ensure_cwd_identity`) and store access (`session_token`) at lines 1735-1748. 2. During those
-  awaits, connection loss (`runtime.rs:2263` -> `1966-1975`) or an unusable host (`runtime.rs:1953-1961`) publishes
-  `Link::Unavailable` while keeping the earlier caught-up `core` installed with `replaying == false`. 3. At line 1757,
-  Restart re-samples `link = old.as_ref().map(|old| old.status().link)` and passes it to `restart_carry`
-  (`direct_agents.rs:367-411`), which ONLY inspects `link` when `run.replaying` is true (line 378). When `replaying` is
-  false, `restart_carry` ignores `Link::Unavailable` / `Link::Connecting` / `Link::Closed` and returns
-  `Ok(run.transcript)`, proceeding to `detach_for_restart`, `old.close()`, and `sweep_before_direct_restart` (lines
-  1766-1829). Not covered by `plans/queue/agent-run-cleanup.md` PR 06
-  (`trailing-direct-agent-restart-drops-consent-recheck.md`), whose acceptance criteria only require rechecking working
-  consent (`R-2AHS7`/`R-BB0YW`) and do not require re-enforcing `R-BQ832`'s link availability refusal (which applies
-  even WITH stop consent or when `Stopped::NewerCheckpoint` holds under `R-HADPJ`). (Note: both fixes touch
-  `restart_direct_session`, so execution should coordinate cleanly with `agent-run-cleanup.md` PR 06.) Meets all three
-  conditions of `clearly_settled`: `R-BQ832` explicitly requires refusing connecting/reconnecting/stopped-retrying
-  runtimes before stopping anything, code contradicts it on the second status sample, and calling
-  `direct_restart_may_stop` on the freshly read status right before detaching/closing follows directly with no design
-  choice or spec change. Bucket note: kept `other` for the narrow async timing window, with `could_be_highest: true`
-  surfaced because proceeding after losing host visibility risks stopping an agent that started working without consent
-  or stopping a host now owned by a newer Farhelm (`R-HADPJ`). Basis: Clearly settled under
-  `crates/farhelm-supervisor/src/direct_agent/INTERNALS.md` `R-BQ832` (no `open-question:`): "Refusals come before
-  anything stops: ... a runtime that cannot tell whether its agent runs. One still connecting or reconnecting is refused
-  with \"try again shortly\", as Stop refuses it ... One that has stopped retrying its host is refused with or without
-  consent, sweeping nothing and leaving the host untouched (R-HADPJ)". Current code in
-  `crates/farhelm-supervisor/src/service/core/direct_agents.rs:378-410, 1756-1769` samples `old.status().link` before
-  detaching/closing but skips checking it unless `run.replaying` is true. Re-running `direct_restart_may_stop` on the
-  fresh status fixes this directly with no design choice or spec change. Not covered by
-  `plans/queue/agent-run-cleanup.md` PR 06, which only specifies rechecking working consent (`R-2AHS7`/`R-BB0YW`).
-- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
-  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
-- Completion criteria: In `crates/farhelm-supervisor/src/service/core/direct_agents.rs` (`restart_direct_session`),
-  re-read the runtime's full `DirectStatus` right before detaching viewers and closing the old runtime (alongside
-  `carried_run`), and enforce `direct_restart_may_stop` on that fresh status so `Link::Connecting`, `Link::Unavailable`
-  (both retrying and `stopped: Some(_)`), and `Link::Closed` are refused per `R-BQ832` even when `run.replaying` is
-  false and even with `stop_if_running: true`. Add a focused regression test covering connection loss during Restart's
-  pre-detach checks while a caught-up core remains installed. Size gate: block and return to the maintainer if the diff
-  exceeds about 100 lines (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`, queue removal, and changelog
-  fragment). If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
-  explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
-
 ## Implementation outline and requirement sources
 
 Keep the three requirement sources below distinct during execution and review:
@@ -615,9 +563,7 @@ sub-items 3-5. PR 09: Bounded wait on direct.subscribe_status() for Link::Connec
 service/core.rs::open_tab:14665,14691-14704; move !self.hosts_stopping() and start_direct_runtime inside
 self.sessions.lock().await in reopen_previous_runtime and publish_ambiguous_direct_restart; validate conversation IDs
 with accepts_stored_conversation/accepts_reported_conversation in agent_kind/mod.rs::restart_offer and
-direct_agents.rs::restart_direct_session (leaving direct_agent/acp.rs::opened intact). PR 10: Re-read old.status()
-alongside carried_run() at the pre-detach handoff point added by agent-run-cleanup.md PR 06 in
-direct_agents.rs::restart_direct_session and enforce direct_restart_may_stop(fresh_status.as_ref())?.
+direct_agents.rs::restart_direct_session (leaving direct_agent/acp.rs::opened intact).
 
 ## Scope reassessment
 
@@ -1262,7 +1208,7 @@ maintainer-approved below was approved verbatim by the maintainer on 2026-12-13.
 
 ### Concern checklist answers
 
-- **R-3BX7G (supervisor wire):** No. None of PR 01-10 changes any helm-supervisor control message, framing, hello
+- **R-3BX7G (supervisor wire):** No. None of PR 01-09 changes any helm-supervisor control message, framing, hello
   negotiation, grid or direct-agent stream format, or SessionLaunch wire type.
 - **R-6D400 (terminal and agent host wire):** Yes (client-side compliance fix; no host wire, tag, or checkpoint format
   change). PR 07 switches end_unreported_host to the fixed version-1 lifecycle codec (R-6Z86Z) and fixes
@@ -1278,9 +1224,8 @@ maintainer-approved below was approved verbatim by the maintainer on 2026-12-13.
 - **R-QMPWJ (running sessions):** Yes (hardens compatibility with older/newer running agent hosts and stored
   conversations). PR 05 stops keep-version inheriting direct-agent protocol pipes; PR 06 fails closed on newer-version
   launch records and keeps R-3PDFZ/R-S3JXN intact; PR 07 fixes Mac shutdown hold waits and uses the permanent version-1
-  lifecycle codec (R-6Z86Z); PR 09 rejects invalid stored conversation IDs while keeping valid ones resumable; PR 10
-  re-checks link state so a host owned by a newer Farhelm (R-HADPJ) is never stopped. Caught by automatic trigger
-  running-sessions.
+  lifecycle codec (R-6Z86Z); PR 09 rejects invalid stored conversation IDs while keeping valid ones resumable. Caught by
+  automatic trigger running-sessions.
 - **R-C5698 (installer and updater layout):** No. PR 05 and PR 07 operate inside the existing Mac session-hold mechanism
   without changing the bundle layout, forwarder, Running record, installer, updater, or uninstall contracts (verified
   against installation/CONTRACT.md and its three dependents).
@@ -1299,8 +1244,8 @@ maintainer-approved below was approved verbatim by the maintainer on 2026-12-13.
   cleanly.
 - **Outbound connection, credential flow, trust decision, or destructive action:** Yes (destructive action: PR 01 adds
   verified process signaling fallback for stopped/wedged agent hosts on unconditional Delete, keeping tag-refusal guards
-  R-EEMBV/R-HADPJ intact; PR 04 and PR 10 tighten destructive Restart guards). No outbound connection, credential flow,
-  or trust relaxation. Caught by routing.
+  R-EEMBV/R-HADPJ intact; PR 04 tightens destructive Restart guards). No outbound connection, credential flow, or trust
+  relaxation. Caught by routing.
 - **Per-harness or per-provider branch outside AGENTS.md Code rules:** No. PR 09 moves direct-agent conversation
   validation into exhaustive per-harness dispatch in crates/farhelm-supervisor/src/agent_kind/mod.rs (R-48XTJ); all
   other PRs branch on StreamKind / entry.direct / host flavor, never individual harnesses or providers.
