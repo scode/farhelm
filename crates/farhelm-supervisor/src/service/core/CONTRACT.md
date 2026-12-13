@@ -79,8 +79,9 @@ admission decides is in this module's `INTERNALS.md`.
   withdrawn for its current run binds only Restarts of that launch, named or not: R-A6JEC).
 - R-AB6EZ: A resume command must contain `{conversation}`; a legacy session that stored one without it keeps it, but it
   is never run.
-- R-CMP9H: Ordinary restarts that resume keep the captured identity, its source and its ownership version; only the OMP
-  launch-provenance columns clear (a fresh Claude start clears the capture too, R-XV9Y4).
+- R-CMP9H: Ordinary restarts that resume keep the captured identity, its source and its ownership version;
+  launch-provenance columns clear, among them the shared report pin (`codex_report_pin`) and OMP's reporter asset and
+  launch program (a fresh Claude start clears the capture too, R-XV9Y4).
 - R-W4EKP: Plain Restart and capture use the saved custom-agent launch, even after the helm edits or deletes its
   registration.
 - R-JVJKA: The Claude saved-transcript check assumes the supervisor sees Claude's filesystem; a home-remapping wrapper
@@ -288,7 +289,7 @@ enforced_by: review
 
 ### R-CMP9H: What an ordinary restart keeps
 
-Why: the OMP provenance columns describe the launch, not the conversation.
+Why: the report pin and OMP provenance columns describe the launch process, not the conversation.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::a_resume_relaunch_keeps_the_identity_the_agent_reported,

@@ -131,9 +131,9 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_
 ### R-6EKEX: Unusable hosts get an unavailable handle
 
 At reload the causes are no answer, another protocol version, busy, a tag this build cannot read, a tag naming another
-launch, a socket directory that cannot be scanned, or a launch record that cannot be read. Such a host is left as it is.
-The session holds a handle that answers as unavailable, never as no terminal, and that handle records nothing durable,
-not even a launch sentinel, also in later observations.
+launch, a running child whose process cannot be read to pin, a socket directory that cannot be scanned, or a launch
+record that cannot be read. Such a host is left as it is. The session holds a handle that answers as unavailable, never
+as no terminal, and that handle records nothing durable, not even a launch sentinel, also in later observations.
 
 R-NNGTQ allows an unconditional Delete to end the host. A Delete requiring only that no tabs be open can end an
 unreadable main terminal through its adopted runtime and pinned host identity. For a main placeholder after reload or a

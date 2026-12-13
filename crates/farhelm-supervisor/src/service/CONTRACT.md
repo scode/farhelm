@@ -102,8 +102,8 @@ this module implements.
   version mismatch.
 - R-TNCXY: With the same protocol, a supervisor refusing a different helm returns `helm_owner_refusal` with the owner's
   tag, whether it is connected, its last accepted host hello's time and an opaque ownership revision.
-- R-0FP2B: The supervisor database (version 36) holds the owner record, left empty on upgrade; provisioning probes never
-  populate it.
+- R-0FP2B: The supervisor database (since schema 36) holds the owner record, left empty on upgrade; provisioning probes
+  never populate it.
 - R-J9RA4: A known host's helm includes the recorded host identity in its hello; a takeover hello must match both that
   identity and the owner revision the user approved.
 - R-Q8FVZ: The supervisor assigns a new owner revision on every ownership change, so one approval cannot be spent on a

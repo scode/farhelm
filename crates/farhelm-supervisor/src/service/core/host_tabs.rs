@@ -85,8 +85,9 @@
 //! is settled by the rules a retried create uses: a start its supervisor
 //! did not finish may still bring its host up, during the scan or after it,
 //! and that host is adopted rather than left running unseen. The settles
-//! run all at once, so a reload pays for the slowest (about twenty seconds
-//! for a first stage that never finishes), not for their sum. Tab records of sessions the
+//! run all at once, so a reload pays for the slowest (for a first stage that
+//! never finishes, about twenty seconds normally and longer when
+//! process-table reads stall, R-NCAFY), not for their sum. Tab records of sessions the
 //! store no longer holds are left for the startup reclaim of orphaned hosts
 //! (`host_reclaim`), which `serve` runs once both reloads are done, and which
 //! leaves their hosts running (the records keep those sessions known) and

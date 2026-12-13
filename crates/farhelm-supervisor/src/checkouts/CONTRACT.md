@@ -257,8 +257,8 @@ enforced_by: review
 
 ### R-JT6BN: When the archive rename fails
 
-Beyond R-74JV4: an outright refusal is no support for a no-replace rename (as on NFS, CIFS and some FUSE mounts), or a
-cross-device, permission or read-only refusal; it moves nothing.
+Beyond R-74JV4: an outright refusal is no support for a no-replace rename (as on NFS, CIFS and some FUSE mounts), a
+destination path too long (`ENAMETOOLONG`), or a cross-device, permission or read-only refusal; it moves nothing.
 
 Why: on a network filesystem the move may have happened even though its reply was lost.
 

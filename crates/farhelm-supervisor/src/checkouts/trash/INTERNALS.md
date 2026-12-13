@@ -17,8 +17,8 @@ descriptor budget.
 
 - R-EMGAH: The trash acts only on retired working-copy rows with a recorded archive destination, opening root and
   archive without following final symlinks and traversing relative to those handles.
-- R-F8MHP: Recursive deletion lives only in the trash module, so the checkout registry keeps its rule of never removing
-  recursively.
+- R-F8MHP: Recursive deletion of managed checkouts and archives lives in the trash module, so the checkout registry
+  keeps its rule of never removing recursively (the repository cache's sweep removes its own leftovers, R-PVFKG).
 - R-K8W3M: Accepted platform limit: a final POSIX `rmdir` is name-based and removes only an empty directory; an opened
   subtree moved during cleanup remains the object traversed.
 
@@ -85,8 +85,10 @@ test:crates/farhelm-supervisor/src/checkout_trash.rs::removal_uses_the_verified_
 
 ### R-F8MHP: Recursive deletion stays here
 
-Recursive deletion lives in the trash module, so that the checkout registry (`working_copies`) keeps its rule of never
-removing recursively.
+Recursive deletion of managed checkouts and archives lives in the trash module, so that the checkout registry
+(`working_copies`) keeps its rule of never removing recursively. The repository cache's sweep removes its own leftovers
+(unselected generations, staged selector leftovers and legacy `.git.trash` directories) itself, under the cache's lock
+(R-PVFKG).
 
 enforced_by: review
 

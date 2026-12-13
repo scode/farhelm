@@ -141,11 +141,13 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
   live means attributable, not adoptable.
 - R-2BWZ4: Unavailable hosts (may run, but cannot be used or attributed) are left alone: never orphans, their sockets
   never removed.
-- R-T7MEZ: Only gone sockets' files may be removed, and removal re-judges goneness and the file's identity at the moment
-  of removal; anything unsettled keeps the file.
-- R-QGEBR: Socket-file removal runs only in the supervisor holding the state directory's lock, never concurrently with
-  its own spawns there.
-- R-3CPK9: When to remove gone sockets is the startup reclaim's policy, not discovery's.
+- R-T7MEZ: In a running supervisor, only gone sockets' files may be removed, re-judging goneness and file identity at
+  removal and keeping anything unsettled (`stop-terminal-hosts` uses R-MF7C8 instead).
+- R-QGEBR: Discovery socket-file removal runs only in the supervisor holding the state directory's lock, never
+  concurrently with its own spawns there (`stop-terminal-hosts` runs without a lock per R-YMW5B).
+- R-3CPK9: Discovery never decides to remove a gone socket: in a running supervisor the startup reclaim does for what
+  its scan finds and a path that ends a host does for that host's socket (R-JNRMR); `stop-terminal-hosts` removes
+  unserved sockets on its own path (R-MF7C8).
 - R-35HDX: Discovery skips entries that are not sockets and never touches them.
 - R-SS40A: Lookups find an agent's terminal host by launch generation (duplicates are an error, never a guess) and tab
   hosts in creation order; finding nothing proves no host only if nothing was unavailable.
@@ -471,12 +473,13 @@ enforced_by: test:registry/tests.rs::a_mixed_directory_is_sorted_into_its_classe
 
 ### R-T7MEZ: Removing a gone socket's file
 
-Gone sockets are the ones nothing listens on, by the client's rules (R-ESHTV, R-HQRVS), and are the only ones whose
-files may be removed. The removal does not trust the scan, nor the file's device and inode, which a socket bound after
-the old file was unlinked can reuse: at removal it judges the socket gone again (plain connections without `Hello`
-refused for the whole refusal window, then no live process naming the socket on its command line, which also covers a
-host between its `bind` and its `listen`), and only then unlinks the file, if it still has the identity the scan listed.
-Anything it cannot settle (a failed or slow process search) keeps the file.
+Inside a running supervisor, gone sockets are the ones nothing listens on, by the client's rules (R-ESHTV, R-HQRVS), and
+are the only ones whose files may be removed, whichever path removes them. The removal does not trust the scan, nor the
+file's device and inode, which a socket bound after the old file was unlinked can reuse: at removal it judges the socket
+gone again (plain connections without `Hello` refused for the whole refusal window, then no live process naming the
+socket on its command line, which also covers a host between its `bind` and its `listen`), and only then unlinks the
+file, if it still has the identity the scan listed. Anything it cannot settle (a failed or slow process search) keeps
+the file.
 
 enforced_by: test:registry/tests.rs::a_gone_socket_is_removed_while_it_is_still_gone,
 test:registry/tests.rs::a_listening_socket_with_the_old_inode_is_never_removed,
@@ -486,13 +489,18 @@ test:registry/tests.rs::a_socket_a_process_names_is_never_removed
 
 What remains is the moment between that check and the unlink; it is closed by a precondition, not a mechanism: removal
 runs only in the supervisor holding the state directory's lock, never concurrently with one of its own spawns in that
-directory.
+directory. `stop-terminal-hosts` takes no lock (R-YMW5B) and removes a stopped host's leftover socket on its own terms
+(R-MF7C8).
 
 enforced_by: review
 
-### R-3CPK9: Removal policy is the reclaim's
+### R-3CPK9: Discovery does not decide removal
 
-When to remove gone sockets is the startup reclaim's policy, not discovery's.
+Discovery reports gone sockets and removes none on its own. In a running supervisor, the startup reclaim decides when to
+remove the gone sockets its scan finds, and a path that ends a host (such as a create, Restart, closing a tab or a
+failed tab open, ending a direct agent, Delete, or reload's ending of a superseded host, R-SC37A) removes that host's
+socket once it is gone (R-JNRMR); every such removal follows R-T7MEZ. `stop-terminal-hosts` removes unserved sockets on
+its own path (R-MF7C8).
 
 enforced_by: review
 

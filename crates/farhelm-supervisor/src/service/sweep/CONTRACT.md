@@ -126,8 +126,8 @@ behind these promises are in this module's INTERNALS.
 
 **Environment Delete and the seal**
 
-- R-HGZ4T: A user's Delete of an environment session is `ControlMsg::DeleteSessionOrSeal` (protocol 76), accepted only
-  from the helm's full-authority connection.
+- R-HGZ4T: A user's Delete of an environment session is `ControlMsg::DeleteSessionOrSeal` (protocol 76), accepted on a
+  full-authority connection and refused on session-authenticated connections.
 - R-Z0BR3: If admission exceeds its budget the busy environment gets a "nothing was deleted" `Conflict`; lookup,
   preflight and the seal decision come after that bound.
 - R-YNYEV: A sealed supervisor answers `Sealed` to any such request; an unsealed one that lacks the session answers
@@ -332,9 +332,10 @@ enforced_by: review
 ### R-1P2ZG: Undeletable until a person acts
 
 Known gap: these keep a session undeletable until a person deals with them: a record that cannot be read or decoded; a
-record whose socket serves another terminal's host; a recorded host whose process is not known, whose command line the
-verified signal rejects (it does not end with `--socket` and that socket's path), or that survives SIGKILL; and a
-recorded host whose child runs but cannot be read to pin it.
+record whose socket serves another terminal's host; an unrecorded startup placeholder whose socket is served by an
+unexpected host (R-DMQQK); a recorded host whose process is not known, whose command line the verified signal rejects
+(it does not end with `--socket` and that socket's path), or that survives SIGKILL; and a recorded host whose child runs
+but cannot be read to pin it.
 
 Even where unconditional Delete could end a known process, the app's Delete or Replace showing no tabs can keep refusing
 while a recorded host is unreadable (R-JTD92, R-9BG71). This includes a main placeholder after a supervisor restart.
