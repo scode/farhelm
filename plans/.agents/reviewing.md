@@ -68,8 +68,8 @@ Act on each submission:
 - an "approve" pick is an approval (`queue approve`, as the approve item in this section says;
   `scripts/plans-landing/landing.py approve` runs it for several plans in a row from a plain git clone);
 - a comment with an instruction is that instruction, whether or not "approve" is selected: a follow-up, a TODO.md entry
-  (in the bucket `plans/AGENTS.md`, "Follow-up TODO entries", names), a question to answer, or anything else it asks
-  for;
+  (in the bucket `plans/AGENTS.md`, "Follow-up TODO entries", names, unless the maintainer names another), a spec or
+  review-queue edit, a question to answer, or anything else it asks for;
 - an unselected report without a comment means the maintainer did not get to it. Leave it for later. It is never a
   follow-up or a rejection.
 
@@ -77,6 +77,14 @@ Comments and suggestions anchored to a report count as comments on that report; 
 approval. Reply on the page where clarification or an answer is needed. After recording decisions, remove handled
 reports and update the same page before waiting again; unchanged picks must not repeat queue actions. Finish the page
 using the skill's completion procedure when the review ends or no reports remain.
+
+Landing follow-up PRs from a review: when the maintainer's instructions during a landed-plan review produce changes
+(such as TODO.md updates, review-queue notes, spec edits, or small fixes), open them as a clean `jjstack` stack, run the
+checks they call for, and land the stack onto `main` by default once it is clear the work is done and everything passes.
+Stop and leave the PRs as drafts only when there is a reason to stop: a failing check, an unanswered question or
+ambiguity, a product-rule change whose wording the maintainer has not settled, an unexpected conflict, or the maintainer
+asking to hold or review the PRs first. (A new plan PR still merges only once the maintainer approves it, per
+`plans/AGENTS.md`, "Flows and reading lists".)
 
 The one-at-a-time walkthrough in this section is used when the maintainer asks for it. Blocked plans are still presented
 one at a time in conversation, because each needs an answer.
@@ -95,9 +103,9 @@ what landed, the things they should know, the open questions and possible follow
   the next round's "since the last review" section. Plans that ran after it no longer wait on it
   (`plans/.agents/queue.md`, "States, and the script that moves them"). When the maintainer wants the follow-up planned
   but not built yet, add `--hold`.
-- something that deserves its own plan or a TODO.md entry: that is a separate request handled the usual way (planning,
-  or a TODO edit as `AGENTS.md`, "TODO.md and FLAKES.md", describes, placed per `plans/AGENTS.md`, "Follow-up TODO
-  entries"), after which this plan can be approved.
+- something that deserves its own plan, a TODO.md entry, or a small direct edit: handled per the request (planning, or a
+  `jjstack` PR landed by default as above once clean; TODO entries placed per `plans/AGENTS.md`, "Follow-up TODO
+  entries", unless the maintainer names another bucket), after which this plan can be approved.
 - leave it for later, which changes nothing.
 
 For each blocked plan, start with the same context, then present the Blocked question, and ask for a decision:
