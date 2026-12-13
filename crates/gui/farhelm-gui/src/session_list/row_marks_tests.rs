@@ -173,8 +173,8 @@ fn an_environment_hosts_mark_is_named_by_its_provider() {
 
 /// R-C659A: a local row defaults to "the red laptop" and a remote row to "the cloud in the ordinary foreground", and
 /// either carries its host's chosen icon and color instead; the shape is identity only, so the locality word decides
-/// the hover. "On a solid selected row, host, agent and permission marks use the inverse foreground while retaining
-/// their shapes." Specified: the untouched local host draws a red laptop in its tint, the untouched remote a cloud in
+/// the hover. R-AVK7G: "On a solid selected row, host, agent and permission marks use the inverse foreground but keep
+/// their shapes". Specified: the untouched local host draws a red laptop in its tint, the untouched remote a cloud in
 /// the default color, the remote with a chosen rocket in teal draws that, a host the registry does not list draws the
 /// defaults' cloud, and selection keeps the shape and color choice but inks the mark with `--on-fill`.
 #[test]
@@ -672,14 +672,14 @@ fn the_description_escapes_the_command_it_quotes() {
     assert_ne!(help, [plain], "the command is a host part of its own");
 }
 
-/// R-X3YRS, R-XJB4D: for Claude, Grok, Muse and Cursor a definite no-checks reading "changes any shield other than YOLO
-/// or asserted-YOLO to the YOLO shield", its text names the observed mode while "retaining the launch mode and
-/// command", it "never makes the shield safer than its launch choice", legacy sessions and the other agents "are not
-/// read", and a later run without evidence shows the launch again. A guarded Claude launch and commands asserting
-/// non-YOLO for Muse, Grok and Cursor escalate to the YOLO shield. Their descriptions lead with the observation in
-/// the agent's words and then `Launched as:` and the original description. An asserted-YOLO command keeps the YOLO
-/// shield; a Codex launch (no status-line reading) and a legacy session ignore the evidence; and without the evidence
-/// every description is the launch's alone.
+/// R-X3YRS, R-XJB4D, R-P951M: for Claude, Grok, Muse and Cursor a definite no-checks reading "turns any shield other
+/// than YOLO or asserted-YOLO into the YOLO shield", its text names the observed mode "while keeping the launch mode
+/// and command", the observation "never makes the shield safer than its launch choice", legacy sessions and the other
+/// agents "are not read", and a later run without evidence shows the launch again. A guarded Claude launch and commands
+/// asserting non-YOLO for Muse, Grok and Cursor escalate to the YOLO shield. Their descriptions lead with the
+/// observation in the agent's words and then `Launched as:` and the original description. An asserted-YOLO command
+/// keeps the YOLO shield; a Codex launch (no status-line reading) and a legacy session ignore the evidence; and without
+/// the evidence every description is the launch's alone.
 #[test]
 fn status_line_evidence_escalates_the_shield_and_keeps_the_launch_described() {
     let escalating = [

@@ -1052,7 +1052,8 @@ fn text_of(cx: &mut VisualTestContext, state: &TextInputState) -> String {
     cx.update(|_, cx| state.text(cx).to_string())
 }
 
-/// R-NJ651: a launcher text field "starts a sequence only when no text is selected; with a selection it keeps Cut". On
+/// R-NJ651: in a launcher text field the prefix "starts a sequence only when no text is selected; with a selection it
+/// keeps that normal Cut or text-direction key". On
 /// a Mac the prefix is Cmd+X, Kit's Cut, so the rule must hold at Kit's Cut action, which this build's own keys cannot
 /// reach on Linux. Specified, by the Mac rule: with nothing selected, Kit's Cut runs the handler once and leaves `ab`;
 /// with the text selected (Select All), Cut cuts it and the handler does not run.

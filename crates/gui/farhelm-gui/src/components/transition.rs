@@ -113,8 +113,8 @@ pub fn slide_down<E: IntoElement + Styled + 'static>(
 /// Draw `element`, which already has a border in `color`, with that border fading to transparent over
 /// [`OUTLINE_FADE`] on CSS's `ease-out`: the permission control's thick red outline after an escalation (R-2456G:
 /// "a thick red outline that fades after about two and a half seconds"). Under reduced motion the border
-/// stays as drawn, in full, for as long as the caller draws it ("Reduced motion replaces slide and fade with a static
-/// outline while the banner is shown"). `id` follows [`entrance`]'s rule; a new banner gives a new id, so the fade
+/// stays as drawn, in full, for as long as the caller draws it ("the outline stays, without fading, for as long as the
+/// banner shows"). `id` follows [`entrance`]'s rule; a new banner gives a new id, so the fade
 /// plays again.
 pub fn outline_fade<E: IntoElement + Styled + 'static>(
     id: impl Into<ElementId>,

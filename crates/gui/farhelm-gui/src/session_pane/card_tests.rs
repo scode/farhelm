@@ -1597,11 +1597,11 @@ fn the_cards_replace_with_says_why_it_waits_while_a_launch_is_pending(cx: &mut T
 
 // ---- Focus ---------------------------------------------------------------------------------------------------------
 
-/// R-KE5VJ: with no terminal on screen focus rests "on a stopped session's card", "Enter on that card does nothing,
-/// so typing that was already under way cannot restart anything; Tab reaches its Restart and Replace"; and Escape on
-/// the card's question is its Cancel (`CONTRACT/keyboard-focus.md`). Specified: Enter on the
-/// focused card sends nothing and opens nothing; Tab moves to the card's Restart, then its Replace; Enter there opens
-/// the question on Confirm replace, and Escape takes it away, sends nothing and leaves focus on Replace.
+/// R-KE5VJ: when the selected session has stopped, "focus rests on its card; Enter there does nothing, and Tab reaches
+/// Restart and Replace", so typing that was already under way cannot restart anything; and Escape on the card's
+/// question is its Cancel (R-KB8RG: "Escape on an inline question is Cancel"). Specified: Enter on the focused card
+/// sends nothing and opens nothing; Tab moves to the card's Restart, then its Replace; Enter there opens the question
+/// on Confirm replace, and Escape takes it away, sends nothing and leaves focus on Replace.
 #[gpui::test]
 fn the_card_is_home_enter_does_nothing_and_tab_reaches_restart_then_replace(
     cx: &mut TestAppContext,

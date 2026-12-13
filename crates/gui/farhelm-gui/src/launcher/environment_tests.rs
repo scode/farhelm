@@ -212,8 +212,9 @@ fn a_managed_checkout_survives_entering_and_leaving() {
     assert_eq!(draft.folder.value(), ENVIRONMENT_HOME, "Folder is the home");
 }
 
-/// An active segment keeps its explicit choices, and Existing host shows the ordinary hosts (R-W2PMD). A second press
-/// of the chosen segment must not throw away the recipe and place the user picked. Specified: with `web` on host2
+/// An active segment keeps its explicit choices, and choosing an existing host leaves the new environment (R-W2PMD). A
+/// second press of the chosen segment must not throw away the recipe and place the user picked; no rule states that
+/// half, which is the old launcher's behavior this test keeps. Specified: with `web` on host2
 /// chosen by hand, choosing New container again with another default changes nothing; Existing host leaves the
 /// environment with the draft's host as it was.
 #[test]

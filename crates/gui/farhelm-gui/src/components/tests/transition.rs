@@ -490,9 +490,10 @@ fn under_reduced_motion_the_banner_does_not_slide(cx: &mut TestAppContext) {
     assert_eq!(next_frame(cx), 0, "the original slide has elapsed");
 }
 
-/// R-2456G: the permission control's thick red outline "fades after about two and a half seconds", and "Reduced motion
-/// replaces slide and fade with a static outline while the banner is shown". Specified: drawn through `outline_fade`,
-/// an element's border starts fully colored, is part transparent at half the time, and ends transparent.
+/// R-2456G: the permission control's thick red outline "fades after about two and a half seconds", and under reduced
+/// motion "the outline stays, without fading, for as long as the banner shows". Specified: drawn through
+/// `outline_fade`, an element's border starts fully colored, is part transparent at half the time, and ends
+/// transparent.
 #[gpui::test]
 fn the_outline_fades(cx: &mut TestAppContext) {
     let red = gpui::Hsla {

@@ -120,8 +120,8 @@ fn keys_queue_entries_in_typing_order() {
 }
 
 /// A bare digit extends a word with the character the key prints, not its digit: on a layout where the physical 2 key
-/// prints "é" the word gets "é", while the queued number key stays the physical digit (R-1SFYJ: matching "uses the
-/// physical digit key, independent of the printed character").
+/// prints "é" the word gets "é", while the queued number key stays the physical digit (R-1SFYJ: "Number shortcuts
+/// match the physical digit key regardless of the printed character").
 #[test]
 fn a_bare_digit_extends_a_word_with_its_printed_character() {
     let mut sequence = armed();
@@ -229,10 +229,10 @@ fn tab_completes_only_a_unique_match() {
     assert_eq!(sequence.entries().len(), 1);
 }
 
-/// The names Tab saw never decide what Enter applies (R-RJXBB: the catalog "never gates Enter or decides what Enter
-/// launches"), and R-S2VJ4 says Tab's completed spelling still goes through the matching rules at Enter. So a
-/// completed name whose template is gone by Enter is refused as an unknown word rather than applying what Tab saw, and
-/// one that is now only a prefix of a single template resolves to that template.
+/// The names Tab saw never decide what Enter applies (R-RJXBB: "Candidates and Tab are advisory: they never gate Enter
+/// or decide what Enter launches"), and R-S2VJ4 says Tab's completed spelling still goes through the matching rules at
+/// Enter. So a completed name whose template is gone by Enter is refused as an unknown word rather than applying what
+/// Tab saw, and one that is now only a prefix of a single template resolves to that template.
 #[test]
 fn a_completed_name_is_matched_again_at_enter() {
     let completed = || {

@@ -2669,6 +2669,53 @@ async fn the_session_query_filters_the_pushed_list_and_refusals_keep_the_old_one
     assert_eq!((reply.id, reply.status), (2, 400));
 }
 
+/// Each accepted session query replaces the channel's whole query, so a field
+/// the new query omits is reset, never kept from the previous one (R-EJKGK).
+///
+/// Why this matters: the GUI relies on it. Its filter row sends the host and
+/// the status together on every change precisely because a query without the
+/// host would widen the list to every host; a helm that merged queries field
+/// by field would leave a cleared filter silently in force instead.
+///
+/// Specification: after a query filtering by title has removed the other
+/// session, an accepted query that names only a sort brings it back. The list
+/// then holds both sessions in that sort's order, and reports no matching
+/// count, since no filter is active any more.
+#[farhelm_testtrace::test]
+async fn an_accepted_session_query_resets_the_fields_it_omits() {
+    let mut harness = rest_harness::helm_listing(vec![
+        rest_harness::session("alpha", 100),
+        rest_harness::session("beta", 200),
+    ])
+    .await;
+    let addr = harness.serve().await;
+    let alpha = harness.local_session_ref("alpha");
+    let beta = harness.local_session_ref("beta");
+    let mut ws = WsTestClient::connect(addr, UI_CHANNEL).await;
+    let _snapshot = recv_message(&mut ws).await;
+
+    let filtered = set_query(&mut ws, 1, serde_json::json!({ "title": "alp" })).await;
+    assert_eq!(
+        filtered.remove,
+        std::slice::from_ref(&beta),
+        "premise: the title filter leaves beta out"
+    );
+    assert_eq!(filtered.meta.counts.and_then(|c| c.matching), Some(1));
+
+    let sorted = set_query(&mut ws, 2, serde_json::json!({ "sort": "title" })).await;
+    assert!(
+        sorted.upsert.iter().any(|entry| entry.key == beta),
+        "the omitted title filter no longer applies, so beta is listed again: {:?}",
+        sorted.upsert
+    );
+    assert_eq!(sorted.meta.order, [alpha, beta]);
+    assert_eq!(
+        sorted.meta.counts.and_then(|c| c.matching),
+        None,
+        "no filter is active, so there is no matching count"
+    );
+}
+
 /// Collapse can change the sidebar even when a client has no rows in the
 /// group. The roster must reach that client as a metadata-only push.
 #[farhelm_testtrace::test]

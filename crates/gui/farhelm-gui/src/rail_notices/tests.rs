@@ -757,8 +757,8 @@ fn closing_with_nothing_unread_shown_sends_nothing(cx: &mut TestAppContext) {
 
 // ---- Clear resolved --------------------------------------------------------------------------------------------------
 
-/// R-Q48J6: resolved items "can be removed with **Clear resolved**", and a failed clear must surface. Specified: Clear
-/// resolved, with notices 2 and 4 resolved and 1 unresolved, sends
+/// R-Q48J6: "**Clear resolved** removes the resolved items in the panel's last drawn list", and R-0GZCQ: a failed clear
+/// must surface. Specified: Clear resolved, with notices 2 and 4 resolved and 1 unresolved, sends
 /// `{"action": "clear_resolved", "ids": [4, 2]}` alone; a refusal "notices locked" shows in the panel, which stays
 /// open.
 #[gpui::test]

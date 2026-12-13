@@ -86,7 +86,7 @@
 //!
 //! ### The phase line
 //!
-//! R-X2Z4P: which recovery phase a terminal is in "is visible in the terminal itself". The
+//! R-X2Z4P: "The recovery phase shows in the terminal with a way to retry at once". The
 //! card's third line says it, in the old card's four templates word for word (`reconnect.rs` in `farhelm-ui` at the
 //! reference commit), picked by the stream's latest [`ReconnectStatus`] ([`reconnect_line`]):
 //!
@@ -716,8 +716,7 @@ impl AttachedTerminal {
     }
 
     /// Draw the terminal dimmed and inert, or stop: the presentation the session view's status cards stand over
-    /// (R-WHJ9X: an unreachable host's session keeps "a retained terminal dimmed and inert beneath" its
-    /// card).
+    /// (R-WHJ9X: "A terminal already open keeps its last screen and tab strip dimmed and inert beneath the card").
     ///
     /// While inert, the terminal keeps its stream, its screen and its scrollback, and goes on drawing what arrives, but
     /// under the old app's terminal scrim (`--scrim`, as its outage card's veil was) across the whole pane, its status

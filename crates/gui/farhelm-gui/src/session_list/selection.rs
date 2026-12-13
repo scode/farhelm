@@ -33,7 +33,7 @@
 //!   even when it is the session already open, since the user chose it again. The same signal withdraws the session's
 //!   ntfy alert during its grace period, and a switch to a session that does not read as waiting would have nothing to
 //!   withdraw: an alert is pending only for a session that is waiting or blocked, both of which read as waiting here,
-//!   and attention before an alert began does not withdraw it anyway (R-JGNN8). A row that has not yet
+//!   and attention before an alert began does not withdraw it anyway (R-Q43TG). A row that has not yet
 //!   caught up with a wait the helm already saw is the one gap, and the pane's interaction signal covers it once the
 //!   row reads as waiting (`session_pane`, "Interaction is attention").
 //! - **Only the user's choice takes focus.** A click on a row ([`choose`]) hands the session and the click's mark to

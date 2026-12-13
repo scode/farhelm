@@ -461,9 +461,10 @@ fn open_marked(cx: &mut TestAppContext) -> &mut VisualTestContext {
     })
 }
 
-/// Why this matters: R-X40DV's New sandbox "lists recipes with a cube mark", and the closed control shows the chosen
-/// option, so a mark drawn only in the list would vanish once chosen, while one that stayed after choosing an unmarked
-/// option would mislabel it; an unmarked option must stay unmarked, or every option would look like a sandbox's.
+/// Why this matters: under R-X40DV, after New sandbox, Recipe "lists its options with a cube mark", and the closed
+/// control shows the chosen option, so a mark drawn only in the list would vanish once chosen, while one that stayed
+/// after choosing an unmarked option would mislabel it; an unmarked option must stay unmarked, or every option would
+/// look like a sandbox's.
 ///
 /// Specified: with `cube` chosen, the closed control draws its mark and keeps its label as its value; the open list draws
 /// the mark on `cube` and none on `bare`; once `bare` is chosen, the closed control draws no mark.

@@ -6,7 +6,7 @@
 //! There is at most one question every update surface asks: does an updater run? It runs only in the installed release
 //! bundle on a Mac (the desktop's `updater::start` decides that), so a devbuild, an agent build and the Linux app
 //! answer no, and show no update surface at all (R-VA304: "where no updater runs the readout is plain text without
-//! it"; Settings → App shows only "in a desktop app whose updater is active", R-WJQWR). Nothing here knows why no
+//! it"; Settings → App shows only "in a desktop app whose updater is active", R-AP3N5). Nothing here knows why no
 //! updater runs, so no platform or build check is repeated on this side.
 //!
 //! The entry points other areas call are the plain functions below: [`runs`] for whether to draw a control at all,

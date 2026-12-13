@@ -255,10 +255,10 @@ fn the_attached_os_names_the_platform() {
 // ---- Opening -------------------------------------------------------------------------------------------------------
 
 /// R-6M9NX: the dialog offers "a required message, an optional field for how to reach the user, and a plain display of
-/// everything else that will be sent", and "Each dialog starts with the current remembered contact and reuse checked".
-/// Nothing may leave the machine before Send. Specified: opening with "remembered" stored shows it in the contact
-/// field with Re-use checked, focus in the message field, the version, "Desktop app" and the operating system as
-/// fitted, and sends nothing; Send with a blank message sends nothing either.
+/// everything else that will be sent", and each dialog starts with the remembered contact and reuse checked (R-21G3S).
+/// Nothing may leave the machine before Send. Specified: opening with "remembered" stored shows it in the contact field
+/// with Re-use checked, focus in the message field, the version, "Desktop app" and the operating system as fitted, and
+/// sends nothing; Send with a blank message sends nothing either.
 #[gpui::test]
 fn it_opens_on_the_remembered_contact_and_sends_nothing_before_send(cx: &mut TestAppContext) {
     let (mut helm, cx, _toggle) = open_bar(cx, Some("remembered"));
@@ -277,8 +277,8 @@ fn it_opens_on_the_remembered_contact_and_sends_nothing_before_send(cx: &mut Tes
     assert_eq!(helm.commands(), [], "nothing was sent");
 }
 
-/// R-21G3S: the dialog "starts with the current remembered contact", read from the helm's pushed preferences, and
-/// nothing pushed may change what the user is typing ("A refresh never changes what the user is typing"). Specified:
+/// R-21G3S: each dialog starts with the remembered contact, read from the helm's pushed preferences, and nothing pushed
+/// may change what the user is typing (R-RBT5F, "A refresh never changes what the user is typing"). Specified:
 /// with nothing remembered, the contact is empty and Re-use is not drawn; a push remembering "elsewhere" while the
 /// dialog is open leaves the field empty; the next dialog starts on "elsewhere".
 #[gpui::test]
@@ -329,13 +329,13 @@ fn chat_on_discord_opens_the_invite_and_keeps_the_draft(cx: &mut TestAppContext)
 
 // ---- Sending -------------------------------------------------------------------------------------------------------
 
-/// CONTRACT/feedback-announcements-help.md: the display "is the whole submission", the helm sends it ("the window never
-/// sends it itself"), and "On success the dialog thanks the user and closes"; a successful send with Re-use checked
-/// "remembers exactly the contact sent" in a separate write after it. Specified: a two-line message and a typed contact
-/// go out as one `POST /api/feedback` whose body is exactly those and the displayed values; Re-use appeared once the
-/// contact was not blank; the helm's 204 shows the thanks, moves focus to the footer's Close and writes the contact as
-/// sent with `PUT /api/preferences`; after the thanks' time the dialog closes with focus back where it was before the
-/// click on the `?` button, which the click left unfocused (R-DK175).
+/// R-F22Q7: "The displayed fields are the whole feedback submission"; the helm sends it (R-YSHDZ, "the window never
+/// sends it itself"); R-MQZ1J: "On success the dialog thanks the user and closes"; and R-5X29S: a successful send with
+/// Re-use checked "remembers exactly the contact sent", in a separate write after it (R-8B8DK). Specified: a two-line
+/// message and a typed contact go out as one `POST /api/feedback` whose body is exactly those and the displayed values;
+/// Re-use appeared once the contact was not blank; the helm's 204 shows the thanks, moves focus to the footer's Close
+/// and writes the contact as sent with `PUT /api/preferences`; after the thanks' time the dialog closes with focus back
+/// where it was before the click on the `?` button, which the click left unfocused (R-DK175).
 #[gpui::test]
 fn send_sends_exactly_what_is_shown_then_thanks_and_closes(cx: &mut TestAppContext) {
     let (mut helm, cx, toggle) = open_bar(cx, None);
@@ -368,7 +368,7 @@ fn send_sends_exactly_what_is_shown_then_thanks_and_closes(cx: &mut TestAppConte
 }
 
 /// R-5X29S, R-8B8DK: an unchecked Re-use, or a prefilled contact the user emptied, clears the remembered contact after
-/// a successful send, and "Every successful send writes the preference, even when it looks unchanged locally" (another
+/// a successful send, and "A successful send writes the preference even when it looks unchanged locally" (another
 /// client may have changed it meanwhile). The submission itself is unchanged by the choice. Specified, each from a
 /// dialog opened on "remembered": unchecked, the body carries "remembered" and the write clears it (`null`); emptied,
 /// the body carries no contact and the write clears it; left as it was, the write sends "remembered" again.
@@ -403,7 +403,8 @@ fn a_successful_send_clears_or_rewrites_the_remembered_contact(cx: &mut TestAppC
 }
 
 /// R-MQZ1J: "On any failure ... it says sending failed, in plain words, and keeps the typed text so the user can retry
-/// or copy it. Nothing is queued or retried later", and "A failed send changes nothing" about the remembered contact.
+/// or copy it. Nothing is queued or retried later", and R-5X29S: "A failed send changes nothing" about the remembered
+/// contact.
 /// Specified: the helm's refusal shows its sentence followed by the note that the text is still there, the message and
 /// the contact keep what was typed, and no preference is written; a refusal in words not written for people (a 413's
 /// "length limit exceeded") shows the plain sentence naming its status; the footer says "Nothing was sent" after a

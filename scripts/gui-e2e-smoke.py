@@ -690,13 +690,13 @@ class Smoke(unittest.TestCase):
         """The host rail's foot holds the app's ways into host management and Settings, and both hand focus back the way
         the rules say: Hosts "keeps focus" (R-Q4HRN) as it swaps the session list for host management, and closing
         Settings returns focus to the gear "only when it held focus before the opening" (R-JAXZF), which "always opens
-        sessions and focuses its first switch" (R-7GS15). The step seeds and touches no session: both are the helm's,
-        not a session's. Specified: a click on Hosts shows the panel named "Host management" with Hosts focused, and a
-        second click hides it with Hosts still focused; then, with Settings not open, a click on the gear opens it with
-        its first switch, Skip session confirmations, focused, and Escape closes it with focus back where it was before
-        the click: on the gear on Linux, whose click focused it, and on whatever held focus before the click on a Mac,
-        whose click focuses no button. The panel's name and the dialog's summary are the oracles for shown and gone,
-        since only the shown panel and the open dialog draw them."""
+        the Sessions section and focuses its first switch" (R-7GS15). The step seeds and touches no session: both are
+        the helm's, not a session's. Specified: a click on Hosts shows the panel named "Host management" with Hosts
+        focused, and a second click hides it with Hosts still focused; then, with Settings not open, a click on the gear
+        opens it with its first switch, Skip session confirmations, focused, and Escape closes it with focus back where
+        it was before the click: on the gear on Linux, whose click focused it, and on whatever held focus before the
+        click on a Mac, whose click focuses no button. The panel's name and the dialog's summary are the oracles for
+        shown and gone, since only the shown panel and the open dialog draw them."""
         self.assertNotIn(HOSTS_PANEL, self.ok("snapshot"), "premise: Sessions shows")
         self.ok("click", "id:hosts-panel-toggle")
         eventually(lambda: HOSTS_PANEL in self.ok("snapshot"), "the Hosts panel showing")
@@ -797,8 +797,8 @@ class Smoke(unittest.TestCase):
 
     def test_43_a_fake_hosts_setup_shows_its_progress_and_failure_and_reruns(self) -> None:
         """A host's setup takes a minute and can fail at any step, and the Hosts panel is where the user watches it and
-        tries again (R-ZCG2R: the running row "expands once to show the helm's steps", "failure opens it for
-        the step and its reason"); the drive of the first Add host port found neither the progress nor the failure's
+        tries again (R-ZCG2R: the running row "expands once to show the helm's steps", "Failure opens the row
+        for the step and its reason"); the drive of the first Add host port found neither the progress nor the failure's
         reason shown. This step sets a fake host up through the app's own Add host and setup question, holding the
         scripted backend at the first step so the run is observed in progress, then lets it fail at installing the
         binary, then reruns it from the row's menu with the backend succeeding. Specified: with Hosts shown and "Set up
@@ -1172,8 +1172,8 @@ class Smoke(unittest.TestCase):
 
     def test_47_a_fake_hosts_update_shows_its_progress_and_failure_and_reruns(self) -> None:
         """A host's Update runs without a confirmation and R-0JGEP keeps its row folded while it runs,
-        showing the step count and current step inline, while a failure "still expands the row so its step list and
-        diagnostic remain visible in Hosts"; the menu then offers the failed Update again. Only the real helm and its
+        showing the step count and current step inline, while R-7RRYK has a failure expand "the row so its step list
+        and diagnostic stay visible in Hosts"; the menu then offers the failed Update again. Only the real helm and its
         one-use plans show that the menu's click goes through the plan request and its confirmation to a run. This step
         registers a fake host of its own through the helm's API (a scripted setup that completes), then updates it from
         its row's menu with the scripted backend holding the first step, then lets the Update fail at installing the
@@ -1317,7 +1317,7 @@ class Smoke(unittest.TestCase):
 
     def test_50_a_status_filter_that_hides_the_open_session_keeps_its_pane_and_rename(self) -> None:
         """Hiding the open session with a filter changes neither the selection nor its terminal (R-KFDYW), and
-        Rename's shortcut renames it "including when its row is filtered out" (R-JV4T2).
+        Rename's shortcut renames it "even if its row is filtered out" (R-JV4T2).
         Only the real helm shows that this holds end to end: the window's query names the open session, and the helm
         keeps that session in the pushed collection outside the list, so the pane reads its current state. Specified,
         on a replayed fake agent this step seeds to hold an idle screen, under a title of its own, once the helm lists
@@ -2234,8 +2234,8 @@ class Smoke(unittest.TestCase):
 
     def test_74_a_setup_that_fails_with_hosts_closed_marks_its_avatar_until_hosts_opens(self) -> None:
         """A host's setup runs for a minute while the user may be looking at sessions, so a failure the Hosts panel
-        would show must still reach them: R-13RXQ: "A setup or Update warning has its own mark and
-        hover explanation", and opening Hosts acknowledges it. The old `host-rail-warning.spec.ts` drove this end to
+        would show must still reach them: R-13RXQ: "A setup or Update warning has its own avatar mark
+        and hover", and opening Hosts acknowledges it. The old `host-rail-warning.spec.ts` drove this end to
         end. This step adds a fake host through the helm's API with the scripted backend failing its setup while
         Hosts is closed, and reads the avatar's accessible name, which carries the warning's words beside the drawn
         mark. Specified: with Hosts closed, once the run has failed the host's avatar is named "<destination>: <phase
@@ -2376,18 +2376,17 @@ class Smoke(unittest.TestCase):
     def test_77_the_rails_avatar_menu_and_expansion(self) -> None:
         """Two of the rail's ways in that only the real app shows working end to end. A secondary click on an avatar
         opens that host's actions menu (R-NBDPZ: "the same menu on its rail avatar"), and the old app's right-click
-        reached it; the step's right press goes through the bridge and GPUI's platform layer like a user's. Expansion
-        is the helm's shared `host_rail_open` preference (R-2G9MF: "Expansion is a helm preference that every client
-        shares"), so only the real helm shows a press reaching it and the window drawing what it stores. The step seeds
+        reached it; the step's right press goes through the bridge and GPUI's platform layer like a user's. Expansion is
+        the helm's shared `host_rail_open` preference (R-2G9MF: "Rail expansion is a helm preference shared by every
+        client"), so only the real helm shows a press reaching it and the window drawing what it stores. The step seeds
         and touches no session and leaves the rail collapsed, as every other step finds it, also when it fails partway:
         its `finally` stores the rail collapsed again through the helm. Specified: with no host chosen and the rail
         collapsed, a right press on the local host's avatar opens its host menu (its Retry's description showing)
         without choosing the host, and Escape closes it with focus back where it was before the press (R-DK175), which
         is not the avatar on either platform, since a right press focuses no button (R-WRNKE); then, with the helm
-        storing no
-        expansion, a click on "Expand navigation rail" makes the helm store `host_rail_open` true, the window paint the
-        expanded foot's Collapse label and the control be named "Collapse navigation rail", and a click on it makes the
-        helm store false and the label leave the window."""
+        storing no expansion, a click on "Expand navigation rail" makes the helm store `host_rail_open` true, the window
+        paint the expanded foot's Collapse label and the control be named "Collapse navigation rail", and a click on it
+        makes the helm store false and the label leave the window."""
         local = local_host()["id"]
         avatar = f"id:host-rail-host-{local}"
         # The premises first, so a step before this one that left a host chosen or the rail expanded fails here, naming

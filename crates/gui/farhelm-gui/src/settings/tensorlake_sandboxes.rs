@@ -340,7 +340,8 @@ impl Sandboxes {
             HoverHelp::tooltip("Cancel: keep this sandbox"),
             Tier::Neutral,
         ))
-        // Deleting a sandbox cannot be undone (R-4PAGG: focus starts on Cancel then).
+        // Deleting a sandbox cannot be undone, so focus starts on Cancel. No rule names this question's start; it
+        // follows R-4PAGG's start for deleting a sandbox host.
         .starts_on_cancel();
         self.question = Some(prompt::ask_inline(
             question,

@@ -1558,7 +1558,7 @@ fn under_mouse_reporting_a_file_click_is_admitted_and_still_reported(cx: &mut Te
     );
 }
 
-/// The Terminal settings' link choice is about web links (R-VSRPH: it lets Farhelm open "their http(s) target" or not),
+/// The Terminal settings' link choice is about web links (R-VSRPH: whether "PTY terminals' web links open in Farhelm"),
 /// and the old app's file links downloaded without reading it (terminal.js at the reference commit: only `activateWeb`
 /// passes the choice on). Specified: with the choice set to leave clicks to the program, a click on a checked printed
 /// path is still admitted.
@@ -2266,7 +2266,7 @@ fn a_copy_refused_for_a_held_back_display_says_it_could_not_copy(cx: &mut TestAp
 }
 
 /// The status line sits over the top of the terminal, and the program must never be resized for it: a resize would
-/// redraw the program's screen on every download. Specified (R-9XT34: the status "appears at the top of that
+/// redraw the program's screen on every download. Specified (R-9XT34: "Download status shows at the top of that
 /// terminal"; the old message was positioned over the grid): showing the status line, and then a failure that stays,
 /// asks the program for no new size and leaves the grid's area where it was.
 #[gpui::test]

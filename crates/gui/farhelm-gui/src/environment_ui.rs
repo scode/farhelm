@@ -539,10 +539,11 @@ impl ProviderUi {
     }
 
     /// What the launcher asks before it creates this provider's environment from `recipe`, or `None` when it creates
-    /// one without asking. R-1FQYB: launching "asks Create a sandbox for this session?, naming recipe, CPU, memory and
-    /// disk, linking Tensorlake pricing, and explaining suspension, the idle timeout and irreversible file deletion",
-    /// and R-H5QV0: "Only Create Tensorlake sandboxes without asking skips the sandbox question". The words are the old
-    /// launcher's question at the reference commit (`create_form.rs`), sentence for sentence.
+    /// one without asking. R-1FQYB: launching asks "Create a sandbox for this session?", and the question "names the
+    /// recipe, CPU, memory and disk, links Tensorlake pricing, and explains suspension, the idle timeout and
+    /// irreversible file deletion", and R-H5QV0: only "Create Tensorlake sandboxes without asking" skips the sandbox
+    /// question. The words are the old launcher's question at the reference commit (`create_form.rs`), sentence for
+    /// sentence.
     ///
     /// A sandbox bills from the moment it exists, so its question is asked unless `account`, as the launcher read it,
     /// has that setting on. The launcher may have read it a while ago: a setting turned off since is caught by the

@@ -589,7 +589,7 @@ fn a_narrow_card_stacks_labels_above_values(cx: &mut TestAppContext) {
     assert_eq!(after.bounds.right(), after.visible_bounds.right());
 }
 
-/// R-3PVQA: the compact From line shows "a quoted, ellipsized session title with its full text on hover". The old app
+/// R-3PVQA: the compact From line shows "the session title, quoted and ellipsized, with its text on hover". The old app
 /// checked an ordinary title at the usual card width and in a narrow card ("a requester session title stays on one line
 /// with its full hover text"): a narrow card must cut the title short rather than spend the answers' room on wrapped
 /// requester words, and the whole title must stay reachable on hover. Specified: a card from devbox's session "migrate

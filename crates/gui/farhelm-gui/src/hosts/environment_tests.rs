@@ -362,10 +362,11 @@ fn a_containers_menu_offers_delete_container_in_its_own_words(cx: &mut TestAppCo
     assert_eq!(answers(cx), ["Cancel", "Delete container"]);
 }
 
-/// Why this matters: R-4PAGG: a prompt that warns of an unexpected risk starts on Cancel, and a machine's deletion
-/// destroys everything in it. The old dialog started on its Delete, so a habitual Enter deleted the machine; this
-/// pins that start for every provider, where an SSH host's Remove, which only forgets the entry, keeps
-/// focus on Remove (`hosts/remove/tests.rs`, `remove_asks_naming_the_host_its_destination_and_what_removal_keeps`).
+/// Why this matters: R-4PAGG starts a confirmation that irreversibly deletes a disposable sandbox or container host on
+/// Cancel, since a machine's deletion destroys everything in it. The old dialog started on its Delete, so a habitual
+/// Enter deleted the machine; this pins that start for every provider, where an SSH host's Remove, which only forgets
+/// the entry, keeps focus on Remove (`hosts/remove/tests.rs`,
+/// `remove_asks_naming_the_host_its_destination_and_what_removal_keeps`).
 ///
 /// Specified: for `gpubox` (Delete sandbox) and `crate-1` (Delete container) in turn, the menu's Delete opens the
 /// question with focus on Cancel, and Enter closes it with nothing sent.

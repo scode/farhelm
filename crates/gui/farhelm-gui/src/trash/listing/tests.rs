@@ -473,7 +473,7 @@ fn a_bulk_delete_answer_is_one_notice_that_later_reports_shrink() {
 
 /// Why this matters: the button's name and help are all a user sees of the trash without opening it: what it holds,
 /// whether the count is complete, which hosts free space while the can is over (R-G5X23: "Its tooltip names the hosts
-/// freeing space"), and that a refusal waits in the dialog ("the trash button's tooltip tells the user to open the trash
+/// freeing space"), and that a refusal waits in the dialog (R-WC0GZ: "the trash button's tooltip says to open the trash
 /// to see why"). Specified: an empty settled trash and a full one read as in the old app; an unanswered host makes the
 /// count known only; a host freeing space is named, escaped, and an unreachable one never; a delete in flight alone
 /// says it empties; a kept refusal adds the pointer into the dialog.

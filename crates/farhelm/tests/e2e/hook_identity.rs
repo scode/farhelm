@@ -2998,7 +2998,7 @@ async fn farhelm_agent_instructions_non_utf8_falls_back_to_default_through_the_r
 /// Why: R-H4XZZ identifies a conversation only from the harness's own
 /// report, so a record on disk is not an identity, and Restart always
 /// resumes: a session with no captured conversation has Restart
-/// unavailable ("rather than starting fresh or running some other
+/// unavailable (R-3XDE5: "rather than starting fresh or running some other
 /// command"). This used to pin a fresh restart as the fallback; that
 /// fallback is the bug the spec now names. Specified: the offer is
 /// `NotCaptured` before and after the refused request, the refusal is a

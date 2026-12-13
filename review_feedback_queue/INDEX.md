@@ -412,10 +412,6 @@ consequences.
   question, the marked bar's bulk question, header-question Escape), comments and one test still assume the old
   return-to-opener behavior.
 
-- [`trailing-citation-rewrite-misattributions.md`](trailing-citation-rewrite-misattributions.md) — The citation rewrite
-  b77af4809 left many comments citing a neighbouring rule that does not state the claim, or keeping the old root spec's
-  wording in quotation marks under a rule ID that does not contain it; plus a few other wrong or false comments.
-
 - [`trailing-subscription-removal-docs-stale.md`](trailing-subscription-removal-docs-stale.md) — The GPUI parity
   checklist and the text input's module docs still describe the removed agent-login editor and Subscription mode, and
   cite deleted tests.

@@ -967,11 +967,11 @@ fn opening_an_ended_or_stale_session_marks_it_seen(cx: &mut TestAppContext) {
 
 /// R-J5DDH, R-SWM7Z: after a reset the list is rebuilt from the new snapshot alone, the open session stays open if it
 /// is still listed, the generic notice says the connection was lost, and Dismiss withdraws it. The seen mark's memory
-/// belonged to the old connection and starts over too ("Everything else starts over"), so the open session's unseen
-/// output is marked again even though its activity did not move. Specified: with b open and seen at its activity, a
-/// break and a snapshot of a, b and c in which b's stamp is gone but its activity is the same draws a, b, c, keeps b
-/// open, names b in the new channel's session query, sends b's seen mark at that same activity and posts the notice;
-/// clicking the banner's Dismiss withdraws it.
+/// belonged to the old connection and starts over too (R-KD04V, "Everything else starts over"), so the open session's
+/// unseen output is marked again even though its activity did not move. Specified: with b open and seen at its
+/// activity, a break and a snapshot of a, b and c in which b's stamp is gone but its activity is the same draws a, b,
+/// c, keeps b open, names b in the new channel's session query, sends b's seen mark at that same activity and posts the
+/// notice; clicking the banner's Dismiss withdraws it.
 #[gpui::test]
 fn a_reset_rebuilds_the_list_keeps_a_listed_selection_and_shows_a_dismissable_notice(
     cx: &mut TestAppContext,

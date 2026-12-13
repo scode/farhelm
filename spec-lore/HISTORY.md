@@ -451,6 +451,13 @@ retired: R-976QA
   keys, and said in the detail that plain Tab completes the menu's highlighted choice while the menu is open instead of
   moving focus; Shift+Tab still moves focus, so the transcript stays reachable; source: maintainer approval at planning
   of the `acp-slash-commands` plan
+- 2026-12-13 (R-YNKQ8, R-4PAGG): the maintainer approved recording that deleting a disposable sandbox or container host
+  starts on Cancel: R-4PAGG now covers confirmations that irreversibly delete such a host, and R-YNKQ8 lists only
+  ordinary host removal among the confirmations that start on their confirming button. The app already started those
+  deletions on Cancel, and its comments credited R-4PAGG with "A risky action that cannot be undone starts on Cancel", a
+  sentence the old product spec had dropped in #4216, so the rules as written contradicted the code; source: the
+  maintainer's planning answers of 2026-12-13 for the `docs-and-comment-cleanup` plan (triage outcome
+  `trailing-citation-rewrite-misattributions.md`).
 
 ## Input that arrives before the screen catches up
 

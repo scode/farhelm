@@ -131,12 +131,14 @@ mod tests {
         // gives the child a duplicate of the listening descriptor.
         // Close-on-exec closes it the instant that child execs, but until
         // then the socket still has a listener and `connect` legitimately
-        // SUCCEEDS. This crate's tests spawn no processes today, so the
-        // window is closed here; the retry came with the test from the
-        // supervisor's test binary, whose other tests spawn processes
-        // constantly and where asserting on the first answer failed the
-        // suite about one run in three. It stays so a spawning test added
-        // to this crate later cannot bring that failure back.
+        // SUCCEEDS. The window is open in this crate's test binary too:
+        // `files.rs` tests spawn processes (a `sh` that re-execs the test
+        // binary, and the test binary itself), and under plain `cargo
+        // test` they share this process with this test. The retry came
+        // with the test from the supervisor's test binary, whose other
+        // tests spawn processes constantly and where asserting on the
+        // first answer failed the suite about one run in three, and it is
+        // just as load-bearing here.
         // Bounded, so a genuine regression fails loudly instead of hanging.
         let refused = wait_for_connection_error(dir.path()).await;
 

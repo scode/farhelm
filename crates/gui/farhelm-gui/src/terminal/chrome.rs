@@ -159,13 +159,13 @@ pub(crate) fn status_line(
         // A drop the stream recovers from by itself is the reconnect card's, never the red band's (R-48MNQ:
         // "recoverable drops show no red detach banner").
         StreamState::Attaching | StreamState::Attached(_) | StreamState::Reconnecting(_) => None,
-        // The helm client stops a stalled viewer and a refused attach until the user asks again, and nothing else
-        // can ask it to (R-QT6HH: a viewer detached for stalling "keeps its reason", and comes back "because
-        // someone asks"), so every stopping detach and every refusal offers Reconnect. A closed tab is gone, so
-        // there is nothing to reconnect to. A tab that was attached and then closed or reaped says nothing: the
-        // session view drops it at the next pushed tab list, moments later, and R-X6VMT has a tab whose shell exits
-        // disappear "automatically and silently". A tab the helm never attached (one the supervisor cannot find)
-        // still explains itself, or its pane would stay blank. Only a tab's stream is ever detached as closed.
+        // The helm client stops a stalled viewer and a refused attach until the user asks again, and nothing else can
+        // ask it to (R-QT6HH: a viewer detached for stalling keeps its last screen and the reason, and "comes back only
+        // when the user asks"), so every stopping detach and every refusal offers Reconnect. A closed tab is gone, so
+        // there is nothing to reconnect to. A tab that was attached and then closed or reaped says nothing: the session
+        // view drops it at the next pushed tab list, moments later, and R-X6VMT has a tab whose process exits on its
+        // own "reaped silently: it disappears as if closed". A tab the helm never attached (one the supervisor cannot
+        // find) still explains itself, or its pane would stay blank. Only a tab's stream is ever detached as closed.
         StreamState::Detached {
             code: Some(DetachCode::TabClosed),
             ..

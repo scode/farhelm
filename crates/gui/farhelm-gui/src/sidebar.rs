@@ -1,6 +1,7 @@
 //! The sidebar: the app header above the session list, at the width the user chose, with the divider that changes it.
 //!
-//! `CONTRACT/desktop-chrome-and-ui.md` (the resize, R-HMEQP, and the app bar, R-SJJ3S). Ported from the old app's
+//! `CONTRACT/desktop-chrome-and-ui.md` (the resize, R-VJJZA to R-629FX, and the app bar, R-TWR1P and R-N25GD;
+//! `desktop/INTERNALS.md` has the app bar's contents, R-Z7WHP to R-S1EJY). Ported from the old app's
 //! `.app-sidebar` column, its `app_bar.rs` and the `sidebar-width.js` script with its `.sidebar-resize-handle`, at the
 //! reference commit. The column is, top to bottom, the app header ([`header`]: the wordmark and the version readout,
 //! across the whole sidebar, the host rail's column included) and the session list, whose own row holds the host rail

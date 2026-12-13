@@ -2375,7 +2375,7 @@
     },
     {
       "id": "app-host-settings-dialog",
-      "title": "Settings chosen from build-box's menu with the keyboard (Escape on the open menu returns focus to its toggle, then Enter, Down twice past Retry and Update, and Enter), so the first Edit shows the keyboard focus ring, as in the reference: the host settings dialog from its top, the header with the host's mark, name and phase, then its first sections from Connection down. A keyboard landing shows the focused control's help after 300 ms too, where the old dialog landed quietly (R-8JZA6's accepted gap), so the scene waits for that help's text. No step moves the pointer after the landing: any pointer move makes the mouse the window's last input, which takes the ring down while the help stays",
+      "title": "Settings chosen from build-box's menu with the keyboard (Escape on the open menu returns focus to its toggle, then Enter, Down twice past Retry and Update, and Enter), so the first Edit shows the keyboard focus ring, as in the reference: the host settings dialog from its top, the header with the host's mark, name and phase, then its first sections from Connection down. A keyboard landing shows the focused control's help after 300 ms too, where the old dialog landed quietly (R-8JZA6's known gap), so the scene waits for that help's text. No step moves the pointer after the landing: any pointer move makes the mouse the window's last input, which takes the ring down while the help stays",
       "reference": "host-settings-dialog",
       "mockup": false,
       "start": ["--sessions", "1", "--scripted-hosts"],

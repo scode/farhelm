@@ -49,15 +49,16 @@
 //!
 //! ## Taking every key for a while: the key capture slot
 //!
-//! The quick-launch sequence (R-HMNHB) takes every key while it is armed, without taking focus: "While armed, typed
-//! characters never reach the terminal's program", Escape cancels it rather than closing a layer, and a key that is not
-//! part of the sequence cancels it and still reaches its normal target. Focus cannot move to a capturing element, so
-//! the keystroke interceptor, which sees each key-down before bindings, the physical-key rows and the focused element,
-//! is the place for it. It holds one app-wide slot ([`arm_key_capture`]): while the slot is armed, every key-down in
-//! every window goes to its handler first, held repeats included (the event's `is_held` says which), and the handler
-//! answers [`Captured::Consumed`], which stops the key there, or [`Captured::Cancel`], which disarms the slot and lets
-//! the key go on through the rest of the interceptor and GPUI's dispatch as if nothing had been armed. Modifiers
-//! pressed on their own never reach the handler: GPUI reports them as modifier changes, which carry no key-down.
+//! The quick-launch sequence (R-HMNHB) takes every key while it is armed, without taking focus: "While a sequence is
+//! armed, typed characters never reach the terminal's program", Escape cancels it rather than closing a layer, and a
+//! key that is not part of the sequence cancels it and still reaches its normal target. Focus cannot move to a
+//! capturing element, so the keystroke interceptor, which sees each key-down before bindings, the physical-key rows and
+//! the focused element, is the place for it. It holds one app-wide slot ([`arm_key_capture`]): while the slot is armed,
+//! every key-down in every window goes to its handler first, held repeats included (the event's `is_held` says which),
+//! and the handler answers [`Captured::Consumed`], which stops the key there, or [`Captured::Cancel`], which disarms
+//! the slot and lets the key go on through the rest of the interceptor and GPUI's dispatch as if nothing had been
+//! armed. Modifiers pressed on their own never reach the handler: GPUI reports them as modifier changes, which carry no
+//! key-down.
 //!
 //! The holder disarms the slot itself ([`disarm_key_capture`]) when the mode ends for its own reasons. A reset of the
 //! connection to the helm disarms it too, and that is the one disarm the holder hears about, through the callback it

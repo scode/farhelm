@@ -24,8 +24,9 @@ pub const SUPERVISOR_CONNECTED_MARKER: &str = "farhelm-supervisor-connected-v1";
 /// slow.
 ///
 /// That distinction is a product requirement, not a tuning detail.
-/// R-FA3JX promises a slow viewer is served slowly, and R-7VNHE cuts
-/// only one that stops consuming entirely. Both ends of
+/// R-FA3JX serves a slow viewer slowly, cutting it only below a floor, and
+/// R-7VNHE cuts one that stops consuming entirely; this transport layer
+/// must not cut a peer that is still making progress. Both ends of
 /// this protocol funnel every sender through a single writer task behind
 /// a BOUNDED queue, so a peer that stops reading parks that task and
 /// everything queued behind it — with no error to report and no EOF to

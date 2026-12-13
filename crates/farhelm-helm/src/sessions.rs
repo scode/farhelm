@@ -3161,11 +3161,11 @@ pub(crate) async fn stop_session(
 /// ## Read, not operation — which is why it is not refused
 ///
 /// This is the ONE `/api/sessions/{id}` route that a non-connected host
-/// does not refuse, and the exception is R-08DR0's own: "opening such a
-/// session shows its metadata — title, directory, last-known status —
-/// behind a clear host-unreachable notice". Refusing here would leave the
-/// UI nothing to put behind that notice. Every route that CHANGES
-/// something still refuses (see [`route_session`]).
+/// does not refuse, and the exception is R-08DR0's own: a session on an
+/// unreachable host shows one calm card naming the cause, and "Its metadata
+/// (title, directory, last-known status) remains available". Refusing here
+/// would leave the UI nothing to draw beside that card. Every route that
+/// CHANGES something still refuses (see [`route_session`]).
 ///
 /// The two answers are deliberately different data, from one status read so
 /// they cannot disagree:

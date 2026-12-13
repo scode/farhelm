@@ -7,8 +7,8 @@
 //!
 //! - [`rules`]: given the previous and the current observation, at most one [`Sound`] to play. Plain Rust.
 //! - [`synth`]: each [`Sound`] rendered once into a small mono WAV in memory. Plain Rust.
-//! - [`StatusSounds`] ([`owner`]): the one owner that decides when a sound plays (R-48FS7's notice
-//!   center leaves the sounds to it). It builds an observation from the current UI session's store on every
+//! - [`StatusSounds`] ([`owner`]): the one owner that decides when a sound plays (R-85PA5: the status chimes are the
+//!   sound owner's, not the notice center's). It builds an observation from the current UI session's store on every
 //!   change, runs the rules and hands the chosen sound to the player. The main view keeps it for the window's life.
 //! - The player seam ([`Player`], [`install_player`]): what actually makes the sound. The bootstrap installs the player
 //!   the host hands it (`bootstrap::Host::player`), and a host without one plays nothing; tests install a fake that

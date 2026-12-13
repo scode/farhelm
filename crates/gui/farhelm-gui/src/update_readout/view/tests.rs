@@ -388,11 +388,11 @@ fn tab_to_check(cx: &mut VisualTestContext) {
 
 // ---- The look ------------------------------------------------------------------------------------------------------
 
-/// R-VA304: the version's hint "stays dim at rest", and "hover and keyboard focus brighten it and turn it a quarter
-/// turn"; a check in progress spins the glyph instead, and a reinstall warning keeps the retry action with the
-/// version in the warning ink. Specified as the pure look the check button draws: at rest the version is `--fg-1` and
-/// the glyph `--fg-2`, unturned; lit, both `--fg-0` and the glyph two eighths turned; spinning, the glyph `--fg-0` at
-/// its step whether lit or not; with a warning, the version is `--warn` at rest and `--fg-0` lit.
+/// R-VA304: the check is "hinted by a dim refresh glyph", and "Hover and keyboard focus brighten the version and the
+/// glyph and turn the glyph a quarter"; a check in progress spins the glyph instead, and a reinstall warning keeps the
+/// retry action with the version in the warning ink. Specified as the pure look the check button draws: at rest the
+/// version is `--fg-1` and the glyph `--fg-2`, unturned; lit, both `--fg-0` and the glyph two eighths turned; spinning,
+/// the glyph `--fg-0` at its step whether lit or not; with a warning, the version is `--warn` at rest and `--fg-0` lit.
 #[test]
 fn hover_and_keyboard_focus_brighten_the_version_and_turn_the_glyph() {
     let palette = &theme::DARK;

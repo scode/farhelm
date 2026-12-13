@@ -231,8 +231,8 @@ pub(super) fn is_armed(cx: &App) -> bool {
 pub(super) fn begin(anchor: Option<Anchor>, window: &mut Window, cx: &mut App) {
     let open = launcher::entry::open_launcher(window, cx);
     let in_launcher = open.is_some();
-    // While Save as template's panel is open the prefix changes nothing in the launcher (R-Y78T9: "while saving a
-    // template, the chord is consumed without changing the draft"; the old launcher swallowed the prefix then).
+    // While Save as template's panel is open the prefix changes nothing in the launcher (R-B589R: "the sequence prefix
+    // arms nothing"; the old launcher swallowed the prefix then).
     let saving = open.is_some_and(|launcher| launcher.read(cx).save_panel_open());
     if (layers::focus_layer_open(window, cx) && !in_launcher)
         || saving

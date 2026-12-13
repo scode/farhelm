@@ -2419,7 +2419,7 @@ fn the_phase_line_says_the_old_cards_words() {
     }
 }
 
-/// R-X2Z4P: which recovery phase a terminal is in "is visible in the terminal itself", and the
+/// R-X2Z4P: "The recovery phase shows in the terminal with a way to retry at once", and the
 /// old card showed it as it climbed its ladder (old `terminal-reconnect.spec.ts`, "retry-exhaustion-shows-reprobe-phase":
 /// the probing phase's "Retrying every" once the six retries are spent, an attempt number past six there, and
 /// Reconnect now still on screen). The line must follow every report the stream makes, not just the outage's first,
@@ -7308,9 +7308,9 @@ impl Harness<'_> {
     }
 }
 
-/// R-WHJ9X: an unreachable host's session keeps "a retained terminal dimmed and inert beneath" its card. The card is
-/// the session view's; the terminal must show its screen dimmed and let nothing reach the program, or a keystroke or a
-/// click aimed at the card would land in a program the user cannot see answering. Specified: an inert terminal keeps
+/// R-WHJ9X: "A terminal already open keeps its last screen and tab strip dimmed and inert beneath the card". The card
+/// is the session view's; the terminal must show its screen dimmed and let nothing reach the program, or a keystroke or
+/// a click aimed at the card would land in a program the user cannot see answering. Specified: an inert terminal keeps
 /// its screen under the scrim; typing, a press under mouse reporting and a wheel turn over it send nothing; turned
 /// back, typing reaches the program again.
 #[gpui::test]
@@ -8313,8 +8313,8 @@ fn the_drawn_notice_sits_three_terminal_rows_from_its_release(cx: &mut TestAppCo
     );
 }
 
-/// Why this matters: R-CVZHA has the notice stay for 30 seconds or until its × is clicked, and "Dismissal preserves
-/// terminal focus and sends no input to the program". A dismissal that sent the press on would click the program
+/// Why this matters: R-CVZHA has the notice stay for 30 seconds or until its × is clicked, and "dismissal keeps
+/// terminal focus and sends no input". A dismissal that sent the press on would click the program
 /// under it, and one that moved focus would leave the user typing nowhere.
 ///
 /// Spec: with the terminal focused, the press on × is not a press in the terminal (the notice is still up while the

@@ -1806,8 +1806,9 @@ struct CloneRequest {
 /// Matching is EXACT: no case folding, no trimming, no prefix match. Host
 /// names are user-chosen and an ssh host's name is its destination, so
 /// `builder` and `Builder` are two names a fleet may legitimately carry;
-/// guessing between them would put a session on the wrong machine, which
-/// is precisely the mistake R-93YW1's ask-don't-guess rule forbids.
+/// guessing between them would put a session on the wrong machine. R-93YW1
+/// names hosts by their display name and never reinterprets a name as an
+/// ID, and R-WH3TY refuses a name that matches more than one host.
 ///
 /// An AMBIGUOUS name is refused, never arbitrated, and that is the one
 /// behavior here worth stating twice. Display names are not unique by
@@ -7849,8 +7850,9 @@ mod tests {
     /// the approved restart carries that launch to the supervisor as its
     /// precondition (`RestartSession::expected_launch`). With no launch to
     /// show, the user would be approving whatever the session holds by the
-    /// time the restart runs, which R-HFCDH's approval that "carries out
-    /// exactly what the card showed" rules out. The owner lookup reads only
+    /// time the restart runs. R-QK3AE holds a plain restart to the launch its
+    /// card showed and refuses, before any card, a restart whose cached copy
+    /// the helm cannot read. The owner lookup reads only
     /// the cached row's host, so an undecodable payload still routes; that
     /// is the state this test builds.
     #[farhelm_testtrace::test]
@@ -9283,8 +9285,8 @@ mod tests {
     /// title and host from it: the template's host is matched by install
     /// identity, and `--cwd`/`--host` may then be omitted.
     ///
-    /// Why: R-RWJSJ lets "a flag required by the verb, such as `--cwd` or
-    /// the target host" be omitted when a template sets it; this pins that
+    /// Why: R-RWJSJ lets a verb-required flag (`--cwd`, the target host) be
+    /// omitted when an applied template sets it; this pins that
     /// the helm, which owns the templates and the registry, resolves them,
     /// and that the identity selects the right installation. The destination also needs the opted-in hook setup for
     /// the agent the template declares.

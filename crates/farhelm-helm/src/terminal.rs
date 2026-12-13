@@ -468,8 +468,9 @@ const TERM_WS_MAX_MESSAGE: usize = farhelm_proto::MAX_FRAME_LEN as usize;
 /// How long a terminal WebSocket's outbound drain gets to deliver its
 /// final detach notice once the handler is unwinding.
 ///
-/// R-D7EJM and R-7VNHE require a takeover and a stall to be visibly itself
-/// rather than a bare connection close, and that notice is one small text
+/// R-PSX9S has the helm forward every detach's code in its detached notice,
+/// and R-7VNHE wants a stall detached with a visible reason; a bare
+/// connection close carries neither, and that notice is one small text
 /// frame, so this only has to cover a socket that is working. A socket
 /// that is NOT working is the case this bound exists for: the client
 /// that stopped reading is precisely the one whose detach is being
@@ -498,10 +499,11 @@ const TEST_PANIC_TEXT_MESSAGE: &str = r#"{"type":"panic"}"#;
 /// The socket always outlives its attachment by exactly one message: when
 /// the supervisor ends the attachment (takeover, dead terminal), the
 /// detach notice goes out *before* the close, because a bare close renders
-/// as a generic "connection closed" and R-D7EJM requires a takeover to be
-/// visibly a takeover. `detach` runs on every exit path, including an inbound
-/// task panic, so the supervisor never keeps an attachment alive for a client
-/// that is gone.
+/// as a generic "connection closed" while R-PSX9S has the helm forward the
+/// detach code in its notice, and the app decides from that code whether
+/// to reattach (R-NVPBC). `detach` runs on every exit path, including an
+/// inbound task panic, so the supervisor never keeps an attachment alive for
+/// a client that is gone.
 ///
 /// # Why two tasks
 ///
