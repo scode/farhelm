@@ -113,7 +113,7 @@ rule from two shards are one finding to act on. At planning, the caller joins ev
 must-change lists into the one pair the goal file records, an entry two reviewers give being one entry. Where reviewers
 disagree about a rule, the more demanding entry wins: must change over must honor, among verdicts the one "Output" lists
 first, and among outcome tags the one "Outcome" ranks first. The caller reconciles different proposed texts or homes for
-one rule into one entry; for a product rule, both versions go on the planning questions page.
+one rule into one entry; for a rule change that needs the maintainer, both versions go on the planning questions page.
 
 Sharding leaves one gap no reviewer covers: two rules in different shards that contradict each other, neither naming the
 other, are seen by nobody. Keeping summaries small enough that most changes fit one reviewer is what keeps this rare.
@@ -179,7 +179,8 @@ At planning, derive two lists from the verdicts (do not repeat their evidence):
 - **must change**: each rule the plan makes false or removes, and each rule it adds, with the current text ("no current
   rule" for an addition) and the proposed text ("remove this promise" for a removal). The plan carries each edit as an
   explicit step. A change that needs the maintainer (below) is a question on the planning questions page until the
-  maintainer decides it.
+  maintainer decides it; a routine product-part edit that does not meet that bar goes straight onto `must change`
+  without a ceremonial question on the page.
 
 The goal file records both lists and the concern answers in its `## Spec compliance` section. With shards, each reviewer
 derives the lists for its own rules and the caller joins them ("Fan-out over shards").
@@ -277,39 +278,62 @@ disputed part needs the maintainer, except as far as a supplied decision settles
 
 ## Rules that need the maintainer
 
-Adding, removing or changing the meaning of a rule in a root product part (`CONTRACT/<part>.md`) is a product decision.
-A rewording that keeps the meaning, or a correction of plainly stale mechanism, is not. Every other rule (a module's
-CONTRACT and INTERNALS, the root INTERNALS included, and shared contracts with every participant updated per the blast
-radius) can change in the same PR as the code that changes the behavior, as an explicit, reviewed part of that PR. The
-exception is a rule that makes the maintainer's approval a condition (R-7NVTN's approved cases, say): an edit that
-grants, widens or removes such a requirement, adding an approved case included, needs the maintainer like a product rule
-change. That approval is a required authorization (`AGENTS.md`, "Unattended runs"), which never becomes an agent's
-logged decision.
+Do not ask the maintainer to rubber-stamp ceremonial wording updates for every product-part rule a feature touches. Only
+three kinds of spec change require explicit maintainer confirmation:
 
-Intent is not approval. A product rule change, or an edit to a rule's approval requirement, is approved only by the
-maintainer's explicit decision on the proposed wording or removal: an answer recorded in the plan's `## Spec compliance`
-section from the planning questions page, a `## Decisions` entry, a triage outcome's recorded decision, or, in an
-interactive task, the user's explicit approval. During execution and at landing, check that the approval covers the edit
-actually made.
+1. **Security-critical rules.** Adding, removing or changing the meaning of any rule that governs security boundaries,
+   trust decisions, credentials or secrets, approvals or permissions, isolation, or destructive-action consent and
+   guards (for example `CONTRACT/security.md`, `CONTRACT/destructive-consent.md`,
+   `CONTRACT/environments-credentials.md`, trust and approval rules in `CONTRACT/agent-cli-approvals.md`, and `R-KT45S`
+   in `INTERNALS.md`).
+2. **High-level cross-cutting principles.** Adding, removing or changing the meaning of a rule in `CONTRACT/global.md`
+   or root `INTERNALS.md`, or editing any rule that makes the maintainer's approval a condition for specific cases (such
+   as `R-7NVTN`'s approved startup sweeps and inter-process locks, adding an approved case included).
+3. **Other product-part changes where confidence is low.** Adding, removing or changing the meaning of any other rule in
+   a root product part (`CONTRACT/<part>.md`) when the reviewer or author is not confident that the change directly
+   reflects what is being discussed or settled — for example, a surprising side effect, an unsettled design fork or
+   user-visible tradeoff, a weakened guarantee or new accepted gap, or a conflict with a maintainer-confirmed decision
+   (`R-F64VS`) that the request or answers did not clearly and intentionally override.
 
-- At planning, such a change is a question on the planning questions page (`plans/.agents/planning.md`, "Asking the
-  up-front questions on a local page"), quoting the rule and the proposed text.
-- During execution and at landing, a change that needs the maintainer and lacks approval is reported as such; the
+For categories 1 and 2, general intent is not approval: they require the maintainer's explicit decision on the change
+(an answer recorded in the plan's `## Spec compliance` section from the planning questions page, a `## Decisions` entry,
+a triage outcome's recorded decision, or explicit confirmation in an interactive task). That approval is a required
+authorization (`AGENTS.md`, "Unattended runs"), which never becomes an agent's logged decision.
+
+When a feature-level rule edit in `CONTRACT/<part>.md` is neither security-critical nor a change to a high-level
+cross-cutting principle, and clearly and directly reflects the behavior requested in the TODO entry, triage outcome,
+settled planning answers, or interactive request, do not ask the maintainer to confirm the wording: carry it as a normal
+`fix in this work` step (recorded in the plan's `## Spec compliance` `### Must change` list at planning, or reviewed on
+its merits as an explicit co-change in the PR). Every other rule — module `CONTRACT` and `INTERNALS` files and shared
+contracts (with every participant updated per the blast radius) outside categories 1 and 2, plus any rewording that
+keeps meaning or correction of plainly stale mechanism in any file — changes in the same PR as the code without asking.
+
+During execution and at landing, check that any edit to a category 1 or 2 rule (or any category 3 rule the maintainer
+decided) matches the approval covering it; edits already listed on the plan's `## Spec compliance` `### Must change`
+list are covered by the plan. An unlisted edit discovered during execution or landing is judged by the same three-part
+bar above.
+
+- At planning, a change that meets the bar above is a question on the planning questions page
+  (`plans/.agents/planning.md`, "Asking the up-front questions on a local page"), quoting the rule and the proposed
+  text.
+- During execution and at landing, a change that needs the maintainer and lacks coverage is reported as such; the
   calling flow takes the block path (`plans/.agents/executing.md`, "Executing one plan", step 10), and the landing
   monitor handles the block under `plans/.agents/landing.md`, "Answering blocks". The review does not judge how big the
   block is or decide it.
-- In an interactive task, the change waits for the user's explicit approval of the new wording.
+- In an interactive task, a change that meets the bar waits for the user's explicit confirmation.
 
 ## Outcome
 
 Open the findings with one outcome, and tag every finding with the one it needs:
 
-- **needs the maintainer**: a product rule change, or an edit to a rule's approval requirement, that no approval covers;
-  a change that depends on the disputed part of an `open-question:` rule that no supplied decision settles; ambiguous
+- **needs the maintainer**: a rule change that qualifies under "Rules that need the maintainer" above
+  (security-critical, high-level cross-cutting principle or approval-gated rule, or another product-part change where
+  the reviewer is not confident it directly reflects what is being discussed or settled) with no approval covering it; a
+  change that depends on the disputed part of an `open-question:` rule that no supplied decision settles; ambiguous
   intent or a disagreement the change depends on whose answer is a decision only the maintainer can make. Say why each
   qualifies.
-- **fix in this work**: violations, stale rules that do not need the maintainer, missing rules outside the root product
-  parts (a missing product rule needs the maintainer, unless an approval already carries its text), ambiguous intent the
+- **fix in this work**: violations, stale or missing rules that do not need the maintainer (including confident
+  feature-level product-part updates that clearly reflect what is being discussed or settled), ambiguous intent the
   author can settle within the decisions already made, rule defects in wording or stale mechanism in rules the change
   touches or depends on, not-routed flags (fixed in the manifest), manifest-honesty, blast-radius, spec-edit and
   comment-scope findings. They are fixed in the plan or the stack before delivery or landing.
@@ -332,11 +356,11 @@ Write the findings file in this order: the outcome and a one-paragraph reason; t
 findings grouped by verdict, most severe first (violates, made stale, missing, then complies), each with the rule ID (or
 the proposed home for a missing rule), the file it lives in, the quoted evidence, its outcome tag, the not-routed flag
 if any, the originating range at landing, and the smallest fix; the rule changes the work makes, each with its ID, base
-and new text, whether it needs the maintainer, the approval that covers it (or none), and whether the plan lists it; at
-planning, the must-honor and must-change lists; the searches for unrouted rules and what they found; the
-manifest-honesty, blast-radius, co-change, spec-edit and comment-scope results; the concern answers; the size warning's
-largest contributors and files, when the routing warned; rule defects; disagreements; proposed tests or lints; and the
-untouched list. A shard's reviewer opens with its shard number and command. Only the lead gives the searches for
+and new text, whether it needs the maintainer, the approval or settled intent that covers it (or none), and whether the
+plan lists it; at planning, the must-honor and must-change lists; the searches for unrouted rules and what they found;
+the manifest-honesty, blast-radius, co-change, spec-edit and comment-scope results; the concern answers; the size
+warning's largest contributors and files, when the routing warned; rule defects; disagreements; proposed tests or lints;
+and the untouched list. A shard's reviewer opens with its shard number and command. Only the lead gives the searches for
 unrouted rules, the manifest-honesty, co-change and comment-scope results, the concern answers and the size warning's
 contributors. Every other section is per shard: each reviewer gives it for its own shard's rules and spec files (the
 rule changes the work makes among them), and the lead's also covers the spec files and plan entries in no shard. Write a
