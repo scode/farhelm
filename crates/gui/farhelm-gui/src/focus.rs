@@ -198,7 +198,7 @@ fn default_rules() -> Rules {
 
 // ---- "The user moved on" ---------------------------------------------------------------------------------------------
 
-/// The app-wide input count and the recent presses used to guard layer handoffs.
+/// The app-wide input count, the recent presses used to guard layer handoffs, and whether the latest key is held.
 #[derive(Default)]
 struct MovedOn {
     count: u64,
@@ -208,6 +208,9 @@ struct MovedOn {
     last_press: Option<(Keystroke, Instant)>,
     /// The key press that last closed a layer, whose repeats are swallowed ([`Closing`]).
     closing: Option<Closing>,
+    /// Whether the latest key-down is a held repeat, until a click ([`key_held`]). Separate from [`Closing`], which
+    /// guards a focus handoff, while this answers handlers that act on a key in place.
+    held: bool,
 }
 
 impl Global for MovedOn {}
@@ -320,6 +323,8 @@ pub(crate) fn note_press(down: &KeyDownEvent, window: &mut Window, cx: &mut App)
     let Some(moved) = installed_mut::<MovedOn>(cx) else {
         return false;
     };
+    // Recorded before the closing guard, so a swallowed repeat counts as held too.
+    moved.held = down.is_held;
     if moved
         .closing
         .as_ref()
@@ -347,6 +352,19 @@ fn note_click(cx: &mut App) {
     // A layer the click closes has no closing key to guard.
     moved.last_press = None;
     moved.closing = None;
+    moved.held = false;
+}
+
+/// Whether the key being handled now is an auto-repeat of a held key rather than a fresh press. For a handler that
+/// must act once per press but runs from an action GPUI dispatches on every repeat and that carries no event of its
+/// own (Kit's text-field Escape and Copy): the keystroke interceptor records each key-down here
+/// ([`note_press`]) before any binding runs, so the answer is the key that dispatched the action.
+///
+/// It is the latest key-down's, until a click: the interceptor never sees a key's release, so an action dispatched with
+/// no key behind it (an Edit menu item, say) after a held key was let go, and before any other press or click, reads
+/// as held. False when the app state was never installed.
+pub(crate) fn key_held(cx: &App) -> bool {
+    installed::<MovedOn>(cx).is_some_and(|moved| moved.held)
 }
 
 // ---- Per-window state ------------------------------------------------------------------------------------------------

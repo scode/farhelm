@@ -51670,3 +51670,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: change `rntszrykqtzzmvnwrunzulkykzwpsxpx`, bookmark `plan/queued-prompt-delivery/04-refusal-beside-note`,
   [#5360](https://github.com/scode/farhelm/pull/5360/changes).
+
+## trailing-held-escape-retracts.md
+
+- Outcome: `fix code`.
+- Assessment: In the direct-agent editor one held Escape can remove several prompts, then cancel a turn. Held Ctrl+C can
+  clear a draft and then interrupt. Confirmed in source. Wayland emits repeats. Neither editor shortcut filters them,
+  and the dialog dismissal guard doesn’t apply. R-DBDAA says one prompt per Escape press. Extending that protection to
+  Ctrl+C needs a scope decision.
+- Decision: Require a fresh press for each removal or interruption. Keep ordinary copying and typing unchanged. The
+  maintainer requires “a gate on actual complexity”.
+- Completion criteria: Ignore repeats for these two editor actions. Test both held and fresh presses, keeping ordinary
+  copy and menu behavior intact. If execution reveals significant complexity the plan didn’t anticipate, use
+  `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: change `kmmtnvummlxwymoxuukzytukxrnwyzxo`, bookmark `plan/queued-prompt-delivery/05-held-key-once`,
+  [#5364](https://github.com/scode/farhelm/pull/5364/changes).

@@ -112,9 +112,6 @@ consequences.
 - [`trailing-carried-tool-identity.md`](trailing-carried-tool-identity.md) — If distinct tool IDs collapse to the same
   displayed ID, an approval can show the wrong command. Ordinary vendor use is unconfirmed.
 
-- [`trailing-held-escape-retracts.md`](trailing-held-escape-retracts.md) — With auto-repeat, holding Escape can remove
-  several queued prompts and then stop running commands.
-
 - [`trailing-slash-pasted-command.md`](trailing-slash-pasted-command.md) — An advertised command can turn literal text
   in a pasted prompt into hidden characters when you send it.
 

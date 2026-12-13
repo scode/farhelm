@@ -20,7 +20,9 @@ copy holds, and how a row's links are found and followed.
   attachment, or a prompt relayed while ready whose turn start is pending. Otherwise, only after a live prompt while
   starting, keep at most one such interrupt just for the next output. Send it once only for an immediately following
   turn start on the same continuously usable attachment, before any more prompts. Discard it on any other output, new
-  submission, loss of eligibility or reset. Neither key retracts a held prompt or retries (detail).
+  submission, loss of eligibility or reset. Neither key retracts a held prompt or retries (detail). Each retraction,
+  draft clear or interrupt needs a fresh press: an auto-repeat never takes back, clears or interrupts again (copying and
+  typing keep their repeats).
 
 **The transcript**
 
@@ -136,7 +138,8 @@ test:transcript.rs::held_prompts_leave_when_they_are_sent_or_the_agent_ends
 The editor's keys keep their usual guards and menu priority (R-REG31, R-51AQN). Escape retracts only the newest local
 prompt shown for that press and only while it remains the newest. A press whose displayed retraction has gone stale does
 nothing and is never reinterpreted as an interrupt. The early interrupt cases still apply when no displayed retraction
-intervenes. Ctrl+C leaves that queue alone.
+intervenes. Ctrl+C leaves that queue alone. Each retraction, draft clear or interrupt needs a fresh press; ordinary
+copying, menu handling and typing are unchanged.
 
 A turn can be running before the viewer hears of its start. There can even be a gap between seeing the previous turn
 finish and seeing its replacement start. A live send or ready-phase relay spans that gap. A known turn needs no further
@@ -167,7 +170,10 @@ test:tests.rs::intervening_output_consumes_a_startup_interrupt,
 test:tests.rs::a_new_submission_discards_a_startup_interrupt,
 test:tests.rs::a_startup_interrupt_requires_an_uninterrupted_live_attachment,
 test:tests.rs::a_reconnect_never_replays_a_startup_interrupt, test:tests.rs::an_interrupt_cannot_come_from_a_snapshot,
-test:tests.rs::a_retired_surface_forgets_a_startup_interrupt
+test:tests.rs::a_retired_surface_forgets_a_startup_interrupt,
+test:tests.rs::a_held_escape_takes_back_one_prompt_per_press,
+test:tests.rs::a_held_ctrl_c_clears_the_draft_and_interrupts_only_on_fresh_presses,
+test:tests.rs::held_keys_still_copy_a_selection_and_close_the_menu
 
 ### R-W4Y0S: Folds are the user's
 

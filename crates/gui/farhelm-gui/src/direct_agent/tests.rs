@@ -848,6 +848,143 @@ fn ctrl_c_clears_a_draft_and_then_cancels_the_turn(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
 }
 
+// ---- Held keys (R-DBDAA) --------------------------------------------------------------------------------------------
+
+/// Send a raw key-down of `chord`, an auto-repeat when `held`, once the latest frame is presented. Escape acts only on
+/// the queue the user was shown (R-DBDAA), so a press that beat the frame would be ignored as stale and could pass a
+/// held-key check for the wrong reason.
+fn press_shown(cx: &mut VisualTestContext, chord: &'static str, held: bool) {
+    test_support::show_next_frame(cx);
+    test_support::press(cx, chord, held);
+}
+
+/// Why: GPUI dispatches Kit's Escape again on every auto-repeat of a held key (Wayland sends them), and each Escape
+/// in an empty editor acts on what the last one left. Held, one Escape meant to take back the newest queued prompt
+/// took back every prompt in turn and then cancelled the turn, background commands and all (R-DBDAA: each retraction
+/// or interrupt needs a fresh press).
+///
+/// Spec: during a turn with two prompts queued, a fresh Escape takes back the second; held repeats after it take back
+/// nothing more and send nothing. After a release, a fresh press takes back the first; held repeats then cancel
+/// nothing; a further fresh press sends `CancelTurn`.
+#[gpui::test]
+fn a_held_escape_takes_back_one_prompt_per_press(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    assert!(h.editor_focused(), "the premise: the editor has focus");
+    h.submit("first");
+    h.submit("second");
+    assert_eq!(h.read(|view, _| view.queued()), ["first", "second"]);
+
+    press_shown(h.cx, "escape", false);
+    assert_eq!(h.read(|view, _| view.queued()), ["first"]);
+    press_shown(h.cx, "escape", true);
+    press_shown(h.cx, "escape", true);
+    assert_eq!(
+        h.read(|view, _| view.queued()),
+        ["first"],
+        "repeats took nothing back"
+    );
+    assert!(h.sent().is_empty());
+    test_support::release(h.cx, "escape");
+
+    press_shown(h.cx, "escape", false);
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    press_shown(h.cx, "escape", true);
+    press_shown(h.cx, "escape", true);
+    assert!(h.sent().is_empty(), "repeats cancelled nothing");
+    test_support::release(h.cx, "escape");
+
+    press_shown(h.cx, "escape", false);
+    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    test_support::release(h.cx, "escape");
+    assert!(h.editor_focused());
+}
+
+/// Why: Ctrl+C with nothing selected clears the draft, and in an empty editor it interrupts the turn. GPUI dispatches
+/// it again on every auto-repeat, so a held Ctrl+C meant to clear a draft cleared it and then interrupted the agent
+/// (R-DBDAA: each draft clear or interrupt needs a fresh press).
+///
+/// Spec: during a turn with a draft typed, a fresh Ctrl+C clears the draft; held repeats after it send nothing. After a
+/// release, a fresh press sends `CancelTurn`.
+#[gpui::test]
+fn a_held_ctrl_c_clears_the_draft_and_interrupts_only_on_fresh_presses(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    assert!(h.editor_focused(), "the premise: the editor has focus");
+    h.type_in("half a thought");
+
+    press_shown(h.cx, "ctrl-c", false);
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    press_shown(h.cx, "ctrl-c", true);
+    press_shown(h.cx, "ctrl-c", true);
+    assert!(h.sent().is_empty(), "repeats interrupted nothing");
+    test_support::release(h.cx, "ctrl-c");
+
+    press_shown(h.cx, "ctrl-c", false);
+    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    test_support::release(h.cx, "ctrl-c");
+}
+
+/// Why: the held-key guard is for the editor's two destructive keys alone. Copying a selection and closing the slash
+/// menu are not destructive, and a held key there must keep doing what it did (R-DBDAA: keep ordinary copying and menu
+/// handling unchanged).
+///
+/// Spec: during a turn with one prompt queued and a draft selected, a fresh press of the platform's copy key (Ctrl+C on
+/// Linux, where it is the same Copy the guard sees; Cmd+C on a Mac, where Ctrl+C copies nothing) copies the draft and a
+/// held repeat copies it again, leaving the draft. With the draft replaced by `/`, which opens the slash menu, a held
+/// Escape reaching the open menu closes it; it and further repeats keep `/` and the queued prompt and send nothing.
+#[gpui::test]
+fn held_keys_still_copy_a_selection_and_close_the_menu(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    assert!(h.editor_focused(), "the premise: the editor has focus");
+    h.submit("queued");
+    assert_eq!(h.read(|view, _| view.queued()), ["queued"]);
+    h.type_in("keep me");
+    let editor = h.read(|view, _| view.composer_state()).unwrap();
+    test_support::select_all_text(h.cx);
+    assert!(
+        !h.read(|_, cx| editor.selection_empty(cx)),
+        "the premise: the draft is selected"
+    );
+    let copied = |h: &mut Harness<'_>| h.cx.read_from_clipboard().and_then(|item| item.text());
+    let copy = if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    };
+
+    h.cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+    press_shown(h.cx, copy, false);
+    assert_eq!(copied(&mut h).as_deref(), Some("keep me"));
+    h.cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+    press_shown(h.cx, copy, true);
+    assert_eq!(
+        copied(&mut h).as_deref(),
+        Some("keep me"),
+        "a held repeat still copies"
+    );
+    test_support::release(h.cx, copy);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("keep me")
+    );
+
+    keys(h.cx, "backspace");
+    h.type_in("/");
+    assert!(h.menu_open(), "the premise: `/` opened the menu");
+    press_shown(h.cx, "escape", true);
+    assert!(!h.menu_open(), "a held Escape still closes the menu");
+    press_shown(h.cx, "escape", true);
+    test_support::release(h.cx, "escape");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/"));
+    assert_eq!(h.read(|view, _| view.queued()), ["queued"]);
+    assert!(h.sent().is_empty());
+}
+
 // ---- Interrupting before the turn appears (R-DBDAA) -----------------------------------------------------------------
 
 impl Harness<'_> {

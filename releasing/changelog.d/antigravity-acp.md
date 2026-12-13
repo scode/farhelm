@@ -173,5 +173,10 @@ of replacing it. The editor's other refusals (a prompt that is too long, say) ar
 and they too sit beside the editor rather than at the end of the transcript, so they stay in view however far the
 transcript is scrolled. This also comes from the plan `queued-prompt-delivery`.
 
+Holding Escape or Ctrl+C in an agent's prompt editor now acts only once: each queued prompt taken back, draft cleared or
+turn cancelled needs a press of its own. Before, a held Escape could take back every queued prompt and then cancel the
+turn, stopping the commands the agent left running, and a held Ctrl+C could clear the draft and then cancel the turn.
+Copying a selection and closing the command menu are unchanged. This also comes from the plan `queued-prompt-delivery`.
+
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.

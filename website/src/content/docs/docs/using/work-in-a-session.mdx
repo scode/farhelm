@@ -246,7 +246,8 @@ With the editor empty, Escape drops the last prompt you see queued in the app. I
 newer one appeared that the window has not shown yet, the press does nothing. Look again before pressing: with nothing
 queued there, Escape cancels the current turn, which also stops the commands the agent left running. The Escape that
 closes a dialog does not also cancel the turn. Ctrl+C clears what you have typed, which Up brings back.
-With the editor empty it cancels the turn too. Neither key takes back a prompt queued at the agent. Farhelm's
+With the editor empty it cancels the turn too. Holding either key down acts only once: each dropped prompt, cleared
+draft or cancel takes a press of its own. Neither key takes back a prompt queued at the agent. Farhelm's
 [`/clear`](#slash-commands) can discard prompts waiting in either place. Once the host starts delivering a prompt to
 the agent, even `/clear` can't take it back. That can happen while the prompt still shows `sending…`.
 

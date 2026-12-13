@@ -150,3 +150,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   setting change sends no prompt and settles none, and the note is the only trace of the one that may be missing.
   Source: PR 4 of the `queued-prompt-delivery` plan (its acceptance criteria; keeping the note across a successful
   change is an executor decision from that PR's review).
+- 2026-12-12 (R-DBDAA): each retraction, draft clear or interrupt now needs a fresh press, so a held Escape or Ctrl+C
+  acts once rather than taking back every queued prompt and then cancelling the turn; copying a selection and the slash
+  menu's Escape keep every repeat. The guard sits in the editor's two key hooks rather than in the actions module's
+  once-per-press list, which would also have stopped the repeats of Kit's Escape and Copy in every other text field.
+  Source: PR 5 of the `queued-prompt-delivery` plan, executing the triage decision on `trailing-held-escape-retracts.md`
+  (require a fresh press for each removal or interruption, keep ordinary copying and typing unchanged); the R-DBDAA
+  wording is the plan's and where the guard sits is an executor decision.
