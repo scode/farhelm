@@ -214,6 +214,11 @@ kind = "size"
 reason = "114 rules, one per reviewable promise; 50.9 KB, over the 25.0 KB budget; not folded to fit"
 
 [[allowance]]
+file = "CONTRACT/direct-agents.md"
+kind = "size"
+reason = "13 rules whose details carry the slash-command, mid-turn and queued-prompt cases whole; 25.1 KB, just over the 25 KB part budget"
+
+[[allowance]]
 file = "CONTRACT/checkouts.md"
 kind = "summary"
 reason = "114 rule summaries come to 17.5 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"

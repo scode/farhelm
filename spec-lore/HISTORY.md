@@ -1290,6 +1290,12 @@ retired: R-0TFT7
   authentication without reconciling it with R-RCF9H, and R-RCF9H silent on pasted endpoint tokens; source: the
   maintainer's triage decision of 2026-12-12 (outcome `trailing-no-subscription-rule-unreconciled.md`), with the rule
   wording approved in the `spec-text-accuracy` plan's planning answers of 2026-12-13.
+- 2026-12-13 (R-QHC43): the maintainer approved, word for word, qualifying the detail's promise that a `/model` or
+  `/effort` choice survives `/clear` and that Restart starts again from the launch's model and effort: each holds only
+  while the new or restarted conversation still offers that choice, and otherwise Farhelm warns and leaves the agent's
+  own setting, as R-BWGME and the supervisor already did. The "Work in a session" docs page was qualified the same way;
+  source: the maintainer's planning answers of 2026-12-13 for the `spec-text-accuracy` plan (triage outcome
+  `trailing-direct-agent-spec-summary-mismatches.md`).
 
 ## Agent CLI
 

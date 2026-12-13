@@ -541,11 +541,6 @@ consequences.
   stale `SyncCredentialFile` test comment, TUI `hook_snapshot` for ACP, `ZDOTDIR` leak and wrong rule citations in
   `direct_agents.rs`, untested fd handoff wrappers, and `FakeDirectAgent` divergence.
 
-- [`trailing-direct-agent-spec-summary-mismatches.md`](trailing-direct-agent-spec-summary-mismatches.md) — Spec text:
-  summary lines of six direct-agent/ACP rules (`R-M3TA9`, `R-B2T5W`, `R-77XBE`, `R-HQJ57`, `R-E956A`, `R-89Q4W`) omit or
-  contradict obligations in their detail sections. More summaries omit rules for YOLO, editable host text, setting
-  fallback and startup notices.
-
 - [`trailing-ssh-creds-replacement-stale-host-alias.md`](trailing-ssh-creds-replacement-stale-host-alias.md) — When a
   credential replacement fails to deliver to an SSH host whose alias was just edited, the failure notice reports the
   stale host alias.

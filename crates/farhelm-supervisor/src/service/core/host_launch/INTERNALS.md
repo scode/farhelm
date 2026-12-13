@@ -43,9 +43,10 @@ CONTRACT.
 - R-R68CG: Restart's settle leaves launch records of generations at or before the held host's: earlier ones are left to
   a later start and to Delete, so a wedged one never holds a Restart up, and the held host's own is R-5S878's.
 - R-9QPBX: Restart never settles a tab's launch record, and its sweep spares tab-marked processes.
-- R-E956A: After the stop and before the generation claim, Restart reads the old host's history once its runtime caught
-  up and processed the exit, or after at most 5 s what it had processed, encoded on the blocking pool by the old runtime
-  (no seed: R-817Q5, R-KTME5).
+- R-E956A: After the stop and before the generation claim, a terminal Restart reads the old host's history once its
+  runtime caught up and processed the exit (or after at most 5 s what it had processed), encoded on the blocking pool by
+  the old runtime (no seed: R-817Q5, R-KTME5); a directly integrated agent instead copies its runtime's transcript
+  before stopping and waits for nothing (R-KTME5).
 - R-PDDWJ: Beyond R-TK73X, the new launch starts in a new host through the create's start, at the previous size, seeded
   (when there is a seed) with the old history fitted to `MAX_SNAPSHOT` by dropping the oldest.
 - R-5S878: Once the new launch is published, Restart ends the old host and, once its end is confirmed, removes its

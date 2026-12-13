@@ -305,9 +305,10 @@ opens again when you next type.
 - `/model` and `/effort` list the models and efforts the agent offers, the current one marked, and Enter switches to the
   highlighted one. You can also type the choice's name after the command and press Enter. If the agent offers no such
   setting, or no choice by that name, a note above the editor says so and nothing is sent. The model or effort you
-  choose lasts until the agent exits, and stays after `/clear`.
+  choose lasts until the agent exits, and stays after `/clear` as long as the new conversation still offers it; if it
+  doesn't, Farhelm warns you and the agent keeps its own setting.
   [**Restart**](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session) starts the agent again with the
-  model and effort you launched it with.
+  model and effort you launched it with. If the restarted conversation doesn't offer them, you get the same warning.
 - A command the agent offers, and any other `/` command, goes to the agent as a prompt, the same as typing it. If the
   agent offers its own `/clear`, `/model` or `/effort`, the menu lists it after Farhelm's; pick it there to send it to
   the agent, because typing the name and pressing Enter runs Farhelm's command. If you pick the agent's `/clear` and

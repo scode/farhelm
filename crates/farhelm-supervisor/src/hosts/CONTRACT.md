@@ -160,9 +160,11 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
   directory, with no supervisor involved, for uninstall and cleanup.
 - R-HEQHN: `<dir>` must be absolute; a relative or empty one is a usage error, refused before anything is looked at.
 - R-M3TA9: Hosts are found only as sockets directly in `<dir>/hosts` and `<dir>/agents`, each through one no-follow
-  handle; a symlinked, non-directory or unopenable one is refused and nothing in it is contacted.
-- R-B2T5W: Each host is connected with take-over offering protocol version 1 and sent `Shutdown`, falling back to the
-  verified signal when it does not answer, stays busy, welcomes another version, or does not end.
+  handle; a symlinked, non-directory or unopenable one is refused (nothing in it is contacted), the other directory's
+  hosts are still stopped, and the refusal fails the run.
+- R-B2T5W: Each host is connected through a separate client that speaks a fixed version-1 codec (not the terminal
+  client's codec), taking over and offering protocol version 1, and sent `Shutdown`, falling back to the verified signal
+  when it does not answer, stays busy, welcomes another version, or does not end.
 - R-MF7C8: A socket nothing serves counts as stopped, and a gone host's leftover socket file is removed.
 - R-SCC4F: A host counts as stopped only once its process is seen gone (or its socket file, where no process is named)
   or nothing serves its socket; `Goodbye` or a closed connection is not enough.

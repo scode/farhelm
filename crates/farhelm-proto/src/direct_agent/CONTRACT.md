@@ -39,7 +39,8 @@ than a grid is R-HJEGZ.
 **Decoding and bounds**
 
 - R-77XBE: Decoding is hardened as the grid's is (R-29ZYE): length before parsing, objects only, unknown `t` refused,
-  every identifier, label and list bounded; identifiers refuse control characters.
+  every identifier, label and list bounded (and a permission request offers at least one option); identifiers refuse
+  control characters.
 - R-7KWMV: An output message is at most 1 MiB and an input message at most 64 KiB; an encoded prompt is held to 60 KiB,
   strictly below the input ceiling (R-4DZA6), and the composer and the supervisor both enforce that bound.
 - R-MQ6EB: A prompt's attachments are at most 32 absolute host paths of at most 4096 bytes without control characters

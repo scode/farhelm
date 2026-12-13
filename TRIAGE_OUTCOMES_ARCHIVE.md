@@ -52316,3 +52316,64 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   feedback file and its index entry.
 - Execution: Fixed as decided. Change `wmtpxprktxxnporqvlkpzuxpmvqtlrzo`, bookmark
   `plan/spec-text-accuracy/11-spec-text-protocol-and`, [#5381](https://github.com/scode/farhelm/pull/5381/changes).
+
+## trailing-direct-agent-spec-summary-mismatches.md
+
+- Outcome: `fix spec`.
+- Assessment: Partly correct on main (04a8d5a6): of the 10 tracked rule items (excluding R-Z6HX9 already noted fixed in
+  the file's TLDR, and noting g15/f8's three manifest omissions in launch/CONTRACT.md, host_launch/CONTRACT.md, and
+  host_handover/CONTRACT.md are tracked separately in trailing-module-manifests-under-declare.md), 1 is already fixed on
+  main, 2 are covered by unlanded plans in plans/queue/INDEX.md, and 7 still hold and remain uncovered. Already fixed on
+  main (1/10): - R-89Q4W (g20/l1, crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md:12-15): commit c1beab44c (#5284)
+  changed "none of ours relayed without its turn's start" to "no prompt relayed without its turn's start" (further
+  refined in 9b2ddc5f8 / #5287 to "no prompt relayed to the ready agent without its turn's start"), now matching detail
+  (:94-96). Covered by unlanded plans (2/10): - R-HQJ57 (g15/f8,
+  crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md:77-78 vs :353-355):
+  plans/queue/agent-run-cleanup.md PR 02 ("Must change", lines 849-875) explicitly rewrites both the summary line and
+  detail of R-HQJ57 to separate terminal-host convergence from agent_host recovery (R-1PMHJ). - R-3K9DF (slash/l13,
+  crates/gui/farhelm-gui/src/components/CONTRACT.md:60-61 vs :167-170): plans/queue/slash-command-selection.md PR 02
+  (lines 492-503) and plans/queue/prompt-history-drafts.md PR 01 (lines 341-350) both explicitly rewrite R-3K9DF's
+  summary line to include the direct-agent prompt editor exception. Still hold and uncovered (7/10): - R-M3TA9 (g10/f1,
+  crates/farhelm-supervisor/src/hosts/CONTRACT.md:160-161 vs :538-543): summary omits that on a refused directory, the
+  other directory's hosts are still stopped and the refusal fails the run. - R-B2T5W (g10/f1,
+  crates/farhelm-supervisor/src/hosts/CONTRACT.md:162-163 vs :553-563): summary omits that stop uses its own client with
+  a fixed version-1 codec rather than the terminal client's codec. - R-77XBE (g11/f1,
+  crates/farhelm-proto/src/direct_agent/CONTRACT.md:40-41 vs :139-142): summary omits the detail's non-empty lower bound
+  ("A permission request offers at least one option", enforced in crates/farhelm-proto/src/direct_agent.rs:611-613). -
+  R-E956A (g15/f8, crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md:46-48 vs :242-243): summary
+  states Restart reads history after stopping, omitting detail's direct-agent reversal (copies transcript before
+  stopping and waits for nothing, R-KTME5). - R-3CZP5 (clear/f3,
+  crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:199-200 vs :478,496-497): summary says "An unrestricted mode
+  latches YOLO for the run", whereas detail and acp.rs:1203-1211 require a switch (repeating the already-recorded mode
+  latches nothing); agent-launch-and-mode.md does not edit R-3CZP5's text. - R-QHC43 vs R-BWGME (slash/l14,
+  CONTRACT/direct-agents.md:250-251 and website/src/content/docs/docs/using/work-in-a-session.mdx:299-302 vs
+  crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:532-533 and acp.rs:921-943,1089-1109,1405-1434,2857-2875):
+  R-QHC43 and the user docs promise unqualifiedly that `/model` and `/effort` choices survive `/clear` and Restart uses
+  the launch settings, whereas R-BWGME and acp.rs warn and leave the agent's own setting if the new/restarted
+  conversation does not offer that choice. - R-A6JEC (ready/r10,
+  crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:193-196 vs :405-407): summary omits the detail's
+  preservation/ordering obligation that a `session/load` replay replaces the carried transcript only after the current
+  run's checkout-preparation notices, which stay (R-20EX4).
+- Decision: Accepted Q5 per-item recommendation (`fix spec`: Farhelm's spec-routing workflow directs contributors and
+  reviewers to rely on summary lines first, so detail-only obligations and summary reversals (especially the fixed-codec
+  host-stop rule, the YOLO switch distinction, and the checkout-notice ordering rule) are easy traps for future edits,
+  and the model/effort fallback wording affects the user-facing docs page directly. Fixing all 7 remaining items is
+  small and low risk.) on the 2026-12-12 triage page (submission 1). Planning priority (maintainer): queue this plan at
+  the head of the queue as much as possible so spec reviewers for remaining work see these fixes first.
+- Completion criteria: Update the 7 remaining uncovered spec mismatches (dropping the already-fixed R-89Q4W and leaving
+  R-HQJ57 and R-3K9DF to their queued plans agent-run-cleanup.md, slash-command-selection.md, and
+  prompt-history-drafts.md): (1) R-M3TA9 summary in crates/farhelm-supervisor/src/hosts/CONTRACT.md to note that a
+  refused directory fails the run while still stopping the other directory's hosts; (2) R-B2T5W summary in
+  crates/farhelm-supervisor/src/hosts/CONTRACT.md to note the separate client with a fixed version-1 codec; (3) R-77XBE
+  summary in crates/farhelm-proto/src/direct_agent/CONTRACT.md to state that permission requests carry at least one
+  option; (4) R-E956A summary in crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md to note the
+  direct-agent exception (copying transcript before stop, waiting for nothing); (5) R-3CZP5 summary in
+  crates/farhelm-supervisor/src/direct_agent/CONTRACT.md to state "A switch to an unrestricted mode latches YOLO"
+  (repeating an already-recorded mode does not); (6) CONTRACT/direct-agents.md R-QHC43 and
+  website/src/content/docs/docs/using/work-in-a-session.mdx to qualify `/model` and `/effort` survival on `/clear` (and
+  launch settings on Restart) with the warning-and-fallback behavior when the new conversation does not offer that
+  choice (aligning with R-BWGME); (7) R-A6JEC summary in crates/farhelm-supervisor/src/direct_agent/CONTRACT.md to note
+  that checkout-preparation notices stay ahead of a load's replay. Run `python3 -B scripts/spec-for check`. Remove the
+  feedback file and its index entry.
+- Execution: Fixed as decided. Change `zrluknzqknznmxsqulvkxrwzysmxzwnl`, bookmark
+  `plan/spec-text-accuracy/12-direct-agent-spec-summary`, [#5383](https://github.com/scode/farhelm/pull/5383/changes).
