@@ -368,6 +368,154 @@ fn recent_flags_block(cx: &mut VisualTestContext, last: &str) -> gpui::DriverTex
     .expect("the highlighted setup supplies its last argument")
 }
 
+/// Two otherwise identical Guarded Codex setups whose wrapper prefixes differ in one word with long common text on
+/// both sides of it: the narrow row's middle ellipsis and the wide row's end cut each hide that word, so only the
+/// detail footer can tell the two apart in painted text.
+fn wrapper_setups() -> Value {
+    let setup = |network: &str| {
+        let mut selection = chosen(LaunchHarness::Codex, None, None, None);
+        selection.wrapper_prefix = Some(wrapper_words(network).map(str::to_owned).to_vec());
+        launched("/tmp", &selection)
+    };
+    history(vec![setup("--net=off"), setup("--net=on")])
+}
+
+/// The saved wrapper words of one [`wrapper_setups`] entry, with `network` as the only word that differs.
+fn wrapper_words(network: &str) -> [&str; 6] {
+    [
+        "sandbox-run",
+        "--profile=fixture-project-alpha",
+        "--mount=/var/cache/fixture-scope/shared/build-artifacts",
+        network,
+        "--mount=/var/cache/fixture-scope/shared/package-downloads",
+        "--",
+    ]
+}
+
+/// The fixture's premise, in painted text: neither `rows` shows the word that tells the setups apart, so the footer
+/// is the only painted place a keyboard user can read it. Without this, a wider row or a smaller font could quietly
+/// turn the wrapper tests into checks of a case the rows already handle.
+fn assert_rows_hide_network_word(cx: &mut VisualTestContext, rows: [&str; 2]) {
+    let frame = test_support::frame(cx);
+    for row in rows {
+        let painted = crate::session_list::host_rail::tests::texts_within(&frame, row);
+        assert!(!painted.is_empty(), "{row} paints its summary");
+        assert!(
+            painted.iter().all(|block| !block.text.contains("--net=")),
+            "{row} must cut the distinguishing word: {painted:?}"
+        );
+    }
+}
+
+/// The painted wrapper block of the highlighted setup, found by a word it must contain.
+fn recent_wrapper_block(cx: &mut VisualTestContext, word: &str) -> gpui::DriverText {
+    crate::session_list::host_rail::tests::texts_within(
+        &test_support::frame(cx),
+        "launcher-recent-wrapper-prefix",
+    )
+    .into_iter()
+    .find(|block| block.text.contains(word))
+    .expect("the highlighted setup's footer shows its wrapper")
+}
+
+/// The highlighted `row` is the one the footer describes: its wrapper, whose distinguishing word is `word`, is painted
+/// whole and wrapped, in view, below the results `list`, and the setups' Custom flags section is absent because neither
+/// setup has any.
+fn assert_recent_wrapper_detail(
+    cx: &mut VisualTestContext,
+    list: &'static str,
+    row: &'static str,
+    word: &str,
+) {
+    assert!(recent_highlighted(cx, row));
+    assert!(search_focused(cx));
+    let wrapper = recent_wrapper_block(cx, word);
+    // Host text is direction-isolated (R-V21EK), so the painted block carries isolate marks around the words.
+    let words = wrapper.text.trim_matches(['\u{2066}', '\u{2069}']);
+    assert_eq!(
+        words,
+        wrapper_words(word).join(" "),
+        "the footer shows the whole prefix"
+    );
+    assert!(
+        wrapper.bounds.size.height > crate::theme::metrics::TEXT_SM * 2.,
+        "the long prefix wraps: {wrapper:?}"
+    );
+    assert_eq!(
+        wrapper.visible_bounds, wrapper.bounds,
+        "the whole wrapper is in view"
+    );
+    assert!(
+        wrapper.bounds.top() >= test_support::bounds(cx, list).bottom(),
+        "the wrapper is below the scroll viewport"
+    );
+    assert!(name_of(cx, "launcher-recent-permission-flags").is_none());
+}
+
+/// Why: two recent setups that differ only inside a long wrapper prefix look the same on their rows, and Enter on a
+/// highlighted empty-field recent launches it at once (R-Q6GC6), so a keyboard user must be able to read the whole
+/// prefix before pressing it. What (R-BW6CV): Down highlights each setup in the wide pane, the footer below the results
+/// paints that setup's complete wrapper prefix, and Enter launches the highlighted setup with its own prefix.
+#[gpui::test]
+fn wide_recents_show_long_wrapper_prefixes_before_enter(cx: &mut TestAppContext) {
+    let (mut helm, cx) = new_in_tmp(cx, &wrapper_setups());
+    assert!(test_support::drawn(cx, "launcher-command-pane"));
+    for (row, word) in [
+        ("launcher-recent-0", "--net=off"),
+        ("launcher-recent-1", "--net=on"),
+    ] {
+        let name = name_of(cx, row).expect("both setups are offered");
+        assert!(name.contains(word), "the premise: {name}");
+    }
+    assert_rows_hide_network_word(cx, ["launcher-recent-0", "launcher-recent-1"]);
+    assert!(name_of(cx, "launcher-recent-wrapper-prefix").is_none());
+    keys(cx, "down");
+    assert_recent_wrapper_detail(cx, "launcher-recents", "launcher-recent-0", "--net=off");
+    keys(cx, "down");
+    assert_recent_wrapper_detail(cx, "launcher-recents", "launcher-recent-1", "--net=on");
+    assert!(creates(&mut helm, cx).is_empty());
+    keys(cx, "enter");
+    let sent = creates(&mut helm, cx);
+    let [create] = &sent[..] else {
+        panic!("expected one launch from the highlighted setup, got {sent:?}");
+    };
+    let wrapper = &create.body.as_ref().unwrap()["launch"]["wrapper_prefix"];
+    assert!(
+        wrapper
+            .as_array()
+            .is_some_and(|words| words.contains(&json!("--net=on"))),
+        "the highlighted setup launched: {wrapper}"
+    );
+}
+
+/// Why: the narrow window's typed results middle-ellipsize the wrapper at a fixed width, which hides exactly the
+/// word that tells these setups apart. What (R-BW6CV): with `recent:` results open in the narrow popover, the footer
+/// paints the highlighted setup's whole prefix, following Down, and Enter fills the form with that setup's prefix.
+#[gpui::test]
+fn narrow_recent_search_shows_long_wrapper_prefixes_before_enter(cx: &mut TestAppContext) {
+    let (mut helm, cx) = new_in_tmp(cx, &wrapper_setups());
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    settle(cx);
+    assert!(!test_support::drawn(cx, "launcher-command-pane"));
+    assert!(search_focused(cx));
+    super::search_view_tests::type_in(cx, "recent:codex");
+    // Typed results are keyed by their choice, not their slot, so the rows are found by position among the options.
+    let rows = [search_option(cx, 0), search_option(cx, 1)];
+    assert_rows_hide_network_word(cx, rows);
+    assert_recent_wrapper_detail(cx, "launcher-search-results-viewport", rows[0], "--net=off");
+    keys(cx, "down");
+    assert_recent_wrapper_detail(cx, "launcher-search-results-viewport", rows[1], "--net=on");
+    assert!(creates(&mut helm, cx).is_empty());
+    keys(cx, "enter");
+    let wrapper = draft(cx).agent.wrapper;
+    assert!(
+        wrapper.split(' ').any(|word| word == "--net=on"),
+        "Enter filled the highlighted setup's wrapper: {wrapper}"
+    );
+    assert!(name_of(cx, "launcher-recent-wrapper-prefix").is_none());
+    assert!(creates(&mut helm, cx).is_empty());
+}
+
 /// New on host1 in `/tmp` with `answer` as its history.
 pub(super) fn new_in_tmp<'a>(
     cx: &'a mut TestAppContext,

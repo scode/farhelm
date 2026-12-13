@@ -66,7 +66,7 @@ use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity::short_name;
 use crate::launcher::custom_registration::CustomRegistration;
-use crate::launcher::draft::{Field, Install, Mode, Tab};
+use crate::launcher::draft::{Field, Install, Mode, Tab, joined};
 use crate::launcher::recents::{
     SetupKey, destination_label, experimental_setup, permission_presentation, setup_key,
     summary_before_permissions, summary_without_wrapper, wrapper_summary,
@@ -104,7 +104,8 @@ pub(super) const STALE_ROW: &str = "That choice is no longer available; choose a
 /// The right side still needs room for the address and several agent controls to share rows.
 const MIN_WIDE_FORM_WIDTH: f32 = 650.;
 
-/// Leave room for choices at the shortest supported window height. Longer flags page inside the footer.
+/// Leave room for choices at the shortest supported window height. A recent setup's longer details (its Custom
+/// approval flags and wrapper prefix, R-BW6CV) page inside the footer.
 const MAX_RECENT_FLAGS_HEIGHT: f32 = 140.;
 
 /// The 250-pixel pane leaves at least 650 pixels for the address and agent controls on its right. Use the same
@@ -211,8 +212,8 @@ pub(super) struct SearchBox {
     recent_detail: RefCell<Option<RecentDetail>>,
 }
 
-/// Keep wheel and key offsets through redraws of the same choice. Another setup starts with its first flag, even
-/// if it shares most of its words with this one.
+/// Keep wheel and key offsets through redraws of the same choice. Another setup starts at the top of its details,
+/// even if it shares most of its words with this one.
 struct RecentDetail {
     source: SetupSource,
     scroll: ScrollHandle,
@@ -785,7 +786,7 @@ impl Launcher {
                     concat!(
                         "Type a name, host, folder, harness, model, effort or permission, then press Enter to choose it. ",
                         "Press Enter in an empty field to start this setup. ",
-                        "Page Up and Page Down scroll long approval flags in a highlighted Recent setup."
+                        "Page Up and Page Down scroll long approval flags or a long wrapper prefix in a highlighted Recent setup."
                     ),
                 ),
             ),
@@ -1238,8 +1239,11 @@ fn draw_search_rows(
 }
 
 impl Launcher {
-    /// Keep the exact saved arguments readable when two choices share a row summary. The footer sits outside
-    /// the list, and paging inside it leaves the highlighted row and its Enter action alone.
+    /// Keep the exact saved arguments readable when two choices share a row summary (R-BW6CV): the highlighted
+    /// recent setup's Custom approval flags and its wrapper prefix, each in full. The rows cap both (the narrow row
+    /// middle-ellipsizes the wrapper, the wide row cuts its one details line at the end), and a keyboard user has no
+    /// hover help to read the rest before Enter launches or fills the setup. The footer sits outside the list, and
+    /// paging inside it leaves the highlighted row and its Enter action alone.
     fn recent_permission_footer(
         &self,
         recent: Option<&LaunchHistoryEntry>,
@@ -1248,12 +1252,16 @@ impl Launcher {
     ) -> Option<AnyElement> {
         let recent = recent.and_then(|entry| {
             let selection = &entry.selection;
-            let flags = selection.permission_flags.as_deref()?;
-            (selection.permissions == Some(LaunchPermission::Custom) && !flags.is_empty())
-                .then_some((entry, flags))
+            let flags = selection.permission_flags.as_deref().filter(|flags| {
+                selection.permissions == Some(LaunchPermission::Custom) && !flags.is_empty()
+            });
+            // The words as the wrapper editor shows them, quotes and escapes kept (R-EK891).
+            let wrapper = Some(joined(selection.wrapper_prefix.as_deref()))
+                .filter(|wrapper| !wrapper.is_empty());
+            (flags.is_some() || wrapper.is_some()).then_some((entry, flags, wrapper))
         });
         let mut viewport = self.search_box.recent_detail.borrow_mut();
-        let Some((entry, flags)) = recent else {
+        let Some((entry, flags, wrapper)) = recent else {
             viewport.take();
             return None;
         };
@@ -1270,27 +1278,57 @@ impl Launcher {
                 scroll: ScrollHandle::new(),
             })
             .scroll;
-        let flags = HostText::from_host(join_permission_flags(flags));
+        // One scrolling viewport holds both parts, so Page Up and Page Down reach every word with a single offset.
+        // Neither order keeps both parts in view when they overflow together, and the footer shows no overflow cue.
+        // The flags come first: a typical Custom flag list then fits whole above the fold, last word included, which
+        // is where two setups that share a wrapper tell themselves apart. Leading with the wrapper pushed that word
+        // out of view in the wide pane; paging reaches whichever part sits below.
+        let flags = flags.map(|flags| HostText::from_host(join_permission_flags(flags)));
+        let wrapper = wrapper.map(HostText::from_host);
+        // Each label stays with its own text, and the wider gap between the two groups keeps the wrapper's label from
+        // reading as more flag text.
+        let section = |label: &'static str, id: &'static str, text: &HostText| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .child(label)
+                .child(HostSentence::new(id).mono(text))
+        };
         Some(
             div()
                 .flex()
                 .flex_col()
                 .flex_none()
                 .min_w_0()
-                .gap(px(3.))
                 .p(px(10.))
                 .border_t_1()
                 .border_color(theme::color(palette.border_dim))
                 .text_size(metrics::TEXT_SM)
                 .text_color(theme::color(palette.fg_1))
-                .child("Custom approval flags")
                 .child(
                     div()
                         .id("launcher-recent-flags-scroll")
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
                         .max_h(px(MAX_RECENT_FLAGS_HEIGHT))
                         .overflow_y_scroll()
                         .track_scroll(scroll)
-                        .child(HostSentence::new("launcher-recent-permission-flags").mono(&flags)),
+                        .when_some(flags, |viewport, flags| {
+                            viewport.child(section(
+                                "Custom approval flags",
+                                "launcher-recent-permission-flags",
+                                &flags,
+                            ))
+                        })
+                        .when_some(wrapper, |viewport, wrapper| {
+                            viewport.child(section(
+                                "Wrapper prefix",
+                                "launcher-recent-wrapper-prefix",
+                                &wrapper,
+                            ))
+                        }),
                 )
                 .into_any_element(),
         )
