@@ -135,3 +135,12 @@ cited rule; nothing here is a current rule.
   build writes only format 3; formats 1 and 2 are read and adopted, each call they left running keeping its ID. The
   goldens of formats 1 and 2 are now checked by decoding and adopting them; only format 3's are compared with what this
   build writes; source: plan permission-request-integrity, PR 1.
+- 2026-12-12 (R-AE47K, R-2G0T3): before format 3 was released it was extended in place, without a new number: its driver
+  state also keeps each pending permission request's whole action and each running call's last reported one, both read
+  as unknown when absent, and marks a running call whose last report held content Farhelm cannot show
+  (`CallRef.unshowable`, written only when set, to word the cancellation warning), and format 3's mid-turn golden was
+  regenerated (its request no longer repeats its call's title to the drawer). A pending request kept without its action
+  (from formats 1 and 2, and a development build's format 3 from before) now lists only its refusing options and refuses
+  approval, or, with none that refuses, is answered cancelled whichever option is chosen; formats 1 and 2's mid-turn
+  views were edited by hand to match, their blobs unchanged. Until then the ask bar showed a running call's drawer, cut
+  to the transcript's bounds, beside a title cut to 1 KiB; source: plan permission-request-integrity, PR 2.

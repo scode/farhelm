@@ -278,6 +278,116 @@ fn a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent() {
     assert!(snapshot_queue(&core).is_empty());
 }
 
+/// Why: R-2G0T3: the ask bar shows what the user approves from the request
+/// alone, so a request whose action is larger than the transcript's event
+/// bound (a long command, a large diff) must still reach viewers whole,
+/// live and in every snapshot. Only the transcript's copy, the record of
+/// what was asked, may be cut to that bound, or the transcript and the
+/// checkpoint would grow past their own.
+///
+/// Specified: a request with a 30 KiB title and a 150 KiB body, larger
+/// than `MAX_EVENT_BYTES`, is shown live whole and listed whole among the
+/// snapshot's pending requests, while the snapshot's transcript holds it
+/// with its title cut and no body. A small request with a path, beside it,
+/// is in the transcript exactly as shown live.
+#[test]
+fn a_request_past_the_event_bound_reaches_viewers_whole() {
+    let mut core = core();
+    core.begin(1);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{}}}\n",
+        2,
+    );
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"sessionId\":\"s1\"}}\n",
+        3,
+    );
+    core.on_input(
+        DirectAgentInput::SendPrompt {
+            text: "go".to_string(),
+            attachments: Vec::new(),
+        },
+        4,
+    )
+    .expect("prompt");
+    core.take_fresh();
+    let request = |id: &str, tool_call: serde_json::Value| {
+        let mut line = serde_json::to_vec(&serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+            "params": { "sessionId": "s1", "toolCall": tool_call,
+                        "options": [ { "optionId": "yes", "name": "Yes", "kind": "allow_once" } ] }
+        }))
+        .expect("encodes");
+        line.push(b'\n');
+        line
+    };
+    let title = "t".repeat(30 * 1024);
+    let text = "x".repeat(150 * 1024);
+    stdout(
+        &mut core,
+        &request(
+            "big",
+            serde_json::json!({ "toolCallId": "c1", "title": title, "locations": [],
+                "content": [ { "type": "content", "content": { "type": "text", "text": text } } ] }),
+        ),
+        5,
+    );
+    stdout(
+        &mut core,
+        &request(
+            "small",
+            serde_json::json!({ "toolCallId": "c2", "title": "Read it",
+                                "locations": [ { "path": "/work/notes.txt" } ] }),
+        ),
+        6,
+    );
+    let shown: Vec<_> = core
+        .take_fresh()
+        .into_iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::PermissionRequested(request) => Some(request),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown.len(), 2, "both held");
+    let (big, small) = (&shown[0], &shown[1]);
+    assert_eq!(big.title, title, "live: the title whole");
+    assert_eq!(
+        big.body,
+        [farhelm_proto::direct_agent::ToolBody::Text { text }],
+        "live: the body whole"
+    );
+    assert!(
+        serde_json::to_vec(&DirectAgentOutput::PermissionRequested(big.clone()))
+            .expect("encodes")
+            .len()
+            > crate::direct_agent::transcript::MAX_EVENT_BYTES,
+        "premise: past the event bound"
+    );
+
+    let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+        unreachable!("a core's catch-up is a snapshot");
+    };
+    assert_eq!(snapshot.pending_permissions, shown, "listed whole");
+    let recorded: Vec<_> = snapshot
+        .transcript
+        .iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::PermissionRequested(request) => Some(request.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(recorded.len(), 2);
+    assert!(recorded[0].body.is_empty(), "the record keeps no body");
+    assert!(
+        recorded[0].title.len() < title.len() && title.starts_with(&recorded[0].title[..100]),
+        "the record's title is cut"
+    );
+    assert_eq!(&recorded[1], small, "a small request is recorded whole");
+}
+
 /// Why: a checkpoint records every message not yet written to the agent,
 /// and a checkpoint holding more than `checkpoint::MAX_INTENTS` of them is
 /// one the next runtime cannot read, leaving the session Unknown

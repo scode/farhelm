@@ -5,12 +5,20 @@ use super::*;
 
 // ---- Fixtures --------------------------------------------------------------------------------------------------------
 
-/// A permission request with one option of each kind, as the ask bar renders it.
+/// A permission request with one option of each kind and an action with a location and a body, as the ask bar renders
+/// it.
 fn request() -> PermissionRequest {
     PermissionRequest {
         request_id: "perm-1".into(),
         tool_call: Some("tool-1".into()),
         title: "cargo test -p farhelm-proto".into(),
+        locations: vec![ToolLocation {
+            path: "/work/Cargo.toml".into(),
+            line: Some(3),
+        }],
+        body: vec![ToolBody::Text {
+            text: "cargo test -p farhelm-proto".into(),
+        }],
         options: vec![
             PermissionOption {
                 id: "allow".into(),
@@ -597,6 +605,84 @@ fn snapshot_transcript_refuses_a_phase_change() {
     assert!(DirectAgentOutput::decode(&bytes).is_err());
 }
 
+/// Why: R-2G0T3 and R-N40W8: the ask bar shows the action a request carries, not a transcript row, so the action's
+/// locations and body travel with the request and are held to the same bounds as a tool call's. A request without an
+/// action (one a supervisor adopted from an older checkpoint) must encode as requests always did, so the fields stay
+/// off the wire when empty.
+///
+/// Specified: a request with no locations or body encodes without either field; one with them carries them under
+/// `locations` and `body` in the tool call's own shapes; a location or diff path holding NUL, or more locations or
+/// body parts than the list bound, is refused; a title past the label bound is not, being bounded by the message size
+/// alone.
+#[test]
+fn a_permission_requests_action_is_pinned_and_bounded() {
+    let bare = PermissionRequest {
+        locations: Vec::new(),
+        body: Vec::new(),
+        options: vec![request().options[0].clone()],
+        ..request()
+    };
+    assert_eq!(
+        serde_json::to_string(&bare).unwrap(),
+        r#"{"request_id":"perm-1","tool_call":"tool-1","title":"cargo test -p farhelm-proto","options":[{"id":"allow","label":"Allow once","kind":"allow_once"}]}"#
+    );
+    let full = PermissionRequest {
+        locations: vec![ToolLocation {
+            path: "/a".into(),
+            line: None,
+        }],
+        body: vec![ToolBody::Diff {
+            path: "/a".into(),
+            old_text: Some("x".into()),
+            new_text: "y".into(),
+        }],
+        ..bare.clone()
+    };
+    let encoded = serde_json::to_value(&full).unwrap();
+    assert_eq!(encoded["locations"], serde_json::json!([{ "path": "/a" }]));
+    assert_eq!(
+        encoded["body"],
+        serde_json::json!([{ "t": "diff", "path": "/a", "old_text": "x", "new_text": "y" }])
+    );
+    assert!(
+        DirectAgentOutput::PermissionRequested(full.clone())
+            .validate()
+            .is_ok()
+    );
+
+    let refused = |request: PermissionRequest| {
+        DirectAgentOutput::PermissionRequested(request)
+            .validate()
+            .is_err()
+    };
+    let mut bad_location = full.clone();
+    bad_location.locations[0].path = "/a\0b".into();
+    assert!(refused(bad_location));
+    let mut bad_diff = full.clone();
+    bad_diff.body = vec![ToolBody::Diff {
+        path: "/a\0b".into(),
+        old_text: None,
+        new_text: String::new(),
+    }];
+    assert!(refused(bad_diff));
+    let mut many_locations = full.clone();
+    many_locations.locations = vec![full.locations[0].clone(); DIRECT_AGENT_MAX_LIST + 1];
+    assert!(refused(many_locations));
+    let mut many_parts = full.clone();
+    many_parts.body = vec![full.body[0].clone(); DIRECT_AGENT_MAX_LIST + 1];
+    assert!(refused(many_parts));
+
+    let long_title = PermissionRequest {
+        title: "x".repeat(DIRECT_AGENT_MAX_LABEL_BYTES + 1),
+        ..full
+    };
+    assert!(
+        DirectAgentOutput::PermissionRequested(long_title)
+            .validate()
+            .is_ok()
+    );
+}
+
 /// A permission request with no option, or more options than the list bound, is refused.
 ///
 /// Why: a request with nothing to choose would hold the session Waiting with no way out but cancelling the turn.
@@ -733,4 +819,172 @@ fn attachments_are_host_paths() {
     );
     assert!(send(vec!["/a".into(); DIRECT_AGENT_MAX_ATTACHMENTS]).is_ok());
     assert!(send(vec!["/a".into(); DIRECT_AGENT_MAX_ATTACHMENTS + 1]).is_err());
+}
+
+// ---- How a viewer draws a diff ---------------------------------------------------------------------------------------
+
+/// The removed and added lines a viewer draws for a diff: the changed region of its laid-out lines, as the desktop
+/// app's ask bar and drawers draw it.
+fn drawn(old_text: Option<&str>, new_text: &str) -> (Vec<String>, Vec<String>) {
+    let old = old_text.map(layout_lines).unwrap_or_default();
+    let new = layout_lines(new_text);
+    let (prefix, suffix) = diff_common_lines(&old, &new);
+    (
+        old[prefix..old.len() - suffix].to_vec(),
+        new[prefix..new.len() - suffix].to_vec(),
+    )
+}
+
+/// Whether `old_cut` and `new_cut` are `old` and `new` with only byte-identical text taken off both ends: the same
+/// bytes before each cut, and the same bytes after. A reduction that passes keeps every byte that differs.
+fn cut_only_identical_ends(old: &str, new: &str, old_cut: &str, new_cut: &str) -> bool {
+    let (old, new, old_cut, new_cut) = (
+        old.as_bytes(),
+        new.as_bytes(),
+        old_cut.as_bytes(),
+        new_cut.as_bytes(),
+    );
+    (0..=old.len().min(new.len())).any(|before| {
+        old[..before] == new[..before]
+            && old[before..].starts_with(old_cut)
+            && new[before..].starts_with(new_cut)
+            && old[before + old_cut.len()..] == new[before + new_cut.len()..]
+    })
+}
+
+/// Why: the supervisor sends a permission request's diff without the lines around its change, so that an ordinary
+/// edit to a large file is not turned down for the size of lines nobody is shown (R-BGGMT, R-2G0T3). That is safe only
+/// if a viewer draws exactly the same removed and added lines from the reduced diff as from the whole one, and if the
+/// reduction drops only lines identical to the byte: a change the viewer's comparison cannot see (a tab against
+/// spaces, a line ending) must still reach the request, so a later viewer can show it.
+///
+/// Specified: for thousands of generated diffs (lines that are equal, equal only once laid out (a tab against spaces, a
+/// `\r\n` against a `\n`), empty, repeated; insertions, deletions, identical texts, a missing or added final line break,
+/// and an empty old text), the reduced diff draws the same removed and added lines as the whole one, and is the whole
+/// diff with only byte-identical text taken off both ends. A new file stays whole.
+#[test]
+fn a_diff_reduced_to_what_is_drawn_draws_the_same() {
+    const LINES: [&str; 7] = ["a", "b", "\tx", "        x", "c\r", "", "a\tb"];
+    // A small deterministic generator, so every run checks the same cases and a failure names one.
+    let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut next = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        usize::try_from(state % below as u64).expect("small")
+    };
+    let text = |next: &mut dyn FnMut(usize) -> usize| {
+        let count = next(7);
+        let mut lines: Vec<&str> = (0..count).map(|_| LINES[next(LINES.len())]).collect();
+        if lines.is_empty() && next(2) == 0 {
+            lines.push("");
+        }
+        let mut text = lines.join(if next(4) == 0 { "\r\n" } else { "\n" });
+        if next(2) == 0 {
+            text.push('\n');
+        }
+        text
+    };
+    for case in 0..5000 {
+        let old = text(&mut next);
+        // Most new texts are edits of the old one, so they share lines at either end.
+        let new = if next(3) == 0 {
+            text(&mut next)
+        } else {
+            let mut lines: Vec<&str> = old.split('\n').collect();
+            let at = next(lines.len() + 1);
+            match next(3) {
+                0 => lines.insert(at, LINES[next(LINES.len())]),
+                1 if at < lines.len() => {
+                    lines.remove(at);
+                }
+                _ if at < lines.len() => lines[at] = LINES[next(LINES.len())],
+                _ => lines.push("z"),
+            }
+            lines.join("\n")
+        };
+        let (old_drawn, new_drawn) = diff_as_drawn(Some(&old), &new);
+        assert_eq!(
+            drawn(old_drawn.as_deref(), &new_drawn),
+            drawn(Some(&old), &new),
+            "case {case}: {old:?} -> {new:?} reduced to {old_drawn:?} -> {new_drawn:?}"
+        );
+        let old_cut = old_drawn.as_deref().expect("an old text stays");
+        assert!(
+            cut_only_identical_ends(&old, &new, old_cut, &new_drawn),
+            "case {case}: {old:?} -> {new:?} reduced to {old_cut:?} -> {new_drawn:?}"
+        );
+    }
+    assert_eq!(
+        diff_as_drawn(None, "new\nfile\n"),
+        (None, "new\nfile\n".to_owned())
+    );
+}
+
+/// Why: a viewer compares lines as laid out, so it draws a change of only a tab against spaces, a line ending, or a
+/// final line break as no change. The request must still carry such a change (R-BGGMT), or no later viewer could show
+/// it; and where the viewer would count more lines as shared than exact equality does, the reduction must keep what
+/// its comparison needs to draw the same lines in the same order.
+///
+/// Specified: a tab against the spaces it lays out as, a `\r\n` against a `\n`, and a dropped final line break each
+/// reduce to the differing line on both sides, with the identical lines around it gone. A diff whose old first line
+/// differs from the new one only by its `\r`, and whose new text inserts a line that repeats the old last line, keeps
+/// that last line and draws the inserted lines in their order.
+#[test]
+fn a_change_only_in_layout_stays_in_the_reduced_diff() {
+    for (old, new, old_cut, new_cut) in [
+        ("a\nb\tc\nd\n", "a\nb       c\nd\n", "b\tc\n", "b       c\n"),
+        ("a\nb\r\nc\n", "a\nb\nc\n", "b\r\n", "b\n"),
+        ("a\nb\n", "a\nb", "b\n", "b"),
+    ] {
+        assert_eq!(
+            diff_as_drawn(Some(old), new),
+            (Some(old_cut.to_owned()), new_cut.to_owned()),
+            "{old:?} -> {new:?}"
+        );
+        assert_eq!(drawn(Some(old_cut), new_cut), (Vec::new(), Vec::new()));
+    }
+
+    let (old, new) = ("A\r\nB\n", "A\nB\nC\nB\n");
+    let (old_cut, new_cut) = diff_as_drawn(Some(old), new);
+    assert_eq!(
+        (old_cut.as_deref(), new_cut.as_str()),
+        (Some(old), new),
+        "nothing it may drop"
+    );
+    assert_eq!(
+        drawn(old_cut.as_deref(), &new_cut),
+        (Vec::new(), vec!["C".to_owned(), "B".to_owned()])
+    );
+}
+
+/// Why: whole-file diffs are what ACP agents commonly send, and a request for a one-line edit to a large source file
+/// must fit the supervisor's pending budget (R-2G0T3) because what the user is shown of it is small.
+///
+/// Specified: a one-line edit in the middle of a 300 KiB file reduces to the changed line with no shared line around
+/// it, and draws the same.
+#[test]
+fn a_small_edit_to_a_large_file_reduces_to_the_changed_lines() {
+    let line =
+        |index: usize| format!("line {index} of a large file, padded to a realistic width\n");
+    let old: String = (0..6500).map(line).collect();
+    let new = old.replace(&line(2500), "the edited line\n");
+    assert!(old.len() > 300 * 1024, "premise: a large file");
+    let (old_drawn, new_drawn) = diff_as_drawn(Some(&old), &new);
+    assert_eq!(old_drawn.as_deref(), Some(line(2500).as_str()));
+    assert_eq!(new_drawn, "the edited line\n");
+    assert_eq!(
+        drawn(old_drawn.as_deref(), &new_drawn),
+        drawn(Some(&old), &new)
+    );
+
+    // A pure insertion keeps one shared line beside it, which the viewer takes out again.
+    let inserted = old.replace(&line(2500), &format!("{}inserted\n", line(2500)));
+    let (old_drawn, new_drawn) = diff_as_drawn(Some(&old), &inserted);
+    assert_eq!(old_drawn.as_deref(), Some(line(2500).as_str()));
+    assert_eq!(new_drawn, format!("{}inserted\n", line(2500)));
+    assert_eq!(
+        drawn(old_drawn.as_deref(), &new_drawn),
+        (Vec::new(), vec!["inserted".to_owned()])
+    );
 }

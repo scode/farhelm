@@ -85,6 +85,13 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   message's shape changed, and 105 had not shipped, so R-62WE3's in-flight allowance covers it. A desktop at 105 that
   relies on the new meaning meets the old one only beside a development build of 105 from before this change, where such
   calls share a drawer as before; source: PR 1 of the `permission-request-integrity` plan
+- 2026-12-12 (R-6A50T, R-BGGMT, R-62WE3, R-BHMV9): before protocol 105 was released, a direct-agent permission request
+  also began to carry the whole action it asks about, as optional `locations` and `body` fields beside its title, with a
+  diff cut to its changed lines by dropping only the byte-identical lines around them (`diff_as_drawn`, R-BGGMT). A
+  viewer at 105 may show a request from these fields alone, never from the transcript. Both fields are left out when
+  empty and default when absent, and 105 had not shipped, so R-62WE3's in-flight allowance covers it without a bump.
+  Beside a development build of 105 from before this change, such a viewer shows a request's title alone; source: PR 2
+  of the `permission-request-integrity` plan
 
 ## Recipe schema changes
 

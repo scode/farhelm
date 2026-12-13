@@ -477,9 +477,11 @@ fn header(format: u16) -> Vec<u8> {
 /// host's tag, which the checkpoint does not hold (format 3's driver state
 /// holds the run tag its tool call IDs are minted under, R-5B6V2, which is
 /// another thing); likewise a field `CoreStatus` gains that is derived from
-/// the restored state is added to the view's `status` string by hand); the
-/// directory holds exactly those fixtures' files. Returns each golden blob
-/// by name.
+/// the restored state is added to the view's `status` string by hand; and
+/// where a later rule changes how adopted state is shown, as R-2G0T3 lists a
+/// pending request adopted without its action with its refusing options
+/// alone, the view is edited by hand to match); the directory holds exactly
+/// those fixtures' files. Returns each golden blob by name.
 fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<u8>)> {
     let dir = golden_dir(format);
     let mut expected_files = Vec::new();
@@ -817,10 +819,20 @@ fn blob_in(format: u16, body: &serde_json::Value) -> Vec<u8> {
 
 /// `body` (as this build writes it) with its ACP driver state in the shape
 /// formats 1 and 2 wrote: its running calls listed in `open_tools` by
-/// stream ID, and none of format 3's fields. What is left is what an
-/// older header's own rules judge.
+/// stream ID, and none of format 3's fields: no permission request carries
+/// its `details`. What is left is what an older header's own rules judge.
 fn with_older_driver(mut body: serde_json::Value) -> serde_json::Value {
     let driver = body["driver"].as_object_mut().expect("a driver object");
+    if let Some(permissions) = driver
+        .get_mut("permissions")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for permission in permissions {
+            if let Some(permission) = permission.as_object_mut() {
+                permission.remove("details");
+            }
+        }
+    }
     let calls = driver.remove("calls").expect("format 3 writes calls");
     driver.remove("run_tag").expect("format 3 writes run_tag");
     driver
@@ -1055,8 +1067,9 @@ fn a_hostile_driver_state_is_refused() {
 /// driver state in format 2's shape decodes under format 2's and format
 /// 1's headers and is refused under format 3's. Refused too: that older
 /// state without `open_tools` under format 1 or 2, and the format 3 state
-/// without any one of `run_tag`, `next_call` and `calls`. No refusal is a
-/// newer format. A format 3 driver state whose remembered call has an ID
+/// without any one of `run_tag`, `next_call` and `calls`, and the older
+/// state with a permission request's `details` under format 1 or 2. No
+/// refusal is a newer format. A format 3 driver state whose remembered call has an ID
 /// or a key with a control character, a format 2 state listing an empty
 /// running call ID, and a state remembering more calls than the driver
 /// keeps, do not restore.
@@ -1100,6 +1113,21 @@ fn a_driver_state_must_fit_its_headers_format() {
         cases.push((
             format!("no `{field}` under format 3"),
             blob_in(FORMAT_V3, &without(&body, field)),
+        ));
+    }
+    // A permission request's action is format 3's alone: an older writer
+    // never wrote one, so one under an older header is forged or corrupt.
+    let mut older_with_details = older.clone();
+    older_with_details["driver"]["permissions"][0]["details"] =
+        body["driver"]["permissions"][0]["details"].clone();
+    assert!(
+        older_with_details["driver"]["permissions"][0]["details"].is_object(),
+        "premise: this build's request carries its action"
+    );
+    for format in [FORMAT_V1, FORMAT_V2] {
+        cases.push((
+            format!("a request's `details` under format {format}"),
+            blob_in(format, &older_with_details),
         ));
     }
     for (what, blob) in cases {
@@ -1199,6 +1227,74 @@ fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
         body_of(&written)["driver"]["calls"],
         json!([{ "key": "call-1", "id": "call-1", "running": false }])
     );
+}
+
+/// Why: a permission request pending in a checkpoint written before
+/// requests kept their action (format 1 or 2, or a format 3 state from
+/// before) holds its title alone, so nobody can be shown what an Allow
+/// would approve. R-2G0T3 refuses approving it, and viewers must be offered
+/// only the refusals (R-6A50T), or the ask bar would wait on an answer that
+/// can only fail. This checks both at the supervisor's boundary, from real
+/// checkpoint bytes, as an adopted host hands them back.
+///
+/// Specified: format 2's golden mid-turn checkpoint, and this build's own
+/// mid-turn checkpoint with its request's action removed, each restore to a
+/// snapshot whose pending request shows its title alone and lists only its
+/// reject-once option `o1`; answering with the allow-once option `o0` is
+/// refused and leaves it pending, and answering `o1` resolves it.
+#[test]
+fn a_request_adopted_without_its_action_offers_only_a_refusal() {
+    let v2 = std::fs::read(golden_dir(FORMAT_V2).join("mid-turn.blob")).expect("golden");
+    let mut v3 = body_of(&encode(mid_turn_core().checkpoint_body()));
+    v3["driver"]["permissions"][0]
+        .as_object_mut()
+        .expect("a pending request")
+        .remove("details")
+        .expect("premise: this build keeps the action");
+    for (what, blob) in [
+        ("format 2's golden", v2),
+        ("format 3 without the action", blob_of(&v3)),
+    ] {
+        let restored = decode(&blob).expect("decodes");
+        let (driver, protocol) = restore_driver(
+            AgentKind::AntigravityAcp,
+            &restored.protocol,
+            restored.driver.clone(),
+        )
+        .expect("driver");
+        let mut core = Core::restore(restored, 0, driver, protocol);
+        let pending = |core: &Core| {
+            let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+                panic!("a snapshot")
+            };
+            snapshot.pending_permissions
+        };
+        let [request] = pending(&core).try_into().expect("one pending request");
+        assert_eq!(request.title, "Edit lib.rs", "{what}");
+        assert!(
+            request.locations.is_empty() && request.body.is_empty(),
+            "{what}"
+        );
+        let listed: Vec<&str> = request
+            .options
+            .iter()
+            .map(|option| option.id.as_str())
+            .collect();
+        assert_eq!(listed, ["o1"], "{what}: only the refusal is offered");
+
+        let answer = |option: &str| DirectAgentInput::RespondPermission {
+            request_id: request.request_id.clone(),
+            option_id: option.to_string(),
+        };
+        assert!(
+            core.on_input(answer("o0"), 2_000).is_err(),
+            "{what}: an approval is refused"
+        );
+        assert_eq!(pending(&core).len(), 1, "{what}: still pending");
+        core.on_input(answer("o1"), 2_001)
+            .unwrap_or_else(|refusal| panic!("{what}: {refusal}"));
+        assert!(pending(&core).is_empty(), "{what}: refused");
+    }
 }
 
 /// Why: whatever a host hands back, decoding must end in a result, not a

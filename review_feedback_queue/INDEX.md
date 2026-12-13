@@ -13,11 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-direct-agent-ask-bar-truncation-and-update-loss.md`](trailing-direct-agent-ask-bar-truncation-and-update-loss.md)
-  — Direct-agent permission requests truncate titles past 1,024 bytes and drop updated tool-call diffs, content, or
-  paths carried on the permission request (and snapshots can trim referenced tool calls), hiding part of what the user
-  approves. A mid-turn send can leave an earlier diff on screen when approving changed work.
-
 - [`trailing-direct-agent-attachment-enter-approves-ask.md`](trailing-direct-agent-attachment-enter-approves-ask.md) —
   With a direct-agent permission request open, pressing Enter (or single-key ask shortcuts) when the prompt editor holds
   only attached files answers the permission request instead of sending the attachment (borderline `highest`/`high`).

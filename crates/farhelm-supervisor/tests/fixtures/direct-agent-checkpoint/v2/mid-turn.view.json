@@ -31,11 +31,6 @@
       {
         "options": [
           {
-            "id": "o0",
-            "kind": "allow_once",
-            "label": "Allow"
-          },
-          {
             "id": "o1",
             "kind": "reject_once",
             "label": "Reject"

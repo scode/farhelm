@@ -27,7 +27,7 @@ use farhelm_proto::direct_agent::{
     ActiveTurn, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DirectAgentInput,
     DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, ModeInfo, NoticeKind,
     PermissionOption, PermissionOptionKind, PermissionOutcome, PermissionRequest,
-    RESTART_SEPARATOR, SessionMeta, StopReason, ToolBody, ToolKind, ToolOutcome,
+    RESTART_SEPARATOR, SessionMeta, StopReason, ToolBody, ToolKind, ToolLocation, ToolOutcome,
 };
 use farhelm_proto::ui_channel::CollectionState;
 use gpui::{
@@ -445,6 +445,8 @@ fn the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed(
         request_id: "r1".into(),
         tool_call: None,
         title: "rm \u{202e}x".into(),
+        locations: Vec::new(),
+        body: Vec::new(),
         options: vec![
             PermissionOption {
                 id: "o-allow".into(),
@@ -1827,6 +1829,8 @@ fn three_way_ask(request_id: &str, tool_call: Option<&str>) -> PermissionRequest
         request_id: request_id.into(),
         tool_call: tool_call.map(Into::into),
         title: "Run make".into(),
+        locations: Vec::new(),
+        body: Vec::new(),
         options: vec![
             option("o-once", "Allow once", PermissionOptionKind::AllowOnce),
             option(
@@ -1929,9 +1933,9 @@ const WRAPPING_ASK_TITLE: &str = "Run make check in crates/farhelm-supervisor";
 /// Why: the bar is where the user decides whether a command or an edit runs, so it must show all of it; a drawer's
 /// twelve-line cap there would hide the part of a diff that matters.
 ///
-/// Spec: a request about an edit call whose diff adds 20 lines shows every one of them in the bar's details box, the
-/// 20th included, where the transcript's drawer stops at its cap. End reaches that line and Home returns to
-/// the start of the wrapping title without leaving the request.
+/// Spec: a request whose edit adds 20 lines shows every one of them in the bar's details box, the 20th included,
+/// where the transcript's drawer of the same call stops at its cap. End reaches that line and Home returns to the
+/// start of the wrapping title without leaving the request.
 #[test]
 fn the_ask_bar_shows_the_whole_call_it_asks_about() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -1944,6 +1948,7 @@ fn the_ask_bar_shows_the_whole_call_it_asks_about() {
         });
         let mut request = three_way_ask("r1", Some("t1"));
         request.title = WRAPPING_ASK_TITLE.into();
+        request.body = long_edit_body();
         h.attach(snapshot(vec![long_edit()], turn_one(), vec![request]));
         assert!(test_support::drawn(h.cx, ASK_DETAILS_ID));
         h.choose();
@@ -1984,16 +1989,19 @@ fn the_ask_bar_shows_the_whole_call_it_asks_about() {
     });
 }
 
-/// Why: R-N40W8: the bar is where the user consents to a command, so the details it shows must be the call asked
-/// about. A request names a running call (R-5B6V2), and a finished drawer under the same ID can only be an earlier
-/// call: one from a transcript an older supervisor wrote, where the agent's own IDs repeat. Showing that call's
-/// command beside the request would ask the user to consent to something the agent is not asking about.
+/// Why: R-N40W8 and R-2G0T3: the bar is where the user consents to a command, so the details it shows must be the
+/// action the request asks about, and only that. The transcript's drawer for the same call is not: it can show an
+/// earlier state of the call (a command carried over from an earlier turn whose request brings a new diff, the
+/// trailing review's stale-details case), an earlier call under the same ID from a transcript an older supervisor
+/// wrote, a copy cut to the event bound, or nothing once trimmed. Showing the drawer's command beside the request would
+/// ask the user to consent to something the agent is not asking about.
 ///
-/// Spec: with a finished command under `t1` in the transcript and a request naming `t1`, the bar's details hold the
-/// request's title and nothing of that command's; once a running command under `t1` arrives, its body shows in the
-/// details and the finished one's still does not.
+/// Spec: with a finished command and a running one under `t1` in the transcript, each with its own output, a request
+/// naming `t1` and carrying its own command shows that command and neither drawer's output; a later update to the
+/// running drawer changes nothing in the bar; and a request carrying no details shows its title alone, even though
+/// the running drawer under its call has output.
 #[test]
-fn the_ask_bar_shows_the_details_of_a_running_call_only() {
+fn the_ask_bar_shows_the_requests_own_details_never_a_drawers() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let command = |output: &str| DirectAgentOutput::ToolCallStarted {
             id: "t1".into(),
@@ -2004,6 +2012,14 @@ fn the_ask_bar_shows_the_details_of_a_running_call_only() {
                 text: output.into(),
             }],
         };
+        let mut request = three_way_ask("r1", Some("t1"));
+        request.locations = vec![ToolLocation {
+            path: "/work/Makefile".into(),
+            line: Some(7),
+        }];
+        request.body = vec![ToolBody::Text {
+            text: "make ASKED".into(),
+        }];
         let mut h = harness(cx);
         h.attach(snapshot(
             vec![
@@ -2013,9 +2029,10 @@ fn the_ask_bar_shows_the_details_of_a_running_call_only() {
                     outcome: ToolOutcome::Completed,
                     body: None,
                 },
+                command("RUNNING"),
             ],
             turn_one(),
-            vec![three_way_ask("r1", Some("t1"))],
+            vec![request],
         ));
         let details = |cx: &mut gpui::VisualTestContext| {
             crate::session_list::tests::texts_within(&test_support::frame(cx), ASK_DETAILS_ID)
@@ -2024,41 +2041,70 @@ fn the_ask_bar_shows_the_details_of_a_running_call_only() {
                 .collect::<Vec<_>>()
         };
         let showing = |shown: &[String], text: &str| shown.iter().any(|line| line.contains(text));
-        let finished_in_transcript = h.read(|view, _| {
-            view.transcript().items().iter().any(|item| {
-                matches!(item, super::transcript::Item::Tool(call)
-                    if call.id == "t1" && call.outcome.is_some())
-            })
+        let drawers = h.read(|view, _| {
+            view.transcript()
+                .items()
+                .iter()
+                .filter(
+                    |item| matches!(item, super::transcript::Item::Tool(call) if call.id == "t1"),
+                )
+                .count()
         });
-        assert!(
-            finished_in_transcript,
-            "premise: the finished command is in the transcript"
-        );
+        assert_eq!(drawers, 2, "premise: both commands are in the transcript");
         let shown = details(h.cx);
         assert!(showing(&shown, "Run make"), "{shown:?}");
+        assert!(showing(&shown, "/work/Makefile:7"), "{shown:?}");
+        assert!(showing(&shown, "make ASKED"), "{shown:?}");
         assert!(!showing(&shown, "EARLIER"), "{shown:?}");
+        assert!(!showing(&shown, "RUNNING"), "{shown:?}");
 
-        h.send(command("CURRENT"));
+        h.send(DirectAgentOutput::ToolCallUpdated {
+            id: "t1".into(),
+            title: None,
+            locations: None,
+            body: Some(vec![ToolBody::Text {
+                text: "LATER".into(),
+            }]),
+        });
         let shown = details(h.cx);
-        assert!(showing(&shown, "CURRENT"), "{shown:?}");
-        assert!(!showing(&shown, "EARLIER"), "{shown:?}");
+        assert!(showing(&shown, "make ASKED"), "{shown:?}");
+        assert!(!showing(&shown, "LATER"), "{shown:?}");
+
+        h.send(DirectAgentOutput::PermissionResolved {
+            request_id: "r1".into(),
+            outcome: PermissionOutcome::Cancelled,
+        });
+        h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+            "r2",
+            Some("t1"),
+        )));
+        let shown = details(h.cx);
+        assert!(showing(&shown, "Run make"), "{shown:?}");
+        assert!(!showing(&shown, "LATER"), "{shown:?}");
+        assert!(!showing(&shown, "RUNNING"), "{shown:?}");
     });
 }
 
-/// A request about this call needs a scrolling detail area even with the entire pane to itself.
+/// A request about this call, carrying its body ([`long_edit_body`]), needs a scrolling detail area even with the
+/// entire pane to itself.
 fn long_edit() -> DirectAgentOutput {
-    let new_text: String = (1..=20).map(|line| format!("line {line}\n")).collect();
     DirectAgentOutput::ToolCallStarted {
         id: "t1".into(),
         kind: ToolKind::Edit,
         title: "Edit notes.md".into(),
         locations: Vec::new(),
-        body: vec![ToolBody::Diff {
-            path: "notes.md".into(),
-            old_text: None,
-            new_text,
-        }],
+        body: long_edit_body(),
     }
+}
+
+/// [`long_edit`]'s body: a new file of 20 lines, more than a drawer shows.
+fn long_edit_body() -> Vec<ToolBody> {
+    let new_text: String = (1..=20).map(|line| format!("line {line}\n")).collect();
+    vec![ToolBody::Diff {
+        path: "notes.md".into(),
+        old_text: None,
+        new_text,
+    }]
 }
 
 // ---- Escape after a dialog -----------------------------------------------------------------------------------------
@@ -8541,6 +8587,7 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
         h.send(long_edit());
         let mut request = three_way_ask("r1", Some("t1"));
         request.title = WRAPPING_ASK_TITLE.into();
+        request.body = long_edit_body();
         h.send(DirectAgentOutput::PermissionRequested(request));
         h.cx.update(|_, cx| {
             h.pane.update(cx, |pane, cx| {

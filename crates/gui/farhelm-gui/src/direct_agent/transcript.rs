@@ -86,15 +86,12 @@ use std::collections::HashMap;
 use farhelm_proto::direct_agent::{
     ActiveTurn, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, NoticeKind,
     PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus, QueuedPrompt, RESTART_SEPARATOR,
-    SessionMeta, StopReason, ToolBody, ToolKind, ToolLocation, ToolOutcome,
+    SessionMeta, StopReason, ToolBody, ToolKind, ToolLocation, ToolOutcome, diff_common_lines,
 };
 
 /// How many body lines an open drawer shows before it says how many more there are: the design's "edits capped at ~12
 /// lines".
 pub(crate) const DRAWER_LINES: usize = 12;
-
-/// How many spaces a tab in agent text stands for: the terminal's tab stop.
-const TAB_WIDTH: usize = 8;
 
 /// The most items the model keeps: the supervisor's transcript event budget (`TRANSCRIPT_EVENTS`), so a long live
 /// attachment holds no more than a snapshot could have (see "Bounds and the view's cache" in the module docs).
@@ -193,7 +190,8 @@ pub(crate) struct Transcript {
     thoughts: HashMap<Option<u64>, usize>,
     /// Permission requests still waiting, oldest first.
     asks: Vec<PermissionRequest>,
-    /// Every request seen in this attachment, by ID, so a resolution can name the option label it chose.
+    /// Every request seen in this attachment, by ID, so a resolution can name the option label it chose: each without
+    /// its action ([`resolution_record`]).
     seen_asks: HashMap<String, PermissionRequest>,
     /// Prompts the supervisor accepted and holds until the agent can take them, oldest first: the snapshot's
     /// `queued_prompts`, each gone when its `UserPrompt` comes (or the agent ends, or its run fails or loses its
@@ -270,7 +268,7 @@ impl Transcript {
         };
         for request in &snapshot.pending_permissions {
             self.seen_asks
-                .insert(request.request_id.clone(), request.clone());
+                .insert(request.request_id.clone(), resolution_record(request));
         }
         // Replayed in order; the snapshot's own state (the turn, the plan, the metadata, the pending asks, the held
         // prompts) wins over whatever the replay left, since the replay may be cut at its front and a Restart's carries
@@ -449,7 +447,7 @@ impl Transcript {
             DirectAgentOutput::PlanUpdated { entries } => self.plan = entries,
             DirectAgentOutput::PermissionRequested(request) => {
                 self.seen_asks
-                    .insert(request.request_id.clone(), request.clone());
+                    .insert(request.request_id.clone(), resolution_record(&request));
                 self.asks.push(request);
             }
             DirectAgentOutput::PermissionResolved {
@@ -659,25 +657,6 @@ impl Transcript {
     /// The oldest permission request still waiting: the one the ask bar shows.
     pub(crate) fn ask(&self) -> Option<&PermissionRequest> {
         self.asks.first()
-    }
-
-    /// The running tool call with the stream ID `id`, for the ask bar's details of the call a request is about.
-    ///
-    /// A stream ID names one call (R-5B6V2), and a request names the running one, so a finished drawer is never the
-    /// call asked about. The supervisor makes that so; the check here is defense for state it adopted from a checkpoint
-    /// written before it minted IDs per call, where an earlier call under the agent's reused ID can still sit in the
-    /// transcript: showing that call's command or diff would ask the user to consent to what is not being asked. With
-    /// no running drawer the bar shows the request's own title alone, and a drawer that arrives after the request (the
-    /// agent asks first, then reports the call) is picked up as it arrives.
-    pub(crate) fn tool_call(&self, id: &str) -> Option<&ToolCall> {
-        self.items
-            .iter()
-            .rev()
-            .find_map(|item| match item {
-                Item::Tool(call) if call.id == id => Some(call),
-                _ => None,
-            })
-            .filter(|call| call.outcome.is_none())
     }
 
     /// Every prompt the transcript holds, oldest first: the start of the composer's prompt history.
@@ -1103,21 +1082,15 @@ fn tool_stat(call: &ToolCall) -> String {
     }
 }
 
-/// The changed region of a diff: the lines between the longest common prefix and suffix of the old and new text. A
-/// cheap stand-in for a real diff, which is enough for a stat and a capped drawer.
+/// The changed region of a diff: the lines between the longest common prefix and suffix of the old and new text
+/// ([`diff_common_lines`]). This is all a diff draws, by R-BGGMT: the supervisor sends a permission request's diff
+/// without the byte-identical lines around this region (`farhelm_proto::direct_agent::diff_as_drawn`), so drawing
+/// anything more of a diff (context, line numbers) needs that reduction changed with it, under a protocol bump.
 fn changed_region<'a>(old: &'a [String], new: &'a [String]) -> (&'a [String], &'a [String]) {
-    let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
-    let old_rest = &old[prefix..];
-    let new_rest = &new[prefix..];
-    let suffix = old_rest
-        .iter()
-        .rev()
-        .zip(new_rest.iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
+    let (prefix, suffix) = diff_common_lines(old, new);
     (
-        &old_rest[..old_rest.len() - suffix],
-        &new_rest[..new_rest.len() - suffix],
+        &old[prefix..old.len() - suffix],
+        &new[prefix..new.len() - suffix],
     )
 }
 
@@ -1155,18 +1128,35 @@ fn body_lines(part: &ToolBody, out: &mut Vec<BodyLine>) {
     }
 }
 
-/// The whole of a tool call's locations and body as rows, uncapped, for the ask bar: a permission request about a call
-/// shows exactly what would run or change (the plan's "untruncated command/path/diff"), never the drawer's first
-/// [`DRAWER_LINES`].
-pub(crate) fn detail_rows(call: &ToolCall) -> Vec<Row> {
+/// What a resolution's record row needs of `request`: its title and options, without the action's locations and body.
+/// A request carries its action whole (a diff can run to the supervisor's pending budget), and every request an
+/// attachment sees is remembered until it detaches, so the record keeps none of it.
+fn resolution_record(request: &PermissionRequest) -> PermissionRequest {
+    PermissionRequest {
+        request_id: request.request_id.clone(),
+        tool_call: request.tool_call.clone(),
+        title: request.title.clone(),
+        locations: Vec::new(),
+        body: Vec::new(),
+        options: request.options.clone(),
+    }
+}
+
+/// The whole of a permission request's locations and body as rows, uncapped, for the ask bar: the request shows exactly
+/// what would run or change (R-N40W8's "untruncated command, path or diff"), never the drawer's first [`DRAWER_LINES`].
+///
+/// The rows come from the request itself, never from the transcript's drawer for its call (R-2G0T3): that drawer is cut
+/// to the supervisor's event bound, can be trimmed away, and can show an earlier state of the call than the one asked
+/// about, while the request carries its action whole and unchanged for as long as it waits.
+pub(crate) fn detail_rows(request: &PermissionRequest) -> Vec<Row> {
     let mut body = Vec::new();
-    for location in &call.locations {
+    for location in &request.locations {
         body.push(BodyLine::Plain(match location.line {
             Some(line) => format!("{}:{line}", location.path),
             None => location.path.clone(),
         }));
     }
-    for part in &call.body {
+    for part in &request.body {
         body_lines(part, &mut body);
     }
     body.into_iter().map(body_row).collect()
@@ -1353,36 +1343,10 @@ pub(crate) fn spans(line: &str) -> Vec<Span> {
     spans
 }
 
-/// The lines of agent text as a row shows them: split at line breaks (a `\r\n` counts as one), with tabs expanded to
-/// [`TAB_WIDTH`] stops, so the host-text escaping only ever meets characters that are not layout (see "Rows" in the
-/// module docs). A lone `\r` and every other control character stay, to be escaped. An empty text is one empty line;
-/// a trailing line break adds no empty line, as a terminal would not.
-pub(crate) fn layout_lines(text: &str) -> Vec<String> {
-    let text = text.strip_suffix('\n').unwrap_or(text);
-    text.split('\n')
-        .map(|line| expand_tabs(line.strip_suffix('\r').unwrap_or(line)))
-        .collect()
-}
-
-/// `line` with each tab replaced by the spaces to the next [`TAB_WIDTH`] stop, counted in characters.
-fn expand_tabs(line: &str) -> String {
-    if !line.contains('\t') {
-        return line.to_owned();
-    }
-    let mut out = String::with_capacity(line.len() + TAB_WIDTH);
-    let mut column = 0;
-    for ch in line.chars() {
-        if ch == '\t' {
-            let to = TAB_WIDTH - column % TAB_WIDTH;
-            out.extend(std::iter::repeat_n(' ', to));
-            column += to;
-        } else {
-            out.push(ch);
-            column += 1;
-        }
-    }
-    out
-}
+/// The lines of agent text as a row shows them: the stream's own layout ([`layout_lines`]), shared with the
+/// supervisor so a diff it reduces to what is drawn splits and compares its lines exactly as rows do. The host-text
+/// escaping only ever meets characters that are not layout (see "Rows" in the module docs).
+pub(crate) use farhelm_proto::direct_agent::layout_lines;
 
 /// What a turn that ended for any reason but its reply finishing says.
 fn stop_words(reason: StopReason) -> &'static str {
@@ -1826,6 +1790,85 @@ mod tests {
         assert_eq!(appended(&transcript), 11, "a reply after it is one new row");
     }
 
+    /// Why: the supervisor sends a permission request's diff without the identical lines around its change
+    /// (`diff_as_drawn`), so an edit to a large file fits its budget (R-BGGMT). That is safe only while the ask bar draws
+    /// exactly the same rows from the reduced diff as from the whole one; this ties the reduction to the ask bar's own
+    /// drawing ([`detail_rows`]), not to the protocol crate's copy of the comparison. A change the ask bar draws as
+    /// nothing (only a tab against spaces, a line ending, a final line break) must still reach the request in its bytes.
+    ///
+    /// Spec: for a one-line edit in a long file, an insertion, a deletion at the start, a change spanning a tab against
+    /// spaces and a `\r\n` against a `\n`, identical texts, a new file, and in a long file a tab turned into spaces, a
+    /// `\r\n` turned into `\n` and a dropped final line break, the ask bar's rows for the request carrying the whole diff
+    /// equal those for the request carrying its reduction; the long file's reductions are a few lines, and the
+    /// reductions of the layout-only changes still differ in their bytes.
+    #[test]
+    fn the_ask_bar_draws_a_reduced_diff_as_the_whole_one() {
+        let file: String = (0..400).map(|line| format!("line {line}\n")).collect();
+        let tabbed = file.replacen("line 300\n", "line\t300\n", 1);
+        let crlf = file.replacen("line 300\n", "line 300\r\n", 1);
+        let cases: [(Option<String>, String); 9] = [
+            (
+                Some(file.clone()),
+                file.replacen("line 200\n", "line 200, edited\n", 1),
+            ),
+            (
+                Some(file.clone()),
+                file.replacen("line 7\n", "line 7\ninserted\n", 1),
+            ),
+            (
+                Some("first\nsecond\nthird\n".into()),
+                "second\nthird\n".into(),
+            ),
+            (Some("a\r\n\tb\nc\nd\n".into()), "a\n        b\nC\nd".into()),
+            (Some(file.clone()), file.clone()),
+            (None, "fn main() {}\n".into()),
+            (
+                Some(tabbed),
+                file.replacen("line 300\n", "line    300\n", 1),
+            ),
+            (Some(crlf), file.clone()),
+            (Some(file.clone()), file.trim_end_matches('\n').to_owned()),
+        ];
+        let request = |old_text: Option<String>, new_text: String| PermissionRequest {
+            request_id: "r1".into(),
+            tool_call: None,
+            title: "Edit".into(),
+            locations: Vec::new(),
+            body: vec![ToolBody::Diff {
+                path: "/work/a.txt".into(),
+                old_text,
+                new_text,
+            }],
+            options: vec![PermissionOption {
+                id: "o0".into(),
+                label: "Allow".into(),
+                kind: PermissionOptionKind::AllowOnce,
+            }],
+        };
+        for (index, (old_text, new_text)) in cases.into_iter().enumerate() {
+            let (reduced_old, reduced_new) =
+                farhelm_proto::direct_agent::diff_as_drawn(old_text.as_deref(), &new_text);
+            if index == 0 || index >= 6 {
+                assert!(
+                    reduced_new.lines().count() < 3,
+                    "premise: reduced to the change: {reduced_new:?}"
+                );
+            }
+            if index >= 6 {
+                assert_ne!(
+                    reduced_old.as_deref(),
+                    Some(reduced_new.as_str()),
+                    "case {index}: the changed bytes stay"
+                );
+            }
+            assert_eq!(
+                detail_rows(&request(reduced_old, reduced_new)),
+                detail_rows(&request(old_text, new_text)),
+                "case {index}"
+            );
+        }
+    }
+
     /// Why: once answered, the ask bar goes and the history keeps one line naming what was chosen (Concept C), by the
     /// label the user saw rather than the opaque option ID.
     ///
@@ -1838,6 +1881,8 @@ mod tests {
             request_id: "r1".into(),
             tool_call: None,
             title: "rm -rf build".into(),
+            locations: Vec::new(),
+            body: Vec::new(),
             options: vec![PermissionOption {
                 id: "o1".into(),
                 label: "Allow once".into(),

@@ -30,6 +30,19 @@
     },
     "pending_permissions": [
       {
+        "body": [
+          {
+            "new_text": "fn a() {}\nfn b() {}",
+            "old_text": "fn a() {}",
+            "path": "/home/user/project/lib.rs",
+            "t": "diff"
+          }
+        ],
+        "locations": [
+          {
+            "path": "/home/user/project/lib.rs"
+          }
+        ],
         "options": [
           {
             "id": "o0",
@@ -186,6 +199,19 @@
         "t": "plan_updated"
       },
       {
+        "body": [
+          {
+            "new_text": "fn a() {}\nfn b() {}",
+            "old_text": "fn a() {}",
+            "path": "/home/user/project/lib.rs",
+            "t": "diff"
+          }
+        ],
+        "locations": [
+          {
+            "path": "/home/user/project/lib.rs"
+          }
+        ],
         "options": [
           {
             "id": "o0",

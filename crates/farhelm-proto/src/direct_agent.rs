@@ -348,6 +348,15 @@ pub enum PlanStatus {
 }
 
 /// A question the agent asks before it goes on, usually whether a tool call may run.
+///
+/// The request carries the whole action it asks about: `title`, `locations` and `body` together are what the ask bar
+/// shows, as the agent gave them, merged with what it had already reported about the call (R-2G0T3,
+/// `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`), except that a diff leaves out the byte-identical lines
+/// around its change that a viewer does not draw ([`diff_as_drawn`], R-BGGMT). A viewer never fills them in from the
+/// transcript, whose copy of a call may be cut to the transcript's bounds, trimmed away, or describe an earlier state of
+/// the call: what the user approves is what this request says, and nothing the request names changes while it waits. A
+/// request the supervisor holds from a checkpoint written before requests carried their action has empty `locations`
+/// and `body`, and is answered only as a refusal (R-6A50T, R-2G0T3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionRequest {
     /// Supervisor-assigned, unique among the session's requests while it waits; echoed back in the answer.
@@ -357,6 +366,14 @@ pub struct PermissionRequest {
     pub tool_call: Option<String>,
     /// What the agent wants to do, untruncated (a command, a path), for the ask bar.
     pub title: String,
+    /// The files the action touches, whole, in the agent's order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locations: Vec<ToolLocation>,
+    /// What the action would change or run (a diff, a command), never cut to the transcript's event bound: a command
+    /// whole, a diff with every line that differs in any byte, each as the agent wrote it, and only the identical lines
+    /// around them a viewer needs (R-BGGMT).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub body: Vec<ToolBody>,
     /// The choices, in the agent's order. An answer names one by its ID, never by position (R-N40W8).
     pub options: Vec<PermissionOption>,
 }
@@ -612,12 +629,16 @@ impl DirectAgentOutput {
 }
 
 impl PermissionRequest {
-    /// Check the request's identifiers, labels and option list; a request with no option could never be answered.
+    /// Check the request's identifiers, labels, action and option list; a request with no option could never be
+    /// answered. The title and the body's text are bounded by the message size alone, as a tool call's body is: the
+    /// action is shown whole or not at all.
     fn validate(&self) -> Result<(), DirectAgentError> {
         check_id("permission request id", &self.request_id)?;
         if let Some(tool_call) = &self.tool_call {
             check_id("tool call id", tool_call)?;
         }
+        validate_locations(&self.locations)?;
+        validate_body(&self.body)?;
         if self.options.is_empty() {
             return Err(bound!("a permission request offers no option"));
         }
@@ -872,6 +893,131 @@ fn check_list(name: &str, len: usize) -> Result<(), DirectAgentError> {
         return Err(bound!("{len} {name}, over {DIRECT_AGENT_MAX_LIST}"));
     }
     Ok(())
+}
+
+// ---- How a viewer draws a diff ---------------------------------------------------------------------------------------
+//
+// R-BGGMT: a viewer draws a [`ToolBody::Diff`] as its changed region alone: the lines between the longest common
+// leading and trailing lines of the old and new text, compared as laid out. The supervisor relies on that to send a
+// permission request's diff without the identical lines around the change ([`diff_as_drawn`]), so a whole-file diff of
+// a large file does not fill the pending requests' budget with lines nobody is shown. It drops only lines identical to
+// the byte, so a change the viewer's comparison cannot see (a tab against spaces, a line ending) still reaches the
+// request. Both sides use these functions, so the two can never disagree about which lines are drawn; a viewer that
+// starts drawing context or line numbers must change [`diff_as_drawn`] with it, under a protocol bump (R-BHMV9).
+
+/// How many columns a tab in agent text stands for when a viewer lays it out: the terminal's tab stop.
+pub const DIRECT_AGENT_TAB_WIDTH: usize = 8;
+
+/// The lines of agent text as a viewer lays them out: split at line breaks (a `\r\n` counts as one), with tabs
+/// expanded to [`DIRECT_AGENT_TAB_WIDTH`] stops, so a renderer's escaping only ever meets characters that are not
+/// layout. A lone `\r` and every other control character stay, to be escaped. An empty text is one empty line; a
+/// trailing line break adds no empty line, as a terminal would not.
+pub fn layout_lines(text: &str) -> Vec<String> {
+    raw_lines(text)
+        .into_iter()
+        .map(|line| expand_tabs(line.strip_suffix('\r').unwrap_or(line)))
+        .collect()
+}
+
+/// `text` split the way [`layout_lines`] splits it, each line as written.
+fn raw_lines(text: &str) -> Vec<&str> {
+    text.strip_suffix('\n')
+        .unwrap_or(text)
+        .split('\n')
+        .collect()
+}
+
+/// `line` with each tab replaced by the spaces to the next [`DIRECT_AGENT_TAB_WIDTH`] stop, counted in characters.
+fn expand_tabs(line: &str) -> String {
+    if !line.contains('\t') {
+        return line.to_owned();
+    }
+    let mut out = String::with_capacity(line.len() + DIRECT_AGENT_TAB_WIDTH);
+    let mut column = 0;
+    for ch in line.chars() {
+        if ch == '\t' {
+            let to = DIRECT_AGENT_TAB_WIDTH - column % DIRECT_AGENT_TAB_WIDTH;
+            out.extend(std::iter::repeat_n(' ', to));
+            column += to;
+        } else {
+            out.push(ch);
+            column += 1;
+        }
+    }
+    out
+}
+
+/// How many lines a diff's old and new text share at the start, then at the end of what is left: the lines between
+/// are its changed region, drawn as removed and added. A cheap stand-in for a real diff, which is enough for a stat
+/// and a capped drawer. The shared lines never overlap: the trailing count is taken only within what follows the
+/// leading one.
+pub fn diff_common_lines<T: PartialEq>(old: &[T], new: &[T]) -> (usize, usize) {
+    let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    (prefix, suffix)
+}
+
+/// A diff without the lines around its change that are identical to the byte (R-BGGMT): the old and new text cut down
+/// to the lines between their longest exactly equal leading and trailing lines, line breaks included, each kept as
+/// written, so every line that differs in any byte stays. A viewer drawing the result draws exactly what it would draw
+/// from the whole text.
+///
+/// The viewer compares lines as laid out ([`layout_lines`]), which can count more lines as shared than exact equality
+/// does. Where its shared leading lines would reach into the identical trailing lines of the shorter text, those
+/// trailing lines are kept, unless both texts have as many lines (then the viewer draws nothing either way): cut, they
+/// could let its comparison of the cut text pair different lines and draw the change elsewhere. Where one side would be
+/// cut to nothing (a pure insertion or deletion), one identical line beside the change is kept, since an empty text is
+/// one empty line and could not stand for no lines; the viewer's comparison takes that line out again. A new file
+/// (`old_text` absent) and a diff with no identical lines around its change come back unchanged.
+pub fn diff_as_drawn(old_text: Option<&str>, new_text: &str) -> (Option<String>, String) {
+    let Some(old_text) = old_text else {
+        return (None, new_text.to_owned());
+    };
+    let unchanged = || (Some(old_text.to_owned()), new_text.to_owned());
+    let (old, new) = (exact_lines(old_text), exact_lines(new_text));
+    let (exact_prefix, exact_suffix) = diff_common_lines(&old, &new);
+    // Cutting trailing lines the viewer's shared leading lines reach into would let its comparison of the cut text
+    // pair an inserted line with the one it repeats, drawing the insertion elsewhere: keep those, unless the texts are
+    // as long, in which case every line past its shared leading ones is shared and nothing is drawn either way.
+    let (drawn_prefix, _) = diff_common_lines(&layout_lines(old_text), &layout_lines(new_text));
+    let room = old.len().min(new.len()) - drawn_prefix;
+    let mut back = if old.len() == new.len() {
+        exact_suffix
+    } else {
+        exact_suffix.min(room)
+    };
+    let mut from = exact_prefix;
+    if from + back == old.len() || from + back == new.len() {
+        if from > 0 {
+            from -= 1;
+        } else if back > 0 {
+            back -= 1;
+        } else {
+            return unchanged();
+        }
+    }
+    if from == 0 && back == 0 {
+        return unchanged();
+    }
+    (
+        Some(old[from..old.len() - back].concat()),
+        new[from..new.len() - back].concat(),
+    )
+}
+
+/// `text` split into its lines exactly as written, each with its line break: one entry per line [`layout_lines`]
+/// gives, so the two index alike, and joining any run of them gives back that part of `text` byte for byte. An empty
+/// text is one empty line, as there.
+fn exact_lines(text: &str) -> Vec<&str> {
+    if text.is_empty() {
+        return vec![""];
+    }
+    text.split_inclusive('\n').collect()
 }
 
 #[cfg(test)]

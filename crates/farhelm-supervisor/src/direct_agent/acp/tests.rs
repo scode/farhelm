@@ -3,8 +3,8 @@
 //! shows. The driver does no I/O, so nothing here waits on anything.
 
 use farhelm_proto::direct_agent::{
-    DirectAgentInput, DirectAgentOutput, NoticeKind, PermissionOutcome, StopReason, ToolBody,
-    ToolOutcome,
+    DirectAgentInput, DirectAgentOutput, NoticeKind, PermissionOutcome, PermissionRequest,
+    StopReason, ToolBody, ToolLocation, ToolOutcome, diff_common_lines, layout_lines,
 };
 use serde_json::{Value, json};
 
@@ -2306,12 +2306,15 @@ fn a_full_call_list_forgets_the_oldest_ended_call_before_any_running_one() {
 
 /// Why: an agent may ask permission for a call before it reports the call
 /// (R-N40W8): the request must name the call the agent then starts, so the
-/// ask bar shows that call's details once they arrive and its drawer is
-/// the one asked about.
+/// drawer that start opens is the one asked about. What the ask bar shows
+/// is the request's own action, fixed when it arrived (R-2G0T3): details
+/// the start brings afterwards reach the drawer, never the question
+/// already asked, so an answer approves only what was shown with it.
 ///
 /// Specified: a permission request about `t5` with no call under `t5` yet
-/// (and no content) names the run's first stream ID and starts nothing;
-/// the agent's start under `t5` afterwards is shown under that ID.
+/// (and no content or paths) names the run's first stream ID and starts
+/// nothing; the agent's start under `t5` afterwards, with a path, is shown
+/// under that ID; the pending request still lists no path.
 #[test]
 fn a_request_before_its_calls_start_names_the_call_the_start_joins() {
     let mut agent = Agent::new(plan());
@@ -2328,11 +2331,17 @@ fn a_request_before_its_calls_start_names_the_call_the_start_joins() {
     assert_eq!(tool_events(&events_since(&agent, from)), [], "no start yet");
     agent.update(
         json!({ "sessionUpdate": "tool_call", "toolCallId": "t5", "title": "make deploy",
-                          "kind": "execute", "status": "pending" }),
+                          "kind": "execute", "status": "pending",
+                          "locations": [ { "path": "/work/deploy.sh" } ] }),
     );
     assert_eq!(
         tool_events(&events_since(&agent, from)),
         [("start", call(0))]
+    );
+    assert_eq!(
+        agent.driver.view().pending_permissions,
+        [request],
+        "the question asked does not change"
     );
 }
 
@@ -4838,4 +4847,741 @@ fn a_restored_conversation_past_the_bound_refuses_a_cancel_and_takes_a_permissio
                  "result": { "outcome": { "outcome": "selected", "optionId": "yes" } } })
     );
     assert!(agent.driver.view().pending_permissions.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// A permission request's whole action (R-2G0T3)
+// ---------------------------------------------------------------------------
+
+/// The agent's side of permission request `id` about the call `tool_call`
+/// (the request's ACP `toolCall` object), offering to allow once or to
+/// refuse once.
+fn ask(id: &str, tool_call: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+            "params": { "sessionId": "s1", "toolCall": tool_call,
+                        "options": [
+                            { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
+                            { "optionId": "deny", "name": "Deny", "kind": "reject_once" } ] } })
+}
+
+/// Whether the driver answered the agent's request `id` as cancelled.
+fn answered_cancelled(agent: &Agent, id: &str) -> bool {
+    agent.sent.contains(&json!({ "jsonrpc": "2.0", "id": id,
+                                 "result": { "outcome": { "outcome": "cancelled" } } }))
+}
+
+/// The requests shown to viewers in `events`.
+fn requests_shown(events: &[DirectAgentOutput]) -> Vec<PermissionRequest> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::PermissionRequested(request) => Some(request.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// An ACP text content part holding `text`.
+fn text_part(text: &str) -> Value {
+    json!({ "type": "content", "content": { "type": "text", "text": text } })
+}
+
+/// Why: the ask bar used to take a request's details from the call's
+/// drawer in the transcript, whose copy is cut to the event bound (16 KiB
+/// a diff side), and to show a title cut to 1 KiB, so a user could allow a
+/// command or edit whose end they were never shown. The trailing review's
+/// truncation case: R-2G0T3 wants the exact action whole, independent of
+/// the transcript, through a restart.
+///
+/// Specified: the agent starts `t1` with a path and a diff larger than the
+/// drawer keeps, then asks about `t1` with a 2.7 KiB title and nothing
+/// else. The pending request, and the request viewers are shown, carry
+/// that title whole and the call's path and diff whole, where the drawer's
+/// start carries the diff cut; the drawer gets one update (the new title).
+/// After a save and restore the request is the same, and allowing it goes
+/// out under the agent's ID.
+#[test]
+fn a_request_about_a_running_call_shows_its_whole_action() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("refactor")).expect("prompt");
+    let old_text = "old line\n".repeat(3000);
+    let new_text = "new line\n".repeat(3000);
+    agent.update(
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Edit lib.rs",
+        "kind": "edit", "status": "pending",
+        "locations": [ { "path": "/work/src/lib.rs", "line": 12 } ],
+        "content": [ { "type": "diff", "path": "/work/src/lib.rs",
+                       "oldText": old_text, "newText": new_text } ] }),
+    );
+    let title = format!("Edit lib.rs{}", " and more".repeat(300));
+    let from = agent.events.len();
+    agent.line(ask("ask-1", json!({ "toolCallId": "t1", "title": title })));
+
+    let pending = agent.driver.view().pending_permissions;
+    assert_eq!(pending.len(), 1, "held");
+    let request = &pending[0];
+    assert_eq!(request.tool_call, Some(call(0)));
+    assert_eq!(request.title, title, "the title whole");
+    assert_eq!(
+        request.locations,
+        [ToolLocation {
+            path: "/work/src/lib.rs".to_string(),
+            line: Some(12),
+        }]
+    );
+    let whole = ToolBody::Diff {
+        path: "/work/src/lib.rs".to_string(),
+        old_text: Some(old_text),
+        new_text,
+    };
+    assert_eq!(
+        request.body,
+        std::slice::from_ref(&whole),
+        "the call's diff whole"
+    );
+    let events = events_since(&agent, from);
+    assert_eq!(requests_shown(&events), pending, "viewers are shown it");
+    assert_eq!(tool_events(&events), [("update", call(0))]);
+    let drawer = agent
+        .events
+        .iter()
+        .find_map(|event| match event {
+            DirectAgentOutput::ToolCallStarted { body, .. } => Some(body.clone()),
+            _ => None,
+        })
+        .expect("the drawer's start");
+    assert_ne!(drawer, [whole], "premise: the drawer's copy is cut");
+
+    let restored = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
+    assert_eq!(restored.view().pending_permissions, pending);
+    agent.driver = restored;
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id: request.request_id.clone(),
+            option_id: "o0".to_string(),
+        })
+        .expect("an answer that allows");
+    assert_eq!(
+        agent.sent.last().expect("the answer"),
+        &json!({ "jsonrpc": "2.0", "id": "ask-1",
+                 "result": { "outcome": { "outcome": "selected", "optionId": "allow" } } })
+    );
+}
+
+/// Why: ACP lets a request, and any update, replace a field of the call it
+/// is about while leaving the others as they were. The ask bar used to
+/// show the call's drawer, so a request bringing a new diff could be shown
+/// with the older one, and an update arriving while the request waited
+/// changed what an Allow already on screen approved: the trailing review's
+/// update-loss case. R-2G0T3 binds an answer to the action shown for that
+/// request.
+///
+/// Specified: `t1` starts with a title, a path and diff "one" to "two"; a
+/// request about it giving only diff "one" to "three" shows the call's
+/// title and path with the request's own diff, and the drawer is updated
+/// with that diff. An update to `t1` (a new title, path and diff "one" to
+/// "four") while it waits leaves the pending request as it was and shows
+/// no request again; the update also moves the call to another path. Once
+/// it is answered, a request about `t1` giving nothing shows the call's
+/// latest title, path and diff.
+#[test]
+fn a_pending_request_keeps_the_action_it_was_asked_with() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("edit")).expect("prompt");
+    let diff = |new: &str| json!({ "type": "diff", "path": "/work/a.rs", "oldText": "one", "newText": new });
+    let kept = |new: &str| ToolBody::Diff {
+        path: "/work/a.rs".to_string(),
+        old_text: Some("one".to_string()),
+        new_text: new.to_string(),
+    };
+    let location = ToolLocation {
+        path: "/work/a.rs".to_string(),
+        line: None,
+    };
+    agent.update(
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Edit a.rs",
+        "kind": "edit", "status": "pending", "locations": [ { "path": "/work/a.rs" } ],
+        "content": [ diff("two") ] }),
+    );
+    let from = agent.events.len();
+    agent.line(ask(
+        "ask-1",
+        json!({ "toolCallId": "t1", "content": [ diff("three") ] }),
+    ));
+    let asked = agent.driver.view().pending_permissions[0].clone();
+    assert_eq!(asked.title, "Edit a.rs", "the call's title, left out");
+    assert_eq!(
+        asked.locations,
+        std::slice::from_ref(&location),
+        "the call's path"
+    );
+    assert_eq!(asked.body, [kept("three")], "the request's own diff");
+    assert!(
+        events_since(&agent, from).contains(&DirectAgentOutput::ToolCallUpdated {
+            id: call(0),
+            title: None,
+            locations: None,
+            body: Some(vec![kept("three")]),
+        }),
+        "the drawer shows what the request gave"
+    );
+
+    let from = agent.events.len();
+    agent.update(
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+        "title": "Edit a.rs again", "locations": [ { "path": "/work/b.rs", "line": 3 } ],
+        "content": [ diff("four") ] }),
+    );
+    assert_eq!(
+        agent.driver.view().pending_permissions,
+        std::slice::from_ref(&asked),
+        "the question asked does not change"
+    );
+    let events = events_since(&agent, from);
+    assert_eq!(tool_events(&events), [("update", call(0))]);
+    assert_eq!(requests_shown(&events), [], "no request is shown again");
+
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id: asked.request_id.clone(),
+            option_id: "o0".to_string(),
+        })
+        .expect("answer");
+    agent.line(ask("ask-2", json!({ "toolCallId": "t1" })));
+    let next = agent.driver.view().pending_permissions[0].clone();
+    assert_eq!(next.tool_call, Some(call(0)));
+    assert_eq!(next.title, "Edit a.rs again");
+    assert_eq!(
+        next.locations,
+        [ToolLocation {
+            path: "/work/b.rs".to_string(),
+            line: Some(3),
+        }]
+    );
+    assert_eq!(next.body, [kept("four")], "what the call last reported");
+}
+
+/// Why: a request about a call the agent has not reported can name the
+/// files it touches and nothing else (a read of a secrets file, say). Its
+/// drawer must show those paths, as it shows a request's diff, so the
+/// transcript records the call asked about.
+///
+/// Specified: a request about the new call `t7` with a title, a kind and
+/// one path holds that path and no body, and starts the call's drawer
+/// under the run's first stream ID with that path.
+#[test]
+fn a_new_calls_request_with_paths_alone_starts_its_drawer() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("configure")).expect("prompt");
+    let from = agent.events.len();
+    agent.line(ask(
+        "ask-1",
+        json!({ "toolCallId": "t7", "title": "Read .env", "kind": "read",
+                "locations": [ { "path": "/work/.env" } ] }),
+    ));
+    let request = agent.driver.view().pending_permissions[0].clone();
+    let paths = vec![ToolLocation {
+        path: "/work/.env".to_string(),
+        line: None,
+    }];
+    assert_eq!(request.tool_call, Some(call(0)));
+    assert_eq!(request.locations, paths);
+    assert!(request.body.is_empty());
+    let events = events_since(&agent, from);
+    assert_eq!(tool_events(&events), [("start", call(0))]);
+    assert!(events.iter().any(|event| matches!(event,
+        DirectAgentOutput::ToolCallStarted { id, locations, .. }
+            if *id == call(0) && *locations == paths)));
+}
+
+/// The removed and added lines a viewer draws of a diff: its changed
+/// region, laid out as the ask bar lays it out (the GUI's
+/// `changed_region` over the shared layout functions).
+fn drawn(old_text: Option<&str>, new_text: &str) -> (Vec<String>, Vec<String>) {
+    let old = old_text.map(layout_lines).unwrap_or_default();
+    let new = layout_lines(new_text);
+    let (prefix, suffix) = diff_common_lines(&old, &new);
+    (
+        old[prefix..old.len() - suffix].to_vec(),
+        new[prefix..new.len() - suffix].to_vec(),
+    )
+}
+
+/// Why: agents commonly send an edit as the whole file before and after.
+/// Kept whole, any edit to a file of more than about 120 KiB passed the
+/// pending requests' budget and was answered cancelled, so a user could
+/// never be asked about it. The ask bar draws only a diff's changed lines,
+/// so the supervisor keeps only those (R-2G0T3); that must leave what the
+/// user is shown exactly as it was.
+///
+/// Specified: a request about a call that changes one line of a file whose
+/// two sides together pass [`MAX_PENDING_PERMISSION_BYTES`] is held; its
+/// diff is the reduced one ([`diff_as_drawn`]), a few lines long, and draws
+/// the same removed and added lines as the whole diff. A request that
+/// rewrites every line of that file is still too large once reduced and is
+/// answered cancelled.
+#[test]
+fn a_small_edit_to_a_large_file_is_asked_about_and_a_large_one_is_not() {
+    let file: String = (0..8000)
+        .map(|line| format!("line {line} of the file\n"))
+        .collect();
+    assert!(2 * file.len() > MAX_PENDING_PERMISSION_BYTES, "premise");
+    let edited = file.replacen("line 4000 of", "line 4000, edited, of", 1);
+    let edit = |new_text: &str| {
+        json!({ "toolCallId": "t1", "title": "Edit big.txt", "locations": [],
+                "content": [ { "type": "diff", "path": "/work/big.txt",
+                               "oldText": file, "newText": new_text } ] })
+    };
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("edit")).expect("prompt");
+    agent.line(ask("ask-1", edit(&edited)));
+    assert!(!answered_cancelled(&agent, "ask-1"));
+    let pending = agent.driver.view().pending_permissions;
+    assert_eq!(pending.len(), 1, "held");
+    let [
+        ToolBody::Diff {
+            path,
+            old_text,
+            new_text,
+        },
+    ] = pending[0].body.as_slice()
+    else {
+        panic!("one diff: {:?}", pending[0].body);
+    };
+    assert_eq!(path, "/work/big.txt");
+    let (reduced_old, reduced_new) = diff_as_drawn(Some(&file), &edited);
+    assert_eq!(old_text, &reduced_old);
+    assert_eq!(new_text, &reduced_new);
+    assert!(new_text.len() < 100, "only the changed line: {new_text:?}");
+    assert_eq!(
+        drawn(old_text.as_deref(), new_text),
+        drawn(Some(&file), &edited),
+        "drawn as the whole diff is"
+    );
+
+    let rewritten = file.replace("of the file", "of the new file");
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("rewrite")).expect("prompt");
+    agent.line(ask("ask-1", edit(&rewritten)));
+    assert!(answered_cancelled(&agent, "ask-1"), "every line changed");
+    assert!(agent.driver.view().pending_permissions.is_empty());
+}
+
+/// Why: a request is also the agent's word on its call, so the call's
+/// drawer shows what the request gave. Agents commonly repeat the call's
+/// title, paths and diff in the request; an update carrying them again
+/// would be noise in the transcript, and each one is kept in every
+/// checkpoint's event log.
+///
+/// Specified: `t1` starts with a title, a path and a diff. A request about
+/// it giving that same title, path and diff adds no tool event. After it is
+/// answered, a request giving the same title and a new diff updates the
+/// drawer with the new diff alone.
+#[test]
+fn a_request_repeating_its_call_adds_nothing_to_the_drawer() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("edit")).expect("prompt");
+    let diff = |new: &str| json!({ "type": "diff", "path": "/work/a.rs", "oldText": "one", "newText": new });
+    let locations = json!([ { "path": "/work/a.rs" } ]);
+    agent.update(
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Edit a.rs",
+        "kind": "edit", "status": "pending", "locations": locations,
+        "content": [ diff("two") ] }),
+    );
+    let from = agent.events.len();
+    agent.line(ask(
+        "ask-1",
+        json!({ "toolCallId": "t1", "title": "Edit a.rs", "locations": locations,
+                "content": [ diff("two") ] }),
+    ));
+    let events = events_since(&agent, from);
+    assert_eq!(requests_shown(&events).len(), 1, "held");
+    assert_eq!(tool_events(&events), [], "nothing new for the drawer");
+
+    let request_id = agent.driver.view().pending_permissions[0]
+        .request_id
+        .clone();
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id,
+            option_id: "o0".to_string(),
+        })
+        .expect("answer");
+    let from = agent.events.len();
+    agent.line(ask(
+        "ask-2",
+        json!({ "toolCallId": "t1", "title": "Edit a.rs", "content": [ diff("three") ] }),
+    ));
+    assert!(
+        events_since(&agent, from).contains(&DirectAgentOutput::ToolCallUpdated {
+            id: call(0),
+            title: None,
+            locations: None,
+            body: Some(vec![ToolBody::Diff {
+                path: "/work/a.rs".to_string(),
+                old_text: Some("one".to_string()),
+                new_text: "three".to_string(),
+            }]),
+        }),
+        "only the new diff"
+    );
+}
+
+/// Why: an ask bar showing part of an action invites a user to approve
+/// what they did not see (R-2G0T3). An action the driver cannot hold whole
+/// is answered cancelled with a warning instead, so the agent hears a
+/// refusal it can retry and the user learns why nothing was asked.
+///
+/// Specified: each of these is answered cancelled, with a warning that
+/// says so, and is neither pending nor shown, nor starts a drawer: a path
+/// with a NUL, a diff whose path has a NUL, a content part the stream
+/// cannot show (a terminal), more paths than the stream lists, a body over
+/// the pending requests' budget, and a request about a running call whose
+/// earlier action the driver did not keep (it brought an image) that
+/// leaves a field out, whose warning names the content it cannot show
+/// rather than details it did not keep. Beside them, an ordinary request
+/// with a path and a diff is held, and the request about that image call
+/// giving its whole action is held too.
+#[test]
+fn a_request_whose_action_cannot_be_shown_whole_is_cancelled() {
+    let started = || {
+        let mut agent = Agent::new(plan());
+        agent.open(json!({}), json!({}));
+        agent.input(prompt("go")).expect("prompt");
+        agent
+    };
+    let diff = |path: &str| json!({ "type": "diff", "path": path, "oldText": "a", "newText": "b" });
+    let many: Vec<Value> = (0..=DIRECT_AGENT_MAX_LIST)
+        .map(|index| json!({ "path": format!("/work/f{index}") }))
+        .collect();
+    let cases = [
+        (
+            "a path the stream cannot carry",
+            json!({ "toolCallId": "t1", "title": "Edit", "locations": [ { "path": "/work/a\u{0}b" } ] }),
+        ),
+        (
+            "a diff path the stream cannot carry",
+            json!({ "toolCallId": "t1", "title": "Edit", "content": [ diff("/work/a\u{0}b") ] }),
+        ),
+        (
+            "content the stream cannot show",
+            json!({ "toolCallId": "t1", "title": "Run",
+                    "content": [ { "type": "terminal", "terminalId": "term-1" } ] }),
+        ),
+        (
+            "more paths than the stream lists",
+            json!({ "toolCallId": "t1", "title": "Read", "locations": many }),
+        ),
+        (
+            "a body over the pending budget",
+            json!({ "toolCallId": "t1", "title": "Write",
+                    "content": [ text_part(&"x".repeat(MAX_PENDING_PERMISSION_BYTES)) ] }),
+        ),
+    ];
+    for (what, tool_call) in cases {
+        let mut agent = started();
+        let from = agent.events.len();
+        agent.line(ask("ask-1", tool_call));
+        assert!(answered_cancelled(&agent, "ask-1"), "{what}");
+        assert!(agent.driver.view().pending_permissions.is_empty(), "{what}");
+        let events = events_since(&agent, from);
+        assert_eq!(requests_shown(&events), [], "{what}");
+        assert_eq!(tool_events(&events), [], "{what}");
+        assert!(
+            agent
+                .notices()
+                .iter()
+                .any(|(kind, text)| *kind == NoticeKind::Warning
+                    && text.contains("the request was cancelled")),
+            "{what}: {:?}",
+            agent.notices()
+        );
+    }
+
+    let mut agent = started();
+    agent.line(ask(
+        "ask-1",
+        json!({ "toolCallId": "t1", "title": "Edit",
+                "locations": [ { "path": "/work/a.rs" } ], "content": [ diff("/work/a.rs") ] }),
+    ));
+    assert!(!answered_cancelled(&agent, "ask-1"));
+    assert_eq!(
+        agent.driver.view().pending_permissions.len(),
+        1,
+        "an ordinary request is held"
+    );
+
+    let mut agent = started();
+    agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Show it",
+        "kind": "other", "status": "pending",
+        "content": [ { "type": "content",
+                       "content": { "type": "image", "data": "AAAA", "mimeType": "image/png" } } ] }));
+    agent.line(ask(
+        "ask-1",
+        json!({ "toolCallId": "t1", "title": "Show it" }),
+    ));
+    assert!(answered_cancelled(&agent, "ask-1"));
+    assert!(agent.driver.view().pending_permissions.is_empty());
+    assert!(
+        agent
+            .notices()
+            .iter()
+            .any(|(_, text)| text.contains("earlier details hold what Farhelm cannot show")),
+        "{:?}",
+        agent.notices()
+    );
+    agent.line(ask(
+        "ask-2",
+        json!({ "toolCallId": "t1", "title": "Show it", "locations": [],
+                "content": [ text_part("the screenshot") ] }),
+    ));
+    let held = agent.driver.view().pending_permissions;
+    assert_eq!(held.len(), 1, "a request giving the whole action is held");
+    assert_eq!(
+        held[0].body,
+        [ToolBody::Text {
+            text: "the screenshot".to_string()
+        }]
+    );
+}
+
+/// Why: the driver keeps each running call's action whole so a request
+/// that leaves a field out can still be shown whole, and the checkpoint
+/// carries those actions. Unbounded, an agent with many large running
+/// calls would grow every checkpoint past its budget; the cap must hold
+/// both live and on restore, where the state is untrusted.
+///
+/// Specified: of three running calls each started with a 200 KiB body,
+/// the first two keep their actions and the third, which would pass
+/// [`MAX_RETAINED_ACTION_BYTES`], keeps none: a request about it giving
+/// nothing is answered cancelled, while one about the first shows its
+/// body. A call that ends drops its action, after which the third's start
+/// reported again keeps one; a turn's end drops them all. A saved state
+/// giving every call such an action, one action over one request's worth,
+/// or an action with a path the stream cannot carry, does not restore.
+#[test]
+fn running_calls_keep_their_actions_within_a_budget() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("build")).expect("prompt");
+    let large = "x".repeat(200 * 1024);
+    let start = |agent: &mut Agent, key: &str| {
+        agent.update(
+            json!({ "sessionUpdate": "tool_call", "toolCallId": key, "title": key,
+            "kind": "execute", "status": "in_progress", "content": [ text_part(&large) ] }),
+        );
+    };
+    let kept = |agent: &Agent| -> Vec<bool> {
+        agent.driver.save()["calls"]
+            .as_array()
+            .expect("calls")
+            .iter()
+            .map(|call| call.get("action").is_some())
+            .collect()
+    };
+    for key in ["t1", "t2", "t3"] {
+        start(&mut agent, key);
+    }
+    assert_eq!(kept(&agent), [true, true, false]);
+
+    agent.line(ask("ask-3", json!({ "toolCallId": "t3" })));
+    assert!(answered_cancelled(&agent, "ask-3"), "t3 keeps no action");
+    agent.line(ask("ask-1", json!({ "toolCallId": "t1" })));
+    let pending = agent.driver.view().pending_permissions;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(
+        pending[0].body,
+        [ToolBody::Text {
+            text: large.clone()
+        }]
+    );
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id: pending[0].request_id.clone(),
+            option_id: "o1".to_string(),
+        })
+        .expect("refused");
+
+    agent.update(
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+                         "status": "completed" }),
+    );
+    assert_eq!(
+        kept(&agent),
+        [false, true, false],
+        "an ended call keeps none"
+    );
+    start(&mut agent, "t3");
+    assert_eq!(kept(&agent), [false, true, true], "room again");
+
+    let saved = agent.driver.save();
+    assert!(
+        AcpDriver::restore(&ADAPTER, saved.clone()).is_ok(),
+        "premise"
+    );
+    let mut every = saved.clone();
+    let action = saved["calls"][1]["action"].clone();
+    for call in every["calls"].as_array_mut().expect("calls") {
+        call["action"] = action.clone();
+    }
+    let Err(refused) = AcpDriver::restore(&ADAPTER, every) else {
+        panic!("actions over the budget restored");
+    };
+    assert!(refused.contains("kept tool call actions"), "{refused}");
+    let mut one = saved.clone();
+    one["calls"][1]["action"]["details"]["body"][0]["text"] =
+        json!("x".repeat(MAX_PENDING_PERMISSION_BYTES));
+    assert!(AcpDriver::restore(&ADAPTER, one).is_err(), "one too large");
+    let mut path = saved;
+    path["calls"][1]["action"]["details"]["locations"] = json!([ { "path": "/work/a\u{0}b" } ]);
+    assert!(AcpDriver::restore(&ADAPTER, path).is_err(), "a NUL path");
+
+    let prompt_id = agent
+        .sent
+        .iter()
+        .rev()
+        .find(|message| message["method"] == "session/prompt")
+        .expect("the prompt")["id"]
+        .clone();
+    agent
+        .line(json!({ "jsonrpc": "2.0", "id": prompt_id, "result": { "stopReason": "end_turn" } }));
+    assert_eq!(
+        kept(&agent),
+        [false, false, false],
+        "a turn's end drops them"
+    );
+}
+
+/// Why: a checkpoint from before requests carried their action (format 1
+/// or 2, or a format 3 state written before) holds a request's title
+/// alone, perhaps cut, and left its details to a transcript that may have
+/// lost them. R-2G0T3: when the exact action cannot be established, the
+/// supervisor withholds approval, so an Allow can never approve what
+/// nobody can be shown. It must not offer one either: a viewer's ask bar
+/// would wait on an answer that can only fail. Refusing must still work,
+/// or the agent would wait on the request forever.
+///
+/// Specified: a pending request whose saved state lacks its `details`
+/// restores with its title alone, listing only its reject-once option;
+/// answers with the allow-once and allow-always options are still refused
+/// with nothing sent and the request still pending; the reject-once
+/// answer goes out under the agent's ID. A request restored without its
+/// action whose options all approve lists them all, and choosing one
+/// answers the agent cancelled, with a warning, and resolves it as
+/// cancelled, so the ask bar never waits on an answer that can only fail.
+#[test]
+fn a_request_restored_without_its_action_takes_only_a_refusal() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("clean")).expect("prompt");
+    agent.line(
+        json!({ "jsonrpc": "2.0", "id": "ask-1", "method": "session/request_permission",
+        "params": { "sessionId": "s1",
+            "toolCall": { "toolCallId": "t1", "title": "rm -rf build",
+                          "content": [ { "type": "diff", "path": "/work/build", "newText": "" } ] },
+            "options": [
+                { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
+                { "optionId": "always", "name": "Always", "kind": "allow_always" },
+                { "optionId": "deny", "name": "Deny", "kind": "reject_once" } ] } }),
+    );
+    let mut saved = agent.driver.save();
+    saved["permissions"][0]
+        .as_object_mut()
+        .expect("a request")
+        .remove("details")
+        .expect("premise: this build keeps the action");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
+    let request = agent.driver.view().pending_permissions[0].clone();
+    assert_eq!(request.title, "rm -rf build");
+    assert!(request.locations.is_empty() && request.body.is_empty());
+    let listed: Vec<&str> = request
+        .options
+        .iter()
+        .map(|option| option.id.as_str())
+        .collect();
+    assert_eq!(listed, ["o2"], "only the refusing option is offered");
+
+    let before = agent.sent.len();
+    for option in ["o0", "o1"] {
+        let Err(refusal) = agent.input(DirectAgentInput::RespondPermission {
+            request_id: request.request_id.clone(),
+            option_id: option.to_string(),
+        }) else {
+            panic!("{option} approved a request nobody can be shown");
+        };
+        assert!(refusal.contains("can only be refused"), "{refusal}");
+    }
+    assert_eq!(agent.sent.len(), before, "a refusal sends nothing");
+    assert_eq!(
+        agent.driver.view().pending_permissions,
+        std::slice::from_ref(&request)
+    );
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id: request.request_id.clone(),
+            option_id: "o2".to_string(),
+        })
+        .expect("a refusal answers it");
+    assert_eq!(
+        agent.sent.last().expect("the answer"),
+        &json!({ "jsonrpc": "2.0", "id": "ask-1",
+                 "result": { "outcome": { "outcome": "selected", "optionId": "deny" } } })
+    );
+    assert!(agent.driver.view().pending_permissions.is_empty());
+
+    agent.line(
+        json!({ "jsonrpc": "2.0", "id": "ask-2", "method": "session/request_permission",
+        "params": { "sessionId": "s1",
+            "toolCall": { "toolCallId": "t2", "title": "deploy" },
+            "options": [
+                { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
+                { "optionId": "always", "name": "Always", "kind": "allow_always" } ] } }),
+    );
+    let mut saved = agent.driver.save();
+    saved["permissions"][0]
+        .as_object_mut()
+        .expect("a request")
+        .remove("details")
+        .expect("premise: this build keeps the action");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
+    let request = agent.driver.view().pending_permissions[0].clone();
+    assert_eq!(
+        request.options.len(),
+        2,
+        "with none refusing, all are listed"
+    );
+    let from = agent.events.len();
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id: request.request_id.clone(),
+            option_id: "o0".to_string(),
+        })
+        .expect("an answer ends it rather than failing");
+    assert!(
+        answered_cancelled(&agent, "ask-2"),
+        "the agent hears a refusal"
+    );
+    assert!(agent.driver.view().pending_permissions.is_empty());
+    assert!(
+        events_since(&agent, from).contains(&DirectAgentOutput::PermissionResolved {
+            request_id: request.request_id,
+            outcome: PermissionOutcome::Cancelled,
+        }),
+        "viewers see it withdrawn"
+    );
+    assert!(
+        agent
+            .notices()
+            .iter()
+            .any(|(kind, text)| *kind == NoticeKind::Warning
+                && text.contains("offering no choice that refuses")),
+        "{:?}",
+        agent.notices()
+    );
 }
