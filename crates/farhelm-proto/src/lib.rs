@@ -2747,12 +2747,16 @@ impl AgentVerb {
     pub fn is_mutating(&self) -> bool {
         match self {
             AgentVerb::Hosts {} | AgentVerb::Sessions {} | AgentVerb::Agents {} | AgentVerb::Templates {} | AgentVerb::OpenUrl { .. } => false,
-            // Notify leaves a notice and maybe an alert behind, but it must not
-            // take the session's change fence: an agent is often blocked on its
-            // own change still waiting for an approval card, which holds that
-            // fence for minutes, and notify is how it says so. A retry after a
-            // lost answer replaces the session's one notice and adds at most one
-            // alert under the rate cap, so it is safe to repeat.
+            // Notify leaves a blocked mark and maybe a held alert behind, but it
+            // must not take the session's change fence (R-QDESX): an agent is
+            // often blocked on its own change still waiting for an approval
+            // card, which holds that fence for minutes, and notify is how it
+            // says so. A retry after a lost answer is safe to repeat: the
+            // session is already marked, and the repeated alert keeps the held
+            // one's earlier due time (R-30P76). Being non-mutating also lets
+            // the helm cancel the answer when its connection is withdrawn, so
+            // the helm runs the mark and what follows from it on a task of its
+            // own (R-S6GA7).
             AgentVerb::Notify { .. } => false,
             // The creating verbs sit on this side for a stronger reason
             // than the lifecycle four: what they leave behind is a session
@@ -2802,7 +2806,7 @@ impl AgentVerb {
             | AgentVerb::Sessions {}
             | AgentVerb::Agents {}
             | AgentVerb::Templates {}
-            // Asks nobody: the notice and the alert are the whole answer.
+            // Asks nobody: the blocked mark and the alert are the whole answer.
             | AgentVerb::Notify { .. } => false,
             AgentVerb::Rename { .. }
             | AgentVerb::Stop { .. }

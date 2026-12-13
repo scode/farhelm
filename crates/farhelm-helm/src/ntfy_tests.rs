@@ -1505,6 +1505,125 @@ async fn a_notify_from_an_unrepresentable_session_id_marks_nothing_and_sends_no_
     );
 }
 
+/// A notify whose answer is dropped while its mark is being written must still finish the report. The helm's relay
+/// client cancels a non-mutating verb's answer when the supervisor connection is withdrawn, and the mark's transaction
+/// commits on the blocking pool regardless; when the steps after it ran inline, that drop left the mark stored with no
+/// client woken, the alert of a mark the per-host cap evicted still held, and the report's own alert never queued, and a
+/// retry woke nobody either because the mark was already there (R-S6GA7). Specified: with blocked alerts on and a grace
+/// period no test outlives, `victim` holds a blocked alert and the host's other 499 marks are newer than any report, so
+/// the next mark evicts `victim`'s. A Notify from `fresh`, run while the test holds the database until it waits on the
+/// mark's write (pending, the premise) and then dropped, still, once the database is free, queues `fresh`'s alert,
+/// withdraws `victim`'s, marks `fresh` blocked and not `victim`, and raises the fleet-events revision.
+#[farhelm_testtrace::test]
+async fn a_notify_dropped_while_its_mark_is_written_still_finishes_the_report() {
+    use crate::agent_requests::{AgentOrigin, AgentRequestHandler, HelmAgentRequests};
+    use farhelm_proto::{AgentOutcome, AgentVerb, LIST_SESSIONS_CAP};
+    use futures_util::FutureExt;
+
+    let server = stand_in(Answer::Success).await;
+    // Both reporting sessions are listed, so no refresh can clear their marks as unlisted while the test runs.
+    let harness = FleetBuilder::new()
+        .await
+        .ntfy_client(client())
+        .local(HostScript {
+            identity: Some("notify-dropped".to_string()),
+            sessions: vec![session("victim", 30), session("fresh", 30)],
+            ..HostScript::default()
+        })
+        .await
+        .start()
+        .await;
+    let host = crate::rest_harness::local_id(&harness.store).await;
+    harness.await_refreshed(host).await;
+    save_grace(&harness, &server, unreachable_grace()).await;
+    let connection = harness
+        .manager
+        .status(host)
+        .and_then(|status| status.client)
+        .expect("the premise: the local host is connected")
+        .connection_id();
+    let origin = AgentOrigin { host, connection };
+    let handler: std::sync::Arc<dyn AgentRequestHandler> =
+        HelmAgentRequests::for_state(&harness.state);
+    let notify = || AgentVerb::Notify {
+        reason: "deploy: no credentials".into(),
+    };
+
+    let outcome = handler.handle(origin, "victim", notify()).await;
+    assert!(matches!(outcome, AgentOutcome::Ok { .. }), "{outcome:?}");
+    taken(&harness, 1).await;
+    assert!(
+        holds(&harness, host, "victim", Kind::Blocked),
+        "the premise: victim's alert is held"
+    );
+    // Fill the host's marks up to the cap with marks dated far ahead of any report, so the next mark makes the host one
+    // over and the oldest, victim's, is the one evicted. Written straight to the table: only how many there are and
+    // their order matter.
+    {
+        let db = harness.store.connection_for_test();
+        let conn = db.lock();
+        let far_ahead_ms: i64 = 4_102_444_800_000;
+        for n in 0..LIST_SESSIONS_CAP - 1 {
+            conn.execute(
+                "INSERT INTO session_blocked (host_id, session_id, blocked_at) VALUES (?1, ?2, ?3)",
+                rusqlite::params![host, format!("seeded-{n}"), far_ahead_ms],
+            )
+            .unwrap();
+        }
+    }
+    let revision = harness.manager.events().revision();
+
+    // Hold the store's connection on a blocking thread, so no lock guard lives across this task's awaits and the mark's
+    // own blocking task waits on it: that wait is the moment a withdrawn connection drops the answer.
+    let db = harness.store.connection_for_test();
+    let (held_tx, held_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let holder = tokio::task::spawn_blocking(move || {
+        let _held = db.lock();
+        let _ = held_tx.send(());
+        let _ = release_rx.recv();
+    });
+    held_rx.await.expect("the holder takes the connection");
+    let mut report = Box::pin(handler.handle(origin, "fresh", notify()));
+    assert!(report.as_mut().now_or_never().is_none());
+    // This test runs on a current-thread runtime, where work the report hands to a task of its own runs only while this
+    // task yields. A few turns let that work reach the mark's database write and wait there, so the drop below lands
+    // mid-write whether the report's steps run inline or on their own task.
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        report.as_mut().now_or_never().is_none(),
+        "the premise: the report waits on the held database"
+    );
+    drop(report);
+    release_tx.send(()).unwrap();
+    holder.await.unwrap();
+
+    taken(&harness, 2).await;
+    assert!(
+        holds(&harness, host, "fresh", Kind::Blocked),
+        "the report's own alert was queued"
+    );
+    assert!(
+        !holds(&harness, host, "victim", Kind::Blocked),
+        "the evicted mark's alert was withdrawn"
+    );
+    let keys = [
+        SessionKey::new(host, "fresh"),
+        SessionKey::new(host, "victim"),
+    ];
+    assert_eq!(
+        harness.store.blocked_sessions(&keys).await.unwrap(),
+        std::collections::HashSet::from([SessionKey::new(host, "fresh")]),
+        "fresh is marked and victim's mark was evicted"
+    );
+    assert!(
+        harness.manager.events().revision() > revision,
+        "the report woke clients (the new mark and the eviction each wake them)"
+    );
+}
+
 // ---- The grace period ------------------------------------------------------------------------------------------------
 //
 // The rules are pinned on `Attention` alone with injected times, where every edge (exactly at the start, one
