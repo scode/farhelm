@@ -1,0 +1,21 @@
++++
+summary = "Per-harness conversation report admission (Codex, Grok, Muse, OMP) and the shared positional corridor and process-pin judge."
+depends = ["crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/store"]
+implements = ["harness-claude","harness-codex","harness-grok","harness-muse","harness-omp","agent-integration"]
+
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "summary"
+reason = "35 report-admission rule summaries exceed the 3.0 KB summary cap for a module INTERNALS"
++++
+
+# Vendor report admission: contract
+
+Per-harness conversation report admission lives under `crates/farhelm-supervisor/src/service/core/vendor/`. Its
+lifecycle-verb contracts live in the parent `crates/farhelm-supervisor/src/service/core/CONTRACT.md`; the admission
+invariants live in this module's `INTERNALS.md`.
+
+## Summary
+
+No rules yet.

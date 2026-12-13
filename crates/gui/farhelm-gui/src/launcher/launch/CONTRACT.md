@@ -1,0 +1,215 @@
++++
+summary = "Launcher submission, wake, YOLO/sandbox/hook questions, escalation notice, and Replace with / Restart with dispatch."
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/templates"]
+wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/tensorlake","crates/farhelm-helm/src/ui_channel"]
+implements = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","environments-sandbox-sessions","environments-containers","sessions-restart","sessions-lifecycle","destructive-consent","keyboard-focus","desktop-chrome-and-ui","harness-custom","harness-grok","tensorlake-hosts","templates-quick-launch","agent-integration","direct-agents","session-view"]
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/launcher/launch.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/launcher/launch_tests.rs"
+tag = "move"
+reason = "launch dispatch tests; belongs with launcher/launch"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/launcher/wake_tests.rs"
+tag = "move"
+reason = "wake and YOLO binding tests; belongs with launcher/launch"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/launcher/request.rs"
+tag = "move"
+reason = "launch request builder; belongs with launcher/launch"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/launcher/request_tests.rs"
+tag = "move"
+reason = "launch request tests; belongs with launcher/launch"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/launcher/yolo.rs"
+tag = "move"
+reason = "YOLO confirmation binding; belongs with launcher/launch"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/launcher/yolo_tests.rs"
+tag = "move"
+reason = "YOLO confirmation tests; belongs with launcher/launch"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/launcher/escalation_tests.rs"
+tag = "move"
+reason = "permission escalation tests; belongs with launcher/launch"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs"
+tag = "move"
+reason = "Replace with launch tests; belongs with launcher/launch"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs"
+tag = "move"
+reason = "Restart with launch tests; belongs with launcher/launch"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/launcher/environment_launch_tests.rs"
+tag = "move"
+reason = "environment launch tests; belongs with launcher/launch"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs"
+tag = "move"
+reason = "sandbox question view tests; belongs with launcher/launch"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/launcher/view/yolo_question.rs"
+tag = "move"
+reason = "YOLO confirmation question view; belongs with launcher/launch"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/launcher/view/sandbox_question.rs"
+tag = "move"
+reason = "sandbox confirmation question view; belongs with launcher/launch"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/launcher/view/hook_question.rs"
+tag = "move"
+reason = "hook setup question view; belongs with launcher/launch"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/launcher/view/escalation.rs"
+tag = "move"
+reason = "permission escalation notice view; belongs with launcher/launch"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "summary"
+reason = "19 question, escalation and wake rule summaries exceed the 3.0 KB summary cap for a module INTERNALS"
++++
+
+# Launcher dispatch and wake: contract
+
+What the helm and other GUI areas rely on when the launcher dispatches New, Clone, Replace with, Restart with, or quick
+launch: YOLO answer binding and what every create carries.
+
+## Summary
+
+**YOLO answers and their binding**
+
+- R-2ZPSB: A launcher's YOLO question binds to the original New, Clone, Replace with or Restart with dispatch.
+- R-0AXBD: On a verified installation a YOLO answer survives a reconnect to that installation, can wake a suspended
+  sandbox or stopped container, and can use a fresh connection to it once the launcher has seen it.
+- R-M542Q: On a host with no recorded identity, a YOLO answer applies only while the original connection is live.
+- R-ZAP3G: The helm checks the connection named by the initial request and by its retry against the routed claim;
+  Restart with pins each dispatch, as Create and Replace with do.
+- R-WEMXD: After a wake, reconnect or installation change outside the answer's binding, a fresh launch needs its own
+  confirmation.
+- R-JKVMN: A connected checkout retry uses the first request's directory; only an answer that starts a wake from a frame
+  offering allocation after wake may use another.
+- R-397JH: Replace with and Restart with keep the same source warning and folder guards, and the one-time permission
+  leaves with the launch that carries it.
+
+**What a create carries**
+
+- R-G1BPM: Create and launch carries the sandbox size the question displayed; the helm refuses a size that differs from
+  the recipe, or no size, before registering a host or calling the provider.
+- R-EPZTY: Unconfirmed container launches and launches under the Tensorlake skip setting send no size.
+- R-VKBN0: The full raw initial prompt is sent by one body builder for every kind of create.
+- R-EY9J7: The initial prompt never enters `LaunchSelection`, `SessionLaunch` or recent history, and Restart controls
+  have no prompt.
+- R-GJ2XP: The desktop app and the helm share one literal conversation-selector check.
+- R-RH01T: Quick launch uses the same snapshot and submit path as New.
+
+## Rules
+
+### R-2ZPSB: The YOLO answer's dispatch
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::new_keeps_one_yolo_confirmation_through_wake,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::clone_keeps_one_yolo_confirmation_through_wake, review
+
+### R-0AXBD: A verified installation's YOLO answer
+
+After a wake the answer follows the resulting connection through a checkout preview.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_confirmed_checkout_keeps_yolo_consent_through_wake_and_preview,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::checkout_yolo_consent_waits_for_the_preview_after_an_independent_reconnect
+
+### R-M542Q: A host without identity
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::an_unverified_installation_accepts_yolo_on_the_same_connection,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::an_unverified_yolo_answer_cannot_wake_a_host,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::an_unverified_yolo_answer_cannot_follow_a_reconnect
+
+### R-ZAP3G: The helm checks the routed claim
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/request_tests.rs::restart_with_pins_the_connection_when_the_host_has_no_identity,
+review
+
+### R-WEMXD: Outside the binding, ask again
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_stale_yolo_answer_cannot_wake_a_replacement_installation,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::replacing_the_installation_during_wake_retires_yolo_consent,
+review
+
+### R-JKVMN: A checkout retry keeps its directory
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::checkout_yolo_consent_expires_when_the_awaited_preview_changes_the_path,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::checkout_yolo_consent_expires_when_a_ready_preview_changes_the_path,
+review
+
+### R-397JH: Guards travel with the launch
+
+The one-time permission is not kept for later launches.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::replace_with_carries_yolo_and_source_guards_through_wake,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::restart_with_carries_yolo_and_stop_consent_through_wake, review
+
+### R-G1BPM: The confirmed sandbox size
+
+Beyond R-NHF77 (the helm refuses a changed size before registering or creating), the size is the displayed CPU, memory
+and disk from the answered question, a confirmed request to `POST /api/environment-sessions` requires it, the helm
+compares it against the recipe definition used for registration and creation, and a confirmation that names no size is
+refused too.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::create_and_launch_sends_the_size_shown_before_a_catalog_edit,
+review
+
+### R-EPZTY: When no size is sent
+
+The skip setting is **Create Tensorlake sandboxes without asking**.
+
+enforced_by: review
+
+### R-VKBN0: One body builder sends the prompt
+
+The one body builder serves ordinary, named, fresh-checkout, new-environment and Replace-with creates (the GUI sends no
+create request keys, R-8BYNK, R-QH0VN).
+
+enforced_by: review
+
+### R-EY9J7: The prompt stays out of the stored launch
+
+Beyond R-EA1D2 (an initial prompt is sent once at creation and never stored), this names the GUI and protocol places it
+never enters, and Restart controls omit the prompt callback.
+
+enforced_by: review
+
+### R-GJ2XP: One conversation-selector check
+
+enforced_by: review
+
+### R-RH01T: Quick launch is New's path
+
+Beyond R-JAC03 (a direct quick launch uses New's launch path), quick launch uses the same snapshot as New.
+
+enforced_by: review
