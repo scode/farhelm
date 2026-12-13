@@ -87,7 +87,7 @@
 //! With no session open, the pane shows Welcome only once the helm has shown that there are no sessions
 //! ([`crate::session_list::empty_fleet`]). Before the session list has been read it says "Loading sessions…". It stays
 //! blank if the list cannot prove the fleet empty or if a session still needs to open. The same proof makes Welcome's
-//! Start a session button home (R-R9CNH, which leaves the empty fleet's home an open question).
+//! Start a session button home (R-R9CNH); while that button is disabled, the window has no home control.
 //!
 //! - **The interrupted card.** A session whose agent a host reboot or a Farhelm update ended has no terminal left, so
 //!   the pane mounts none for it and draws the interrupted card ([`card`]) where the terminals would be, between the

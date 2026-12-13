@@ -412,10 +412,6 @@ consequences.
   question, the marked bar's bulk question, header-question Escape), comments and one test still assume the old
   return-to-opener behavior.
 
-- [`trailing-stale-open-question-comments.md`](trailing-stale-open-question-comments.md) — Comments in goose.rs,
-  session_list.rs, session_pane.rs, armed_tests.rs and trash/cue.rs still call R-Y307A, R-R9CNH, R-CST41 and R-Z7E2H
-  open questions, which 542278a54 (#5199) settled.
-
 - [`trailing-citation-rewrite-misattributions.md`](trailing-citation-rewrite-misattributions.md) — The citation rewrite
   b77af4809 left many comments citing a neighbouring rule that does not state the claim, or keeping the old root spec's
   wording in quotation marks under a rule ID that does not contain it; plus a few other wrong or false comments.

@@ -281,11 +281,12 @@ fn reads_follow_each_hosts_connection_and_trash_epoch_only(cx: &mut TestAppConte
     );
 }
 
-/// Why this matters: R-HHXP7: "The window rechecks only hosts that last reported active removal, every few seconds, and
-/// idle hosts are not polled"; "a listing that reports completion ends the rechecks". Specified, with the local host
-/// freeing space and `build-box` idle: nothing is read before the recheck is due; at three seconds the local host alone
-/// is read; a listing still reporting removal is rechecked three seconds later; one that no longer reports it rights
-/// the can, and nine more seconds read nothing.
+/// Why this matters: R-HHXP7 has the window recheck only hosts that last reported active removal, every few seconds
+/// until a listing reports completion, and poll no idle host (rechecks going on after a failed read are
+/// `a_failed_recheck_keeps_the_removal_report_and_the_rechecks_going`'s). Specified, with the local host freeing space
+/// and `build-box` idle: nothing is read before the recheck is due; at three seconds the local host alone is read; a
+/// listing still reporting removal is rechecked three seconds later; one that no longer reports it rights the can, and
+/// nine more seconds read nothing.
 #[gpui::test]
 fn only_a_host_freeing_space_is_rechecked_until_it_reports_completion(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = open_button(cx, vec![hosts(&[local(), remote()])]);

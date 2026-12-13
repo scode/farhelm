@@ -53471,3 +53471,46 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `zkyvoyuvmuqxvtkywlxtsutrsutuxxyk`, bookmark
   `plan/docs-and-comment-cleanup/04-user-visible-text-errors`,
   [#5394](https://github.com/scode/farhelm/pull/5394/changes).
+
+## trailing-stale-open-question-comments.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on 04a8d5a6: 6 of 6 locations (5 of 5 reviewer records) still hold; 0 fixed, 0 covered. (1)
+  crates/farhelm-supervisor/src/agent_kind/goose.rs:95-96 still says `(an open question, R-Y307A)`; R-Y307A
+  (`crates/farhelm-supervisor/src/agent_kind/CONTRACT.md:94-95, 183-194`) and R-SRHNS
+  (`CONTRACT/session-creation.md:458-472`) were settled in 542278a54 (#5199) as R-SRHNS's one named exception. (2)
+  crates/gui/farhelm-gui/src/session_list.rs:149-150 still says
+  `The session pane makes New the focus target when the helm confirms the fleet is empty (R-R9CNH leaves which control is home there open)`;
+  R-R9CNH (`CONTRACT/keyboard-focus.md:56-57, 330-340`) settles on Welcome's Start a session (no home while disabled),
+  matching `session_pane.rs:284, 588` and `session_pane/tests.rs:698-808`. (3)
+  crates/gui/farhelm-gui/src/session_pane.rs:74-75 still says
+  `(R-R9CNH, which leaves the empty fleet's home an open question)`. (4)
+  crates/gui/farhelm-gui/src/templates/armed_tests.rs:453-454 still says
+  `(whether it fades is that rule's open question)` for R-CST41, which
+  `CONTRACT/templates-quick-launch.md:116-117, 509-523` settled as a 200 ms fade at full size with no entrance motion
+  under reduced motion. (5) crates/gui/farhelm-gui/src/trash/cue.rs:3-5 still says
+  `(whether the row's dashed outline first flies into the trash is that rule's open question)` for R-Z7E2H, which
+  `CONTRACT/checkouts-trash.md:93-95, 372-382` now requires with the wiggle-only implementation recorded as a known gap
+  waiting on R-MM3BQ. (6) crates/gui/farhelm-gui/src/trash/tests.rs:284-285 still quotes pre-542278a54 R-HHXP7 wording
+  omitting continued rechecks after a failed read (`CONTRACT/checkouts-trash.md:87-88, 354-365`; settled in #5199 and
+  implemented in 0d9f33249 / #5200, while the adjacent test at `:344-349` already cites the updated wording).
+- Decision: Accepted Q5 per-item recommendation (`fix code`: All six locations are quick, mechanical comment-only edits
+  that fit in one tiny PR with zero runtime risk. Updating them prevents future contributors and agents from treating
+  settled decisions as provisional or mistaking the empty-fleet focus target for the sidebar's New button.) on the
+  2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate. Planning priority
+  (maintainer): queue this plan at the head of the queue as much as possible so spec reviewers for remaining work see
+  these fixes first.
+- Completion criteria: Update all 6 stale comment/docstring locations to match the settled spec rules: (1)
+  crates/farhelm-supervisor/src/agent_kind/goose.rs:95-96 (R-Y307A as named exception to R-SRHNS); (2)
+  crates/gui/farhelm-gui/src/session_list.rs:149-150 (Welcome's Start a session home per R-R9CNH); (3)
+  crates/gui/farhelm-gui/src/session_pane.rs:74-75 (drop open-question clause on R-R9CNH); (4)
+  crates/gui/farhelm-gui/src/templates/armed_tests.rs:453-454 (drop open-question clause on R-CST41's 200 ms fade); (5)
+  crates/gui/farhelm-gui/src/trash/cue.rs:3-5 (state R-Z7E2H requires the outline flight and wiggle-only is its known
+  gap waiting on R-MM3BQ); (6) crates/gui/farhelm-gui/src/trash/tests.rs:284-285 (align quoted R-HHXP7 text with current
+  wording including failed reads). Comment-only change; run python3 -B scripts/spec-for check and formatting checks;
+  remove review_feedback_queue/trailing-stale-open-question-comments.md and its INDEX.md entry. If execution reveals
+  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
+  drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `vswmzwxnvylwxxykwzzonosowqtxzszs`, bookmark
+  `plan/docs-and-comment-cleanup/05-stale-open-question-comments`,
+  [#5396](https://github.com/scode/farhelm/pull/5396/changes).
