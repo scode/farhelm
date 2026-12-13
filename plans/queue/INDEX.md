@@ -7,7 +7,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `clear-and-restart.md` — Keep the right conversation through clear and Restart (after `agent-run-cleanup.md`)
 - [pending] `slash-command-selection.md` — Run only the command the user chose (after `permission-request-integrity.md`)
 - [pending] `prompt-history-drafts.md` — Restore commands, drafts and uploads correctly (after `slash-command-selection.md`)
-- [pending] `codex-profile-launches.md` — Move Codex launches off the deprecated `-c` flag
+- [in-flight d94e69] `codex-profile-launches.md` — Move Codex launches off the deprecated `-c` flag
 - [pending] `acp-supervisor-prompt-queue.md` — Move ACP prompt queueing into a single supervisor queue (after `acp-viewer-step-order.md`, `queued-prompt-delivery.md`, `clear-and-restart.md`)
 - [pending] `acp-failed-session-uninstall.md` — Let stopped failed Antigravity (ACP) sessions clear Uninstall and declare hosts-provisioning on farhelm-proto
 - [pending] `maintainer-harness-tooling.md` — Fix maintainer drift, brick-test, boat, and screenshot harnesses
