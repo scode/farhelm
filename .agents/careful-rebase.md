@@ -1,7 +1,8 @@
 # Careful rebase
 
 The root `AGENTS.md` section "Careful rebase", moved here with its references rewritten. Read it when asked for a
-careful rebase, and wherever another procedure says to rebase "as a careful rebase" (plan execution and landing do).
+careful rebase, and wherever another procedure says to rebase "as a careful rebase" (resuming a plan with open PRs at
+step 6, and landing, do).
 
 > NOTE: In an unattended run (plan executor, landing monitor, delegate), an instruction here to ask, confirm with, or
 > propose to the maintainer follows `AGENTS.md`, "Unattended runs".
