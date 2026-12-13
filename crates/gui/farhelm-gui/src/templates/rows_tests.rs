@@ -124,13 +124,13 @@ fn unavailable_templates_give_the_reason_instead_of_rows(cx: &mut TestAppContext
     );
 }
 
-/// R-5Q8F9, R-C13SA: "Picking a template in the switcher opens New with its edits applied (query not used as the
-/// name)"; "Neither a name pick nor a template pick in the quick switcher launches a session; Launch remains the user's
-/// action", and an incomplete pick gets the needs-more-choices banner. A pick that launched would start a session the
-/// user only meant to look at. Specified: a pick of `go` opens New with its command and nothing to say, sends no
-/// create; once closed, a pick of `partial` opens New with its folder and the banner, which is still there just before
-/// the banner's time is up after the template applied and gone just after it, New staying open, as every quick-launch
-/// banner goes.
+/// R-5Q8F9: a switcher pick opens New at once and applies the template once the catalog is read, without the query as
+/// the name; R-C13SA: "Neither a name pick nor a template pick in the quick switcher launches a session; Launch remains
+/// the user's action", and an incomplete pick gets the needs-more-choices banner. A pick that launched would start a
+/// session the user only meant to look at. Specified: a pick of `go` opens New with its command and nothing to say,
+/// sends no create; once closed, a pick of `partial` opens New with its folder and the banner, which is still there
+/// just before the banner's time is up after the template applied and gone just after it, New staying open, as every
+/// quick-launch banner goes.
 #[gpui::test]
 fn a_switcher_pick_opens_new_with_the_template_and_never_launches(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, None);

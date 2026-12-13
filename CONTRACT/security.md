@@ -87,8 +87,9 @@ own local configuration (shell setup, custom command flags, agent settings files
 - R-TJ3KT: With ntfy configured, the helm posts waiting, blocked and test alerts to the saved server and topic,
   following no redirects; they carry session titles and host names, and a blocked alert also the agent-written reason,
   which Farhelm's disclosures name.
-- R-NBT3T: Settings allow HTTP for a private ntfy server, which then receives titles, host names, blocked alerts'
-  agent-written reasons and any token without TLS (known gap).
+- R-NBT3T: Settings accept any plain-HTTP ntfy server URL without restricting it to private addresses or warning, so any
+  HTTP server configured there receives titles, host names, blocked alerts' agent-written reasons and any token without
+  TLS (known gap).
 - R-QC2AG: With a Tensorlake API key saved, the helm calls Tensorlake's REST API with it as bearer token, only for the
   Tensorlake actions the user takes (list in detail).
 - R-XYM7C: Tensorlake API requests follow no redirects and are not retried, and the key appears in no reply, error
@@ -347,6 +348,10 @@ session-list page) says that blocked alerts carry agent-written text.
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::refusal_and_redirect_do_not_leak_or_retry, review
 
 ### R-NBT3T: Plain-HTTP ntfy
+
+Plain HTTP is allowed so users can point alerts at a private ntfy server, but Settings do not restrict HTTP URLs to
+private addresses or warn when a public HTTP server is saved. Any server saved with `http://` receives session titles,
+host names, blocked alerts' agent-written reasons and any saved access token without TLS.
 
 enforced_by: review
 

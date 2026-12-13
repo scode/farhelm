@@ -61,8 +61,8 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
   attachments.
 - R-632BV: An upload failure response must distinguish a definitely unpublished upload from one whose publication
   outcome is unknown.
-- R-EH4TX: Cancelling or disconnecting during final publication (Quit included) may leave a complete attachment with no
-  acknowledged path; stopping the wait does not roll back (known gap).
+- R-EH4TX: Cancelling, disconnecting (Quit included) or a disk-stage timeout during final publication may leave a
+  complete attachment with no acknowledged path; stopping the wait does not roll back (known gap).
 - R-Z73JE: An unacknowledged published file is an ordinary attachment kept until session deletion, not removed on
   startup or Stop; a retry may add another copy.
 - R-ZG8YS: The attachment failure guarantee covers Farhelm's own failures and crashes; surviving a power loss or system

@@ -26,8 +26,9 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   recipe tunnels, which belong to the claiming connection and close with it.
 - R-2CT9W: The helm's own machine is a host without registration, reached locally (no SSH to self) and managed through
   discovery; the panel never touches the unit file that runs its supervisor.
-- R-8E43S: The panel never installs or updates a supervisor on the helm's own machine; with none answering, the local
-  row tells the user to quit Farhelm and open it again.
+- R-8E43S: The panel never installs a supervisor on the helm's own machine (and remote host Update never installs one
+  there when none answers; the installed desktop app's local row keeps its app Update action under R-TSR6T); with no
+  supervisor answering, the local row tells the user to quit Farhelm and open it again.
 - R-V0EFW: When an ordinary SSH host asks for sign-in, the desktop app shows its question.
 
 **The registry**
@@ -105,8 +106,8 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   is taken over.
 - R-D625E: An agent's request to add a host cannot take it over; when the supervisor reports an install identity, the
   refusal directs the user to Add host.
-- R-X43PM: Adding a host whose supervisor reports no install identity is refused, for users and agents alike, explaining
-  why takeover is unavailable.
+- R-X43PM: Adding a host owned by another helm whose supervisor reports no install identity is refused, for users and
+  agents alike, explaining why takeover is unavailable.
 - R-QEC6R: Ownership guards against connecting two helms by accident and is not a security boundary: local tools running
   as the same user still reach the supervisor socket (accepted).
 
@@ -233,7 +234,9 @@ enforced_by: test:crates/farhelm-helm/src/provisioning.rs::a_running_local_super
 The desktop app starts that machine's supervisor itself whenever it opens and none answers, so the panel never builds a
 second installation beside the app's. Until a supervisor exists, the local host appears with that instruction, not as a
 phantom unreachable host. The local row's unreachable state tells "no supervisor is running on this machine" apart from
-a generic transport failure, and any detail the helm gives is shown as evidence, never as the instruction.
+a generic transport failure, and any detail the helm gives is shown as evidence, never as the instruction. Remote host
+Update never installs a supervisor on the local machine; the installed desktop app's local row still offers Update for
+the desktop app itself (R-TSR6T).
 
 Why: that is the one case whose remedy is something the user does on the machine they are already sitting at.
 
@@ -493,6 +496,10 @@ enforced_by: test:crates/farhelm-helm/src/provisioning.rs::an_owned_elsewhere_ho
 enforced_by: review
 
 ### R-X43PM: No install identity, no takeover
+
+When Add discovers a supervisor owned by another helm that reports no install identity, the add is refused for users and
+agents alike, explaining why takeover is unavailable. Unowned or protocol-skewed hosts without a reported install
+identity still register under R-DMXPN and R-FG2Z5.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning.rs::a_new_owned_host_without_install_identity_explains_the_refusal

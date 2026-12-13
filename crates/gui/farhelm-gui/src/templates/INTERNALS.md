@@ -83,7 +83,7 @@ in the root parts `templates` and `templates-quick-launch`.
   the catalog read waits in order, or is dropped if Launch sends first.
 - R-QWG1W: A taken `tl:` row in the composer search is one batch, keeping the launch kind unless the template sets one.
 - R-VYHXV: Applying a batch by shortcut leaves focus where it is; when the batch's edits remove the focused control,
-  focus goes to the launcher's search.
+  focus goes to the launcher's search unless the user moved on (R-8E0C9).
 - R-MC5FK: While the launcher's YOLO question's host write is out, a template press changes nothing.
 - R-B589R: While Save as template is open, shortcuts and template picks change nothing, waiting presses are dropped and
   the prefix arms nothing; during a launch a press is taken without effect (details in detail).

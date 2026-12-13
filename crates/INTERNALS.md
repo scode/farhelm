@@ -41,7 +41,8 @@ The crate map, one line each (`scripts/spec-for --map` prints the full module tr
   in-process, and neither crate links the other as a library outside tests.
 - R-3P6FJ: The terminal host crate depends on no other Farhelm crate.
 - R-M6VSZ: The agent host crate depends on no other Farhelm crate; only its tests may use the terminal host crate.
-- R-K4WGF: Which build is newer is always decided by the helm's SemVer precedence, `farhelm_helm::build_is_newer`.
+- R-K4WGF: In the host list and desktop updater, which build is newer is decided by `farhelm_helm::build_is_newer`
+  (upgrade-floor checks use R-DV5XJ and the installer keeps its own comparison).
 - R-M19G2: No dependency comes from a git source.
 - R-N5DRS: GPUI is pinned exactly to gpui-pre 0.3.12 and GPUI Kit to 0.9.1, with the lockfile committed (exception in
   detail).
@@ -136,11 +137,12 @@ Why: a running host outlives every release that started it, as a terminal host d
 enforced_by: test:scripts/test-check-crate-layering.py::test_a_host_crate_reaching_a_member_fails_even_transitively,
 test:scripts/test-check-crate-layering.py::test_the_real_shape_passes, check:scripts/check-crate-layering.py, review
 
-### R-K4WGF: One rule for which build is newer
+### R-K4WGF: The host list and the desktop updater share one newer-build comparison
 
-It is the same comparison the host list uses for a host's build, so there is one rule for which build is newer. The
-function lives in `crates/farhelm-helm/src/hosts.rs` and is re-exported from the helm crate's root; the desktop updater
-uses it.
+The desktop updater and the host list share `farhelm_helm::build_is_newer` (in `crates/farhelm-helm/src/hosts.rs`,
+re-exported from the helm crate's root). Other version comparisons keep their own code, among them the upgrade-floor
+check `farhelm_proto::version::below_upgrade_floor` (R-DV5XJ) and `farhelm internal install`'s SemVer check in
+`crates/farhelm-supervisor/src/installation/install.rs`, which cannot depend on `farhelm-helm`.
 
 enforced_by: test:crates/farhelm-helm/src/hosts.rs::the_newer_than_order_mirrors_the_older_than_one, review
 

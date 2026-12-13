@@ -51969,3 +51969,116 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `omowkwluxzmrvwmkzootowrxmukxwywr`, bookmark
   `plan/spec-text-accuracy/06-additive-protocol-rule-false`,
   [#5375](https://github.com/scode/farhelm/pull/5375/changes).
+
+## trailing-spec-text-product-parts.md
+
+- Outcome: `fix spec`.
+- Assessment: Verified all 20 of 20 sub-items on current `main` (`04a8d5a6`): 20 confirmed still present, 0 already
+  fixed, 0 covered by spec/plan/bug/filter. 1. `CONTRACT/hosts-provisioning.md` (`R-R4XDT`): summary/heading say
+  automatic updates "run ... one host at a time", whereas old `P0602.1` and
+  `crates/farhelm-helm/src/provisioning/automatic.rs::scan` + `service.rs::start_automatic_update` (lines 2060-2118)
+  serialize only planning/admission (`automatic_update_admission` dropped before `launch_claimed_run`) and overlap up to
+  `MAX_CONCURRENT_RUNS = 4` (line 74). 2. `CONTRACT/environments-sandbox-sessions.md` (`R-H5QV0`): summary/detail say
+  only the automatic-creation setting skips the sandbox question and Clone uses the same path, omitting agent
+  new-environment launches (`create --recipe`, recipe templates, sandbox clone) whose approval card replaces the
+  size/pricing dialog (`CONTRACT/agent-cli-environments.md` `R-4DZPF`, `R-GHTWC`, `R-VC2HW`). 3. `CONTRACT/security.md`
+  (`R-NBT3T`): summary says Settings allow HTTP "for a private ntfy server" (detail empty), but
+  `crates/farhelm-helm/src/ntfy.rs::Config::saved` (lines 59-71) and `crates/gui/farhelm-gui/src/settings/ntfy.rs:308`
+  accept `http://` for any host with no warning. 4. `CONTRACT/desktop-chrome-and-ui.md` (`R-5Q8F9`): summary/detail
+  promise a cancellable loading state blocking edits after a quick-switcher template pick, directly contradicting
+  `crates/gui/farhelm-gui/src/templates/INTERNALS.md` (`R-NBMCM`), `templates/dispatch.rs::pick_from_switcher` (lines
+  307-340), and `launcher/view.rs::apply_batch` (`waiting_batches`, lines 1099-1111) which open New on plain prefill
+  immediately. 5. `CONTRACT/environments-sandbox-sessions.md` (`R-V1F7P`, plus weaker ambiguity on `R-4S0RT`): `R-V1F7P`
+  requires a reason on a row with a missing answer during bulk Delete, yet
+  `crates/gui/farhelm-gui/src/session_list/bulk.rs:116-121` deliberately settles a 504 row quietly and holds back later
+  rows for that environment with `AFTER_CARRIES_ON` (and `R-V1F7P`'s own `enforced_by` cites
+  `bulk_tests.rs::a_504_settles_its_row_quietly_and_stops_its_environments_queue`); `session_list/attention.rs:80-84`
+  similarly notes `R-4S0RT` is to be revised because sidebar attention rows offer Details rather than inline Retry. 6.
+  `crates/INTERNALS.md` (`R-K4WGF`): claims `farhelm_helm::build_is_newer` "always" decides which build is newer, but
+  `crates/farhelm-supervisor/src/installation/install.rs::newer_than` (lines 1475-1480, no dev-build rule) and
+  `crates/farhelm-proto/src/version.rs::below_upgrade_floor` (`R-DV5XJ`, lines 21-32) compare versions in crates that
+  cannot depend on `farhelm-helm`. 7. `CONTRACT/agent-cli-launch.md` (`R-NZY6Z`, `R-FE9CH`): both carry `(accepted)`
+  only in their summary lines while their detail sections omit any acceptance statement (dropping `P0499.25`'s "known,
+  accepted gap" for `R-NZY6Z`; adding `(accepted)` on `R-FE9CH`). 8. `CONTRACT/agent-cli-approvals.md` (`R-RS4TZ`):
+  detail's acting-verb list omits `farhelm agent host add|edit|remove` (`R-P0GA9`,
+  `crates/farhelm-proto/src/lib.rs::AgentVerb::is_mutating` lines 2650-2687) and `create --recipe` (`R-4DZPF`), and its
+  exception list omits keyed managed-checkout create replay (`R-EQS6E`/`R-CZKAR`/`R-HNG9K`,
+  `crates/farhelm-helm/src/agent_requests.rs:2434-2520`) which sibling `R-6QGPK` includes. 9.
+  `CONTRACT/durability-and-upgrades.md` (`R-QQQV3`, helm half of `R-CVE73`): describes a newer helm connected to an
+  older supervisor predating notification resolution (added at protocol 43), but `PROTOCOL_VERSION` is 101
+  (`crates/farhelm-proto/src/lib.rs:275`) and `crates/farhelm-proto/src/io.rs:528-568` (`R-AF6SM`) refuses every
+  protocol mismatch as `VersionSkew`. 10. `CONTRACT/checkouts-trash.md` (`R-W0T59`): summary says "no check compares
+  device numbers otherwise", while its detail scopes that to checks against a recorded identity and
+  `crates/farhelm-supervisor/src/checkout_trash.rs` (`:184`, `:196`, `:377`, `:1039`) relies on `st_dev` mount-boundary
+  guards required by `R-RXSFZ`/`R-SSM0S`. 11. `CONTRACT/attachments.md` (`R-EH4TX`): summary lists only cancel and
+  disconnect (Quit included), omitting the disk-stage timeout named in its own detail (line 237). 12.
+  `CONTRACT/checkouts.md` (`R-QQNRA`): summary unqualifiedly promises reboot/remount support on btrfs/NFS/overlayfs for
+  managed checkouts, omitting that rows without a recorded birth time (`R-FE45V`, `R-WW17C`,
+  `crates/farhelm-supervisor/src/working_copies.rs::same_directory` lines 606-613 and `device_change_unconfirmed` line
+  765) are refused if `st_dev` changes. 13. `CONTRACT/environments-recipes.md` (`R-M56KF`): summary/detail state "Build,
+  Rebuild and Retry" are Tensorlake-only and "A container base offers none of them", contradicting `R-7Y32C` and
+  `crates/gui/farhelm-gui/src/settings/recipes/places.rs:246-270` (per-place Rebuild enabled for container-image bases
+  on usable container hosts; only Tensorlake snapshot actions are absent). 14. `CONTRACT/hosts-connection.md`
+  (`R-8E43S`): summary widens old `P0029.6` ("never installs") to "never installs or updates", contradicting
+  `CONTRACT/hosts-ui.md` `R-TSR6T` (installed desktop app's local row always offers Update). 15.
+  `CONTRACT/hosts-connection.md` (`R-X43PM`): summary drops the "owned by another helm" condition, claiming every Add
+  without an install identity is refused, contradicting `crates/farhelm-helm/src/provisioning.rs:5623`,
+  `crates/farhelm-helm/src/provisioning/CONTRACT.md` `R-DMXPN`, and `R-FG2Z5`. 16. `CONTRACT/templates-quick-launch.md`
+  (`R-ESBSE`): summary omits the moved-on exception ("unless the user pressed a key or clicked first (`R-8E0C9`)") that
+  its detail (line 241) and `launcher/view.rs::apply_batch`/`apply_now` apply. 17.
+  `crates/gui/farhelm-gui/src/layers/CONTRACT.md` (`R-JF74J`): detail (line 502) still cites "(the terminal area, or the
+  main area with no session open)", contradicting settled `CONTRACT/templates-quick-launch.md` `R-CST41` and
+  `crates/gui/farhelm-gui/src/templates/armed.rs:448-460` (centered on main area, 9 px lower on Mac). 18.
+  `CONTRACT/session-creation.md` (`R-Q8HQG`, `R-EZ7S8`): `R-Q8HQG` promises a bordered alert beside Launch for every
+  refused launch including quick launch and `R-EZ7S8` limits the plain line to unreadable templates/recent setups,
+  contradicting `templates/CONTRACT.md` `R-XENXN`, `templates/dispatch.rs:151,317,425`, and
+  `launcher/view/search.rs:835-848` (template refusals draw as a plain warning line below the command field). 19.
+  `CONTRACT/sessions-restart.md` (`R-75ND8`): summary/detail still omit the accepted Codex MCP/unknown-source gap
+  (`R-WB6GW` in `CONTRACT/harness-codex.md`) even though `R-3XDE5` and `R-Q6EV7` list it (and commit `65877eaec` / #5306
+  recently edited `R-75ND8` for `R-X7AK4` without adding `R-WB6GW`). 20. `CONTRACT/sessions-delete.md` (`R-0H21T`):
+  detail (lines 142-144) still says Delete "leaves the folder where it is" after a failed/unreconcilable archive move,
+  contradicting its own summary, `R-74JV4`, and `crates/farhelm-supervisor/src/service/teardown.rs:833-856`.
+- Decision: Accepted Q5 per-item recommendation (`fix spec`: Every sub-item is confirmed and most are clear
+  contradictions introduced when splitting the specifications or when later behavior decisions were never folded back
+  into the text. Fixing them in the specs aligns the rules with shipped behavior and settled decisions without touching
+  working code—while letting you opt into a code change on any of the handful of behavioral items (such as the
+  quick-switcher loading state, timed-out bulk deletion row, or plain-HTTP alert warning) if you prefer the older spec
+  wording instead.) on the 2026-12-12 triage page (submission 1). Planning priority (maintainer): queue this plan at the
+  head of the queue as much as possible so spec reviewers for remaining work see these fixes first.
+- Completion criteria: Update all 20 verified specification inaccuracies in one or more cohesive spec-only PRs (unless
+  the maintainer opts for code changes on any of the behavioral items) and run `python3 -B scripts/spec-for check`: 1.
+  `CONTRACT/hosts-provisioning.md` (`R-R4XDT`): restore "plan and start" in summary/heading and state that runs overlap
+  up to the fleet-wide run limit (or serialize runs if maintainer chooses code change). 2.
+  `CONTRACT/environments-sandbox-sessions.md` (`R-H5QV0`): qualify summary/detail to launcher paths and cross-reference
+  `R-VC2HW` for agent new-environment approval cards. 3. `CONTRACT/security.md` (`R-NBT3T`): clarify that Settings
+  accept any `http://` ntfy URL (intended for private servers) and state the public-network exposure in detail (or add
+  warning/restriction if maintainer chooses code change). 4. `CONTRACT/desktop-chrome-and-ui.md` (`R-5Q8F9`): reconcile
+  with `templates/INTERNALS.md` `R-NBMCM` by recording the brief no-loading-state behavior as an accepted gap or
+  dropping the loading-state promise (or implement the loading state if maintainer chooses code change). 5.
+  `CONTRACT/environments-sandbox-sessions.md` (`R-V1F7P`, `R-4S0RT`): revise `R-V1F7P` to match the 2026-11-16
+  bulk-Delete 504 behavior (settle row quietly, hold remaining environment rows with carries-on line) and clarify
+  `R-4S0RT` that the sidebar links to Hosts for Retry (or change code if maintainer prefers). 6. `crates/INTERNALS.md`
+  (`R-K4WGF`): scope back to the desktop updater and host list, referencing `R-DV5XJ` and the installer's version
+  comparison as separate rules. 7. `CONTRACT/agent-cli-launch.md` (`R-NZY6Z`, `R-FE9CH`): add explicit "Accepted gap:"
+  text in `R-NZY6Z` detail (restoring `P0499.25` wording) and align `R-FE9CH` summary/detail acceptance wording. 8.
+  `CONTRACT/agent-cli-approvals.md` (`R-RS4TZ`): add `farhelm agent host add|edit|remove` (`R-P0GA9`) and
+  `create --recipe` (`R-4DZPF`) to the verb list and add keyed managed-checkout replay (`R-EQS6E`/`R-CZKAR`/`R-HNG9K`)
+  to the exception list. 9. `CONTRACT/durability-and-upgrades.md` (`R-QQQV3`, `R-CVE73`): retire stale `R-QQQV3` (and
+  narrow `R-CVE73` to any case still reachable) since `R-AF6SM` refuses protocol-skewed supervisors. 10.
+  `CONTRACT/checkouts-trash.md` (`R-W0T59`): narrow summary to checks against a recorded directory identity, noting
+  mount-boundary checks belong to `R-RXSFZ`. 11. `CONTRACT/attachments.md` (`R-EH4TX`): add disk-stage timeout to
+  summary to match detail. 12. `CONTRACT/checkouts.md` (`R-QQNRA`): qualify summary to checkouts recorded with a
+  creation time (`R-W0T59`), noting legacy/creation-time-less refusal (`R-FE45V`, `R-WW17C`). 13.
+  `CONTRACT/environments-recipes.md` (`R-M56KF`): scope "Build, Rebuild and Retry" wording to Tensorlake snapshot
+  actions and cross-reference `R-7Y32C` for per-place container Rebuild. 14. `CONTRACT/hosts-connection.md` (`R-8E43S`):
+  narrow summary back to "never installs" and point to `R-TSR6T` for local desktop-app Update. 15.
+  `CONTRACT/hosts-connection.md` (`R-X43PM`): add the "owned by another helm" condition to summary/detail. 16.
+  `CONTRACT/templates-quick-launch.md` (`R-ESBSE`): note the moved-on exception (`R-8E0C9`) in the summary. 17.
+  `crates/gui/farhelm-gui/src/layers/CONTRACT.md` (`R-JF74J`): update parenthetical anchor wording to match `R-CST41`
+  (main area in every connected state). 18. `CONTRACT/session-creation.md` (`R-Q8HQG`, `R-EZ7S8`): narrow `R-Q8HQG` to
+  draft/helm/wake refusals and widen `R-EZ7S8` to template-refused quick launches citing `R-XENXN`. 19.
+  `CONTRACT/sessions-restart.md` (`R-75ND8`): add `R-WB6GW` to the summary and detail lists of accepted tracking gaps.
+  20. `CONTRACT/sessions-delete.md` (`R-0H21T`): update detail so it matches summary and `R-74JV4` (folder may already
+  be at its journaled archive destination after a failed move). Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `tytykzrntvqwnpznxuzvtlmvxnlpkqut`, bookmark
+  `plan/spec-text-accuracy/07-spec-text-product-parts`, [#5376](https://github.com/scode/farhelm/pull/5376/changes).

@@ -16,7 +16,7 @@ part.
 
 - R-75ND8: Restart relaunches the agent in the same working directory and resumes the session's own conversation; it
   always preserves the conversation, except R-KFY26's missing Claude transcript and R-X7AK4 (accepted tracking gaps:
-  R-BPTZ2, R-J0AV3, R-GC9N8; evidence loss: R-XH7Z4).
+  R-BPTZ2, R-J0AV3, R-GC9N8, R-WB6GW; evidence loss: R-XH7Z4).
 - R-3XDE5: Restart is offered only when Farhelm knows the agent type, has captured the conversation and can resume it;
   otherwise Restart is unavailable, never a fresh start or another command (only R-KFY26 runs a fresh command, see also
   R-X7AK4).
@@ -154,8 +154,8 @@ part.
 R-3VMY2 says exactly which conversation that is. Restart always means the conversation is preserved. A Claude session
 whose reported transcript does not exist has nothing to resume and starts fresh (R-KFY26). Grok Build 2.x itself can
 open a new conversation after a visible failure (R-X7AK4). The accepted tracking gaps under which Restart may resume an
-earlier conversation or none are R-BPTZ2, R-J0AV3 and R-GC9N8; R-XH7Z4 only lets capture evidence go once the session
-cannot resume, bounded by R-0ASFV.
+earlier conversation or none are R-BPTZ2, R-J0AV3, R-GC9N8 and R-WB6GW; R-XH7Z4 only lets capture evidence go once the
+session cannot resume, bounded by R-0ASFV.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_restart_runs_the_filled_resume_command,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::an_interrupted_hook_reported_session_resumes_its_conversation

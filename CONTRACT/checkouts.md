@@ -251,7 +251,8 @@ checkouts-trash part.
 - R-K281D: The checkout out-of-band acceptance does not extend to the state directory or installation, nor weaken
   installer checksums, uninstall's app-bundle refusal, or symlink and canonical-path rules.
 - R-QQNRA: Ordinary reboots and remounts on supported filesystems such as btrfs, NFS and overlayfs remain supported for
-  managed checkouts.
+  managed checkouts recorded with a creation time (legacy and creation-time-less checkouts are refused if the device
+  number changes: R-FE45V, R-WW17C).
 - R-DAM8Y: A working-copy root writable by other local accounts is unsupported; keeping it user-only is the user's job,
   and Farhelm does not check owner or mode (accepted).
 - R-CNXHS: A checkout root reachable from more than one host is unsupported: one host can archive and delete a checkout
@@ -1013,7 +1014,10 @@ enforced_by: review
 
 ### R-QQNRA: Reboots and remounts stay supported
 
-R-W0T59 is the identity rule that makes this hold.
+R-W0T59 is the identity rule that makes this hold for checkouts recorded with a creation time. Checkouts recorded before
+creation times were stored keep inode-and-device comparison (R-FE45V), and checkouts on filesystems that report no
+creation time stay unconfirmed (R-WW17C), so a device-number change across a reboot or remount refuses those checkouts
+rather than guessing.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/working_copies.rs::a_changed_device_number_with_matching_birth_time_is_the_same_folder

@@ -873,11 +873,12 @@ orchestrator.
   default for a hidden preparation; blocking the page would need a layer that draws nothing and takes no focus. The old
   app opened Replace with over the preparation, leaving Launch to the user; the GPUI app refuses it, as it refuses New.
 
-- **A switcher template pick shows no loading state.** R-5Q8F9 has New show "a cancellable loading state until the
-  template inputs are ready". The GPUI launcher has no loading state: a pick opens New on its prefill at once, as the
-  old switcher did, and applies the template once New's catalog read answers, helm-local and usually a frame or two. In
-  that frame or two New takes edits, which the template then applies over, and a press of Launch starts New's plain
-  prefill and drops the pick, since a launch drops the batches still waiting for the catalog.
+- **A switcher template pick shows no loading state.** R-5Q8F9 once had New show a cancellable loading state until the
+  template inputs were ready; it now records the missing loading state as an accepted gap. The GPUI launcher has no
+  loading state: a pick opens New on its prefill at once, as the old switcher did, and applies the template once New's
+  catalog read answers, helm-local and usually a frame or two. In that frame or two New takes edits, which the template
+  then applies over, and a press of Launch starts New's plain prefill and drops the pick, since a launch drops the
+  batches still waiting for the catalog.
 
 - **A switcher pick shows the needs-more-choices banner.** The templates goal asks for the banner on an incomplete pick,
   so the GPUI app shows it once the template applies. The old app cleared it for the switcher's New (its `open_new` set

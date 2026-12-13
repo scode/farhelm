@@ -233,6 +233,16 @@ where a later entry describes one of those decisions at more length, it repeats 
   trigger: terminal and agent host wire" to match. The supervisor's fixed lifecycle codec (`hosts/lifecycle.rs`), which
   holds the stop bytes both kinds share, joined the paths of both host wire triggers in `CONTRACT/index.md`; source: PR
   1 of plan directly-integrated-harnesses-acp and its third review.
+- 2026-12-13 (R-QQQV3, R-CVE73): the maintainer retired the two notification-resolution skew gaps. R-QQQV3 described a
+  newer helm connected to a supervisor from before notification resolution (added without a protocol bump while the
+  protocol was 43), and R-CVE73 an older helm or UI showing resolved notifications as unresolved; a helm now refuses
+  every supervisor on another protocol version (R-AF6SM), and the desktop app embeds its own helm (R-D81RN), so neither
+  pairing can connect any more; source: the maintainer's planning answers of 2026-12-13 for the `spec-text-accuracy`
+  plan (triage outcome `trailing-spec-text-product-parts.md`).
+
+retired: R-QQQV3
+
+retired: R-CVE73
 
 ## Cleanup on quit
 
@@ -312,6 +322,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   integrated agent's surface holds the escaped text it drew, citing R-07RYQ, rather than to R-07RYQ's detail, whose
   summary carries no copy promise; source: maintainer decision 2026-12-08, approval 19 ("WYSIWYG copy", "full R-07RYQ
   escaping"), with approval 13, on the planning questions page of the `directly-integrated-harnesses-acp` plan
+- 2026-12-13 (R-NBT3T): the maintainer approved restating the plain-HTTP ntfy gap: Settings accept any HTTP server URL
+  without restricting it to private addresses or warning, so any server saved there receives alert contents and the
+  token without TLS; the rule had described the allowance as one for a private ntfy server; source: the maintainer's
+  planning answers of 2026-12-13 for the `spec-text-accuracy` plan (triage outcome
+  `trailing-spec-text-product-parts.md`).
 
 ## Destructive consent
 
@@ -513,6 +528,13 @@ retired: R-976QA
   Farhelm delivers credentials to, an ordinary SSH host as well as a sandbox or container, amending the decision above
   that listed it only among an environment host's own trouble; R-JPHQX and R-EQYJ5 were reconciled per R-4DGJ9; source:
   maintainer decision 2026-12-08, planning of ssh-host-credentials
+- 2026-12-13 (R-8E43S, R-X43PM): the maintainer approved narrowing two host rules to what the panel does. R-8E43S
+  promised the panel never installs or updates a supervisor on the helm's own machine, but the installed desktop app's
+  local row offers Update for the app itself (R-TSR6T); the rule now says the panel never installs one there and remote
+  host Update never does. R-X43PM refused any host whose supervisor reports no install identity, while unowned and
+  protocol-skewed hosts without one still register (R-DMXPN, R-FG2Z5); it now covers only a host owned by another helm;
+  source: the maintainer's planning answers of 2026-12-13 for the `spec-text-accuracy` plan (triage outcome
+  `trailing-spec-text-product-parts.md`).
 
 ## Host setup and provisioning
 
@@ -546,6 +568,22 @@ retired: R-976QA
   than the step does; an earlier draft of the change kept the label and had the rule say so outright, and naming both
   kinds was found simpler than a promise that the label leaves some out; source: second review of PR 1 of plan
   directly-integrated-harnesses-acp.
+- 2026-12-13 (R-R4XDT): the maintainer approved that automatic updates are planned and started one host at a time, while
+  admitted update runs may overlap up to the helm's fleet-wide limit of concurrent provisioning runs; the rule had said
+  the updates themselves ran one host at a time, and the new wording restores the 2026-09-07 confirmed decision's "plan
+  and start"; source: the maintainer's planning answers of 2026-12-13 for the `spec-text-accuracy` plan (triage outcome
+  `trailing-spec-text-product-parts.md`).
+- 2026-12-13 (R-H5QV0, R-V1F7P, R-4S0RT): the maintainer approved three sandbox-session rules matching what Farhelm
+  does. Only the user's launcher paths skip the sandbox question through "Create Tensorlake sandboxes without asking",
+  while an agent's new-environment launch confirms through its approval card (R-VC2HW). A bulk Delete row whose reply
+  reaches the 20-second bound settles quietly and holds back that environment's later rows with a carries-on notice,
+  which the rule had not described. A failed sandbox deletion shows Retry in Hosts, while the sidebar's attention area
+  shows the reason and opens Hosts; source: the maintainer's planning answers of 2026-12-13 for the `spec-text-accuracy`
+  plan (triage outcome `trailing-spec-text-product-parts.md`).
+- 2026-12-13 (R-M56KF): the maintainer approved naming the Tensorlake snapshot actions (Build snapshot, Rebuild snapshot
+  and Retry) as the ones a container base does not offer, so that the 2026-12-08 decision above is not read as
+  withdrawing the per-place container image Rebuild that R-7Y32C and R-S3PE0 govern; source: the maintainer's planning
+  answers of 2026-12-13 for the `spec-text-accuracy` plan (triage outcome `trailing-spec-text-product-parts.md`).
 
 ## Local install and uninstall
 
@@ -611,6 +649,12 @@ retired: R-ZP6WB
   the output's text or folding it into a drawer of its own. The details add that a lost connection hides them as being
   ready does, and that an earlier run's notices stay hidden after a Restart; source: maintainer decision 2026-12-10,
   planning of acp-agent-ready-cue
+- 2026-12-13 (R-QQNRA): the maintainer approved narrowing the 2026-10-11 confirmation that ordinary reboots and remounts
+  on btrfs, NFS and overlayfs stay supported to checkouts recorded with a creation time. A checkout recorded before
+  creation times were stored keeps the inode-and-device comparison (R-FE45V), and one on a filesystem reporting no
+  creation time stays unconfirmed (R-WW17C), so a device-number change across a reboot or remount refuses those rather
+  than guessing; the confirmed decision's other parts stand (R-4DGJ9); source: the maintainer's planning answers of
+  2026-12-13 for the `spec-text-accuracy` plan (triage outcome `trailing-spec-text-product-parts.md`).
 
 ## Sessions list and session view
 
@@ -692,6 +736,10 @@ retired: R-ZP6WB
   made single Replace refuse a visibly mismatched failed run before creating the replacement, while unseen shell tabs
   and changes during creation still leave both sessions running; source: maintainer review of the
   `safe-session-replacement` plan
+- 2026-12-13 (R-0H21T, R-74JV4): narrowed R-0H21T's detail from leaving the folder "where it is" to leaving it behind,
+  after a failed move possibly at its journaled archive destination, so that it matches its own summary and R-74JV4;
+  this refines the 2026-09-28 confirmation that archiving never blocks Delete without changing what it promises
+  (R-4DGJ9); source: triage outcome `trailing-spec-text-product-parts.md`, item 20.
 
 ## Restart and resume
 
@@ -753,6 +801,11 @@ retired: R-M5WZD
   captured" offer can stand for a run whose agent can continue no conversation, where the timing never comes true; the
   agent instructions keep the timing; source: answered on the maintainer's behalf 2026-12-10 by the plans landing
   monitor, on a block of the `directly-integrated-harnesses-acp` plan
+- 2026-12-13 (R-75ND8, R-WB6GW): the maintainer approved adding R-WB6GW, the accepted 2026-12-08 gap that Codex
+  conversations started through MCP or from an unknown source are not followed, to the tracking gaps under which Restart
+  may resume an earlier conversation or none, reconciling the 2026-10-03 decision that Restart always preserves the
+  conversation with it (R-4DGJ9); source: the maintainer's planning answers of 2026-12-13 for the `spec-text-accuracy`
+  plan (triage outcome `trailing-spec-text-product-parts.md`).
 
 ## Launch templates
 
@@ -779,6 +832,13 @@ retired: R-M5WZD
 - 2026-12-08 (R-RJXBB): decided that the sequence pill's candidates follow the app's current template list live,
   settling the open question between P0132.13 (a catalog read when the prefix starts) and I0861.8; source: resolved on
   the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-13 (R-Q8HQG, R-EZ7S8, R-5Q8F9): the maintainer approved three launcher rules matching what the app does. A
+  quick launch refused while applying a template shows the plain warning line (R-EZ7S8, R-XENXN) rather than the
+  bordered alert R-Q8HQG had promised for every refused launch. Picking a template in the quick switcher opens New on
+  its default prefill at once and applies the template when the catalog read finishes; the rule had promised a
+  cancellable loading state that was never built, and its absence is now an accepted gap; source: the maintainer's
+  planning answers of 2026-12-13 for the `spec-text-accuracy` plan (triage outcome
+  `trailing-spec-text-product-parts.md`).
 
 ## Settings and shared preferences
 
@@ -1274,6 +1334,11 @@ retired: R-A39DB
   start looking like a fresh session even when the first message would go into an existing conversation. The decision
   covers terminal agents too (`agent-launch-and-mode` plan, PR 01); source: maintainer decision 2026-12-12, on the
   planning questions page of the `agent-launch-and-mode` plan
+- 2026-12-13 (R-RS4TZ): the maintainer approved completing the list of acting agent verbs that wait for the user's
+  approval with `create --recipe` new-environment launches and `farhelm agent host add`, `edit` and `remove`, and adding
+  the keyed retry of an approved managed-checkout create, which completes or returns its recorded result without asking
+  again while its session exists; source: the maintainer's planning answers of 2026-12-13 for the `spec-text-accuracy`
+  plan (triage outcome `trailing-spec-text-product-parts.md`).
 
 ## Old terminals (tmux)
 

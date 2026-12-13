@@ -288,12 +288,12 @@ fn apply_in_launcher(
 }
 
 /// A pick of the template named `name` in the quick switcher's templates section: open New on its prefill at once and
-/// apply the template to it, never launching (R-5Q8F9, R-C13SA: "Picking a template in the switcher opens New with its
-/// edits applied (query not used as the name)"; "Neither a name pick nor a template pick in the quick switcher launches
-/// a session"), as the old switcher opened New and then accepted the template there. The template is applied as a press
-/// in the open launcher is ([`Launcher::apply_batch`]), so it waits for New's catalog read; until then New shows its
-/// prefill. A template that cannot launch on its own is followed by the needs-more-choices banner once it applies. The
-/// template is the one the store holds under `name` at the pick.
+/// apply the template to it, never launching (R-5Q8F9: New opens at once and the template applies once the catalog is
+/// read, without the switcher query as the name; R-C13SA: "Neither a name pick nor a template pick in the quick
+/// switcher launches a session"), as the old switcher opened New and then accepted the template there. The template is
+/// applied as a press in the open launcher is ([`Launcher::apply_batch`]), so it waits for New's catalog read; until
+/// then New shows its prefill. A template that cannot launch on its own is followed by the needs-more-choices banner
+/// once it applies. The template is the one the store holds under `name` at the pick.
 ///
 /// Its refusals are the old switcher pick's, shown in the open New with no "Not launched.", since nothing was
 /// launching: a failed template read is "Couldn't load templates: <the helm's words>; search tl: and retry", a name

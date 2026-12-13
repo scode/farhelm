@@ -100,9 +100,9 @@ Tensorlake hosts in the tensorlake-hosts part.
 - R-C9QCN: The UI calls recipe artifacts snapshots, never templates; "template" is reserved for launch templates.
 - R-VBYPY: Saving a recipe never builds a snapshot; the list offers Build snapshot, Rebuild snapshot or Retry for the
   bases Tensorlake can run (R-M56KF), each needing a saved API key and Farhelm's registered SSH key.
-- R-M56KF: The recipe list shows a running or interrupted build and pending cleanup for every recipe; Build, Rebuild and
-  Retry are available only for the bases Tensorlake can run (managed Ubuntu and the Tensorlake image and snapshot
-  bases), and a container base's row says why it offers none.
+- R-M56KF: The recipe list shows a running or interrupted build and pending cleanup for every recipe; Tensorlake
+  snapshot actions (Build snapshot, Rebuild snapshot and Retry) are available only for bases Tensorlake can run, and a
+  container base's row says why it offers none (per-place container image Rebuild stays governed by R-7Y32C).
 - R-045QW: One build per recipe runs at a time; a second click joins it, and different recipes build concurrently.
 - R-ZK4YA: A build uses a billing builder sandbox `farhelm-build-<helm tag>-<recipe>` from the recipe's base and size,
   and stops at the first missing base requirement (steps in detail).
@@ -505,9 +505,11 @@ test:crates/farhelm-helm/src/tensorlake/build_tests.rs::the_build_route_refuses_
 ### R-M56KF: Build state for every recipe
 
 Adds to R-ZK4YA (a build uses a billing builder sandbox from the recipe's base and size). The list shows a running or
-interrupted build and pending cleanup for every recipe. Managed Ubuntu, Tensorlake image and snapshot bases offer Build,
-Rebuild and Retry. A container base offers none of them: its row warns that the base cannot run on Tensorlake, and the
-helm refuses a build for it before any Tensorlake work.
+interrupted build and pending cleanup for every recipe. Managed Ubuntu, Tensorlake image and snapshot bases offer
+Tensorlake's Build snapshot, Rebuild snapshot and Retry. A container base offers none of those Tensorlake snapshot
+actions: its row warns that the base cannot run on Tensorlake, and the helm refuses a Tensorlake snapshot build for it
+before any Tensorlake work. Per-place container image Rebuild on compatible container hosts stays governed by R-7Y32C
+and R-S3PE0.
 
 Why: a snapshot build runs on Tensorlake, which cannot run a container base.
 
