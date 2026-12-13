@@ -228,3 +228,93 @@ Skipped:
   text, all accurate. R-A6JEC's summary also says that a model or effort the agent does not offer gives a warning, as
   its model rule says. R-7D4YH also names saving an agent's hook-setup consent, which is written with full durability
   too. Two Codex `/clear` rules (R-EFH4B, R-X0ZC7) cite a different test than the plan named, one that fits.
+
+### Landing
+
+#### What landed with it
+
+This plan was the only one in its round. Since the stack was last rebased, main had gained only queue bookkeeping (this
+plan's own delivered report). So there was nothing for it to interact with, and no separate cross-plan review was
+needed. The stack rebased without conflicts.
+
+#### Fixes made at landing
+
+One, in PR 13 (#5384, the agent-create relay rule). That PR added a sentence to the detail of the rule on the host name
+an agent's create request carries (R-N51DP): the relay refuses an empty host name or one with control characters. The
+rule's summary line still mentioned only the 1024-byte bound. The spec-writing rules require a summary to carry every
+obligation its detail states, and this one did not. The summary now says the host name is "non-empty, without control
+characters, at most 1024 bytes". The code already refuses exactly those cases. No other text changed, and the reviewer
+who found the problem confirmed the fix.
+
+#### Review
+
+Four spec-compliance reviewers split the rules between them. After the fix above, all four found everything compliant:
+
+- Every product-part and approval-gated rule edit uses your approved text word for word, and each product-part edit has
+  a dated entry in the spec history. That includes R-7NVTN, which shipped with the known date problem the report
+  describes.
+- The module-rule corrections that go beyond the planned text were checked against the code and are accurate.
+- The report names one rule edit outside the plan's list (R-ZS4XF). The landing review found three more, all accurate:
+  - R-34SJ0: the 64 KiB create limit now counts a spawn's parent.
+  - R-K3WHQ: the list of code that removes a session's launch files now names the cleanup after a settled launch, which
+    the code already does.
+  - R-39ZW1: a rule about launch files, with a wording change only.
+- The stack removed four rules: two in the durability product part and two in the desktop app's templates module.
+  Nothing outside history entries and old records still cites their IDs.
+- The direct-agents product part's size allowance (see the report) has a real reason: that part grew past its budget.
+
+#### Possible follow-ups
+
+The report's open questions stand, especially the R-7NVTN wording decision, which is also in TODO.md under "Plan
+decisions to revisit". The reviewers add these. None of them blocks anything:
+
+- R-MT5QX and R-N51DP say "an agent create". That can be read as covering an agent's request to create a sandbox
+  environment from a recipe, which the relay checks differently. The old wording was just as ambiguous. Naming the plain
+  create would remove the ambiguity.
+- R-N51DP names no test as its enforcement, only review. The existing relay test already covers an empty host name, a
+  control character and the 1024-byte bound, so the rule could cite it.
+- Two rule texts could read more cleanly:
+  - The terminal-host discovery rules (R-QGEBR, R-3CPK9) say both that discovery's removal of socket files runs only in
+    certain places and that discovery never decides to remove anything. The first is about where a removal is carried
+    out, the second about who decides it. Side by side, they can read as a contradiction.
+  - The direct-agent start rule (R-A6JEC) cites R-ZE9PQ for a warning that only R-ZE9PQ's detail mentions, not its
+    summary.
+- R-T7MEZ says a removal checks "the identity the scan listed". That fits loosely for removals that end a host, because
+  those check the host themselves instead of using a scan.
+- Correcting the report, which calls the release-signing comments accurate:
+  - A comment in the release-signing workflow still names a doc comment in the command-line tool as the contract for the
+    build-info output. That contract is now rule R-AT403.
+  - A comment in the desktop build setup says nothing else in the build would notice a build that lost the release mark,
+    but the signing workflow checks for that mark.
+
+  Both were already out of date before this plan.
+- R-Q0D7T could pin the signing workflow's exact-bytes comparison with a lint. R-DT3KE could cite the existing
+  build-info test as its enforcement.
+
+#### Checks
+
+The plan changes rule text, module manifests, code comments, one docs-page bullet and one command-line refusal message.
+The local checks ran at the rebased tip (`0c8a7b77`). The landing fix changed one rule summary in one spec file, so the
+checks that read spec files ran again at the fixed tip (`3d195a87`), and that tip is the tested tree.
+
+- `python3 -B scripts/spec-for check`: 0 errors at both tips, with 238 warnings. Main had 237. The one new warning is
+  the expected date in R-7NVTN, which ships with the wording you approved.
+- `cargo fmt --all -- --check`: passed. It covers the reworded Rust comments.
+- `dprint check` on every changed Markdown, MDX and TOML file: passed, and again at the fixed tip for the file the fix
+  touched. `TRIAGE_OUTCOMES_ARCHIVE.md` was left out because its older records are already unformatted on main. The plan
+  only appends to that file.
+- `python3 releasing/check-changelog.py format`, `python3 -B scripts/check-test-sleeps.py` and
+  `python3 scripts/check-agents-md.py` all passed. The instructions check reported only the warnings main already has.
+- On the SSH test worker (aarch64 Linux), at the rebased tip, through `python3 scripts/record-test-run.py`:
+  `cargo nextest run -p farhelm --bin farhelm -E '<filter>'`, with the filter
+  `test(agent_restart_refuses_the_removed_mode_flag_by_name) | test(agent_restart_requires_its_explicit_target)`. Run
+  `45ca6835-e488-4172-ad93-9438958321ee`: 2 of 2 passed. It also shows the command-line tool compiles with the reworded
+  refusal. The landing fix touched no code, so this run still covers the fixed tip.
+
+Reused: the executor's `python3 -B scripts/check-gui-lints.py` run at PR 10 (120 demonstrations, 0 problems). PR 10 only
+rewords a comment and a reason string in the desktop app's lint configuration, and the rebase did not change that file.
+
+Skipped: every other Rust, JavaScript, desktop, installer and provisioning test, and the docs website build. The stack
+changes no behavior beyond that one refusal message. Its Rust edits are comments. Also skipped: builds beyond the worker
+run, and clippy, since the only code change is a string. The docs-page edit is prose inside an existing bullet, with no
+new link, anchor or heading. Hosted CI runs only on demand.
