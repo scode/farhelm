@@ -15,6 +15,9 @@
 //! (bad arguments or a malformed record name). The default config path is `~/.fh-records/config`, and `~` in config
 //! values means the process's `HOME`.
 //!
+//! `path` and `push` need git 2.32 or newer and `backup` git 2.41 or newer; each refuses an older git (exit 1) before
+//! it reads a token or touches a clone (`git` module, "Minimum git version").
+//!
 //! # Config
 //!
 //! A TOML file (`config` module): `remote` (any git URL or local path), an optional `token_file` (absent for a local
@@ -146,6 +149,9 @@ fn run(args: &[String], context: &Context) -> Result<(), Failure> {
     }
 }
 
+/// The commands [`git::SLOT_COMMANDS_MIN_GIT`] applies to, as its refusal names them.
+const SLOT_COMMANDS: &str = "`records path` and `records push`";
+
 /// `~/.fh-records/config`, the host-wide config every slot on a host shares.
 fn default_config_path(context: &Context) -> Result<PathBuf, Failure> {
     let home = context.home.as_ref().ok_or_else(|| {
@@ -168,6 +174,7 @@ fn path_with(
 ) -> Result<(), Failure> {
     let slot = config.slot_for(&context.cwd, config_path)?;
     let directory = name.directory(&slot.name)?;
+    Git::require_version(git::SLOT_COMMANDS_MIN_GIT, SLOT_COMMANDS)?;
     let git = Git::new(config.read_token()?);
     let clone = clone::SlotClone::open(&git, &config.clones_dir, &slot.name, &config.remote)?;
     clone.sync(&[])?;
@@ -208,6 +215,7 @@ fn push_with(
             directories.push(directory);
         }
     }
+    Git::require_version(git::SLOT_COMMANDS_MIN_GIT, SLOT_COMMANDS)?;
     // Looked up once per push, before the retry loop: every attempt's commit names the same host, and a slow lookup
     // (bounded by its timeout) is paid at most once. A refused push above never gets this far.
     let host = host::detect(

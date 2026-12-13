@@ -20,7 +20,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use super::config::{self, Artifacts, Config};
-use super::git::Git;
+use super::git::{BACKUP_MIN_GIT, Git};
 use super::{Context, Failure};
 
 /// Lifetime of the minted read token: long enough for a slow fetch, short enough that a leaked one is worth little.
@@ -39,7 +39,7 @@ impl Cause {
     fn notification(self) -> &'static str {
         match self {
             Self::Setup => {
-                "agent-records backup failed: the backup could not start (config, token file or backup repo)"
+                "agent-records backup failed: the backup could not start (config, token file, git version or backup repo)"
             }
             Self::Mint => {
                 "agent-records backup failed: could not mint a read token from Cloudflare"
@@ -86,6 +86,9 @@ fn run_with(config: &Config, config_path: &Path, dest: &Path) -> Result<(), (Cau
             config_path.display()
         )))
     })?;
+    // Before the mint, so an old git costs no token and is reported as a setup problem rather than as the failed fetch
+    // its rejection of `--porcelain` would otherwise look like.
+    Git::require_version(BACKUP_MIN_GIT, "`records backup`").map_err(setup)?;
     let api_token =
         config::read_secret(&artifacts.api_token_file, "api_token_file").map_err(setup)?;
     let token = mint_read_token(artifacts, &api_token).map_err(|f| (Cause::Mint, f))?;

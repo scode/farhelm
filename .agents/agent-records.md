@@ -89,6 +89,9 @@ landing monitor's checkout while that stack is being landed.
   while it runs stay local for the next push.
 - `backup --dest <dir>` is described under "Backup".
 
+The tool needs git 2.32 or newer, and `backup` needs git 2.41 or newer. Each command checks the host's git before it
+reads a token or touches a clone, and refuses an older git with a message naming the version it found.
+
 Every commit the tool writes ends with a `Slot: <slot>` trailer, and with a `Host: <login>@<tailnet DNS name>` trailer
 right after it (say, `Host: agent@host-a.example.ts.net`). `Host:` is how you find where a slot runs: the newest commit
 by a slot names the machine it runs on now, which is where status tooling goes over ssh to read that agent's session.

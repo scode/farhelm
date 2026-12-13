@@ -2542,33 +2542,6 @@
   drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/launcher-and-template-fixes.md`.
 
-## trailing-records-tool-git-version-floor.md
-
-- Outcome: `fix code`.
-- Assessment: Verified on main (04a8d5a68) via code inspection and installed Git release notes; 2 of 2 merged sub-items
-  confirmed in source/Git docs, host Git versions unverified. (1) xtask/src/records/backup.rs:97-128 runs
-  `git fetch --porcelain --no-tags --no-write-fetch-head ...`; /usr/share/doc/git/RelNotes/2.41.0.txt:113-114 confirms
-  `git fetch --porcelain` was added in Git 2.41. On older Git (e.g. Apple CLT Git 2.39, Debian 12 Git 2.39), git rejects
-  `--porcelain` with a usage error and backup.rs:114-124 misclassifies it as Cause::Fetch ("could not fetch from the
-  records repo"). (2) xtask/src/records/git.rs:45-70 (`child_env`) passes `http.extraHeader` and isolation settings via
-  `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_<i>`/`GIT_CONFIG_VALUE_<i>` (Git 2.31, RelNotes/2.31.0.txt:127-130) and
-  `GIT_CONFIG_GLOBAL=/dev/null` (Git 2.32, RelNotes/2.32.0.txt:90-93). Git 2.28-2.30 silently ignores these env vars
-  (`git init --initial-branch=main` in clone.rs:887 fails loudly below 2.28). No `git --version` check exists in
-  xtask/src/records/ and .agents/agent-records.md states no minimum Git version. Unverified: whether any host actually
-  running records or backup has Git < 2.41 or < 2.32. Checked specs: xtask/CONTRACT.md and xtask/INTERNALS.md have no
-  rules yet.
-- Decision: Accepted Q6 per-item recommendation (`fix code`: A small upfront version check and one-line note in the
-  agent-records guide is cheap and avoids confusing failure alerts if backups ever run on a Mac with Apple's older
-  bundled Git, while leaving you the option to discard if all your hosts already run modern Git.) on the 2026-12-12
-  triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Add a startup Git version check in xtask/src/records/ (or replace `git fetch --porcelain` in
-  xtask/src/records/backup.rs if supporting Git < 2.41 is desired, with a >= 2.32 floor for env-based config isolation)
-  that fails cleanly with a clear minimum-version message; document the minimum Git version in .agents/agent-records.md;
-  add unit tests for version parsing and refusal. If execution reveals significant complexity the plan didn’t
-  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
-  feedback file and its index entry.
-- Execution: planned in `plans/queue/records-tool-fixes.md`.
-
 ## trailing-records-tool-honors-ssh-askpass.md
 
 - Outcome: `fix code`.

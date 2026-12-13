@@ -346,6 +346,31 @@ impl World {
         ));
     }
 
+    /// Puts a stand-in `git` first on every child's `PATH` that answers `--version` as git `version` and refuses
+    /// anything else, logging those arguments to `other-git.log`: a run that gets past the version check would show up
+    /// there.
+    fn fake_git_version(&self, version: &str) {
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'git version {version}'; exit 0; fi\n\
+             echo \"$*\" >> '{log}'\nexit 99\n",
+            log = self.other_git_log().display()
+        );
+        let path = self.stub_bin().join("git");
+        fs::write(&path, script).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// What the stand-in `git` of [`World::fake_git_version`] was asked besides `--version`, one line per run.
+    fn other_git_runs(&self) -> Vec<String> {
+        fs::read_to_string(self.other_git_log())
+            .map(|t| t.lines().map(str::to_string).collect())
+            .unwrap_or_default()
+    }
+
+    fn other_git_log(&self) -> PathBuf {
+        self.tmp.0.join("other-git.log")
+    }
+
     /// Every run of the stand-in `tailscale` so far, as `<working directory> <arguments>` lines.
     fn tailscale_runs(&self) -> Vec<String> {
         fs::read_to_string(self.tailscale_log())
@@ -581,6 +606,40 @@ fn unknown_checkouts_are_refused() {
         .unwrap();
     assert_exit(&output, 1, "not inside a checkout");
     assert!(!world.clones.exists(), "a refused call creates no clone");
+}
+
+/// On a host whose git is older than 2.32, which would silently ignore the tool's config isolation and token header,
+/// `path` and `push` refuse with exit 1 and a message naming the git found and the floor, before they read the token
+/// (here a token file that does not exist, whose error would otherwise come first) or touch a clone, and without
+/// running any other git command.
+#[test]
+fn an_older_git_is_refused_before_the_token_or_the_clone() {
+    let world = World::new(&["exec-1"]);
+    let missing = world.home.join("no-such-token");
+    world.write_config(&format!("token_file = {:?}", missing.to_str().unwrap()));
+    world.fake_git_version("2.31.8");
+    for args in [
+        &["path", "executor"][..],
+        &["push", "executor", "-m", "x"][..],
+    ] {
+        let output = world.tool("exec-1", args).output().unwrap();
+        assert_exit(
+            &output,
+            1,
+            "`records path` and `records push`: git 2.32 or newer is required, and this host's git is 2.31",
+        );
+        assert!(
+            !stderr(&output).contains("no-such-token"),
+            "{}",
+            stderr(&output)
+        );
+    }
+    assert!(!world.clones.exists(), "a refused call creates no clone");
+    assert!(
+        world.other_git_runs().is_empty(),
+        "{:?}",
+        world.other_git_runs()
+    );
 }
 
 /// A config error (here a slot listed twice) fails every command with exit 1 and names the problem, and a missing
@@ -2031,6 +2090,30 @@ fn backup_mirrors_fast_forwards_and_refuses_rewritten_history() {
             serde_json::json!({"repo": "agent-records", "scope": "read", "ttl": 600})
         );
     }
+}
+
+/// On a host whose git is older than 2.41, which has no `git fetch --porcelain`, backup refuses before it mints a token
+/// or creates the backup repo, and its notification says the backup could not start (naming the git version among the
+/// causes) rather than reporting a failed fetch from the records repo.
+#[test]
+fn backup_refuses_an_older_git_before_minting() {
+    let bw = BackupWorld::new(vec![]);
+    bw.world.fake_git_version("2.39.5");
+    let output = bw.backup();
+    assert_exit(
+        &output,
+        1,
+        "`records backup`: git 2.41 or newer is required, and this host's git is 2.39",
+    );
+    assert!(!bw.dest.exists());
+    assert_eq!(
+        bw.notifications(),
+        [
+            "1|agent-records backup failed: the backup could not start (config, token file, git version or backup repo)"
+        ]
+    );
+    assert!(bw.world.other_git_runs().is_empty());
+    assert!(bw.server.finish().is_empty(), "no token was minted");
 }
 
 /// A failed mint (Cloudflare's error envelope) fails the backup with the API's own error message, creates no backup

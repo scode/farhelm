@@ -20,13 +20,83 @@
 //!   of output; git redacts the header in its own traces.
 //! - `GIT_TERMINAL_PROMPT=0` and a null stdin: nothing may ever wait for a password.
 //! - `LC_ALL=C`, because the push rejection reasons are matched as text.
+//!
+//! # Minimum git version
+//!
+//! The isolation above depends on git features that an older git ignores rather than rejects: the
+//! `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_<i>` pairs arrived in git 2.31 and `GIT_CONFIG_GLOBAL` in 2.32. Below 2.31 the
+//! token header and the hooks, signing and credential overrides silently stop applying, and at 2.31 the user's global
+//! config still does, so `path` and `push` refuse git older than 2.32 ([`SLOT_COMMANDS_MIN_GIT`]). `backup`
+//! additionally reads `git fetch --porcelain` (git 2.41), which an older git rejects as a usage error that would
+//! otherwise be reported as a failed fetch, so it refuses git older than 2.41 ([`BACKUP_MIN_GIT`]). Each command checks
+//! once, before it reads a token or touches a clone ([`Git::require_version`]). The floors are split so that a host
+//! with a git between the two (Debian 12 ships 2.39) can still run executors, which only need `path` and `push`.
 
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 
 use super::Failure;
+
+/// A git release, compared by `major.minor`: every floor the tool has is a feature release, never a patch release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GitVersion {
+    pub major: u32,
+    pub minor: u32,
+}
+
+impl fmt::Display for GitVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
+    }
+}
+
+/// The oldest git `path` and `push` work with: 2.32, for `GIT_CONFIG_GLOBAL` (module docs, "Minimum git version").
+pub const SLOT_COMMANDS_MIN_GIT: GitVersion = GitVersion {
+    major: 2,
+    minor: 32,
+};
+
+/// The oldest git `backup` works with: 2.41, for `git fetch --porcelain` (module docs, "Minimum git version").
+pub const BACKUP_MIN_GIT: GitVersion = GitVersion {
+    major: 2,
+    minor: 41,
+};
+
+/// Reads the release from `git --version` output: `git version 2.43.0`, `git version 2.39.5 (Apple Git-154)` and
+/// `git version 2.45.1.windows.1` all have the form `git version <major>.<minor>[.<anything>]`. Anything else is
+/// `None`, which callers treat as a refusal: the tool cannot vouch for a git whose version it cannot read.
+fn parse_version(output: &str) -> Option<GitVersion> {
+    let release = output.trim().strip_prefix("git version ")?;
+    let release = release.split_whitespace().next()?;
+    let mut parts = release.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    Some(GitVersion { major, minor })
+}
+
+/// Accepts `git --version` output at or above `minimum` and refuses anything else, naming what was found and what
+/// `needed_for` (the commands, in the user's words) requires. Split from [`Git::require_version`] so the refusal is
+/// testable without an old git on the host.
+fn check_version_output(
+    output: &str,
+    minimum: GitVersion,
+    needed_for: &str,
+) -> Result<(), Failure> {
+    match parse_version(output) {
+        Some(found) if found >= minimum => Ok(()),
+        Some(found) => Err(Failure::failed(format!(
+            "{needed_for}: git {minimum} or newer is required, and this host's git is {found}; install a newer git"
+        ))),
+        None => Err(Failure::failed(format!(
+            "{needed_for}: git {minimum} or newer is required, and `git --version` printed `{}`, which is not a \
+             version this tool can read",
+            output.trim()
+        ))),
+    }
+}
 
 /// Git settings every child process gets, as `(key, value)`. See the module docs for why each one is here.
 const FIXED_CONFIG: &[(&str, &str)] = &[
@@ -81,8 +151,22 @@ impl Git {
 
     /// Starts building `git -C <dir> ...` with the controlled environment.
     pub fn at(&self, dir: &Path) -> GitCall {
+        let mut call = self.call();
+        call.command.arg("-C").arg(dir);
+        call
+    }
+
+    /// Refuses (exit 1) when the host's git is older than `minimum`; `needed_for` names the commands that need it, for
+    /// the message. Runs `git --version` once, in the same controlled environment as every other child, and with no
+    /// token, since a command calls it before it reads one.
+    pub fn require_version(minimum: GitVersion, needed_for: &str) -> Result<(), Failure> {
+        let output = Self::new(None).call().args(["--version"]).run()?;
+        check_version_output(&output.text(), minimum, needed_for)
+    }
+
+    /// `git` with the controlled environment and no arguments yet.
+    fn call(&self) -> GitCall {
         let mut command = Command::new("git");
-        command.arg("-C").arg(dir);
         for (key, _) in std::env::vars_os() {
             if key.to_string_lossy().starts_with("GIT_") {
                 command.env_remove(key);
@@ -297,5 +381,86 @@ mod tests {
                 .any(|(k, v)| k == "GIT_LITERAL_PATHSPECS" && v == "1")
         );
         assert!(env.iter().any(|(_, v)| v == "core.hooksPath"));
+    }
+
+    /// `git --version` is read as `major.minor` from every shape git prints (plain, Apple's suffix, Git for Windows'
+    /// extra components, a bare `major.minor`), and output that is not a git version reads as none, so the check can
+    /// refuse it rather than guess.
+    #[test]
+    fn versions_are_read_from_every_known_shape() {
+        let v = |major, minor| Some(GitVersion { major, minor });
+        assert_eq!(parse_version("git version 2.43.0\n"), v(2, 43));
+        assert_eq!(
+            parse_version("git version 2.39.5 (Apple Git-154)"),
+            v(2, 39)
+        );
+        assert_eq!(parse_version("git version 2.45.1.windows.1"), v(2, 45));
+        assert_eq!(parse_version("git version 2.32"), v(2, 32));
+        assert_eq!(parse_version("git version 3.0.0"), v(3, 0));
+        for junk in [
+            "",
+            "git version",
+            "git version two.forty",
+            "git version 2",
+            "hub version 2.43.0",
+        ] {
+            assert_eq!(parse_version(junk), None, "{junk:?}");
+        }
+    }
+
+    /// The floors compare by release, not text: the floor itself and anything newer (a later minor, a new major)
+    /// pass, and an older git is refused with exit status 1 and a message naming the git found, the floor and the
+    /// commands that need it, so an operator can act without reading the code. Unreadable output is refused too.
+    #[test]
+    fn an_older_git_is_refused_with_a_clear_message() {
+        let needed_for = "`records path` and `records push`";
+        for ok in [
+            "git version 2.32.0",
+            "git version 2.43.0",
+            "git version 3.0.0",
+        ] {
+            assert!(
+                check_version_output(ok, SLOT_COMMANDS_MIN_GIT, needed_for).is_ok(),
+                "{ok}"
+            );
+        }
+        let refused = check_version_output("git version 2.31.8", SLOT_COMMANDS_MIN_GIT, needed_for)
+            .unwrap_err();
+        assert_eq!(refused.code, 1);
+        assert_eq!(
+            refused.message,
+            "`records path` and `records push`: git 2.32 or newer is required, and this host's git is 2.31; install a \
+             newer git"
+        );
+        // Debian 12's git passes the slot commands' floor and fails backup's.
+        let debian = "git version 2.39.5";
+        assert!(check_version_output(debian, SLOT_COMMANDS_MIN_GIT, needed_for).is_ok());
+        let backup = check_version_output(debian, BACKUP_MIN_GIT, "`records backup`").unwrap_err();
+        assert!(
+            backup.message.contains("git 2.41 or newer"),
+            "{}",
+            backup.message
+        );
+        assert!(
+            backup.message.contains("this host's git is 2.39"),
+            "{}",
+            backup.message
+        );
+        let unreadable =
+            check_version_output("not git", SLOT_COMMANDS_MIN_GIT, needed_for).unwrap_err();
+        assert_eq!(unreadable.code, 1);
+        assert!(
+            unreadable.message.contains("`not git`"),
+            "{}",
+            unreadable.message
+        );
+    }
+
+    /// The host's own git passes the slot commands' floor: the integration tests and every executor host run it, so a
+    /// check that refused a current git, or could not run `git --version` in the controlled environment, would show up
+    /// here first.
+    #[test]
+    fn the_hosts_git_passes_the_slot_floor() {
+        Git::require_version(SLOT_COMMANDS_MIN_GIT, "the test").unwrap();
     }
 }
