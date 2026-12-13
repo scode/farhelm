@@ -24,14 +24,21 @@
 //! the recorded name is in, so a reader that knows only the terminal
 //! format refuses the record instead of looking for the socket among the
 //! terminal hosts (R-M9NRD, R-CKFZJ). Delete and the orphan reclaim read
-//! both formats; a retried create of a direct agent treats an agent record
-//! as unresolved evidence and keeps its intent pending.
+//! both formats.
+//!
+//! The record is also how a launch whose row never got its address is found
+//! again ("Recovering an unconfirmed launch" below): a crash or a failed
+//! confirmation between the host's start and the row's `ConfirmRunning`
+//! leaves a launching row with an empty address, and only the record names
+//! the socket the host bound.
 //!
 //! # The runtime and its watch
 //!
 //! Every running direct agent has one runtime (`DirectAgentHandle`) on its
-//! session entry, started at create, at Restart and by the reload that finds
-//! an `agent_host` row. Beside it runs a watch of the runtime's status that
+//! session entry, started at create, at Restart, by the reload that finds
+//! an `agent_host` row (at its recorded address, or through its launch
+//! record while the launch awaits confirmation), and by a keyed create retry
+//! that finds such a launch. Beside it runs a watch of the runtime's status that
 //! marks a `SessionsChanged` hint whenever something a session list shows
 //! changes (status, failed run, `terminal_missing`, the YOLO latch, the
 //! conversation), and nothing else. Activity time moves on every line the
@@ -202,6 +209,227 @@ pub(crate) async fn read_agent_launch_record(
         Err(error) => Err(anyhow::Error::new(error)
             .context(format!("reading the launch record {}", path.display()))),
     }
+}
+
+// ---- Recovering an unconfirmed launch --------------------------------------------
+
+/// Whether `row` is a direct agent's launch that may run but was never
+/// confirmed: an `agent_host` row, still `Launching`, with no address.
+///
+/// An empty address alone means only "not confirmed" (R-HSF8C). A retained
+/// create refusal has one too, under `Error` ([`retained_failure`]), and so
+/// does a launch a reboot interrupted, under `Interrupted`; neither has a
+/// host to find. A row with an address is a confirmed launch, including the
+/// previous run's address a definitively failed Restart restored, and is
+/// found at that address, never through a launch record (R-HQJ57).
+pub(super) fn awaits_confirmation(row: &crate::store::StoredSession) -> bool {
+    row.terminal_kind == crate::store::TerminalKind::AgentHost
+        && row.terminal_address.is_empty()
+        && row.outcome == crate::store::LastOutcome::Launching
+}
+
+/// An agent host found at the socket a launch record names, carrying the
+/// tag of exactly that session's launch.
+#[derive(Debug, Clone)]
+pub(super) struct RecordedHost {
+    /// The socket's name, which confirming the launch records as the row's
+    /// address.
+    pub(super) name: HostName,
+    /// The socket's full path, spelled absolute as a runtime's is.
+    pub(super) socket: PathBuf,
+}
+
+/// What a session's launch record of one generation leads to
+/// ([`find_recorded_launch_host`]).
+#[derive(Debug)]
+pub(super) enum RecordedLaunchHost {
+    /// No record: no start of that launch was ever given its spec, since
+    /// the record is written first (R-RDTSP).
+    NoRecord,
+    /// The record's first stage is gone and nothing serves its socket: the
+    /// client's verdict, which waits out any process still naming the
+    /// socket (R-02JKD).
+    Gone,
+    /// A host at the recorded socket whose tag names exactly this session
+    /// and launch generation.
+    Matched(RecordedHost),
+    /// Anything that cannot be settled: an unreadable record or one in the
+    /// terminal format, a socket a runtime holds, a socket directory the
+    /// check refuses or cannot read (R-9K9QQ), a first stage that cannot be
+    /// confirmed ended, a host that does not answer usefully, or one whose
+    /// tag names another session or launch. Never absence.
+    Unresolved(anyhow::Error),
+}
+
+/// Follow session `session_id`'s launch record for launch `generation` to
+/// the agent host it names, as a retried create does (R-FHJE0): the record,
+/// then its first stage, then whatever serves the recorded socket.
+///
+/// With `end_starter`, a first stage that still runs is fenced as a retried
+/// create fences it: waited for, then ended with the verified signal.
+/// Without it, nothing is waited for or signalled, and a first stage that
+/// still runs (or cannot be looked up) is unresolved: the reload passes
+/// that, so a supervisor's start adds no process ending to what it already
+/// does (R-7NVTN), and the keyed retry, which fences, can settle it later.
+///
+/// The shared step of every lookup of a launch whose address was never
+/// recorded: a keyed create retry's evidence
+/// ([`Supervisor::direct_launch_evidence`]) and the recovery of such a
+/// launch by the reload and by that retry
+/// ([`Supervisor::recover_unconfirmed_direct_launch`], R-1PMHJ, R-HQJ57).
+/// The tag must name `generation` itself: a host of another launch of the
+/// same session is never taken for this one, since its run is not the one
+/// the row describes.
+///
+/// `held` names the sockets runtimes already drive. Such a socket is never
+/// connected to, since a connection would take the host over from its
+/// runtime (R-K6QFQ); it is unresolved here. The socket directory is
+/// checked before the first stage is fenced and before any contact
+/// ([`AgentLaunchRecord::socket_in`]), so a refused or unreadable directory
+/// is unresolved too, never gone. The connection made to read the tag is
+/// closed before this returns, which leaves the host as it was.
+pub(super) async fn find_recorded_launch_host(
+    state_dir: &Path,
+    session_id: &str,
+    generation: i64,
+    faults: &super::FaultHooks,
+    held: &std::collections::HashSet<HostName>,
+    end_starter: bool,
+) -> RecordedLaunchHost {
+    let artifacts = LaunchArtifacts::for_launch(state_dir, session_id, generation);
+    let path = artifacts.host();
+    let record = match read_agent_launch_record(path).await {
+        Ok(Some(record)) => record,
+        // A file that is there but not an agent record (a terminal host's,
+        // under an `agent_host` row) names no socket this module can read;
+        // one whose existence cannot be told may be anything.
+        Ok(None) if tokio::fs::try_exists(path).await.unwrap_or(true) => {
+            return RecordedLaunchHost::Unresolved(anyhow::anyhow!(
+                "the launch record {} is not an agent host's",
+                path.display()
+            ));
+        }
+        Ok(None) => return RecordedLaunchHost::NoRecord,
+        Err(error) => return RecordedLaunchHost::Unresolved(error),
+    };
+    if held.contains(&record.socket) {
+        return RecordedLaunchHost::Unresolved(anyhow::anyhow!(
+            "the agent host recorded in {} is held by a session's runtime",
+            path.display()
+        ));
+    }
+    let socket = match record.socket_in(state_dir) {
+        Ok(socket) => socket,
+        Err(error) => return RecordedLaunchHost::Unresolved(error),
+    };
+    let fenced = if end_starter {
+        super::host_launch::fence_starter(record.starter, &socket, faults).await
+    } else {
+        match record.starter.is_running() {
+            Ok(false) => Ok(()),
+            Ok(true) => Err("it is still running".to_string()),
+            Err(error) => Err(error),
+        }
+    };
+    if let Err(why) = fenced {
+        return RecordedLaunchHost::Unresolved(anyhow::anyhow!(
+            "the agent host start recorded in {} (process {}) could not be confirmed ended: {why}",
+            path.display(),
+            record.starter.pid
+        ));
+    }
+    let info = match AgentConnection::connect_with(&socket, ClientDeadlines::default()).await {
+        Err(ConnectError::Gone(_)) => return RecordedLaunchHost::Gone,
+        Err(error) => {
+            return RecordedLaunchHost::Unresolved(anyhow::Error::new(error).context(format!(
+                "the agent host recorded in {} cannot be read",
+                path.display()
+            )));
+        }
+        // Only the tag is wanted; the connection goes before anything
+        // adopts the host, so the two never overlap.
+        Ok((connection, info)) => {
+            drop(connection);
+            info
+        }
+    };
+    match HostTag::decode(&info.tag) {
+        Ok(tag) if tag.session_id == session_id && tag.role == (HostRole::Agent { generation }) => {
+            RecordedLaunchHost::Matched(RecordedHost {
+                name: record.socket,
+                socket,
+            })
+        }
+        Ok(_) | Err(_) => RecordedLaunchHost::Unresolved(anyhow::anyhow!(
+            "the agent host socket recorded in {} is served by a host that is not this launch's",
+            path.display()
+        )),
+    }
+}
+
+/// The reload's recovery of `row`'s launch when it awaits confirmation
+/// ([`awaits_confirmation`]): the host its launch record names when that
+/// host carries exactly this launch's tag, for the reload to confirm and
+/// adopt (R-1PMHJ, R-HQJ57), else `None`, which leaves the row as it is.
+///
+/// Only the row's own generation is looked at. A missing record, a gone
+/// host or anything unresolved recovers nothing, and no other generation's
+/// host stands in: after a Restart that claimed its generation and crashed
+/// before recording a host, the earlier run's host is the run Restart was
+/// replacing, and taking it as this launch would describe the wrong run.
+/// Those hosts stay for the session's next Restart or Delete (R-BQ832,
+/// R-BYFGV). The next start, or a keyed create retry, looks again.
+///
+/// Runs before the supervisor exists; the caller must own the state
+/// directory, since reading the tag connects, which would take the host
+/// over from a supervisor that does.
+pub(super) async fn reloaded_launch_host(
+    state_dir: &Path,
+    row: &crate::store::StoredSession,
+    faults: &super::FaultHooks,
+    held: &std::collections::HashSet<HostName>,
+) -> Option<RecordedHost> {
+    match find_recorded_launch_host(state_dir, &row.id, row.generation, faults, held, false).await {
+        RecordedLaunchHost::Matched(host) => {
+            info!(session = %row.id, generation = row.generation, socket = %host.socket.display(),
+                "found an unconfirmed direct agent launch's host by its launch record");
+            Some(host)
+        }
+        RecordedLaunchHost::NoRecord => {
+            info!(session = %row.id, generation = row.generation,
+                "an unconfirmed direct agent launch has no launch record; nothing to adopt");
+            None
+        }
+        RecordedLaunchHost::Gone => {
+            info!(session = %row.id, generation = row.generation,
+                "an unconfirmed direct agent launch's host is gone; nothing to adopt");
+            None
+        }
+        RecordedLaunchHost::Unresolved(error) => {
+            warn!(session = %row.id, generation = row.generation, error = %format!("{error:#}"),
+                "could not tell whether an unconfirmed direct agent launch's host runs; leaving \
+                 it unadopted until the next start or a retried create");
+            None
+        }
+    }
+}
+
+/// The agent host name a socket path ends in, by which hosts are compared:
+/// a runtime's socket is spelled from the absolute state directory, and two
+/// spellings of one socket must never pass for two sockets.
+fn socket_name(socket: &Path) -> Option<HostName> {
+    HostName::parse(socket.file_name()?.to_str()?)
+}
+
+/// The agent hosts the runtimes on `sessions` drive, by name: what a
+/// supervisor's reload hands it for [`Supervisor::agent_hosts_driven_here`].
+pub(super) fn driven_agent_hosts(
+    sessions: &std::collections::HashMap<String, Arc<super::SessionEntry>>,
+) -> std::collections::HashSet<HostName> {
+    sessions
+        .values()
+        .filter_map(|entry| socket_name(entry.direct.as_ref()?.socket()))
+        .collect()
 }
 
 /// Whether the launch record at `path` is a direct agent's, by its header,
@@ -674,8 +902,11 @@ pub(super) fn start_reloaded_runtime(
 }
 
 /// The runtime configuration for session `id`'s agent host of launch
-/// `generation` at `socket`; `after_supervisor_start` only for the startup
-/// reload's runtimes ([`start_reloaded_runtime`]).
+/// `generation` at `socket`; `after_supervisor_start` only for a starting
+/// supervisor's first adoption of a host an earlier supervisor left: the
+/// startup reload's runtimes ([`start_reloaded_runtime`]), and a keyed
+/// create retry's recovery of an unconfirmed launch whose host no runtime of
+/// this supervisor has driven ([`Supervisor::recover_unconfirmed_direct_launch`]).
 fn runtime_config(
     id: &str,
     generation: i64,
@@ -1110,9 +1341,62 @@ impl Supervisor {
         kind: AgentKind,
         socket: &Path,
     ) -> DirectAgentHandle {
-        let handle = DirectAgentHandle::start(runtime_config(id, generation, kind, socket, false));
+        self.start_direct_runtime_as(id, generation, kind, socket, false)
+    }
+
+    /// [`Self::start_direct_runtime`] with the YOLO latch's rule chosen by
+    /// the caller: `after_supervisor_start` for this process's first
+    /// adoption of a host an earlier supervisor left, which a retried
+    /// create's recovery can be (R-P951M, R-3CZP5). Either way the host
+    /// counts as driven here from now on
+    /// ([`Supervisor::agent_hosts_driven_here`]), so a later adoption of it
+    /// by this process is a reconnect.
+    fn start_direct_runtime_as(
+        &self,
+        id: &str,
+        generation: i64,
+        kind: AgentKind,
+        socket: &Path,
+        after_supervisor_start: bool,
+    ) -> DirectAgentHandle {
+        let handle = DirectAgentHandle::start(runtime_config(
+            id,
+            generation,
+            kind,
+            socket,
+            after_supervisor_start,
+        ));
+        if let Some(name) = socket_name(socket) {
+            self.agent_hosts_driven_here
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(name);
+        }
         self.watch_direct_status(&handle);
         handle
+    }
+
+    /// Whether a runtime of this process has driven the agent host at
+    /// `socket` ([`Supervisor::agent_hosts_driven_here`]).
+    fn agent_host_driven_here(&self, socket: &Path) -> bool {
+        socket_name(socket).is_some_and(|name| {
+            self.agent_hosts_driven_here
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(&name)
+        })
+    }
+
+    /// Drop an ended agent host from [`Supervisor::agent_hosts_driven_here`]:
+    /// nothing adopts it again, and the set stays the size of the hosts
+    /// still running.
+    fn forget_driven_agent_host(&self, socket: &Path) {
+        if let Some(name) = socket_name(socket) {
+            self.agent_hosts_driven_here
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&name);
+        }
     }
 
     /// The status watch beside a direct agent's runtime (module docs, "The
@@ -1185,65 +1469,255 @@ impl Supervisor {
     /// agent-host counterpart of `host_launch_evidence`, with the same bias
     /// (relaunching needs positive evidence of absence).
     ///
-    /// A published runtime is the launch. No launch record means no start
-    /// was ever given a spec. Otherwise the record's first stage is fenced,
-    /// and the recorded socket decides: nothing there is absence, a host
-    /// tagged for this session's first launch is the launch, and anything
-    /// else leaves the answer unresolved.
+    /// A published runtime is the launch. Otherwise the first launch's
+    /// record decides ([`find_recorded_launch_host`], fencing its first
+    /// stage): no record or nothing at its socket is absence, a host tagged
+    /// for this session's first launch is the launch, and anything else
+    /// leaves the answer unresolved. Finding the host only answers the
+    /// question; adopting it is [`Self::recover_unconfirmed_direct_launch`].
     pub(super) async fn direct_launch_evidence(&self, session_id: &str) -> super::LaunchEvidence {
         let published = self.sessions.lock().await.get(session_id).cloned();
         if published.is_some_and(|entry| entry.direct.is_some()) {
             return super::LaunchEvidence::Present;
         }
-        let artifacts = LaunchArtifacts::for_launch(&self.state_dir, session_id, 0);
-        let record = match read_agent_launch_record(artifacts.host()).await {
-            Ok(Some(record)) => record,
-            Ok(None)
-                if tokio::fs::try_exists(artifacts.host())
-                    .await
-                    .unwrap_or(true) =>
-            {
-                return super::LaunchEvidence::Unresolved(anyhow::anyhow!(
-                    "the interrupted launch's record {} is not an agent host's",
-                    artifacts.host().display()
-                ));
-            }
-            Ok(None) => return super::LaunchEvidence::Absent,
-            Err(error) => return super::LaunchEvidence::Unresolved(error),
-        };
-        let socket = match record.socket_in(&self.state_dir) {
-            Ok(socket) => socket,
-            Err(error) => return super::LaunchEvidence::Unresolved(error),
-        };
-        if let Err(why) =
-            super::host_launch::fence_starter(record.starter, &socket, &self.seams.faults).await
+        let held = self.held_agent_sockets().await;
+        match find_recorded_launch_host(
+            &self.state_dir,
+            session_id,
+            0,
+            &self.seams.faults,
+            &held,
+            true,
+        )
+        .await
         {
-            return super::LaunchEvidence::Unresolved(anyhow::anyhow!(
-                "the interrupted launch's agent host start (process {}) could not be confirmed \
-                 ended: {why}",
-                record.starter.pid
-            ));
-        }
-        match AgentConnection::connect_with(&socket, ClientDeadlines::default()).await {
-            Err(ConnectError::Gone(_)) => super::LaunchEvidence::Absent,
-            Err(error) => {
-                super::LaunchEvidence::Unresolved(anyhow::Error::new(error).context(format!(
-                    "the interrupted launch's agent host at {} cannot be read",
-                    socket.display()
-                )))
+            RecordedLaunchHost::NoRecord | RecordedLaunchHost::Gone => {
+                super::LaunchEvidence::Absent
             }
-            Ok((_, info)) => match HostTag::decode(&info.tag) {
-                Ok(tag)
-                    if tag.session_id == session_id
-                        && tag.role == (HostRole::Agent { generation: 0 }) =>
-                {
-                    super::LaunchEvidence::Present
-                }
-                Ok(_) | Err(_) => super::LaunchEvidence::Unresolved(anyhow::anyhow!(
-                    "the interrupted launch's agent host socket {} is served by another host",
-                    socket.display()
-                )),
-            },
+            RecordedLaunchHost::Matched(_) => super::LaunchEvidence::Present,
+            RecordedLaunchHost::Unresolved(error) => super::LaunchEvidence::Unresolved(
+                error.context("the interrupted launch's agent host cannot be accounted for"),
+            ),
+        }
+    }
+
+    /// The names of the agent host sockets the runtimes on the session map
+    /// drive, which nothing else may connect to (a connection would take
+    /// the host over from its runtime, R-K6QFQ). By name, not path: a
+    /// runtime's socket is spelled from the absolute state directory, and
+    /// two spellings of one socket must never pass for two sockets.
+    pub(super) async fn held_agent_sockets(&self) -> std::collections::HashSet<HostName> {
+        self.sessions
+            .lock()
+            .await
+            .values()
+            .filter_map(|entry| socket_name(entry.direct.as_ref()?.socket()))
+            .collect()
+    }
+
+    /// Adopt session `session_id`'s launch when it awaits confirmation
+    /// ([`awaits_confirmation`]) and this supervisor holds no runtime for
+    /// it, for a keyed create retry that found the launch happened
+    /// (R-JBGB5): the host its current launch record names is confirmed in
+    /// the row and published with a runtime, once its tag names exactly that
+    /// launch (R-1PMHJ, R-HQJ57).
+    ///
+    /// This is how a launch whose confirmation failed while this supervisor
+    /// ran (a create that could neither record its host nor end it, which
+    /// publishes the session with no runtime), or which the startup reload
+    /// could not settle (a socket directory refused then, say), gets its
+    /// transcript and pending questions back without a supervisor restart.
+    /// The runtime adopts the host from its checkpoint, so nothing the run
+    /// already sent is sent again, the first prompt included (R-650Q4).
+    ///
+    /// Best effort, and silent towards the caller: the retry's answer is
+    /// that the session was created, which holds whatever this finds. A
+    /// launch that cannot be settled now is logged and left as it was, for
+    /// a later retry or the next start.
+    ///
+    /// Called by every keyed retry of a created session, not only the one
+    /// that settles its reservation: that one may have settled it as created
+    /// on a launch scope's word while the host could not be checked yet (a
+    /// refused socket folder), and every later retry would otherwise skip
+    /// the session for good.
+    ///
+    /// Never waits for the session's lifecycle claim: the caller holds the
+    /// host-wide create guards, and a wait behind the session's Restart, tab
+    /// open or Stop would stall every other create and Delete on the host
+    /// for as long as that took. So the claim is only tried, and
+    /// while anything holds it (a ticker pass included) this does nothing
+    /// and the next retry or start looks again. Under the claim, no Restart
+    /// or Delete of the session interleaves, and the row and the map are
+    /// read again: a session that is not an unadopted launch (its row not
+    /// awaiting confirmation, a runtime on its entry, or an entry of another
+    /// launch) is left alone.
+    ///
+    /// The YOLO latch follows whose host it is: a host no runtime of this
+    /// process has driven is this supervisor's first adoption of the run and
+    /// may clear the latch, as the reload's runtimes do; one this process
+    /// drove keeps it (R-P951M, R-3CZP5; [`Supervisor::agent_hosts_driven_here`]).
+    pub(super) async fn recover_unconfirmed_direct_launch(&self, session_id: &str) {
+        let Some(_lifecycle) = self.lifecycle_locks.try_claim(session_id) else {
+            info!(session = %session_id,
+                "a retried create left the session as it was: another operation on it is \
+                 running; a later retry or the next start looks again");
+            return;
+        };
+        // The row awaits confirmation, and the session map holds an entry of
+        // that same launch with no runtime: only then is there an unadopted
+        // launch to recover. A session whose runtime runs fails this, as
+        // does an entry that describes another launch than the row.
+        let row = match self.store.session(session_id).await {
+            Ok(Some(row)) if awaits_confirmation(&row) => row,
+            Ok(_) => return,
+            Err(error) => {
+                warn!(session = %session_id, error = %format!("{error:#}"),
+                    "could not read the session to look for its unconfirmed agent host");
+                return;
+            }
+        };
+        let Some(entry) = self
+            .sessions
+            .lock()
+            .await
+            .get(session_id)
+            .filter(|entry| entry.direct.is_none() && entry.generation == row.generation)
+            .cloned()
+        else {
+            return;
+        };
+        let held = self.held_agent_sockets().await;
+        let host = match find_recorded_launch_host(
+            &self.state_dir,
+            session_id,
+            row.generation,
+            &self.seams.faults,
+            &held,
+            true,
+        )
+        .await
+        {
+            RecordedLaunchHost::Matched(host) => host,
+            RecordedLaunchHost::NoRecord | RecordedLaunchHost::Gone => {
+                info!(session = %session_id, generation = row.generation,
+                    "a retried create found no running host for its unconfirmed launch");
+                return;
+            }
+            RecordedLaunchHost::Unresolved(error) => {
+                warn!(session = %session_id, generation = row.generation,
+                    error = %format!("{error:#}"),
+                    "a retried create could not adopt its unconfirmed launch's agent host; \
+                     leaving it for a later retry or the next start");
+                return;
+            }
+        };
+        // Recorded before the runtime is published, as a create confirms
+        // before it publishes: the row then names the host for Delete,
+        // Restart and the next start even if this supervisor stops first.
+        let outcome = match self
+            .store
+            .transition(
+                session_id,
+                row.generation,
+                crate::store::Transition::ConfirmRunning {
+                    address: host.name.as_str().to_string(),
+                },
+            )
+            .await
+        {
+            // Confirmed (or confirmed already): the launch is running.
+            Ok(Some(outcome @ crate::store::LastOutcome::Running)) => outcome,
+            // Only the generation fence leaves a launching row launching: a
+            // newer launch owns the row, nothing was written, and this host
+            // is not the run the row describes. (The claim keeps a Restart
+            // out, so this is not expected; it is handled, not assumed.)
+            Ok(Some(crate::store::LastOutcome::Launching)) => {
+                info!(session = %session_id, generation = row.generation,
+                    "a newer launch owns the session's row; a retried create leaves its \
+                     unconfirmed host unadopted");
+                return;
+            }
+            // A writer that needs no claim (the ticker's sentinel read, an
+            // observed exit) ended the launch after the read above. The store
+            // still recorded the address under that outcome, as it records a
+            // rediscovered host's (`Transition::address`), and that is left
+            // as it is: the host was verified as this launch's, so the row
+            // now names a host that is really there, which the session's
+            // Delete or Restart ends. No runtime is published for a launch
+            // the row says has ended.
+            Ok(Some(outcome)) => {
+                info!(session = %session_id, ?outcome,
+                    "an unconfirmed direct agent launch ended before a retried create adopted \
+                     its host; leaving it unadopted");
+                return;
+            }
+            // Gone meanwhile, though the claim keeps Delete out: nothing to
+            // publish for.
+            Ok(None) => return,
+            // The host is this launch's all the same, so it is adopted, and
+            // the row stays launching for the next start to confirm, as a
+            // Restart whose confirmation fails publishes it.
+            Err(error) => {
+                warn!(session = %session_id, error = %format!("{error:#}"),
+                    "could not confirm a recovered direct agent launch durably; adopting it as \
+                     launching");
+                crate::store::LastOutcome::Launching
+            }
+        };
+        // A host no runtime of this process has driven was left by an
+        // earlier supervisor (the startup reload could not settle it), so
+        // this is this supervisor's first adoption of the run, which the
+        // reload's runtimes would have been: it may clear the YOLO latch
+        // (R-P951M, R-3CZP5). One this process drove (a create of its own
+        // that could neither confirm nor end its host) is a reconnect, and
+        // keeps it.
+        let after_supervisor_start = !self.agent_host_driven_here(&host.socket);
+        let mut sessions = self.sessions.lock().await;
+        // The entry as it stands now, checked before any runtime exists:
+        // the claim keeps lifecycle changes out, but the map is the one
+        // place that says nothing adopted the host meanwhile, and a second
+        // runtime would take it over from the first (R-K6QFQ). Starting the
+        // runtime is synchronous, so it is started under the same lock.
+        let entry = match sessions.get(session_id) {
+            Some(current) if current.direct.is_none() && current.generation == entry.generation => {
+                Arc::clone(current)
+            }
+            Some(_) | None => return,
+        };
+        let handle = self.start_direct_runtime_as(
+            session_id,
+            row.generation,
+            entry.snapshot.kind,
+            &host.socket,
+            after_supervisor_start,
+        );
+        let direct = self
+            .publishable_direct(Some(DirectHost {
+                handle,
+                name: host.name.clone(),
+                socket: host.socket.clone(),
+            }))
+            .map(|host| host.handle);
+        let adopted = direct.is_some();
+        let republished = super::relaunched_entry_with(
+            &entry,
+            entry.info.clone(),
+            None,
+            direct,
+            row.generation,
+            entry.scope.clone(),
+            outcome,
+            entry.run.launch_boot_ended,
+        );
+        // The entry never left the map, so its tabs are where an orderly
+        // stop gathers them: unlike a Restart's republication, there is no
+        // tab runtime here for `fence_republished_tabs` to fence.
+        sessions.insert(session_id.to_string(), republished);
+        drop(sessions);
+        self.hint_sessions_changed();
+        if adopted {
+            info!(session = %session_id, socket = %host.socket.display(),
+                "a retried create adopted its unconfirmed launch's agent host");
         }
     }
 
@@ -1607,6 +2081,7 @@ impl Supervisor {
                 Ok(connected) => connected,
                 Err(ConnectError::Gone(_)) => {
                     self.remove_ended_socket(socket).await;
+                    self.forget_driven_agent_host(socket);
                     return Ok(());
                 }
                 Err(error) => {
@@ -1638,6 +2113,7 @@ impl Supervisor {
         match shut_down {
             Ok(()) => {
                 self.remove_ended_socket(socket).await;
+                self.forget_driven_agent_host(socket);
                 Ok(())
             }
             Err(error) => Err(format!(
@@ -2438,16 +2914,7 @@ impl Supervisor {
         // from the absolute state directory, the scanned ones from it as
         // given, and a path that merely spells the same socket differently
         // must never let the reclaim connect to (and take over) a held host.
-        let held: std::collections::HashSet<HostName> = self
-            .sessions
-            .lock()
-            .await
-            .values()
-            .filter_map(|entry| {
-                let direct = entry.direct.as_ref()?;
-                HostName::parse(direct.socket().file_name()?.to_str()?)
-            })
-            .collect();
+        let held = self.held_agent_sockets().await;
         let Ok(mut entries) = tokio::fs::read_dir(&dir).await else {
             return;
         };

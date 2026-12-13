@@ -75,8 +75,10 @@ CONTRACT.
 
 **Converging after a crash in a Restart**
 
-- R-HQJ57: The next start converges from both generations' launch records; only when the row's own generation has
-  nothing does it take the newest earlier recorded host, passing over only hosts found gone (rules in detail).
+- R-HQJ57: For terminal hosts the next start converges from both generations' launch records, taking the newest earlier
+  recorded host only when the row's own generation has nothing and passing over only hosts found gone. For a directly
+  integrated agent awaiting confirmation without an address, reload and a keyed retry recover only a verified match for
+  the current launch (R-1PMHJ; rules in detail).
 - R-H2XE3: After a crash once the new host started, reload finds the new host by its tag and confirms it, and the old
   host is superseded.
 - R-SC37A: Every reload, after committing, ends each unclaimed live agent terminal host whose host row has a confirmed
@@ -351,15 +353,31 @@ directory that cannot be listed in full, leaves the row with no terminal, and th
 host with older history is never taken while the newer one is merely unreadable. The taken host's socket is recorded in
 `terminal_address` (the row lists the previous run's exit), so the next Restart seeds from it and ends it.
 
-An `agent_host` row gets no such convergence: a launching row with no address starts no runtime, and the agent hosts its
-launch records name are ended by the session's next Restart, which settles them first (R-BQ832), or by its Delete
-(R-BYFGV).
+An `agent_host` row gets no earlier-generation fallback. For a launching `agent_host` row without an address, reload and
+a keyed retry use the current launch's record to recover and confirm a host whose tag matches the session and launch
+generation (R-1PMHJ). Neither substitutes an older run nor repeats its input. An inconclusive check (an unsafe or
+unreadable socket folder, a host that cannot be read, a first stage not confirmed ended, or the session's lifecycle
+claim held by another operation, which a retry only tries and never waits for) leaves recovery unresolved: the row keeps
+no address, and the next start or retry looks again. A verified host's runtime starts even when its confirmation is not
+written; the row then stays launching with no address until the next start confirms it. A retry whose confirmation finds
+the launch already ended (an exit or launch error recorded meanwhile) records the verified address but starts no
+runtime: the session's Delete or Restart settles that host, and the next start adopts it at that address. A confirmed
+address restored after a definitive failure keeps its existing meaning. Other recorded hosts remain for the session's
+next Restart, which settles them first (R-BQ832), or its Delete (R-BYFGV).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_crash_right_after_the_generation_claim_keeps_the_old_terminal,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_crash_after_a_failed_replacement_was_cleaned_up_keeps_the_old_terminal,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::the_claim_window_fallback_takes_only_the_newest_recorded_host,
-test:crates/farhelm/tests/e2e/host_relaunches.rs::the_claim_window_fallback_passes_over_a_newest_host_that_died
+test:crates/farhelm/tests/e2e/host_relaunches.rs::the_claim_window_fallback_passes_over_a_newest_host_that_died,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_adopts_an_unconfirmed_launch_without_repeating_its_prompt,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_never_takes_another_launchs_host_for_an_unconfirmed_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_adopts_an_unconfirmed_launch_once_its_socket_folder_passes,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_adopts_an_unconfirmed_launch_its_scope_already_settled,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_launch_whose_confirmation_fails_is_confirmed_at_the_next_start,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_adopts_its_launch_when_the_confirmation_cannot_be_written,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_leaves_an_unconfirmed_launch_whose_first_stage_still_runs,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_never_waits_for_the_sessions_lifecycle_claim
 
 ### R-H2XE3: A crash after the new host started
 

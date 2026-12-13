@@ -30,3 +30,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the host unavailable, never gone. Only the runtime retries by itself; cleanup and launch records wait for a later
   trigger, since new retry machinery there, such as a start-up sweep, needs approval under R-7NVTN; source: plan
   agent-run-cleanup, PR 01, and its review.
+- 2026-12-12 (R-T7E3N, R-QQJMH): an agent host was found again only at the socket its session's row recorded, so one
+  whose launch was never confirmed in the row was not found at all. It is now also found through the matching launch
+  record while the row awaits confirmation with an empty address, still without scanning the agent directory; source:
+  plan agent-run-cleanup, PR 02.

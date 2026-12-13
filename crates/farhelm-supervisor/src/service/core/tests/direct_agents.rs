@@ -935,6 +935,62 @@ struct StoredDirect {
     scope_ops: Arc<std::sync::Mutex<Vec<crate::scope::ScopeOp>>>,
 }
 
+/// Session `id`'s row for an Antigravity (ACP) agent at launch
+/// `generation`, as a create commits it before anything starts: an
+/// `agent_host` row, still `Launching`, with no address (R-M8Q1Y). A test
+/// that wants a confirmed launch fills in the address and outcome.
+#[cfg(target_os = "linux")]
+fn direct_row(id: &str, generation: i64) -> crate::store::StoredSession {
+    crate::store::StoredSession {
+        id: id.to_string(),
+        parent: None,
+        title: id.to_string(),
+        created_at: 1,
+        last_activity_at: 1,
+        last_work_started_at: 0,
+        creation_seq: 0,
+        cwd: "/tmp".to_string(),
+        canonical_cwd: None,
+        // As the helm composes an Antigravity (ACP) launch: no resume
+        // command, since it resumes over its protocol.
+        launch: SessionLaunch::Agent {
+            selection: farhelm_proto::LaunchSelection {
+                harness: farhelm_proto::LaunchHarness::AntigravityAcp,
+                custom_agent: None,
+                model: None,
+                effort: None,
+                permissions: Some(farhelm_proto::LaunchPermission::Yolo),
+                permission_flags: None,
+                wrapper_prefix: None,
+                container: None,
+                workspace_trust: None,
+            },
+            start: vec![
+                "agy".to_string(),
+                "acp".to_string(),
+                "--dangerously-skip-permissions".to_string(),
+            ],
+            resume: None,
+            custom_reporting: None,
+        },
+        terminal_address: String::new(),
+        terminal_kind: crate::store::TerminalKind::AgentHost,
+        outcome: LastOutcome::Launching,
+        captured_conversation: None,
+        generation,
+        launch_scoped: true,
+        launch_boot_ended: false,
+        launch_hooked: false,
+        handoff_marker_expected: false,
+        omp_launch_program: None,
+        omp_reporter_asset: None,
+        capture_ownership_version: 0,
+        conversation_source: None,
+        persistent_hook_setup: Default::default(),
+        setup_persistent_hooks_on_create: false,
+    }
+}
+
 /// Plant session row `id` at launch generation 1 for an Antigravity (ACP)
 /// agent whose host runs `SH_AGENT` from `checkpoint`, recorded at that
 /// host's socket, with `captured` as its captured conversation, then start
@@ -1003,58 +1059,12 @@ async fn stored_direct_session_prepared(
         let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
             .await
             .expect("supervisor");
+        let mut row = direct_row(&id, 1);
+        row.terminal_address = name;
+        row.outcome = LastOutcome::Running;
+        row.captured_conversation = captured.map(str::to_string);
         sup.store
-            .insert_session(
-                crate::store::StoredSession {
-                    id: id.clone(),
-                    parent: None,
-                    title: id.clone(),
-                    created_at: 1,
-                    last_activity_at: 1,
-                    last_work_started_at: 0,
-                    creation_seq: 0,
-                    cwd: "/tmp".to_string(),
-                    canonical_cwd: None,
-                    // As the helm composes an Antigravity (ACP) launch: no
-                    // resume command, since it resumes over its protocol.
-                    launch: SessionLaunch::Agent {
-                        selection: farhelm_proto::LaunchSelection {
-                            harness: farhelm_proto::LaunchHarness::AntigravityAcp,
-                            custom_agent: None,
-                            model: None,
-                            effort: None,
-                            permissions: Some(farhelm_proto::LaunchPermission::Yolo),
-                            permission_flags: None,
-                            wrapper_prefix: None,
-                            container: None,
-                            workspace_trust: None,
-                        },
-                        start: vec![
-                            "agy".to_string(),
-                            "acp".to_string(),
-                            "--dangerously-skip-permissions".to_string(),
-                        ],
-                        resume: None,
-                        custom_reporting: None,
-                    },
-                    terminal_address: name,
-                    terminal_kind: crate::store::TerminalKind::AgentHost,
-                    outcome: LastOutcome::Running,
-                    captured_conversation: captured.map(str::to_string),
-                    generation: 1,
-                    launch_scoped: true,
-                    launch_boot_ended: false,
-                    launch_hooked: false,
-                    handoff_marker_expected: false,
-                    omp_launch_program: None,
-                    omp_reporter_asset: None,
-                    capture_ownership_version: 0,
-                    conversation_source: None,
-                    persistent_hook_setup: Default::default(),
-                    setup_persistent_hooks_on_create: false,
-                },
-                None,
-            )
+            .insert_session(row, None)
             .await
             .expect("insert the session's row");
     }
@@ -3079,4 +3089,927 @@ fn the_continues_none_refusal_names_the_kept_conversation() {
         !none.contains("Restart with") && none.ends_with("Replace starts the session over"),
         "{none}"
     );
+}
+
+// ---- Recovering an unconfirmed launch --------------------------------------------
+
+/// Write session `id`'s launch record for launch `generation`, naming the
+/// agent host socket `socket`, with a first stage that is long gone (this
+/// process's pid under a start identity it never had), as a launch's record
+/// reads once its host is up. Returns the record's path.
+#[cfg(target_os = "linux")]
+fn write_agent_launch_record(
+    state: &StateDir,
+    id: &str,
+    generation: i64,
+    socket: &Path,
+) -> PathBuf {
+    use crate::service::core::direct_agents::AgentLaunchRecord;
+    let artifacts = LaunchArtifacts::for_launch(state.path(), id, generation);
+    std::fs::create_dir_all(artifacts.host().parent().unwrap()).unwrap();
+    let name = socket.file_name().and_then(|name| name.to_str()).unwrap();
+    std::fs::write(
+        artifacts.host(),
+        AgentLaunchRecord {
+            socket: crate::hosts::HostName::parse(name).unwrap(),
+            starter: crate::hosts::HostProcess {
+                pid: std::process::id(),
+                start: 0,
+            },
+        }
+        .encode(),
+    )
+    .unwrap();
+    artifacts.host().to_path_buf()
+}
+
+/// Store `row`, with `claim` as its create reservation when given, through
+/// a supervisor that is gone again before this returns, as one that crashed
+/// between its host's start and the row's confirmation leaves it.
+#[cfg(target_os = "linux")]
+async fn plant_row(
+    state: &StateDir,
+    row: crate::store::StoredSession,
+    claim: Option<crate::store::IntentClaim>,
+) {
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .expect("supervisor");
+    sup.store
+        .insert_session(row, claim)
+        .await
+        .expect("insert the session's row");
+}
+
+/// The supervisor that starts next on `state`, as after a crash. It owns the
+/// state directory, so its reload may contact agent hosts (R-1PMHJ), and it
+/// has no scope manager, so a retried create's evidence comes from the
+/// launch record alone rather than from a scope a fake would report.
+#[cfg(target_os = "linux")]
+async fn restarted_supervisor(state: &StateDir) -> Arc<Supervisor> {
+    restarted_supervisor_with(state, crate::scope::ScopeManager::disabled()).await
+}
+
+/// [`restarted_supervisor`] with `scopes` as its scope manager: for a test
+/// whose retried create must find the launch through its scope, as a host
+/// with systemd scopes does before it ever reads the launch record.
+#[cfg(target_os = "linux")]
+async fn restarted_supervisor_with(
+    state: &StateDir,
+    scopes: crate::scope::ScopeManager,
+) -> Arc<Supervisor> {
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        dummy_exe(),
+        SupervisorTimeouts::default(),
+        SupervisorSeams {
+            scopes: Arc::new(scopes),
+            ..SupervisorSeams::default()
+        },
+    )
+    .await
+    .expect("restart the supervisor");
+    assert!(sup.owns_state_dir(), "premise: this supervisor may adopt");
+    sup
+}
+
+/// Assert that session `id` on `sup` is still an unadopted, unconfirmed
+/// launch: no runtime on its entry, and its row `Launching` with no address.
+#[cfg(target_os = "linux")]
+async fn assert_unadopted(sup: &Supervisor, id: &str) {
+    assert!(
+        sup.sessions.lock().await[id].direct.is_none(),
+        "no runtime adopted the host"
+    );
+    let row = sup.store.session(id).await.unwrap().unwrap();
+    assert_eq!(row.outcome, LastOutcome::Launching, "{row:?}");
+    assert!(row.terminal_address.is_empty(), "{row:?}");
+}
+
+/// Assert that session `id`'s row on `sup` confirms the launch at `socket`:
+/// the socket's name as its address, and `Running`.
+#[cfg(target_os = "linux")]
+async fn assert_confirmed_at(sup: &Supervisor, id: &str, socket: &Path) {
+    let row = sup.store.session(id).await.unwrap().unwrap();
+    assert_eq!(
+        row.terminal_address,
+        socket.file_name().unwrap().to_str().unwrap()
+    );
+    assert_eq!(row.outcome, LastOutcome::Running);
+}
+
+/// The result of a keyed create retry with `claim` on `sup`: what
+/// `resolve_reservation` answers for the key's stored reservation, which
+/// must be an answer (a launch that happened, or could not be told, is
+/// never relaunched here).
+#[cfg(target_os = "linux")]
+async fn retry_create(
+    sup: &Supervisor,
+    claim: &crate::store::IntentClaim,
+) -> anyhow::Result<farhelm_proto::SessionInfo> {
+    let reservation = sup
+        .store
+        .reservation(&claim.intent_key)
+        .await
+        .unwrap()
+        .expect("the reservation");
+    let Resolution::Answer(answer) = sup.resolve_reservation(reservation, claim).await else {
+        panic!("a launch that happened is answered, never relaunched");
+    };
+    *answer
+}
+
+/// The outcome of the reservation `claim` keys on `sup`.
+#[cfg(target_os = "linux")]
+async fn reservation_outcome(
+    sup: &Supervisor,
+    claim: &crate::store::IntentClaim,
+) -> crate::store::ReservationOutcome {
+    sup.store
+        .reservation(&claim.intent_key)
+        .await
+        .unwrap()
+        .expect("the reservation")
+        .outcome
+}
+
+/// A keyed create's reservation claim with intent key `key`, scoped to the
+/// session's lifetime as the helm's creates are.
+#[cfg(target_os = "linux")]
+fn create_claim(key: &str) -> crate::store::IntentClaim {
+    crate::store::IntentClaim {
+        intent_key: key.to_string(),
+        fingerprint: "the create as sent".to_string(),
+        dedup_scope: crate::store::DedupScope::SessionLifetime,
+    }
+}
+
+/// Set the agent socket directory under `state` to `mode`, which the
+/// socket folder check refuses unless it is 0700 (R-9Q4QD).
+#[cfg(target_os = "linux")]
+fn set_agents_mode(state: &StateDir, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(
+        crate::hosts::agents_dir(state.path()),
+        std::fs::Permissions::from_mode(mode),
+    )
+    .expect("set the agent socket directory's mode");
+}
+
+/// Wait until `runtime` has adopted its host and caught up with it: the
+/// agent answered (Idle) and the conversation is reported, which a runtime
+/// does only once it has replayed the output after its checkpoint
+/// (R-K32D7), so the transcript is whole.
+#[cfg(target_os = "linux")]
+async fn until_caught_up(runtime: &DirectAgentHandle, what: &str) {
+    use crate::direct_agent::runtime::Link;
+    until(runtime, what, |status| {
+        status.link == Link::Connected
+            && status.session_status() == SessionStatus::Idle
+            && status
+                .core
+                .as_ref()
+                .is_some_and(|core| core.conversation.is_some())
+    })
+    .await;
+}
+
+/// How many prompts the user sent appear in `transcript`.
+#[cfg(target_os = "linux")]
+fn prompts_in(transcript: &[DirectAgentOutput]) -> usize {
+    transcript
+        .iter()
+        .filter(|event| matches!(event, DirectAgentOutput::UserPrompt { .. }))
+        .count()
+}
+
+/// Why: a supervisor that crashes after a create started the agent host
+/// but before the row recorded its socket leaves a launching row with no
+/// address, and only the launch record says where the agent runs. Before
+/// this, the next start gave such a row no runtime, so a running agent's
+/// transcript and questions were out of reach while it kept working
+/// (R-RRTQ6, R-JBGB5). Adopting the host must not repeat what the first
+/// supervisor already sent: the agent answered the first prompt once, and
+/// a second copy would be a second turn the user never asked for (R-650Q4,
+/// R-P62NG).
+///
+/// Specified: a create's host (launch 0, first prompt `hello`) whose first
+/// runtime delivered the prompt and saw it answered, then went away with
+/// the row still launching and addressless and the launch record naming
+/// the host. The next supervisor publishes a runtime on that host, which
+/// catches up to the first runtime's transcript (one user prompt, the same
+/// answer), confirms the launch in the row (the socket's
+/// name as its address, `Running`), and lists the session with its host
+/// present.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_reload_adopts_an_unconfirmed_launch_without_repeating_its_prompt() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::{agent_host_answers, agent_host_in};
+    use crate::service::core::direct_agents::start_reloaded_runtime;
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(Some("hello"))).await;
+    // The crashed supervisor's runtime: it sends the first prompt and sees
+    // it answered, then goes away without the row ever being confirmed.
+    let first = start_reloaded_runtime(&id, 0, AgentKind::AntigravityAcp, &socket);
+    until_caught_up(&first, "the first prompt's answer").await;
+    let answered = first.carried_run().transcript;
+    assert_eq!(prompts_in(&answered), 1, "premise: {answered:?}");
+    assert!(said(&answered).contains("echo"), "premise: {answered:?}");
+    first.close();
+    until(&first, "the first runtime to let go", |status| {
+        status.link == Link::Closed
+    })
+    .await;
+    write_agent_launch_record(&state, &id, 0, &socket);
+    plant_row(&state, direct_row(&id, 0), None).await;
+    assert!(
+        agent_host_answers(&socket).await,
+        "premise: the host still runs"
+    );
+
+    let sup = restarted_supervisor(&state).await;
+    let runtime = published_runtime(&sup, &id).await;
+    assert_eq!(runtime.socket().file_name(), socket.file_name());
+    until_caught_up(&runtime, "the adopted run").await;
+    // Compared by what was asked and said, not event for event: a turn's
+    // end the adopting runtime replays is stamped when it reads it.
+    let transcript = runtime.carried_run().transcript;
+    assert_eq!(prompts_in(&transcript), 1, "{transcript:?}");
+    assert_eq!(
+        said(&transcript),
+        said(&answered),
+        "the adopted run is the first one, with nothing sent again"
+    );
+    assert_confirmed_at(&sup, &id, &socket).await;
+    {
+        let sessions = sup.sessions.lock().await;
+        assert!(!crate::service::status::entry_info(&sessions[&id]).terminal_missing);
+    }
+
+    runtime.close();
+    sup.end_agent_host(&socket, &id)
+        .await
+        .expect("end the host");
+}
+
+/// Why: an unconfirmed launch's record is the only thing that says which
+/// run the row describes, and a host of another launch of the same session
+/// is a different run: after a Restart that claimed its generation and
+/// crashed, the earlier run's host still answers, and taking it (or
+/// whatever answers at the new record's socket under an older tag) would
+/// show and drive the run the user was replacing as if it were the new one
+/// (R-HQJ57, R-1PMHJ). Nothing may be ended on the way either: a start
+/// adds no cleanup (R-7NVTN), and those hosts are left to the session's
+/// next Restart or Delete.
+///
+/// Specified: a row at launch 2, launching with no address, whose launch-2
+/// record names a socket where a host tagged for launch 1 answers, and
+/// whose launch-1 record names another live launch-1 host. The next
+/// supervisor publishes no runtime, leaves the row launching with no
+/// address, and both hosts still answer. Once launch 2's record names a
+/// host tagged for launch 2 instead, the supervisor after it adopts that
+/// host and confirms it, and the two launch-1 hosts still answer.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_reload_never_takes_another_launchs_host_for_an_unconfirmed_launch() {
+    use crate::direct_agent::runtime::tests::{agent_host_answers, agent_host_in};
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let stale = agent_host_in(state.path(), &id, 1, SH_AGENT, launch(None)).await;
+    let earlier = agent_host_in(state.path(), &id, 1, SH_AGENT, launch(None)).await;
+    write_agent_launch_record(&state, &id, 2, &stale);
+    write_agent_launch_record(&state, &id, 1, &earlier);
+    plant_row(&state, direct_row(&id, 2), None).await;
+    // Premise: both hosts run, so "still answers" below means left alone,
+    // not never started.
+    for socket in [&stale, &earlier] {
+        assert!(
+            agent_host_answers(socket).await,
+            "premise: {} runs",
+            socket.display()
+        );
+    }
+
+    {
+        let sup = restarted_supervisor(&state).await;
+        assert_unadopted(&sup, &id).await;
+    }
+    for socket in [&stale, &earlier] {
+        assert!(
+            agent_host_answers(socket).await,
+            "{} was left running",
+            socket.display()
+        );
+    }
+
+    // The neighbouring valid case: launch 2's own host is adopted.
+    let current = agent_host_in(state.path(), &id, 2, SH_AGENT, launch(None)).await;
+    write_agent_launch_record(&state, &id, 2, &current);
+    let sup = restarted_supervisor(&state).await;
+    let runtime = published_runtime(&sup, &id).await;
+    assert_eq!(runtime.socket().file_name(), current.file_name());
+    until_caught_up(&runtime, "the adopted launch").await;
+    assert_confirmed_at(&sup, &id, &current).await;
+    for socket in [&stale, &earlier] {
+        assert!(
+            agent_host_answers(socket).await,
+            "{} was left running",
+            socket.display()
+        );
+    }
+
+    runtime.close();
+    for socket in [&current, &stale, &earlier] {
+        sup.end_agent_host(socket, &id).await.expect("end the host");
+    }
+}
+
+/// Why: a keyed create retry that finds the interrupted launch's host
+/// answers "created" and starts nothing (R-JBGB5), but before this it left
+/// that host unadopted, so the session it reported had no transcript and no
+/// questions, for good if no supervisor restart followed. The retry is also
+/// where a launch the startup could not settle gets another look. On a host
+/// without systemd scopes the launch record is the retry's only evidence,
+/// so while the socket folder is refused (R-9K9QQ) the retry cannot tell
+/// whether the create launched and says why, rather than replaying a
+/// success or starting a second agent (R-VQ08N); once it passes, the same
+/// retry adopts the host.
+///
+/// Specified: with no scope manager, a create's launch (launch 0, first
+/// prompt `hello`) whose host runs but whose row stayed launching with no
+/// address, under a pending reservation, with `<state>/agents` at mode 0755
+/// when the next supervisor starts. That start adopts nothing and leaves
+/// the row and the reservation as they were. A retry with the reservation's
+/// key then fails, naming the folder's mode and saying it neither replayed
+/// nor retried, and still adopts nothing. Back at mode 0700, the same retry
+/// answers with the session, its host present; the session's runtime drives
+/// the host the record names, the agent answers the first prompt once, the
+/// row records that socket as `Running`, and the reservation is settled as
+/// created.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_retried_create_adopts_an_unconfirmed_launch_once_its_socket_folder_passes() {
+    use crate::direct_agent::runtime::tests::agent_host_in;
+    use crate::store::ReservationOutcome;
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(Some("hello"))).await;
+    write_agent_launch_record(&state, &id, 0, &socket);
+    let claim = create_claim("unconfirmed-create");
+    plant_row(&state, direct_row(&id, 0), Some(claim.clone())).await;
+    set_agents_mode(&state, 0o755);
+
+    let sup = restarted_supervisor(&state).await;
+    assert_unadopted(&sup, &id).await;
+    assert_eq!(
+        reservation_outcome(&sup, &claim).await,
+        ReservationOutcome::Pending,
+        "premise: the start settled nothing"
+    );
+
+    let refused = retry_create(&sup, &claim)
+        .await
+        .expect_err("an unchecked launch is not answered");
+    let refused = format!("{refused:#}");
+    assert!(
+        refused.contains("has mode 0755") && refused.contains("neither replayed nor retried"),
+        "{refused}"
+    );
+    assert_unadopted(&sup, &id).await;
+
+    set_agents_mode(&state, 0o700);
+    let info = retry_create(&sup, &claim)
+        .await
+        .expect("the created session");
+    assert_eq!(info.id, id);
+    assert!(!info.terminal_missing, "{info:?}");
+    let runtime = published_runtime(&sup, &id).await;
+    assert_eq!(runtime.socket().file_name(), socket.file_name());
+    until_caught_up(&runtime, "the adopted run").await;
+    let transcript = runtime.carried_run().transcript;
+    assert_eq!(prompts_in(&transcript), 1, "{transcript:?}");
+    assert!(said(&transcript).contains("echo"), "{transcript:?}");
+    assert_confirmed_at(&sup, &id, &socket).await;
+    assert_eq!(
+        reservation_outcome(&sup, &claim).await,
+        ReservationOutcome::Created
+    );
+
+    runtime.close();
+    sup.end_agent_host(&socket, &id)
+        .await
+        .expect("end the host");
+}
+
+/// Why: on a host with systemd scopes, the launch's scope alone shows that
+/// a create launched, so the next start (or a retried create) settles its
+/// reservation as created without reading the launch record. If the host
+/// could not be adopted then (the socket folder refused), every later retry
+/// replays that settled answer, and before this none of them looked at the
+/// launch again: once the folder was fixed, the session stayed without its
+/// transcript and questions until the next supervisor start. The recovery
+/// must also hold to the folder check on its own, since here no evidence
+/// step before it reads the folder (R-9K9QQ).
+///
+/// Specified: a scope manager that reports the launch's scope present, and
+/// a create's launch (launch 0, first prompt `hello`) whose host runs but
+/// whose row stayed launching with no address under a pending reservation,
+/// with `<state>/agents` at mode 0755 when the next supervisor starts. That
+/// start adopts nothing and settles the reservation as created. A retry at
+/// 0755 answers with the session, its host missing, and adopts nothing: the
+/// row stays launching with no address. Back at 0700, a retry answers with
+/// the session, its host present; the runtime drives the recorded host, the
+/// agent answers the first prompt once, and the row records that socket as
+/// `Running`.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_retried_create_adopts_an_unconfirmed_launch_its_scope_already_settled() {
+    use crate::direct_agent::runtime::tests::agent_host_in;
+    use crate::store::ReservationOutcome;
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(Some("hello"))).await;
+    write_agent_launch_record(&state, &id, 0, &socket);
+    let claim = create_claim("scoped-create");
+    plant_row(&state, direct_row(&id, 0), Some(claim.clone())).await;
+    set_agents_mode(&state, 0o755);
+
+    let sup = restarted_supervisor_with(
+        &state,
+        crate::scope::ScopeManager::fake(true, Arc::new(|_| {})),
+    )
+    .await;
+    assert_unadopted(&sup, &id).await;
+    assert_eq!(
+        reservation_outcome(&sup, &claim).await,
+        ReservationOutcome::Created,
+        "premise: the start settled the reservation on the scope's word, so every retry \
+         replays a settled answer"
+    );
+
+    let info = retry_create(&sup, &claim)
+        .await
+        .expect("the created session");
+    assert!(info.terminal_missing, "nothing adopted the host: {info:?}");
+    assert_unadopted(&sup, &id).await;
+
+    set_agents_mode(&state, 0o700);
+    let info = retry_create(&sup, &claim)
+        .await
+        .expect("the created session");
+    assert_eq!(info.id, id);
+    assert!(!info.terminal_missing, "{info:?}");
+    let runtime = published_runtime(&sup, &id).await;
+    assert_eq!(runtime.socket().file_name(), socket.file_name());
+    until_caught_up(&runtime, "the adopted run").await;
+    let transcript = runtime.carried_run().transcript;
+    assert_eq!(prompts_in(&transcript), 1, "{transcript:?}");
+    assert!(said(&transcript).contains("echo"), "{transcript:?}");
+    assert_confirmed_at(&sup, &id, &socket).await;
+
+    runtime.close();
+    sup.end_agent_host(&socket, &id)
+        .await
+        .expect("end the host");
+}
+
+/// Why: the row's confirmation is what lets Delete, Restart and the next
+/// start find the host by its address, but a host verified as this launch's
+/// is the run whether or not the write lands. A reload that could not write
+/// it must still adopt the host (the transcript and questions are the point
+/// of recovering it) and leave the row unconfirmed rather than claim an
+/// address it did not record, so that the next start finds the host the
+/// same way and confirms it then.
+///
+/// Specified: an unconfirmed launch (launch 0) whose host runs, with the
+/// database refusing any write of a non-empty address. The next supervisor
+/// publishes a runtime on the recorded host, which connects, while the row
+/// stays launching with no address. With the refusal lifted, the
+/// supervisor after it adopts the same host and confirms it in the row.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_recovered_launch_whose_confirmation_fails_is_confirmed_at_the_next_start() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::agent_host_in;
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(None)).await;
+    write_agent_launch_record(&state, &id, 0, &socket);
+    plant_row(&state, direct_row(&id, 0), None).await;
+    let db = || rusqlite::Connection::open(state.path().join("supervisor.db")).unwrap();
+    db().execute_batch(
+        "CREATE TRIGGER refuse_address BEFORE UPDATE OF terminal_address ON sessions \
+         WHEN NEW.terminal_address <> '' \
+         BEGIN SELECT RAISE(ABORT, 'refused address'); END;",
+    )
+    .unwrap();
+
+    {
+        let sup = restarted_supervisor(&state).await;
+        let runtime = published_runtime(&sup, &id).await;
+        assert_eq!(runtime.socket().file_name(), socket.file_name());
+        until(&runtime, "the recovered host to be adopted", |status| {
+            status.link == Link::Connected
+        })
+        .await;
+        let row = sup.store.session(&id).await.unwrap().unwrap();
+        assert_eq!(row.outcome, LastOutcome::Launching, "{row:?}");
+        assert!(row.terminal_address.is_empty(), "{row:?}");
+        runtime.close();
+        until(&runtime, "the runtime to let go", |status| {
+            status.link == Link::Closed
+        })
+        .await;
+    }
+
+    db().execute_batch("DROP TRIGGER refuse_address").unwrap();
+    let sup = restarted_supervisor(&state).await;
+    let runtime = published_runtime(&sup, &id).await;
+    assert_eq!(runtime.socket().file_name(), socket.file_name());
+    until_caught_up(&runtime, "the host to be adopted again").await;
+    assert_confirmed_at(&sup, &id, &socket).await;
+
+    runtime.close();
+    sup.end_agent_host(&socket, &id)
+        .await
+        .expect("end the host");
+}
+
+/// A child process that is killed and reaped when dropped, so that a test
+/// panicking before its own cleanup leaves no stand-in process behind
+/// (`std::process::Child` does neither on drop). Killing one already ended
+/// and reaped is harmless; the errors are ignored for that reason.
+#[cfg(target_os = "linux")]
+struct KillOnDrop(std::process::Child);
+
+#[cfg(target_os = "linux")]
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Why: a launch's first stage exits once its host is up, and a first stage
+/// still running means the launch may not be settled yet. A retried create
+/// waits for it and ends it (R-FHJE0), but a supervisor's start must add no
+/// waiting or process ending of its own (R-7NVTN): it leaves such a launch
+/// unadopted, and the next start or a retry looks again.
+///
+/// Specified: an unconfirmed launch (launch 0) whose host runs and whose
+/// record names a live process with its real start identity as the first
+/// stage. The next supervisor adopts nothing, leaves the row launching
+/// with no address, and that process is still running. Once the process
+/// has ended, the supervisor after it adopts the host and confirms it.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_reload_leaves_an_unconfirmed_launch_whose_first_stage_still_runs() {
+    use crate::direct_agent::runtime::tests::agent_host_in;
+    use crate::service::core::direct_agents::AgentLaunchRecord;
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(None)).await;
+    let mut starter = KillOnDrop(
+        std::process::Command::new("sleep")
+            .arg("600")
+            .spawn()
+            .expect("start a stand-in first stage"),
+    );
+    let identity =
+        crate::hosts::HostProcess::current(starter.0.id()).expect("the first stage's identity");
+    let artifacts = LaunchArtifacts::for_launch(state.path(), &id, 0);
+    std::fs::create_dir_all(artifacts.host().parent().unwrap()).unwrap();
+    std::fs::write(
+        artifacts.host(),
+        AgentLaunchRecord {
+            socket: crate::hosts::HostName::parse(socket.file_name().unwrap().to_str().unwrap())
+                .unwrap(),
+            starter: identity,
+        }
+        .encode(),
+    )
+    .unwrap();
+    plant_row(&state, direct_row(&id, 0), None).await;
+
+    {
+        let sup = restarted_supervisor(&state).await;
+        assert_unadopted(&sup, &id).await;
+    }
+    assert!(
+        starter
+            .0
+            .try_wait()
+            .expect("look at the first stage")
+            .is_none(),
+        "the start signalled nothing"
+    );
+
+    starter.0.kill().expect("end the first stage");
+    starter.0.wait().expect("reap the first stage");
+    let sup = restarted_supervisor(&state).await;
+    let runtime = published_runtime(&sup, &id).await;
+    assert_eq!(runtime.socket().file_name(), socket.file_name());
+    until_caught_up(&runtime, "the adopted launch").await;
+    assert_confirmed_at(&sup, &id, &socket).await;
+
+    runtime.close();
+    sup.end_agent_host(&socket, &id)
+        .await
+        .expect("end the host");
+}
+
+/// Why: a retried create that verified the host as its launch's adopts it
+/// whether or not the row's confirmation can be written: the host is the
+/// run either way, and the user's transcript and questions are the point
+/// of recovering it. The row must then stay unconfirmed rather than claim
+/// an address it did not record, so that the next start finds the host the
+/// same way and confirms it then, as a reload whose confirmation fails
+/// leaves it.
+///
+/// Specified: an unconfirmed launch (launch 0) whose host runs, under a
+/// pending reservation, with `<state>/agents` at mode 0755 when the next
+/// supervisor starts, so that start adopts nothing. With the folder back
+/// at 0700 and the database refusing any write of a non-empty address, a
+/// retry answers with the session and publishes a runtime on the recorded
+/// host, which connects, while the row stays launching with no address.
+/// With the refusal lifted, the supervisor after it adopts the same host
+/// and confirms it in the row.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_retried_create_adopts_its_launch_when_the_confirmation_cannot_be_written() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::agent_host_in;
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(None)).await;
+    write_agent_launch_record(&state, &id, 0, &socket);
+    let claim = create_claim("unwritable-confirmation");
+    plant_row(&state, direct_row(&id, 0), Some(claim.clone())).await;
+    set_agents_mode(&state, 0o755);
+
+    {
+        let sup = restarted_supervisor(&state).await;
+        assert_unadopted(&sup, &id).await;
+        set_agents_mode(&state, 0o700);
+        let db = || rusqlite::Connection::open(state.path().join("supervisor.db")).unwrap();
+        db().execute_batch(
+            "CREATE TRIGGER refuse_address BEFORE UPDATE OF terminal_address ON sessions \
+             WHEN NEW.terminal_address <> '' \
+             BEGIN SELECT RAISE(ABORT, 'refused address'); END;",
+        )
+        .unwrap();
+        let info = retry_create(&sup, &claim)
+            .await
+            .expect("the created session");
+        assert_eq!(info.id, id);
+        let runtime = published_runtime(&sup, &id).await;
+        assert_eq!(runtime.socket().file_name(), socket.file_name());
+        until(&runtime, "the recovered host to be adopted", |status| {
+            status.link == Link::Connected
+        })
+        .await;
+        let row = sup.store.session(&id).await.unwrap().unwrap();
+        assert_eq!(row.outcome, LastOutcome::Launching, "{row:?}");
+        assert!(row.terminal_address.is_empty(), "{row:?}");
+        runtime.close();
+        until(&runtime, "the runtime to let go", |status| {
+            status.link == Link::Closed
+        })
+        .await;
+        db().execute_batch("DROP TRIGGER refuse_address").unwrap();
+    }
+
+    let sup = restarted_supervisor(&state).await;
+    let runtime = published_runtime(&sup, &id).await;
+    assert_eq!(runtime.socket().file_name(), socket.file_name());
+    until_caught_up(&runtime, "the host to be adopted again").await;
+    assert_confirmed_at(&sup, &id, &socket).await;
+
+    runtime.close();
+    sup.end_agent_host(&socket, &id)
+        .await
+        .expect("end the host");
+}
+
+/// Start an Antigravity (ACP) host for session `id`'s launch 0 running the
+/// mode-flipping agent, drive it with a runtime of its own until the run
+/// has latched YOLO and that latch is in the host's stored checkpoint,
+/// then let that runtime go and write the launch's record: what an earlier
+/// supervisor leaves when it stops between a create's start and its
+/// confirmation after the agent went YOLO and back. The caller plants the
+/// row. Returns the host's socket.
+#[cfg(target_os = "linux")]
+async fn latched_unconfirmed_host(state: &StateDir, id: &str) -> PathBuf {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::{FLIP_AGENT, agent_host_in};
+    use crate::service::core::direct_agents::start_reloaded_runtime;
+
+    let socket = agent_host_in(state.path(), id, 0, FLIP_AGENT, launch(Some("flip"))).await;
+    let first = start_reloaded_runtime(id, 0, AgentKind::AntigravityAcp, &socket);
+    until(&first, "the flip's turn to end, latched", |status| {
+        status.session_status() == SessionStatus::Idle
+            && status.core.as_ref().is_some_and(|core| core.yolo_latched)
+    })
+    .await;
+    // A prompt is checkpointed before it is sent, so once it is delivered
+    // the stored checkpoint holds the latch, with the mode switched back to
+    // one that asks.
+    first
+        .input(DirectAgentInput::SendPrompt {
+            text: "again".to_string(),
+            attachments: Vec::new(),
+        })
+        .expect("prompt");
+    assert!(first.delivered(WAIT).await, "the latch reached the host");
+    first.close();
+    until(&first, "the first runtime to let go", |status| {
+        status.link == Link::Closed
+    })
+    .await;
+    write_agent_launch_record(state, id, 0, &socket);
+    socket
+}
+
+/// Why: only a supervisor restart may clear a run's YOLO latch (R-P951M,
+/// R-3CZP5), on the starting supervisor's first adoption of the host. A
+/// retried create that recovers an unconfirmed launch adopts a host either
+/// an earlier supervisor left, whose run this supervisor has never shown
+/// (its first adoption, which clears the latch as the startup reload's
+/// would have), or one this supervisor already drove and showed latched
+/// (a reconnect, which must keep it, or the session list's YOLO marker
+/// disappears from a run that went YOLO). The choice rests on whether a
+/// runtime of this process has driven the host
+/// (`Supervisor::agent_hosts_driven_here`).
+///
+/// Specified: two sessions, each an unconfirmed launch (launch 0) whose
+/// host's stored checkpoint has the YOLO latch set and a current mode that
+/// asks, under pending reservations, with `<state>/agents` at mode 0755
+/// when the next supervisor starts, so that start adopts neither. With the
+/// folder back at 0700, and only the second host's name entered as driven
+/// by this supervisor (the premise: the first's is not), a retry of each
+/// create adopts its host: the first session's runtime, once caught up,
+/// reads unlatched, and the second's reads latched.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_retried_create_clears_the_yolo_latch_only_for_a_host_left_by_an_earlier_supervisor() {
+    let state = StateDir::new();
+    let left = uuid::Uuid::new_v4().to_string();
+    let driven = uuid::Uuid::new_v4().to_string();
+    let left_claim = create_claim("left-by-an-earlier-supervisor");
+    let driven_claim = create_claim("driven-by-this-supervisor");
+    let left_socket = latched_unconfirmed_host(&state, &left).await;
+    let driven_socket = latched_unconfirmed_host(&state, &driven).await;
+    // Refused before any row is planted: planting starts a supervisor, whose
+    // reload would otherwise recover the row planted before it.
+    set_agents_mode(&state, 0o755);
+    plant_row(&state, direct_row(&left, 0), Some(left_claim.clone())).await;
+    plant_row(&state, direct_row(&driven, 0), Some(driven_claim.clone())).await;
+
+    let sup = restarted_supervisor(&state).await;
+    assert_unadopted(&sup, &left).await;
+    assert_unadopted(&sup, &driven).await;
+    set_agents_mode(&state, 0o700);
+    let name = |socket: &Path| {
+        crate::hosts::HostName::parse(socket.file_name().unwrap().to_str().unwrap()).unwrap()
+    };
+    {
+        let mut hosts = sup.agent_hosts_driven_here.lock().unwrap();
+        assert!(
+            !hosts.contains(&name(&left_socket)),
+            "premise: no runtime of this supervisor drove the first host"
+        );
+        hosts.insert(name(&driven_socket));
+    }
+
+    let latched =
+        |runtime: &DirectAgentHandle| runtime.status().core.is_some_and(|core| core.yolo_latched);
+    retry_create(&sup, &left_claim)
+        .await
+        .expect("the first created session");
+    let left_runtime = published_runtime(&sup, &left).await;
+    until_caught_up(&left_runtime, "the first host's adoption").await;
+    assert!(
+        !latched(&left_runtime),
+        "a host an earlier supervisor left is this supervisor's first adoption, which clears it"
+    );
+    retry_create(&sup, &driven_claim)
+        .await
+        .expect("the second created session");
+    let driven_runtime = published_runtime(&sup, &driven).await;
+    until_caught_up(&driven_runtime, "the second host's adoption").await;
+    assert!(
+        latched(&driven_runtime),
+        "a host this supervisor already drove is a reconnect, which keeps it"
+    );
+
+    left_runtime.close();
+    driven_runtime.close();
+    sup.end_agent_host(&left_socket, &left)
+        .await
+        .expect("end the first host");
+    sup.end_agent_host(&driven_socket, &driven)
+        .await
+        .expect("end the second host");
+}
+
+/// Why: a keyed create retry runs under the host-wide create guards, so a
+/// retry that waited for a session's lifecycle claim would stall every
+/// other create and Delete on the host for as long as the session's
+/// Restart, tab open or Stop held it. A direct Restart keeps its
+/// entry on the map with the row unchanged until it claims the next
+/// generation, so nothing short of the claim itself shows that one is
+/// running. The recovery therefore only tries the claim, and leaves the
+/// session for a later retry while anything holds it.
+///
+/// Specified: two sessions, each with a reservation: one an unconfirmed
+/// launch (launch 0) whose host runs, the other a launch confirmed at its
+/// host's socket, with `<state>/agents` at mode 0755 when the next
+/// supervisor starts, so that start leaves the unconfirmed one's host
+/// unadopted. With the folder back at 0700 and both sessions' lifecycle
+/// claims held, a retry of each create answers within a bound with the
+/// session, and the unconfirmed launch stays unadopted: no runtime, the
+/// row launching with no address. Once its claim is let go, a further
+/// retry adopts the host and confirms it.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_retried_create_never_waits_for_the_sessions_lifecycle_claim() {
+    use crate::direct_agent::runtime::tests::agent_host_in;
+
+    let state = StateDir::new();
+    let unconfirmed = uuid::Uuid::new_v4().to_string();
+    let confirmed = uuid::Uuid::new_v4().to_string();
+    let unconfirmed_claim = create_claim("unconfirmed-under-a-claim");
+    let confirmed_claim = create_claim("confirmed-under-a-claim");
+    let unconfirmed_socket =
+        agent_host_in(state.path(), &unconfirmed, 0, SH_AGENT, launch(None)).await;
+    let confirmed_socket = agent_host_in(state.path(), &confirmed, 0, SH_AGENT, launch(None)).await;
+    write_agent_launch_record(&state, &unconfirmed, 0, &unconfirmed_socket);
+    write_agent_launch_record(&state, &confirmed, 0, &confirmed_socket);
+    // Refused before any row is planted: planting starts a supervisor, whose
+    // reload would otherwise recover the row planted before it.
+    set_agents_mode(&state, 0o755);
+    plant_row(
+        &state,
+        direct_row(&unconfirmed, 0),
+        Some(unconfirmed_claim.clone()),
+    )
+    .await;
+    let mut row = direct_row(&confirmed, 0);
+    row.terminal_address = confirmed_socket
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    row.outcome = LastOutcome::Running;
+    plant_row(&state, row, Some(confirmed_claim.clone())).await;
+
+    let sup = restarted_supervisor(&state).await;
+    assert_unadopted(&sup, &unconfirmed).await;
+    set_agents_mode(&state, 0o700);
+
+    // The bound: far more than a retry's own work takes, far less than
+    // the claims are held (until the end of this block).
+    let bound = Duration::from_secs(10);
+    {
+        let _unconfirmed_held = sup.lifecycle_locks.claim(&unconfirmed).await;
+        let _confirmed_held = sup.lifecycle_locks.claim(&confirmed).await;
+        for (id, claim) in [
+            (&unconfirmed, &unconfirmed_claim),
+            (&confirmed, &confirmed_claim),
+        ] {
+            let info = tokio::time::timeout(bound, retry_create(&sup, claim))
+                .await
+                .expect("the retry answers without waiting for the claim")
+                .expect("the created session");
+            assert_eq!(&info.id, id);
+        }
+        assert_unadopted(&sup, &unconfirmed).await;
+    }
+
+    retry_create(&sup, &unconfirmed_claim)
+        .await
+        .expect("the created session");
+    let runtime = published_runtime(&sup, &unconfirmed).await;
+    assert_eq!(runtime.socket().file_name(), unconfirmed_socket.file_name());
+    until_caught_up(&runtime, "the adopted launch").await;
+    assert_confirmed_at(&sup, &unconfirmed, &unconfirmed_socket).await;
+
+    runtime.close();
+    published_runtime(&sup, &confirmed).await.close();
+    sup.end_agent_host(&unconfirmed_socket, &unconfirmed)
+        .await
+        .expect("end the first host");
+    sup.end_agent_host(&confirmed_socket, &confirmed)
+        .await
+        .expect("end the second host");
 }

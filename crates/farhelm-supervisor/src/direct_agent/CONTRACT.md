@@ -524,7 +524,8 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_mode_reply_with_
 The latch fires whether the agent or the user changed the mode (R-X3YRS), and holds for the rest of the run, a switch
 back included (R-P951M). The checkpoint saves it, and adopting the host again keeps it as saved: after a lost
 connection, and in the runtime a refused Restart reopens. Only a supervisor restart may clear it, until a new definite
-sample: the starting supervisor's first adoption of the host keeps it as saved only when the mode the checkpoint records
+sample: the starting supervisor's first adoption of the host (its startup reload's, or a keyed create retry's recovery
+of a launch an earlier supervisor left unconfirmed, R-1PMHJ) keeps it as saved only when the mode the checkpoint records
 as current is one of the agent's modes and unrestricted, and clears it otherwise (that mode asks, or none is recorded
 that the agent lists, so there is no definite sample). A reconnect before the host has stored a checkpoint that
 supervisor took clears it again the same way, so the cleared latch does not come back. A restart never sets a latch the
@@ -567,7 +568,8 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_pending_switch_d
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_guarded_start_still_needs_an_asking_mode,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_replayed_mode_cannot_guard_a_restart,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_switch_during_startup_latches_only_if_the_run_starts,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_agent_s_yolo_latch_is_the_listing_s_yolo_marker
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_agent_s_yolo_latch_is_the_listing_s_yolo_marker,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_clears_the_yolo_latch_only_for_a_host_left_by_an_earlier_supervisor
 
 ### R-BWGME: A fresh conversation in the running agent
 

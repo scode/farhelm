@@ -34,9 +34,11 @@ reclaim do with agent hosts.
 
 **The lifecycle side**
 
-- R-1PMHJ: A supervisor that starts with an `agent_host` row, and owns the state directory, starts a runtime on the
-  row's recorded socket. A witnessed exit settles that launch's hold. After a permanent refusal it cannot establish
-  current liveness for Stop, Restart or a Delete requiring an ended agent (detail).
+- R-1PMHJ: Of supervisors, only the state-directory owner contacts an `agent_host` run's host or adopts the run. Reload
+  uses the confirmed socket; reload and a keyed retry use, for an unconfirmed launch, its matching launch record under
+  R-HQJ57. Confirm the verified run and resume its runtime without repeating input. A witnessed exit settles that
+  launch's hold. After a permanent refusal it cannot establish current liveness for Stop, Restart or a Delete requiring
+  an ended agent (detail).
 - R-BQ832: Restart is refused while the run cannot be carried safely (an earlier launch's host that may still run, a
   runtime unsure whether its agent runs, still connecting or replaying, or done retrying its host, an unnamed Restart
   whose run is in another conversation; detail); else it settles earlier launches' agent hosts, stops the old agent's
@@ -140,12 +142,17 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::unreadable_
 ### R-1PMHJ: Re-adoption and its evidence
 
 The row's `terminal_kind` (`agent_host`, R-GYJQN) is what tells the reload to look for an agent host rather than a
-terminal host, and the socket the row recorded is the only one it connects to: agent hosts are never scanned for a
-session. A supervisor that does not own the state directory (a handoff candidate) starts no runtime, since a connection
-would take the host over from the owner's. The evidence maps the runtime's view onto the ordinary liveness answers: an
-exit the agent reported is the agent dead with its host owned, a host nothing serves is absence, a connected runtime
-with state is the agent live, and anything else (connecting, unreadable, closed) is unattributed, which concludes
-nothing. A retried create reads the same evidence through the launch record (R-M9NRD).
+terminal host, and the confirmed socket identifies the run. If the address is empty, reload and a keyed retry use the
+session's recorded launch evidence under R-HQJ57: the record of the row's own launch generation, while that launch is
+still awaiting confirmation. The socket it names passes the socket folder check (R-9K9QQ), and its host's tag must name
+the session and that launch generation before the socket is confirmed in the row and a runtime adopts the host; the
+adopted runtime resumes from the host's checkpoint (R-650Q4), so nothing the first supervisor sent is sent again. Never
+choose a stale run on uncertain evidence, scan agent hosts for a session or repeat its prompt. A supervisor that does
+not own the state directory (a handoff candidate) starts no runtime and contacts no host, since a connection would take
+the host over from the owner's. The evidence maps the runtime's view onto the ordinary liveness answers: an exit the
+agent reported is the agent dead with its host owned, a host nothing serves is absence, a connected runtime with state
+is the agent live, and anything else (connecting, unreadable, closed) is unattributed, which concludes nothing. A
+retried create reads the same evidence through the launch record (R-M9NRD).
 
 The observer keeps a witnessed exit and its code across a reconnect. That exit settles the launch's hold wait (R-PZH2F).
 After a permanent refusal the exit says nothing about the host now answering. Stop and Restart still refuse (R-BQ832),
@@ -154,7 +161,13 @@ and the exit cannot satisfy Delete's ended-agent guard (R-JGQCF).
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_launch_record_round_trips_and_refuses_other_formats,
-test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_adopts_an_unconfirmed_launch_without_repeating_its_prompt,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_never_takes_another_launchs_host_for_an_unconfirmed_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_adopts_an_unconfirmed_launch_once_its_socket_folder_passes,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_adopts_an_unconfirmed_launch_its_scope_already_settled,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_launch_whose_confirmation_fails_is_confirmed_at_the_next_start,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_adopts_its_launch_when_the_confirmation_cannot_be_written
 
 ### R-BQ832: Restart
 

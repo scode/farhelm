@@ -18,11 +18,6 @@ consequences.
   paths carried on the permission request (and snapshots can trim referenced tool calls), hiding part of what the user
   approves. A mid-turn send can leave an earlier diff on screen when approving changed work.
 
-- [`trailing-direct-agent-reload-skips-launch-records.md`](trailing-direct-agent-reload-skips-launch-records.md) —
-  Supervisor reload never checks agent-host launch records when the stored host address is empty, stranding live
-  direct-agent hosts across crashes, keyed retries, or ambiguous restarts until a later Restart kills them (borderline
-  `highest`/`high`).
-
 - [`trailing-direct-agent-delete-skips-recorded-hosts.md`](trailing-direct-agent-delete-skips-recorded-hosts.md) —
   Delete preflight and consent guards skip agent-host launch records, letting a guarded Delete kill a live leftover
   direct agent unasked and letting a Delete that must refuse on a bad record destroy tabs, uploads, and processes first.

@@ -425,7 +425,9 @@ has adopted every host the sessions account for and settled the reservations, an
 create, tab operation or Delete runs beside it, and a client that sees the socket sees a state directory already
 reclaimed, within what the budget allowed (R-S9BVK). The spawn fence is held as the reload's scan holds it. The
 agent-host reclaim (R-45HRB) runs at the same point, concurrently, after the reload has started a runtime for every
-`agent_host` row.
+`agent_host` row with a confirmed address, and for an unconfirmed launch whose own-generation host it verified through
+its launch record (R-1PMHJ). A host the reload left unadopted is left by the reclaim when its tag names a known session,
+of any generation, or cannot be read (R-45HRB).
 
 enforced_by: review
 
