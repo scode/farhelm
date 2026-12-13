@@ -677,6 +677,10 @@ retired: R-ZP6WB
 - undated (R-69EG5, R-5ZTSZ, R-NGMQG, R-FKDYP): recorded as a maintainer-confirmed decision that a viewer's state after
   a failed Delete may be either reconnected or detached, with the cleanup failure kept visible and no agent restarted;
   source: P0681.1, P0681.2, P0681.3
+- 2026-12-12 (R-2PHC8): narrowed the known-gap note on Replace with's pre-create check after `safe-session-replacement`
+  made single Replace refuse a visibly mismatched failed run before creating the replacement, while unseen shell tabs
+  and changes during creation still leave both sessions running; source: maintainer review of the
+  `safe-session-replacement` plan
 
 ## Restart and resume
 
