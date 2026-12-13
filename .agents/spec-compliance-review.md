@@ -84,7 +84,7 @@ version of a file than the one under review).
 
 ## Fan-out over shards
 
-When a routing command's must-read set is over one reviewer's target (about 100,000 tokens), `scripts/spec-for` warns,
+When a routing command's must-read set is over one reviewer's target (about 65,000 tokens), `scripts/spec-for` warns,
 splits it into shards of whole concerns, and prints a SHARDS block after the totals (JSON `shards`). A concern is a
 component and the product parts and shared contracts most of its code serves, so the rules about one piece of the
 product reach one reviewer; every shard also carries the root files. There is no fallback to reading less: the caller
