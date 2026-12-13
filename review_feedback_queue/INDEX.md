@@ -515,10 +515,6 @@ consequences.
   checklist and the text input's module docs still describe the removed agent-login editor and Subscription mode, and
   cite deleted tests.
 
-- [`trailing-spec-text-gui-modules.md`](trailing-spec-text-gui-modules.md) — GUI module rules that misstate the code:
-  R-12H9H's closed list of waiting readers, R-VKBN0's create keys, R-BH250's template reread, R-AH1B8's Delete report,
-  R-RY5HT's key kinds and others (about 8 items).
-
 - [`trailing-spec-text-protocol-and-cli.md`](trailing-spec-text-protocol-and-cli.md) — Protocol and CLI rules that
   misstate the code: R-FTXSA says every spawn waits for the user, R-DT3KE omits the release mark's second job, and stale
   counts and pointers (about 6 items).

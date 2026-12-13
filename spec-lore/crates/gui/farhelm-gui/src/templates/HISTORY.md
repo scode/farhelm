@@ -41,3 +41,16 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   control, settling the open question between P0130.4 and I0860.5; the code still hands it to the closest remaining
   launcher control; source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no
   product judgment
+
+## Retired old-app rules
+
+- 2026-12-13 (R-BH250, R-AH1B8): retired two rules that described the old app. R-BH250 had the launcher reread templates
+  when it opened and whenever the Templates dialog closed; the desktop app reads the pushed templates from the store
+  instead, for its direct shortcuts (R-8WRYM) and for the launcher's `tl:` list alike. R-AH1B8 was the old app's
+  accepted gap for a template Delete with no usable reply, which reported that deletion may have happened; the desktop
+  app has no such reply path, since a broken channel resets the whole window (R-B403W, R-SWM7Z); source: triage outcome
+  `trailing-spec-text-gui-modules.md`, carried by the `spec-text-accuracy` plan.
+
+retired: R-BH250
+
+retired: R-AH1B8

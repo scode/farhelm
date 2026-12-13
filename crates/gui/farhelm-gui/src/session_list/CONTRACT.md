@@ -79,9 +79,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   no paging, cursors or incremental listing, though only the rows near the view are built (R-WA74T).
 - R-FPE95: Assistive technology and the test bridge see only the session-list rows currently built, those in view and a
   few beyond; every other row is reachable by scrolling.
-- R-12H9H: A blocked session reads as waiting only through `SessionRow::effectively_waiting` on the status surfaces
-  (list in detail); lifecycle guards (Restart's working question R-ZHVGQ, Replace, Delete, Suspend) read the raw
-  supervisor status, so a blocked mark never counts there.
+- R-12H9H: A blocked session reads as waiting through `SessionRow::effectively_waiting` on the status surfaces and
+  attention-signal checks (list in detail); lifecycle guards (Restart's working question R-ZHVGQ, Replace, Delete,
+  Suspend) read the raw supervisor status, so a blocked mark never counts there.
 - R-B7W3Y: The `switch` signal is sent only from the user's own switch, only while the window is active, and only for a
   row that reads as waiting; it is best effort on the UI channel's unordered lane.
 - R-Y97EV: When a session's locality is unknown, its row's host-mark slot stays blank.
@@ -103,8 +103,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 
 **Checkout trash**
 
-- R-GV0F6: Trash notices arrive through the pushed `Notices` collection; the trash mounts no timer or channel of its
-  own; changes made through another helm are noticed on first connection, on reconnect, or when the dialog opens.
+- R-GV0F6: Trash notices arrive through the pushed `Notices` collection with no idle polling timer or channel of their
+  own (active removal rechecks use R-63DS4's 3 s timer); changes made through another helm are noticed on first
+  connection, on reconnect, or when the dialog opens.
 - R-MM3BQ: The archive cue's row outline flies into the trash can before the wiggle (R-TC7V5); the desktop app does not
   draw the flight yet (known gap).
 - R-63DS4: A host whose last good listing says `removing` is reread every 3 s until it says otherwise, a failed read
@@ -171,16 +172,20 @@ enforced_by: review
 
 ### R-12H9H: Status surfaces read effective waiting; lifecycle guards read the raw status
 
-Beyond R-3N5WK: The surfaces that ask `effectively_waiting`, and nothing else does:
+Beyond R-3N5WK: In the desktop app, the callers that ask `effectively_waiting` are four status surfaces and two
+attention-signal checks:
 
 - the row's live mark (`status::live` in `status.rs`), which every surface that draws a status asks, the collapsed
   group's mark included;
 - a mute's bell after the title (`after_title` in `mute.rs`);
 - the local status filter (`Status::shows` in `filters.rs`), which must agree with the helm's;
 - the status the sounds' owner hands the sound rules (`crates/gui/farhelm-gui/src/sounds/owner.rs`; the rules themselves
-  are unchanged).
+  are unchanged);
+- the switch signal's attention check (R-B7W3Y, in `selection.rs`) and the interaction signal's (R-0Y33Y, in
+  `session_pane.rs`).
 
-A blocked agent that its supervisor reports working therefore still gets Restart's question.
+Lifecycle guards read the raw supervisor status, so a blocked agent that its supervisor reports working still gets
+Restart's question.
 
 enforced_by: test:blocked_tests.rs::a_blocked_live_or_unclassified_row_draws_the_waiting_mark,
 test:blocked_tests.rs::a_muted_blocked_row_keeps_its_red_dot_with_the_bell_after_its_title,
@@ -253,10 +258,10 @@ enforced_by: test:attention/tests.rs::environment_phases_have_their_rows_and_rou
 
 ### R-GV0F6: Trash notices come through pushed Notices
 
-Trash notices arrive in the helm's pushed `Notices` collection like every other notice, so no timer or channel of the
-trash's own is mounted. Changes made through another helm are noticed when the window first sees a host's connection, on
-reconnect, or when the dialog opens and measures every connected host (`sync` and `open` in
-`crates/gui/farhelm-gui/src/trash.rs`).
+Trash notices arrive in the helm's pushed `Notices` collection like every other notice, so no channel or idle polling
+timer of the trash's own is mounted (only a host actively reporting `removing` is rechecked every 3 s under R-63DS4).
+Changes made through another helm are noticed when the window first sees a host's connection, on reconnect, or when the
+dialog opens and measures every connected host (`sync` and `open` in `crates/gui/farhelm-gui/src/trash.rs`).
 
 enforced_by: test:crates/gui/farhelm-gui/src/trash/tests.rs::reads_follow_each_hosts_connection_and_trash_epoch_only
 

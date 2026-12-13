@@ -311,9 +311,9 @@ fn mark_ranges(presentation: &str, mut chosen: Vec<usize>) -> Vec<Range<usize>> 
     ranges
 }
 
-/// The spelling of one identity character: itself for printable ASCII other than `<`, `(` and `)`, else its escape.
-/// Every raw character has exactly one token, which is what lets an abbreviation cut between tokens without ever
-/// splitting an escape.
+/// The spelling of one identity character: itself for visible (graphic) ASCII other than `<`, `(` and `)`, else its
+/// escape, so a space is escaped too. Every raw character has exactly one token, which is what lets an abbreviation
+/// cut between tokens without ever splitting an escape.
 fn identity_token(ch: char) -> String {
     if ch.is_ascii_graphic() && !matches!(ch, '<' | '(' | ')') {
         ch.to_string()

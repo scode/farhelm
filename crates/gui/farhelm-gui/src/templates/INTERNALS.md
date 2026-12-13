@@ -131,7 +131,6 @@ in the root parts `templates` and `templates-quick-launch`.
 - R-QXHSW: Save keeps the selected editor and refreshes its baseline; duplicate opens an unsaved copy with a free name.
 - R-5ETNV: Duplicate's suggested name keeps the 128-byte template name cap and the collision search.
 - R-MFVYP: Templates editor writes are serialized and disable navigation until their outcome is known.
-- R-BH250: The launcher reads templates when it opens and again whenever the Templates dialog closes.
 
 ## Rules
 
@@ -582,10 +581,3 @@ enforced_by: test:fields_tests.rs::duplicate_names_are_free_unspaced_and_fit_the
 ### R-MFVYP: Editor writes are serialized
 
 enforced_by: test:editor_tests.rs::an_edit_while_saving_changes_nothing
-
-### R-BH250: The launcher rereads templates when Templates closes
-
-The launcher reads templates when it opens and again whenever the Templates dialog closes, using the existing revision
-bump and focus return.
-
-enforced_by: review

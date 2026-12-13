@@ -358,8 +358,11 @@ review
 
 ### R-RY5HT: Typed keys
 
-The key kinds: a session, a host, a template, the preferences, or a launch or a host being added, neither of which has
-its ID yet. A host and a session that share an ID string stay independent.
+The key kinds cover sessions, session groups (and new-group creation), hosts, templates, preferences, pending launches
+and host adds (numbered, since neither has its ID yet), a session's tunnels, individual terminal tabs, approval
+requests, feedback submission, a host's trash, credentials, custom agents, and recipes. Keeping independent work
+(tunnels, tabs, trash) on separate key kinds prevents it from blocking session or host lifecycle actions, and keys of
+different kinds sharing an ID string stay independent.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::work_on_a_host_and_a_template_keeps_its_own_busy_state_and_refusal,
