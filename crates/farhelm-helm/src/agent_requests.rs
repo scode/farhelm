@@ -2784,8 +2784,9 @@ fn inherited_spawn_resolution(
     })
 }
 
-/// Everything an agent's new session would be, for the approval card and
-/// the YOLO rule.
+/// The resolved launch and its context for the approval card and YOLO rule.
+/// A named start travels separately so the guard checks the reusable command
+/// while the card shows exactly what this invocation runs.
 struct LaunchApproval {
     /// The exact message this card approves, separate from reusable commands.
     prompt: Option<String>,
@@ -2802,19 +2803,6 @@ struct LaunchApproval {
     launch: farhelm_proto::SessionLaunch,
     agent_wrapper_supplied: bool,
     source: Option<farhelm_proto::approvals::ApprovalSession>,
-}
-
-/// Show the exact one-time argv under review while keeping the stored launch reusable.
-fn launch_for_approval(
-    mut launch: farhelm_proto::SessionLaunch,
-    named_start: Option<&farhelm_proto::NamedConversationStart>,
-) -> farhelm_proto::SessionLaunch {
-    if let (Some(named), farhelm_proto::SessionLaunch::Agent { start, .. }) =
-        (named_start, &mut launch)
-    {
-        start.clone_from(&named.argv);
-    }
-    launch
 }
 
 /// Retain the host connection observed at approval and any explicit wrapper consent through dispatch.
@@ -2868,12 +2856,30 @@ async fn approve_launch(
         cwd,
         repo,
         title,
-        launch: approved_launch,
+        launch: mut approved_launch,
         source,
         ..
     } = approval;
-    let approved_launch = launch_for_approval(approved_launch, named_start);
-    let action = if wrapper_card {
+    let action = if let Some(named) = named_start {
+        // Only the card gets the one-time argv in its launch. The supervisor
+        // gets the reusable launch and the named start separately. A direct
+        // agent gets the selector over its protocol, so argv alone can hide it.
+        if let farhelm_proto::SessionLaunch::Agent { start, .. } = &mut approved_launch {
+            start.clone_from(&named.argv);
+        }
+        ApprovalAction::LaunchWithConversation {
+            conversation: named.conversation.clone(),
+            agent_wrapper: wrapper_card,
+            prompt,
+            verb,
+            host_name,
+            cwd,
+            repo,
+            title,
+            launch: approved_launch,
+            source,
+        }
+    } else if wrapper_card {
         ApprovalAction::LaunchWithAgentWrapper {
             prompt,
             verb,
@@ -12695,6 +12701,170 @@ mod tests {
                 .unwrap()
                 .contains("--literal")
         );
+    }
+
+    /// An agent can send a first message into existing history even when the
+    /// command looks like a fresh start. Every named card must show exactly
+    /// the selector and message sent to the supervisor, keep the wrapper's
+    /// direct Allow, and be unreadable by a window that could hide the target.
+    #[farhelm_testtrace::test]
+    async fn named_launch_cards_show_and_dispatch_the_same_conversation() {
+        use LaunchVerb::{Create, Spawn};
+        use farhelm_proto::LaunchHarness::{AntigravityAcp, Codex};
+        use farhelm_proto::launcher::{TemplateDestination, TemplateFields};
+        use farhelm_proto::{ControlMsg, LaunchPermission, SpawnPlacement};
+
+        // An older window accepts extra fields on any launch kind it knows.
+        #[derive(serde::Deserialize)]
+        #[serde(tag = "kind", rename_all = "snake_case")]
+        enum OlderAction {
+            Launch {},
+            LaunchWithPrompt {},
+            LaunchWithAgentWrapper {},
+            LaunchEnvironment {},
+        }
+
+        const ID: &str = "design-review-123";
+        const MESSAGE: Option<&str> = Some("Check the changes\n--literal");
+        for (agent, verb, prompt, wrapped) in [
+            (AntigravityAcp, Create, None, false),
+            (AntigravityAcp, Spawn, MESSAGE, false),
+            (AntigravityAcp, Create, None, true),
+            (AntigravityAcp, Spawn, MESSAGE, true),
+            // A terminal agent also shows the selector in its command.
+            (Codex, Create, None, false),
+        ] {
+            let target = session("target", 2);
+            let (client, peer) = tokio::io::duplex(64 * 1024);
+            let (observed, stop, responder) = own_host_matrix_peer(peer, target.clone());
+            let (h, local, remote) =
+                own_host_matrix_fleet(client, target, session("source", 3)).await;
+            let spawned = verb == Spawn;
+            let asker = if spawned { remote } else { local };
+            h.store
+                .set_yolo_without_asking(remote, false)
+                .await
+                .unwrap();
+            // Give the agent every ordinary command permission in the wrapper
+            // cases. Only the wrapper rule can make those requests wait.
+            h.store
+                .set_commands_without_asking(asker, wrapped)
+                .await
+                .unwrap();
+            assert!(!host_row(&h, remote).await.unwrap().yolo_without_asking);
+            assert_eq!(
+                host_row(&h, asker).await.unwrap().commands_without_asking,
+                wrapped
+            );
+
+            let request = AgentVerb::Create {
+                conversation: Some(ID.into()),
+                host: (!spawned).then(|| "user@builder".into()),
+                templates: vec![],
+                edits: TemplateFields {
+                    agent: Some(agent),
+                    permissions: Some(Some(LaunchPermission::Guarded)),
+                    wrapper_prefix: wrapped
+                        .then(|| Some(vec!["with-endpoint".into(), "--".into()])),
+                    prompt: prompt.map(str::to_owned),
+                    destination: Some(TemplateDestination::Folder("/work".into())),
+                    ..Default::default()
+                },
+                intent_key: None,
+                confirm_yolo: false,
+                spawn: spawned.then(SpawnPlacement::default),
+            };
+            let _gui = h.manager.ui_seat().hold();
+            let handler = HelmAgentRequests::for_state(&h.state);
+            let origin = origin_of(&h, asker);
+            let mut task =
+                tokio::spawn(async move { handler.handle(origin, "asker", request).await });
+            let card = await_card_or_outcome(&h, &mut task).await;
+            let wire = serde_json::to_value(&card.action).unwrap();
+            assert_eq!(wire["kind"], "launch_with_conversation");
+            // With only the old tag restored, the same decoder would offer
+            // approval while silently ignoring the conversation.
+            let old_kind = match (wrapped, prompt) {
+                (true, _) => "launch_with_agent_wrapper",
+                (false, Some(_)) => "launch_with_prompt",
+                (false, None) => "launch",
+            };
+            let mut old_card = wire.clone();
+            old_card["kind"] = old_kind.into();
+            serde_json::from_value::<OlderAction>(old_card).expect("known launch kind");
+            assert!(serde_json::from_value::<OlderAction>(wire.clone()).is_err());
+            assert_eq!(
+                serde_json::from_value::<ApprovalAction>(wire).unwrap(),
+                card.action
+            );
+            let ApprovalAction::LaunchWithConversation {
+                verb: shown_verb,
+                conversation,
+                prompt: shown_prompt,
+                launch,
+                ..
+            } = &card.action
+            else {
+                panic!("expected a named launch, got {:?}", card.action);
+            };
+            assert_eq!(*shown_verb, verb);
+            assert_eq!(conversation, ID);
+            assert_eq!(shown_prompt.as_deref(), prompt);
+            assert_eq!(card.action.requires_direct_allow(), wrapped);
+            assert_eq!(card.own_host_session_action, spawned && !wrapped);
+            if wrapped {
+                assert_eq!(
+                    answer_card(&h, "always_allow").await,
+                    axum::http::StatusCode::CONFLICT
+                );
+            }
+            assert!(
+                observed.lock().unwrap().is_empty(),
+                "no create before Allow"
+            );
+            assert_eq!(
+                answer_card(&h, "allow").await,
+                axum::http::StatusCode::NO_CONTENT
+            );
+            let outcome = tokio::time::timeout(RESPONDER_JOIN_BUDGET, task)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                matches!(
+                    outcome,
+                    AgentOutcome::Ok {
+                        reply: AgentReply::Created { .. }
+                    }
+                ),
+                "{outcome:?}"
+            );
+            stop.send(())
+                .expect("peer stayed connected through the create");
+            join_responder(responder, &outcome).await;
+
+            let sent = observed.lock().unwrap();
+            let [
+                ControlMsg::CreateSession {
+                    named_start: Some(named),
+                    launch: Some(reusable),
+                    prompt: sent_prompt,
+                    ..
+                },
+            ] = sent.as_slice()
+            else {
+                panic!("expected one named create, got {sent:?}");
+            };
+            assert_eq!(&named.conversation, conversation);
+            assert_eq!(named.argv, launch.start_argv().unwrap());
+            if reusable.resumable_without_cli_template() {
+                assert_eq!(launch, reusable);
+            } else {
+                assert!(named.argv.contains(conversation));
+            }
+            assert_eq!(sent_prompt, shown_prompt);
+            assert!(!serde_json::to_string(reusable).unwrap().contains(ID));
+        }
     }
 
     /// A pending checkout accepted while the host was permissive has no

@@ -277,12 +277,14 @@ test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_i
 ### R-2ZY9Q: What a scroll stop is
 
 Scroll stops take the region role, the inset focus ring and the scroll keys (unmodified Up, Down, Page Up, Page Down,
-Space, Home and End). They count as text fields for macOS's Tab reach, so plain Tab reaches them whatever the Keyboard
-navigation setting.
+Space, Home and End). A stop that scrolls sideways (`scroll_stop_on_axis`, for a line too wide to show) also takes Left
+and Right, and its other scroll keys move it sideways. They count as text fields for macOS's Tab reach, so plain Tab
+reaches them whatever the Keyboard navigation setting.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::the_scroll_keys_scroll_a_dialog_body_through_its_stop,
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_is_a_tab_stop_with_its_role_and_every_scroll_key_scrolls_it,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_named_launch_draws_and_names_the_escaped_conversation,
 review
 
 ### R-PQ114: Built on the focus stop

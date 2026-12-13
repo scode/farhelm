@@ -115,11 +115,9 @@ honesty'). hosts/CONTRACT.md:5 `implements` lists hosts-ui, hosts-connection, ho
 keyboard-focus, desktop-chrome-and-ui, environments-recipes and agent-cli-launch, but not security.
 `spec-for --part security` lists crates/gui/farhelm-gui and components as the GUI implementers, not hosts.
 `spec-for check` warns about this (phase.rs, phase/tests.rs and hosts/tests.rs cite rules of part security, which hosts
-does not implement). The same holds less sharply for approvals: approvals/card.rs and host_add.rs use
-`HostText::identity` for compared IDs under R-B9RH8, and approvals/CONTRACT.md:5 also omits security. Mitigation: hosts
-depends on components, whose summary carries R-9KBGZ (the identity spelling), so a hosts reviewer still meets the
-mechanism, but not the product promise or its adopt-prompt example. Fix: add `security` to hosts' implements, and
-consider adding it to approvals'.
+does not implement). Mitigation: hosts depends on components, whose summary carries R-9KBGZ (the identity spelling), so
+a hosts reviewer still meets the mechanism, but not the product promise or its adopt-prompt example. Fix: add `security`
+to hosts' implements.
 
 Reviewer's suggested bucket: other. This is a routing and under-declaration defect around an anti-spoofing promise; no
 behavior is wrong today. It would be high only if the triager weighs a missed security-part routing more heavily.
@@ -130,11 +128,11 @@ proposed_drop: none.
 
 possible_cover: the spec-for check warnings already print this; nothing else known.
 
-### Three m01 module manifests still under-declare `depends`
+### Two m01 module manifests still under-declare `depends`
 
 Reviewer record `m01/f3` (finding, narrowed); location: crates/gui/farhelm-gui/src/focus/CONTRACT.md:3.
 
-Title: Three m01 module manifests still under-declare `depends`. This is the same defect class as known finding m03/f1,
+Title: Two m01 module manifests still under-declare `depends`. This is the same defect class as known finding m03/f1,
 but in different modules (m01's), so it is not a restatement. Reviewed commit: 0707b8918569d7e6cbfe7be26310413179fc1784
 (resulting manifests; the lists were set in 90ee3215ad). TLDR: The spec routing tool gives a module's reviewer the
 summaries of the modules it declares it depends on. Several GUI modules call into modules they do not declare. A
@@ -145,15 +143,14 @@ owners as reported by `spec-for --json <path>`):
   module); actions.rs:501 `crate::settings::SEARCH_CONTEXT` (actions.rs is owned by focus; settings module).
 - desktop (desktop/CONTRACT.md:3, lacks session_list): help_menu.rs:64
   `use crate::session_list::host_rail::expansion::Expansion`.
-- approvals (approvals/CONTRACT.md:3, lacks settings): approvals/model.rs:30
-  `use crate::environment_ui::{AgentLaunchPlace, ProviderUi}` (environment_ui.rs is owned by the settings module). These
-  are code references, not doc links; the doc-only links I found are excluded (host_text.rs:329 to prompt,
-  text_input.rs:405 to drafts). Method: a read-only script listed `crate::X` references in each module's non-test files,
-  outside `#[cfg(test)] mod` blocks, and mapped each X to its owner with spec-for; each hit was then read by hand.
-  Harness has none. Fix: add the missing modules to each `depends` list. Suggested bucket: other. This is routing and
-  manifest honesty; no runtime behavior is wrong. Confidence: confirmed (each import line read). proposed_drop: none.
-  possible_cover: m03/f1 is the same defect class for the terminal and store manifests. It does not name these modules,
-  so a combined fix might cover both.
+
+These are code references, not doc links; the doc-only links I found are excluded (host_text.rs:329 to prompt,
+text_input.rs:405 to drafts). Method: a read-only script listed `crate::X` references in each module's non-test files,
+outside `#[cfg(test)] mod` blocks, and mapped each X to its owner with spec-for; each hit was then read by hand. Harness
+has none. Fix: add the missing modules to each `depends` list. Suggested bucket: other. This is routing and manifest
+honesty; no runtime behavior is wrong. Confidence: confirmed (each import line read). proposed_drop: none.
+possible_cover: m03/f1 is the same defect class for the terminal and store manifests. It does not name these modules, so
+a combined fix might cover both.
 
 ### The grid model under-declares `implements`. Its `tunnel_port` is where R-RN9SB's address list lives, but it does not list open-url-and-tunnels. Its `depends` also omits farhelm-proto's crate-level text module.
 
@@ -964,22 +961,6 @@ Routing also misses rules for launch comparisons, retired agents, Restart, slash
 From the trailing review through `f677bd92` (run `f187755b-4a23-460b-8dec-d25b17040ee8`, Codex `gpt-6.3-astra`, high
 effort). Source and contract analysis only.
 
-### The Mac-only tunnel offer depends on an undeclared platform type
-
-Reviewer `link/l19`, log line 49, reviewed `dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f`.
-
-Location — `crates/gui/farhelm-gui/src/approvals/CONTRACT.md:3`
-
-TLDR: Changing the desktop platform definitions can miss review of which users see the tunnel option on approval cards.
-
-Details: crates/gui/farhelm-gui/src/approvals/tunnel.rs:31,44-49 takes farhelm_input_mapping::Platform directly to
-enforce the Mac-only offer under R-34JY5. crates/gui/farhelm-input-mapping/src/keys.rs:60 declares that type. The
-approvals manifest at line 3 omits crates/gui/farhelm-input-mapping. Add it to depends and check the reverse routing.
-
-Bucket other, confirmed by source. Caveat and possible_cover: pre-existing dependency in the touched module, not a
-platform behavior regression. .agents/spec-compliance-review.md:196-202 requires checking “the dependencies it uses”.
-proposed_drop: false.
-
 ### The layer manager’s tunnel warning is absent from tunnel routing
 
 Reviewer `link/l21`, log line 48, reviewed `dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f`.
@@ -997,24 +978,6 @@ omits open-url-and-tunnels. Add that part and check routing from the product pro
 Bucket other. Confirmed by source, a spec routing omission only. Caveat and possible_cover: approvals asks for the
 raised layer, but layers determines actual visibility and hit ownership, meeting
 .agents/spec-compliance-review.md:196-202 “can change whether the part's promises hold”. proposed_drop: false.
-
-### Security routing misses the tunnel approval card’s destination display
-
-Reviewer `link/l22`, log line 52, reviewed `dc85cbfa94dfcf70f84d07ac64f0e30f84d6358f`.
-
-Location — `crates/gui/farhelm-gui/src/approvals/CONTRACT.md:5`
-
-TLDR: Review of changes to how remote text is shown can miss the card on which a user approves opening a remote address.
-
-Details: crates/gui/farhelm-gui/src/approvals/model.rs:393-403 decides the URL and site facts for OpenUrl and 1217-1225
-its tunnel option. The same module's region.rs:377 and tunnel.rs:151 route that approval.
-
-R-07RYQ (CONTRACT/security.md:107-108,380-388) applies “wherever the text appears and however it reached the helm”. The
-approvals manifest at line 5 does not declare security, though it decides how to present those agent-supplied facts. Add
-security to implements and check product-only routing as required by .agents/spec-compliance-review.md:196-202.
-
-Bucket other. Confirmed source only, no current escaping violation claimed. Caveat and possible_cover: pre-existing
-omission in a touched module, distinct from actual rendering. proposed_drop: false.
 
 ### Approval rules omit the helm compiler that decides whether copied commands match
 

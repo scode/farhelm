@@ -223,6 +223,26 @@ pub enum ApprovalAction {
         source: Option<ApprovalSession>,
         prompt: Option<String>,
     },
+    /// Every named start uses this tag, including one with a first message
+    /// or a wrapper. A direct agent's start command alone looks just like
+    /// a fresh start. See R-Q6W9B and R-PQBQ7 for compatibility with older
+    /// windows.
+    LaunchWithConversation {
+        verb: LaunchVerb,
+        host_name: String,
+        cwd: String,
+        repo: Option<String>,
+        title: Option<String>,
+        /// The command for this start, including any one-time arguments.
+        launch: SessionLaunch,
+        source: Option<ApprovalSession>,
+        /// Show the full selector separately even when it also appears in argv.
+        conversation: String,
+        prompt: Option<String>,
+        /// True when the agent's wrapper needs its own Allow on this host.
+        /// The presence of a wrapper in the command alone can't tell us that.
+        agent_wrapper: bool,
+    },
     /// A new session in a NEW disposable environment: `farhelm agent create
     /// --recipe`, a create applying a recipe template, or `farhelm agent clone`
     /// of a sandbox or container session (`CONTRACT/agent-cli-environments.md`).
@@ -369,6 +389,7 @@ impl ApprovalAction {
     pub fn requires_direct_allow(&self) -> bool {
         match self {
             Self::LaunchWithAgentWrapper { .. } => true,
+            Self::LaunchWithConversation { agent_wrapper, .. } => *agent_wrapper,
             // A new machine, and for Tensorlake a bill: the user's own
             // creation confirmation, which no host setting stands in for.
             Self::LaunchEnvironment { .. } => true,

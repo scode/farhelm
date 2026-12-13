@@ -20,9 +20,9 @@ use std::rc::Rc;
 
 use farhelm_proto::approvals::ApprovalAnswer;
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled, Window, div, point,
-    prelude::FluentBuilder as _, px, svg,
+    AnyElement, App, Axis, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled, Window,
+    div, prelude::FluentBuilder as _, px, svg,
 };
 
 use super::model::{
@@ -32,7 +32,8 @@ use super::model::{
 };
 use crate::assets;
 use crate::components::{
-    Button, HoverHelp, Ring, ScrollBox, StatusMark, Tier, copy_button, focus_stop, scroll_handle,
+    Button, HoverHelp, Ring, ScrollBox, StatusMark, Tier, copy_button, scroll_handle,
+    scroll_stop_on_axis,
 };
 use crate::focus;
 use crate::host_text::{self, HostSentence, HostText};
@@ -121,8 +122,7 @@ pub fn card(card: &Card, state: &CardState, on_answer: OnAnswer, cx: &App) -> An
     let facts = div().flex().flex_col().flex_none().gap(px(5.)).children(
         card.facts
             .iter()
-            .enumerate()
-            .map(|(index, fact)| row(card, index, fact, narrow, palette)),
+            .map(|fact| row(card, fact, narrow, palette)),
     );
     let boxes = card
         .boxes
@@ -386,16 +386,13 @@ fn from_line(
 // ---- Facts -----------------------------------------------------------------------------------------------------------
 
 /// One labelled fact (`.approval-card-row`): the label in its column, or above the value in a narrow card.
-fn row(card: &Card, index: usize, fact: &Fact, narrow: bool, palette: &Palette) -> AnyElement {
+fn row(card: &Card, fact: &Fact, narrow: bool, palette: &Palette) -> AnyElement {
     let label = div()
         .flex_none()
         .when(!narrow, |label| label.w(LABEL_WIDTH))
         .text_color(theme::color(palette.fg_dim))
         .child(fact.label());
-    let value = div()
-        .flex_1()
-        .min_w_0()
-        .child(value(card, index, fact, palette));
+    let value = div().flex_1().min_w_0().child(value(card, fact, palette));
     div()
         .flex()
         .when(narrow, |row| row.flex_col().gap(px(2.)))
@@ -407,17 +404,17 @@ fn row(card: &Card, index: usize, fact: &Fact, narrow: bool, palette: &Palette) 
 }
 
 /// A fact's value, laid out as its shape says.
-fn value(card: &Card, index: usize, fact: &Fact, palette: &Palette) -> AnyElement {
-    let id = SharedString::from(format!("approval-{}-fact-{index}", card.id));
+fn value(card: &Card, fact: &Fact, palette: &Palette) -> AnyElement {
+    let id = SharedString::from(format!("approval-{}-fact-{}", card.id, fact.key()));
     let line = |value| FactLine {
         id: id.clone(),
         label: fact.label().into(),
         value,
     };
-    let identity = |raw: &str| line(host_text::element(&HostText::identity(raw)));
+    let identity = |raw: &str| line(HostText::identity(raw));
     match fact {
         Fact::Value(_, text) => match fact.shape() {
-            Shape::OneLine => line(host_text::element(text)).into_any_element(),
+            Shape::OneLine => line(text.clone()).into_any_element(),
             Shape::WrappedMono => host_text::element(text)
                 .font_family(assets::TERMINAL_FONT)
                 .into_any_element(),
@@ -456,17 +453,24 @@ fn value(card: &Card, index: usize, fact: &Fact, palette: &Palette) -> AnyElemen
     }
 }
 
-/// A clipped approval value gets its own named tab stop. The frame keeps the focus ring outside the moving content.
+/// One-line facts expose their full escaped value to assistive technology. When the value overflows, the
+/// surrounding frame gets a named tab stop and keeps the focus ring outside the moving content.
 #[derive(IntoElement)]
 struct FactLine {
     id: SharedString,
     label: SharedString,
-    value: gpui::Div,
+    value: HostText,
 }
 
 impl RenderOnce for FactLine {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self { id, label, value } = self;
+        // As on the Permissions row, set both fields on one Label. AccessKit's Linux adapter derives the
+        // spoken name from its value. The optional scroll region has only the short field label.
+        let name = HostSentence::new(id.clone())
+            .text(format!("{label}: "))
+            .mono(&value)
+            .accessible_name();
         let scroll = scroll_handle(format!("{id}-offset"), window, cx);
         let clipped = scroll.max_offset().x > px(0.);
         let measured = scroll.clone();
@@ -483,35 +487,31 @@ impl RenderOnce for FactLine {
             .child(
                 div()
                     .id("value")
+                    .role(Role::Label)
+                    .aria_label(name.clone())
+                    .aria_value(name)
                     .flex()
                     .overflow_x_scroll()
                     .whitespace_nowrap()
                     .track_scroll(&scroll)
                     // The full value has to contribute its width to the scroll extent.
-                    .child(value.flex_none()),
+                    .child(host_text::element(&value).flex_none()),
             );
         frame.when(clipped, |frame| {
             let handle =
                 focus::control_handle(ElementId::Name(format!("{id}-focus").into()), window, cx);
-            let ring = Ring::default();
-            let frame = focus_stop(frame, &id, &handle, Role::Region, label, ring, window, cx);
-            frame.on_key_down(move |event, window, cx| {
-                if event.keystroke.modifiers.modified() {
-                    return;
-                }
-                let right = -scroll.max_offset().x;
-                let offset = scroll.offset();
-                let x = match event.keystroke.key.as_str() {
-                    "left" => offset.x + px(40.),
-                    "right" => offset.x - px(40.),
-                    "home" => px(0.),
-                    "end" => right,
-                    _ => return,
-                };
-                cx.stop_propagation();
-                scroll.set_offset(point(x.clamp(right, px(0.)), offset.y));
-                window.refresh();
-            })
+            scroll_stop_on_axis(
+                frame,
+                &id,
+                &handle,
+                &scroll,
+                Axis::Horizontal,
+                Role::Region,
+                label,
+                Ring::default(),
+                window,
+                cx,
+            )
         })
     }
 }

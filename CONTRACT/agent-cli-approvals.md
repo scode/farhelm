@@ -105,7 +105,9 @@ inside a sandbox or container in agent-cli-environments.
 
 - R-FAE6X: A card names the requesting session and its host, the action, and its target.
 - R-PQBQ7: A launch card shows the target host, the folder (or the previewed checkout directory and repository), the
-  agent and its choices or the full command and resume command, and whether it is YOLO.
+  agent and its choices or the full command and resume command, and whether it is YOLO. Every approval for a launch
+  naming a conversation, including a prompt or wrapper approval, shows the full, labelled, escaped conversation ID. A
+  window that cannot show that target cannot approve the launch.
 - R-Z7K9Q: A template write card shows the whole resulting template, command text included, and any ⚡ or number-key
   moves; a template delete card shows the template.
 - R-V4DS0: Text an agent controls is shown as labelled data, never so it could pass for Farhelm's own wording; link
@@ -177,7 +179,9 @@ inside a sandbox or container in agent-cli-environments.
 
 - R-A6DQV: A wrapper prefix from a named template is part of the composed agent command and counts as user-configured.
 - R-H87KX: On a host that asks before YOLO launches, a wrapper prefix the agent chose needs its own Allow or Deny card
-  (no Always allow), even when that host's commands run without asking.
+  (no Always allow), even when that host's commands run without asking. This covers prefixes the agent supplies in its
+  own flags or inherits from a source session through clone or `--inherit-agent`. The card shows the complete command
+  and labels the prefix as the agent's.
 - R-YT3VF: A prefix Allow satisfies the later guard checks for that launch; YOLO and command launches stay refused on
   that host.
 - R-3G11V: A host allowed to start YOLO sessions without asking has no prefix approval gate.
@@ -457,11 +461,12 @@ test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::every_kind_keeps_its_
 
 ### R-NXJE0: How card values lay out
 
-Paths, repository names, SSH destinations and session IDs stay on one line and scroll sideways within their own values.
-URLs and permission flags wrap in full. Commands, prompts, resume commands and wrapper text each get a bounded,
-keyboard-scrollable box that keeps all of their text.
+Paths, repository names, SSH destinations, session IDs and conversation IDs stay on one line and scroll sideways within
+their own values. URLs and permission flags wrap in full. Commands, prompts, resume commands and wrapper text each get a
+bounded, keyboard-scrollable box that keeps all of their text.
 
-enforced_by: test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::facts_keep_their_layout_contracts
+enforced_by: test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::facts_keep_their_layout_contracts,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::named_launch_cards_show_the_full_conversation_with_prompt_and_wrapper
 
 ### R-J2DEK: The region's size cap
 
@@ -520,9 +525,15 @@ test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::every_kind_shows_exact
 
 For a managed checkout the folder is the exact previewed directory and the source-qualified repository.
 
+The conversation ID gets its own label even when it also appears in the command. For Antigravity (ACP), the command is
+the same for a fresh start and a named start (R-JE2Q9). The ID tells you which conversation will receive the first
+message, if any (R-2Q33Z).
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_command_launch_card_shows_both_commands_and_its_claim,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::an_agent_launch_names_its_permission_in_one_line,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::named_launch_cards_show_the_full_conversation_with_prompt_and_wrapper,
+test:crates/farhelm-helm/src/agent_requests.rs::named_launch_cards_show_and_dispatch_the_same_conversation,
 test:crates/farhelm-helm/src/agent_requests.rs::template_base_checkout_names_are_previewed_before_approval_and_replayed
 
 ### R-Z7K9Q: Template write and delete cards

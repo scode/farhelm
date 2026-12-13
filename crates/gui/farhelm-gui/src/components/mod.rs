@@ -29,7 +29,7 @@
 //! before its first frame. [`scroll_stop`] is the same stop with a handle of its own plus the scroll keys, for a region
 //! that scrolls and holds nothing focusable (`scroll_box.rs` has the full account), and [`scroll_stop_on`] is that stop
 //! on a handle its caller owns, for a region that scrolls and is also where focus rests (the session pane's unavailable
-//! card). None of them draws hover help.
+//! card). [`scroll_stop_on_axis`] also serves single-line values that scroll sideways. None draws hover help.
 
 mod banner;
 mod button;
@@ -120,9 +120,9 @@ pub(crate) use warn_badge::warn_badge;
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, App, ClickEvent, Div, Edges, ElementId, FocusHandle, InteractiveElement, KeyDownEvent,
-    ParentElement, Pixels, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement,
-    Styled as _, Window, div, point, prelude::FluentBuilder as _, px,
+    Along as _, AnyView, App, Axis, ClickEvent, Div, Edges, ElementId, FocusHandle,
+    InteractiveElement, KeyDownEvent, ParentElement, Pixels, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::focus;
@@ -564,11 +564,10 @@ pub(crate) fn scroll_handle(key: String, window: &mut Window, cx: &mut App) -> S
         .clone()
 }
 
-/// WebKit's scroll by one line for an arrow key (`Scrollbar::pixelsPerLineStep`), a scroll stop's Up and Down.
+/// WebKit's scroll by one line for an arrow key (`Scrollbar::pixelsPerLineStep`).
 const LINE_STEP: Pixels = px(40.);
 
-/// WebKit's scroll by one page, as a share of the visible height (`Scrollbar::minFractionToStepWhenPaging`), a scroll
-/// stop's Page Up, Page Down and Space.
+/// WebKit's scroll by one page, as a share of the visible extent (`Scrollbar::minFractionToStepWhenPaging`).
 const PAGE_SHARE: f32 = 0.875;
 
 /// Where a focus stop draws its ring ([`focus_stop`], and so every scroll stop): `inset_x` from the stop's padding box
@@ -685,8 +684,8 @@ pub(crate) fn scroll_stop(
 /// it holds nothing focusable and its remedy can run past a short pane, so it needs the scroll keys, and it is home
 /// while it shows, so the pane must be able to make it home before its first frame (focus reaches it on that frame),
 /// which a handle kept in the stop's element state cannot do ([`focus_stop`] says why). The scroll box is the other: it
-/// hands the same handle to its hover help, which shows on keyboard focus of it. Everything else takes
-/// [`scroll_stop`], whose handle is its own.
+/// hands the same handle to its hover help, which shows on keyboard focus of it. For a single line that scrolls
+/// sideways, use [`scroll_stop_on_axis`].
 #[allow(
     clippy::too_many_arguments,
     reason = "one stop's parts, each drawn once; a struct would only repeat them"
@@ -702,6 +701,38 @@ pub(crate) fn scroll_stop_on(
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
+    scroll_stop_on_axis(
+        stop,
+        id,
+        focus,
+        scroll,
+        Axis::Vertical,
+        role,
+        label,
+        ring,
+        window,
+        cx,
+    )
+}
+
+/// The same scroll keys apply to a clipped single line as to a tall region (R-KNSJK, R-2ZY9Q).
+/// The caller picks the axis so a wide child in a vertical region can't redirect its keys.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the parts of scroll_stop_on plus the direction of scrolling"
+)]
+pub(crate) fn scroll_stop_on_axis(
+    stop: Stateful<Div>,
+    id: &SharedString,
+    focus: &FocusHandle,
+    scroll: &ScrollHandle,
+    axis: Axis,
+    role: Role,
+    label: SharedString,
+    ring: Ring,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
     let keys = scroll.clone();
     let focused = focus.clone();
     // GPUI hands a key to every element on the focused element's path, so a control inside the stop (a link in a box)
@@ -710,7 +741,7 @@ pub(crate) fn scroll_stop_on(
         if !focused.is_focused(window) {
             return;
         }
-        apply_scroll_key(event, &keys, window, cx);
+        apply_scroll_key(event, &keys, axis, window, cx);
     });
     focus_stop(stop, id, focus, role, label, ring, window, cx)
 }
@@ -741,7 +772,7 @@ pub(crate) fn scroll_from_controls(region: Stateful<Div>, scroll: &ScrollHandle)
         ) {
             return;
         }
-        apply_scroll_key(event, &keys, window, cx);
+        apply_scroll_key(event, &keys, Axis::Vertical, window, cx);
     })
 }
 
@@ -756,7 +787,7 @@ pub(crate) fn scroll_detail_page(
     if matches!(event.keystroke.key.as_str(), "pageup" | "pagedown")
         && scroll.max_offset().y > px(0.)
     {
-        apply_scroll_key(event, scroll, window, cx);
+        apply_scroll_key(event, scroll, Axis::Vertical, window, cx);
     }
 }
 
@@ -764,34 +795,34 @@ pub(crate) fn scroll_detail_page(
 fn apply_scroll_key(
     event: &KeyDownEvent,
     scroll: &ScrollHandle,
+    axis: Axis,
     window: &mut Window,
     cx: &mut App,
 ) {
-    if let Some(top) = scrolled_to(event, scroll) {
+    if let Some(to) = scrolled_to(event, scroll, axis) {
         cx.stop_propagation();
-        scroll.set_offset(point(scroll.offset().x, top));
+        scroll.set_offset(scroll.offset().apply_along(axis, |_| to));
         window.refresh();
     }
 }
 
-/// Where `event`, a key pressed on a scroll stop, puts the scrolling content's offset (zero at the top, negative
-/// further down, as GPUI counts it), within what there is to scroll; `None` for a key that does not scroll, or one
-/// pressed with a modifier. Held repeats scroll too.
-fn scrolled_to(event: &KeyDownEvent, scroll: &ScrollHandle) -> Option<Pixels> {
+/// GPUI counts from zero at the start toward a negative offset at the end. A single-line value also takes
+/// Left and Right as line steps. Held keys repeat and modified keys stay with the caller.
+fn scrolled_to(event: &KeyDownEvent, scroll: &ScrollHandle, axis: Axis) -> Option<Pixels> {
     if event.keystroke.modifiers.modified() {
         return None;
     }
-    let top = scroll.offset().y;
-    let bottom = -scroll.max_offset().y;
-    let page = scroll.bounds().size.height * PAGE_SHARE;
-    let to = match event.keystroke.key.as_str() {
-        "up" => top + LINE_STEP,
-        "down" => top - LINE_STEP,
-        "pageup" => top + page,
-        "pagedown" | "space" => top - page,
-        "home" => px(0.),
-        "end" => bottom,
+    let offset = scroll.offset().along(axis);
+    let end = -scroll.max_offset().along(axis);
+    let page = scroll.bounds().size.along(axis) * PAGE_SHARE;
+    let to = match (axis, event.keystroke.key.as_str()) {
+        (_, "up") | (Axis::Horizontal, "left") => offset + LINE_STEP,
+        (_, "down") | (Axis::Horizontal, "right") => offset - LINE_STEP,
+        (_, "pageup") => offset + page,
+        (_, "pagedown" | "space") => offset - page,
+        (_, "home") => px(0.),
+        (_, "end") => end,
         _ => return None,
     };
-    Some(to.clamp(bottom, px(0.)))
+    Some(to.clamp(end, px(0.)))
 }

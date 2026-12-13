@@ -51418,3 +51418,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   line-count gate.
 - Execution: change `ovxxukppqzqmwmlrrquxxlskmpvyoqqn`, bookmark `plan/link-and-tunnel-consent/07-accessible-warning`,
   [#5340](https://github.com/scode/farhelm/pull/5340/changes).
+
+## trailing-acp-approval-cards-hide-conversation.md
+
+- Outcome: `fix spec+code`.
+- Assessment: When an agent asks to create or spawn an Antigravity (ACP) session, a named conversation looks like a
+  fresh start. Allow can send the first prompt into existing history. Confirmed. The supervisor gets the ID separately
+  (R-JE2Q9). The helm copies only the unchanged command into all three launch cards, omitting a choice covered by
+  R-PQBQ7.
+- Decision: Identify the conversation on every approval, including when another agent starts it. Older apps that can’t
+  show the choice should decline. The maintainer requires “a gate on actual complexity”.
+- Completion criteria: Require a labelled, escaped ID under R-PQBQ7. Extend R-Q6W9B so older windows cannot approve
+  unseen targets. Test ordinary, prompt and wrapper requests without saving the selector. If execution reveals
+  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
+  drain. No line-count gate.
+- Execution: Fixed as decided. Change `upnsrxoxmuzqnmoomupuqpwuomtpuppx`, bookmark
+  `plan/agent-launch-and-mode/01-conversation-approval`, [#5316](https://github.com/scode/farhelm/pull/5316/changes).

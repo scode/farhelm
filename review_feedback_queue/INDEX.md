@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-acp-approval-cards-hide-conversation.md`](trailing-acp-approval-cards-hide-conversation.md) — Agent
-  approval cards for Antigravity (ACP) named-conversation starts omit the conversation ID, looking identical to a fresh
-  session while opening and continuing the existing conversation on Allow (borderline `highest`/`high`).
-
 - [`trailing-acp-approval-cards-hide-restart-command.md`](trailing-acp-approval-cards-hide-restart-command.md) —
   Antigravity (ACP) Launch and Restart approval cards show 'resume command: none', and Restart cards hide the actual
   command, wrapper prefix, and permission flags that will run (borderline `highest`/`high`).
@@ -573,9 +569,9 @@ consequences.
 - [`trailing-module-manifests-under-declare.md`](trailing-module-manifests-under-declare.md) — GUI, helm, supervisor and
   proto manifests omit dependencies or product parts (some guarding credential, consent, direct-agent and
   session-identity promises), so `spec-for` does not route those rules to changes there. The missing GUI dependencies in
-  m01/f3 remain in focus, desktop and approvals. The remaining m03/f1 gaps are in terminal and store. The gaps in m07/f1
-  and m07/f3 remain in Tensorlake. Routing also misses rules for launch comparisons, retired agents, Restart, slash
-  menus and tunnels.
+  m01/f3 remain in focus and desktop. The remaining m03/f1 gaps are in terminal and store. The gaps in m07/f1 and m07/f3
+  remain in Tensorlake. Routing also misses rules for launch comparisons, retired agents, Restart, slash menus and
+  tunnels.
 
 - [`trailing-startup-sweep-approval-list-incomplete.md`](trailing-startup-sweep-approval-list-incomplete.md) — The root
   rule R-7NVTN requires maintainer approval for start-up sweeps and inter-process locks and lists those approved so far,

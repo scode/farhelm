@@ -1231,6 +1231,11 @@ retired: R-A39DB
   refusing such saved IDs would have stopped the supervisor loading any of that user's sessions; source: answered on the
   maintainer's behalf 2026-12-10 by the plans landing monitor, on a block of the `directly-integrated-harnesses-acp`
   plan
+- 2026-12-12 (R-PQBQ7): the maintainer approved showing the full, labelled, escaped conversation ID on every named
+  launch approval and preventing windows that cannot show it from approving. The command alone left an Antigravity (ACP)
+  start looking like a fresh session even when the first message would go into an existing conversation. The decision
+  covers terminal agents too (`agent-launch-and-mode` plan, PR 01); source: maintainer decision 2026-12-12, on the
+  planning questions page of the `agent-launch-and-mode` plan
 
 ## Old terminals (tmux)
 

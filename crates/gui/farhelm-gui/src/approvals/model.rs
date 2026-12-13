@@ -10,10 +10,8 @@
 //! Almost every value on a card was written by the agent that asks: session titles, folders, command lines, template
 //! names. A card that read those into a sentence would let an agent write its own approval prompt, so every such value
 //! is host text ([`HostText`]) under its own label, and the only prose is this module's own labels, notes and buttons.
-//! Host names are host text too: they are the user's data relayed by the helm, not the app's words. Session IDs, a
-//! link's site and a template's host install are identities ([`Fact::Identity`], [`Fact::CopyIdentity`]), carried raw
-//! here because they are drawn in the stricter identity spelling, which spells spaces and literal escape notation
-//! distinctly so that two different references never look alike; Copy always copies the raw reference.
+//! Host names are host text too. Session and conversation IDs, a link's site and a template's host install use
+//! [`HostText::identity`] so spaces and literal escape notation look distinct. Copy takes the raw session reference.
 //!
 //! A fact's label is kept as the old app's lowercase key (`"folder"`, `"session id"`), because the key also
 //! decides how the value is laid out ([`Fact::shape`]); [`Fact::label`] gives the words the card shows. Nothing here
@@ -209,6 +207,7 @@ pub fn kind(action: &ApprovalAction) -> &'static str {
         ApprovalAction::Launch { .. } => "launch",
         ApprovalAction::LaunchWithPrompt { .. } => "launch_with_prompt",
         ApprovalAction::LaunchWithAgentWrapper { .. } => "launch_with_agent_wrapper",
+        ApprovalAction::LaunchWithConversation { .. } => "launch_with_conversation",
         ApprovalAction::LaunchEnvironment { .. } => "launch_environment",
         ApprovalAction::Rename { .. } => "rename",
         ApprovalAction::Stop { .. } => "stop",
@@ -230,6 +229,10 @@ pub fn summary(action: &ApprovalAction) -> &'static str {
     use LaunchVerb::{Clone, Create, Spawn, SpawnInherited};
     match action {
         ApprovalAction::OpenUrl { .. } => "Open a link in your browser",
+        // Only create and ordinary spawn accept a conversation ID (R-HQ0R3). Both start a new session.
+        ApprovalAction::LaunchWithConversation { .. } => {
+            "Start a new session in an existing conversation"
+        }
         ApprovalAction::Launch { verb, .. }
         | ApprovalAction::LaunchWithPrompt { verb, .. }
         | ApprovalAction::LaunchWithAgentWrapper { verb, .. } => match verb {
@@ -311,17 +314,28 @@ pub enum Shape {
 }
 
 impl Fact {
+    /// Each one-line field on a card needs a distinct key. Its focus and scroll offset follow that key even
+    /// when a neighboring field appears or its display label changes (R-SAMRN).
+    pub(super) fn key(&self) -> &'static str {
+        match self {
+            Fact::Box(key, _)
+            | Fact::Value(key, _)
+            | Fact::Words(key, _)
+            | Fact::Identity(key, _)
+            | Fact::CopyIdentity(key, _) => key,
+            Fact::Permission(_) => "permissions",
+        }
+    }
+
     /// The label the card shows: the key in sentence case, with the requester's and the new session's redundant
     /// context dropped; a box's label keeps every word.
     pub fn label(&self) -> String {
-        match self {
-            Fact::Box(key, _) => sentence_case(key),
-            Fact::Value(key, _)
-            | Fact::Words(key, _)
-            | Fact::Identity(key, _)
-            | Fact::CopyIdentity(key, _) => sentence_case(compact(key)),
-            Fact::Permission(_) => "Permissions".to_owned(),
-        }
+        let key = self.key();
+        sentence_case(if matches!(self, Fact::Box(..)) {
+            key
+        } else {
+            compact(key)
+        })
     }
 
     /// A copy button's accessible name and label words: "Copy " and the fact's compact label, its nouns kept lowercase
@@ -341,9 +355,11 @@ impl Fact {
     pub fn shape(&self) -> Shape {
         match self {
             Fact::Value(key, _) => match *key {
-                "folder" | "managed checkout of" | "ssh destination" | "destination" => {
-                    Shape::OneLine
-                }
+                "folder"
+                | "managed checkout of"
+                | "ssh destination"
+                | "destination"
+                | "conversation" => Shape::OneLine,
                 "URL" | "permission flags" => Shape::WrappedMono,
                 "permissions" => Shape::Chip,
                 _ => Shape::Wrapped,
@@ -386,7 +402,8 @@ pub fn sentence_case(words: &str) -> String {
     shown
 }
 
-/// The facts describing the action, in the old app's order.
+/// The facts describing the action. A named launch always identifies the conversation separately, including
+/// when the same card needs approval for a wrapper or shows an initial prompt.
 pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
     let mut facts = Vec::new();
     match action {
@@ -420,6 +437,15 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
             source,
             ..
         }
+        | ApprovalAction::LaunchWithConversation {
+            host_name,
+            cwd,
+            repo,
+            title,
+            launch,
+            source,
+            ..
+        }
         | ApprovalAction::LaunchWithAgentWrapper {
             host_name,
             cwd,
@@ -444,7 +470,15 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
                         value("title", title)
                     }),
             );
-            if let ApprovalAction::LaunchWithAgentWrapper { .. } = action
+            // The command may omit the ID or include it with shell quoting. Either way the card needs a
+            // separate, labelled conversation ID (R-PQBQ7).
+            if let ApprovalAction::LaunchWithConversation { conversation, .. } = action {
+                facts.push(Fact::Value(
+                    "conversation",
+                    HostText::identity(conversation.as_str()),
+                ));
+            }
+            if has_agent_wrapper(action)
                 && let Some(words) = launch
                     .agent_selection()
                     .and_then(|selection| selection.wrapper_prefix.as_ref())
@@ -454,6 +488,10 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
             launch_facts(launch, Runs::Start, &mut facts);
             match action {
                 ApprovalAction::LaunchWithPrompt { prompt, .. }
+                | ApprovalAction::LaunchWithConversation {
+                    prompt: Some(prompt),
+                    ..
+                }
                 | ApprovalAction::LaunchWithAgentWrapper {
                     prompt: Some(prompt),
                     ..
@@ -758,11 +796,9 @@ enum Runs {
     Resume,
 }
 
-/// A launch's Permissions row, its choices and the full text of what it runs. A new session's card shows the start
-/// command and the resume command, because a later plain Restart runs that resume command without another check
-/// against the agent YOLO rule, on the grounds that the user approved it here; a restart's card shows only the resume
-/// command, which is all a restart runs. On a named start, the card's start command includes the one-time selector.
-/// Settings changes never reinterpret the argv the card already showed.
+/// The Permissions row, launch choices and commands come from the launch the helm resolved for this card.
+/// A later plain Restart can run the resume command without another check against the agent YOLO rule, so a
+/// launch card shows that command too. The one-time conversation choice belongs to the request (see [`facts`]).
 fn launch_facts(launch: &SessionLaunch, runs: Runs, facts: &mut Vec<Fact>) {
     facts.extend(Chips::of(launch, false, Detail::Launch(runs)).map(Fact::Permission));
     match launch {
@@ -1133,10 +1169,23 @@ impl ChipKind {
 
 // ---- Notes ----------------------------------------------------------------------------------------------------------
 
+/// Keep the wrapper's label and warning together. A named launch can also carry a template's prefix, which
+/// appears in the command but doesn't require the separate approval for an agent's choice (R-H87KX).
+fn has_agent_wrapper(action: &ApprovalAction) -> bool {
+    matches!(
+        action,
+        ApprovalAction::LaunchWithAgentWrapper { .. }
+            | ApprovalAction::LaunchWithConversation {
+                agent_wrapper: true,
+                ..
+            }
+    )
+}
+
 /// The notes drawn after any refusal, in order.
 fn notes(action: &ApprovalAction) -> Vec<&'static str> {
     let mut notes = Vec::new();
-    if let ApprovalAction::LaunchWithAgentWrapper { .. } = action {
+    if has_agent_wrapper(action) {
         notes.push(
             "The agent supplied this wrapper. Farhelm cannot check what it runs; this request needs \
              your Allow.",
