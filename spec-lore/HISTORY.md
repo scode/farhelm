@@ -954,6 +954,13 @@ retired: R-M5WZD
   condition, stating the plan's settled rule that the head's path must reach the row's end whole. One consequence is
   that a path cut right after a `.`, another sentence mark or a colon no longer joins; source: planning questions of the
   `reply-file-path-links` plan (#5358)
+- 2026-12-12 (R-F53V8, R-PEJ30): the maintainer approved the wording that a readable regular file over the 100 MB
+  download limit gets a non-clickable disclosure of host, full resolved path, size and why it cannot be downloaded, with
+  no underline or pointing hand, while every other path that cannot be downloaded stays silent; the hover's size line
+  carries the over-limit notice `too large to download (100 MB limit)` in place of action hints, with a red stripe and
+  size as a fourth tier. Such a file had shown nothing on hover, the same as a missing one, so a path to a file that
+  existed looked broken. R-FAC96 and R-FAJVX were qualified to downloadable files to match, without changing their
+  meaning; source: planning questions of the `reply-file-path-links` plan (#5358)
 
 ## Notifications and alerts
 

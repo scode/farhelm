@@ -2634,6 +2634,101 @@ fn a_click_on_a_checked_path_saves_the_disclosed_file(cx: &mut TestAppContext) {
     );
 }
 
+/// Why: an agent's reply is where the reported over-limit path was printed, and the transcript must treat it as a
+/// terminal does (`CONTRACT/file-links.md`, R-F53V8): it says why the file cannot come back instead of staying silent
+/// like a broken link, and nothing about it invites a click that could not transfer anything. A refusal here would tell
+/// the user to hover again for a file no hover can make downloadable.
+///
+/// The clipped half matters because a clipped display is where a downloadable file's click is refused (R-FAJVX), and
+/// the transcript has its own press gate in front of the shared one; with the display in full view a click falls
+/// through to a check that does nothing anyway, so only a clipped display shows that neither gate lets the over-limit
+/// file through to a refusal.
+///
+/// Spec: with the reply's `notes/plan.md` answered by the host as a file over the download limit, the file display is
+/// drawn, the path shows no pointing hand, and a plain click, Shift alone, the opening modifier and the copy chord, on
+/// a Mac, each ask the host for no save and no copy and show no refusal, first with the display in full view and then
+/// with it drawn again and pushed past the window's edge before each click.
+#[gpui::test]
+fn a_path_over_the_download_limit_is_disclosed_and_its_clicks_do_nothing(cx: &mut TestAppContext) {
+    /// Require that the click just made asked the host for no save or copy and drew no refusal.
+    fn assert_nothing_acted(h: &mut Harness<'_>, case: &str) {
+        let acted: Vec<_> = h
+            .transfers
+            .take()
+            .into_iter()
+            .filter(|transfer| {
+                matches!(
+                    transfer,
+                    FakeTransfer::Download { .. } | FakeTransfer::DownloadBytes { .. }
+                )
+            })
+            .collect();
+        assert!(acted.is_empty(), "{case}: {acted:?}");
+        assert!(
+            h.cx.debug_bounds(super::links::REFUSAL_ID).is_none(),
+            "{case}: no refusal"
+        );
+    }
+
+    let mut h = harness(cx);
+    h.on(farhelm_input_mapping::Platform::Mac);
+    h.attach(snapshot(vec![reply_with_links()], None, Vec::new()));
+    let on = h.link_point(0, 1);
+    h.rest_on(on);
+    let (_, answer) = h.file_check();
+    let mut stat = ready_file("/work/notes/plan.md");
+    stat.info.size = Some(250_000_000);
+    stat.info.status = farhelm_proto::DownloadFileStatus::TooLarge;
+    answer.answer(Ok(stat));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert!(
+        test_support::drawn(h.cx, FILE_DISCLOSURE),
+        "the file over the limit is disclosed"
+    );
+    assert!(!h.points_at(0), "with no pointing hand");
+    let none = Modifiers::none();
+    let chords = [
+        none,
+        Modifiers {
+            shift: true,
+            ..none
+        },
+        Modifiers {
+            platform: true,
+            ..none
+        },
+        Modifiers {
+            platform: true,
+            shift: true,
+            ..none
+        },
+    ];
+    for modifiers in chords {
+        h.click_with(on, modifiers);
+        assert_nothing_acted(&mut h, &format!("in view, {modifiers:?}"));
+    }
+
+    let view = h.view.clone();
+    for modifiers in chords {
+        // A press closes the display, so each click needs it drawn again before it is pushed out of view; no frame
+        // may come between the push and the click, or the display would be repainted in full view.
+        test_support::show_next_frame(h.cx);
+        assert!(
+            test_support::drawn(h.cx, FILE_DISCLOSURE),
+            "the premise: the display is drawn again, {modifiers:?}"
+        );
+        h.cx.update(|_, cx| view.read(cx).links.push_display_off_screen());
+        assert_eq!(
+            h.hover_visibility(),
+            Err(crate::terminal::disclosure::Hidden::NotVisible),
+            "the premise: the press sees the display clipped, {modifiers:?}"
+        );
+        h.click_with(on, modifiers);
+        assert_nothing_acted(&mut h, &format!("clipped, {modifiers:?}"));
+    }
+}
+
 /// Why: escaping is what keeps a hidden character from changing what text means (R-07RYQ), and a link that ran into
 /// or out of an escape would act on text the user cannot read as drawn: an address cut short at a `<U+202E>` reads as
 /// running on past it. Such text stays escaped and plain; only an address the host wrote with nothing hidden in or

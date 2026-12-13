@@ -249,10 +249,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
-- **Unclickable file path in an agent reply.** Fix whatever is causing a file path like
-  `~/.local/share/videos/projects/demo/revisions/004/demo.mp4` on a line of its own to not be clickable. Plan:
-  `plans/queue/reply-file-path-links.md`.
-
 - **Move Codex launches off the deprecated `-c` flag.** Use `--approve-for-me` for Guarded on start and resume. Move
   Farhelm's other overrides (reasoning effort, workspace trust, hooks and custom endpoints) to a separate profile per
   session. Codex takes a name with `--profile` and reads `$CODEX_HOME/<name>.config.toml`. Leave the user's own files

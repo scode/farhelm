@@ -56,14 +56,14 @@ displays and clicks, file copy, what the terminal carries across a UI-session re
   format characters visible.
 - R-7V1TS: A file hover is the link under the pointer: the same link on a redraw keeps its host check, a changed link is
   a new hover and checks again, and leaving abandons the check.
-- R-HS80C: Only a `Ready` host check enables a file link's underline and pointing hand and opens its display; pending
-  checks, refusals and errors stay silent.
+- R-HS80C: Only a `Ready` host check enables a file link's underline, pointing hand and click; it and a `TooLarge` one
+  open its display; pending checks, other refusals and errors stay silent.
 - R-PZMVY: A file click needs a painted display at press and the same display and ready check at release, with the link
   found again from the live text; a new check never inherits an earlier press.
 - R-KA8SW: Web links show their underline and pointing hand immediately, without a host check.
 - R-H88KA: A file click reopens the disclosed canonical path independently.
-- R-E8249: When a link has a display, a click is refused before any open or transfer if the display lies outside the
-  content area or another Farhelm surface blocks pointer input over any part of it.
+- R-E8249: When a clickable link has a display, a click is refused before any open or transfer if the display lies
+  outside the content area or another Farhelm surface blocks pointer input over any part of it.
 - R-5MHWF: Cover checks use the display panel's hitbox in the rendered frame, captured at mouse down before popovers
   close; a cover found at press still refuses the release (details in detail).
 - R-ESYF1: A link press must hit the same cell in the current grid and its last paint; updates that change the grid or
@@ -247,16 +247,20 @@ refusals, the save and the copy) is one code path for both surfaces.
 
 enforced_by: test:files/tests.rs::each_hover_checks_afresh_and_leaving_cancels,
 test:files/tests.rs::ready_for_a_transcript_stretch_requires_the_same_row_range_and_file,
-test:files/tests.rs::a_rewrite_under_the_pointer_withdraws_the_check_only_when_the_paths_text_changes
+test:files/tests.rs::a_rewrite_under_the_pointer_withdraws_the_check_only_when_the_paths_text_changes,
+test:files/tests.rs::output_replacing_a_held_back_over_limit_path_checks_the_new_path
 
 ### R-HS80C: Only a ready check makes a file link live
 
 A `Ready` answer enables the underline and pointing hand and opens a disclosure that starts with a fresh paint witness.
-Pending checks, host refusals and transfer errors stay silent: no hover affordance.
+A `TooLarge` answer opens the same disclosure, with the over-limit notice, and enables nothing else. Pending checks,
+other host refusals and transfer errors stay silent: no hover affordance.
 
 enforced_by: test:files/tests.rs::a_hover_is_silent_until_the_host_confirms_the_file_is_ready,
 test:files/tests.rs::unsuccessful_file_checks_stay_silent_and_admit_nothing,
-test:files/tests.rs::the_pointing_hand_waits_for_a_ready_check_on_a_printed_path
+test:files/tests.rs::the_pointing_hand_waits_for_a_ready_check_on_a_printed_path,
+test:files/tests.rs::a_file_over_the_download_limit_is_disclosed_without_inviting_a_click,
+test:files/tests.rs::every_click_on_a_file_over_the_download_limit_does_nothing
 
 ### R-PZMVY: A file click needs a painted display at press and release
 
@@ -280,11 +284,13 @@ enforced_by: review
 
 Beyond R-M5XPE (file links) and R-7RPY1 (web links): The hover's display is the click's safeguard. A click is refused
 before an open or transfer if the display lies outside the content area or another Farhelm surface blocks pointer input
-over any part of it. A printed web link can open without a display (R-2VP7A).
+over any part of it. A printed web link can open without a display (R-2VP7A). A file over the download limit has no
+click to refuse (R-HS80C).
 
 enforced_by: test:attached/tests.rs::a_click_whose_destination_is_not_fully_visible_is_refused,
 test:attached/tests.rs::a_real_approval_card_covering_the_link_panel_refuses_the_click,
-test:files/tests.rs::a_click_whose_file_details_are_not_fully_visible_is_refused
+test:files/tests.rs::a_click_whose_file_details_are_not_fully_visible_is_refused,
+test:files/tests.rs::a_clipped_or_covered_over_limit_disclosure_refuses_nothing
 
 ### R-5MHWF: How a cover is found
 

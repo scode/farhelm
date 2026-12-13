@@ -28,6 +28,16 @@ reason = "renderer fixtures (grid recordings through the real encoder) used by s
 file = "INTERNALS.md"
 kind = "summary"
 reason = "31 rule summaries come to 5.4 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "size"
+reason = "the over-limit file disclosure (R-HS80C, R-E8249) took the file past 20.0 KB by under 0.5 KB; splitting the link rules out needs a submodule, left for spec maintenance"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "summary"
+reason = "R-8CCXS's summary names the over-limit file's silent click (under 0.1 KB past the 2.5 KB cap, which the summaries had already reached); left for summary maintenance"
 +++
 
 # Session terminal: contract
@@ -76,7 +86,8 @@ hovers and clicks) is in `INTERNALS.md`.
 
 **Link displays**
 
-- R-8CCXS: A panel clamped over its pointer hides until the pointer changes cells. Clicks get "not visible".
+- R-8CCXS: A panel clamped over its pointer hides until the pointer changes cells; a click there gets "not visible",
+  except on a file over the download limit, which stays silent.
 - R-SZ05K: Refuse and explain Mac loopback clicks on unknown or changed destinations (detail).
 
 ## Rules
@@ -157,7 +168,8 @@ enforced_by: review
 ### R-QYD9H: Decimal sizes set the stripe
 
 Beyond R-PEJ30: Decimal size (1000 bytes per KB) and exact byte thresholds set the left stripe and size color
-(`files.rs`).
+(`files.rs`). The red tier is not a threshold of the display's own: it is the host's `TooLarge` answer, which the host
+gives for a file over its exact 100,000,000-byte limit, so a file of exactly 100,000,000 bytes is still amber.
 
 enforced_by: test:files/tests.rs::sizes_and_tiers_use_decimal_boundaries_including_the_exact_limit
 
@@ -227,9 +239,11 @@ the pointer and open it again, every frame. The terminal's hover listener (`Atta
 drawn display, and instead holds the display back with the refused click's `refusal_waits_for_hover` until the pointer
 reaches another cell, so a click there finds no display and gets the "not visible" refusal. This is a refusal condition
 of its own (the hover the window could only show over the link itself), not the fit check restated: such a display can
-fit the content area uncovered.
+fit the content area uncovered. A file over the download limit's display is held back the same way, but a click there
+stays silent: no click on that file could act, so there is nothing to refuse (R-FAJVX).
 
-enforced_by: test:files/tests.rs::a_file_panel_held_back_over_its_pointer_explains_the_refusal
+enforced_by: test:files/tests.rs::a_file_panel_held_back_over_its_pointer_explains_the_refusal,
+test:files/tests.rs::a_held_back_over_limit_panel_refuses_nothing
 
 ### R-SZ05K: A loopback click needs a known destination at mouse down
 

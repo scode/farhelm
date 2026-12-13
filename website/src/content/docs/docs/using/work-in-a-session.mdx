@@ -101,8 +101,10 @@ long destination may not fit in a small window; the link then won't open until y
 catch every trick, so check the destination before clicking a link you didn't expect.
 
 To bring a file back from the session's host, hover over its path in the terminal. The path is underlined and its card
-appears once the host confirms the file can be downloaded. A path that can't be, such as a missing file, a directory, a
-file over 100 MB, or one on a host Farhelm can't reach right now, shows nothing.
+appears once the host confirms the file can be downloaded. A file over 100 MB gets a card too, with its size in red and
+a note that it is too large to download, but its path is not underlined and clicking it does nothing. Any other path
+that can't be downloaded, such as a missing file, a directory, or one on a host Farhelm can't reach right now, shows
+nothing.
 
 <Screenshot
   name="work-in-a-session/download-hover"
