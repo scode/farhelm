@@ -1,19 +1,5 @@
 # Triage outcomes
 
-## trailing-clear-replay-lost-prompt.md
-
-- Outcome: `fix code`.
-- Assessment: A direct agent can lose a later queued prompt on disconnect and show no warning after /clear succeeds
-  during recovery. Confirmed. The desktop can have shown a queued prompt that the last checkpoint lacks. Replay resets
-  the transcript and repeats only the discard warning. R-650Q4 in crates/farhelm-supervisor/src/direct_agent/CONTRACT.md
-  requires “each lost message or queued prompt gets a warning.”
-- Decision: Recorded without asking under the clearly settled rule. The maintainer subsequently replaced the size gate
-  with a complexity gate.
-- Completion criteria: Apply the existing discard warning handling to each missing prompt so its warning survives replay
-  in the fresh snapshot. Test that case without resending. If execution reveals significant complexity the plan didn’t
-  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/clear-and-restart.md`.
-
 ## trailing-slash-tab-clear.md
 
 - Outcome: `fix spec+code`.

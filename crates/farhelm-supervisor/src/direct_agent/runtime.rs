@@ -464,10 +464,16 @@ pub(crate) struct Core {
     /// Its checkpoint covers all earlier ones too. After a restart the
     /// stored queue alone is authoritative.
     unrecorded_discard: Option<u64>,
-    /// If an opening inherited on adoption replaces the transcript,
-    /// issue the recovery warning there too. Its answer can be in the
-    /// journal or still to come. A new opening here ends that possibility.
-    repeat_discard_warning: bool,
+    /// The recovery warnings this core was given when it replaced a live
+    /// one ([`Self::warn_about_lost_input`], R-650Q4): each lost message,
+    /// each queued prompt the stored checkpoint missed, and the risk that a
+    /// discarded prompt is sent after all. They went into the transcript
+    /// the checkpoint restored, so if an opening inherited on adoption then
+    /// replaces that transcript (its answer replayed from the journal, or
+    /// still to come), each is issued again in the new one, or no viewer
+    /// would ever see it (`CONTRACT.md`, R-BWGME). A new opening here ends
+    /// that possibility. Not checkpointed: they are this adoption's.
+    repeat_recovery_warnings: Vec<String>,
     /// Sequence, in the order [`Self::recorded_through`] reads, of the
     /// latest step in which the agent named the new conversation a `/clear`
     /// asked for, while no checkpoint the host accepted holds that step
@@ -556,7 +562,7 @@ impl Core {
             reset_viewers: false,
             next_input_seq: 0,
             unrecorded_discard: None,
-            repeat_discard_warning: false,
+            repeat_recovery_warnings: Vec::new(),
             unsaved_opening: None,
             deferred: false,
         };
@@ -623,7 +629,7 @@ impl Core {
             reset_viewers: false,
             next_input_seq,
             unrecorded_discard: None,
-            repeat_discard_warning: false,
+            repeat_recovery_warnings: Vec::new(),
             unsaved_opening: None,
             deferred: false,
         };
@@ -1130,45 +1136,52 @@ impl Core {
     /// Warn from the live core we replaced (R-650Q4). Even if the host
     /// stored the checkpoint, its reply may have been lost. In particular
     /// a retry of `/clear` could discard prompts sent since the first try.
+    ///
+    /// Each warning is a separate notice, one per lost message or prompt,
+    /// and each is kept for [`Self::repeat_recovery_warnings`]: an inherited
+    /// `/clear` that then finishes, its answer replayed or arriving live,
+    /// starts a fresh transcript, which must carry them too (`CONTRACT.md`,
+    /// R-BWGME). Nothing lost is sent again; the user decides, from the
+    /// warning, whether to resend.
+    ///
+    /// Like the warnings themselves, which are transcript events, the kept
+    /// copies live only in this core: a second lost connection, or a
+    /// supervisor restart, before a checkpoint holding them is accepted can
+    /// lose them, as it loses any other unsaved notice.
     fn warn_about_lost_input(&mut self, old: &Core) {
+        let mut warnings = Vec::new();
         for kind in old.unrecorded_user_messages() {
             let advice = if kind == OutboundKind::NewConversation {
                 "Check the conversation and queue before using /clear again."
             } else {
                 "Send it again if the agent did not act on it."
             };
-            self.notice(
-                NoticeKind::Warning,
-                format!(
-                    "{} may not have been delivered. The connection to the agent's host was lost. {advice}",
-                    capitalized(kind.noun())
-                ),
-            );
+            warnings.push(format!(
+                "{} may not have been delivered. The connection to the agent's host was lost. {advice}",
+                capitalized(kind.noun())
+            ));
         }
         for _ in 0..old.queued_prompts_missing_from(self) {
-            self.notice(
-                NoticeKind::Warning,
+            warnings.push(
                 "A queued prompt may not have been delivered. The connection to the agent's \
                  host was lost. Send it again if the agent did not act on it."
                     .to_string(),
             );
         }
+        // An older checkpoint can put a discarded prompt back in the queue.
+        // The user needs this warning even if replay immediately sends the
+        // prompt into a fresh conversation.
         if old.unrecorded_discard.is_some() {
-            self.repeat_discard_warning = true;
-            self.warn_about_discard();
+            warnings.push(
+                "The connection to the agent's host was lost. Prompts discarded by /clear may \
+                 still be sent. Check the current queue before using /clear again."
+                    .to_string(),
+            );
         }
-    }
-
-    /// An older checkpoint can put a discarded prompt back in the queue.
-    /// The user needs this warning even if replay immediately sends the
-    /// prompt into a fresh conversation (R-650Q4).
-    fn warn_about_discard(&mut self) {
-        self.notice(
-            NoticeKind::Warning,
-            "The connection to the agent's host was lost. Prompts discarded by /clear may still \
-             be sent. Check the current queue before using /clear again."
-                .to_string(),
-        );
+        for warning in &warnings {
+            self.notice(NoticeKind::Warning, warning.clone());
+        }
+        self.repeat_recovery_warnings = warnings;
     }
 
     /// The host accepted the checkpoint taken at [`Self::input_mark`].
@@ -1293,8 +1306,10 @@ impl Core {
             self.unsaved_opening = Some(self.next_input_seq);
             self.next_input_seq += 1;
             self.urgent = true;
-            if std::mem::take(&mut self.repeat_discard_warning) {
-                self.warn_about_discard();
+            // The warnings an adoption gave about lost input went into the
+            // transcript just dropped; the new one carries them again.
+            for warning in std::mem::take(&mut self.repeat_recovery_warnings) {
+                self.notice(NoticeKind::Warning, warning);
             }
         }
         // Only a replay's start and a failed replay replace what viewers
@@ -1337,7 +1352,7 @@ impl Core {
             // our own means any inherited one is over. A discard alone
             // doesn't tell us that.
             if message.kind == OutboundKind::NewConversation {
-                self.repeat_discard_warning = false;
+                self.repeat_recovery_warnings.clear();
             }
             self.intents.push_back(Intent {
                 start: None,

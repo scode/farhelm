@@ -191,3 +191,8 @@ cited rule; nothing here is a current rule.
   through the clear, so Restart asked no consent, and the prompts viewers had been shown as waiting at the agent were
   dropped when the old agent stopped, without a notice; source: triage of `trailing-clear-restart-held-prompts`, plan
   clear-and-restart, PR 03.
+- 2026-12-13 (R-BWGME, R-650Q4): a clear in flight when a runtime is rebuilt after a lost connection now carries every
+  recovery warning into the new conversation's transcript. Before, only the warning that discarded prompts may still be
+  sent was carried; the one-per-item warnings about a lost message or a queued prompt the stored checkpoint missed went
+  into the restored transcript, which the replayed opening then replaced, so no viewer saw them; source: triage of
+  `trailing-clear-replay-lost-prompt`, plan clear-and-restart, PR 04.

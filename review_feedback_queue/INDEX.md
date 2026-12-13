@@ -13,9 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-clear-replay-lost-prompt.md`](trailing-clear-replay-lost-prompt.md) — A reconnect can lose a later queued
-  prompt and erase its delivery warning when the clear finishes.
-
 - [`trailing-slash-tab-clear.md`](trailing-slash-tab-clear.md) — Tab completion of an agent command ending in whitespace
   can turn it into a clear that discards queued work.
 
