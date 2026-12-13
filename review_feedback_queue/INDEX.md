@@ -285,10 +285,6 @@ consequences.
   gap: nothing checks that a credential Delete refused while Settings waits to close keeps Settings open with the
   reason.
 
-- [`trailing-notify-accepts-invalid-asking-id.md`](trailing-notify-accepts-invalid-asking-id.md) — A notify from a
-  broken or hostile host is recorded for a session id the helm refuses everywhere else (empty, too long, control
-  characters), stored bare where a full id is promised.
-
 - [`trailing-custom-agent-delete-close-untested.md`](trailing-custom-agent-delete-close-untested.md) — Test gap: closing
   Settings during a custom agent Delete is tested only when the catalog update beats the reply, and the reworked test
   lost its post-Delete page checks.
