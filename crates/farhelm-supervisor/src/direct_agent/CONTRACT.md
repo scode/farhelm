@@ -186,7 +186,7 @@ reason = "checkpoint format 3 golden's expected view (never regenerated)"
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "Sixteen summaries come to about 5.7 KB. R-S4ME6 names the holds on prompts. R-BWGME and R-650Q4 distinguish a queue discard from a new conversation and cover recovery, and R-650Q4 also names the notices for input a broken stdin or a lost connection lost. R-HCKBW names the lock that keeps a viewer's input in order with its ownership check, and what a cancel acts on, since the desktop sends one before it knows a turn has started. R-A6JEC spells out what R-3XDE5 means for an agent that cannot continue a conversation (nothing new captured, an earlier capture kept, and no Restart of the launch offered)."
+reason = "Sixteen summaries come to about 7.7 KB. R-S4ME6 names the holds on prompts. R-BWGME and R-650Q4 distinguish a queue discard from a new conversation and cover recovery, and R-650Q4 also names the notices for input a broken stdin or a lost connection lost. R-HCKBW names the lock that keeps a viewer's input in order with its ownership check, and what a cancel acts on, since the desktop sends one before it knows a turn has started. R-A6JEC spells out what R-3XDE5 means for an agent that cannot continue a conversation (nothing new captured, an earlier capture kept, and no Restart of the launch offered), and that a load's replay lends the new run nothing, since a permission request could otherwise show the earlier run's command."
 
 [[allowance]]
 file = "CONTRACT.md"
@@ -263,10 +263,12 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-A6JEC: Mode, model and effort apply before the first turn (a model or effort the agent does not offer is a warning,
   leaving its own: R-ZE9PQ), and a conversation clear applies a Guarded launch's asking mode and the model and effort in
   use to the new conversation (R-BWGME); a named conversation continues by resume or load (a load's replay replaces the
-  carried transcript but keeps the current run's checkout-preparation notices, which stay ahead of it, R-20EX4), else
-  the named start or Restart fails and opens no new one; while the session's run advertises neither, it captures nothing
-  new, an earlier capture is kept, and no Restart of that launch is offered; a conversation whose ID is over 128 bytes
-  fails the start, and a saved run holding one takes no further work (detail).
+  carried transcript but keeps the current run's checkout-preparation notices, which stay ahead of it, R-20EX4; a
+  permission request held from a failed resume or made during the replay is cancelled with a warning, and the replayed
+  calls lend nothing to the new run, those left running ending cancelled once it finishes: detail), else the named start
+  or Restart fails and opens no new one; while the session's run advertises neither, it captures nothing new, an earlier
+  capture is kept, and no Restart of that launch is offered; a conversation whose ID is over 128 bytes fails the start,
+  and a saved run holding one takes no further work (detail).
 - R-GB1W8: An agent update this build does not handle shows once as a dim notice and is never fatal; an unhandled agent
   request is refused; output that is no protocol message, a reply with neither result nor error included, answers
   nothing and is noticed a few times, then skipped (detail).
@@ -601,7 +603,8 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_a
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_diff_reduced_to_what_is_drawn_draws_the_same,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_small_edit_to_a_large_file_reduces_to_the_changed_lines,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::large_tool_events_and_their_request_survive_a_checkpoint_as_shown,
-test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_adopted_without_its_action_says_why_once
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_adopted_without_its_action_says_why_once,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_resumed_runs_request_under_an_earlier_tool_id_shows_only_its_own_action
 
 ### R-A6JEC: Launch settings and conversations
 
@@ -617,8 +620,15 @@ be continued and that Replace starts the session over (a named start's, also tha
 it had one); the session list keeps showing that error after the agent's process ends. A carried transcript stays, a
 failed load's included, and so does one whose load never finishes because the agent ends or its output is lost. A load's
 replay takes the carried transcript's place only after the current run's checkout-preparation notices, which stay
-(R-20EX4). A resume or load that fails may pass on another try, so the session's captured conversation is untouched and
-Restart stays offered, as after R-816JY's read failure.
+(R-20EX4). A permission request still waiting when the load is sent, one the agent made while a resume that then failed
+was out, is answered cancelled before it, with a warning: the agent could not resume the conversation the request was
+made in, so what it asks about cannot be established. The replay is the earlier run's history, and the tool calls in it
+run nowhere now: a permission request the agent makes while it replays is answered cancelled, with a warning, and once
+the load finishes the run forgets the replayed calls, reporting any left running as cancelled. A later start or
+permission request under one of their agent IDs names a new call, an update reaches only a call this run started under
+that ID (otherwise it is dropped), and none shows a replayed call's command, paths or diff (R-2G0T3, R-5B6V2). A resume
+or load that fails may pass on another try, so the session's captured conversation is untouched and Restart stays
+offered, as after R-816JY's read failure.
 
 The runtime reports the conversation it opened for capture (R-K32D7) only when the agent's `initialize` advertised
 resume or load, so an agent that can continue no conversation is never captured (R-3XDE5). A capture an earlier run made
@@ -673,6 +683,8 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restart_whose_ag
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restart_whose_resume_and_load_fail_opens_no_conversation_and_fails,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_agent_that_cannot_continue_a_conversation_reports_none_for_capture,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_load_cut_short_gives_the_carried_transcript_back,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_loaded_conversations_calls_lend_nothing_to_the_new_runs_requests,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_failed_resumes_requests_are_withdrawn_at_its_load_and_a_failed_start_reports_no_endings,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_pending_load_saves_the_resume_reason_only_when_there_is_one,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_agent_that_advertises_neither_way_continues_no_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restart_that_cannot_continue_keeps_its_carried_transcript,

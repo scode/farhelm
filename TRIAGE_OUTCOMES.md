@@ -156,19 +156,6 @@
   that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: planned in `plans/queue/prompt-history-drafts.md`.
 
-## trailing-approval-previous-run.md
-
-- Outcome: `fix code`.
-- Assessment: When Restart resumes a conversation, a new approval can show an old command or path if the agent reuses a
-  tool ID before announcing the new call. Confirmed. R-TK73X keeps history. The desktop recognizes the separator but
-  searches both runs. A request containing paths alone creates no new tool row. Actual vendor reuse is unknown.
-- Decision: Use only details from the new run. Keep the old conversation readable. The maintainer requires “a gate on
-  actual complexity”.
-- Completion criteria: Use only current-run details and preserve paths supplied without content. Keep prior rows
-  readable but withhold approval when the current action is ambiguous. If execution reveals significant complexity the
-  plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/permission-request-integrity.md`.
-
 ## trailing-slash-pasted-command.md
 
 - Outcome: `fix code`.

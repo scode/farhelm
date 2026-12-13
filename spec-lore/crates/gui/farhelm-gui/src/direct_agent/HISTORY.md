@@ -184,3 +184,14 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   drawer's 12 lines and the count of the rest. Before, the header showed the title's first line and the drawer dropped
   the others, so a command over several lines (`make` then `rm -rf build`) showed only its first line anywhere in the
   transcript; source: plan permission-request-integrity, PR 6.
+- 2026-12-13 (R-Q76YA): accepted, widening the gap for the move to ready: a call that folds as it finishes in that frame
+  loses the record of what left the same way, so rows under a scrolled-up reader move up once. A `session/load` that
+  finishes with a read, search, fetch or think the earlier run left running now reports it cancelled, folding it, in the
+  step that moves the agent to ready when nothing is left to set up; source: plan permission-request-integrity, PR 9.
+  Decided by the landing monitor's answer of 2026-12-13, on the maintainer's behalf, to that plan's question at landing
+  (option 1).
+- 2026-12-13 (R-W4Y0S, R-Q76YA, R-5B6V2): accepted that a drawer's fold choice can reset, or pass to another call, in
+  the cases R-5B6V2 names where output the agent host's journal dropped gives a call a new `id` or two calls one;
+  closing them would mean numbering calls by their position in the agent's output. The gap came with PR 1 of the
+  `permission-request-integrity` plan; decided by the landing monitor's answer of 2026-12-13, on the maintainer's
+  behalf, to that plan's question at landing (option 1).

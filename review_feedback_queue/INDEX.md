@@ -46,9 +46,6 @@ consequences.
 - [`trailing-slash-literal-escape.md`](trailing-slash-literal-escape.md) — Recalling an escaped command name can send a
   different command with the same visible spelling.
 
-- [`trailing-approval-previous-run.md`](trailing-approval-previous-run.md) — After Restart, an approval can show a
-  command or diff from the previous run.
-
 - [`trailing-slash-pasted-command.md`](trailing-slash-pasted-command.md) — An advertised command can turn literal text
   in a pasted prompt into hidden characters when you send it.
 

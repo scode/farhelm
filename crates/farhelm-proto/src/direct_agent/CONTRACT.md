@@ -11,7 +11,7 @@ reason = "module file beside its directory"
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "R-6A50T names the run a snapshot shows and that input on the attachment reaches only that run, since the app binds its waiting prompts to it, and that each pending permission request comes with its action; R-5B6V2 names both exceptions to one id per call (calls an older checkpoint format wrote, and accepted cases after lost output), since a viewer keys folds and the ask bar's lookup by id alone; and R-BGGMT's line is a boundary invariant between the supervisor and the desktop that must reach a change on either side. Meaning-keeping trims were spent; that puts the summary past 2.5 KB."
+reason = "R-6A50T names the run a snapshot shows and that input on the attachment reaches only that run, since the app binds its waiting prompts to it, and that each pending permission request comes with its action; R-5B6V2 names both exceptions to one id per call (calls an older checkpoint format wrote, and accepted cases after lost output), since a viewer keys folds and drawer updates by id alone; and R-BGGMT's line is a boundary invariant between the supervisor and the desktop that must reach a change on either side. Meaning-keeping trims were spent; that puts the summary past 2.5 KB."
 
 [[allowance]]
 file = "CONTRACT.md"

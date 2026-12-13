@@ -167,3 +167,16 @@ cited rule; nothing here is a current rule.
   its action now also brings a warning saying why it can only be refused, once, from the adoption that reads the older
   format; formats 1 and 2's mid-turn views were edited by hand to match, their blobs unchanged; source: plan
   permission-request-integrity, PR 8.
+- 2026-12-13 (R-A6JEC, R-2G0T3, R-5B6V2): a `session/load` that finishes now forgets the tool calls its replay showed,
+  reporting those left running as cancelled, and a permission request while the replay runs is answered cancelled. A
+  request still waiting from a `session/resume` that failed is answered cancelled, with a warning, before the fallback
+  `session/load` goes out, and the calls reported until then are forgotten, so the replay's calls take IDs of their own.
+  Until then a replayed call without an ending stayed running in the new run until its first turn ended, so a request in
+  the new run reusing its agent ID before the new call's start took the earlier run's command, paths and diff in place
+  of those it left out, and showed them over the new request's buttons; source: plan permission-request-integrity, PR 9.
+- 2026-12-13 (R-AE47K): accepted the two gaps R-AE47K states for checkpoints that older builds wrote: a call left
+  running there whose agent ID has the shape of the older builds' substitute IDs (`id-` and 24 lowercase hex digits)
+  loses its link to the agent's later messages about it, a permission request about it being cancelled rather than shown
+  without its command, and a call that had already ended there shows none of the agent's late messages about it. Both
+  came with PRs 1 and 6 of the `permission-request-integrity` plan; decided by the landing monitor's answer of
+  2026-12-13, on the maintainer's behalf, to that plan's question at landing (option 1).

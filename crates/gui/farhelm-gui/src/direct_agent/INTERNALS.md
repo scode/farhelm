@@ -229,9 +229,12 @@ reaches below the viewport's top, comparing in the layout's own terms (before th
 a surviving one above the reader still counts. After a snapshot's rebuild the last layout says nothing about the new
 rows, so nothing is moved. Accepted gap: since a call that changes how many rows it makes loses the whole record, one
 that grows below the reader in the same frame as the move to ready also leaves the startup notices hidden above the
-reader unaccounted for, and the rows under the reader move up by their height. That takes a `session/load` replay's tool
-update to a call that is not the newest item, landing in that one frame. The same goes for a reattach whose snapshot is
-the first to say the agent is ready: its rebuild hides the notices with no record of the last layout to measure them by.
+reader unaccounted for, and the rows under the reader move up by their height. A call that folds as it finishes does the
+same. That takes a `session/load` replay's tool update to a call that is not the newest item, landing in that one frame,
+or a load that finishes with a read, search, fetch or think the earlier run left running: Farhelm reports it cancelled,
+folding it, in the step that moves the agent to ready when nothing is left to set up. The same goes for a reattach whose
+snapshot is the first to say the agent is ready: its rebuild hides the notices with no record of the last layout to
+measure them by.
 
 A snapshot's rebuild counts its rows afresh, and a reattach's snapshot can bring back rows a trim dropped, which the
 trimmed count already holds. So the count is rebased as the snapshot is applied, not at the next draw: the rows counted
@@ -272,9 +275,11 @@ The bound is the history's alone. A waiting permission request is no item: the m
 from its arrival until the supervisor resolves it or a snapshot that omits it arrives, and the ask bar draws and answers
 it from that copy only (R-N40W8, R-2G0T3). So output that trims away the call a request is about, before the bar first
 draws the request or while it shows it, changes neither what the bar shows nor what an answer approves, and does not
-restart the bar's guard (R-K1HWE). Its resolution releases the model's copy, the record kept to name its answer and the
-bar's drawing of it as the resolution is applied, whether or not the surface is drawn then, so nothing of the request
-outlives its resolution but its one record line among the bounded items.
+restart the bar's guard (R-K1HWE). Nor does a drawer from before a Restart's separator under the ID the request names:
+the bar shows the request's own paths and body, never an earlier run's, and the earlier run's drawer keeps its own. The
+request's resolution releases the model's copy, the record kept to name its answer and the bar's drawing of it as the
+resolution is applied, whether or not the surface is drawn then, so nothing of the request outlives its resolution but
+its one record line among the bounded items.
 
 Laying out rows, building their host sentences and finding their links is the costly part of a frame. The model counts a
 generation that every change to what it shows bumps (an applied event, a fold toggled, a trim), and the view lays its
@@ -289,6 +294,7 @@ test:tests.rs::a_selection_goes_when_the_rows_above_it_change,
 test:tests.rs::a_waiting_request_keeps_its_whole_action_past_the_item_bound,
 test:tests.rs::a_waiting_request_keeps_its_whole_action_past_the_byte_bound,
 test:transcript.rs::a_resolution_releases_its_requests_record,
+test:transcript.rs::a_new_runs_request_shows_none_of_an_earlier_runs_call_under_its_id,
 test:tests.rs::a_resolution_in_the_background_releases_the_bars_drawing, review
 
 ### R-40VYY: Focus goes on to the editor

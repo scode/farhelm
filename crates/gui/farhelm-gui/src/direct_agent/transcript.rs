@@ -601,8 +601,10 @@ impl Transcript {
         // record of startup notices hidden above the reader in the same frame, and the view falls back to keeping the
         // reader's place against trimmed rows alone: the notices' rows leave and the rows below move up. That is an
         // accepted gap (R-Q76YA), since it needs a `session/load` replay's tool update to change a watched call's rows
-        // in the very frame the move to ready hides the notices. A reattach whose snapshot first says ready is the
-        // same gap by another route: a rebuild keeps no record at all.
+        // in the very frame the move to ready hides the notices, or a finish that folds a call in that frame: the
+        // supervisor reports a read, search, fetch or think the replay left running cancelled as the load finishes,
+        // which is the step that moves the agent to ready when nothing is left to set up. A reattach whose snapshot
+        // first says ready is the same gap by another route: a rebuild keeps no record at all.
         if folded != 0 || (watched && rows_before != rows_after) {
             self.since_draw = None;
         }
@@ -2700,5 +2702,77 @@ mod tests {
             started_at_ms: 0,
         });
         assert!(!transcript.fresh_run());
+    }
+
+    /// Why: a Restart carries the earlier run's rows above its separator (R-TK73X), and the ask bar once took a
+    /// request's paths and body from the newest drawer under the request's tool ID, searching both runs. A request in
+    /// the new run under an ID the earlier run used, before any drawer of the new run had it, then showed the earlier
+    /// run's command or diff over buttons that approve the new request, and a request giving paths alone showed the
+    /// earlier run's paths in place of its own (R-N40W8, the trailing review's previous-run case). The supervisor now
+    /// mints IDs no other run shares, but the ask bar must not depend on that: it shows the request's own action alone.
+    ///
+    /// Spec: after a transcript holding the earlier run's edit `t1` (`a.rs`, with its diff) and the Restart separator,
+    /// a request about `t1` that gives a title and the path `b.rs` alone shows `b.rs` and nothing else, whether it is
+    /// waiting in the snapshot or arrives live; the earlier run's drawer still shows `a.rs` and its diff.
+    #[test]
+    fn a_new_runs_request_shows_none_of_an_earlier_runs_call_under_its_id() {
+        let earlier = DirectAgentOutput::ToolCallStarted {
+            id: "t1".into(),
+            kind: ToolKind::Edit,
+            title: "Edit a.rs".into(),
+            locations: vec![ToolLocation {
+                path: "/work/a.rs".into(),
+                line: None,
+            }],
+            body: vec![ToolBody::Diff {
+                path: "/work/a.rs".into(),
+                old_text: Some("old\n".into()),
+                new_text: "earlier run\n".into(),
+            }],
+        };
+        let request = PermissionRequest {
+            request_id: "p0".into(),
+            tool_call: Some("t1".into()),
+            title: "Edit b.rs".into(),
+            locations: vec![ToolLocation {
+                path: "/work/b.rs".into(),
+                line: None,
+            }],
+            body: Vec::new(),
+            options: vec![PermissionOption {
+                id: "o0".into(),
+                label: "Allow".into(),
+                kind: PermissionOptionKind::AllowOnce,
+            }],
+        };
+        let waiting = {
+            let mut transcript = Transcript::default();
+            transcript.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+                pending_permissions: vec![request.clone()],
+                ..match snapshot(vec![earlier.clone(), restarted()]) {
+                    DirectAgentOutput::Snapshot(snapshot) => snapshot,
+                    _ => unreachable!("snapshot() makes a snapshot"),
+                }
+            }));
+            transcript
+        };
+        let live = {
+            let mut transcript = Transcript::default();
+            transcript.apply(snapshot(vec![earlier.clone(), restarted()]));
+            transcript.apply(DirectAgentOutput::PermissionRequested(request.clone()));
+            transcript
+        };
+        for transcript in [waiting, live] {
+            let ask = transcript.ask().expect("the request waits");
+            assert_eq!(ask, &request);
+            assert_eq!(texts(&detail_rows(ask)), ["/work/b.rs"]);
+            let rows = texts(&transcript.rows());
+            for earlier_row in ["/work/a.rs", "- old", "+ earlier run"] {
+                assert!(
+                    rows.iter().any(|row| row == earlier_row),
+                    "the earlier run's drawer still shows {earlier_row:?}: {rows:?}"
+                );
+            }
+        }
     }
 }

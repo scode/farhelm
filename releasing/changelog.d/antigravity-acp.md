@@ -251,6 +251,14 @@ which shows the ones that fit without a count), the same before and after the re
 shows the whole action. A question that was already waiting when Farhelm was updated, and so offers only its deny
 choices, now comes with a warning saying why.
 
+Its ninth PR keeps an earlier run's commands out of permission questions after a Restart. When Antigravity reopened the
+conversation by replaying it, a command the earlier run was stopped in the middle of stayed running in the new run, so a
+question in the new run that reused that command's name, before the agent announced its own command, showed the earlier
+run's command, file paths and diff in place of those it left out, and Allow approved the new request. Such a command now
+shows as cancelled once the replay finishes, and a question in the new run shows only what the agent says about its own
+command; the earlier run's rows stay readable as they were. A permission question asked while the replay is still
+running, or left waiting by a failed attempt to resume the conversation first, is turned down with a warning. A conversation that Restart resumes without a replay already behaved this way.
+
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.
 
