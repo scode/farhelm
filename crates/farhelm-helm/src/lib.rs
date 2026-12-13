@@ -36,8 +36,9 @@
 //!   ways a host can fail to be connected, and all of them refuse
 //!   identically.
 //! - **Hosts are managed over REST.** [`hosts`] is the registry's own
-//!   surface — add, retarget, remove, adopt, retry — and an ensure-hosts
-//!   file ([`ensure`]) is the same registration path run once at startup.
+//!   surface — add, retarget, remove, adopt, retry. An ensure-hosts file
+//!   ([`ensure`]) is not that path: it is applied once at startup, in a
+//!   batch transaction of its own (`HelmStore::ensure_ssh_hosts`, R-0VR9F).
 //!
 //! ## What M6.75 added (PLAN_M6_75.md item 5)
 //!

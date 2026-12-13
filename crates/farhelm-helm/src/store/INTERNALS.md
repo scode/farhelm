@@ -4,14 +4,16 @@ Rules for changing how `helm.db` is opened, synced, checkpointed and recorded in
 migrations; the rules about what some tables mean live with the module that uses them. The session cache and the
 viewer-state tables (`session_cache`, `session_seen`, `session_notification_marks`, `session_pins`, `session_mutes`,
 `session_blocked`, `session_groups`, `session_group_members`) are governed by `crates/farhelm-helm/src/session_list`.
-The stored environment seal (R-TKV17, R-J8BDP, R-PKYN7) and the deletion proof the store requires before forgetting a
-Tensorlake host row (R-SQ5AE) are stated here.
+The stored environment seal (R-TKV17, R-J8BDP, R-PKYN7) and the deletion proof the store requires before forgetting an
+environment host row (R-SQ5AE) are stated here.
 
 ## Summary
 
 - R-VQGS2: Owning helm-store opens try WAL before migrations and continue in the current mode with a warning if that
   fails; non-owning opens never convert.
 - R-R87KW: Schema migration and local-row setup are atomic or repeatable database-only work.
+- R-D550Q: Schemas 107 and 109 rewrite stored JSON keys by path; their paths never follow later renames, current code
+  must accept what they write, and replaying 107 over current rows changes nothing (109's replay is not a no-op).
 - R-P98PP: The separate checkout-config CLI opener keeps FULL sync.
 - R-CEPQG: Shared read-write opens set the supervisor's 6 MiB journal size limit at WAL rewind.
 - R-68XSY: Owning opens refresh planner statistics as needed and log store sizes after schema setup.
@@ -25,8 +27,8 @@ Tensorlake host row (R-SQ5AE) are stated here.
   call; retries keep the first timestamp.
 - R-PKYN7: The destruction failure reason is kept only in memory, and removing the host clears the seal in the same
   transaction.
-- R-SQ5AE: The store forgets a Tensorlake host row only when handed a `SandboxDeleted` proof for that row, and refuses
-  to retarget such a row.
+- R-SQ5AE: The store forgets a Tensorlake or Podman environment host row only when handed an `environment::Destroyed`
+  proof for that row, and refuses to retarget such a row.
 
 ## Rules
 
@@ -44,6 +46,22 @@ Because they touch only the database and are atomic or safely repeatable, their 
 handling.
 
 enforced_by: review
+
+### R-D550Q: Migrations that rewrite stored JSON keys
+
+Schema 107's subscription-login cleanup (`REMOVE_SUBSCRIPTION_LOGINS`) directly rewrites JSON paths in
+`hosts.tensorlake_credential_delivery` (`claude_environment`, `codex_environment`, `claude`, `codex`, `codex_auth`;
+R-FZTH7) and `tensorlake_recipes.spec_json` (`claude_login_credential`, `codex_login_credential`), each under a
+`json_valid` guard, and its `credentials` delete matches the serde-encoded kind (`'"claude_login"'`). The step's paths
+name schema-106 keys and must not follow later renames: a rename needs its own later step. Current decoding must accept
+what the step writes (such as `"Absent"` at `$.claude`), and replaying it over current rows must stay a no-op. Schema
+109's recipe-host refresh sets `$.claude_environment` to null in the same column under the same kind of guard. Its path
+names the schema-108 key and current decoding must accept the null it writes, but replaying it is not a no-op: it clears
+any non-null stamp on a Tensorlake host, including one current delivery wrote.
+
+enforced_by:
+test:crates/farhelm-helm/src/credentials_tests.rs::schema_107_drops_subscription_logins_and_preserves_everything_else,
+test:crates/farhelm-helm/src/store.rs::schema_109_refreshes_a_container_once_and_leaves_its_ssh_place_alone, review
 
 ### R-P98PP: The checkout-config CLI keeps FULL
 
@@ -91,8 +109,9 @@ review
 
 ### R-SQ5AE: The store requires a deletion proof
 
-`remove_host_row` refuses a Tensorlake row without the proof. Teardown constructs the proof, as does registration
-rollback before a create request. A retarget of such a row is refused at the store as well (`DestinationManaged`); no
-proof permits one, since a sandbox's destination cannot be corrected.
+`remove_host_row` refuses a Tensorlake or Podman environment row without an `environment::Destroyed` proof for that
+host. Teardown constructs the proof, as does registration rollback before a create request. A retarget of such a row is
+refused at the store as well (`DestinationManaged`); no proof permits one, since an environment's destination cannot be
+corrected.
 
-enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::the_store_refuses_to_lose_a_sandbox
+enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::the_store_refuses_to_lose_a_sandbox, review

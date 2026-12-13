@@ -7,7 +7,7 @@ implements = ["hosts-connection","hosts-ui","tensorlake-hosts","environments-san
 [[owns]]
 path = "crates/farhelm-helm/src/ensure.rs"
 tag = "move"
-reason = "(from hosts) ensure-hosts file, the same registration path run at startup"
+reason = "(from hosts) ensure-hosts file, applied at startup in its own batch transaction"
 
 [[owns]]
 path = "crates/farhelm-helm/src/hosts.rs"

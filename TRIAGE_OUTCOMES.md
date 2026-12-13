@@ -3887,48 +3887,6 @@
   drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/docs-and-comment-cleanup.md`.
 
-## trailing-spec-text-helm-modules.md
-
-- Outcome: `fix spec`.
-- Assessment: Confirmed on main (04a8d5a6): all 6 bundled sub-items plus the 1 commissioner lead still hold on main,
-  with partial overlap from unlanded plan `plans/queue/host-credentials-and-cleanup.md`: (1) m05/f3:
-  crates/farhelm-helm/src/store/CONTRACT.md:38-39, 79-86 (R-7D4YH) omits `own_sessions_without_asking` from its
-  FULL-sync list even though store.rs:8890 writes it at FULL and `trust_revocations_commit_with_full_sync` tests it (and
-  secondary note: `remember_environment_seal` also uses FULL); PR 07 of `host-credentials-and-cleanup.md` edits R-7D4YH
-  for SSH credential saves but still omits `own_sessions_without_asking`. (2) m05/f4:
-  crates/farhelm-helm/src/credentials/CONTRACT.md:114-115, 405-411 (R-FZTH7) says only delivery and identity adoption
-  touch `hosts.tensorlake_credential_delivery`, omitting schema 107's `REMOVE_SUBSCRIPTION_LOGINS` SQL JSON edits
-  (store.rs:485-518), and store/INTERNALS.md does not document that JSON coupling; PARTIALLY COVERED by unlanded
-  `host-credentials-and-cleanup.md` PR 01, which adds a schema-upgrade exception to R-FZTH7 but does not update
-  store/INTERNALS.md. (3) m04/f1: crates/farhelm-helm/INTERNALS.md:70-74 (R-ZAP99) says 202 Accepted is reserved for
-  R-JC44E's list, omitting `POST /api/hosts/{id}/podman-probe` (`refresh_podman_probe`, hosts.rs:1851). (4) m05/l1:
-  crates/farhelm-helm/src/manager/INTERNALS.md:60-61, 287-296 (R-DG7E9) lists only 3 triggers for a fresh retry ladder,
-  omitting host edits (contradicting manager/CONTRACT.md R-H7FQC), provisioning attach, and Retry on a retired actor
-  (R-2K0SM). (5) m05/l2: crates/farhelm-helm/src/manager/INTERNALS.md:25-26, 177-183 (R-0VR9F) and
-  manager/CONTRACT.md:10 (`[[owns]]` ensure.rs) say ensure-hosts runs through the REST add path, whereas
-  `ensure::ingest` runs its own batch transaction `HelmStore::ensure_ssh_hosts` (store.rs:8308) with different
-  duplicate/rollback semantics. (6) m05/f2: crates/farhelm-helm/src/store/INTERNALS.md:7-8, 28-29, 92-98 (R-SQ5AE) names
-  only Tensorlake rows and `SandboxDeleted`, whereas `remove_host_row` (store.rs:9232-9269) takes
-  `Option<&environment::Destroyed>` and guards both Tensorlake and Podman rows. (7) Commissioner lead:
-  crates/farhelm-helm/src/provisioning/CONTRACT.md:1089-1090 (R-KKKEH) cites `test:macos.rs::...` without the crate path
-  (overlaps PR 04 of `host-credentials-and-cleanup.md`, which updates R-KKKEH's test reference).
-- Decision: Accepted Q5 per-item recommendation (`fix spec`: All six items are confirmed, straightforward spec-text
-  fixes in one crate that prevent future refactors from breaking durability, migration JSON paths, retry behavior, or
-  Podman deletion guards.) on the 2026-12-12 triage page (submission 1). Planning priority (maintainer): queue this plan
-  at the head of the queue as much as possible so spec reviewers for remaining work see these fixes first.
-- Completion criteria: Fix the remaining helm module spec inaccuracies in one spec-only pass (coordinating with
-  `plans/queue/host-credentials-and-cleanup.md` PRs 01, 04, and 07 if still unlanded): (1) add
-  `own_sessions_without_asking` (and optionally note `remember_environment_seal`) to R-7D4YH in
-  crates/farhelm-helm/src/store/CONTRACT.md; (2) add the schema-migration exception to R-FZTH7 (if not already updated
-  by PR 01) and document schema 107's JSON-path dependency in crates/farhelm-helm/src/store/INTERNALS.md; (3) include
-  the Podman probe refresh in R-ZAP99 (crates/farhelm-helm/INTERNALS.md); (4) add host edits (R-H7FQC), provisioning
-  attach, and retired-actor Retry (R-2K0SM) to R-DG7E9 (crates/farhelm-helm/src/manager/INTERNALS.md); (5) correct
-  R-0VR9F and manager/CONTRACT.md's `[[owns]]` reason for ensure.rs to describe the `ensure_ssh_hosts` startup batch
-  transaction; (6) generalize R-SQ5AE and the preamble in store/INTERNALS.md to cover both Tensorlake and Podman rows
-  with `environment::Destroyed`; (7) qualify R-KKKEH's `enforced_by` test paths with the crate prefix in
-  provisioning/CONTRACT.md. Run `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/spec-text-accuracy.md`.
-
 ## trailing-spec-text-gui-modules.md
 
 - Outcome: `fix spec`.

@@ -35,9 +35,9 @@ what it holds, and how durable a write is once it returns.
   sign-in tables, the shared preference row and more (list in detail).
 - R-ZVRRD: Ordinary read-write connections use `synchronous=NORMAL` only after reading back an actual WAL mode, else
   keep FULL (exceptions: R-7D4YH, R-P98PP); losing the last commits on an OS crash or power loss is accepted.
-- R-7D4YH: Trust-revoking writes, including every save of an ordinary SSH host's credential choices, run at FULL (EXTRA
-  under a rollback journal) before acknowledgement and then restore the prior sync. Unrelated preference patches stay
-  NORMAL in WAL mode (list in detail).
+- R-7D4YH: Trust-revoking writes, including every save of an ordinary SSH host's credential choices, and the environment
+  seal run at FULL (EXTRA under a rollback journal) before acknowledgement and then restore the prior sync. Unrelated
+  preference patches stay NORMAL in WAL mode (list in detail).
 - R-0MBZD: On macOS, FULL and EXTRA writes are durable only to the drive's cache because SQLite does not request
   `F_FULLFSYNC` (accepted gap).
 - R-GTAAP: First-contact identity recording may stay at NORMAL sync, since a lost copy is relearned from the
@@ -81,11 +81,13 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::open_selects_durability_by_o
 
 The writes are host removal, every save of an ordinary SSH host's credential choices (including clearing them), all five
 host permission setters (host commands, managing sessions on the agent's own host, YOLO and both browser-link
-permissions), and preference patches that set or clear tunnel consent.
+permissions), preference patches that set or clear tunnel consent, saving an agent's hook-setup consent
+(`set_agent_hook_setup`), and, though it revokes no trust, recording an environment seal (`remember_environment_seal`).
 
-Why: so a power loss cannot restore acknowledged trust revocations, subject to the macOS limit in R-0MBZD.
+Why: so a power loss cannot restore acknowledged trust revocations, and so a saved seal survives a power loss and a
+restarted helm can still finish the destruction (R-J8BDP), subject to the macOS limit in R-0MBZD.
 
-enforced_by: test:crates/farhelm-helm/src/store.rs::trust_revocations_commit_with_full_sync
+enforced_by: test:crates/farhelm-helm/src/store.rs::trust_revocations_commit_with_full_sync, review
 
 ### R-0MBZD: The macOS durability limit
 
