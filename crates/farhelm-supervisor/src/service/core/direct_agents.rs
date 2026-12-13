@@ -76,7 +76,7 @@ use super::{
 };
 use crate::agent_kind::IntegrationSnapshot;
 use crate::direct_agent::driver::LaunchPlan;
-use crate::direct_agent::runtime::{CarriedRun, Link, RuntimeConfig, Stopped};
+use crate::direct_agent::runtime::{CarriedRun, ClosingReading, Link, RuntimeConfig, Stopped};
 use crate::direct_agent::{DirectAgentHandle, DirectStatus};
 use crate::hosts::agent_client::AgentConnection;
 use crate::hosts::terminal::{Child, ProcessRoot, pin_child};
@@ -840,11 +840,7 @@ pub(super) fn restart_carry(
         return match link {
             Some(Link::Gone) => Ok(Vec::new()),
             Some(Link::Connecting | Link::Connected | Link::Unavailable { .. } | Link::Closed)
-            | None => Err(RequestError::new(
-                ErrorKind::Conflict,
-                "this session's agent host is still being read, so nothing was restarted; try \
-                 again shortly",
-            )),
+            | None => Err(still_being_read_refusal()),
         };
     }
     if !named
@@ -869,6 +865,75 @@ pub(super) fn restart_carry(
         });
     }
     Ok(run.transcript)
+}
+
+/// Restart's refusal of a run whose core is still replaying the output
+/// after its checkpoint while its host can still catch up: what it holds
+/// can be older than what the agent did since (R-BQ832, R-K32D7), and a
+/// moment later it will not be.
+fn still_being_read_refusal() -> super::RequestError {
+    super::RequestError::new(
+        super::ErrorKind::Conflict,
+        "this session's agent host is still being read, so nothing was restarted; try again \
+         shortly",
+    )
+}
+
+/// Whether a direct Restart's last check, made as the old run stops taking
+/// input (`DirectAgentHandle::close_if`, from `reading`), lets it close that
+/// run and go on to stop the agent.
+///
+/// The rules are the decision-time ones, applied to the run as it stands at
+/// the close (R-2AHS7, R-BB0YW): a runtime that cannot tell whether its
+/// agent runs ([`direct_agent_running`]; [`direct_restart_may_stop`] words
+/// the refusal), a core still replaying while its host can catch up (as
+/// [`restart_carry`] refuses it), and a working agent the request has no
+/// consent to stop (`refuse_unconsented_stop`'s rule) all keep the run.
+/// Called under the runtime's state lock, so it reads nothing beyond
+/// `reading`; [`restart_close_refusal`] words the refusal afterwards.
+pub(super) fn restart_may_close(reading: &ClosingReading, stop_if_running: bool) -> bool {
+    if reading.replaying && reading.status.link != Link::Gone {
+        return false;
+    }
+    match direct_agent_running(&reading.status) {
+        None => false,
+        Some(running) => {
+            !super::stop_needs_consent(running, stop_if_running, &reading.status.session_status())
+        }
+    }
+}
+
+/// The refusal for a run [`restart_may_close`] kept, from the same
+/// `reading` and the runtime's `socket`: the decision-time wording of each
+/// cause, so a user meets the same message whichever check caught it. The
+/// refusal for a working agent asks for the consent a fresh Restart can
+/// carry (`CONTRACT/sessions-restart.md`, R-2AHS7: the next attempt asks).
+pub(super) fn restart_close_refusal(
+    reading: &ClosingReading,
+    socket: &Path,
+    stop_if_running: bool,
+) -> super::RequestError {
+    let running = match direct_restart_may_stop(Some((&reading.status, socket))) {
+        Ok(running) => running,
+        Err(refusal) => return refusal,
+    };
+    if reading.replaying && reading.status.link != Link::Gone {
+        return still_being_read_refusal();
+    }
+    match super::refuse_unconsented_stop_reading(
+        running,
+        stop_if_running,
+        &reading.status.session_status(),
+    ) {
+        Err(refusal) => refusal,
+        // Not reached while this mirrors `restart_may_close`; kept a
+        // refusal rather than a panic, since nothing has been stopped.
+        Ok(()) => super::RequestError::new(
+            super::ErrorKind::Conflict,
+            "this session's agent changed while it was being restarted, so nothing was \
+             restarted; try again",
+        ),
+    }
 }
 
 /// The refusal of a Restart that would run the same launch again while
@@ -2185,8 +2250,9 @@ impl Supervisor {
     /// The sweep is rooted, as a terminal Restart's is (R-KQHJK, R-6EZDQ),
     /// at `running`, the running agent's process as the replaced runtime
     /// pinned it, which the caller read and checked
-    /// (`DirectAgentHandle::pinned_child_root`) before it settled any
-    /// earlier host, and at the settled launches' children
+    /// (`DirectAgentHandle::pinned_child_root`) once it had settled the
+    /// earlier hosts and closed that runtime, and at the settled launches'
+    /// children
     /// ([`EarlierLaunches::roots`]). The sweep's own root validation
     /// rechecks each against the process table at use. Without them a
     /// launch with no confirmed scope would reach only processes whose
@@ -2733,7 +2799,14 @@ impl Supervisor {
     /// ([`direct_restart_may_stop`]), and an agent host the session's launch
     /// records name, other than the one the runtime holds, that may still
     /// run ([`Self::settle_earlier_agent_hosts`]; with no runtime, the row's
-    /// own launch's included). Shell tabs are left as they are.
+    /// own launch's included). The settle runs while the old runtime still
+    /// takes input and its viewer stays attached, so the last of these
+    /// refusals is made where the old runtime closes, under the lock its
+    /// input takes ([`restart_may_close`]): an agent that started working
+    /// during the settle, or a runtime that lost its link or began
+    /// replaying, refuses the Restart then, with the runtime and its viewer
+    /// left as they were (R-2AHS7, R-BB0YW). Shell tabs are left as they
+    /// are.
     ///
     /// The captured conversation is kept, as a terminal agent's is when its
     /// harness always reports a named start's conversation
@@ -2805,38 +2878,147 @@ impl Supervisor {
             .await
             .context("reading this session's spawn credential for a relaunch")?
             .context("the session vanished before its spawn credential could be read")?;
-        // The transcript before the agent is stopped: what the new host
-        // carries (empty when the old host is gone or never adopted). The
-        // runtime closes before the agent is stopped, so the observer never
-        // reads the stop as the session's exit; the listing shows the
-        // session as unknown until the new generation is published.
-        // What the run carries, checked against the conversation resumed
-        // before anything stops (`restart_carry`).
-        let run = old.as_ref().map(DirectAgentHandle::carried_run);
-        let link = old.as_ref().map(|old| old.status().link);
+        // Decision time: what the run carries, checked against the
+        // conversation the Restart resumes before anything is touched
+        // (`restart_carry`). This matching belongs to the decision, not to
+        // the last check below: a clear that finishes while the settle runs
+        // leaves the Restart resuming the conversation it decided on, the
+        // brief window R-BPTZ2 accepts, with this transcript, which is that
+        // conversation's. The transcript is read again once the runtime is
+        // closed, so the new host carries what the run said up to the close;
+        // this one stands in when that later read is of another
+        // conversation or of a core still replaying.
         let kind = entry.snapshot.kind;
-        let mut carried = restart_carry(run, link.as_ref(), named_given, &conversation, |id| {
-            crate::agent_kind::accepts_reported_conversation(kind, id)
-        })?;
-        // Viewers are told the session is restarting before the runtime
-        // they watch closes: closing ends their streams too, and its reason
-        // ("attach again") would win. A Restart that fails from here on
-        // reopens the previous runtime, and its viewers attach to that.
-        self.detach_for_restart(&id).await;
-        if let Some(old) = &old {
-            old.close();
-        }
-        // The running agent's root, read once the runtime is closed and
-        // before any earlier host is settled, so that a refusal here leaves
-        // everything as it was. Closing only marks the runtime closed: an
-        // adoption already in flight may still write its pin afterwards,
-        // which is harmless, since an agent host has one child for life and
-        // a later pin can only name that same child or none. It is also why
-        // a first pin cannot be missed here: `direct_restart_may_stop`
-        // already refused a runtime that has not adopted its host, unless
-        // its agent is known to have exited (whose child then pins as
-        // reaped). A change to that check must keep this, or a pin written
-        // after this read would leave the agent's tree without its root.
+        let recordable = move |id: &str| crate::agent_kind::accepts_reported_conversation(kind, id);
+        let decided = restart_carry(
+            old.as_ref().map(DirectAgentHandle::carried_run),
+            old.as_ref().map(|old| old.status().link).as_ref(),
+            named_given,
+            &conversation,
+            recordable,
+        )?;
+
+        // Every other agent host the session's launch records name (an
+        // earlier Restart's that failed, R-SQ6T4; with no runtime, the row's
+        // own launch too, R-RZ3CE) is settled first, while the old runtime
+        // still runs and its viewers stay attached: its start fenced, its
+        // tag checked and its child pinned, over a connection kept until the
+        // host is ended after the sweep, as Delete ends them all. Nothing
+        // else would ever end it while the session lives, and an agent left
+        // in it, or started by a first stage still holding its spec, would
+        // resume the conversation beside the new one. Only the host the
+        // runtime holds is exempt: that is the run whose transcript this
+        // Restart carries, and it is ended once the new host is published.
+        // The settle never connects to that host (R-K6QFQ), so it can run
+        // before the runtime is closed.
+        // Settling ends no agent host, so a host that may still run, or whose
+        // running child cannot be read, refuses the Restart with every host,
+        // record, runtime and viewer as it was. Both refusals say to try
+        // again, since the usual causes (a start not yet confirmed ended, a
+        // host slow to answer) are often transient.
+        // Delete is named only when the blocking host is another launch's
+        // or a tab's of this session (`SessionHostUnsettled`), which Delete
+        // ends and the settle does not touch. Every other cause (a fenced
+        // start, a foreign tag, an unreadable host or child) stops Delete
+        // alike, so there the refusal states the cause and "try again" alone.
+        // With no runtime, the host refusing may be the row's own launch's
+        // rather than an earlier one's, so the refusals then say only "an
+        // agent host".
+        let whose = if old.is_some() {
+            "an earlier agent host"
+        } else {
+            "an agent host"
+        };
+        let mut earlier = match self
+            .settle_earlier_agent_hosts(&id, old.as_ref().map(DirectAgentHandle::socket))
+            .await
+        {
+            Ok(earlier) => earlier,
+            Err(error) => {
+                warn!(session = %id, error = %format!("{error:#}"),
+                    "a recorded agent host of a session being restarted may still run");
+                let message = if error.downcast_ref::<SessionHostUnsettled>().is_some() {
+                    format!(
+                        "{whose} of this session may still be running ({error:#}), so nothing \
+                         was restarted; try again, and if this persists, delete the session"
+                    )
+                } else {
+                    format!(
+                        "{whose} this session recorded may still be running ({error:#}), so \
+                         nothing was restarted; try again"
+                    )
+                };
+                return Err(RequestError::new(ErrorKind::Conflict, message).into());
+            }
+        };
+
+        // The last check before anything stops (R-2AHS7, R-BB0YW): the
+        // decision-time one above came before the directory, store and
+        // settle awaits, which can take seconds while the agent's input is
+        // not held, so a prompt sent meanwhile, or one a `/clear` held until
+        // its last reply arrived, may have set the agent working. The check
+        // is made where the old run stops taking input: `close_if` reads the
+        // run and closes it in one hold of its lock, which input takes too,
+        // so nothing can start working between the reading and the close.
+        // It also refuses a runtime that lost its host or reconnected while
+        // the settle ran (R-BQ832), with the same refusals as the first
+        // check. A refused Restart leaves the runtime open and its viewers
+        // attached, with the settled hosts and their records as they were;
+        // only a fresh attempt, with the consent the refusal asks for, goes
+        // further.
+        //
+        // The viewer is taken in that same hold of the attachments lock:
+        // closing ends its stream, and a natural detach with that stream's
+        // "attach again" must not overtake "session restarted". A Restart
+        // that fails from here on reopens the previous runtime, and its
+        // viewers attach to that. The runtime closes before the agent is
+        // stopped, so the observer never reads the stop as the session's
+        // exit; the listing shows the session as unknown until the new
+        // generation is published.
+        let viewer = {
+            let mut attachments = self.attachments.lock().await;
+            if let Some(old) = &old
+                && let Err(reading) =
+                    old.close_if(|reading| restart_may_close(reading, stop_if_running))
+            {
+                drop(attachments);
+                return Err(restart_close_refusal(&reading, old.socket(), stop_if_running).into());
+            }
+            Self::take_restart_viewer(&mut attachments, &id)
+        };
+        Self::tell_restart_viewer(&id, viewer).await;
+        // What the new host carries: the run's transcript as the close left
+        // it (empty when the old host is gone or never adopted), when it is
+        // still the conversation decided on and the core is not replaying;
+        // otherwise the decision-time one. Read after the close, so it holds
+        // what the run said up to the close: a closed runtime's task stops at
+        // its next turn, so what the agent writes between the close and the
+        // stop is not carried.
+        let mut carried = match &old {
+            Some(old) => restart_carry(
+                Some(old.carried_run()),
+                None,
+                named_given,
+                &conversation,
+                recordable,
+            )
+            .unwrap_or(decided),
+            None => decided,
+        };
+        // The running agent's root, read once the runtime is closed, after
+        // the earlier hosts were settled; a refusal here reopens the
+        // previous runtime and leaves those hosts and their records for the
+        // next Restart or Delete, as a refused sweep does. Closing only
+        // marks the runtime closed: an adoption already in flight may still
+        // write its pin afterwards, which is harmless, since an agent host
+        // has one child for life and a later pin can only name that same
+        // child or none. It is also why a first pin cannot be missed here:
+        // the checks before the close (`direct_restart_may_stop`, and
+        // `restart_may_close` at the close itself) refuse a runtime that has
+        // not adopted its host, unless its agent is known to have exited
+        // (whose child then pins as reaped). A change to those checks must
+        // keep this, or a pin written after this read would leave the
+        // agent's tree without its root.
         let running = match old.as_ref().map(DirectAgentHandle::pinned_child_root) {
             Some(Ok(root)) => root,
             Some(Err(why)) => {
@@ -2862,57 +3044,6 @@ impl Supervisor {
         // Until a generation is claimed, a failure leaves the previous run as
         // it was, so its host is read again (`reopen_previous_runtime`).
         //
-        // Every other agent host the session's launch records name (an
-        // earlier Restart's that failed, R-SQ6T4; with no runtime, the row's
-        // own launch too, R-RZ3CE) is settled first: its start fenced, its
-        // tag checked and its child pinned, over a connection kept until the
-        // host is ended after the sweep, as Delete ends them all. Nothing
-        // else would ever end it while the session lives, and an agent left
-        // in it, or started by a first stage still holding its spec, would
-        // resume the conversation beside the new one. Only the host the
-        // runtime holds is exempt: that is the run whose transcript this
-        // Restart carries, and it is ended once the new host is published.
-        // Settling ends no agent host, so a host that may still run, or whose
-        // running child cannot be read, refuses the Restart with every host
-        // and record as it was. Both refusals say to try again, since the
-        // usual causes (a start not yet confirmed ended, a host slow to
-        // answer) are often transient.
-        // Delete is named only when the blocking host is another launch's
-        // or a tab's of this session (`SessionHostUnsettled`), which Delete
-        // ends and the settle does not touch. Every other cause (a fenced
-        // start, a foreign tag, an unreadable host or child) stops Delete
-        // alike, so there the refusal states the cause and "try again" alone.
-        // With no runtime, the host refusing may be the row's own launch's
-        // rather than an earlier one's, so the refusals then say only "an
-        // agent host".
-        let whose = if old.is_some() {
-            "an earlier agent host"
-        } else {
-            "an agent host"
-        };
-        let mut earlier = match self
-            .settle_earlier_agent_hosts(&id, old.as_ref().map(DirectAgentHandle::socket))
-            .await
-        {
-            Ok(earlier) => earlier,
-            Err(error) => {
-                warn!(session = %id, error = %format!("{error:#}"),
-                    "a recorded agent host of a session being restarted may still run");
-                self.reopen_previous_runtime(entry, None).await;
-                let message = if error.downcast_ref::<SessionHostUnsettled>().is_some() {
-                    format!(
-                        "{whose} of this session may still be running ({error:#}), so nothing \
-                         was restarted; try again, and if this persists, delete the session"
-                    )
-                } else {
-                    format!(
-                        "{whose} this session recorded may still be running ({error:#}), so \
-                         nothing was restarted; try again"
-                    )
-                };
-                return Err(RequestError::new(ErrorKind::Conflict, message).into());
-            }
-        };
         // The old agent's whole tree goes first, as a terminal Restart's
         // does: two agents resuming one conversation at once is the
         // "alongside" R-6EZDQ forbids. Its host stays, showing the end of

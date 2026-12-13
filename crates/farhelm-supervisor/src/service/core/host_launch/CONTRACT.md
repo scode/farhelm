@@ -138,8 +138,9 @@ create is unwound, and how the next start converges after a crash are in this mo
   a seed missing for another reason starts the new terminal empty.
 - R-KTME5: Beyond R-8Y3CF, only a running runtime gives a seed: a session whose host ended while the supervisor ran, or
   with no old runtime, restarts with an empty terminal.
-- R-J75PP: A viewer of the old host is detached before the relaunch ("session restarted") and reattaches to the new
-  host's grid stream; nothing streams from the old host afterwards.
+- R-J75PP: A viewer of the old host is detached before the relaunch ("session restarted"; a Restart refused before then
+  keeps it attached) and reattaches to the new host's stream (grid, or a directly integrated agent's direct-agent
+  stream); nothing streams from the old host afterwards.
 - R-B1H60: Restart tries to end the old host before it replies, which keeps Delete out meanwhile; a host it cannot
   confirm ended keeps its record for Delete and the next start (accepted gap in detail).
 
@@ -442,8 +443,14 @@ settle (R-RZ3CE) can wait seconds and the agent's input is not held meanwhile, t
 before the stop. An agent that started working while the settle ran refuses the Restart, leaving only what the settle
 did to strays.
 
+A directly integrated agent's Restart repeats the check as its old runtime stops taking input, in one hold of the lock
+the runtime's input takes, so no prompt can set the agent working between the check and the close, and a refusal leaves
+the runtime and its viewers as they were (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
+
 enforced_by:
-test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_asks_again_for_consent_after_settling_earlier_starts
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_asks_again_for_consent_after_settling_earlier_starts,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agent_working
 
 ### R-817Q5: A stop during the seed encode
 
@@ -475,9 +482,11 @@ enforced_by: review
 ### R-J75PP: The viewer across Restart
 
 A viewer of a directly integrated agent is detached when Restart closes the old runtime, before the agent is stopped,
-and attaches again to the new runtime's direct-agent stream.
+and attaches again to the new runtime's direct-agent stream. A Restart refused before that close leaves the viewer
+attached.
 
-enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_viewer_is_detached_and_reattaches_to_the_new_host
+enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_viewer_is_detached_and_reattaches_to_the_new_host,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer
 
 ### R-B1H60: Ending the old host before the reply
 

@@ -113,3 +113,14 @@ cited rule; nothing here is a current rule.
   current one's included, its host ended after the sweep with the others, and the refusals say "an agent host" rather
   than "an earlier" one, since the host in the way may be the current launch's; source: triage of
   `trailing-direct-agent-restart-skips-current-gen-settle`, plan agent-run-cleanup, PR 05.
+- 2026-12-13 (R-BQ832): Restart closed the old runtime and detached its viewers before settling the earlier launches,
+  and made its consent check only when it decided. A prompt sent while the settle waited, or one a clear released then,
+  was taken by the closed runtime and lost, or set the agent working, and the Restart went on to stop it without
+  consent; a settle that refused put a fresh runtime back, and the viewers were told of a restart that never happened.
+  The settle now runs while the runtime is open, and the runtime closes under the lock its input takes, after a last
+  check of the run (consent, whether it can tell its agent runs, replaying) that refuses with the runtime and its
+  viewers left as they were; a closed runtime refuses input. The sweep's pin is read after the settle rather than before
+  it. A runtime that lost its host during the settle's waits, with its caught-up core still installed, had passed the
+  transcript check and was stopped even with consent; the last check now refuses it, as R-BQ832 always required; source:
+  triage of `trailing-direct-agent-restart-drops-consent-recheck` and `trailing-restart-link-recheck`, plan
+  agent-run-cleanup, PR 06.

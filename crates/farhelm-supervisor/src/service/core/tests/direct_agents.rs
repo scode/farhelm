@@ -2601,24 +2601,27 @@ async fn a_definitive_failed_restart_removes_its_spec_and_records_the_previous_e
 }
 
 /// Why: a Restart first settles the agent hosts of the session's earlier
-/// launches, and one that may still run refuses it (R-BQ832). That refusal
-/// comes after the old runtime was closed, so the Restart must put a
-/// runtime back on the previous host and leave everything else as it was:
-/// nothing swept and no generation claimed. And the refusal must be honest
-/// about the way out: Delete settles the same records and refuses a host
-/// tagged for another session the same way, so naming it here would send
-/// the user to a second refusal (R-0GZCQ).
+/// launches, and one that may still run refuses it (R-BQ832). The settle
+/// runs before the old runtime is closed, so that refusal must leave the
+/// session exactly as it was: the same runtime still connected and taking
+/// input, nothing swept and no generation claimed. (Before, the runtime was
+/// closed first and a fresh one put back on refusal, and input sent in
+/// between was lost.) And the refusal must be honest about the way out:
+/// Delete settles the same records and refuses a host tagged for another
+/// session the same way, so naming it here would send the user to a second
+/// refusal (R-0GZCQ).
 ///
 /// Specified: with an earlier launch's record whose socket is served by a
 /// host tagged for another session, Restart fails with a `Conflict` that
 /// names an earlier agent host and its cause (served by another host), ends
-/// with "; try again" and does not name deleting the session; a fresh
-/// runtime is published on the previous host's socket and adopts it; no
-/// scope is signalled; the row keeps its generation; and the other
-/// session's host still answers.
+/// with "; try again" and does not name deleting the session; the runtime
+/// published before the Restart is still published, not closed, and still
+/// connected; a viewer attached before the Restart is still attached and its
+/// input still reaches the runtime; no scope is signalled; the row keeps its
+/// generation; and the other session's host still answers.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
-async fn a_restart_refused_by_an_earlier_host_reopens_its_runtime_and_stops_nothing() {
+async fn a_restart_refused_by_an_earlier_host_keeps_its_runtime_and_stops_nothing() {
     use crate::direct_agent::runtime::Link;
     use crate::direct_agent::runtime::tests::{agent_host_answers, launch, tagged_agent_host};
     use crate::service::core::direct_agents::AgentLaunchRecord;
@@ -2630,6 +2633,7 @@ async fn a_restart_refused_by_an_earlier_host_reopens_its_runtime_and_stops_noth
         status.link == Link::Connected && status.session_status() == SessionStatus::Idle
     })
     .await;
+    let mut viewer = attached_viewer(&stored.sup, &stored.id).await;
     let other = tagged_agent_host(state.path(), "another-session", 0).await;
     let record = LaunchArtifacts::for_launch(state.path(), &stored.id, 0)
         .host()
@@ -2676,15 +2680,19 @@ async fn a_restart_refused_by_an_earlier_host_reopens_its_runtime_and_stops_noth
         "the refusal still names a way out: {}",
         refused.message
     );
-    let reopened = published_runtime(&stored.sup, &stored.id).await;
-    assert_ne!(reopened, runtime, "a fresh runtime was published");
-    assert_eq!(reopened.socket(), stored.socket, "on the previous host");
-    until(
-        &reopened,
-        "the previous host to be adopted again",
-        |status| status.link == Link::Connected,
-    )
-    .await;
+    let kept = published_runtime(&stored.sup, &stored.id).await;
+    assert_eq!(
+        kept, runtime,
+        "the runtime Restart found is still published"
+    );
+    assert!(!runtime.is_closed(), "and it was never closed");
+    assert_eq!(
+        runtime.status().link,
+        Link::Connected,
+        "it still holds its host"
+    );
+    assert_still_attached(&mut viewer, "no longer waiting").await;
+    drop(viewer);
     assert!(!any_kill(&stored.scope_ops), "nothing was swept");
     let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
     assert_eq!(row.generation, 1, "no launch generation was claimed");
@@ -2694,7 +2702,7 @@ async fn a_restart_refused_by_an_earlier_host_reopens_its_runtime_and_stops_noth
         "another session's host is left alone"
     );
 
-    reopened.close();
+    runtime.close();
     stored
         .sup
         .end_agent_host(&other, "another-session")
@@ -3003,6 +3011,566 @@ async fn a_restart_refused_by_one_earlier_host_leaves_those_checked_before_it_ru
         .end_agent_host(&stored.socket, &stored.id)
         .await
         .expect("end the session's host");
+}
+
+// ---- Restart's last consent check ------------------------------------------------
+
+/// [`SH_AGENT`] with one more prompt case: a prompt containing `hold`
+/// starts a turn the agent never ends, so the session reads working until
+/// the test is over. For the tests of Restart's last consent check, which
+/// need an agent that starts working at a chosen moment and stays so.
+#[cfg(target_os = "linux")]
+fn holding_agent() -> String {
+    let script = SH_AGENT.replacen(
+        "        *) say",
+        "        *hold*) pending=$id ;;\n        *) say",
+        1,
+    );
+    assert_ne!(
+        script, SH_AGENT,
+        "premise: the agent holds a `hold` turn open"
+    );
+    script
+}
+
+/// Write session `id`'s launch record for launch `generation`, naming an
+/// agent host socket nothing serves, with `starter` as a first stage that
+/// still runs: a launch that a Restart's settle waits on
+/// (`launch_starter_waiting` fires inside that wait) and then finds gone.
+/// Returns the record's path.
+#[cfg(target_os = "linux")]
+fn write_waiting_launch_record(
+    state: &StateDir,
+    id: &str,
+    generation: i64,
+    starter: crate::hosts::HostProcess,
+) -> PathBuf {
+    use crate::service::core::direct_agents::AgentLaunchRecord;
+    let artifacts = LaunchArtifacts::for_launch(state.path(), id, generation);
+    std::fs::create_dir_all(artifacts.host().parent().unwrap()).unwrap();
+    std::fs::write(
+        artifacts.host(),
+        AgentLaunchRecord {
+            socket: crate::hosts::HostName::parse("abcd2345").expect("a valid name"),
+            starter,
+        }
+        .encode(),
+    )
+    .unwrap();
+    artifacts.host().to_path_buf()
+}
+
+/// A viewer of session `id`'s agent, attached on channel 2 and caught up,
+/// for a test that checks a refused Restart left it attached.
+#[cfg(target_os = "linux")]
+async fn attached_viewer(sup: &Arc<Supervisor>, id: &str) -> DirectPeer {
+    let mut peer = DirectPeer::connect(sup).await;
+    assert!(matches!(
+        peer.attach_session(1, id, 2).await,
+        ControlMsg::Attached { .. }
+    ));
+    peer.until("the catch-up", |peer| peer.replayed.contains_key(&2))
+        .await;
+    peer
+}
+
+/// Assert `peer`'s viewer on channel 2 is still attached to the session's
+/// runtime: an answer to a permission request that is not waiting reaches
+/// the runtime, which refuses it with a warning naming `refusal`, and the
+/// channel was never detached. A viewer a Restart detached ("session
+/// restarted") gets no such warning, so this waits out [`WAIT`] and fails.
+#[cfg(target_os = "linux")]
+async fn assert_still_attached(peer: &mut DirectPeer, refusal: &str) {
+    peer.input(
+        2,
+        &DirectAgentInput::RespondPermission {
+            request_id: "p99".to_string(),
+            option_id: "o0".to_string(),
+        },
+    )
+    .await;
+    peer.until("the viewer's input to reach the runtime", |peer| {
+        !peer.detached.is_empty()
+            || peer.on(2).iter().any(|event| {
+                matches!(
+                    event,
+                    DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
+                        if text.contains(refusal)
+                )
+            })
+    })
+    .await;
+    assert!(
+        peer.detached.is_empty(),
+        "the refused Restart detached the viewer: {:?}",
+        peer.detached
+    );
+}
+
+/// A stand-in first stage for [`write_waiting_launch_record`]: a `sleep`
+/// whose identity the record names, in a slot the test's seam ends it from,
+/// and a guard that ends it if the test fails first.
+#[cfg(target_os = "linux")]
+fn waiting_starter() -> (
+    crate::hosts::HostProcess,
+    Arc<std::sync::Mutex<Option<std::process::Child>>>,
+    super::host_terminals::EndsChildOnDrop,
+) {
+    let child = std::process::Command::new("sleep")
+        .arg("600")
+        .spawn()
+        .expect("start a stand-in first stage");
+    let identity =
+        crate::hosts::HostProcess::current(child.id()).expect("the first stage's identity");
+    let slot = Arc::new(std::sync::Mutex::new(Some(child)));
+    let guard = super::host_terminals::EndsChildOnDrop(Arc::clone(&slot));
+    (identity, slot, guard)
+}
+
+/// Why: Restart checks consent when it decides, then settles the session's
+/// earlier launches, which can wait seconds on a first stage while the
+/// agent still takes input. A prompt sent in that window sets the agent
+/// working, and a Restart that went on would stop that work without the
+/// consent R-2AHS7 requires (R-BB0YW: the check is repeated right before
+/// the stop). Before the fix, the runtime was closed before the settle, so
+/// the prompt was taken and silently lost, and the viewer was told the
+/// session had restarted although the Restart then failed.
+///
+/// Specified: an idle session whose earlier launch record names a first
+/// stage that still runs, with a viewer attached; while the settle waits on
+/// that first stage, a prompt that keeps the agent working is sent to the
+/// runtime and is taken. The Restart without consent then fails as a
+/// `Conflict` asking for consent to stop the working agent. The runtime is
+/// the one published before, not closed and still connected; the viewer was
+/// not detached, sees the prompt, and its input still reaches the runtime
+/// (answering a request that is not waiting brings its warning); nothing
+/// was swept, no generation was claimed and the settled record is kept.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::launch;
+
+    let (starter, first_stage, _first_stage_ends) = waiting_starter();
+    let runtime_slot: Arc<std::sync::OnceLock<DirectAgentHandle>> = Arc::default();
+    /// What the seam's prompt got back, and the status right after it.
+    type Sent = (Result<(), String>, SessionStatus);
+    let sent: Arc<std::sync::Mutex<Option<Sent>>> = Arc::default();
+    let faults = FaultHooks {
+        launch_starter_waiting: Some(Arc::new({
+            let runtime_slot = Arc::clone(&runtime_slot);
+            let sent = Arc::clone(&sent);
+            let first_stage = Arc::clone(&first_stage);
+            move || {
+                if let Some(runtime) = runtime_slot.get() {
+                    let result = runtime.input(DirectAgentInput::SendPrompt {
+                        text: "hold".to_string(),
+                        attachments: Vec::new(),
+                    });
+                    *sent.lock().unwrap() = Some((result, runtime.status().session_status()));
+                }
+                super::host_terminals::end_child(&first_stage);
+            }
+        })),
+        ..FaultHooks::default()
+    };
+    let state = StateDir::new();
+    let stored =
+        stored_direct_session_with(&state, &holding_agent(), launch(None), Some("s1"), faults)
+            .await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the session to open", |status| {
+        status.link == Link::Connected && status.session_status() == SessionStatus::Idle
+    })
+    .await;
+    let record = write_waiting_launch_record(&state, &stored.id, 0, starter);
+    let _ = runtime_slot.set(runtime.clone());
+    let mut peer = DirectPeer::connect(&stored.sup).await;
+    assert!(matches!(
+        peer.attach_session(1, &stored.id, 2).await,
+        ControlMsg::Attached { .. }
+    ));
+    peer.until("the catch-up", |peer| peer.replayed.contains_key(&2))
+        .await;
+
+    let error = stored
+        .sup
+        .restart_session(&stored.id, false, None, None)
+        .await
+        .expect_err("an agent set working during the settle is not stopped without consent");
+    assert_eq!(
+        sent.lock().unwrap().clone(),
+        Some((Ok(()), SessionStatus::Running)),
+        "premise: during the settle a prompt was taken and set the agent working"
+    );
+    let refused = error
+        .downcast_ref::<RequestError>()
+        .unwrap_or_else(|| panic!("a request error: {error:#}"));
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(
+        refused.message.contains("confirm stopping it"),
+        "the refusal asks for consent: {}",
+        refused.message
+    );
+
+    assert_eq!(
+        published_runtime(&stored.sup, &stored.id).await,
+        runtime,
+        "the runtime Restart found is still published"
+    );
+    assert!(!runtime.is_closed(), "and it was never closed");
+    assert_eq!(runtime.status().link, Link::Connected);
+    assert_eq!(runtime.status().session_status(), SessionStatus::Running);
+    peer.until("the prompt, live", |peer| {
+        peer.on(2).iter().any(
+            |event| matches!(event, DirectAgentOutput::UserPrompt { text, .. } if text == "hold"),
+        )
+    })
+    .await;
+    peer.input(
+        2,
+        &DirectAgentInput::RespondPermission {
+            request_id: "p99".to_string(),
+            option_id: "o0".to_string(),
+        },
+    )
+    .await;
+    peer.until("the viewer's input to reach the runtime", |peer| {
+        peer.on(2).iter().any(|event| {
+            matches!(
+                event,
+                DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
+                    if text.contains("no longer waiting")
+            )
+        })
+    })
+    .await;
+    assert!(peer.detached.is_empty(), "{:?}", peer.detached);
+    assert!(!any_kill(&stored.scope_ops), "nothing was swept");
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.generation, 1, "no launch generation was claimed");
+    assert!(
+        record.exists(),
+        "the settled record is kept for the next attempt"
+    );
+
+    drop(peer);
+    runtime.close();
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the session's host");
+}
+
+/// Why: a prompt sent during a `/clear` is held until the agent has opened
+/// the new conversation, and the session reads idle meanwhile. A Restart
+/// decided then passes its first consent check, and if the clear finishes
+/// while the Restart settles its earlier launches, the held prompt goes out
+/// and the agent is working by the stop. The last check must see that
+/// (R-2AHS7, R-BB0YW), even though no new input arrived during the settle.
+///
+/// Specified: an idle session runs a `/clear` whose new conversation the
+/// agent opens only once a gate file exists, and a prompt that keeps the
+/// agent working is sent during it, so the session reads idle at the first
+/// check; its earlier launch record names a first stage that still runs.
+/// While the settle waits on that first stage, the gate is opened and the
+/// held prompt sets the agent working. The Restart without consent then
+/// fails as a `Conflict` asking for consent; the runtime is the one
+/// published before, not closed; nothing was swept and no generation was
+/// claimed.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agent_working() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::launch;
+
+    let state = StateDir::new();
+    let gate = state.path().join("clear-gate");
+    // The second `session/new` is the clear's: the agent answers it only
+    // once the test opens the gate, so the clear is in flight for as long
+    // as the test needs.
+    let script = holding_agent().replacen(
+        "*'\"method\":\"session/load\"'*) reply",
+        &format!(
+            "*'\"method\":\"session/load\"'*) opened=$((opened+1)); if [ \"$opened\" -gt 1 ]; \
+             then while [ ! -e '{}' ]; do sleep 0.05; done; fi; reply",
+            gate.display()
+        ),
+        1,
+    );
+    assert_ne!(
+        script,
+        holding_agent(),
+        "premise: the agent gates the clear"
+    );
+    let (starter, first_stage, _first_stage_ends) = waiting_starter();
+    let runtime_slot: Arc<std::sync::OnceLock<DirectAgentHandle>> = Arc::default();
+    let working: Arc<std::sync::Mutex<Option<bool>>> = Arc::default();
+    let faults = FaultHooks {
+        launch_starter_waiting: Some(Arc::new({
+            let runtime_slot = Arc::clone(&runtime_slot);
+            let working = Arc::clone(&working);
+            let first_stage = Arc::clone(&first_stage);
+            let gate = gate.clone();
+            move || {
+                if let Some(runtime) = runtime_slot.get() {
+                    std::fs::write(&gate, b"").expect("open the clear's gate");
+                    // The seam runs inside the settle's async wait, so the wait
+                    // for the released prompt is made off the async context.
+                    let mut status = runtime.subscribe_status();
+                    let handle = tokio::runtime::Handle::current();
+                    let seen = tokio::task::block_in_place(|| {
+                        handle.block_on(tokio::time::timeout(
+                            WAIT,
+                            status.wait_for(|status| {
+                                status.session_status() == SessionStatus::Running
+                            }),
+                        ))
+                    });
+                    *working.lock().unwrap() = Some(matches!(seen, Ok(Ok(_))));
+                }
+                super::host_terminals::end_child(&first_stage);
+            }
+        })),
+        ..FaultHooks::default()
+    };
+    let stored =
+        stored_direct_session_with(&state, &script, launch(None), Some("s1"), faults).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the session to open", |status| {
+        status.link == Link::Connected && status.session_status() == SessionStatus::Idle
+    })
+    .await;
+    runtime
+        .input(DirectAgentInput::NewConversation)
+        .expect("start a clear");
+    runtime
+        .input(DirectAgentInput::SendPrompt {
+            text: "hold".to_string(),
+            attachments: Vec::new(),
+        })
+        .expect("send a prompt during the clear");
+    assert_eq!(
+        runtime.status().session_status(),
+        SessionStatus::Idle,
+        "premise: the prompt is held behind the clear, so the first check reads idle"
+    );
+    let record = write_waiting_launch_record(&state, &stored.id, 0, starter);
+    let _ = runtime_slot.set(runtime.clone());
+
+    let error = stored
+        .sup
+        .restart_session(&stored.id, false, None, None)
+        .await
+        .expect_err("an agent set working during the settle is not stopped without consent");
+    assert_eq!(
+        *working.lock().unwrap(),
+        Some(true),
+        "premise: the clear finished during the settle and its held prompt set the agent working"
+    );
+    let refused = error
+        .downcast_ref::<RequestError>()
+        .unwrap_or_else(|| panic!("a request error: {error:#}"));
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(
+        refused.message.contains("confirm stopping it"),
+        "the refusal asks for consent: {}",
+        refused.message
+    );
+    assert_eq!(
+        published_runtime(&stored.sup, &stored.id).await,
+        runtime,
+        "the runtime Restart found is still published"
+    );
+    assert!(!runtime.is_closed(), "and it was never closed");
+    assert!(!any_kill(&stored.scope_ops), "nothing was swept");
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.generation, 1, "no launch generation was claimed");
+    assert!(
+        record.exists(),
+        "the settled record is kept for the next attempt"
+    );
+
+    runtime.close();
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the session's host");
+}
+
+/// Why: R-BQ832 refuses a Restart while the runtime cannot tell whether its
+/// agent runs (connecting, reconnecting, done retrying), with or without
+/// consent, since stopping an agent Farhelm cannot see may stop work it
+/// never saw start or a host a newer Farhelm now owns. A connection lost
+/// during the Restart's own waits leaves the runtime's caught-up core
+/// installed and not replaying, so a check of the transcript alone (which
+/// looks at the link only while replaying) let such a Restart go on to stop
+/// the agent. The check made as the runtime closes must catch it.
+///
+/// Specified: an idle, caught-up session whose earlier launch record names
+/// a first stage that still runs; while the settle waits on that first
+/// stage, the agent socket directory is made unsafe and a second connection
+/// takes the host over, so the runtime loses its connection and cannot get
+/// it back, with its core still installed and not replaying. The Restart,
+/// with consent to stop a working agent, then fails as a `Conflict` naming
+/// the cause the check at the close finds (the unsafe socket folder, which
+/// the settle never saw); the runtime is the one published before and not
+/// closed; a viewer attached before the Restart is still attached, and its
+/// input reaches the runtime, which refuses it as not connected; nothing was
+/// swept and no generation was claimed. Once the directory is private
+/// again, the same runtime reconnects.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_refuses_a_runtime_that_lost_its_host_while_it_settled_even_with_consent() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::launch;
+    use std::os::unix::fs::PermissionsExt;
+
+    let state = StateDir::new();
+    let agents = crate::hosts::agents_dir(state.path());
+    let (starter, first_stage, _first_stage_ends) = waiting_starter();
+    let runtime_slot: Arc<std::sync::OnceLock<(DirectAgentHandle, PathBuf)>> = Arc::default();
+    // What the runtime looked like once its connection was gone: its link,
+    // whether a core was still installed, and whether it was replaying.
+    let lost: Arc<std::sync::Mutex<Option<(Link, bool, bool)>>> = Arc::default();
+    let faults = FaultHooks {
+        launch_starter_waiting: Some(Arc::new({
+            let runtime_slot = Arc::clone(&runtime_slot);
+            let lost = Arc::clone(&lost);
+            let first_stage = Arc::clone(&first_stage);
+            let agents = agents.clone();
+            move || {
+                if let Some((runtime, socket)) = runtime_slot.get() {
+                    // An unsafe socket directory keeps the runtime from
+                    // connecting again (R-9K9QQ), so the loss lasts until the
+                    // test undoes it rather than one reconnect backoff.
+                    std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(0o755))
+                        .expect("make the agent socket directory unsafe");
+                    // The seam runs inside the settle's async wait, so the
+                    // takeover and the wait for the loss are made off the async
+                    // context.
+                    let mut status = runtime.subscribe_status();
+                    let handle = tokio::runtime::Handle::current();
+                    let seen = tokio::task::block_in_place(|| {
+                        handle.block_on(async {
+                            // A second connection takes the host over (R-K6QFQ),
+                            // which ends the runtime's own; it is dropped once the
+                            // runtime has noticed.
+                            let taken = crate::hosts::agent_client::AgentConnection::connect_with(
+                                socket,
+                                crate::hosts::ClientDeadlines::default(),
+                            )
+                            .await
+                            .expect("take the host over");
+                            let seen = tokio::time::timeout(
+                                WAIT,
+                                status.wait_for(|status| status.link != Link::Connected),
+                            )
+                            .await
+                            .map(|status| status.map(|status| status.link.clone()));
+                            drop(taken);
+                            seen
+                        })
+                    });
+                    let link = match seen {
+                        Ok(Ok(link)) => link,
+                        _ => Link::Connected,
+                    };
+                    *lost.lock().unwrap() = Some((
+                        link,
+                        runtime.status().core.is_some(),
+                        runtime.carried_run().replaying,
+                    ));
+                }
+                super::host_terminals::end_child(&first_stage);
+            }
+        })),
+        ..FaultHooks::default()
+    };
+    let stored =
+        stored_direct_session_with(&state, SH_AGENT, launch(None), Some("s1"), faults).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until_caught_up(&runtime, "the session to open").await;
+    let mut viewer = attached_viewer(&stored.sup, &stored.id).await;
+    let record = write_waiting_launch_record(&state, &stored.id, 0, starter);
+    let _ = runtime_slot.set((runtime.clone(), stored.socket.clone()));
+
+    let error = stored
+        .sup
+        .restart_session(&stored.id, true, None, None)
+        .await
+        .expect_err("a runtime that lost its host is not restarted, even with consent");
+    let (link, core_installed, replaying) = lost
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("premise: the settle waited on the first stage");
+    assert!(
+        matches!(link, Link::Unavailable { .. } | Link::Connecting),
+        "premise: the runtime lost its connection during the settle: {link:?}"
+    );
+    assert!(
+        core_installed && !replaying,
+        "premise: its caught-up core stayed installed and was not replaying"
+    );
+    let refused = error
+        .downcast_ref::<RequestError>()
+        .unwrap_or_else(|| panic!("a request error: {error:#}"));
+    assert_eq!(refused.kind, ErrorKind::Conflict, "{}", refused.message);
+    assert!(
+        refused.message.contains("socket folder is unsafe"),
+        "the refusal is the check at the close, naming its cause: {}",
+        refused.message
+    );
+    assert_eq!(
+        published_runtime(&stored.sup, &stored.id).await,
+        runtime,
+        "the runtime Restart found is still published"
+    );
+    assert!(!runtime.is_closed(), "and it was never closed");
+    assert_still_attached(&mut viewer, "not connected right now").await;
+    drop(viewer);
+    assert!(!any_kill(&stored.scope_ops), "nothing was swept");
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.generation, 1, "no launch generation was claimed");
+    assert!(
+        record.exists(),
+        "the settled record is kept for the next attempt"
+    );
+
+    std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(0o700))
+        .expect("make the agent socket directory private again");
+    until_caught_up(&runtime, "the same runtime to reconnect").await;
+
+    runtime.close();
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the session's host");
+}
+
+/// Why: Restart's last consent check is only sound if nothing can reach the
+/// agent once the runtime is closed: a prompt taken after the close would
+/// never be sent (the runtime's task ends at its next turn) and would be
+/// lost without a word. A closed runtime must refuse input, so the sender
+/// learns it was not sent.
+///
+/// Specified: once a session's runtime is closed, a prompt sent to it is
+/// refused with an error saying the runtime has closed.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_closed_runtime_refuses_input() {
+    let (_state, _sup, handle, _host) = direct_fixture().await;
+    handle.close();
+    let refused = handle
+        .input(DirectAgentInput::SendPrompt {
+            text: "late".to_string(),
+            attachments: Vec::new(),
+        })
+        .expect_err("a closed runtime takes no input");
+    assert!(refused.contains("has closed"), "{refused}");
 }
 
 /// Why: Delete closes a direct agent's runtime before it ends the session's

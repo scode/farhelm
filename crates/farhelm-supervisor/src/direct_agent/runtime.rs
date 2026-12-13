@@ -1734,6 +1734,17 @@ pub(crate) struct CarriedRun {
     pub(crate) replaying: bool,
 }
 
+/// What [`DirectAgentHandle::close_if`] read of a run at the moment it
+/// decided whether to close it: the status as the session list reads it,
+/// with the core's part taken from the core itself, and whether the core is
+/// still replaying the output after its checkpoint ([`Core::replaying`]),
+/// when its status can be older than what the agent is doing.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ClosingReading {
+    pub(crate) status: DirectStatus,
+    pub(crate) replaying: bool,
+}
+
 /// A direct agent's status, as the session list and its alerts read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DirectStatus {
@@ -2125,20 +2136,103 @@ impl DirectAgentHandle {
 
     /// Hand the agent what a viewer did (or a prompt delivered for another
     /// agent). Refused with a reason the viewer is shown.
+    ///
+    /// A closed runtime takes nothing, judged under the same state lock
+    /// [`Self::close`] and [`Self::close_if`] set the flag under: its task
+    /// sends nothing more, so input it accepted would be reported as taken
+    /// and then silently lost. The published link alone cannot tell, since
+    /// it says `Closed` only once the task notices. This is also what lets a
+    /// Restart's last consent check stand (`close_if`): no prompt can start
+    /// a turn in the old run after that check let the run close.
     pub(crate) fn input(&self, input: DirectAgentInput) -> Result<(), String> {
-        // Only a connected runtime takes input: one that is reconnecting
-        // will rebuild its core from the host's checkpoint, which would not
-        // hold what was accepted meanwhile.
-        if self.shared.status.borrow().link != Link::Connected {
-            return Err(
-                "the agent's host is not connected right now; try again shortly".to_string(),
-            );
-        }
-        let result = with_core(&self.shared, |core| core.on_input(input, now_ms()))
-            .unwrap_or_else(|| Err("the agent's host is not adopted yet".to_string()));
+        let result = {
+            let mut state = self.shared.state.lock().expect("direct agent state lock");
+            // The closed flag comes first: once closed, the task soon
+            // publishes `Link::Closed`, and a refusal read from the link
+            // would tell the sender to try again shortly, which no retry
+            // of this runtime can satisfy.
+            if state.closed {
+                return Err(
+                    "this session's agent runtime has closed (the session is restarting, \
+                     stopping or being deleted), so this was not sent"
+                        .to_string(),
+                );
+            }
+            // Only a connected runtime takes input: one that is
+            // reconnecting will rebuild its core from the host's
+            // checkpoint, which would not hold what was accepted meanwhile.
+            // The published status is read under the state lock, as
+            // `close_if` reads it; nothing holds the watch while taking
+            // this lock, so the order cannot deadlock.
+            if self.shared.status.borrow().link != Link::Connected {
+                return Err(
+                    "the agent's host is not connected right now; try again shortly".to_string(),
+                );
+            }
+            match state.core.as_mut() {
+                Some(core) => core.on_input(input, now_ms()),
+                None => Err("the agent's host is not adopted yet".to_string()),
+            }
+        };
         refresh(&self.shared);
         self.shared.wake.notify_one();
         result
+    }
+
+    /// Close the runtime as [`Self::close`] does, but only if `may_close`
+    /// allows it on the run as it stands at that very moment; otherwise
+    /// leave it running, viewers attached, and return what was judged.
+    ///
+    /// The reading and the close happen under one hold of the state lock,
+    /// which [`Self::input`] also takes before it hands anything to the
+    /// core. So no viewer's prompt, and no prompt delivered for another
+    /// agent, can start a turn between the reading and the close: input
+    /// either reached the core first, and the reading shows it, or comes
+    /// after and is refused. That is the serialization a Restart's last
+    /// consent check needs (`CONTRACT/sessions-restart.md`, R-2AHS7;
+    /// `service/core/host_launch/CONTRACT.md`, R-BB0YW), which no lifecycle
+    /// lock can give, since input never takes one.
+    ///
+    /// The reading's core status is computed from the core itself, not the
+    /// published status, which follows it only after the lock is released.
+    /// Work the core starts on its own is covered the same way: a prompt
+    /// held behind a `/clear` is released while the task feeds the core the
+    /// agent's last reply under this lock, so it is either in the reading
+    /// or released into a closed runtime whose task sends nothing more
+    /// (`serve` returns at its next turn, and a released prompt is not
+    /// given a position before then). A runtime someone else already closed
+    /// reads as `Link::Closed`, whatever its task has published yet.
+    ///
+    /// The lock is held only while the core's status is computed and
+    /// `may_close` runs, so `may_close` must be quick and touch no
+    /// filesystem or lock of its own; the caller words a refusal from the
+    /// returned reading after this returns (boxed: a refusal is rare and
+    /// the reading is large).
+    pub(crate) fn close_if(
+        &self,
+        may_close: impl FnOnce(&ClosingReading) -> bool,
+    ) -> Result<(), Box<ClosingReading>> {
+        let mut guard = self.shared.state.lock().expect("direct agent state lock");
+        let state = &mut *guard;
+        let link = if state.closed {
+            Link::Closed
+        } else {
+            self.shared.status.borrow().link.clone()
+        };
+        let reading = ClosingReading {
+            status: DirectStatus {
+                link,
+                core: state.core.as_ref().map(Core::status),
+            },
+            replaying: state.core.as_ref().is_some_and(Core::replaying),
+        };
+        if !may_close(&reading) {
+            return Err(Box::new(reading));
+        }
+        mark_closed(state);
+        drop(guard);
+        self.shared.wake.notify_one();
+        Ok(())
     }
 
     /// End the task without touching the host: viewers are ended, and the
@@ -2397,11 +2491,18 @@ fn close_shared(shared: &Shared) {
         .state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    mark_closed(&mut state);
+    drop(state);
+    shared.wake.notify_one();
+}
+
+/// The close itself, for a caller holding the state lock: input and
+/// attaches are refused from here on, and the viewers' receivers end. The
+/// caller wakes the task once the lock is released.
+fn mark_closed(state: &mut SharedState) {
     state.closed = true;
     let (viewers, _) = broadcast::channel(1);
     state.viewers = viewers;
-    drop(state);
-    shared.wake.notify_one();
 }
 
 fn is_closed(shared: &Shared) -> bool {
@@ -2598,8 +2699,10 @@ async fn serve(
     // Restart never reads a pin this first write could still be missing
     // from: it reads the pin only after `direct_restart_may_stop` (in
     // `service::core::direct_agents`) has refused a runtime that has not
-    // adopted its host, unless its agent is known to have exited. A change
-    // to that check must keep this.
+    // adopted its host, unless its agent is known to have exited, both when
+    // Restart decides and again in the check it closes the runtime under
+    // (`restart_may_close`, through `close_if`). A change to those checks
+    // must keep this.
     shared.state.lock().expect("direct agent state lock").child = child;
     if let Err(error) = connection.start_read(info.checkpoint_offset).await {
         return Ended::Lost(error.to_string());

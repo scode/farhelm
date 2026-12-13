@@ -43,8 +43,10 @@ reclaim do with agent hosts.
 - R-BQ832: Restart is refused while the run cannot be carried safely (a recorded launch's host other than the runtime's
   that may still run, a runtime unsure whether its agent runs, still connecting or replaying, or done retrying its host,
   an unnamed Restart whose run is in another conversation; detail); else it checks the agent hosts of every recorded
-  launch but the one its runtime holds (with no runtime, the current launch's too), stops the old agent's process tree
-  with theirs, ends those hosts, starts a fresh agent host whose initial checkpoint carries the old transcript and the
+  launch but the one its runtime holds (with no runtime, the current launch's too), then, as the old runtime stops
+  taking input, checks the run again (an agent working without consent, a runtime unsure whether its agent runs, one
+  replaying), a refusal leaving the runtime and its viewers as they were; stops the old agent's process tree with
+  theirs, ends those hosts, starts a fresh agent host whose initial checkpoint carries the old transcript and the
   conversation to continue, publishes it, and ends the old host; shell tabs stay.
 - R-BYFGV: Stop ends the agent's process tree and keeps its host, so the final transcript stays viewable. Delete checks
   every recorded run before teardown without displacing the active runtime. It sweeps the processes and ends the runtime
@@ -206,23 +208,39 @@ qualify the Delete advice. An Error row requires that identity (R-9BG71). Stop r
 
 Before the old agent is stopped, every other agent host the session's launch records name (a failed earlier Restart's,
 R-SQ6T4, or after an ambiguous one the previous run's) is settled as Delete settles it: its start fenced and, if it
-carries that launch's tag, its child pinned over the connection its tag was read on, which is kept. Settling ends no
-agent host: a host with any other tag, one that does not answer usefully, or one that says its child runs while the
-child cannot be read refuses the Restart, saying to try again, with every host and record as it was. The refusal names
-Delete only when the host blocking it carries this session's tag for another launch or a tab, which Delete ends and the
-settle leaves alone. The running launch is the one whose recorded socket the replaced runtime reads, since its
-generation need not be the row's, and it is the only launch left out. With no runtime, no launch is: the current
-launch's own record is settled too (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-RZ3CE),
-since a launch never confirmed that the reload or a retried create could not adopt (R-1PMHJ) may still be starting its
-agent, or run one in a host nothing reads, which would resume the conversation beside the new one. Such a Restart has no
-run to carry a transcript from, so settling that host takes nothing it would keep, and no status that reads as working,
-so it asks no consent to stop that agent (`CONTRACT/sessions-restart.md`, R-ZHVGQ: an unknown one is stopped unasked).
-Its refusals call the host in the way "an agent host" rather than "an earlier" one, since it may be the current
-launch's.
+carries that launch's tag, its child pinned over the connection its tag was read on, which is kept. The settle runs
+before the old runtime is closed, so the runtime still takes input and its viewers stay attached meanwhile; it never
+connects to the host the runtime holds, which a connection would take over
+(`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-K6QFQ). Settling ends no agent host: a host with any other tag,
+one that does not answer usefully, or one that says its child runs while the child cannot be read refuses the Restart,
+saying to try again, with every host, record, runtime and viewer as it was. The refusal names Delete only when the host
+blocking it carries this session's tag for another launch or a tab, which Delete ends and the settle leaves alone. The
+running launch is the one whose recorded socket the replaced runtime reads, since its generation need not be the row's,
+and it is the only launch left out. With no runtime, no launch is: the current launch's own record is settled too
+(`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-RZ3CE), since a launch never confirmed that the
+reload or a retried create could not adopt (R-1PMHJ) may still be starting its agent, or run one in a host nothing
+reads, which would resume the conversation beside the new one. Such a Restart has no run to carry a transcript from, so
+settling that host takes nothing it would keep, and no status that reads as working, so it asks no consent to stop that
+agent (`CONTRACT/sessions-restart.md`, R-ZHVGQ: an unknown one is stopped unasked). Its refusals call the host in the
+way "an agent host" rather than "an earlier" one, since it may be the current launch's.
+
+The settle can take seconds, and a prompt sent meanwhile, or one a clear held until its new conversation opened
+(R-BWGME), can set the agent working after the decision-time checks. So the old runtime closes in one hold of the lock
+its input takes, and the refusals that depend on the run are made again from its state at that moment: an agent working
+without consent to stop it (`CONTRACT/sessions-restart.md`, R-2AHS7;
+`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-BB0YW), a runtime that cannot tell at that
+moment whether its agent runs (connecting, reconnecting after its connection was lost while its caught-up core is still
+installed, or done retrying its host; refused with or without consent, as above), and one replaying while its host can
+still catch up, each in its decision-time words. A refusal there leaves the runtime running and its viewers attached;
+only a fresh Restart, with the consent the refusal asks for, goes further. A closed runtime refuses input, so nothing
+sent after the close is taken and then lost. Each viewer is taken off the session's attachments in that same hold, so
+the closing stream's own reason cannot overtake the "session restarted" it is then told. Matching the carried transcript
+to the conversation stays a decision-time check: the transcript carried is the run's as the close left it while that run
+is still in the conversation decided on and not replaying, and the one read at the decision otherwise.
 
 The settled launches' scopes are then swept with the old agent's, while their hosts still run. That sweep roots at the
-agent's child as the replaced runtime pinned it, read once the runtime is closed and before any earlier host is settled,
-and at the settled hosts' children (`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-KQHJK). When the process table
+agent's child as the replaced runtime pinned it, read once the earlier hosts are settled and the runtime is closed, and
+at the settled hosts' children (`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-KQHJK). When the process table
 cannot be read for the runtime's pin, or the sweep cannot be confirmed, the Restart is refused and the previous runtime
 reopened, since the old agent's tree could not be confirmed stopped (`CONTRACT/process-cleanup.md`, R-A2RY0, R-TMNM3);
 the settled hosts and their records are left for the next Restart or Delete, which pins their children again. Only once
@@ -255,7 +273,11 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restar
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_generation,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_reaps_the_unmarked_trees_of_the_current_and_earlier_runs,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refused_by_an_earlier_host_reopens_its_runtime_and_stops_nothing,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refused_by_an_earlier_host_keeps_its_runtime_and_stops_nothing,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agent_working,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_a_runtime_that_lost_its_host_while_it_settled_even_with_consent,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_closed_runtime_refuses_input,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refused_by_an_earlier_host_of_this_session_names_delete,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_with_no_runtime_settles_the_rows_own_launch_first,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_with_no_runtime_refused_by_its_own_launchs_record_says_so,

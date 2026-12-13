@@ -18,11 +18,6 @@ consequences.
   paths carried on the permission request (and snapshots can trim referenced tool calls), hiding part of what the user
   approves. A mid-turn send can leave an earlier diff on screen when approving changed work.
 
-- [`trailing-direct-agent-restart-drops-consent-recheck.md`](trailing-direct-agent-restart-drops-consent-recheck.md) —
-  Direct-agent Restart closes the runtime before settling earlier launch records and omits the post-settle working-agent
-  consent recheck, so an agent that started working in the window can be killed without consent (borderline
-  `highest`/`high`). Completing a clear can start held work during Restart without another user action.
-
 - [`trailing-direct-agent-restart-reply-drops-open-tabs.md`](trailing-direct-agent-restart-reply-drops-open-tabs.md) —
   Direct-agent Restart returns stale session info with an empty tab list, hiding live open shell tabs until the next
   full list refresh and letting an immediate Delete close them without open-tab confirmation.
@@ -670,9 +665,6 @@ consequences.
 
 - [`trailing-replay-startup-notices.md`](trailing-replay-startup-notices.md) — Long history can push the current startup
   notices out of the snapshot even when setup fails.
-
-- [`trailing-restart-link-recheck.md`](trailing-restart-link-recheck.md) — Restart can proceed after its second check
-  has already seen a lost connection.
 
 - [`trailing-experimental-slot-tooltip.md`](trailing-experimental-slot-tooltip.md) — A replacement search result can
   keep the preceding template’s experimental tooltip while the pointer stays still. A click can also select the
