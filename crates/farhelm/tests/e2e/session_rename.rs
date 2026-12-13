@@ -240,7 +240,8 @@ async fn a_rename_reply_reports_the_launch_sentinel_error_a_list_would() {
         reply.status,
         SessionStatus::Error {
             failed_run: None,
-            detail: detail.clone()
+            detail: detail.clone(),
+            agent_ended: false,
         },
         "the reply must surface the sentinel, exactly as a list reply does"
     );
@@ -279,7 +280,8 @@ async fn a_rename_reply_reports_the_launch_sentinel_error_a_list_would() {
             .status,
         SessionStatus::Error {
             detail,
-            failed_run: None
+            failed_run: None,
+            agent_ended: false,
         },
         "and the recorded outcome keeps the list reply agreeing with the rename's"
     );

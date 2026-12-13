@@ -218,8 +218,8 @@ can dismiss the line with ×. Delete the directory on the host yourself if you w
 Uninstall never stops a session for you. If any session on the host has not ended (it is running, waiting or idle, or
 its status is not known yet), or still has a terminal tab open, it says which ones and does nothing. Stop those sessions
 first; Stop also closes their terminal tabs, as in [Stop, restart, and resume](/docs/using/stop-restart-resume/). An
-Antigravity (ACP) session showing error counts too, since its agent may still be running, and it keeps blocking the
-uninstall after you stop it, because Farhelm cannot tell whether its agent ended: delete it. Do not start a session on
+Antigravity (ACP) session showing error counts too while its agent may still be running; once you stop it, or its agent
+ends on its own, it no longer blocks the uninstall, though it keeps showing error. Do not start a session on
 the host while the uninstall runs: one started then can end along with Farhelm. Uninstall also needs Farhelm
 to be connected to the host so it can check. If its row shows **Unreachable, retrying**, **Needs update**, **Too new**,
 **Identity mismatch**, **Identity unverified**, **Duplicate** or **Managed by another Farhelm**, fix that first: the refusal says how, and so do the

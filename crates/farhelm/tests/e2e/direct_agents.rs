@@ -1810,8 +1810,15 @@ async fn a_named_create_resumes_the_named_conversation() {
 /// through a healthy launch and back into the same failure. Neither
 /// agent may be stopped or deleted from the first Error, even when the
 /// session, conversation and failure message all match again. A fresh
-/// action can stop the failed agent and delete it after it exits,
-/// including a tab the user agreed to close before it went unreadable.
+/// action can stop the failed agent. Once its exit is witnessed the row
+/// keeps the run but lists the agent ended, so a fresh Delete takes the
+/// ended-agent guard and, like any exited session's, refuses a tab whose
+/// host went unreadable. A run guard sent before the exit, covering that
+/// tab, still deletes the session and ends the unreadable tab host.
+///
+/// Why: the listed run must stay matchable after the exit, or a request
+/// already in flight would be refused for the exit alone, while new
+/// requests from the ended row must not keep the failed-run exemption.
 #[farhelm_testtrace::test]
 async fn a_failed_run_guard_spares_a_replacement_even_when_it_fails_the_same_way() {
     use farhelm_proto::{DeleteGuard, FailedRun};
@@ -1929,19 +1936,55 @@ async fn a_failed_run_guard_spares_a_replacement_even_when_it_fails_the_same_way
         .await
         .expect("the fresh action may stop this failed agent");
     assert!(processes_naming(&fake.marker).is_empty(), "the agent ended");
-    // This time the user saw a tab. A matching run authorizes Delete
-    // even after the tab's host stops answering its runtime (R-JTD92).
+    // This time the user saw a tab. Once the exit is witnessed the row
+    // keeps the same run but lists its agent ended, so a fresh Delete
+    // from it is the ordinary ended-agent one (R-JGQCF).
     let tab = h.client.open_tab(id).await.expect("open a tab after Stop");
-    let shown = wait_for_status(&h, id, current.status.clone()).await;
-    assert!(shown.tabs.iter().any(|listed| listed.id == tab.id));
+    let run = current.failed_run().expect("the failed run is identified");
+    let rows = wait_for_listing(
+        &h.client,
+        WAIT_SECS,
+        "the stopped failed run listed with its agent ended and the tab",
+        |rows| {
+            rows.iter().any(|row| {
+                &row.id == id
+                    && row.failed_run() == Some(run)
+                    && row.agent_known_ended()
+                    && row.tabs.iter().any(|listed| listed.id == tab.id)
+            })
+        },
+    )
+    .await;
+    let shown = rows.into_iter().find(|row| &row.id == id).unwrap();
+    assert_eq!(shown.failed_run_guard(), None);
+    assert_eq!(DeleteGuard::for_session(&shown), DeleteGuard::AgentEnded);
     let shell = crate::host_tabs::tab_host(&h.sup, id, &tab.id).await;
     assert!(shell.child_root().is_some(), "the tab shell runs");
     crate::host_tabs::make_tab_unreadable(&shell).await;
     let pid = crate::host_terminals::host_process(shell.socket()).expect("the tab host still runs");
+    // The ended-agent guard cannot tell whether the unreadable tab still
+    // runs, so it refuses as it would for any exited session (R-JTD92).
     h.client
         .delete_session_with(id, DeleteGuard::for_session(&shown))
         .await
-        .expect("the same failed run is still deletable after Stop");
+        .expect_err("a fresh ended-agent Delete refuses the unreadable tab");
+    assert!(
+        !process_is_gone(pid),
+        "the refused Delete left the tab host"
+    );
+    // A run guard sent while the agent still showed alive, covering the
+    // tab, arrives now. The matched run authorizes Delete even after the
+    // tab's host stops answering its runtime (R-JTD92, R-JGQCF).
+    h.client
+        .delete_session_with(
+            id,
+            DeleteGuard::FailedRun {
+                run,
+                refuse_if_tabs_open: false,
+            },
+        )
+        .await
+        .expect("an in-flight guard for the same failed run still deletes after Stop");
     assert!(process_is_gone(pid), "Delete ended the unreadable tab host");
     assert!(h.client.list_sessions().await.unwrap().sessions.is_empty());
 }

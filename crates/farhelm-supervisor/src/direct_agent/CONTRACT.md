@@ -1,7 +1,7 @@
 +++
 summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity (ACP)), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host"]
-implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts","destructive-consent","host-operation-waits"]
+implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts","destructive-consent","host-operation-waits","hosts-provisioning"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/direct_agent.rs"
@@ -161,8 +161,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-N0Z5E: Status comes from the runtime: Waiting on a permission request, Running in a turn or startup, Idle between
   turns and while a conversation clear runs, Exited on the agent's exit, Error once its protocol session could not be
   opened or kept (a failed start, R-8SQ2T's closed stdout, or a conversation clear that cannot be guarded, R-3CZP5),
-  also after the exit (a user's Stop while it was still starting is Exited instead: detail); Unknown until the host is
-  adopted, subject to the recorded launch error taking precedence (R-BDDCN).
+  also after the exit (a user's Stop while it was still starting is Exited instead: detail), with `agent_ended` set only
+  on authoritative exit evidence; Unknown until the host is adopted, subject to the recorded launch error taking
+  precedence (R-BDDCN).
 - R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
 - R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting the last stderr lines; stderr closing is
   not; while the protocol starts, stderr lines also show as checkout-preparation notices.
@@ -248,6 +249,13 @@ exit (R-BDDCN), so the session keeps showing Error, with the message naming the 
 Stop while the session was still starting, before any failure, is not a failure: the session is Exited with the stop's
 annotation (R-158VX, R-BDDCN). A run that had already failed keeps its Error after a Stop.
 
+The Error's `agent_ended` says whether the runtime knows the agent's process has ended: set when nothing serves the host
+any more (`Link::Gone`) or the runtime witnessed the exit on a host it has not refused for good, and clear while the
+agent runs, while the runtime cannot tell (a host it has not read yet or cannot reach, unless it found the host gone),
+and once the runtime refused the host for good, even after an exit it witnessed, since the host it refused may run
+another run of the agent (R-1PMHJ). It is what lets the app and the helm treat a stopped failed agent as ended while the
+session keeps showing its Error.
+
 A failed start stays failed: an answer the agent gives late to a request the start was waiting on changes nothing, and
 nothing more is sent to the agent.
 
@@ -263,6 +271,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_failed_run_ignor
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed,
 test:crates/farhelm-supervisor/src/service/status.rs::a_direct_agents_failure_report_ranks_below_a_launch_error_and_above_an_exit,
 test:crates/farhelm-supervisor/src/service/status.rs::a_stop_during_a_direct_agents_startup_is_exited_not_its_early_end_error,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_restarts_error_outlives_its_agents_exit,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_early_end_is_flagged_whatever_stderr_it_quotes
 
 ### R-KS6WW: `terminal_missing`

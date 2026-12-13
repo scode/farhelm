@@ -3109,7 +3109,8 @@ async fn agent_delete(
 
 /// The delete card and dispatch share this guard. Unknown status carries
 /// the same consent requirement as a program known to be running, and so
-/// does a directly integrated agent's Error, whose process may still run
+/// does a directly integrated agent's Error until its listing shows the
+/// agent ended, since until then its process may still run
 /// (`SessionInfo::agent_known_ended`). With stop permission the card for a
 /// possibly live program explicitly covers all tabs, even when the listing
 /// has none (R-9BG71). The card doesn't show Error, so the listing used
@@ -6229,6 +6230,7 @@ mod tests {
             SessionStatus::Error {
                 detail: "exec failed".to_string(),
                 failed_run: None,
+                agent_ended: false,
             },
         );
         leading_secret.invocation = "ANTHROPIC_API_KEY=sk-secret-value claude".to_string();
@@ -6415,6 +6417,7 @@ mod tests {
             status_word(&SessionStatus::Error {
                 detail: "no such file".to_string(),
                 failed_run: None,
+                agent_ended: false,
             }),
             "error"
         );
@@ -8743,7 +8746,8 @@ mod tests {
     /// stop consent. An ended agent with open tabs never authorizes killing
     /// an agent restarted while the card waits; unknown is conservatively live,
     /// and so is a directly integrated agent's Error, whose agent may still
-    /// run, while a terminal agent's Error still guards as ended.
+    /// run, while a terminal agent's Error still guards as ended. A direct
+    /// Error whose listing shows its agent ended guards as ended too.
     #[farhelm_testtrace::test]
     fn agent_delete_guard_covers_ended_tabs_live_and_unknown_states() {
         use farhelm_proto::DeleteGuard;
@@ -8775,6 +8779,7 @@ mod tests {
         let error = SessionStatus::Error {
             detail: "the agent ended before its session opened".into(),
             failed_run: Some(farhelm_proto::FailedRun::Id([1; 16])),
+            agent_ended: false,
         };
         let mut direct = session_info("target", error.clone());
         direct.agent_kind = farhelm_proto::AgentKind::AntigravityAcp;
@@ -8803,6 +8808,34 @@ mod tests {
             .push(farhelm_proto::TabInfo { id: "tab".into() });
         assert_eq!(
             agent_delete_guard(&terminal, true).unwrap(),
+            DeleteGuard::AgentEnded
+        );
+
+        // Once the listing shows the failed agent ended (after a Stop, or
+        // its own exit), the same Error deletes without stop consent when
+        // no tab is open, and with a tab takes the ordinary ended-agent
+        // guard: `farhelm agent delete` no longer needs --stop-if-running.
+        let mut ended = session_info(
+            "target",
+            SessionStatus::Error {
+                detail: "the agent ended before its session opened".into(),
+                failed_run: Some(farhelm_proto::FailedRun::Id([1; 16])),
+                agent_ended: true,
+            },
+        );
+        ended.agent_kind = farhelm_proto::AgentKind::AntigravityAcp;
+        assert!(
+            ended.agent_known_ended(),
+            "premise: the row shows the agent ended"
+        );
+        assert_eq!(
+            agent_delete_guard(&ended, false).unwrap(),
+            DeleteGuard::NothingAlive
+        );
+        ended.tabs.push(farhelm_proto::TabInfo { id: "tab".into() });
+        assert!(agent_delete_guard(&ended, false).is_err());
+        assert_eq!(
+            agent_delete_guard(&ended, true).unwrap(),
             DeleteGuard::AgentEnded
         );
     }

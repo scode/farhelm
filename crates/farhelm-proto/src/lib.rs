@@ -940,7 +940,8 @@ pub enum SessionStatus {
     /// Or, for a directly integrated agent, its program started but its
     /// protocol session could not be opened or kept (the supervisor's
     /// R-N0Z5E): its process may still be running, idle, and the status
-    /// stays `Error` after it ends.
+    /// stays `Error` after it ends. `agent_ended` says when the supervisor
+    /// knows it has ended.
     /// `detail` is the sentinel's own errno-derived explanation, or the
     /// directly integrated agent's failure report, carried as a plain
     /// required `String` rather than `Option` (unlike
@@ -955,6 +956,21 @@ pub enum SessionStatus {
         /// Terminal errors and older cached rows carry no identity.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         failed_run: Option<FailedRun>,
+        /// Whether the supervisor has seen a directly integrated agent's
+        /// process end for good (when it sets this: R-CF6Z6). `false` means
+        /// "may still be running", never "running", and every older cached row
+        /// or peer reads as `false`, so a reader that promises nothing runs
+        /// never rests on a guess (R-399SH).
+        ///
+        /// Always `false` for a terminal agent's `Error`, whose launch failure
+        /// already means nothing ran; [`SessionStatus::has_ended`] answers for
+        /// those. Omitted from the wire when `false`, so such an `Error` encodes
+        /// exactly as it did before the field existed. `failed_run` stays
+        /// populated when this is `true`, so a Stop, Delete or Replace sent for
+        /// the run while it may still have been running still matches it after
+        /// it ends ([`SessionInfo::failed_run`]).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        agent_ended: bool,
     },
     /// A reboot or retirement of a legacy tmux terminal interrupted a
     /// session recorded as launching, running or stopping. The terminal
@@ -1498,7 +1514,7 @@ impl SessionInfo {
             Some("Farhelm can't confirm this session has ended or lost its terminal.")
         } else if let Some(reason) = queued_guard.and_then(|guard| guard.failed_run_refusal(self)) {
             Some(reason)
-        } else if queued_guard.is_some_and(|guard| DeleteGuard::for_session(self) != guard) {
+        } else if queued_guard.is_some_and(|guard| !guard.still_describes(self)) {
             Some(
                 "The session's running program or open tabs changed. Check the session and try again.",
             )
@@ -1507,10 +1523,40 @@ impl SessionInfo {
         }
     }
 
-    /// Only a direct Error authorizes stopping a particular failed run.
-    /// An older cached Error without an identity still requires this check
-    /// and must fail it until the user acts on an identified run (R-9BG71).
+    /// The failed run a new Stop, Delete or Replace drawn from this row must
+    /// name: a directly integrated agent's `Error` whose agent is not shown as
+    /// ended, the one row whose consent covers stopping a particular run that
+    /// may still be running (R-9BG71). An older cached Error without an
+    /// identity still requires this check and must fail it until the user
+    /// acts on an identified run.
+    ///
+    /// `None` once the row shows the agent ended (`agent_ended`): consent then
+    /// stops nothing, so it takes the ordinary ended-agent guards instead.
+    /// Checking a guard that arrives later is [`Self::failed_run`]'s job,
+    /// which ignores `agent_ended`, so that a request sent while the run might
+    /// still have been running still matches it once it has ended.
     pub fn failed_run_guard(&self) -> Option<FailedRun> {
+        match &self.status {
+            SessionStatus::Error {
+                agent_ended: true, ..
+            } => None,
+            SessionStatus::Error { .. } => self.failed_run(),
+            _ => None,
+        }
+    }
+
+    /// The failed run a directly integrated agent's `Error` row identifies,
+    /// whether or not its agent has ended, for checking a `FailedRun` guard
+    /// that arrives after the row was drawn ([`DeleteGuard::failed_run_refusal`],
+    /// the supervisor's check under its lifecycle claim). A guard names the
+    /// run the user saw; if exactly that run has ended since, the request
+    /// still matches and goes ahead as an ended agent's would, rather than
+    /// being refused for a change that stops less than the user agreed to.
+    ///
+    /// `Unknown` for such a row with no identity (an older cached Error, or
+    /// one whose host cannot be identified), which no guard matches. `None`
+    /// for every other row, which has no failed run to name.
+    pub fn failed_run(&self) -> Option<FailedRun> {
         match &self.status {
             SessionStatus::Error { failed_run, .. } => match self.agent_kind.stream_kind() {
                 StreamKind::Grid => None,
@@ -1529,24 +1575,22 @@ impl SessionInfo {
     /// agent's `Error`: its program can start and its protocol session still
     /// fail, and its process then stays, idle, until the user stops,
     /// restarts, replaces or deletes the session (the supervisor's R-N0Z5E).
-    /// Treating that row as ended made the desktop app's and the agent CLI's
-    /// consent a guard the supervisor refuses for the very agent it showed,
-    /// and let uninstall go ahead while that agent ran. Decided by the agent
-    /// kind's stream kind, so no harness is named here.
+    /// Treating every such row as ended made the desktop app's and the agent
+    /// CLI's consent a guard the supervisor refuses for the very agent it
+    /// showed, and let uninstall go ahead while that agent ran. So such a row
+    /// answers with its `agent_ended`, which the supervisor sets only on
+    /// authoritative evidence of the exit; an unreadable host and an older
+    /// cached row read `false`. Decided by the agent kind's stream kind, so no
+    /// harness is named here.
     ///
-    /// For such a row the answer stays `false` after the agent exits, even
-    /// after the user's Stop: the Error outlives the exit, and the listing
-    /// carries nothing that shows the exit. A Stop alone never clears it and
-    /// Delete always does; a Restart or Replace clears it only once its new
-    /// run is stopped, and only if that run does not fail into this Error
-    /// again. A caller that refuses on this answer must point to Delete as
-    /// the way out, not Stop, or the user stops, retries and is refused
-    /// again.
+    /// The Error outlives the exit, so after a Stop (or the agent ending on
+    /// its own) the row keeps its failure and its cause and answers `true`:
+    /// Delete, Replace and Uninstall then need no further step.
     pub fn agent_known_ended(&self) -> bool {
         match &self.status {
-            SessionStatus::Error { .. } => match self.agent_kind.stream_kind() {
+            SessionStatus::Error { agent_ended, .. } => match self.agent_kind.stream_kind() {
                 StreamKind::Grid => true,
-                StreamKind::DirectAgent => false,
+                StreamKind::DirectAgent => *agent_ended,
             },
             status => status.has_ended(),
         }
@@ -3436,11 +3480,38 @@ impl DeleteGuard {
 
     /// Refuse an already stale Replace before creating another session.
     /// The supervisor must still check the source again at deletion.
+    /// Checked against the source's raw failed run
+    /// ([`SessionInfo::failed_run`]), so the run the user saw still matches
+    /// after it has ended.
     pub fn failed_run_refusal(self, source: &SessionInfo) -> Option<&'static str> {
         self.failed_run()?
-            .check(source.failed_run_guard())
+            .check(source.failed_run())
             .is_err()
             .then_some("Farhelm can't confirm this is the same failed run. Check the session and try again.")
+    }
+
+    /// Whether a guard drawn from an earlier listing of `source` still
+    /// describes it: the guard [`Self::for_session`] would draw now, or a
+    /// `FailedRun` guard whose run has since ended with the same tabs shown.
+    ///
+    /// The second case is the consent the user gave, now asking less: it
+    /// covered stopping that run, which has ended, so no more is stopped than
+    /// agreed. Refusing it would turn a run ending on its own into a spurious
+    /// "something changed" for an in-flight Replace. The caller must have
+    /// checked the run itself ([`Self::failed_run_refusal`]); this compares
+    /// only what the guard asks of the agent and the tabs.
+    ///
+    /// This covers a guard already sent. The desktop app's bulk queue is
+    /// stricter before it sends: a queued row whose listing changes from
+    /// "may still be running" to "has ended" counts as changed and asks
+    /// again, since a change of whether the agent is shown ended requires
+    /// a fresh bulk answer (R-5939G).
+    pub fn still_describes(self, source: &SessionInfo) -> bool {
+        let current = Self::for_session(source);
+        current == self
+            || matches!(self, Self::FailedRun { refuse_if_tabs_open, .. }
+                if source.agent_known_ended()
+                    && current == Self::from_flags(false, true, refuse_if_tabs_open))
     }
 
     /// Combine the liveness flags in the Delete query or Replace body
@@ -6427,6 +6498,7 @@ mod tests {
         let failed = |byte| SessionStatus::Error {
             detail: "session closed".into(),
             failed_run: Some(FailedRun::Id([byte; 16])),
+            agent_ended: false,
         };
         row.status = failed(1);
         let shown = DeleteGuard::for_session(&row);
@@ -6443,7 +6515,97 @@ mod tests {
         assert!(!with_tabs.only_if_agent_ended() && !with_tabs.only_if_nothing_alive());
         row.agent_kind = AgentKind::Generic;
         assert_eq!(row.failed_run_guard(), None);
+        assert_eq!(row.failed_run(), None);
         assert_eq!(DeleteGuard::for_session(&row), DeleteGuard::AgentEnded);
+    }
+
+    /// Why: a stopped, failed direct agent used to keep blocking Uninstall
+    /// and keep Delete asking whether to stop it, because no listing could
+    /// say its process was gone. `agent_ended` says so; this pins how it
+    /// travels and what each guard accessor makes of it.
+    ///
+    /// Specification:
+    /// - the field is omitted from the JSON while `false`, so a grid session's
+    ///   `Error` (and every Error before the field) encodes as before, and an
+    ///   older cached row without it decodes as `false`;
+    /// - on a direct agent's `Error` it is what `agent_known_ended` answers,
+    ///   and once it is set `failed_run_guard` is `None` (new consent uses the
+    ///   ended-agent guards) while `failed_run` still names the run;
+    /// - a `FailedRun` guard drawn while the run might still run passes a
+    ///   Replace's pre-create check after exactly that run has ended, with the
+    ///   tabs unchanged, and still refuses for another run or new tabs.
+    #[farhelm_testtrace::test]
+    fn an_ended_direct_error_takes_ended_agent_guards_and_still_matches_its_run() {
+        let mut row: SessionInfo = serde_json::from_value(serde_json::json!({
+            "id": "s", "title": "demo", "cwd": "/work", "invocation": "agent",
+            "launch": SessionLaunch::plain_command("agent"),
+            "agent_kind": "antigravity-acp",
+            "status": { "state": "error", "detail": "session closed",
+                        "failed_run": "01010101010101010101010101010101" }
+        }))
+        .expect("a cached Error without agent_ended decodes");
+        assert!(matches!(
+            row.status,
+            SessionStatus::Error {
+                agent_ended: false,
+                ..
+            }
+        ));
+        assert!(!row.agent_known_ended());
+        let drawn_while_running = DeleteGuard::for_session(&row);
+        assert_eq!(
+            drawn_while_running,
+            DeleteGuard::FailedRun {
+                run: FailedRun::Id([1; 16]),
+                refuse_if_tabs_open: true,
+            }
+        );
+        let running_json = serde_json::to_value(&row.status).expect("encode");
+        assert!(running_json.get("agent_ended").is_none());
+
+        row.status = SessionStatus::Error {
+            detail: "session closed".into(),
+            failed_run: Some(FailedRun::Id([1; 16])),
+            agent_ended: true,
+        };
+        let ended_json = serde_json::to_value(&row.status).expect("encode");
+        assert_eq!(ended_json["agent_ended"], true);
+        assert_eq!(
+            serde_json::from_value::<SessionStatus>(ended_json).expect("decode"),
+            row.status
+        );
+        assert!(row.agent_known_ended());
+        assert_eq!(row.failed_run_guard(), None);
+        assert_eq!(row.failed_run(), Some(FailedRun::Id([1; 16])));
+        assert_eq!(DeleteGuard::for_session(&row), DeleteGuard::NothingAlive);
+        assert_eq!(drawn_while_running.failed_run_refusal(&row), None);
+        assert_eq!(row.bulk_replace_refusal(Some(drawn_while_running)), None);
+        assert!(
+            DeleteGuard::FailedRun {
+                run: FailedRun::Id([2; 16]),
+                refuse_if_tabs_open: true,
+            }
+            .failed_run_refusal(&row)
+            .is_some()
+        );
+        row.tabs.push(TabInfo { id: "tab".into() });
+        assert_eq!(DeleteGuard::for_session(&row), DeleteGuard::AgentEnded);
+        assert!(
+            row.bulk_replace_refusal(Some(drawn_while_running))
+                .is_some()
+        );
+
+        // A grid session's Error is ended whatever the flag, and never
+        // writes it, so its wire form is unchanged.
+        let grid = SessionStatus::Error {
+            detail: "exec failed".into(),
+            failed_run: None,
+            agent_ended: false,
+        };
+        assert_eq!(
+            serde_json::to_value(&grid).expect("encode"),
+            serde_json::json!({ "state": "error", "detail": "exec failed" })
+        );
     }
 
     /// The GitHub-checkout vocabulary is protocol 24's surface, so its wire
@@ -8380,6 +8542,7 @@ mod tests {
             SessionStatus::Error {
                 detail: "exec: no such file or directory".to_string(),
                 failed_run: None,
+                agent_ended: false,
             },
             SessionStatus::Interrupted,
         ] {
@@ -8431,6 +8594,18 @@ mod tests {
                 SessionStatus::Error {
                     detail: "exec failed".to_string(),
                     failed_run: None,
+                    agent_ended: false,
+                },
+                false,
+                true,
+            ),
+            // `agent_ended` changes neither predicate: an Error is ended as a
+            // status either way; only `SessionInfo::agent_known_ended` reads it.
+            (
+                SessionStatus::Error {
+                    detail: "session closed".to_string(),
+                    failed_run: Some(FailedRun::Id([7; 16])),
+                    agent_ended: true,
                 },
                 false,
                 true,
@@ -8496,8 +8671,9 @@ mod tests {
     ///
     /// Specification: for every agent kind and every status, the answer is
     /// [`SessionStatus::has_ended`], except that `Error` on an agent kind
-    /// whose stream is `DirectAgent` is not known to have ended (its process
-    /// can outlive a failed protocol session).
+    /// whose stream is `DirectAgent` is known to have ended only when it
+    /// carries `agent_ended` (its process can outlive a failed protocol
+    /// session, and only the supervisor's evidence of the exit settles it).
     #[farhelm_testtrace::test]
     fn an_agent_is_known_ended_by_status_except_a_direct_agents_error() {
         let info = |agent_kind: crate::AgentKind, status: SessionStatus| SessionInfo {
@@ -8531,10 +8707,9 @@ mod tests {
             let direct = kind.stream_kind() == crate::StreamKind::DirectAgent;
             saw_direct_agent |= direct;
             for (status, _, ended) in status_truth_table() {
-                let expected = if matches!(status, SessionStatus::Error { .. }) {
-                    !direct
-                } else {
-                    ended
+                let expected = match &status {
+                    SessionStatus::Error { agent_ended, .. } => !direct || *agent_ended,
+                    _ => ended,
                 };
                 assert_eq!(
                     info(kind, status.clone()).agent_known_ended(),
@@ -11653,6 +11828,7 @@ mod tests {
             SessionStatus::Error {
                 detail: "exec failed".into(),
                 failed_run: None,
+                agent_ended: false,
             },
             SessionStatus::Interrupted,
         ] {

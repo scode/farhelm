@@ -1777,13 +1777,59 @@ impl DirectStatus {
         }
     }
 
-    /// The session's status (`CONTRACT.md`, R-N0Z5E).
+    /// Whether the agent is running (`Some(true)`), known ended
+    /// (`Some(false)`), or cannot be told (`None`): the one liveness answer
+    /// every lifecycle operation, the session list's `agent_ended` and the
+    /// status watch read, so none of them can disagree about a run.
+    ///
+    /// A witnessed exit survives a transient loss of the host. Once the
+    /// runtime refuses a host for good ([`Self::stopped_for_good`]), that
+    /// exit still counts for the observer and the launch's hold wait, but
+    /// this answers `None`: the host it refused may be another run's, or this
+    /// one's under a checkpoint it cannot read, so it may still be running
+    /// (R-BQ832, R-1PMHJ).
+    pub(crate) fn agent_running(&self) -> Option<bool> {
+        match (&self.link, &self.core) {
+            (Link::Gone, _) => Some(false),
+            (_, Some(core)) if core.exit.is_some() && self.stopped_for_good().is_none() => {
+                Some(false)
+            }
+            (Link::Connected, Some(_)) => Some(true),
+            (Link::Connecting | Link::Unavailable { .. } | Link::Closed, _)
+            | (Link::Connected, None) => None,
+        }
+    }
+
+    /// Why the runtime has stopped trying to read its host
+    /// (`Link::Unavailable` with `stopped` set), with the reason it reports,
+    /// or `None` while it still tries or never had to. [`Self::agent_running`]
+    /// then stays `None` for good, so a verb that refuses it must name a way
+    /// out the user can take rather than "try again shortly"
+    /// (`service::core::direct_agents::stopped_direct_refusal`).
+    pub(crate) fn stopped_for_good(&self) -> Option<(Stopped, &str)> {
+        match &self.link {
+            Link::Unavailable {
+                reason,
+                stopped: Some(stopped),
+                ..
+            } => Some((*stopped, reason)),
+            Link::Unavailable { stopped: None, .. }
+            | Link::Connecting
+            | Link::Connected
+            | Link::Gone
+            | Link::Closed => None,
+        }
+    }
+
+    /// The session's status (`CONTRACT.md`, R-N0Z5E). An `Error` says the
+    /// agent ended only on [`Self::agent_running`]'s authoritative answer.
     pub(crate) fn session_status(&self) -> SessionStatus {
         if let Some(core) = &self.core {
             if let Some(detail) = &core.error {
                 return SessionStatus::Error {
                     detail: detail.clone(),
                     failed_run: self.run_id(),
+                    agent_ended: self.agent_running() == Some(false),
                 };
             }
             if let Some(exit) = core.exit {
@@ -2639,9 +2685,9 @@ pub(crate) fn checkpoint_refusal(unreadable: &Unreadable) -> Stopped {
     }
 }
 
-/// Keep the host's private tag out of session listings. Each caller uses
-/// a distinct fixed domain so a retained failure before a host started
-/// can never supply the input for an adopted run.
+/// Keep the host's private tag out of session listings: the listed run
+/// identity is a digest of the agent host's tag under a fixed domain
+/// (`agent-host\0`), so a listing never reveals the tag itself.
 pub(crate) fn run_digest(domain: &[u8], identity: &[u8]) -> FailedRun {
     use sha2::{Digest as _, Sha256};
     let digest = Sha256::new()

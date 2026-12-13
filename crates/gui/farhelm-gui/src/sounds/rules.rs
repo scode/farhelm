@@ -684,6 +684,7 @@ mod tests {
             SessionStatus::Error {
                 detail: "x".to_owned(),
                 failed_run: None,
+                agent_ended: false,
             },
             SessionStatus::Interrupted,
         ] {

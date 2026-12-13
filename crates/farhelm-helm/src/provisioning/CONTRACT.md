@@ -394,8 +394,8 @@ rule here that starts "Beyond R-..." adds to that product rule.
 - R-3ZEX9: Uninstall's checks run at planning and again under the run's lock at confirmation, by planning again and
   requiring the same plan.
 - R-K8PV2: A connected host needs a fresh, untruncated session list (a live round trip, never the cache) with no unended
-  session (a directly integrated agent's Error counts, also after a Stop, and the refusal names such sessions for
-  Delete) and no live tab (accepted gaps in detail).
+  session (a directly integrated agent's Error counts until the listing reports its agent ended) and no live tab
+  (accepted gap in detail).
 - R-Y1A56: A connected host needs its supervisor service running (the Linux unit or the Mac's loaded job); a supervisor
   started some other way is refused.
 - R-G0382: For a connected host, Uninstall requires the fresh probe to report exactly the recorded identity, a missing
@@ -1012,10 +1012,10 @@ Beyond R-SJSYW: the list must be fresh (a live round trip, never the cache) and 
 Accepted gap (R-SJSYW): a session started between the confirmation check and the stop is not locked out and may be ended
 with the unit.
 
-A directly integrated agent's Error counts as unended, since its agent may still run (the supervisor's R-N0Z5E), and the
-listing shows no exit for it, so it keeps counting after the user's Stop; the refusal names such sessions and tells the
-user to delete them. Accepted gap: a Stop alone never clears such a session, even once its agent has ended; it blocks
-uninstall until it is deleted, or until a Restart or Replace runs and is stopped without failing again.
+A directly integrated agent's Error counts as unended while its `agent_ended` is false or absent, since its agent may
+still run (the supervisor's R-N0Z5E); the refusal names it like any other unended session. Once the listing reports that
+its agent ended (after the user's Stop, say, or an exit on its own), it counts as ended like any other ended session,
+and blocks uninstall only while a terminal tab is open.
 
 enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_running_sessions_and_live_tabs_by_name,
 test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_a_truncated_session_list

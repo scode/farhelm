@@ -27,8 +27,10 @@ update, for it cannot ask for credentials; one that needs them fails instead of 
 ordinary terminals.
 
 Caveat: when an Antigravity (ACP) session fails after its agent started, it shows error and its agent may stay
-running, idle, until you stop, restart, replace or delete the session. Such a session blocks a host's Uninstall in the
-desktop app even after you stop it; delete it first.
+running, idle, until you stop, restart, replace or delete the session. Until then it blocks a host's Uninstall, and
+Delete and Replace ask first, saying the agent may still be running. Once you stop it, or its agent ends on its own, the
+session keeps showing error but counts as ended: Uninstall no longer refuses it, and Delete and Replace treat it like
+any other ended session.
 
 Guarded mode caveat — When you start or restart a Guarded Antigravity (ACP) session or open a new conversation with
 `/clear`, Farhelm checks that the agent is in a mode that can ask for permission. If Farhelm can't confirm that mode
@@ -180,6 +182,15 @@ Copying a selection and closing the command menu are unchanged. This also comes 
 
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.
+
+The later plan `acp-failed-session-uninstall` amends this entry (it changed the Uninstall caveat above): before it, a
+failed session kept blocking Uninstall and kept Delete and Replace asking as if its agent might still run even after you
+stopped it, and the only way out was to delete it. The session list now reports when a failed session's agent has
+ended, and the desktop app, `farhelm agent delete` (which no longer needs `--stop-if-running` for such a session with no
+open tabs) and Uninstall all go by that. A marked Restart/Replace no longer leaves such a session out either. Farhelm
+says the agent ended only when it saw the agent's process end or its background process is gone; while it cannot tell
+(its connection to the agent is still coming back, say), the session keeps counting as possibly running. This rides on
+protocol 105 with no bump.
 
 The later plan `agent-run-cleanup` amends this entry (context for curation, probably too small to list): the supervisor
 now checks that the private folder holding the agent processes' connection points (`agents` in Farhelm's state

@@ -300,24 +300,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   (three seconds). If the first refresh fails before the delete reply arrives, Trash may show the read failure without
   showing the accepted removal.
 
-- **Let a stopped, failed Antigravity (ACP) session stop blocking Uninstall.** A failed Antigravity (ACP) session keeps
-  showing Error after its agent exits, and the session listing carries nothing that shows the exit, so since the
-  `directly-integrated-harnesses-acp` plan a host's Uninstall counts such a session as possibly running even after the
-  user stops it; the refusal names it and says to delete it. Only the provisioning module rule R-K8PV2, the Manage hosts
-  page and the changelog fragment state this; the product rule R-SJSYW (`CONTRACT/hosts-provisioning.md`) lists no such
-  refusal. Either have the listing show that such an agent has exited (so Stop clears it, and Delete stops asking), or
-  add the case and its gap to R-SJSYW with R-K8PV2 citing it. Also correct R-K8PV2 and the comment on
-  `require_no_running_sessions`, which say a Replace clears the session "once stopped": Replace deletes the source, so
-  it clears at once. Found by the landing's spec review (2026-12-10); left as a follow-up on the maintainer's
-  instruction. Plan: `plans/queue/acp-failed-session-uninstall.md`.
-
-- **Declare the parts `farhelm-proto` now decides.** `SessionInfo::agent_known_ended`, added by the
-  `directly-integrated-harnesses-acp` plan, is the one answer the desktop app's Stop, Delete and Replace consent, the
-  agent CLI's Delete guard and the uninstall check rest on, so a change to it alone can break R-SJSYW
-  (`hosts-provisioning`). Add that part to `crates/farhelm-proto/CONTRACT.md`'s `implements` so such a change routes the
-  rule to its review; `destructive-consent` is already declared there. Found by the landing's spec review (2026-12-10).
-  Plan: `plans/queue/acp-failed-session-uninstall.md`.
-
 - **Show an Antigravity (ACP) turn held only by background commands as idle.** Once the
   `antigravity-acp-mid-turn-prompts` plan lands, prompts reach Antigravity while a background command holds its turn
   open, but the session still shows the turn as working and Running, and no turn-finished sound or alert fires, until

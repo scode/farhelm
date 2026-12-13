@@ -445,8 +445,8 @@ impl How {
     /// survives. A Replace with confirmations skipped carries the drawn row's own guard, as the row's Replace does
     /// then. With confirmations on, the row's own Replace would ask, so the batch replaces only a row showing nothing
     /// alive, and with that guard. Anything else (a terminal tab still open, a live agent beside a missing terminal, or
-    /// a directly integrated agent's Error, whose agent may still run) gets `WouldEnd`: the helm creates the replacement
-    /// before it removes the source, so a guard refusing that removal would leave two sessions rather than none, and
+    /// a directly integrated agent's Error whose listing does not show its agent ended) gets `WouldEnd`: the helm
+    /// creates the replacement before it removes the source, so a guard refusing that removal would leave two sessions rather than none, and
     /// the row's own Replace question is where ending what still runs is authorized.
     fn of(row: &SessionRow, skipped: bool) -> Result<How, CannotStart> {
         // A legacy command can still resume its conversation even though Farhelm can't copy the launch.
@@ -522,8 +522,8 @@ pub(super) const START_HELP: &str = "Restart when possible, Replace when not";
 
 /// Why a bulk Restart/Replace left a row out whose Replace would end something that may still run there ([`How::of`]):
 /// a terminal tab, an agent whose status is live or unknown beside a missing terminal, or a directly integrated
-/// agent's Error, whose agent may still run (`stop::shows_agent_ended`). The app's own words: the old app had no bulk
-/// start.
+/// agent's Error whose listing does not show its agent ended (`stop::shows_agent_ended`). The app's own words: the old
+/// app had no bulk start.
 pub(super) const REPLACE_WOULD_END: &str = "not started, its program or a terminal tab may still be running, and \
                                             Replace would end it. Use Replace from the session's menu to confirm.";
 
@@ -563,7 +563,8 @@ fn start_refusal(environment: Environment<'_>) -> Option<&'static str> {
 /// Whether `row` is a session a bulk Restart/Replace is for: its status is an ended one (stopped, exited, interrupted
 /// by a host reboot or a Farhelm update, or Error), or its terminal is gone, as after a host reboot. A directly
 /// integrated agent's Error counts although its agent may still run: Restart stops it unasked as an idle agent, and with
-/// confirmations on a Replace that would end it is left out ([`REPLACE_WOULD_END`]). The bar offers the action only while
+/// confirmations on a Replace that would end it is left out ([`REPLACE_WOULD_END`]) until its listing shows the agent
+/// ended. The bar offers the action only while
 /// every marked session it would act on is one ([`super::marking::Projection`]'s `start`).
 pub(super) fn startable(row: &SessionRow) -> bool {
     row.info.bulk_startable()

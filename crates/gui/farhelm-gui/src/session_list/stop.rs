@@ -11,8 +11,9 @@
 //!   question too. "Agent ended" changes the wording and a precondition, not whether it asks.
 //! - **The preconditions are what the row showed.** The request refuses a tab the click did not show
 //!   (`refuse_if_tabs_open` when the row listed none) and an agent that is alive again after the row showed it ended
-//!   (`refuse_if_agent_running`). For a directly integrated agent showing Error it names the only run Stop may end
-//!   (`failed_run`). A question that named tabs authorizes closing every tab, one opened since included (R-7KJS4).
+//!   (`refuse_if_agent_running`). For a directly integrated agent showing Error whose agent is not shown ended, it
+//!   names the only run Stop may end (`failed_run`). A question that named tabs authorizes closing every tab, one
+//!   opened since included (R-7KJS4).
 //!   What "showed it ended" means is [`shows_agent_ended`], which every consent drawn from a row shares.
 //! - **A pending Stop is an expected wait, beside the title.** The row shows the spinner and "Stopping…" before its
 //!   title, which stays, unlike Delete's, since the session stays too.
@@ -75,8 +76,9 @@ pub(crate) fn guard(row: &SessionRow) -> SessionStopRequest {
 /// whether Delete and Replace ask and the guard they send, and what an environment's Stop names. It is the listing's
 /// own `SessionInfo::agent_known_ended`, which the helm's agent Delete and uninstall check share: an Error row's
 /// program never ran, except for a directly integrated agent, whose program can start and its protocol session still
-/// fail (R-NDD3T, the supervisor's R-N0Z5E). The row stays in Error even after the process exits. Delete and Replace
-/// warn that it may still run, and all three actions guard the run the row showed (R-9BG71).
+/// fail (R-NDD3T, the supervisor's R-N0Z5E). That row stays in Error even after the process exits, so it shows its
+/// agent ended only once its listing says so (`agent_ended`). Until then Delete and Replace warn that it may still run,
+/// and all three actions guard the run the row showed (R-9BG71); after, they take the ended-agent guards and wording.
 pub(crate) fn shows_agent_ended(row: &SessionRow) -> bool {
     row.info.agent_known_ended()
 }

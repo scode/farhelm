@@ -4596,6 +4596,7 @@ fn failed_replace_source(run: farhelm_proto::FailedRun) -> farhelm_proto::Sessio
     source.status = farhelm_proto::SessionStatus::Error {
         detail: "session failed".into(),
         failed_run: Some(run),
+        agent_ended: false,
     };
     source
 }

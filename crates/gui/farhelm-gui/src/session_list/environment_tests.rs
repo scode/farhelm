@@ -1360,6 +1360,7 @@ fn only_conclusive_fresh_statuses_let_suspend_go_ahead() {
         SessionStatus::Error {
             detail: "x".into(),
             failed_run: None,
+            agent_ended: false,
         },
         SessionStatus::Interrupted,
     ] {

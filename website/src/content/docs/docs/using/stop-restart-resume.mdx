@@ -149,7 +149,8 @@ The agent runs in a small Farhelm process on the host that keeps it and its tran
 Both are in a session's menu in the [session list](/docs/using/session-list/) and at the right of the row above the
 terminal, beside its tabs. Delete asks you to confirm, with one exception: from the session
 list, a session that has already ended and has no shell tabs open is deleted at once. An Antigravity (ACP) session
-showing error still asks, since its agent may still be running.
+showing error still asks while its agent may still be running; once you stop it, or its agent ends on its own, it is
+deleted at once like any other ended session.
 When a confirmation opens, Enter confirms it; **Cancel** backs out. The YOLO question still starts on **Cancel**.
 
 [Container sessions](/docs/agents/containerized-sessions/#stopping-and-deleting) and

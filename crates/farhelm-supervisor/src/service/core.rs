@@ -65,8 +65,7 @@ pub(crate) use direct_agents::{
 };
 use direct_agents::{DirectStart, LaunchedHost};
 pub(crate) use direct_agents::{
-    check_failed_run, direct_agent_running, is_agent_launch_record, runs_direct,
-    unreadable_direct_stop_refusal,
+    check_failed_run, is_agent_launch_record, runs_direct, unreadable_direct_stop_refusal,
 };
 
 /// Ending the old terminals at startup: the private tmux server earlier
@@ -3565,17 +3564,16 @@ fn relaunched_entry_with(
     let snapshot = IntegrationSnapshot::of(&info.launch);
     // A named Restart of a retained checkout can fail before it
     // starts anything. Its restored Error still has no host.
-    let retained_failure = (entry.run.retained_failure.is_some()
+    let failed_before_host = entry.run.failed_before_host
         && direct.is_none()
         && terminal.is_none()
-        && matches!(outcome, LastOutcome::Error { .. }))
-    .then(|| direct_agents::failed_attempt(&info.id, generation));
+        && matches!(outcome, LastOutcome::Error { .. });
     Arc::new(SessionEntry {
         info,
         terminal,
         direct,
         run: RunCells {
-            retained_failure,
+            failed_before_host,
             launch_boot_ended,
             launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -4578,9 +4576,12 @@ pub(crate) struct SessionEntry {
 /// entry's construction sites.
 #[derive(Clone)]
 pub(crate) struct RunCells {
-    /// The failed attempt that left a checkout but no host. Only a stored
-    /// row can prove it had no address. A missing runtime cannot.
-    pub(crate) retained_failure: Option<farhelm_proto::FailedRun>,
+    /// This run is a direct agent's failed attempt that left a checkout but
+    /// no host ([`direct_agents::failed_before_host`]), so its agent has
+    /// ended and its listed Error says so (`agent_ended`). Only a stored row
+    /// can prove it had no address. A missing runtime cannot: a session can
+    /// lack one for other reasons, and its agent may still run.
+    pub(crate) failed_before_host: bool,
     /// Durable proof that this external run cannot write after a host reboot.
     /// Copied on same-launch replacements, restored on a definitive abort,
     /// and cleared when a new launch may exist. It permits negative caching
@@ -7629,7 +7630,7 @@ impl Supervisor {
         let mut launched: HashSet<String> = HashSet::new();
         for row in rows {
             let terminal = found_panes.remove(&row.id).map(|found| found.terminal);
-            let retained_failure = direct_agents::retained_failure(&row);
+            let failed_before_host = direct_agents::failed_before_host(&row);
             let outcome = committed.get(&row.id).cloned().unwrap_or(row.outcome);
             if terminal.is_some()
                 || !row.terminal_address.is_empty()
@@ -7785,7 +7786,7 @@ impl Supervisor {
                     terminal,
                     direct,
                     run: RunCells {
-                        retained_failure,
+                        failed_before_host,
                         launch_boot_ended,
                         launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                         launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(
@@ -8504,7 +8505,7 @@ impl Supervisor {
                             // A direct agent's runtime says; without one
                             // nothing proves the agent ended.
                             TerminalKind::AgentHost => entry.direct.as_ref().is_none_or(|direct| {
-                                direct_agent_running(&direct.status()) != Some(false)
+                                direct.status().agent_running() != Some(false)
                             }),
                             // The host of the row's own launch decides, found
                             // by the socket the row (or, unconfirmed, its
@@ -11272,7 +11273,7 @@ impl Supervisor {
                 terminal,
                 direct: None,
                 run: RunCells {
-                    retained_failure: None,
+                    failed_before_host: false,
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -12718,7 +12719,7 @@ impl Supervisor {
                 terminal,
                 direct,
                 run: RunCells {
-                    retained_failure: None,
+                    failed_before_host: false,
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -14501,7 +14502,7 @@ impl Supervisor {
                 message.push('.');
                 return Err(RequestError::new(ErrorKind::Conflict, message));
             }
-            if direct_agent_running(&status).is_none()
+            if status.agent_running().is_none()
                 || (run.replaying && !status.host_missing())
                 || run.conversation.as_deref().is_some_and(|conversation| {
                     snapshot.captured_conversation.as_deref() != Some(conversation)
@@ -14613,7 +14614,13 @@ impl Supervisor {
                 if let Some(refused) = undeletable() {
                     return Err(refused);
                 }
-                // An attempt with no host authorizes no live agent.
+                // A matched run whose host is gone falls back to the
+                // ordinary ended-agent check. A guard sent while that run
+                // was still listed as running can arrive after the host
+                // went, and then nothing shows the agent ended but the
+                // missing host; checking it here keeps that late request
+                // as careful as a fresh one, which the listing would now
+                // send as an ended-agent guard instead (R-9BG71).
                 // Otherwise, if the warning covered all tabs, matching
                 // the run satisfies every condition on what the user saw,
                 // and an unreadable tab is recovered as an ordinary
@@ -14689,7 +14696,7 @@ impl Supervisor {
         // verifies its host independently of the runtime's status.
         if require_ended && let Some(direct) = entry.direct.as_ref() {
             let status = direct.status();
-            match direct_agent_running(&status) {
+            match status.agent_running() {
                 Some(false) => {}
                 Some(true) => {
                     return Ok((
@@ -16458,7 +16465,7 @@ impl Supervisor {
                 terminal: None,
                 direct: None,
                 run: RunCells {
-                    retained_failure: direct_agents::retained_failure(row),
+                    failed_before_host: direct_agents::failed_before_host(row),
                     launch_boot_ended: row.launch_boot_ended,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -20996,7 +21003,7 @@ pub(crate) mod tests {
             terminal,
             direct: None,
             run: RunCells {
-                retained_failure: None,
+                failed_before_host: false,
                 launch_boot_ended: false,
                 launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),

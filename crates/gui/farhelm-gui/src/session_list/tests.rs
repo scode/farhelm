@@ -180,6 +180,14 @@ impl Fixture {
         }))
     }
 
+    /// A directly integrated agent's Error whose listing says the agent of run `run` has since ended, as the
+    /// supervisor reports a failed agent the user stopped or that exited on its own.
+    pub(crate) fn ended_failed_direct(self, run: &str) -> Self {
+        self.agent_kind("antigravity-acp").status(json!({
+            "state": "error", "detail": "protocol failed", "failed_run": run, "agent_ended": true
+        }))
+    }
+
     pub(crate) fn created(mut self, created: i64) -> Self {
         self.created = created;
         self

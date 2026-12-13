@@ -923,7 +923,7 @@ async fn handle_stop_session(
         let direct_running = match entry.direct.as_ref() {
             Some(direct) => {
                 let status = direct.status();
-                match super::core::direct_agent_running(&status) {
+                match status.agent_running() {
                     Some(running) => running,
                     None => {
                         let message =
@@ -10281,7 +10281,7 @@ mod tests {
                 terminal: Some(super::super::core::tests::a_terminal()),
                 direct: None,
                 run: RunCells {
-                    retained_failure: None,
+                    failed_before_host: false,
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -10477,7 +10477,7 @@ mod tests {
             terminal: None,
             direct: None,
             run: RunCells {
-                retained_failure: None,
+                failed_before_host: false,
                 launch_boot_ended: false,
                 launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -11762,7 +11762,8 @@ mod tests {
             info.status,
             SessionStatus::Error {
                 failed_run: None,
-                detail: "uncommitted failure".into()
+                detail: "uncommitted failure".into(),
+                agent_ended: false,
             }
         );
         *entry.run.outcome.lock().unwrap() = LastOutcome::Error {
@@ -11773,7 +11774,8 @@ mod tests {
             settled.status,
             SessionStatus::Error {
                 failed_run: None,
-                detail: "durable failure".into()
+                detail: "durable failure".into(),
+                agent_ended: false,
             },
             "durable Error outranks a stale fallback cache"
         );

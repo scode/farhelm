@@ -240,6 +240,7 @@ mod tests {
         let error = SessionStatus::Error {
             detail: "session failed".into(),
             failed_run: Some(farhelm_proto::FailedRun::Id([1; 16])),
+            agent_ended: false,
         };
         assert_eq!(merged_status(&error, SessionStatus::Unknown), error);
         let exited = SessionStatus::Exited { exit_code: Some(0) };

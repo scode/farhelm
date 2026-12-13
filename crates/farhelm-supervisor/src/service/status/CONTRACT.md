@@ -1,7 +1,7 @@
 +++
 summary = "What a session reads as: the ticker's sampled screens (sample-counted, provisional unknown after reload), a directly integrated agent's runtime status in their place, screen_yolo latch, last_activity_at and last_work_started_at dating, the never-started excerpt, session notifications."
 depends = ["crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store"]
-implements = ["session-status-row","session-creation","notifications-notices","host-operation-waits","sessions-restart","agent-integration","session-list","durability-and-upgrades","launch-agent-options","harness-omp","harness-grok","terminal-tabs","destructive-consent","harness-shells"]
+implements = ["session-status-row","session-creation","notifications-notices","host-operation-waits","sessions-restart","agent-integration","session-list","durability-and-upgrades","launch-agent-options","harness-omp","harness-grok","terminal-tabs","destructive-consent","harness-shells","hosts-provisioning"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/notifications.rs"
@@ -52,6 +52,9 @@ maps them onto replies.
 - R-BDDCN: The ticker stores one reading per successful capture and replies only map it; a reading chooses only among
   the live statuses of a terminal its host reports alive, below the recorded-error and dead-terminal rules (direct-agent
   exception in detail).
+- R-CF6Z6: A directly integrated agent's listed Error sets `agent_ended` only on authoritative evidence that its agent
+  ended, the same way whichever of the runtime's report, the durable record or a cached launch error the Error comes
+  from; any doubt, and every grid session's Error, leaves it false and omitted.
 - R-XBHY2: The generic reader counts a session's own samples, never elapsed time: three consecutive unchanged samples
   read idle, anything else live reads running, and it never reads waiting.
 - R-GPJJR: A new launch reads running before its first comparison; a reloaded live terminal reports provisional
@@ -178,6 +181,31 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/status.rs::classification_precedence_between_live_probing_and_the_recorded_outcome,
 test:crates/farhelm-supervisor/src/service/status.rs::a_dead_terminal_is_never_reported_waiting_on_its_last_screen,
 test:crates/farhelm-supervisor/src/service/status.rs::a_direct_agents_failure_report_ranks_below_a_launch_error_and_above_an_exit
+
+### R-CF6Z6: When a direct agent's Error says its agent ended
+
+`SessionStatus::Error.agent_ended` is what lets the app's Stop, Delete and Replace, the helm's agent Delete and
+Uninstall's session check treat a failed directly integrated agent as ended while the session keeps showing its Error
+(`crates/farhelm-proto`, R-399SH). Saying so for an agent that still runs would let a Delete or Replace end it under
+consent that never mentioned it, so the flag is set only on authoritative evidence:
+
+- the runtime's liveness answer (`DirectStatus::agent_running` in `crates/farhelm-supervisor/src/direct_agent`, R-N0Z5E)
+  says the agent ended: its host is gone, or the runtime witnessed the exit on a host it has not refused for good;
+- or, with no runtime and no terminal, the stored row proves the launch failed before any host started (a retained
+  create refusal, say, or a named Restart that failed before starting anything), so no agent ever ran.
+
+Everything else leaves it false: a running agent, a host still unread, a host the runtime refused for good, even after
+an exit it witnessed (R-1PMHJ, R-BQ832), and a direct session with no runtime for any other reason, since a missing
+runtime proves nothing about its process. The same rule applies whichever of the three sources the Error comes from: the
+runtime's own failure report, the durable recorded Error, or a cached launch error. A grid session's Error never sets
+it: its program never ran, and `SessionStatus::has_ended` already answers for it. A change in the runtime's liveness
+answer alone hints connected helms (R-MQYER), since the durable Error's text does not change with it.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/status.rs::a_direct_errors_agent_ended_needs_authoritative_exit_evidence,
+test:crates/farhelm-supervisor/src/service/core/direct_agents.rs::a_change_in_whether_the_agent_ended_alone_changes_the_listing,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retained_direct_start_failure_lists_its_agent_ended_and_deletes_as_ended,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone
 
 ### R-XBHY2: The generic reader counts samples
 
