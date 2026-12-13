@@ -3713,39 +3713,6 @@
   line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
-## trailing-spec-for-tooling-gaps.md
-
-- Outcome: `fix code`.
-- Assessment: All 6 of 6 sub-items confirmed on main (04a8d5a6): (1) c15/f1: owners_of() in scripts/spec-for:1532-1536
-  has no directory check, so passing an existing directory inside a mixed dir (verified live read-only:
-  `python3 -B scripts/spec-for crates` exits 1 with "error: new file in mixed directory . must be claimed by a module's
-  `owns` (crates)" and "-> modules none"). (2) c15/f2: old_citations() in scripts/spec-for:3159-3161 skips any mention
-  whose prefix has `/` other than pure `./`/`../`, letting `spec-lore/frozen/SPEC.md` and
-  `spec-lore/frozen/SPEC_impl.md` bypass Check 12 (latent gap; no live hits outside exempt paths). (3) c17/f1:
-  crates/gui/farhelm-gui/CONTRACT.md:69-71 marks tests/goldens.txt as `[[bookkeeping]]`, contradicting
-  scripts/spec-for:122-124 ("Test code and format fixtures are never marked, even where a test directory holds them",
-  though line 123 also says "a marked list may itself live under `tests/`"). (4) c16/f1:
-  NewIdTest.test_minted_ids_avoid_used_ones_and_each_other (scripts/test-spec-for.py:3401-3407) checks 50 random draws
-  from 32^5 (~33.5M) against 32 used IDs (~5e-5 collision odds if both guards were deleted). (5) c16/f2:
-  test_any_test_covers_the_repositorys_test_naming_conventions (scripts/test-spec-for.py:511-525) uses only
-  omp-conversation.test.mjs for *-tests/, which already matches *.test.mjs. (6) c16/f3: scripts/test-spec-for.py has no
-  byte-budget tests for split CONTRACT/ or INTERNALS/ directories summed across parts, root INTERNALS.md, or non-global
-  product parts (ROOT_PART_BUDGET); only global part (line 2724) and single-file module specs are tested.
-- Decision: Accepted Q6 per-item recommendation (`fix code`: All six gaps are straightforward, well-scoped fixes in one
-  Python tool and its test suite, and fixing them keeps spec routing and structural checks trustworthy for agents.) on
-  the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: In scripts/spec-for, scripts/test-spec-for.py, and (if chosen)
-  crates/gui/farhelm-gui/CONTRACT.md: (1) handle existing directory inputs in owners_of/resolve (either routing them or
-  giving a clear directory-not-allowed error rather than the mixed-dir new-file error); (2) flag
-  spec-lore/frozen/SPEC*.md citations in old_citations(); (3) either drop the [[bookkeeping]] mark on tests/goldens.txt
-  or document the generated golden-list exception explicitly in scripts/spec-for; (4) inject/mock chooser randomness in
-  test_minted_ids_avoid_used_ones_and_each_other to force both a used-ID hit and a duplicate; (5) add a non-.test.* file
-  under a *-tests/ directory (e.g. scenarios.mjs) to test_any_test_covers_the_repositorys_test_naming_conventions; (6)
-  add Check 8 byte-budget tests for a split module summing over budget across parts, root INTERNALS.md, and a non-global
-  product part. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
-  explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/spec-manifest-routing.md`.
-
 ## trailing-boat-harness-comment-and-test-overclaims.md
 
 - Outcome: `fix code`.
