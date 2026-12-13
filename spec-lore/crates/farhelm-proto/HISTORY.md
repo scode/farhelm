@@ -145,3 +145,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   field is required rather than additive: a peer that ignored it would send the waiting prompts to whichever run
   answered. R-6A50T also now says input on an attachment reaches only the run its snapshot named. The agent host's
   protocol and the supervisor's checkpoint formats are unchanged; source: PR 2 of the `queued-prompt-delivery` plan
+- 2026-12-12 (R-GHG95, R-62WE3): the 2026-12-08 additive decision now covers only types that decode tolerantly; a new
+  field on a type that refuses unknown fields (`SessionLaunch` and the launch types in it, `NamedConversationStart`, and
+  agent verb payloads such as `SpawnPlacement`) fails the whole message at an older build of the same version, so it
+  needs a protocol bump. The rule had said every defaulted optional field was additive, which a code comment on
+  `SessionInfo::launch` and R-4X5BZ already contradicted; source: the maintainer's triage decision of 2026-12-12
+  (outcome `trailing-additive-protocol-rule-false-for-launch-types.md`)

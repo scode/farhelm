@@ -98,12 +98,14 @@ on them.
 
 - R-X5BBH: The whole workspace carries one version number.
 - R-GHG95: Within one protocol version, shipped or not, a new optional field with a decode default whose omission a
-  receiver can ignore harmlessly is additive; a new tagged variant or required field is not, and needs a bump once its
-  version has shipped (R-62WE3).
+  receiver can ignore harmlessly is additive only on tolerantly decoded wire types; a new field on a strictly decoded
+  type (such as SessionLaunch, LaunchRequest, their nested launch types, or SpawnPlacement), a new tagged variant, or a
+  required field is not additive and needs a bump once its version has shipped (R-62WE3).
 - R-BHMV9: The protocol version bumps for any incompatible change to frames, messages or relied-on behavior, including a
   serde-additive field that is semantically load-bearing.
-- R-62WE3: Once a protocol version has shipped, a new tagged variant, a required field or a non-additive edit (such as
-  making a field nullable) needs a version of its own; an additive field (R-GHG95) does not.
+- R-62WE3: Once a protocol version has shipped, a new tagged variant, a required field, a new field on a strictly
+  decoded type (R-GHG95), or a non-additive edit (such as making a field nullable) needs a version of its own; an
+  additive field on a tolerantly decoded type (R-GHG95) does not.
 - R-5ED51: A new tagged agent request or reply needs an exact-version handshake refusal for older peers, as R-GHG95 and
   R-AF6SM give every new tagged variant (protocol 25's `Restart` and `Restarted`, say).
 - R-CQRM0: With a compatible hello, the helm compares build strings as SemVer for an advisory age signal; an unparsable
@@ -310,16 +312,27 @@ review
 ### R-GHG95: The additive rule
 
 A new optional field with a decode default, whose omission a receiver can ignore harmlessly, is additive and may join a
-protocol version whether or not that version has shipped; a new tagged variant or a required field is not additive. A
-peer on an older build of the same version decodes the newer messages, ignoring the field, and the newer peer fills the
-default when the older one omits it, so the older host keeps working and its sessions simply lack the new detail.
-`todays_messages_decode_under_a_later_same_version_decoder` pins that today's messages still decode under a later build
-of the same version that grew an optional field.
+protocol version whether or not that version has shipped, but only on a wire type that decodes tolerantly, ignoring
+fields it does not know. A peer on an older build of the same version decodes the newer messages, ignoring the field,
+and the newer peer fills the default when the older one omits it, so the older host keeps working and its sessions
+simply lack the new detail. `todays_messages_decode_under_a_later_same_version_decoder` pins that today's messages still
+decode under a later build of the same version that grew an optional field.
 
-Why: a new tagged variant is exactly what an older decoder refuses outright instead of ignoring, while a harmless
-defaulted field forces no host update.
+A type marked `#[serde(deny_unknown_fields)]`, or one that decodes through such a type, decodes strictly: an older build
+of the same version refuses a field it does not know, and that refusal fails the whole message carrying the type. A new
+field on a strict type is therefore never additive, however optional. The strict types include `SessionLaunch`, which
+rides on the wire in session lists, creates and restarts, and `LaunchRequest`, with the launch types nested in them
+(`CommandLaunch`, `LaunchSelection`, and a container's configuration, which decodes through the marked
+`ContainerConfigWire`); the `NamedConversationStart` that creates and restarts carry beside the launch; and agent verb
+payloads such as `SpawnPlacement`, `TemplateShortcutEdit` and `TemplateFields`. `SessionInfo` itself decodes tolerantly,
+but its `launch` is a `SessionLaunch`, so a new launch field reaching an older helm of the same version would fail the
+whole session list it rides in. A new tagged variant or a required field is not additive on any type.
 
-enforced_by: test:crates/farhelm-proto/src/lib.rs::todays_messages_decode_under_a_later_same_version_decoder, review
+Why: a new tagged variant, or an unknown field on a strict type, is exactly what an older decoder refuses outright
+instead of ignoring, while a harmless defaulted field on a tolerant type forces no host update.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::todays_messages_decode_under_a_later_same_version_decoder,
+test:crates/farhelm-proto/src/launch.rs::structured_selection_rejects_unknown_fields, review
 
 ### R-BHMV9: When the protocol bumps
 
@@ -333,9 +346,10 @@ enforced_by: review
 ### R-62WE3: Shipped versions take only additive fields
 
 Adding anything beyond R-GHG95's additive fields to a protocol version in flight is a one-time allowance for a version
-that has not shipped, not a standing license. Once a protocol version has shipped, only an additive field (R-GHG95) may
-join it: a new tagged variant or a required field needs a version of its own, and so does a non-additive edit (such as
-making a field nullable) or a semantically load-bearing field (R-BHMV9).
+that has not shipped, not a standing license. Once a protocol version has shipped, only an additive field on a
+tolerantly decoded type (R-GHG95) may join it: a new tagged variant, a required field or a new field on a strictly
+decoded type needs a version of its own, and so does a non-additive edit (such as making a field nullable) or a
+semantically load-bearing field (R-BHMV9).
 
 enforced_by: review
 
