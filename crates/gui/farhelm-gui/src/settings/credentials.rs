@@ -299,8 +299,13 @@ pub(super) struct Credentials {
     /// tell a fresh report, which keeps Settings open on this overview, from one already seen.
     delivery_generation: u64,
     key: Entity<TensorlakeKey>,
-    /// Each list's Add button, by list, where focus goes when an editor closes.
+    /// Each list's Add button, by list, where focus goes when an editor closes, except after a closing save that missed
+    /// hosts ([`Credentials::close_editor`]).
     add: [FocusHandle; 2],
+    /// The Settings footer's Close button, owned by the dialog. When a close's save missed hosts, focus that the
+    /// closing editor took with it goes there rather than to a control in the page, whose reveal could scroll the lines
+    /// naming those hosts out of view ([`Credentials::close_editor`]).
+    settings_close: FocusHandle,
     window: AnyWindowHandle,
 }
 
@@ -308,10 +313,12 @@ impl Credentials {
     /// The section, reading the catalog now, with `key` as its Tensorlake API key form.
     pub(super) fn new(
         key: Entity<TensorlakeKey>,
+        settings_close: FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut credentials = Credentials {
+            settings_close,
             catalog: None,
             unreadable: None,
             editor: None,
@@ -432,10 +439,12 @@ impl Credentials {
 
     /// The open editor is done: a press of Back or Cancel, or the done answer of a save or a Delete it sent. It closes,
     /// with focus on its list's (`group`'s) Add button unless the user moved on since `mark`, the press that closed it
-    /// or that started the save. `undelivered` replaces the overview's delivery-failure lines and the catalog is read
-    /// again, so a deleted or created entry shows as it is now; Back and Cancel pass none, clearing the lines, as the
-    /// old app's did. `window` is the window when the press itself closes the editor; a reply has none at hand, and then
-    /// the window the section is drawn in is updated for the move.
+    /// or that started the save, or a save that a close sent or waits on missed hosts, when focus stays clear of the
+    /// page instead (see the body). `closing` is that close's latest press
+    /// ([`super::editing::SaveReceipt::close_press`]). `undelivered` replaces the overview's delivery-failure lines and
+    /// the catalog is read again, so a deleted or created entry shows as it is now; Back and Cancel pass none, clearing
+    /// the lines, as the old app's did. `window` is the window when the press itself closes the editor; a reply has
+    /// none at hand, and then the window the section is drawn in is updated for the move.
     ///
     /// The editor that calls this is always the open one: Back and Cancel are unavailable while its save or Delete is
     /// out, and Add is unavailable while an editor is open, so no other editor can open before the reply.
@@ -443,18 +452,49 @@ impl Credentials {
         &mut self,
         group: Group,
         undelivered: Vec<DeliveryFailure>,
+        closing: Option<Mark>,
         mark: &Mark,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        if !undelivered.is_empty() {
+        let missed_hosts = !undelivered.is_empty();
+        if missed_hosts {
             self.delivery_generation += 1;
         }
         self.undelivered = undelivered;
         self.read(cx);
         self.editor = None;
         self.key_revealed = false;
-        focus::focus_after_editor_close(&self.add[group.0], mark, window, self.window, cx);
+        // A close that met missed hosts stays open on the overview, scrolled to its top, where the lines naming them
+        // are the first rows (R-MBG7X). Any control in the page that takes focus now is revealed by the least distance
+        // (R-4XB1H), and in a window too short for both it pushes those lines out of view: Add does when focus moves
+        // there, and so does the closest remaining control when the coordinator's recovery (R-KR9GC) picks one for
+        // focus the closing editor took with it (Escape pressed in its secret field, say). So that save leaves focus
+        // where the close question left it while that control is still drawn (the Close that asked, say), and otherwise
+        // asks recovery for the footer's Close, which sits outside the scrolling page. An ordinary Save keeps the move
+        // to Add: nothing scrolls the overview to its top then, so skipping it would only lose the keyboard's place.
+        //
+        // The preference is stated from the close's latest press (the Close or Escape that asked, the question's Save,
+        // or a Close or Escape pressed again meanwhile), not from `mark`, the save's own press: a close that waits on
+        // the save was asked after that press, so `mark` would always count as moved on. Any other input since drops
+        // the preference (R-RW94D, R-8E0C9), and recovery then picks the closest control as usual. The Add move stays
+        // skipped then too, though it would be refused anyway: the close's press came after `mark`.
+        if let Some(press) = closing
+            && missed_hosts
+        {
+            let close = self.settings_close.clone();
+            let prefer = |window: &mut Window, cx: &mut App| {
+                focus::recover_in_layer_to(&close, &press, window, cx)
+            };
+            match window {
+                Some(window) => prefer(window, cx),
+                None => {
+                    let _ = self.window.update(cx, |_, window, cx| prefer(window, cx));
+                }
+            }
+        } else {
+            focus::focus_after_editor_close(&self.add[group.0], mark, window, self.window, cx);
+        }
         cx.notify();
     }
 

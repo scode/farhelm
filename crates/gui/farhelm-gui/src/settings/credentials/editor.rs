@@ -225,12 +225,14 @@ impl Editor {
             cx,
             move |editor, settled, cx| {
                 editor.name.set_read_only(editor.replacing(), cx);
+                // Asked before the receipt settles, which takes the close's continuations.
+                let closing = editor.save_receipt.close_press();
                 editor.save_receipt.settle(&settled.outcome, cx);
                 match &settled.outcome {
                     Outcome::Done(body) => {
                         let undelivered = delivery_failures(replacing, body.clone());
                         let _ = editor.parent.update(cx, |parent, cx| {
-                            parent.close_editor(group, undelivered, &mark, None, cx)
+                            parent.close_editor(group, undelivered, closing, &mark, None, cx)
                         });
                     }
                     Outcome::Refused(refusal) => editor.fail(refusal.words.clone()),
@@ -281,7 +283,7 @@ impl Editor {
                 match settled.outcome.clone() {
                     Outcome::Done(_) => {
                         let _ = parent.update(cx, |parent, cx| {
-                            parent.close_editor(group, Vec::new(), &mark, None, cx)
+                            parent.close_editor(group, Vec::new(), None, &mark, None, cx)
                         });
                     }
                     Outcome::Refused(refusal) => {
@@ -323,7 +325,7 @@ impl Editor {
         let mark = Mark::take(cx);
         let group = self.group;
         let _ = self.parent.update(cx, |parent, cx| {
-            parent.close_editor(group, Vec::new(), &mark, Some(window), cx)
+            parent.close_editor(group, Vec::new(), None, &mark, Some(window), cx)
         });
     }
 

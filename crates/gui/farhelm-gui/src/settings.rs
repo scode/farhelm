@@ -126,6 +126,7 @@ mod terminal;
 #[cfg(test)]
 mod tests;
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use farhelm_helm_client::PathError;
@@ -793,8 +794,13 @@ pub(crate) struct SettingsDialog {
     shown: Section,
     /// Search temporarily replaces the page. Keep its scroll offset in the dialog so clearing the query restores it.
     page_scroll: ScrollHandle,
-    /// A close refusal scrolls only the Notifications page drawn next. Navigation can supersede it before layout.
-    scroll_to_ntfy_refusal: bool,
+    /// How the page drawn next scrolls to the refusal that stopped a waiting close ([`editing::CloseScroll`]), taken
+    /// by that render. Navigation and search supersede it before layout: they drop it, since the page they show is
+    /// not the refusal's.
+    close_scroll: Option<editing::CloseScroll>,
+    /// The footer's Close button. It is the one control a close stopped by missed hosts can leave focus on without
+    /// scrolling the Credentials page, so that page's editor asks focus recovery for it ([`credentials::Credentials`]).
+    close_focus: FocusHandle,
     /// The explicit saves still owned by the last footer Save or close Save, sent one at a time.
     save_loop: Option<editing::SaveLoop>,
     /// What the page footer's Save and Discard were last drawn offering, with whether the window has shown it, and
@@ -823,6 +829,9 @@ pub(crate) struct SettingsDialog {
     /// Terminal's link choice: like a switch's draft, it holds the value being saved and the last refusal, and its
     /// loaded value never reaches the screen ([`terminal::links`]).
     link_click: Draft<LinkClick>,
+    /// The link choice's option that Tab enters it on, as last drawn ([`RadioGroup::report_entry_handle`]): the control
+    /// a close stopped by the choice's refused save reveals, with its failure line under the group.
+    link_click_entry: Rc<RefCell<Option<FocusHandle>>>,
     /// Terminal's tunnel switch: its off save, the last failure in either direction and its focus handle
     /// ([`terminal::tunnel_switch`]).
     tunnels: TunnelConsent,
@@ -921,7 +930,8 @@ impl SettingsDialog {
         SettingsDialog {
             shown,
             page_scroll: ScrollHandle::new(),
-            scroll_to_ntfy_refusal: false,
+            close_scroll: None,
+            close_focus: cx.focus_handle().tab_stop(true),
             save_loop: None,
             page_frame: crate::prompt::ActionFrame::default(),
             custom_frame: crate::prompt::ActionFrame::default(),
@@ -937,6 +947,7 @@ impl SettingsDialog {
             switches,
             appearance: Draft::load(Preference::System),
             link_click: Draft::load(LinkClick::Intercept),
+            link_click_entry: Rc::default(),
             tunnels: TunnelConsent::new(cx),
             trust: TrustAgent::ALL
                 .iter()
@@ -1007,7 +1018,7 @@ impl SettingsDialog {
     /// section has yet.
     fn show(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_on = None;
-        self.scroll_to_ntfy_refusal = false;
+        self.close_scroll = None;
         if self.shown != section {
             self.page_scroll.set_offset(gpui::Point::default());
         }
@@ -1039,8 +1050,9 @@ impl SettingsDialog {
                         .clone();
                     let key =
                         cx.new(|cx| TensorlakeKey::new(account, Place::Credentials, window, cx));
+                    let close = self.close_focus.clone();
                     self.credentials =
-                        Some(cx.new(|cx| credentials::Credentials::new(key, window, cx)));
+                        Some(cx.new(|cx| credentials::Credentials::new(key, close, window, cx)));
                 }
             }
         }
@@ -1198,7 +1210,7 @@ impl SettingsDialog {
 
     /// A search temporarily undraws Recipes, just like changing sections does. Keep its draft and release its clocks.
     fn search_edited(&mut self, cx: &mut Context<Self>) {
-        self.scroll_to_ntfy_refusal = false;
+        self.close_scroll = None;
         self.search.edited(cx);
         if self.search.active()
             && self.shown == Section::Recipes
@@ -1253,11 +1265,17 @@ impl SettingsDialog {
 
     /// Save the value the switch offered through its own route, under the preference row's key like other Settings
     /// choices ([`configured`]). [`agent_trust`] explains why the key is shared. `state` reaches the switch in the
-    /// dialog. Its element id, `control`, ties a refusal to the switch both on screen ([`refused`]) and in the log.
+    /// dialog. Its element id, `control`, ties a refusal to the switch both on screen ([`refused`]) and in the log, and
+    /// its search target, `target`, lets a close that the refusal stops scroll the page to it.
     /// The section keeps the new value once the helm accepts it. A refusal leaves the choice read before.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each argument names one part of the switch; a struct would only rename them"
+    )]
     fn toggle_configured(
         &mut self,
         control: &'static str,
+        target: Target,
         section: Section,
         state: impl Fn(&mut Self) -> &mut Configured + Copy + 'static,
         on: bool,
@@ -1278,7 +1296,7 @@ impl SettingsDialog {
                     if matches!(settled.outcome, Outcome::Done(_)) {
                         state(dialog).saved(on);
                     }
-                    dialog.switch_settled(section, &settled.outcome, cx);
+                    dialog.switch_settled(section, Some(target.into()), &settled.outcome, cx);
                 },
             );
             self.refused.record(control, &started);
@@ -1292,11 +1310,21 @@ impl SettingsDialog {
         cx.notify();
     }
 
-    /// A switch that saves at once (one of `section`'s) settled with `outcome`: a close waiting on it resumes, after
-    /// this completion, showing `section` if the helm refused the save.
-    fn switch_settled(&mut self, section: Section, outcome: &Outcome, cx: &mut Context<Self>) {
+    /// A switch or choice that saves at once (one of `section`'s; `target` names it when its page can scroll to it)
+    /// settled with `outcome`: a close waiting on it resumes, after this completion, showing `section` scrolled to the
+    /// control if the helm refused the save.
+    fn switch_settled(
+        &mut self,
+        section: Section,
+        target: Option<editing::RefusedControl>,
+        outcome: &Outcome,
+        cx: &mut Context<Self>,
+    ) {
         let refused = matches!(outcome, Outcome::Refused(_));
-        self.close_settled_later(refused.then(|| editing::CloseRefusal::page(section)), cx);
+        self.close_settled_later(
+            refused.then(|| editing::CloseRefusal::switch(section, target)),
+            cx,
+        );
     }
 
     /// Resume a waiting close ([`SettingsDialog::close_settled`]) once the current update and the effects it queued
@@ -1323,10 +1351,16 @@ impl SettingsDialog {
     /// Edit the draft `field` reaches to `value`, the value the user chose, and save it as one field of the preference
     /// row with `command`: what every switch and radio choice here does. A press whose draft refuses the edit (its own
     /// save is in flight) or that the operation store refuses (another preference save is; see the module docs) sends
-    /// nothing, and `control`, its element id, says why ([`refused`]).
+    /// nothing, and `control`, its element id, says why ([`refused`]). `target` names the control for the scroll that
+    /// brings its failure line into view when its refusal stops a close, if its page can scroll to it.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each argument names one part of the choice; a struct would only rename them"
+    )]
     fn save_choice<T: Clone + PartialEq + std::fmt::Debug + 'static>(
         &mut self,
         control: &'static str,
+        target: Option<editing::RefusedControl>,
         section: Section,
         field: impl Fn(&mut Self) -> &mut Draft<T> + Copy + 'static,
         value: T,
@@ -1340,7 +1374,9 @@ impl SettingsDialog {
                 &OpKey::preferences(),
                 command,
                 cx,
-                move |dialog, settled, cx| dialog.switch_settled(section, &settled.outcome, cx),
+                move |dialog, settled, cx| {
+                    dialog.switch_settled(section, target, &settled.outcome, cx)
+                },
             );
             self.refused.record(control, &started);
             if let Err(not_started) = started {
@@ -1368,6 +1404,7 @@ impl SettingsDialog {
         let index = Self::index(choice);
         self.save_choice(
             choice.id(),
+            Some(Target::Choice(choice).into()),
             choice.section(),
             move |dialog: &mut SettingsDialog| &mut dialog.switches[index].draft,
             on,
@@ -1385,6 +1422,7 @@ impl SettingsDialog {
     fn choose_appearance(&mut self, preference: Preference, cx: &mut Context<Self>) {
         self.save_choice(
             appearance::ID,
+            None,
             Section::Appearance,
             |dialog: &mut SettingsDialog| &mut dialog.appearance,
             preference,
@@ -1398,6 +1436,7 @@ impl SettingsDialog {
     fn choose_link_click(&mut self, choice: LinkClick, cx: &mut Context<Self>) {
         self.save_choice(
             terminal::ID,
+            Some(editing::RefusedControl::LinkClick),
             Section::Terminal,
             |dialog: &mut SettingsDialog| &mut dialog.link_click,
             choice,
@@ -1446,7 +1485,12 @@ impl SettingsDialog {
                 if let Outcome::Refused(refusal) = &settled.outcome {
                     dialog.tunnels.failure = Some(refusal.words.clone());
                 }
-                dialog.switch_settled(Section::Terminal, &settled.outcome, cx);
+                dialog.switch_settled(
+                    Section::Terminal,
+                    Some(Target::Tunnels.into()),
+                    &settled.outcome,
+                    cx,
+                );
             },
         );
         self.refused.record(terminal::TUNNEL_ID, &started);
@@ -1490,7 +1534,12 @@ impl SettingsDialog {
                         }
                         // Allow's save is the fifth switch that saves at once; a close waiting on it resumes here.
                         dialog.close_settled_later(
-                            refused.then(|| editing::CloseRefusal::page(Section::Terminal)),
+                            refused.then(|| {
+                                editing::CloseRefusal::switch(
+                                    Section::Terminal,
+                                    Some(Target::Tunnels.into()),
+                                )
+                            }),
                             cx,
                         );
                     });
@@ -1608,6 +1657,7 @@ impl SettingsDialog {
                 let mut body = vec![
                     terminal::links(
                         &self.link_click,
+                        &self.link_click_entry,
                         preferences,
                         &self.refused,
                         move |&choice, _, cx| {
@@ -1644,6 +1694,7 @@ impl SettingsDialog {
                         let _ = weak.update(cx, |dialog, cx| {
                             dialog.toggle_configured(
                                 checkouts::SPARE_ID,
+                                Target::SpareCheckout,
                                 Section::Checkouts,
                                 |dialog| &mut dialog.spare,
                                 on,
@@ -1685,6 +1736,7 @@ impl SettingsDialog {
                                     let index = agent.index();
                                     dialog.toggle_configured(
                                         agent.id(),
+                                        Target::Trust(agent),
                                         Section::Agent(harness),
                                         move |dialog| &mut dialog.trust[index].state,
                                         on,
@@ -1713,6 +1765,7 @@ impl SettingsDialog {
                             let _ = weak.update(cx, |dialog, cx| {
                                 dialog.toggle_configured(
                                     agent.id(),
+                                    Target::HookSetup(agent),
                                     Section::Agent(harness),
                                     move |dialog| &mut dialog.hooks[index].state,
                                     on,
@@ -1856,8 +1909,19 @@ impl Render for SettingsDialog {
         let weak = cx.weak_entity();
 
         let searching = self.search.active();
-        if std::mem::take(&mut self.scroll_to_ntfy_refusal) && !searching {
+        if let Some(scroll) = self.close_scroll.take()
+            && !searching
+        {
+            // The bottom first, applied as this frame lays the page out; the reveal then runs once this frame is on
+            // screen, when the refused control has recorded where it is drawn ([`editing::CloseScroll`]).
             self.page_scroll.scroll_to_bottom();
+            if let Some(reveal) = scroll.reveal() {
+                window.defer(cx, move |window, cx| {
+                    if let Some(control) = reveal.control() {
+                        focus::reveal_control(&control, window, cx);
+                    }
+                });
+            }
         }
         let page = if searching {
             div()
@@ -1885,6 +1949,7 @@ impl Render for SettingsDialog {
             Role::Button,
         )
         .tier(Tier::Neutral)
+        .focus(&self.close_focus)
         .on_click(dismiss(weak.clone()));
         // An open editor owns the row even if another form on this page is dirty. Delete confirmation replaces
         // the recipe editor's controls until the question is answered.

@@ -673,42 +673,6 @@
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
 
-## trailing-close-wait-reason-scrolled-off.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed from source at 04a8d5a6 across all three bundled routes. (1) Switch refusal below the fold
-  (g03/f4): close_settled (crates/gui/farhelm-gui/src/settings/editing.rs:1078-1086) calls reveal_save_failure -> show
-  (crates/gui/farhelm-gui/src/settings.rs:1002-1007), which resets page_scroll to (0, 0), and then
-  scroll_to_close_refusal (editing.rs:837-846), which acts only for Section::Notifications ntfy errors. On Checkouts,
-  checkouts.rs:110-119 draws SPARE_ERROR_ID below SPARE_DOCS_ID, which
-  the_tallest_sections_last_line_clears_the_footer_scrolled_to_the_end (settings/tests.rs:5375-5384) already confirms
-  starts below the visible body at 720x560. (2) Notifications wrong-scroll (g02/f2): when a Sounds switch near the top
-  of Notifications is refused during a waiting close, switch_settled records CloseRefusal::page(Section::Notifications)
-  (settings.rs:1292-1295), and scroll_to_close_refusal checks alerts.save_refused() || alerts.test_failed()
-  (ntfy.rs:789-797) without checking which refusal stopped the close; if an older failed Send test or ntfy refusal is
-  still present, render (settings.rs:1851-1853) scrolls to the bottom, moving the Sounds switch error out of view. (3)
-  Credentials Close & Save with missed hosts (g01/f3): show_delivery_reports (editing.rs:856-863) resets page_scroll to
-  (0, 0), and overview (credentials.rs:608-620) draws credentials-undelivered-0 at the top, but
-  Credentials::close_editor (credentials.rs:442-459) calls focus::focus_after_editor_close(&self.add[group.0], ...) with
-  the Save dispatch mark; when the window is too short for both the top report and the Add button, revealing the focused
-  Add button overrides the scroll reset (explicitly admitted in settings/credential_tests.rs:282-284). Not fully covered
-  by FILTER.md "Dialog explanations out of view but reachable by scrolling" because route (2) actively scrolls away to
-  an unrelated error and routes (1)/(3) hide the entire close-stop reason at an ordinary 560px height rather than only
-  part of an unusually large explanation. Relevant rules: R-NR1D5, R-MBG7X (CONTRACT/settings-and-preferences.md),
-  R-FCTN5 (crates/gui/farhelm-gui/src/settings/INTERNALS.md).
-- Decision: Accepted Q1 per-item recommendation (`fix code`: When Settings refuses to close, hiding the reason
-  off-screen—or actively scrolling away from it to an unrelated older error—makes Escape or Close appear broken, and all
-  three routes share one clean fix in Settings' close-reveal handling.) on the 2026-12-12 triage page (submission 1).
-  The maintainer requires an actual-complexity gate.
-- Completion criteria: Record the specific refused control/form in CloseRefusal so scroll_to_close_refusal scrolls to
-  the actual refusal that stopped the close (covering switches below the fold like Checkouts' spare switch and avoiding
-  scrolling away from Notifications' Sounds switches when an older ntfy error exists). When a closing save shows
-  Credentials delivery reports, prevent close_editor's focus move to the Add button from scrolling the top missed-host
-  report out of view. Add short-window (e.g. 720x560) regression tests asserting shows_whole for each route. If
-  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
-  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
-
 ## trailing-direct-agent-unbounded-error-breaks-listing.md
 
 - Outcome: `fix code`.
