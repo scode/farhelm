@@ -2,7 +2,7 @@
 summary = "The sidebar's session list and host rail: rows, status marks, selection, filters, marking and bulk actions, pins and groups, hold, quick switcher, attention list, the row operations (Stop, Restart, Replace, Delete, environment Delete, rename), and checkout trash (the header's Trash button and cue, archive reads, the Trash dialog)."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
 wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor/src/service/status"]
-implements = ["session-list","session-status-row","direct-agents","session-view","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","session-identity","checkouts-trash","hosts-ui","desktop-chrome-and-ui","environments-sandbox-sessions","environments-containers","environments-credentials","settings-and-preferences","keyboard-focus","templates-quick-launch","launch-agent-options","launcher-flow","harness-custom","notifications-alerts","notifications-notices","security","harness-cursor","harness-grok","helm-connection","tensorlake-hosts","durability-and-upgrades"]
+implements = ["session-list","session-status-row","direct-agents","session-view","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","session-identity","checkouts-trash","hosts-ui","hosts-connection","desktop-chrome-and-ui","environments-sandbox-sessions","environments-containers","environments-credentials","environments-recipes","settings-and-preferences","keyboard-focus","templates-quick-launch","launch-agent-options","launcher-flow","harness-custom","notifications-alerts","notifications-notices","security","harness-cursor","harness-grok","helm-connection","tensorlake-hosts","durability-and-upgrades"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/session_list.rs"
@@ -93,7 +93,8 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   Settings switch saves.
 - R-EQYJ5: For a sandbox and a container alike, a failed resume, a stopped or failed-to-delete environment and failed
   tunnels are problem rows, and an environment being destroyed is a working "Deleting" row; undelivered credentials are
-  a problem row on a sandbox, a container or an ordinary SSH host.
+  a problem row on a sandbox, a container or an ordinary SSH host unless a required protocol-skew Update takes
+  precedence (R-2CZJV, R-JPHQX).
 - R-936S3: Dismissing the attention list hides only optional Update rows, until a host outside the dismissed set gains
   an update or a reset shows them again; no helm-build condition applies.
 - R-DKCFE: The attention list's rows scroll within at most 280 px or 45% of the column height, keeping its heading and
@@ -237,10 +238,13 @@ rows; an environment being destroyed is a working "Deleting" row with an empty b
 that R-4S0RT has the sidebar show is therefore a "Deleting" row, and its failure a "Deleting failed" row.
 
 "Credentials not delivered" is not environment-only: an ordinary SSH host whose last credential delivery failed (the
-host's own credential warning, which the host phase reads before the environment's) is the same problem row.
+host's own credential warning, which the host phase reads before the environment's) is the same problem row. On any of
+these hosts, a protocol skew with a required Update on offer is a required Update row instead (R-2CZJV, R-JPHQX,
+R-X9NQB).
 
 enforced_by: test:attention/tests.rs::environment_phases_have_their_rows_and_routine_ones_none,
-test:attention/tests.rs::an_ssh_hosts_undelivered_credentials_are_a_problem_row, review
+test:attention/tests.rs::an_ssh_hosts_undelivered_credentials_are_a_problem_row,
+test:attention/tests.rs::a_required_update_stays_an_update_row_beside_undelivered_credentials_or_a_warning, review
 
 ### R-936S3: Dismissal hides only optional Update rows
 

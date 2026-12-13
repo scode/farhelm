@@ -48,6 +48,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   it runs from the switcher's read to the pick); rejected: dropping the gate so every switch sends; source: the
   maintainer's triage decision (`fix spec`) of 2026-12-12 on `trailing-switch-before-row-update-sends-no-attention.md`,
   carried out by the `notifications-and-activity-status` plan
+- 2026-12-13 (R-EQYJ5, R-JPHQX): the maintainer decided that a required protocol-skew Update row takes precedence over
+  "Credentials not delivered" and an unacknowledged setup or Update warning, amending the 2026-12-08 decision above that
+  made undelivered credentials a problem row on any host; source: maintainer decision 2026-12-13, planning of
+  host-provisioning-and-creds-ui
 
 ## Rule moves
 

@@ -156,13 +156,16 @@ pub(crate) fn tone(state: &HostStateView) -> Tone {
 
 /// The tone of `host`'s phase as its row and its rail avatar show it: [`tone`], except that a host whose credentials
 /// were not delivered ([`credential_warning`]), or a connected host whose forwards failed ([`tunnels_failed`]), reads
-/// [`Tone::Advisory`] whatever its phase, as the old row and rail turned such a host amber. The words stay the phase's:
-/// delivery and forwarding are independent of the supervisor's connection, and the details say what failed.
+/// [`Tone::Advisory`], as the old row and rail turned such a host amber. A phase that is already
+/// [`Tone::Attention`] keeps it: the host stays unusable until someone acts, and an amber dot would understate that
+/// (R-X5SGW, the dot keeps the phase's meaning). The words stay the phase's either way: delivery and forwarding are
+/// independent of the supervisor's connection, and the details say what failed.
 pub(crate) fn host_tone(host: &HostView) -> Tone {
-    if credential_warning(host).is_some() || tunnels_failed(host) {
+    let phase = tone(&host.state);
+    if phase != Tone::Attention && (credential_warning(host).is_some() || tunnels_failed(host)) {
         return Tone::Advisory;
     }
-    tone(&host.state)
+    phase
 }
 
 /// Why the helm could not deliver a host's Farhelm-managed credentials, when it could not (the old

@@ -115,7 +115,9 @@ itself in the session-list part.
   state offers.
 - R-9ZQ3Y: SSH sign-in rows (Waiting for sign-in / Answer; Sign-in needed / Sign in) count as problems and take
   precedence over the host's other status.
-- R-2CZJV: For other hosts, live setup, update or uninstall progress shows ahead of a problem, then an available update.
+- R-2CZJV: For other hosts, live setup, update or uninstall progress shows ahead of a required update or a problem, and
+  a problem shows ahead of an optional update (a required protocol-skew update takes precedence over a credential or
+  setup/Update warning).
 - R-8VXDR: Attention rows are ordered problems, then working hosts, then updates, in registry (rail) order within each
   group.
 - R-7PNC1: Working rows say Setting up/Updating/Uninstalling (the run's actual verb) plus the step name when known, with
@@ -124,7 +126,8 @@ itself in the session-list part.
   row shares the button's plain tooltip.
 - R-AYWDD: A connection interruption during setup, update or uninstall does not replace its progress row with a problem.
 - R-JPHQX: Problem rows offer Details for a fixed set of host conditions, an environment host's own trouble included
-  (list in detail); an environment being destroyed is a working Deleting row.
+  (list in detail); a protocol skew with a required Update stays an Update row even alongside a credential or
+  setup/Update warning, and an environment being destroyed is a working Deleting row.
 - R-9Z36J: Connecting, connected current, usable newer-build and ordinarily suspended environment hosts need no row
   absent other warnings; a host leaves when it clears.
 - R-QSNZS: Details, or a press on a row outside its button, shows Hosts with that host's row in view and its menu toggle
@@ -142,7 +145,8 @@ itself in the session-list part.
 **The attention list: updates**
 
 - R-X9NQB: Update rows use the rail's update-badge test and offer Update; a required update says the host's sessions
-  stay unreachable until updated.
+  stay unreachable until updated and stays an Update row even if undelivered credentials or a setup/Update warning is
+  also present.
 - R-KNYCP: The header reads 'N hosts need attention' and offers Update all only when 2+ displayed rows offer Update; it
   updates exactly those hosts, independently.
 - R-TH874: These Update actions keep their existing confirmations and refusals.
@@ -214,6 +218,7 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::each_avatar_draws_its_dot_and_names_its_phase,
 test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::behind_remote_hosts_show_the_update_badge_and_hosts_counts_them,
 test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::running_work_rings_the_avatar_and_names_the_work,
+test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::a_red_phase_stays_red_beside_undelivered_credentials,
 review
 
 ### R-13RXQ: The setup or Update warning mark
@@ -580,11 +585,13 @@ review
 
 ### R-2CZJV: Which reason a host's row shows
 
-For a host with no SSH sign-in row, the row shows live setup, update or uninstall progress in preference to a problem,
-and a problem in preference to an available update.
+For a host with no SSH sign-in row, the row shows live setup, update or uninstall progress in preference to anything
+else, a required protocol-skew update in preference to an undelivered-credentials or setup/Update warning, and any
+problem in preference to an optional update.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::rows_group_problems_then_work_then_updates_in_registry_order
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::rows_group_problems_then_work_then_updates_in_registry_order,
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::a_required_update_stays_an_update_row_beside_undelivered_credentials_or_a_warning
 
 ### R-8VXDR: Row order
 
@@ -627,8 +634,10 @@ mismatch, Identity unverified, Duplicate, Retired, Unrecognized, a protocol skew
 host's higher protocol, **Credentials not delivered** on any host Farhelm delivers credentials to (an ordinary SSH host
 or an environment host), an environment host's own trouble (**Resume failed**, **Stopped**, **Deleting failed**,
 **Tunnels failed**), and an unacknowledged setup or Update warning, which reads **Setup or update needs attention**. A
-protocol skew whose required Update is on offer is an Update row (R-X9NQB), not a problem. An environment being
-destroyed is a working **Deleting** row, with no button (R-EQYJ5).
+protocol skew whose required Update is on offer is an Update row (R-X9NQB), not a problem, even if **Credentials not
+delivered** or an unacknowledged setup or Update warning is also present; those warnings stay visible in Hosts details
+(and an unacknowledged setup or Update warning still keeps the row's amber edge and accessible status). An environment
+being destroyed is a working **Deleting** row, with no button (R-EQYJ5).
 
 Why: a sandbox or container a session owns has no avatar in the host rail, so the attention list is the main place its
 own trouble shows. Undelivered credentials are listed for ordinary SSH hosts too, because a host can stay connected
@@ -638,7 +647,8 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::each_problem_has_its_words_and_healthy_hosts_have_none,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::environment_phases_have_their_rows_and_routine_ones_none,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::an_ssh_hosts_undelivered_credentials_are_a_problem_row,
-test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::failed_tunnels_show_only_while_the_host_reads_connected
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::failed_tunnels_show_only_while_the_host_reads_connected,
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::a_required_update_stays_an_update_row_beside_undelivered_credentials_or_a_warning
 
 ### R-9Z36J: Hosts that need no row
 
@@ -696,11 +706,17 @@ test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::cue_reasons_fol
 
 Update rows use the rail's update badge test, not the Hosts heading's Update all list (R-X1ZRS): an available Update and
 either an older build (an optional update) or a lower peer protocol (a required one). They offer **Update** for that
-host. Required updates say that sessions on the host stay unreachable until it is updated.
+host (and participate in **Update all** and **Always update**). Required updates say that sessions on the host stay
+unreachable until it is updated; when **Credentials not delivered** or an unacknowledged setup or Update warning is also
+present on that host, the row remains a required Update row (showing **Update required** and the unreachable-sessions
+line, with the warning kept in Hosts details and, for a setup or Update warning, the row's amber edge and accessible
+status) rather than turning into a Problem row.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::the_badge_needs_an_available_update_and_an_older_build_or_protocol,
-test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::the_list_draws_one_row_per_host_with_its_words_and_action
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::the_list_draws_one_row_per_host_with_its_words_and_action,
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::a_required_update_stays_an_update_row_beside_undelivered_credentials_or_a_warning,
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::a_required_update_row_keeps_its_update_and_names_its_warning
 
 ### R-KNYCP: The header and its Update all
 
