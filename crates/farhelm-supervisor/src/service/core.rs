@@ -4894,7 +4894,10 @@ pub(crate) fn notification_cell()
 /// replacement check (released before create), or on a retry the created session's own lifecycle
 /// claim (for a takeover, through the takeover transaction and its map
 /// removal; for a refusal the retry's validation retains, through that
-/// refusal's settlement and publication); then rows 5 and 6 above. Directory admission comes before any lifecycle
+/// refusal's settlement and publication; for the recovery of an
+/// unconfirmed direct launch, only tried, never waited for, and held
+/// through its publication, which takes `sessions` under it); then rows 5
+/// and 6 above. Directory admission comes before any lifecycle
 /// claim in both chains, which is what lets a create and a delete or restart wait on
 /// each other without a cycle. How long it is held
 /// differs by path: a create holds it until the launch settles, a delete
@@ -5036,6 +5039,23 @@ pub struct Supervisor {
     /// and stops them ([`Self::fence_republished_tabs`]). Holds the cells,
     /// not copies, so a tab closed meanwhile is not gathered.
     pub(crate) restarting_tabs: std::sync::Mutex<HashMap<String, HostTabs>>,
+    /// The agent hosts a runtime of this process has driven, by socket
+    /// name, until this process ends them: whether adopting one now is a
+    /// supervisor restart's first adoption of the run or a reconnect.
+    ///
+    /// Only a supervisor restart may clear a run's YOLO latch (R-P951M,
+    /// R-3CZP5), and the startup reload's runtimes are the ones that do.
+    /// A retried create that adopts an unconfirmed launch's host
+    /// (`direct_agents`, "Recovering an unconfirmed launch") cannot tell
+    /// from the row whose host it is: an earlier supervisor's, which this
+    /// process never drove, or one this process started and then lost
+    /// (a create that could neither confirm nor end its host). This set
+    /// tells them apart. Names enter when a runtime starts
+    /// (`Supervisor::start_direct_runtime`, and the reload's runtimes once
+    /// the supervisor exists) and leave when the host is ended
+    /// (`Supervisor::end_agent_host`), so it holds about as many names as
+    /// this process has live direct agents.
+    pub(crate) agent_hosts_driven_here: std::sync::Mutex<HashSet<crate::hosts::HostName>>,
     /// Every row of the most recent `ListSessions` reply, by session id: the
     /// source of [`Self::restarting_rows`]. Replaced wholesale by each reply,
     /// so a deleted session's row lasts only until the next listing.
@@ -6572,6 +6592,7 @@ impl Supervisor {
             .map(|entry| entry.info.effective_work_started_at())
             .max()
             .unwrap_or(0);
+        let driven_agent_hosts = direct_agents::driven_agent_hosts(&sessions);
         let supervisor = Arc::new(Supervisor {
             state_dir,
             store,
@@ -6579,6 +6600,7 @@ impl Supervisor {
             sessions: Mutex::new(sessions),
             restarting_rows: std::sync::Mutex::new(HashMap::new()),
             restarting_tabs: std::sync::Mutex::new(HashMap::new()),
+            agent_hosts_driven_here: std::sync::Mutex::new(driven_agent_hosts),
             last_listed: std::sync::Mutex::new(HashMap::new()),
             attachments: Mutex::new(HashMap::new()),
             deletes_in_progress: std::sync::Mutex::new(HashMap::new()),
@@ -6754,6 +6776,30 @@ impl Supervisor {
     /// exited while no supervisor was attached reads as running until its
     /// runtime has replayed the exit record, and the ticker records that
     /// exit (with any never-started classification) once it has.
+    ///
+    /// ## Direct agents' rows
+    ///
+    /// An `agent_host` row is never scanned for (agent hosts are found by
+    /// name, R-1PMHJ). One with an address gets a runtime on that socket
+    /// once the state directory is ours, and the runtime decides its status.
+    /// One whose launch awaits confirmation (`Launching` with no address: a
+    /// crash or a failed confirmation between its host's start and the
+    /// row's write) is looked up through its own generation's launch record
+    /// (`direct_agents::reloaded_launch_host`): a host there whose tag names
+    /// exactly that launch is confirmed with this pass's other transitions
+    /// and adopted, and its reservation counts as launched. The runtime
+    /// starts on the verified host even when that confirmation is not
+    /// written (a pass that may not write commits nothing, and a failed
+    /// commit is only logged): the row then stays `Launching` with no
+    /// address, and the next start looks it up and confirms it again, since
+    /// the host is the run whether or not the row says so yet. Anything else
+    /// (no record, a gone host, a first stage still running, a refused
+    /// socket directory, an unreadable or foreign host) leaves the row as
+    /// it is with no runtime, for the next start or a retried create; no
+    /// earlier generation's host stands in for it (R-HQJ57). Each lookup is
+    /// bounded by the agent client's deadlines and waits for no first
+    /// stage, and rows awaiting confirmation are rare, so they are looked
+    /// up one after another.
     ///
     /// ## Old terminals
     ///
@@ -7051,6 +7097,19 @@ impl Supervisor {
         // `transition_many`'s call can gate cleanup on the commit actually
         // having landed; see that loop for the lifecycle rationale.
         let mut sentinel_hits: HashMap<String, LaunchError> = HashMap::new();
+        // Direct agents' unconfirmed launches whose hosts this pass found by
+        // their launch records, by session, with each host's socket: the
+        // runtime the map below gives the row (the docs' "Direct agents'
+        // rows").
+        let mut recovered_direct: HashMap<String, PathBuf> = HashMap::new();
+        // The agent host sockets kept runtimes drive, which the lookup above
+        // never connects to (a connection would take the host over).
+        let held_agent_sockets: HashSet<crate::hosts::HostName> = held_direct
+            .values()
+            .filter_map(|(_, handle)| {
+                crate::hosts::HostName::parse(handle.socket().file_name()?.to_str()?)
+            })
+            .collect();
         for row in &rows {
             // A host row's host that may run and cannot be read (the docs'
             // "Host rows"): it keeps its recorded terminal (so later passes
@@ -7142,7 +7201,37 @@ impl Supervisor {
             // would read "no terminal found" as an ended launch. The ticker's
             // observer reads the runtime's evidence instead, launch sentinel
             // included, once the runtime has adopted the host.
+            //
+            // The one thing decided here is where a launch that was never
+            // confirmed runs (the docs' "Direct agents' rows"): its host is
+            // looked up through its launch record and, when its tag names
+            // exactly this launch, confirmed with the other transitions and
+            // adopted below. Only the owner contacts it, and not when a
+            // runtime this supervisor already holds drives it.
             if row.terminal_kind == TerminalKind::AgentHost {
+                let kept = held_direct
+                    .get(&row.id)
+                    .is_some_and(|(generation, _)| *generation == row.generation);
+                if owns_state_dir
+                    && !kept
+                    && direct_agents::awaits_confirmation(row)
+                    && let Some(host) = direct_agents::reloaded_launch_host(
+                        state_dir,
+                        row,
+                        &seams.faults,
+                        &held_agent_sockets,
+                    )
+                    .await
+                {
+                    transitions.push((
+                        row.id.clone(),
+                        row.generation,
+                        Transition::ConfirmRunning {
+                            address: host.name.as_str().to_string(),
+                        },
+                    ));
+                    recovered_direct.insert(row.id.clone(), host.socket);
+                }
                 continue;
             }
 
@@ -7513,7 +7602,10 @@ impl Supervisor {
             let terminal = found_panes.remove(&row.id).map(|found| found.terminal);
             let retained_failure = direct_agents::retained_failure(&row);
             let outcome = committed.get(&row.id).cloned().unwrap_or(row.outcome);
-            if terminal.is_some() || !row.terminal_address.is_empty() {
+            if terminal.is_some()
+                || !row.terminal_address.is_empty()
+                || recovered_direct.contains_key(&row.id)
+            {
                 // Pane provenance only (R1.2): an `Error` outcome is no
                 // longer launch evidence BY ITSELF. A retained
                 // create-refusal row is an Error row with an EMPTY pane —
@@ -7558,13 +7650,15 @@ impl Supervisor {
             // A direct agent's runtime for a row that recorded its host's
             // socket: the earlier reload's for this generation, else a new
             // one when the state directory is ours. A launching row with no
-            // address yet has no confirmed host; Delete and a retried
-            // create settle its launch record.
+            // address yet gets one only on the host its launch record led
+            // to above (`recovered_direct`); otherwise it has no runtime,
+            // and a retried create, Restart or Delete settles its record.
             //
             // The path is not checked here: the runtime checks the agent
             // socket directory before every connection, and a refusal leaves
             // it unavailable and retrying (R-9K9QQ), while every other
-            // session reloads as usual.
+            // session reloads as usual. A recovered host's directory passed
+            // the check when its tag was read.
             let direct = match row.terminal_kind {
                 TerminalKind::AgentHost => {
                     let kept = held_direct
@@ -7589,7 +7683,15 @@ impl Supervisor {
                                 }
                             }
                         }
-                        (None, _) => None,
+                        (None, None) => recovered_direct.remove(&row.id).map(|socket| {
+                            direct_agents::start_reloaded_runtime(
+                                &row.id,
+                                row.generation,
+                                snapshot.kind,
+                                &socket,
+                            )
+                        }),
+                        (None, Some(_)) => None,
                     }
                 }
                 TerminalKind::Tmux | TerminalKind::Host => None,
@@ -8553,12 +8655,17 @@ impl Supervisor {
             self.seed_work_start_allocator(seed);
         }
         // The reloads started (or kept) direct agents' runtimes before this
-        // supervisor existed to watch them; their status watches start now.
+        // supervisor existed to watch them; their status watches start now,
+        // and their hosts count as driven here from now on.
         for entry in sessions.values() {
             if let Some(direct) = &entry.direct {
                 self.watch_direct_status(direct);
             }
         }
+        self.agent_hosts_driven_here
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(direct_agents::driven_agent_hosts(&sessions));
         *self.sessions.lock().await = sessions;
         drop(adoption);
         // The reload may have left placeholders for hosts it could not use.
@@ -10625,13 +10732,39 @@ impl Supervisor {
             // `answer_from` is the one place that decides what that means
             // so every caller of it agrees (`ReservationOutcome::Failed`'s
             // own docs on why the kind rides along with the message).
-            ReservationOutcome::Created | ReservationOutcome::Failed { .. } => {
+            //
+            // A created session may still be a direct agent's launch that
+            // nobody adopted: an earlier retry settled the reservation as
+            // created on the scope's word alone while the recovery itself
+            // could not settle (a refused socket folder, say). Every retry
+            // looks again, or that session would wait for the next start
+            // (R-1PMHJ, R-HQJ57); a session with a runtime or an address
+            // makes it a no-op. A failed create is not looked at: its
+            // answer says the session did not start, and adopting a host
+            // under it would run an agent the caller was told failed. Its
+            // row is a retained `Error` (or gone), which the recovery would
+            // pass over anyway.
+            ReservationOutcome::Created => {
+                self.recover_unconfirmed_direct_launch(&reservation.session_id)
+                    .await;
+                self.replay_resolution(&reservation, self.answer_from(&reservation).await)
+                    .await
+            }
+            ReservationOutcome::Failed { .. } => {
                 self.replay_resolution(&reservation, self.answer_from(&reservation).await)
                     .await
             }
             ReservationOutcome::Pending => {
                 match self.reserved_launch_evidence(&reservation).await {
                     LaunchEvidence::Present => {
+                        // The launch happened, so nothing starts (R-JBGB5).
+                        // A direct agent's launch that was never confirmed
+                        // has no runtime to show it, and the replay would
+                        // answer with a session that has no transcript or
+                        // questions until the next start: adopt its host
+                        // first, by its launch record (R-1PMHJ, R-HQJ57).
+                        self.recover_unconfirmed_direct_launch(&reservation.session_id)
+                            .await;
                         let answer = self.settle_and_replay(&reservation).await;
                         self.replay_resolution(&reservation, answer).await
                     }
@@ -10903,7 +11036,11 @@ impl Supervisor {
                                 .get(&row.id)
                                 .is_none_or(|held| held.terminal_missing)
                         },
-                        |entry| super::status::agent_terminal_missing(entry.terminal.as_ref()),
+                        // A direct agent's host is its runtime's, not a
+                        // terminal's: read through the entry, as a listing
+                        // reads it, so a recovered launch does not answer as
+                        // missing its host.
+                        |entry| super::status::entry_terminal_missing(entry),
                     )
                 };
                 let info = SessionInfo {

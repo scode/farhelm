@@ -2748,7 +2748,7 @@ done
 /// asking `default`: a prompt containing `flip` switches it to `yolo` and
 /// back before answering, so the run latches YOLO while its current mode
 /// asks again; any other prompt echoes its request id.
-const FLIP_AGENT: &str = r#"
+pub(crate) const FLIP_AGENT: &str = r#"
 reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$2"; }
 mode() { printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"current_mode_update","currentModeId":"%s"}}}\n' "$1"; }
 while IFS= read -r line; do

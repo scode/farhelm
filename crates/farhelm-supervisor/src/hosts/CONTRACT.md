@@ -226,7 +226,8 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
 **How the supervisor's verbs use a host**
 
 - R-T7E3N: Every create, tab open and Restart makes a host terminal (a directly integrated agent's create and Restart an
-  agent host), which a restarted supervisor finds again.
+  agent host), which a restarted supervisor finds again, using the matching launch record for an agent host awaiting
+  address confirmation (R-1PMHJ).
 - R-8570K: Restart replaces the agent's host with a new one (an agent host's with a new agent host), starts a
   terminal-less session in a new empty host, and leaves tab hosts as they are.
 - R-JDZK3: Status reads a host as: running child = live, processed exit record = exit with its code, ended host = gone,
@@ -430,10 +431,12 @@ test:crates/farhelm/tests/terminal_host_client.rs::a_stopped_host_times_out_and_
 Discovery (`crates/farhelm-supervisor/src/hosts/registry.rs`) finds a state directory's hosts again by scanning its
 socket directory, never by a stored list: it connects to every socket there, reads each host's `Info` and decodes its
 tag, and identifies hosts only by their tags. Agent hosts' sockets are in `<state>/agents/`, so discovery never connects
-to one: a connection would take an agent host over from its runtime. A runtime finds its agent host at the socket its
-session's row recorded (R-1PMHJ), and only the startup reclaim scans the agent directory (R-45HRB).
+to one: a connection would take an agent host over from its runtime. A runtime finds its agent host by the recorded
+address or, while confirmation is pending and the address is empty, by the matching launch record (R-1PMHJ). Only the
+startup reclaim scans the agent directory (R-45HRB).
 
-enforced_by: test:crates/farhelm/tests/terminal_host_registry.rs::a_scan_of_real_hosts_finds_them_by_their_tags
+enforced_by: test:crates/farhelm/tests/terminal_host_registry.rs::a_scan_of_real_hosts_finds_them_by_their_tags,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_never_takes_another_launchs_host_for_an_unconfirmed_launch
 
 ### R-9Q4QD: The private socket directories
 
@@ -834,13 +837,15 @@ test:terminal/tests.rs::an_orderly_checkpoint_keeps_its_deadline_while_the_encod
 ### R-T7E3N: Every terminal is found again
 
 Every create, tab open and Restart makes a host terminal, and a restarted supervisor finds each of them again (R-XSEK7).
-A directly integrated agent's create and Restart make an agent host instead, which a restarted supervisor finds again at
-the socket its session's row recorded (R-1PMHJ).
+A directly integrated agent's create and Restart make an agent host instead, which a restarted supervisor finds again
+using the recorded address or, while confirmation is pending and the address is empty, the matching launch record
+(R-1PMHJ).
 
 enforced_by: test:crates/farhelm/tests/e2e/host_processes.rs::a_bare_supervisor_run_creates_agents_and_tabs_in_hosts,
 test:crates/farhelm/tests/e2e/host_processes.rs::a_host_agent_survives_an_orderly_supervisor_restart,
 test:crates/farhelm/tests/e2e/host_processes.rs::a_host_agent_survives_a_killed_supervisor,
-test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_adopts_an_unconfirmed_launch_without_repeating_its_prompt
 
 ### R-8570K: Restart and hosts
 

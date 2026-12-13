@@ -10,6 +10,12 @@ removing a cited rule; nothing here is a current rule.
   sweeps (R-7NVTN); the source gives no date; source: I0021.1
 - 2026-11-02 (R-S3JXN): decided, as a logged decision of the change that added the reclaim, that a session or tab counts
   as known by its launch records too, not only by the database; source: I0021.2
+- 2026-12-12 (R-ZBTJ4): the rule said the agent-host reclaim runs after the reload "has started a runtime for every
+  `agent_host` row". Once the reload recovered unconfirmed launches through their launch records (R-1PMHJ), an
+  unconfirmed row whose recovery stayed unresolved got no runtime. The rule now names the rows that get one (a confirmed
+  address, or an unconfirmed launch whose own-generation host the reload verified) and says which unadopted hosts the
+  reclaim leaves (a tag naming a known session, of any generation, or one that cannot be read, R-45HRB); no change to
+  when the reclaim runs; source: plan agent-run-cleanup, PR 02, and its review.
 
 ## The orderly stop
 

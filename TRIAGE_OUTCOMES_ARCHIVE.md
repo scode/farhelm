@@ -53213,3 +53213,17 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate.
 - Execution: implemented in `lylsnvynonurupozprwywouqyssksruu` on `plan/agent-run-cleanup/01-agents-dir-check` ([#5355](https://github.com/scode/farhelm/pull/5355/changes)).
+
+## trailing-direct-agent-reload-skips-launch-records.md
+
+- Outcome: `fix spec+code`.
+- Assessment: After an interrupted create or ambiguous Restart, the supervisor can return without the transcript or
+  pending questions. Retrying the create with its key can report success. Confirmed. Reload in core.rs requires a saved
+  socket. The retry checks the launch record but never reconnects. R-HQJ57 describes this omission. R-XJFA6 covers
+  narrowly timed crashes, leaving persistent non-crash failures unresolved.
+- Decision: Use the saved launch information to find the matching agent, without sending the same prompt twice. The
+  maintainer requires “a gate on actual complexity”.
+- Completion criteria: Align R-1PMHJ, R-HQJ57 and R-T7E3N with R-RRTQ6 and R-JBGB5. Recover and confirm matching
+  recorded launches without repeating input or adopting stale runs. If execution reveals significant complexity the plan
+  didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: implemented in `nrvltquoksrxkuqxzuyxtnsvxovuxrxx` on `plan/agent-run-cleanup/02-find-agent-after-interrupted-launch` ([#5362](https://github.com/scode/farhelm/pull/5362/changes)).

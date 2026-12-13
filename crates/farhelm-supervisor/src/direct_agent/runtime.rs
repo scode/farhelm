@@ -1848,14 +1848,18 @@ pub(crate) struct RuntimeConfig {
     pub(crate) kind: farhelm_proto::AgentKind,
     pub(crate) deadlines: ClientDeadlines,
     /// This runtime is a starting supervisor's, adopting a host an earlier
-    /// supervisor left (the startup reload). Its adoptions settle what a
+    /// supervisor left: the startup reload's, or a keyed create retry's
+    /// recovery of an unconfirmed launch whose host no runtime of this
+    /// supervisor has driven (`Supervisor::agent_hosts_driven_here`, the
+    /// first adoption of that run since the restart). Its adoptions settle what a
     /// supervisor restart clears
     /// (`DirectAgentDriver::after_supervisor_restart`: the YOLO latch,
     /// R-P951M) until the host has stored a checkpoint this runtime took;
     /// a reconnect before that restores the earlier supervisor's checkpoint,
     /// so it settles again. Every other runtime (a create's, a Restart's,
     /// one reopened on the previous host after a refused Restart or a
-    /// failed Delete) continues a run this supervisor already showed, and
+    /// failed Delete, a retry's recovery of a host this supervisor already
+    /// drove) continues a run this supervisor already showed, and
     /// so does a reconnect after that checkpoint: those keep the saved
     /// latch as it is. A reopened runtime does so even when the startup
     /// runtime it replaces never stored a checkpoint, which errs toward

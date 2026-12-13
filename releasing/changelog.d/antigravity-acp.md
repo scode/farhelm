@@ -190,3 +190,11 @@ Delete that expects the agent to have ended, and a Replace of several sessions a
 the folder and what is wrong with it; and any other Delete stops the agent's processes but keeps the session, because it
 cannot end the agent's background process through that folder. If Farhelm cannot read the folder at all, the message
 says so instead. The sessions come back on their own once the folder is private again, and Delete then completes.
+
+The same plan's PR 02 amends this entry too (context for curation, probably too small to list): if the supervisor stops
+abruptly in the moment between starting an Antigravity (ACP) agent and recording that it started, the session no longer
+stays without a transcript or questions while its agent keeps working. The next supervisor start, or a retry of that
+same create request, finds that agent through what the launch saved, checks it is this session's agent for this
+launch, and shows it, without sending the initial prompt again. An agent from an earlier launch of the session is never
+taken in its place; if the check cannot be made (the private folder above in the wrong shape, say), the session stays as
+it was until a later start or retry, or a Restart or Delete.

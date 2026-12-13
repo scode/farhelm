@@ -20,9 +20,23 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-08 (R-P4JPM, R-KBE93): the maintainer decided that a user's close of a live tab whose sweep before the end
   fails stays unmarked, so the reap never retries it and only the shell's own exit lets the reap close it, writing down
   the behavior the code already had; source: maintainer decision 2026-12-08
+- 2026-12-12 (R-HQJ57, R-1PMHJ): the maintainer's triage decision on a direct agent whose launch was never confirmed in
+  its row, quoted: "Use the saved launch information to find the matching agent, without sending the same prompt twice."
+  The same outcome asked for "a gate on actual complexity"; source: triage outcome
+  `trailing-direct-agent-reload-skips-launch-records` (`TRIAGE_OUTCOMES_ARCHIVE.md`).
 
 ## Earlier behavior
 
 - undated (R-C1KZ2, R-0QARV, R-DJRXS): until 2026-11 a host's child got `TERM_PROGRAM=tmux`, the private tmux server's
   version, and a placeholder `TMUX` that held a login shell's tmux autostart back. A host started then keeps that
   environment until its agent is restarted, so long-lived hosts can still show it; source: I0257.11.
+- until 2026-12-12 (R-HQJ57, R-1PMHJ): a launching `agent_host` row with no address started no runtime at reload, and a
+  keyed create retry that found its host answered "created" without adopting it, so a direct agent whose supervisor
+  stopped between its host's start and the row's confirmation kept running out of the user's reach until a Restart or
+  Delete settled it. Implementing the decision above, reload and every keyed retry of the create now recover and confirm
+  only the current launch's host, verified by its tag after the socket folder check, and an inconclusive check leaves
+  the row as it was. Terminal hosts' convergence is unchanged; source: plan agent-run-cleanup, PR 02.
+- until 2026-12-12 (R-JBGB5): a retried create that found the interrupted attempt's host left it running for a restarted
+  supervisor's reload to adopt, a directly integrated agent's included. A direct agent's keyed retry now adopts the
+  verified host itself (R-1PMHJ), so the summary names that case; a terminal host's retry is unchanged; source: plan
+  agent-run-cleanup, PR 02, and its review.

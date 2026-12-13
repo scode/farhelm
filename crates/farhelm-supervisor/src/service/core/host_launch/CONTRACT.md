@@ -1,7 +1,7 @@
 +++
 summary = "Putting a terminal in a new host (and the rules an agent host shares with it): terminal kind committed first, the launch record drawn before the first stage, child environment (TERM, no TMUX), each tab its own host, Restart never reuses a host and settles earlier records."
 depends = ["crates/farhelm-common","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/terminal-host"]
-implements = ["terminal-core","terminal-tabs","session-creation","sessions-lifecycle","sessions-restart","process-cleanup","harness-grok","environments-credentials","direct-agents"]
+implements = ["terminal-core","terminal-tabs","session-creation","sessions-lifecycle","sessions-restart","process-cleanup","harness-grok","environments-credentials","direct-agents","durability-and-upgrades"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/core/host_launch.rs"
@@ -68,8 +68,9 @@ create is unwound, and how the next start converges after a crash are in this mo
   scope of its own and lives in the supervisor's control group.
 - R-YZJ61: A host's tag binds it to its session and launch generation; confirming the launch writes the host socket's
   name to the row's `terminal_address`.
-- R-JBGB5: A retried create that finds the interrupted attempt's host replays the session as created and starts nothing;
-  that host keeps running and a restarted supervisor's reload adopts it by its tag.
+- R-JBGB5: A retried create that finds the interrupted attempt's host replays the session as created and starts no host;
+  a directly integrated agent's retry adopts the verified host itself (R-1PMHJ), and otherwise that host keeps running
+  and a restarted supervisor's reload adopts it by its tag.
 
 **The child's environment**
 
@@ -177,10 +178,11 @@ Until the launch is confirmed, the launch record (R-RDTSP) names the socket.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_restarts.rs::an_unconfirmed_host_launch_is_found_by_its_tag, review
 
-### R-JBGB5: A retry that finds the host starts nothing
+### R-JBGB5: A retry that finds the host starts no host
 
 enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::an_interrupted_create_is_retried_without_a_second_agent,
-test:crates/farhelm/tests/e2e/host_restarts.rs::an_unconfirmed_host_launch_is_found_by_its_tag
+test:crates/farhelm/tests/e2e/host_restarts.rs::an_unconfirmed_host_launch_is_found_by_its_tag,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_adopts_an_unconfirmed_launch_once_its_socket_folder_passes
 
 ### R-C1KZ2: Layers of the child's environment
 

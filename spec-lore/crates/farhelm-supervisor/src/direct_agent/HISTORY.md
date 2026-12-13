@@ -68,3 +68,16 @@ cited rule; nothing here is a current rule.
   ready, told after its own step's events and before any later step's, and that a step that detaches the viewers leaves
   its change to their next snapshot, which only the detail had said; no change of meaning; source: the
   post-landing-block reviews of the `acp-agent-ready-cue` plan
+
+## Re-adoption
+
+- 2026-12-12 (R-1PMHJ): the socket the row recorded had been the only one a reload connected to, so an `agent_host` row
+  whose launch was never confirmed got no runtime, and a keyed create retry answered "created" for a host it did not
+  adopt. Reload and a keyed retry now take the socket from the current launch's record while the row awaits
+  confirmation, verify the host's tag against the session and launch generation, confirm the socket in the row and adopt
+  the host from its checkpoint, so the first prompt is not sent again; source: triage of
+  `trailing-direct-agent-reload-skips-launch-records`, plan agent-run-cleanup, PR 02.
+- 2026-12-12 (R-3CZP5, R-P951M): a keyed create retry can now adopt a host an earlier supervisor left unconfirmed
+  (R-1PMHJ). That adoption is the starting supervisor's first adoption of the run, so it may clear the YOLO latch as the
+  startup reload's would have; a host a runtime of this supervisor already drove keeps its latch. The rule's wording
+  names both first adoptions; no change for any other runtime; source: plan agent-run-cleanup, PR 02, and its review.
