@@ -1808,6 +1808,124 @@ fn pattern_like_file_names_are_literal() {
     );
 }
 
+/// A symbolic link committed to the records repo in place of a record's directory is refused by `path` and by `push`,
+/// and nothing is written through it. Any write-token holder can push such a link with plain git; followed, it would
+/// make `path` print a directory outside the clone, the agent's log would land there and never reach a push, and
+/// `push` would commit only the link. Slot clones check links out as plain files (`core.symlinks=false`), which this
+/// test also pins: the record's path in the clone holds a file, not a link.
+#[test]
+fn a_symlinked_record_dir_from_the_remote_is_refused() {
+    let world = World::new(&["exec-1"]);
+    let outside = world.tmp.0.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    // Plain git with its default (links checked in as links), as a write-token holder's own clone would be.
+    let writer = world.tmp.0.join("writer");
+    fs::create_dir_all(writer.join("farhelm/plans")).unwrap();
+    std::os::unix::fs::symlink(&outside, writer.join("farhelm/plans/evil")).unwrap();
+    git(&writer, &["init", "-q", "--initial-branch=main"]);
+    git(&writer, &["add", "-A"]);
+    git(&writer, &["commit", "-q", "-m", "link"]);
+    git(
+        &writer,
+        &[
+            "push",
+            "-q",
+            world.remote.to_str().unwrap(),
+            "HEAD:refs/heads/main",
+        ],
+    );
+    let remote_before = world.remote_main();
+    let entry = git(&world.remote, &["ls-tree", "main", "farhelm/plans/evil"]);
+    assert!(
+        entry.starts_with("120000 "),
+        "premise: a link on the remote: {entry}"
+    );
+
+    let output = world.run("exec-1", &["path", "plan/evil"]);
+    assert_exit(&output, 1, "is a file, not a directory");
+    let checked_out = world.clone_of("exec-1").join("farhelm/plans/evil");
+    let meta = fs::symlink_metadata(&checked_out).unwrap();
+    assert!(meta.is_file(), "checked out as a plain file: {meta:?}");
+
+    let output = world.run("exec-1", &["push", "plan/evil", "-m", "through the link"]);
+    assert_exit(&output, 1, "is a file, not a directory");
+    assert_eq!(world.remote_main(), remote_before);
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+}
+
+/// A link the remote has inside a record (here a note replaced by a link with plain git) reaches a slot clone as a
+/// plain file holding the link's target. When the working tree already holds exactly that file, as a sync interrupted
+/// after updating the working tree leaves it, the next call takes it as the remote's version (rule 2, first case):
+/// nothing is set aside. Comparing the file as a regular file would never match the link entry, and the slot would set
+/// aside, or for a push refuse, its own up-to-date file on every call.
+#[test]
+fn a_link_from_the_remote_already_checked_out_is_taken_as_is() {
+    let world = World::new(&["exec-1"]);
+    let note = "farhelm/plans/a/notes/l.md";
+    world.path("exec-1", "plan/a");
+    world.write("exec-1", note, "plain\n");
+    world.push("exec-1", &["plan/a"], "v1");
+    let writer = world.tmp.0.join("writer");
+    git(
+        &world.tmp.0,
+        &["clone", "-q", world.remote.to_str().unwrap(), "writer"],
+    );
+    fs::remove_file(writer.join(note)).unwrap();
+    std::os::unix::fs::symlink("elsewhere.md", writer.join(note)).unwrap();
+    git(&writer, &["commit", "-q", "-a", "-m", "link"]);
+    git(&writer, &["push", "-q", "origin", "HEAD:main"]);
+    let entry = git(&world.remote, &["ls-tree", "main", note]);
+    assert!(
+        entry.starts_with("120000 "),
+        "premise: a link on the remote: {entry}"
+    );
+    // What git writes for that link with core.symlinks=false: the target, without a newline.
+    world.write("exec-1", note, "elsewhere.md");
+
+    let output = world.run("exec-1", &["path", "plan/a"]);
+    assert_success(&output);
+    assert_eq!(stderr(&output), "", "nothing set aside");
+    assert!(!set_aside_dir(&world, "exec-1").exists());
+    assert_eq!(world.clone_head("exec-1"), world.remote_main());
+    assert_eq!(world.read("exec-1", note).as_deref(), Some("elsewhere.md"));
+}
+
+/// A record's directory, or a directory above it, replaced by a symbolic link on this host is refused by `path` and by
+/// `push`: the newer log the link leads to is not pushed (the remote keeps the last pushed version), and `path` creates
+/// nothing at the link's target.
+#[test]
+fn a_local_symlinked_record_dir_is_refused() {
+    let world = World::new(&["exec-1"]);
+    let dir = world.path("exec-1", "plan/a");
+    world.write("exec-1", "farhelm/plans/a/log.md", "v1\n");
+    let pushed = world.push("exec-1", &["plan/a"], "v1");
+    let outside = world.tmp.0.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("log.md"), "v2\n").unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink(&outside, &dir).unwrap();
+
+    let output = world.run("exec-1", &["path", "plan/a"]);
+    assert_exit(&output, 1, "is a symbolic link, not a directory");
+    let output = world.run("exec-1", &["push", "plan/a", "-m", "v2"]);
+    assert_exit(&output, 1, "is a symbolic link, not a directory");
+    assert_eq!(world.remote_main().as_deref(), Some(pushed.as_str()));
+    assert_eq!(
+        world.remote_file("farhelm/plans/a/log.md").as_deref(),
+        Some("v1\n")
+    );
+
+    // A link higher up: `farhelm/plans` itself now leads elsewhere, and a new record below it is refused.
+    fs::remove_file(&dir).unwrap();
+    let plans = world.clone_of("exec-1").join("farhelm/plans");
+    let elsewhere = world.tmp.0.join("plans-elsewhere");
+    fs::rename(&plans, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &plans).unwrap();
+    let output = world.run("exec-1", &["path", "plan/b"]);
+    assert_exit(&output, 1, "is a symbolic link, not a directory");
+    assert!(!elsewhere.join("b").exists());
+}
+
 /// Failure messages name the remote as `<records remote>`, never by its URL or path: git quotes the remote in its
 /// errors, an Artifacts URL carries the Cloudflare account id, and the messages end up in logs and reports.
 #[test]

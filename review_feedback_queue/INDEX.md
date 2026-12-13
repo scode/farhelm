@@ -311,10 +311,6 @@ consequences.
   the Templates dialog, a click on the old editor's controls just after another template was opened applies to the newly
   opened template; 446755516c fixed only Save and Duplicate.
 
-- [`trailing-records-path-follows-symlinked-record-dir.md`](trailing-records-path-follows-symlinked-record-dir.md) — If
-  a writer of the shared records repository replaces a record directory with a symlink, every other host that opens that
-  record is told to write its log wherever the link points.
-
 - [`trailing-records-pattern-name-test-blind-to-sibling.md`](trailing-records-pattern-name-test-blind-to-sibling.md) —
   Test gap: the test for note names such as `[a]*.md` cannot detect a pattern matching a sibling note, and its `:` case
   is never leading.
