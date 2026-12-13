@@ -311,10 +311,6 @@ consequences.
   the Templates dialog, a click on the old editor's controls just after another template was opened applies to the newly
   opened template; 446755516c fixed only Save and Duplicate.
 
-- [`trailing-records-tool-honors-ssh-askpass.md`](trailing-records-tool-honors-ssh-askpass.md) — Where the environment
-  sets SSH_ASKPASS with a display, a rejected records token makes `records path`/`push` open a password dialog and wait,
-  and the credential helper's clone test can hang the same way.
-
 - [`trailing-records-backup-false-rewritten-history-alarm.md`](trailing-records-backup-false-rewritten-history-alarm.md)
   — `records backup` treats any `!` line from `git fetch --porcelain` as a refused rewrite, so a held lock, stale
   `.lock` file or full disk raises a false "rewritten history" alarm.
