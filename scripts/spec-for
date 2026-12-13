@@ -5,8 +5,9 @@ Farhelm's rules live in a tree of module specs rather than two monolithic docume
 whole: they grep a keyword, read a few dozen lines around the hit, and miss every rule whose wording they did not
 guess. This tool replaces the guessing with a deterministic answer to "which rules apply to these paths". Given changed
 or planned paths (or a diff), it prints the files to read, in order, each with the reason it is listed and its size,
-split into a must-read tier (two cross-cutting files in full plus the whole `## Summary` section of everything else,
-read in full with no search standing in for reading) and a details tier (the `## Rules` sections: the detail of every
+split into a must-read tier (root files and direct specs as full `## Summary` sections, plus secondary dependencies,
+implemented parts and blast-radius specs as a compact rule-title `INDEX` printed with `--index`, read in full with no
+search standing in for reading) and a details tier (the `## Rules` sections, opened on demand or via `expand` for every
 rule the change plausibly touches). A must-read set too large for one reader is split into shards, one reader each.
 
 This docstring is the tool's description of record: what it lists, in what order, and what `check` enforces. The
@@ -87,7 +88,8 @@ inside a directory some manifest declares `mixed` must be claimed; falling back 
 the silent drift `mixed` exists to stop. For the owners M of all input paths the listing is, de-duplicated with the
 first listing winning:
 
-1. root INTERNALS and `CONTRACT/global.md`, in full;
+1. root INTERNALS and `CONTRACT/global.md` as full `## Summary` sections (carried on every shard; details opened on
+   demand);
 2. the INTERNALS and CONTRACT of every ancestor of M (never the root's CONTRACT, which is the whole product spec);
 3. M's own CONTRACT and INTERNALS;
 4. the CONTRACT (only) of each module M `depends` or `wire_depends` on;
@@ -231,6 +233,9 @@ Subcommands
     spec-for --part <name>           what to read before planning work on a product part
     spec-for ... --shard N           with paths, --diff or --part: only shard N's reading list
     spec-for ... --shard-target T    one reviewer's budget for that listing, in tokens (default SHARD_TARGET_TOKENS)
+    spec-for ... --index             with paths, --diff or --part: print the compact rule-title index for INDEX entries
+    spec-for expand [--rev REV] [--full] <R-XXXXX|PATH>...
+                                     print summary+detail for rule IDs or `## Summary` (`--full` for whole body) for specs
     spec-for --map                   a generated Markdown index of the tree
     spec-for --old <citation>        where a citation of the old root specs, or a ledger unit or obligation ID
                                      (`P0379`, `I0138.4`), went (needs the ledger index); an obligation lists every
@@ -498,11 +503,15 @@ def _history_word_hits(text: str) -> list[str]:
                 hits.add(match.group())
     return sorted(hits)
 
-# Tiers. FULL and SUMMARY make up the spec must-read total that the shard target applies to. LEGACY (nested legacy
-# specs, binding and read whole) is must-read but totalled separately, because its size is not something the module
-# tree's budgets control. PROCESS (process instructions from AGENTS.md "Instructions by path") is not spec must-read: it
-# is read when the change is about that process, and totalled separately too.
-FULL, SUMMARY, LEGACY, PROCESS, DOCS, HISTORY = "full", "summary", "legacy", "process", "docs", "history"
+# Tiers. FULL, SUMMARY and INDEX make up the spec must-read total that the shard target applies to: SUMMARY entries are
+# read across their whole `## Summary` section, while INDEX entries (implemented product parts, dependencies, and
+# blast-radius dependents) are scanned as compact `R-XXXXX: <title>` lines (`--index`) and expanded on demand
+# (`spec-for expand`). LEGACY (nested legacy specs, binding and read whole) is must-read but totalled separately,
+# because its size is not something the module tree's budgets control. PROCESS (process instructions from AGENTS.md
+# "Instructions by path") is not spec must-read: it is read when the change is about that process, and totalled
+# separately too.
+FULL, SUMMARY, INDEX, LEGACY, PROCESS, DOCS, HISTORY = "full", "summary", "index", "legacy", "process", "docs", "history"
+_SPEC_TIER_RANK = {INDEX: 1, SUMMARY: 2, FULL: 3}
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
 
@@ -731,6 +740,9 @@ class SpecFile:
     rules: dict[str, Rule]
     errors: list[str]
     lines: list[tuple[int, str, bool]]  # (line number, text, inside a fenced code block)
+    index_bytes: int = 0
+    summary_span: tuple[int, int] | None = None
+    rule_spans: dict[str, tuple[int, int]] = dataclasses.field(default_factory=dict)
 
 
 def split_front_matter(text: str) -> tuple[str | None, int, str | None]:
@@ -778,6 +790,27 @@ _SUMMARY_BULLET_ID = re.compile(r"^- (R-[^\s:]*):\s?(.*)$")
 _SUMMARY_BULLET_ANY = re.compile(r"^- (\S*)()")
 _GROUP_LABEL = re.compile(r"\*\*[^*]+\*\*")
 _RULE_HEADING = re.compile(r"^### (R-[^\s:]*): (.+)$")
+
+
+def render_spec_index(spec: SpecFile) -> str:
+    """Compact rule-title index for one spec file: header (with scope/summary) plus `- R-XXXXX: <title>` per rule.
+
+    For a `CONTRACT/index.md` (which holds an intro and no rules), the index is the intro body itself.
+    """
+    if spec.kind == "index":
+        body = "\n".join(line for _, line, _ in spec.lines).strip()
+        return f"## {spec.path}\n{body}\n" if body else f"## {spec.path}\n"
+    front = spec.front_matter or {}
+    blurb = front.get("scope") or front.get("summary") or ""
+    header = f"## {spec.path} — {clip(blurb, 120)}" if isinstance(blurb, str) and blurb.strip() else f"## {spec.path}"
+    out = [header]
+    if not spec.rules:
+        out.append("- (no rules)")
+    else:
+        for rule in spec.rules.values():
+            title = rule.title or clip(rule.summary, 80)
+            out.append(f"- {rule.id}: {title}")
+    return "\n".join(out) + "\n"
 
 
 def parse_spec(path: str, text: str, kind: str) -> SpecFile:
@@ -837,7 +870,9 @@ def parse_spec(path: str, text: str, kind: str) -> SpecFile:
         if summary_span or rules_span:
             errors.append(f"{path}: CONTRACT/index.md holds the manifest and an intro only; rules go in part files")
         # The must-read part of an index is its intro: everything but the manifest, which `size` already excludes.
-        return SpecFile(path, kind, size, size, front_matter, {}, errors, lines)
+        spec = SpecFile(path, kind, size, size, front_matter, {}, errors, lines)
+        spec.index_bytes = len(render_spec_index(spec).encode())
+        return spec
 
     rules: dict[str, Rule] = {}
     summary_bytes = 0
@@ -889,19 +924,25 @@ def parse_spec(path: str, text: str, kind: str) -> SpecFile:
             errors.append(f"{path}: `## Summary` lists no rules (write `No rules yet.` for an empty file)")
 
     detailed: dict[str, list[tuple[int, str, bool]]] = {}
+    rule_spans: dict[str, tuple[int, int]] = {}
     if rules_span is not None:
         start, end = rules_span
         current_id: str | None = None
-        for number, line, in_code in lines[start + 1:end]:
+        current_start: int | None = None
+        for idx in range(start + 1, end):
+            number, line, in_code = lines[idx]
             if line.startswith("### ") and not in_code:
+                if current_id is not None and current_start is not None and current_id not in rule_spans:
+                    rule_spans[current_id] = (current_start, idx)
                 heading = _RULE_HEADING.match(line)
                 if not heading or not RULE_ID.fullmatch(heading.group(1)):
                     errors.append(
                         f"{path}:{number}: `{line.strip()[:60]}` under `## Rules` is not `### R-XXXXX: title`"
                     )
-                    current_id = None
+                    current_id, current_start = None, None
                     continue
                 current_id = heading.group(1)
+                current_start = idx
                 if current_id in detailed:
                     errors.append(f"{path}:{number}: {current_id} has two detail sections")
                 detailed[current_id] = []
@@ -913,6 +954,8 @@ def parse_spec(path: str, text: str, kind: str) -> SpecFile:
                 detailed[current_id].append((number, line, in_code))
             elif line.strip():
                 errors.append(f"{path}:{number}: text under `## Rules` before the first rule heading")
+        if current_id is not None and current_start is not None and current_id not in rule_spans:
+            rule_spans[current_id] = (current_start, end)
 
     for rule_id, rule in rules.items():
         body = detailed.get(rule_id)
@@ -937,7 +980,12 @@ def parse_spec(path: str, text: str, kind: str) -> SpecFile:
                 rule.open_questions.append(paragraph[len("open-question:"):].strip())
         if enforced != 1:
             errors.append(f"{path}:{rule.line}: {rule_id} needs exactly one `enforced_by:` paragraph, has {enforced}")
-    return SpecFile(path, kind, size, summary_bytes, front_matter, rules, errors, lines)
+    spec = SpecFile(
+        path, kind, size, summary_bytes, front_matter, rules, errors, lines,
+        summary_span=summary_span, rule_spans=rule_spans,
+    )
+    spec.index_bytes = len(render_spec_index(spec).encode())
+    return spec
 
 
 def paragraphs(body: list[tuple[int, str, bool]]) -> list[tuple[int, str]]:
@@ -1655,9 +1703,12 @@ class Entry:
     summary_bytes: int
     mapping: str = "head"
     via: str | None = None
-    # The part of a summary-tier file left for the DETAILS section: its `## Rules` and anything after the summary.
+    # The part of a summary- or index-tier file left for the DETAILS section: everything beyond what is read up front.
     # Zero for a CONTRACT/index.md, which holds a manifest and an intro but no rules to read on demand.
     detail_bytes: int = 0
+    index_bytes: int = 0
+    index_text: str = ""
+    every_shard: bool = False
     # Other reasons the same file was listed for, in order: JSON `also_reasons`, and one `also:` line each in the
     # listing. After a diff's merge, a reason only the base mapping gave ends in "(base mapping)" (see `merge_base`).
     also: list[str] = dataclasses.field(default_factory=list)
@@ -1673,12 +1724,14 @@ class Entry:
 
     def must_read_bytes(self) -> int:
         """What the file costs in the spec must-read total (the one the shard target applies to): whole for the full
-        tier, the summary for spec files listed by summary, nothing for legacy specs and process files (totalled
-        separately), docs pages and history."""
+        tier, the summary for summary-tier files, the compact title index for index-tier files, nothing for legacy
+        specs and process files (totalled separately), docs pages and history."""
         if self.tier == FULL:
             return self.bytes
         if self.tier == SUMMARY:
             return self.summary_bytes
+        if self.tier == INDEX:
+            return self.index_bytes
         return 0
 
 
@@ -1747,14 +1800,33 @@ class Listing:
         self.mapping = mapping
         self.entries: dict[str, Entry] = {}
 
-    def add(self, path: str, reason: str, tier: str, via: str | None = None, binds_legacy: bool = True) -> None:
+    def add(
+        self, path: str, reason: str, tier: str, via: str | None = None, binds_legacy: bool = True,
+        every_shard: bool = False,
+    ) -> None:
         """List `path` unless it is missing; a path listed again keeps its first reason and records this one as `also`.
 
-        Docs pages may be directories (prefix mappings). `binds_legacy=False` records the reason as one that does not
-        bind the file's nested legacy spec (see `Entry.nonbinding`).
+        When a spec file already listed at a lighter tier (`INDEX`) is requested at a heavier tier (`SUMMARY` or
+        `FULL`), its tier is promoted so the stronger requirement wins. Docs pages may be directories (prefix
+        mappings). `binds_legacy=False` records the reason as one that does not bind the file's nested legacy spec
+        (see `Entry.nonbinding`).
         """
         if path in self.entries:
             existing = self.entries[path]
+            if _SPEC_TIER_RANK.get(tier, 0) > _SPEC_TIER_RANK.get(existing.tier, 0):
+                spec = self.mapping.specs.get(path)
+                existing.tier = tier
+                if spec is not None:
+                    existing.summary_bytes = spec.summary_bytes if tier == SUMMARY else existing.bytes
+                    existing.detail_bytes = (
+                        max(0, existing.bytes - existing.summary_bytes)
+                        if tier == SUMMARY and spec.kind != "index"
+                        else 0
+                    )
+                    if tier != INDEX:
+                        existing.index_text = ""
+            if every_shard:
+                existing.every_shard = True
             if reason != existing.reason and reason not in existing.also:
                 existing.also.append(reason)
                 if not binds_legacy:
@@ -1767,33 +1839,40 @@ class Listing:
         spec = self.mapping.specs.get(path)
         # Spec files are measured without their front matter (see SpecFile); other files whole.
         size = spec.bytes if spec else self.mapping.tree.size(path)
-        summary = spec.summary_bytes if spec and tier == SUMMARY else size
-        details = size - summary if spec and tier == SUMMARY and spec.kind != "index" else 0
+        summary = spec.summary_bytes if spec and tier in (SUMMARY, INDEX) else size
+        idx_bytes = spec.index_bytes if spec else size
+        idx_text = render_spec_index(spec) if spec and tier == INDEX else ""
+        if spec and spec.kind != "index" and tier == SUMMARY:
+            details = max(0, size - summary)
+        elif spec and spec.kind != "index" and tier == INDEX:
+            details = max(0, size - idx_bytes)
+        else:
+            details = 0
         self.entries[path] = Entry(
-            path, reason, tier, size, summary, via=via, detail_bytes=details,
-            nonbinding=set() if binds_legacy else {reason},
+            path, reason, tier, size, summary, via=via, detail_bytes=details, index_bytes=idx_bytes,
+            index_text=idx_text, every_shard=every_shard, nonbinding=set() if binds_legacy else {reason},
         )
 
-    def contract(self, module: str, reason: str, via: str | None) -> None:
+    def contract(self, module: str, reason: str, via: str | None, tier: str = SUMMARY) -> None:
         """List a module's CONTRACT files (all parts, index first). Never the root's: that is the whole product spec,
         whose parts arrive only through `implements`, triggers, blast radius and `--part`."""
         if module != "." and module in self.mapping.modules:
             for path in self.mapping.modules[module].contract:
-                self.add(path, reason, SUMMARY, via)
+                self.add(path, reason, tier, via)
 
-    def internals(self, module: str, reason: str, via: str | None) -> None:
+    def internals(self, module: str, reason: str, via: str | None, tier: str = SUMMARY) -> None:
         """List a module's INTERNALS files (all parts)."""
         if module in self.mapping.modules:
             for path in self.mapping.modules[module].internals:
-                self.add(path, reason, SUMMARY, via)
+                self.add(path, reason, tier, via)
 
 
 def root_files(mapping: Mapping, listing: Listing) -> None:
-    """Step 1: the two files read in full by every change, the cross-cutting core."""
+    """Step 1: the cross-cutting core read as `## Summary` on every shard (details opened on demand)."""
     if "." in mapping.modules:
         for path in mapping.modules["."].internals:
-            listing.add(path, "root principles", FULL)
-    listing.add("CONTRACT/global.md", "global product part", FULL)
+            listing.add(path, "root principles", SUMMARY, every_shard=True)
+    listing.add("CONTRACT/global.md", "global product part", SUMMARY, every_shard=True)
 
 
 def glob_regex(pattern: str) -> re.Pattern:
@@ -1934,14 +2013,14 @@ def resolve(
         if owner not in full_owners:
             continue
         for dependency in module.depends:
-            listing.contract(dependency, f"dependency of {owner}", owner)
+            listing.contract(dependency, f"dependency of {owner}", owner, tier=INDEX)
             history_modules.append(dependency)
         for dependency in module.wire_depends:
-            listing.contract(dependency, f"wire dependency of {owner}", owner)
+            listing.contract(dependency, f"wire dependency of {owner}", owner, tier=INDEX)
             history_modules.append(dependency)
         for part in module.implements:
             if part in mapping.parts:
-                listing.add(mapping.parts[part], f"part implemented by {owner}", SUMMARY, owner)
+                listing.add(mapping.parts[part], f"part implemented by {owner}", INDEX, owner)
         for shared, participants in mapping.shared.items():
             if owner in participants:
                 listing.add(shared, f"shared contract of {owner}", SUMMARY, owner)
@@ -1986,7 +2065,7 @@ def resolve(
             name = posixpath.basename(path)[:-3]
             for module in mapping.modules.values():
                 if name in module.implements:
-                    listing.contract(module.path, f"implements changed part {name}", "blast radius")
+                    listing.contract(module.path, f"implements changed part {name}", "blast radius", tier=INDEX)
             for page, page_parts in mapping.docs:
                 if name in page_parts:
                     listing.add(page, f"documents changed part {name}", DOCS, "blast radius")
@@ -1994,10 +2073,10 @@ def resolve(
             changed = nearest_module(mapping, path)
             for module in mapping.modules.values():
                 if changed in module.depends or changed in module.wire_depends:
-                    listing.contract(module.path, f"depends on changed {changed}", "blast radius")
+                    listing.contract(module.path, f"depends on changed {changed}", "blast radius", tier=INDEX)
         elif spec.kind == "shared":
             for participant in mapping.shared.get(path, []):
-                listing.contract(participant, f"participant of changed {path}", "blast radius")
+                listing.contract(participant, f"participant of changed {path}", "blast radius", tier=INDEX)
 
     for path in paths:
         for instruction in mapping.instructions:
@@ -2027,9 +2106,15 @@ def resolve(
         module = mapping.modules[owner]
         for path in module.internals + (module.contract if owner != "." else []):
             listed = listing.entries.get(path)
-            if listed is not None and listed.tier == SUMMARY and listed.reason != "owner":
+            if listed is not None and listed.tier in (SUMMARY, INDEX) and listed.reason != "owner":
                 listed.also = [listed.reason] + [r for r in listed.also if r != "owner"]
                 listed.reason, listed.via = "owner", owner
+                if listed.tier == INDEX:
+                    spec = mapping.specs.get(path)
+                    listed.tier = SUMMARY
+                    listed.index_text = ""
+                    if spec is not None:
+                        listed.detail_bytes = max(0, listed.bytes - listed.summary_bytes) if spec.kind != "index" else 0
     bind_legacy_specs(mapping, listing)
     warnings = list(dict.fromkeys(warnings + missing_targets(mapping, owners)))
     return Resolution(paths, owners, claimed, list(listing.entries.values()), errors, warnings, notes)
@@ -2079,7 +2164,7 @@ def bind_legacy_specs(mapping: Mapping, listing: Listing) -> None:
             continue
         found = next(
             ((e, reason) for e in listing.entries.values()
-             if e.path in mapping.specs and child_of(e.path, directory) and e.tier in (FULL, SUMMARY)
+             if e.path in mapping.specs and child_of(e.path, directory) and e.tier in (FULL, SUMMARY, INDEX)
              and (reason := e.binding_reason()) is not None),
             None,
         )
@@ -2107,7 +2192,7 @@ def resolve_part(mapping: Mapping, name: str) -> Resolution:
     listing.add(mapping.parts[name], "the part", SUMMARY, name)
     implementers = [m.path for m in mapping.modules.values() if name in m.implements]
     for module in implementers:
-        listing.contract(module, f"implements {name}", module)
+        listing.contract(module, f"implements {name}", module, tier=INDEX)
     # A SHARED file declares the parts it serves in its front matter; that link is explicit, so a contract that
     # never spells out the part's name in its prose is still found.
     for shared, linked in mapping.shared_parts.items():
@@ -2159,9 +2244,18 @@ def merge_base(head: Resolution, base: Resolution) -> Resolution:
         else:
             kept = entries[position[entry.path]]
             extra = marked((entry.reason, *entry.also), (kept.reason, *kept.also))
-            if extra:
-                also = kept.also + [r for r in extra if r not in kept.also]
-                entries[position[entry.path]] = dataclasses.replace(kept, also=also)
+            also = kept.also + [r for r in extra if r not in kept.also] if extra else kept.also
+            if _SPEC_TIER_RANK.get(entry.tier, 0) > _SPEC_TIER_RANK.get(kept.tier, 0):
+                # Base listed this file at a stronger spec tier (e.g. SUMMARY where head has INDEX): promote.
+                new_details = max(0, kept.bytes - kept.summary_bytes) if entry.tier == SUMMARY else 0
+                entries[position[entry.path]] = dataclasses.replace(
+                    kept, tier=entry.tier, detail_bytes=new_details, index_text="",
+                    every_shard=kept.every_shard or entry.every_shard, also=also,
+                )
+            elif also is not kept.also or (entry.every_shard and not kept.every_shard):
+                entries[position[entry.path]] = dataclasses.replace(
+                    kept, every_shard=kept.every_shard or entry.every_shard, also=also,
+                )
     base_owners = [o for o in base.owners if o not in head.owners]
     return dataclasses.replace(head, entries=entries, base_owners=base_owners)
 
@@ -2178,8 +2272,8 @@ def size_warning(mapping_modules: dict[str, Module], resolution: Resolution) -> 
         return None
     by_source: dict[str, int] = {}
     for entry in resolution.entries:
-        if entry.via and entry.tier == SUMMARY:
-            by_source[entry.via] = by_source.get(entry.via, 0) + entry.summary_bytes
+        if entry.via and entry.tier in (SUMMARY, INDEX) and not entry.every_shard:
+            by_source[entry.via] = by_source.get(entry.via, 0) + entry.must_read_bytes()
     ranked = sorted(by_source.items(), key=lambda item: -item[1])[:3]
     named = []
     for source, size in ranked:
@@ -2346,12 +2440,12 @@ def shard_listing(mapping: Mapping, resolution: Resolution, target_bytes: int) -
     whole included, so a large legacy spec takes up room in its shard rather than overfilling it. Every tie is broken
     by name, never by listing position, so the same set of paths shards the same way whatever order it was given in.
     """
-    root = [e for e in resolution.entries if e.tier == FULL]
+    root = [e for e in resolution.entries if e.every_shard]
     root_bytes = sum(e.must_read_bytes() for e in root)
     anchors = shard_anchors(mapping)
     concerns: dict[str, list[tuple[Entry, list[str]]]] = {}
     for entry in resolution.entries:
-        if entry.tier in (SUMMARY, LEGACY):
+        if entry.tier in (SUMMARY, INDEX, LEGACY) and not entry.every_shard:
             anchored = file_anchors(mapping, anchors, entry)
             name = majority(module_area(mapping, a) for a in anchored) or entry.path
             concerns.setdefault(name, []).append((entry, anchored))
@@ -2513,8 +2607,8 @@ def diff_inputs(
 
 
 # Relative authority of listing tiers when merging or detecting tier escalation in `--since` deltas (for example, a
-# legacy spec promoted from PROCESS to binding LEGACY).
-TIER_RANK = {PROCESS: 1, DOCS: 1, HISTORY: 1, LEGACY: 2, SUMMARY: 3, FULL: 4}
+# legacy spec promoted from PROCESS to binding LEGACY, or an index-tier file promoted to SUMMARY).
+TIER_RANK = {PROCESS: 1, DOCS: 1, HISTORY: 1, LEGACY: 2, INDEX: 3, SUMMARY: 4, FULL: 5}
 # New reasons on an already-routed file that represent a genuinely new routing obligation (a newly fired trigger or a
 # newly declared manifest/part/shared edge) rather than a repeat of an already-routed module's own blast radius.
 NEW_ROUTING_REASON_PREFIXES = (
@@ -2679,12 +2773,19 @@ def resolve_diff_since(
             return
         if TIER_RANK.get(entry.tier, 0) > TIER_RANK.get(existing.tier, 0):
             old_reasons = [existing.reason, *existing.also]
-            upgraded = dataclasses.replace(entry, also=list(entry.also), nonbinding=set(entry.nonbinding))
+            upgraded = dataclasses.replace(
+                entry,
+                every_shard=existing.every_shard or entry.every_shard,
+                also=list(entry.also),
+                nonbinding=set(entry.nonbinding),
+            )
             for reason in [*old_reasons, *extra_reasons]:
                 if reason != upgraded.reason and reason not in upgraded.also:
                     upgraded.also.append(reason)
             delta_entries[entry.path] = upgraded
             return
+        if entry.every_shard:
+            existing.every_shard = True
         for reason in [entry.reason, *entry.also, *extra_reasons]:
             if reason != existing.reason and reason not in existing.also:
                 existing.also.append(reason)
@@ -2792,7 +2893,7 @@ def resolve_diff_since(
         is_newly_routed = is_new_path or is_escalated or is_remapped or has_new_routing_edge
         # Process instructions are not spec must-read, so they stay in the listing without marking spec routing as
         # expanded (otherwise a new test or bookkeeping file would falsely trip `newly_routed`).
-        if is_newly_routed and entry.tier in (FULL, SUMMARY, LEGACY, DOCS) and entry.path not in newly_routed:
+        if is_newly_routed and entry.tier in (FULL, SUMMARY, INDEX, LEGACY, DOCS) and entry.path not in newly_routed:
             newly_routed.append(entry.path)
 
         def mark(reason: str, primary: bool = False) -> str:
@@ -2954,7 +3055,7 @@ def render(resolution: Resolution, out) -> None:
         )
     entries = resolution.entries
     width = max([len(e.path) for e in entries] + [36]) + 2
-    labels = [len(label(e)) for e in entries if e.tier in (FULL, SUMMARY, LEGACY, PROCESS)]
+    labels = [len(label(e)) for e in entries if e.tier in (FULL, SUMMARY, INDEX, LEGACY, PROCESS)]
     reason_width = min(max(labels + [26]), REASON_COLUMN_CAP) + 2
 
     def reason_cell(e: Entry) -> str:
@@ -2973,12 +3074,21 @@ def render(resolution: Resolution, out) -> None:
         total = sum(size_of(e) for e in chosen)
         print(f"{title:<{width + reason_width + 2}}{kb(total):>18}", file=out)
         for e in chosen:
-            size = f"{kb(e.summary_bytes)} of {kb(e.bytes)}" if tier == SUMMARY else kb(size_of(e))
+            if tier == SUMMARY:
+                size = f"{kb(e.summary_bytes)} of {kb(e.bytes)}"
+            elif tier == INDEX:
+                size = f"{kb(e.index_bytes)} of {kb(e.bytes)}"
+            else:
+                size = kb(size_of(e))
             print(f"  {e.path:<{width}}{reason_cell(e)}{size:>18}", file=out)
             alternates(e)
 
     block("MUST READ IN FULL", FULL, lambda e: e.bytes)
     block("MUST READ IN FULL: SUMMARIES (the whole `## Summary` section of each)", SUMMARY, lambda e: e.summary_bytes)
+    block(
+        "MUST SCAN IN FULL: RULE INDEX (rule IDs and titles; `--index` prints inline, `expand` opens matches)",
+        INDEX, lambda e: e.index_bytes,
+    )
     block("MUST READ IN FULL: NESTED LEGACY SPECS", LEGACY, lambda e: e.bytes)
     block('PROCESS INSTRUCTIONS (AGENTS.md "Instructions by path"): read when the change is about that process',
           PROCESS, lambda e: e.bytes)
@@ -3031,6 +3141,82 @@ def label(entry: Entry) -> str:
     return entry.reason + (" (base mapping)" if entry.mapping == "base" else "")
 
 
+def render_index_listing(resolution: Resolution, out) -> None:
+    """Print the compact rule-title index for every `INDEX`-tier entry in `resolution` (or its selected shard)."""
+    indexed = [e for e in resolution.entries if e.tier == INDEX]
+    if not indexed:
+        print("spec-for: no index-tier entries in this listing", file=out)
+        return
+    total = sum(e.index_bytes for e in indexed)
+    shard_note = f" (shard {resolution.shard} of {len(resolution.shards)})" if resolution.shard is not None else ""
+    print(
+        f"# Rule index{shard_note}: {len(indexed)} file{'s' if len(indexed) != 1 else ''}, {kb(total)}",
+        file=out,
+    )
+    print(file=out)
+    newly_routed = set(resolution.newly_routed)
+    since_tag = f" (newly routed since {short_rev(resolution.since)})" if resolution.since is not None else ""
+    for entry in indexed:
+        if entry.index_text.startswith("## "):
+            first, sep, rest = entry.index_text.partition("\n")
+            suffix = ""
+            if entry.mapping == "base":
+                suffix += " (base mapping)"
+            if entry.path in newly_routed:
+                suffix += since_tag
+            print(f"{first}{suffix}{sep}{rest}", end="", file=out)
+        else:
+            out.write(entry.index_text)
+        print(file=out)
+
+
+def expand_targets(
+    mapping: Mapping, targets: list[str], root: Path, cwd: Path, full: bool = False
+) -> tuple[list[dict], list[str]]:
+    """Expand rule IDs (summary + detail) and spec paths (`## Summary` or full body) from `mapping`.
+
+    Returns `(items, errors)` where each item holds `target`, `kind` (`"rule"` or `"spec"`), `path`, and `text`.
+    """
+    rule_index = mapping.rule_index()
+    items: list[dict] = []
+    errors: list[str] = []
+    for raw in targets:
+        if RULE_ID.fullmatch(raw):
+            rules = rule_index.get(raw)
+            if not rules:
+                if raw in mapping.retired:
+                    errors.append(f"{raw} is a retired rule (see spec-lore/)")
+                else:
+                    errors.append(f"{raw} is not a defined rule")
+                continue
+            for rule in rules:
+                spec = mapping.specs[rule.path]
+                span = spec.rule_spans.get(rule.id)
+                detail = "\n".join(line for _, line, _ in spec.lines[span[0]:span[1]]).rstrip() if span else ""
+                chunks = [f"# {rule.path} — {rule.id}", f"Summary: {rule.summary}"]
+                if detail:
+                    chunks.append(detail)
+                items.append({"target": raw, "kind": "rule", "path": rule.path, "text": "\n\n".join(chunks) + "\n"})
+            continue
+        try:
+            path = input_path(root, raw, cwd)
+        except ToolError as err:
+            errors.append(str(err))
+            continue
+        spec = mapping.specs.get(path)
+        if spec is None:
+            errors.append(f"{raw} is not a rule ID or a spec file in this tree")
+            continue
+        if full or spec.kind == "index" or spec.summary_span is None:
+            body = "\n".join(line for _, line, _ in spec.lines).rstrip()
+        else:
+            start, end = spec.summary_span
+            body = "\n".join(line for _, line, _ in spec.lines[start:end]).rstrip()
+        text = f"# {spec.path}\n\n{body}\n" if body else f"# {spec.path}\n"
+        items.append({"target": raw, "kind": "spec", "path": spec.path, "text": text})
+    return items, errors
+
+
 def resolution_json(resolution: Resolution) -> dict:
     """The JSON form for flows and delegates: the same entries, plus totals, shards, warnings and errors.
 
@@ -3046,8 +3232,10 @@ def resolution_json(resolution: Resolution) -> dict:
         "entries": [
             {
                 "path": e.path, "reason": e.reason, "tier": e.tier, "bytes": e.bytes,
-                "summary_bytes": e.summary_bytes if e.tier == SUMMARY else e.bytes, "mapping": e.mapping,
-                "also_reasons": e.also,
+                "summary_bytes": e.summary_bytes if e.tier in (SUMMARY, INDEX) else e.bytes,
+                "index_bytes": e.index_bytes if e.tier == INDEX else 0,
+                "every_shard": e.every_shard,
+                "mapping": e.mapping, "also_reasons": e.also,
             }
             for e in resolution.entries
         ],
@@ -3058,7 +3246,7 @@ def resolution_json(resolution: Resolution) -> dict:
         "shard_target_bytes": resolution.shard_target_bytes,
         "shard_target_tokens": resolution.shard_target_bytes // BYTES_PER_TOKEN,
         "shard_target_applies_to": "must_read_bytes",
-        "every_shard": [e.path for e in resolution.entries if e.tier == FULL],
+        "every_shard": [e.path for e in resolution.entries if e.every_shard],
         "shards": [
             {
                 "number": s.number, "bytes": s.bytes, "legacy_bytes": s.legacy_bytes, "over_target": s.over_target,
@@ -4244,8 +4432,10 @@ def names_path(warning: str, path: str) -> bool:
     return re.search(r"(?<![\w./-])" + re.escape(path) + r"(?![\w-]|\.\w)", warning) is not None
 
 
-def build_parsers() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser, argparse.ArgumentParser]:
-    """The parsers for the resolution modes, `check` and `new-id`; `--root` and `--json` are shared by all three."""
+def build_parsers() -> tuple[
+    argparse.ArgumentParser, argparse.ArgumentParser, argparse.ArgumentParser, argparse.ArgumentParser
+]:
+    """The parsers for the resolution modes, `check`, `new-id` and `expand`; `--root` and `--json` are shared."""
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", type=Path, help="repository root (default: the checkout holding this script)")
     common.add_argument("--json", action="store_true", help="print JSON instead of the human listing")
@@ -4257,9 +4447,11 @@ def build_parsers() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser, a
             "subcommands: `spec-for check [--warnings [PATH ...]] [--list-open-questions]` runs the structural checks "
             "(with PATHs, --warnings prints only the warnings naming them and counts the rest, in JSON too; the "
             "repository root filters nothing); "
-            "`spec-for new-id [--count N] [--also PATH]` mints unused rule IDs. In a spec's enforced_by, test:, lint: "
-            "and check: paths are relative to the spec's module first, then the repository root; a leading / means "
-            "from the repository root only. Exit codes: 0 ok, 1 errors, 2 usage."
+            "`spec-for new-id [--count N] [--also PATH]` mints unused rule IDs; "
+            "`spec-for expand [--rev REV] [--full] <R-XXXXX|PATH>...` prints a rule's summary and detail or a spec "
+            "file's `## Summary` (or full body with `--full`). In a spec's enforced_by, test:, lint: and check: paths "
+            "are relative to the spec's module first, then the repository root; a leading / means from the repository "
+            "root only. Exit codes: 0 ok, 1 errors, 2 usage."
         ),
     )
     parser.add_argument(
@@ -4292,6 +4484,10 @@ def build_parsers() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser, a
         help=f"one reviewer's reading budget for the must-read set, in tokens (default {SHARD_TARGET_TOKENS}); a set "
         "above it is split into shards",
     )
+    parser.add_argument(
+        "--index", action="store_true",
+        help="with paths, --diff or --part: print the compact rule-title index for all index-tier files inline",
+    )
     check = argparse.ArgumentParser(prog="spec-for check", parents=[common], description="structural checks")
     check.add_argument(
         "--warnings", nargs="*", metavar="PATH",
@@ -4303,14 +4499,23 @@ def build_parsers() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser, a
     new_id = argparse.ArgumentParser(prog="spec-for new-id", parents=[common], description="mint unused rule IDs")
     new_id.add_argument("--count", type=int, default=1)
     new_id.add_argument("--also", action="append", default=[], metavar="PATH", help="another file whose IDs are taken")
-    return parser, check, new_id
+    expand = argparse.ArgumentParser(
+        prog="spec-for expand", parents=[common], description="expand rule IDs or spec files"
+    )
+    expand.add_argument("--rev", metavar="REV", help="read from git revision REV instead of the working tree")
+    expand.add_argument("--full", action="store_true", help="for spec paths, print the full spec body, not just Summary")
+    expand.add_argument("targets", nargs="+", metavar="TARGET", help="rule ID (R-XXXXX) or spec file path")
+    return parser, check, new_id, expand
 
 
-VALUE_OPTIONS = ("--root", "--diff", "--since", "--part", "--old", "--count", "--also", "--shard", "--shard-target")
+VALUE_OPTIONS = (
+    "--root", "--diff", "--since", "--part", "--old", "--count", "--also", "--shard", "--shard-target", "--rev",
+)
 
 
 def split_command(argv: list[str]) -> tuple[str | None, list[str]]:
-    """Find a `check` or `new-id` subcommand: the first argument that is neither an option nor an option's value.
+    """Find a `check`, `new-id` or `expand` subcommand: the first argument that is neither an option nor an option's
+    value.
 
     argparse cannot mix free positional paths with subcommands, so the subcommand is picked out by hand. A path that
     is literally named `check` can still be given as `./check`.
@@ -4322,7 +4527,7 @@ def split_command(argv: list[str]) -> tuple[str | None, list[str]]:
             index += 2
             continue
         if not arg.startswith("-"):
-            if arg in ("check", "new-id"):
+            if arg in ("check", "new-id", "expand"):
                 return arg, argv[:index] + argv[index + 1:]
             return None, argv
         index += 1
@@ -4336,13 +4541,15 @@ def main(argv: list[str] | None = None, cwd: Path | None = None) -> int:
     self-tests pass it rather than changing directory.
     """
     argv = list(sys.argv[1:] if argv is None else argv)
-    main_parser, check_parser, new_id_parser = build_parsers()
+    main_parser, check_parser, new_id_parser, expand_parser = build_parsers()
     command, rest = split_command(argv)
     try:
         if command == "check":
             args = check_parser.parse_args(rest)
         elif command == "new-id":
             args = new_id_parser.parse_args(rest)
+        elif command == "expand":
+            args = expand_parser.parse_args(rest)
         else:
             args = main_parser.parse_args(rest)
     except SystemExit as exit_:
@@ -4366,6 +4573,28 @@ def dispatch(
         for rule_id in new_ids(used_ids(load_mapping(worktree(root)), args.also), args.count):
             print(rule_id, file=out)
         return 0
+    if command == "expand":
+        reader: BlobReader | None = None
+        try:
+            if args.rev is not None:
+                tree, reader = revision_tree(root, args.rev)
+            else:
+                tree = worktree(root)
+            items, errors = expand_targets(load_mapping(tree), args.targets, root, cwd, full=args.full)
+        finally:
+            if reader is not None:
+                reader.close()
+        if args.json:
+            json.dump({"items": items, "errors": errors}, out, indent=2)
+            print(file=out)
+        else:
+            for i, item in enumerate(items):
+                if i:
+                    print(file=out)
+                out.write(item["text"])
+            for error in errors:
+                print(f"spec-for: error: {error}", file=sys.stderr)
+        return 1 if errors else 0
     if command == "check":
         result = run_checks(load_mapping(worktree(root)))
         # Paths are normalized (and validated) in both output modes. One that is the repository root covers every
@@ -4404,8 +4633,10 @@ def dispatch(
         parser.print_usage(sys.stderr)
         print("spec-for: error: give paths, or exactly one of --diff, --part, --map, --old", file=sys.stderr)
         return 2
-    if (args.map or args.old is not None) and (args.shard is not None or args.shard_target is not None):
-        raise ToolError("--shard and --shard-target apply to a reading list: paths, --diff or --part", 2)
+    if (args.map or args.old is not None) and (
+        args.shard is not None or args.shard_target is not None or args.index
+    ):
+        raise ToolError("--shard, --shard-target and --index apply to a reading list: paths, --diff or --part", 2)
     if args.since is not None and args.diff is None:
         raise ToolError("--since applies only to --diff", 2)
     target = SHARD_TARGET_TOKENS if args.shard_target is None else args.shard_target
@@ -4461,7 +4692,31 @@ def dispatch(
                     )
     if args.shard is not None:
         resolution = select_shard(resolution, args.shard)
-    if args.json:
+    if args.index:
+        if args.json:
+            indexed = [
+                {
+                    "path": e.path, "reason": e.reason, "mapping": e.mapping,
+                    "index_bytes": e.index_bytes, "index_text": e.index_text,
+                }
+                for e in resolution.entries if e.tier == INDEX
+            ]
+            payload = {
+                "shard": resolution.shard, "entries": indexed, "notes": resolution.notes,
+                "warnings": resolution.warnings, "errors": resolution.errors,
+            }
+            if resolution.since is not None:
+                payload["since"] = resolution.since
+                payload["newly_routed"] = resolution.newly_routed
+            json.dump(payload, out, indent=2)
+            print(file=out)
+        else:
+            render_index_listing(resolution, out)
+            for warning in resolution.warnings:
+                print(f"spec-for: warning: {warning}", file=sys.stderr)
+            for error in resolution.errors:
+                print(f"spec-for: error: {error}", file=sys.stderr)
+    elif args.json:
         json.dump(resolution_json(resolution), out, indent=2)
         print(file=out)
     else:
