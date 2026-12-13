@@ -137,3 +137,77 @@ record-only findings. The whole-stack review took six rounds of three reviewers 
 in manifests this stack touches, which went into the PR they belong to. Round five was clean in all three shards, and so
 was round six, run on the rebased stack, which also judged the rebase's merges correct. Their record-only notes are the
 leads above and the queued-plan exemption, which is the first open question. No finding needed a block.
+
+### Landing
+
+#### What landed with it
+
+This plan was the only one in its round, and main had gained nothing but queue bookkeeping since the stack was built, so
+there was nothing for it to interact with and no separate cross-plan review was needed. The stack rebased without
+conflicts.
+
+#### Fixes made at landing
+
+One. The plan appends its triage outcome to `TRIAGE_OUTCOMES_ARCHIVE.md` by hand, because formatting that file would
+rewrap older records (the report explains this). The hand-written entry's Execution line was wrapped short, which the
+Markdown formatter flags. I joined the line in #5365, which changed nothing else. The archive's older records are
+untouched.
+
+#### Review
+
+Three spec-compliance reviewers split the rules between them. All three found everything compliant, and nothing needed
+you:
+
+- Every manifest entry the plan added is true of its module's code: each new "implements a part" or "depends on a
+  module" claim was checked against imports, re-exports or the rule IDs the code cites.
+- The seven rules about how Farhelm injects its hooks into an agent's launch moved from the conversation-capture
+  module's internals to the per-harness module (five) and the supervisor's core (two), unchanged word for word. That is
+  where their code lives, so a future change to that code now reaches them, apart from the part of R-KRQ5X that runs in
+  the supervisor's core (the report's open question). One of them governs a trust bypass, but its meaning did not
+  change, so it needed no approval.
+- The agent-credentials shared contract now names host launching among the code that handles credentials. That code
+  already followed the contract's rules: it reads the shared credential files and passes their contents only to the
+  agent's environment, never on a command line or in a launch record.
+- spec-for's new refusal of directory inputs does not apply to `--diff`, so the reviews of every later change still see
+  every path it touches.
+
+#### Possible follow-ups
+
+The report's open questions stand, especially the queued-plan exemption. The reviewers add these, none of which blocks
+anything:
+
+- The exemption itself: spec-for now lets a queued plan cite the old root specs by their frozen path
+  (`spec-lore/frozen/...`) without a finding. Your earlier decision covered queued review-feedback files only. The check
+  is still stricter than before the plan, which skipped every such path, and a test pins exactly what is allowed.
+- Sixteen warnings remain where a touched module's code or tests cite a part its manifest does not list (the desktop
+  GUI's focus, store, popup-layer and terminal modules, the GUI's top level, and the protocol's direct-agent module).
+  The plan judged each to be a citation of a neighbouring module's rule in a test or comment, not a promise the module
+  keeps, and left them; the lead reviewer notes that some could still be missing manifest entries. A check that turned
+  each such citation into a one-time "does this module implement the part?" decision would clear them.
+- The check for citations of the old root specs still misses an absolute path or a GitHub link to the frozen copy. That
+  was already true before the plan, and there are no such citations today, so the report recommends no follow-up. A
+  self-test case and a matching fix would close it.
+- The rule for the setting that turns hook injection off (R-QGPGP, now in the per-harness module) says the setting is
+  read once when the supervisor starts. That read happens in the `farhelm` binary's startup code, so a change there does
+  not reach the rule. That gap predates the plan.
+- The per-harness module's internals introduction could now also name the supervisor's core as code its rules govern.
+
+#### Checks
+
+Everything below ran locally. The plan changes no product code: only the spec-routing tool (`scripts/spec-for`) and its
+self-test, module manifests, three supervisor internals files moving rules between modules, and queue bookkeeping. The
+checks first ran at the rebased tip (`16cf3bff`), then the ones the landing fix could affect ran again at the fixed tip
+(`e3432c44`). The merged heads differ from that tip only in queue bookkeeping under `plans/`, which no check reads: main
+and the tested tree have no difference outside `plans/`.
+
+- `python3 -B scripts/spec-for check`: 0 errors at both tips, with 237 warnings, down from 267 on main before the plan;
+- the tool's self-test (`python3 -B scripts/test-spec-for.py`): 182 tests passed;
+- `python3 releasing/check-changelog.py format` and `python3 scripts/check-agents-md.py`: passed, and the instructions
+  check reported only the warnings main already has;
+- `dprint check`: at the first tip it failed on one line of the plan's own appended entry in
+  `TRIAGE_OUTCOMES_ARCHIVE.md` (see "Fixes made at landing"). At the fixed tip it passed on every changed file except
+  that archive, where it now fails only on older records that are already unformatted on main; the plan only appends to
+  it, and its appended entries are formatted.
+
+Skipped: every Rust, JavaScript, desktop, installer and provisioning test, and the real-agent tests. No code they
+exercise changed, and the spec tool's own behavior is covered by its self-test. Hosted CI runs only on demand.
