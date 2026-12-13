@@ -316,10 +316,6 @@ consequences.
   tooling: a failed bulk Restart/Replace release-notes shot leaves sessions marked, so later shots can be captured with
   a stray marked bar.
 
-- [`trailing-blocked-mark-click-needs-mouse-reporting.md`](trailing-blocked-mark-click-needs-mouse-reporting.md) —
-  R-KAMR0 says clicking in a blocked session's terminal clears the red mark, but a plain click (no mouse reporting, as
-  in a shell or most agent TUIs) never does.
-
 - [`trailing-notify-abort-stores-mark-without-wake.md`](trailing-notify-abort-stores-mark-without-wake.md) — If the
   helm's connection to a host is replaced while an agent reports it is blocked, the helm can record the blocked mark
   without waking clients, and a retried report never wakes them either.

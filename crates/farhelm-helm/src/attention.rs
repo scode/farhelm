@@ -2,8 +2,9 @@
 //!
 //! A session's agent can say it is blocked (`farhelm agent notify`), which marks the session blocked
 //! (`store::session_blocked`) so that the session list reads it as waiting on the user. The mark clears when the user
-//! attends to that session, by switching to it in an active window or by typing or clicking in its terminal, and when
-//! the session goes: it ends or leaves its host's listing (`manager`), or it is stopped, restarted, replaced or deleted
+//! attends to that session, by switching to it in an active window or by typing in its terminal or clicking there while
+//! the program has mouse reporting on (only then does the click reach the terminal socket; R-KAMR0), and when the
+//! session goes: it ends or leaves its host's listing (`manager`), or it is stopped, restarted, replaced or deleted
 //! (`sessions`). A question the supervisor detects on screen (`SessionStatus::Waiting`) is a separate thing that none
 //! of this touches: it clears only when the supervisor sees the question go (R-ECBZT).
 //!

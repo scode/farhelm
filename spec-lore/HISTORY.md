@@ -1045,6 +1045,12 @@ retired: R-M5WZD
 - 2026-12-08 (R-5M4P1): the maintainer accepted, as a known limitation with no code change, that on a host whose
   connection a busy terminal keeps full the helm can see a wait up to about 30 seconds late, so its alert is late by as
   much (the supervisor's R-B18YY and the helm's R-9HWHF hold the mechanism); source: maintainer decision 2026-12-08
+- 2026-12-13 (R-KAMR0, R-8XZ82): the maintainer approved, word for word, narrowing the clicks and drags that clear a
+  blocked mark or count as attention to those forwarded to the running program while it has mouse reporting on, with a
+  click while mouse reporting is off counting only through the open-and-waiting pane rule; rejected: making every
+  deliberate click in the terminal count, which would need the app to tell clicks from wheel scrolling on its own path;
+  source: the maintainer's planning answers of 2026-12-13 for the `notifications-and-activity-status` plan (triage
+  outcome `trailing-blocked-mark-click-needs-mouse-reporting.md`)
 
 ## Harnesses and agent integration
 

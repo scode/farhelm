@@ -53885,3 +53885,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `pqtsylmsmuutomkpzqslqqpkqxlvlqrp`, bookmark
   `plan/notifications-and-activity-status/03-notify-accepts-invalid-asking`,
   [#5435](https://github.com/scode/farhelm/pull/5435/changes).
+
+## trailing-blocked-mark-click-needs-mouse-reporting.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed in current code on main (04a8d5a6). Product rule `R-KAMR0`
+  (`CONTRACT/session-status-row.md:576-577`) promises the blocked mark clears "when the user types, pastes, clicks or
+  drags in its terminal; the app's own focus reports, pointer motion with no button held and wheel scrolling do not
+  count". In code, however, the helm clears the mark on terminal input only for frames forwarded over the terminal
+  WebSocket (`crates/farhelm-helm/src/attention.rs:122-135`, matching module rule `R-X79PX` in
+  `crates/farhelm-helm/src/session_list/CONTRACT.md:502-503`), and the desktop app forwards mouse frames only when the
+  running program has enabled mouse reporting (`crates/gui/farhelm-input-mapping/src/pointer.rs:111-116`,
+  `crates/gui/farhelm-gui/src/terminal/attached.rs:3636`). A click when mouse reporting is off sends at most
+  `SessionAttention::Interaction` (`crates/gui/farhelm-gui/src/session_pane.rs:716-740`), which the helm deliberately
+  ignores for blocked marks (`attention.rs:76`, `R-7MAKJ`). How often common agent TUIs run with mouse reporting off is
+  not verified.
+- Decision: Accepted Q3 per-item recommendation (`fix spec`: Narrowing the product rule to match the module rules and
+  existing user docs is a tiny, zero-risk fix, though making plain terminal clicks clear the mark is also a reasonable
+  product choice if you prefer clicks to work consistently regardless of mouse reporting.) on the 2026-12-12 triage page
+  (submission 1).
+- Completion criteria: If `fix spec`: narrow `R-KAMR0` (`CONTRACT/session-status-row.md`) to state that clicks or drags
+  in a terminal clear the blocked mark only when forwarded to the running program (when mouse reporting is on), aligning
+  it with `R-X79PX` and `R-7MAKJ`. If `fix spec+code`: distinguish deliberate pointer clicks in an active session pane
+  from wheel scrolling so clicks clear the blocked mark even with mouse reporting off, and align `R-KAMR0`, `R-X79PX`,
+  `R-7MAKJ`, and `R-0Y33Y`. Remove the feedback file and its index entry.
+- Execution: Fixed as decided (`fix spec`). Change `sqwvpmouxkspplumtyktwmwlnvktuoqt`, bookmark
+  `plan/notifications-and-activity-status/04-blocked-mark-click-needs`,
+  [#5436](https://github.com/scode/farhelm/pull/5436/changes).

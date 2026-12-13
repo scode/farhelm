@@ -119,9 +119,10 @@ part; each harness's own status reading is in its harness part.
 - R-B8AVG: A blocked session gets no banner and no extra hover text; the agent's own terminal says what it needs.
 - R-3N5WK: The blocked mark leaves the supervisor-reported status unchanged, so Restart, prompt delivery and other
   status rules are unaffected.
-- R-KAMR0: The blocked mark clears when the user switches to the session or acts in its terminal (a directly integrated
-  agent's prompt, answer, cancel or conversation clear included), or when the session stops, restarts, ends, is
-  replaced, deleted or unlisted (details in detail).
+- R-KAMR0: The blocked mark clears when the user switches to the session or sends user input to its terminal (forwarded
+  clicks and drags only while mouse reporting is on; a directly integrated agent's prompt, answer, cancel or
+  conversation clear included), or when the session stops, restarts, ends, is replaced, deleted or unlisted (details in
+  detail).
 - R-F8MVJ: Blocked marks survive helm restarts; a host keeps at most as many marks as its session listing can show.
 - R-ECBZT: A supervisor-detected waiting status is separate from the blocked mark and clears only when the supervisor
   sees the question go.
@@ -580,14 +581,16 @@ The mark clears:
 
 - when the user switches to that session themselves (a click or keyboard press on its row, or a quick switcher pick) in
   an active Farhelm window, but not when it opens automatically;
-- when the user types, pastes, clicks or drags in its terminal; the app's own focus reports, pointer motion with no
-  button held and wheel scrolling do not count;
+- when the user types or pastes in its terminal, or clicks or drags there while the running program has mouse reporting
+  enabled (forwarding those mouse events to the program); clicks and drags while mouse reporting is off, the app's own
+  focus reports, pointer motion with no button held and wheel scrolling do not count;
 - when the session stops, restarts, ends, is replaced or deleted, or no longer appears in its host's complete listing.
 
 For a directly integrated agent, sending a prompt, answering a permission question, cancelling the turn or clearing the
 conversation counts as typing into its terminal; changing its mode or a setting such as its model does not.
 
-Why: focus reports, buttonless pointer motion and wheel scrolling can reach a window the user is not using.
+Why: focus reports, buttonless pointer motion and wheel scrolling can reach a window the user is not using, and the
+terminal input path only sees mouse events that the terminal forwards to the running program.
 
 enforced_by: test:crates/farhelm-helm/src/attention.rs::a_switch_clears_the_mark_and_an_interaction_does_not,
 test:crates/farhelm-helm/src/attention.rs::only_the_users_own_terminal_input_counts_as_attention,
