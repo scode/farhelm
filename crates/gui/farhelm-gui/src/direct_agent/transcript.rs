@@ -112,8 +112,8 @@ pub(crate) const TRIM_ITEMS: usize = MAX_ITEMS / 4 * 3;
 /// [`TRIM_ITEMS`]. The newest item stays even past it.
 pub(crate) const TRIM_BYTES: usize = MAX_ITEM_BYTES / 4 * 3;
 
-/// What a drawer is, across rebuilds: a tool call by the ID its agent gave it, a thought by its turn and its place
-/// among that turn's thoughts (thoughts have no ID of their own).
+/// What a drawer is, across rebuilds: a tool call by its stream ID, which names one call and is never given to another
+/// (R-5B6V2), a thought by its turn and its place among that turn's thoughts (thoughts have no ID of their own).
 ///
 /// A thought whose turn the model never saw start (a snapshot cut before its `TurnStarted`) has no turn (`None`), so
 /// its ordinal can never take the place of a real turn's thought and move a fold the user made there (R-W4Y0S).
@@ -523,8 +523,8 @@ impl Transcript {
         self.turn.map(|turn| turn.turn).or(self.last_turn)
     }
 
-    /// Change the tool call with `id` (the latest one if the agent reused an ID) through `change`, keeping the model's
-    /// byte count in step with what the call now holds.
+    /// Change the tool call with `id` (its latest drawer, when the agent reported the call's start again) through
+    /// `change`, keeping the model's byte count in step with what the call now holds.
     ///
     /// A finish (`finishes`) can flip the drawer's default: a finished read, search, fetch or think folds. When it
     /// does, every row the drawer gains or loses with it counts as a fold change ([`Transcript::fold_rows`]), the body
@@ -661,12 +661,23 @@ impl Transcript {
         self.asks.first()
     }
 
-    /// The tool call with the agent's ID `id`, for the ask bar's details of the call a request is about.
+    /// The running tool call with the stream ID `id`, for the ask bar's details of the call a request is about.
+    ///
+    /// A stream ID names one call (R-5B6V2), and a request names the running one, so a finished drawer is never the
+    /// call asked about. The supervisor makes that so; the check here is defense for state it adopted from a checkpoint
+    /// written before it minted IDs per call, where an earlier call under the agent's reused ID can still sit in the
+    /// transcript: showing that call's command or diff would ask the user to consent to what is not being asked. With
+    /// no running drawer the bar shows the request's own title alone, and a drawer that arrives after the request (the
+    /// agent asks first, then reports the call) is picked up as it arrives.
     pub(crate) fn tool_call(&self, id: &str) -> Option<&ToolCall> {
-        self.items.iter().rev().find_map(|item| match item {
-            Item::Tool(call) if call.id == id => Some(call),
-            _ => None,
-        })
+        self.items
+            .iter()
+            .rev()
+            .find_map(|item| match item {
+                Item::Tool(call) if call.id == id => Some(call),
+                _ => None,
+            })
+            .filter(|call| call.outcome.is_none())
     }
 
     /// Every prompt the transcript holds, oldest first: the start of the composer's prompt history.
@@ -825,8 +836,8 @@ impl Transcript {
     }
 
     /// The user folded or opened the drawer `key`, which then keeps that state: the first drawer with that key is
-    /// flipped, and every other drawer sharing the key (an agent can reuse a tool call's ID) takes the same state. The
-    /// rows that adds or takes away, over all of them, count as a fold change ([`Transcript::fold_rows`]).
+    /// flipped, and every other drawer sharing the key (the same call, its start reported again) takes the same state.
+    /// The rows that adds or takes away, over all of them, count as a fold change ([`Transcript::fold_rows`]).
     pub(crate) fn toggle(&mut self, key: &FoldKey) {
         let Some(item) = self
             .items
@@ -836,8 +847,9 @@ impl Transcript {
             return;
         };
         let open = !self.open(item).unwrap_or(false);
-        // Each drawer goes from its own state now, which for a reused ID with no choice made yet can differ from the
-        // first one's (a running call is open while a finished read with the same ID is folded).
+        // Each drawer goes from its own state now, which with no choice made yet can differ from the first one's: only
+        // a call's latest drawer is updated, so an earlier one can still be open as running while the latest is a
+        // finished, folded read.
         let folded = self
             .items
             .iter()

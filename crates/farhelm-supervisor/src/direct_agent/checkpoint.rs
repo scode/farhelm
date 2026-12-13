@@ -18,9 +18,9 @@
 //! the format owns are decoded strictly (`deny_unknown_fields`), so a blob
 //! that does not match the format exactly is refused rather than half-read.
 //!
-//! Format 2, the one this build writes, has format 1's body exactly, and
-//! adds only values its parts may hold: a fresh conversation being opened
-//! mid-run (`/clear`) is a driver phase and a pending request of kinds
+//! Format 2 has format 1's body exactly, and adds only values its parts
+//! may hold: a fresh conversation being opened mid-run (`/clear`) is a
+//! driver phase and a pending request of kinds
 //! format 1 never had, and its `session/new` and setup steps write-ahead
 //! messages of new kinds ([`OutboundKind::NewConversation`],
 //! [`OutboundKind::ClearSetup`]). Every format-1 reader
@@ -29,10 +29,22 @@
 //! number makes such a supervisor say a newer Farhelm wrote the checkpoint
 //! (`Unreadable::is_newer_format`) and leave the host alone. For the same
 //! reason a body under format 1's header that holds one of those values
-//! is refused as corrupt: no format-1 writer produced it. Format 2 is
-//! written whether or not a clear is in flight, so a checkpoint's format
-//! never depends on what the session happens to be doing. Both formats
-//! decode through the same reader. The
+//! is refused as corrupt: no format-1 writer produced it. A build writes
+//! its one format whatever the session is doing (a clear in flight or not),
+//! so a checkpoint's format never depends on that.
+//!
+//! Format 3, the one this build writes, has format 2's body, and changes
+//! one part: the ACP driver's state gives every tool call instance a stream
+//! ID of its own (R-5B6V2), so it holds the run's tag, its call count and
+//! the calls it remembers (`calls`) in place of formats 1 and 2's list of
+//! running calls (`open_tools`). A format 1 or 2 state is read by turning
+//! each running call into a remembered one under the ID it was already
+//! shown with, so its later updates still reach its drawer. As for format
+//! 2, a body under an older header that holds format 3's fields is refused
+//! as corrupt, and so is one under format 3's header that holds
+//! `open_tools` (`super::acp::state_fits_format`).
+//!
+//! All three formats decode through the same reader. The
 //! parts that hold the stream's own types (transcript events, the driver's
 //! session meta and plan) are kept as JSON values and decoded tolerantly:
 //! the stream's types change with the helm protocol, and an event a later
@@ -67,9 +79,15 @@ pub(crate) const MAGIC: [u8; 4] = *b"FHDA";
 /// longer writes.
 pub(crate) const FORMAT_V1: u16 = 1;
 
-/// Checkpoint format 2, the format this build writes: format 1's body,
-/// whose parts may also hold the mid-run clear's values (module docs).
+/// Checkpoint format 2, which every later build reads, and no longer
+/// writes: format 1's body, whose parts may also hold the mid-run clear's
+/// values (module docs).
 pub(crate) const FORMAT_V2: u16 = 2;
+
+/// Checkpoint format 3, the format this build writes: format 2's body, whose
+/// ACP driver state remembers tool call instances by minted stream IDs
+/// (module docs).
+pub(crate) const FORMAT_V3: u16 = 3;
 
 /// The most a checkpoint this build writes may hold. Well under the agent
 /// host's `MAX_CHECKPOINT` (16 MiB): the budgets below keep a checkpoint
@@ -103,13 +121,14 @@ pub(crate) const MAX_INTENT_BYTES: usize = 2 * 1024 * 1024;
 /// The most stderr lines kept for an error excerpt.
 pub(crate) const MAX_STDERR_TAIL: usize = 5;
 
-// ---- Formats 1 and 2 ---------------------------------------------------------------
+// ---- Formats 1 to 3 ---------------------------------------------------------------
 //
 // Frozen: R-AE47K. Fields are never renamed, retyped or removed, and none
-// is added; a change is format 3. The types keep format 1's names: format
-// 2's body is the same.
+// is added; a change is format 4. The types keep format 1's names: formats
+// 2 and 3 have the same body, and format 3 differs only in the driver's
+// state inside it.
 
-/// The body of formats 1 and 2, as this build writes it (in format 2).
+/// The body of formats 1 to 3, as this build writes it (in format 3).
 #[derive(Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CheckpointV1Out {
@@ -119,7 +138,7 @@ pub(crate) struct CheckpointV1Out {
     pub(crate) runtime: RuntimeV1Out,
 }
 
-/// The body of formats 1 and 2, as any build reads it.
+/// The body of formats 1 to 3, as any build reads it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CheckpointV1In {
@@ -256,12 +275,12 @@ impl Unreadable {
     /// newer build that writes a format this one knows keeps its frozen
     /// fields as they were (R-AE47K), so this build still reads it.
     pub(crate) fn is_newer_format(&self) -> bool {
-        matches!(self, Self::Format(format) if *format > FORMAT_V2)
+        matches!(self, Self::Format(format) if *format > FORMAT_V3)
     }
 }
 
 /// Encode a body as a checkpoint of the format this build writes,
-/// [`FORMAT_V2`]. A body over [`CHECKPOINT_BUDGET`] is shed from the oldest
+/// [`FORMAT_V3`]. A body over [`CHECKPOINT_BUDGET`] is shed from the oldest
 /// transcript until it fits, with the drop marked; the set-aside transcript
 /// of an interrupted history load goes first.
 ///
@@ -270,7 +289,7 @@ pub(crate) fn encode(mut body: CheckpointV1Out) -> Vec<u8> {
     loop {
         let mut blob = Vec::with_capacity(64 * 1024);
         blob.extend_from_slice(&MAGIC);
-        blob.extend_from_slice(&FORMAT_V2.to_be_bytes());
+        blob.extend_from_slice(&FORMAT_V3.to_be_bytes());
         serde_json::to_writer(&mut blob, &body).expect("a checkpoint body always encodes");
         if blob.len() <= CHECKPOINT_BUDGET {
             return blob;
@@ -314,20 +333,38 @@ pub(crate) fn decode(blob: &[u8]) -> Result<Restored, Unreadable> {
     }
     let version = u16::from_be_bytes([blob[4], blob[5]]);
     match version {
-        // One body for both: format 2 changed no field, only what values
-        // the driver's state and the intents' kinds may hold, which their
-        // own readers take (module docs).
-        FORMAT_V1 => decode_body(&blob[6..]).and_then(only_format_one),
-        FORMAT_V2 => decode_body(&blob[6..]),
+        // One body for all three: formats 2 and 3 changed no field of it,
+        // only what values the driver's state and the intents' kinds may
+        // hold, which their own readers take (module docs).
+        FORMAT_V1 => decode_body(&blob[6..])
+            .and_then(only_format_one)
+            .and_then(|restored| driver_fits(FORMAT_V1, restored)),
+        FORMAT_V2 | FORMAT_V3 => {
+            decode_body(&blob[6..]).and_then(|restored| driver_fits(version, restored))
+        }
         other => Err(Unreadable::Format(other)),
     }
 }
 
+/// Refuse a body whose driver state the format its header names cannot
+/// hold (R-AE47K, `super::driver_state_fits_format`): no writer of that
+/// format produced it, so it is corrupt or forged.
+fn driver_fits(format: u16, restored: Restored) -> Result<Restored, Unreadable> {
+    super::driver_state_fits_format(format, &restored.protocol, &restored.driver).map_err(
+        |detail| {
+            Unreadable::Body(format!(
+                "a format {format} checkpoint's driver state: {detail}"
+            ))
+        },
+    )?;
+    Ok(restored)
+}
+
 /// Refuse a body under format 1's header that holds a value only format 2
-/// can (R-AE47K): a clear's write-ahead messages, or a clear in the
-/// driver's state. No format-1 writer produced one, so such a blob is
-/// corrupt or forged, and reading it as format 1 would let a header claim
-/// a format its body breaks.
+/// can (R-AE47K) in its write-ahead messages: a clear's. No format-1 writer
+/// produced one, so such a blob is corrupt or forged, and reading it as
+/// format 1 would let a header claim a format its body breaks. The
+/// driver's state is [`driver_fits`]'s.
 fn only_format_one(restored: Restored) -> Result<Restored, Unreadable> {
     if restored.intents.iter().any(|intent| {
         matches!(
@@ -339,13 +376,10 @@ fn only_format_one(restored: Restored) -> Result<Restored, Unreadable> {
             "a format 1 checkpoint holds a clear's message, which only format 2 can".into(),
         ));
     }
-    super::driver_state_in_format_one(&restored.protocol, &restored.driver).map_err(|detail| {
-        Unreadable::Body(format!("a format 1 checkpoint's driver state: {detail}"))
-    })?;
     Ok(restored)
 }
 
-/// Decode and check the body of a format 1 or format 2 checkpoint.
+/// Decode and check the body of a checkpoint in format 1, 2 or 3.
 fn decode_body(body: &[u8]) -> Result<Restored, Unreadable> {
     // The body must be an object: serde reads a struct from an array too,
     // which no writer of this format produced.

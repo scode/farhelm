@@ -21,7 +21,8 @@ use crate::hosts::{AgentChildSpec, DEFAULT_AGENT_JOURNAL_CAP, HostRole, spawn_ag
 // ---- The core ---------------------------------------------------------------------
 
 fn core() -> Core {
-    let (driver, protocol) = new_driver(AgentKind::AntigravityAcp).expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -815,7 +816,8 @@ fn an_overlong_last_stderr_line_is_cut_into_the_excerpt() {
 /// not end that viewer again.
 #[test]
 fn a_transcript_replay_ends_the_viewers_attached_before_it() {
-    let (driver, protocol) = new_driver(AgentKind::AntigravityAcp).expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -903,7 +905,8 @@ fn a_restart_that_cannot_continue_keeps_its_carried_transcript() {
             text: "earlier reply".to_string(),
         },
     ];
-    let (driver, protocol) = new_driver(AgentKind::AntigravityAcp).expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -976,7 +979,9 @@ fn a_restart_that_cannot_continue_keeps_its_carried_transcript() {
 #[test]
 fn a_failed_restarts_error_outlives_its_agents_exit() {
     for exit in [ChildExit::Signal(1), ChildExit::Code(1)] {
-        let (driver, protocol) = new_driver(AgentKind::AntigravityAcp).expect("direct");
+        let (driver, protocol) =
+            new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
+                .expect("direct");
         let mut core = Core::fresh(
             LaunchPlan {
                 initial_prompt: None,
@@ -1056,7 +1061,9 @@ fn a_load_cut_short_keeps_the_carried_transcript() {
         attachments: Vec::new(),
     }];
     let loading = || {
-        let (driver, protocol) = new_driver(AgentKind::AntigravityAcp).expect("direct");
+        let (driver, protocol) =
+            new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
+                .expect("direct");
         let mut core = Core::fresh(
             LaunchPlan {
                 initial_prompt: None,
@@ -1142,7 +1149,9 @@ fn a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay() {
         },
     ];
     let loading = |guarded: bool| {
-        let (driver, protocol) = new_driver(AgentKind::AntigravityAcp).expect("direct");
+        let (driver, protocol) =
+            new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
+                .expect("direct");
         let mut core = Core::fresh(
             LaunchPlan {
                 initial_prompt: None,
@@ -1256,7 +1265,8 @@ fn a_checkout_notice_during_a_load_survives_the_load_failing() {
             text: RESTART_SEPARATOR.to_string(),
         },
     ];
-    let (driver, protocol) = new_driver(AgentKind::AntigravityAcp).expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -1338,7 +1348,8 @@ fn a_checkout_notice_during_a_load_survives_the_load_failing() {
 /// }` as that step's last event.
 #[test]
 fn a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready() {
-    let (driver, protocol) = new_driver(AgentKind::AntigravityAcp).expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: Some("go".to_string()),
@@ -2457,7 +2468,8 @@ const OPENED: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabil
 /// change.
 #[test]
 fn the_phase_reaches_viewers_through_snapshots_and_live_changes_alone() {
-    let (driver, protocol) = new_driver(AgentKind::AntigravityAcp).expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let core = Core::fresh(
         LaunchPlan {
             initial_prompt: Some("go".to_string()),
@@ -2681,7 +2693,8 @@ fn a_clear_stays_ready_unless_it_fails_the_run() {
     assert_eq!(phase_changes(&core.take_fresh()), []);
     assert_eq!(phase_of(&core.snapshot()), DirectAgentPhase::Ready);
 
-    let (driver, protocol) = new_driver(AgentKind::AntigravityAcp).expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let mut guarded = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -2929,6 +2942,7 @@ pub(crate) fn launch(initial_prompt: Option<&str>) -> Vec<u8> {
             restart: false,
         },
         Vec::new(),
+        crate::direct_agent::TEST_RUN_TAG,
     )
     .expect("direct")
 }
@@ -3428,9 +3442,9 @@ done"#,
     drop(restart.dir);
 }
 
-/// Why: R-AE47K: format 2 is what this build writes, and a running host
-/// can hold any of its states when a later build adopts it, a clear in
-/// flight included; adopting must finish that clear, not lose it.
+/// Why: R-AE47K: earlier builds write format 2, and a host one of them
+/// started can hold any of its states when a later build adopts it, a
+/// clear in flight included; adopting must finish that clear, not lose it.
 ///
 /// Specified: a host started with format 2's golden initial checkpoint
 /// runs its launch plan as format 1's does; one started with the golden
@@ -3554,6 +3568,67 @@ fn a_refused_reconnect_must_identify_the_same_run_as_the_retained_error() {
             }
         );
     }
+}
+
+/// Why: R-AE47K: format 3 is what this build writes, so a running host
+/// holds one of its checkpoints when a later build adopts it, and the
+/// adoption must keep every tool call under the stream ID its run minted:
+/// a permission request pending about a call must still name that call's
+/// drawer (R-5B6V2, R-N40W8).
+///
+/// Specified: a host started with format 3's golden initial checkpoint
+/// runs its launch plan and settles Idle in `s1`; one started with the
+/// golden mid-turn checkpoint is adopted Waiting, its transcript showing
+/// the edit under the first stream ID the fixture's run minted, and its
+/// pending request naming that ID.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_three_golden_checkpoints_are_adopted() {
+    let golden = |name: &str| {
+        std::fs::read(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/direct-agent-checkpoint/v3")
+                .join(format!("{name}.blob")),
+        )
+        .expect("golden blob")
+    };
+    let initial = host(SH_AGENT, golden("initial")).await;
+    let handle = DirectAgentHandle::start(initial.config.clone());
+    until(&handle, "the golden plan's first turn", |status| {
+        session(status) == SessionStatus::Idle
+    })
+    .await;
+    assert_eq!(
+        handle
+            .status()
+            .core
+            .and_then(|core| core.conversation)
+            .as_deref(),
+        Some("s1")
+    );
+    handle.close();
+    drop(initial.dir);
+
+    let minted = "c0123456789abcdef-0";
+    let mid = host("exec cat >/dev/null", golden("mid-turn")).await;
+    let handle = DirectAgentHandle::start(mid.config.clone());
+    until(&handle, "the golden mid-turn state", |status| {
+        session(status) == SessionStatus::Waiting
+    })
+    .await;
+    let (snapshot, _) = handle.attach().expect("attach");
+    let DirectAgentOutput::Snapshot(state) = &snapshot else {
+        panic!("a snapshot")
+    };
+    assert_eq!(
+        state.pending_permissions[0].tool_call.as_deref(),
+        Some(minted)
+    );
+    assert!(transcript_of(&snapshot).iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::ToolCallStarted { id, .. } if id == minted
+    )));
+    handle.close();
+    drop(mid.dir);
 }
 
 /// Why: R-HADPJ: a checkpoint this build cannot read must leave the live

@@ -180,6 +180,17 @@ turn cancelled needs a press of its own. Before, a held Escape could take back e
 turn, stopping the commands the agent left running, and a held Ctrl+C could clear the draft and then cancel the turn.
 Copying a selection and closing the command menu are unchanged. This also comes from the plan `queued-prompt-delivery`.
 
+The later plan `permission-request-integrity` amends this entry. Its first PR gives every command the agent runs a
+details drawer of its own, even when the agent gives a later command the name of an earlier, finished one, including
+after a `/clear` or a Restart: each command keeps its own details and its own ending (completed, failed or cancelled),
+folding or opening one never folds or opens another, and a permission question about a command shows that command's
+details, never those of an earlier, finished one; with none, it shows the question's own title. A command the agent
+starts under the name of one that is still running is that same command, as the agent's own messages cannot tell the
+two apart. Commands already in a session's transcript when Farhelm is updated keep the names they had, so two of them
+the agent named alike can still fold together. Caveat: if the session's host dropped output the agent wrote while
+Farhelm's supervisor was down or far behind, a command can come back with its drawer folded or opened as you left another command, or
+with your choice for it reset; permission questions still show the right command's details.
+
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.
 

@@ -83,15 +83,75 @@ pub(crate) fn clamp_label(text: &str) -> String {
 /// same agent ID always maps to the same stream ID and the driver can still
 /// find it when the viewer echoes it back.
 pub(crate) fn wire_id(id: &str) -> String {
-    let valid = !id.is_empty()
-        && id.len() <= DIRECT_AGENT_MAX_ID_BYTES
-        && !id.chars().any(char::is_control);
-    if valid {
+    if fits_stream_id(id) {
         return id.to_string();
     }
+    digest_id(id)
+}
+
+/// Whether the stream can carry `id` as an identifier as it is: non-empty,
+/// within `DIRECT_AGENT_MAX_ID_BYTES` and free of control characters
+/// (R-77XBE). What a viewer's decode would refuse.
+pub(crate) fn fits_stream_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= DIRECT_AGENT_MAX_ID_BYTES && !id.chars().any(char::is_control)
+}
+
+/// The ACP driver's key for a tool call the agent named `id`: [`wire_id`]'s,
+/// except that an agent ID shaped like a digest replacement ([`digest_id`])
+/// is replaced by its own digest rather than passed through. Bounded and
+/// valid as a stream identifier, so a checkpoint can hold it (R-77XBE).
+///
+/// The key matches the agent's messages about a call to the call instance
+/// the driver remembers under it (`acp::AcpState::calls`); the stream ID
+/// the call is shown under is minted apart from it (R-5B6V2,
+/// `crates/farhelm-proto/src/direct_agent/CONTRACT.md`). Two of the
+/// agent's IDs must never share a key, or one call's messages would reach
+/// the other. Under [`wire_id`] they could without any hash collision: an
+/// agent ID such as `id-0123…` passes through, and so can equal the digest
+/// another, unsendable agent ID was replaced by. Keeping digest-shaped IDs
+/// out of the pass-through makes the two kinds of key disjoint, so distinct
+/// agent IDs share a key only if their 96-bit digests collide. An agent
+/// that forces that collision only confuses its own calls, and it already
+/// chooses what each of its requests says.
+///
+/// Every other agent ID maps exactly as [`wire_id`] maps it. That is what
+/// lets a checkpoint from formats 1 and 2, whose running calls are listed
+/// by the `wire_id` they were shown under, be adopted with each call's key
+/// and stream ID both that ID. Only a call running across the upgrade whose
+/// agent ID was itself digest-shaped loses the link to its later updates,
+/// and is reported cancelled when its turn ends (the accepted gap R-AE47K
+/// states). Other identifiers the driver keeps (modes, options, commands)
+/// are only ever passed through, never replaced, so they have no digests to
+/// collide with and keep [`wire_id`].
+pub(crate) fn tool_wire_id(id: &str) -> String {
+    if is_digest_shaped(id) {
+        digest_id(id)
+    } else {
+        wire_id(id)
+    }
+}
+
+/// The length of a digest replacement's hex part: 12 bytes of SHA-256.
+const DIGEST_HEX: usize = 24;
+
+/// The stable replacement for an agent ID the stream cannot carry as it is:
+/// `id-` and 96 bits of its SHA-256, in lowercase hex. Always a valid
+/// stream ID.
+fn digest_id(id: &str) -> String {
     let digest = sha2::Sha256::digest(id.as_bytes());
-    let hex: String = digest[..12].iter().map(|b| format!("{b:02x}")).collect();
+    let hex: String = digest[..DIGEST_HEX / 2]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     format!("id-{hex}")
+}
+
+/// Whether `id` has exactly the shape [`digest_id`] produces, and so could
+/// be mistaken for one.
+fn is_digest_shaped(id: &str) -> bool {
+    id.strip_prefix("id-").is_some_and(|hex| {
+        hex.len() == DIGEST_HEX && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
 }
 
 /// A path the stream can carry, or `None` (an empty or overlong path, or
@@ -786,5 +846,35 @@ mod tests {
         assert_ne!(wire_id(bad), bad);
         assert!(!wire_id(&"x".repeat(1000)).chars().any(char::is_control));
         assert!(wire_id("").starts_with("id-"));
+    }
+
+    /// Why: the driver's key for an agent's tool call ID is what binds the
+    /// agent's updates, endings and permission requests to the call they
+    /// are about. Under `wire_id` an agent's literal `id-…` ID can equal the
+    /// digest another agent ID was replaced by, and the two calls then
+    /// share every update and the ask bar's details (the trailing review's
+    /// carried-tool finding, R-N40W8).
+    ///
+    /// Specified: an agent ID shaped exactly like a digest replacement maps
+    /// to its own digest, never to itself, so it cannot equal the
+    /// replacement of the unsendable ID it mimics; the mapping is stable;
+    /// any other ID maps as `wire_id` maps it, so the IDs older checkpoints
+    /// hold keep naming the same calls. An ID that only resembles the shape
+    /// (uppercase hex, another length) passes through.
+    #[test]
+    fn tool_ids_keep_pass_throughs_apart_from_digests() {
+        let unsendable = "line\nbreak";
+        let mimic = wire_id(unsendable);
+        assert!(is_digest_shaped(&mimic), "premise: {mimic}");
+        assert_eq!(tool_wire_id(unsendable), mimic);
+        assert_ne!(tool_wire_id(&mimic), mimic);
+        assert_eq!(tool_wire_id(&mimic), tool_wire_id(&mimic));
+        assert!(is_digest_shaped(&tool_wire_id(&mimic)));
+        let uppercase = format!("id-{}", mimic["id-".len()..].to_uppercase());
+        let short = mimic[..mimic.len() - 1].to_string();
+        for ordinary in ["call_1", "id-1", "toolu_01ABC", &uppercase, &short] {
+            assert_eq!(tool_wire_id(ordinary), wire_id(ordinary), "{ordinary}");
+        }
+        assert_eq!(tool_wire_id(&"x".repeat(1000)), wire_id(&"x".repeat(1000)));
     }
 }

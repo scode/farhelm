@@ -123,6 +123,66 @@ path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/clea
 tag = "permanent"
 reason = "checkpoint format 2 golden's expected view (never regenerated)"
 
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/clear-configuring.blob"
+tag = "permanent"
+reason = "checkpoint format 3 golden (permanent surface; never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/clear-configuring.view.json"
+tag = "permanent"
+reason = "checkpoint format 3 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/clear-opening.blob"
+tag = "permanent"
+reason = "checkpoint format 3 golden (permanent surface; never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/clear-opening.view.json"
+tag = "permanent"
+reason = "checkpoint format 3 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/initial.blob"
+tag = "permanent"
+reason = "checkpoint format 3 golden (permanent surface; never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/initial.view.json"
+tag = "permanent"
+reason = "checkpoint format 3 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/mid-turn.blob"
+tag = "permanent"
+reason = "checkpoint format 3 golden (permanent surface; never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/mid-turn.view.json"
+tag = "permanent"
+reason = "checkpoint format 3 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/restart-carried.blob"
+tag = "permanent"
+reason = "checkpoint format 3 golden (permanent surface; never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/restart-carried.view.json"
+tag = "permanent"
+reason = "checkpoint format 3 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/restart-plan.blob"
+tag = "permanent"
+reason = "checkpoint format 3 golden (permanent surface; never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/restart-plan.view.json"
+tag = "permanent"
+reason = "checkpoint format 3 golden's expected view (never regenerated)"
+
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
@@ -305,17 +365,38 @@ renamed, retyped or removed, and a change that cannot keep that is a new format 
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
-Format 2 is what this build writes. Its body is format 1's, field for field; it is a new number because the driver's
-state and the record's message kinds can hold values format 1's readers refuse, those of a conversation clear in
-progress (R-BWGME). Format 1 is still read and adopted; a blob under format 1's header that holds such a value is
-refused as unreadable (R-HADPJ), since no format-1 writer produced one.
+Format 3 is what this build writes. It is a new number because tool calls get stream IDs of their own (R-5B6V2): the
+driver's state saves the run's tag, its call counter and the calls it still matches the agent's messages to, where
+formats 1 and 2 saved the IDs of the calls left running. Formats 1 and 2 are still read and adopted, and each call they
+left running keeps its ID, which also serves as the agent ID its later messages are matched by. A blob whose driver
+state does not fit its header's format, format 3's fields under an older header or an older format's under format 3's,
+is refused as unreadable (R-HADPJ), since no writer produced one.
+
+Format 2's body is format 1's, field for field; it is a new number because the driver's state and the record's message
+kinds can hold values format 1's readers refuse, those of a conversation clear in progress (R-BWGME). A blob under
+format 1's header that holds such a value is refused as unreadable (R-HADPJ), since no format-1 writer produced one.
+
+Accepted gaps: a tool call left running in a checkpoint an earlier supervisor wrote, whose agent-supplied ID has exactly
+the shape of a replaced identifier (`id-` and 24 lowercase hex digits), loses the link to the agent's later messages
+about it once a supervisor that keeps passed-through and replaced tool call IDs apart adopts the host. The driver does
+not match those messages to the call, so no viewer shows its later updates, a permission request about it names a call
+of its own, and the call is reported cancelled when its turn ends. Every other call an older checkpoint left running
+keeps its ID and the agent's later messages about it. And a call that had already ended when a format 1 or 2 checkpoint
+was written is not remembered once it is adopted, so the agent's later messages about it, which before reached its
+drawer, show nowhere.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_one_blobs_match_the_golden_fixtures,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_two_blobs_match_the_golden_fixtures,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_clear_in_flight_restores_to_the_same_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::golden_checkpoints_are_adopted,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_two_golden_checkpoints_are_adopted
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_two_golden_checkpoints_are_adopted,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_three_blobs_match_the_golden_fixtures,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_driver_state_must_fit_its_headers_format,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_running_call_in_an_older_checkpoint_keeps_its_stream_id,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_running_call_adopted_from_format_two_keeps_its_stream_id,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_three_golden_checkpoints_are_adopted,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_late_update_reaches_a_call_that_already_ended
 
 ### R-HADPJ: An unreadable checkpoint is left alone
 
@@ -622,8 +703,8 @@ first whole line after lost output, is still read (R-2G0T3). A clear request or 
 (R-650Q4) ends the clear the same way, without failing the run, since nothing can reach the agent any more, and drops
 the prompts held for it, each with a warning.
 
-The request is written ahead like a prompt (R-650Q4), and a clear in progress is saved in the checkpoint (format 2,
-R-AE47K), so a supervisor that adopts the host mid-clear finishes it.
+The request is written ahead like a prompt (R-650Q4), and a clear in progress is saved in the checkpoint (formats 2 and
+3, R-AE47K), so a supervisor that adopts the host mid-clear finishes it.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_is_refused_unless_the_session_is_idle_and_ready,
@@ -767,4 +848,6 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_gap_releases_hel
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_held_while_the_session_starts_follow_the_initial_prompt_in_order,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_session_restored_from_before_the_flag_keeps_queueing,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_keeps_prompts_going_mid_turn_in_the_new_conversation,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::carried_commands_keep_their_own_identity_beside_a_colliding_id,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_full_call_list_forgets_the_oldest_ended_call_before_any_running_one,
 test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over
