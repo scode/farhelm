@@ -48,12 +48,9 @@ what it holds, and how durable a write is once it returns.
   means Tensorlake.
 - R-VDPNA: The on-disk `tensorlake_sandbox` column keeps its name and serves as the environment-name column; it is
   renamed only in code.
-- R-KYHFQ: `hosts.credentials_json` holds an ordinary SSH host's credential choices by name, appended without rebuilding
-  `hosts` and allowed only on ordinary SSH rows and as valid JSON; a value that does not decode lists as nothing
-  selected and delivery reports it unreadable and keeps the files it last delivered. Those hosts keep their delivery
-  record in `hosts.tensorlake_credential_delivery`, and identity adoption, in the same transaction that adopts the new
-  identity, clears the choices and removes the state-file stamps from any host's existing delivery record (a NULL record
-  stays NULL; one that is not valid JSON becomes NULL).
+- R-KYHFQ: `hosts.credentials_json` stores ordinary SSH host credential choices by name (valid JSON, appended without
+  rebuilding `hosts`; unreadable values list empty and keep last delivered files); identity adoption clears choices and
+  state-file stamps in the same transaction (detail).
 
 ## Rules
 

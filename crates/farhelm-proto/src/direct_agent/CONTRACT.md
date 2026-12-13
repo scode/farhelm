@@ -10,11 +10,6 @@ reason = "module file beside its directory"
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "summary"
-reason = "R-6A50T names the run a snapshot shows and that input on the attachment reaches only that run, since the app binds its waiting prompts to it, and that each pending permission request comes with its action; R-5B6V2 names both exceptions to one id per call (calls an older checkpoint format wrote, and accepted cases after lost output), since a viewer keys folds and drawer updates by id alone; and R-BGGMT's line is a boundary invariant between the supervisor and the desktop that must reach a change on either side. Meaning-keeping trims were spent; that puts the summary past 2.5 KB."
-
-[[allowance]]
-file = "CONTRACT.md"
 kind = "size"
 reason = "R-5B6V2's detail states each accepted case in which lost output can give a call a new id or a shared one; R-6A50T's the run a snapshot names, what a viewer may rely on across a reattachment, and the action each pending request carries; and R-BGGMT (how a viewer draws a diff, which the supervisor's reduction of a permission request's diff relies on) the version-skew and byte-exactness terms it needs. Its home is here because both the supervisor and the desktop depend on this module, and splitting the stream's rules would need a new submodule; together they take the file past 15 KB after meaning-keeping trims were spent."
 +++
@@ -30,29 +25,19 @@ than a grid is R-HJEGZ.
 
 **What the stream carries**
 
-- R-MG4R6: The stream is protocol-neutral: its events and the viewer's inputs name no agent protocol or vendor, and a
-  protocol driver in the supervisor maps its protocol onto them. The stream also carries the phase of the agent's
-  protocol session (starting, ready, failed or lost) and each change of it (detail). A Restart's line between runs is an
-  information notice with one shared text, which never changes, since checkpoints keep it.
-- R-5B6V2: One `id`, one call: each of the agent's tool calls gets an `id` of its own, and two calls of a session share
-  one, across a `/clear`, a Restart and lost output, only where a supervisor from before checkpoint format 3 wrote one
-  of them, or in accepted cases after lost output (detail), which can also give a call a new `id`. A start under a
-  running call's agent ID is that call reported again, under its `id`.
+- R-MG4R6: The stream is protocol-neutral: events and inputs name no vendor or protocol, carry the protocol-session
+  phase and live phase changes (detail), and mark a Restart boundary with one frozen information notice text.
+- R-5B6V2: Each tool call gets a unique supervisor-minted `id` across `/clear`, Restart, and lost output (pre-format-3
+  checkpoints and lost-output cases in detail); a start matching a running call's agent ID keeps its `id`.
 - R-119V8: A viewer's `new_conversation` input asks the driver to discard held prompts on a ready run and, if possible,
-  open a fresh conversation (R-BWGME). It carries nothing and names no way of starting a conversation.
+  open a fresh conversation (R-BWGME); it carries no fields.
 - R-W3HK1: Each message is one `t`-tagged JSON object in one data frame, in both directions; the format follows the
   protocol version, like the grid's (R-D8EV6).
-- R-6A50T: An attach's catch-up is one snapshot of the session's run (the same across reattachments, a supervisor
-  restart included, and another for any replacement; `unknown` matches none; input sent on the attachment reaches only
-  that run), phase, state and most recent transcript, then live events, nothing replayed between; each pending
-  permission request comes with its action, independent of the transcript; a snapshot never nests another or a phase
-  change (live only); held prompts appear until sent or discarded (reattach on discard in detail), a prompt's
-  `UserPrompt` comes when it goes to the agent, directly followed by its turn's `TurnStarted`, one the step making the
-  agent ready sends comes with its `TurnStarted` before the move to ready, and a load's replayed prompts come while
-  starting with no turn (detail).
-- R-BGGMT: A viewer draws a diff as its changed lines alone, with no context lines or line numbers; a permission
-  request's diff drops only lines identical to the byte around its change, keeping what the viewer needs to draw the
-  same (R-2G0T3). Changing either side bumps the protocol (detail).
+- R-6A50T: Attach catch-up is one snapshot naming the run (input reaches only that run; `unknown` matches none), phase,
+  state, held prompts, pending permission requests with exact actions, and bounded transcript, followed by live events;
+  no nested snapshot or replayed phase change (prompt/turn ordering and load replay in detail).
+- R-BGGMT: A viewer draws a diff as changed lines only; permission request diffs drop only byte-identical surrounding
+  lines so both draw identically (R-2G0T3); changing either side bumps the protocol (detail).
 
 **Decoding and bounds**
 

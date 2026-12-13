@@ -83,11 +83,6 @@ reason = "hook setup question view; belongs with launcher/launch"
 path = "crates/gui/farhelm-gui/src/launcher/view/escalation.rs"
 tag = "move"
 reason = "permission escalation notice view; belongs with launcher/launch"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "summary"
-reason = "19 question, escalation and wake rule summaries exceed the 3.0 KB summary cap for a module INTERNALS"
 +++
 
 # Launcher dispatch and wake: contract

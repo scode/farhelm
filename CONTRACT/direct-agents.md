@@ -15,10 +15,9 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 
 **Experimental, and marked as such**
 
-- R-X7A0R: Directly integrated agents are experimental and marked so: prominently in the launcher (an amber Experimental
-  badge wherever the harness appears and an amber warning callout below the agent chips when selected), quietly in open
-  sessions (the Agent tab's exp chip, a dim first-line notice, and · exp on the status line), and on their own Settings
-  → Agents page; the agent CLI listing gains no field (R-WF3TF).
+- R-X7A0R: Directly integrated agents are marked experimental: prominently in the launcher (amber badge and warning
+  callout), quietly in open sessions (exp chip, dim notice, `· exp`), and on Settings → Agents; the agent CLI listing
+  gains no field (R-WF3TF; exact places in detail).
 - R-GB343: A directly integrated session's main surface is the direct-agent surface, not a terminal; its shell tabs are
   ordinary terminals in the session's directory.
 
@@ -27,39 +26,24 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-P2FZ3: The surface is local and terminal-styled: flat monospace rows in the terminal palette, a 2-cell status
   gutter, collapsible tool and thought rows, and a sticky turn header with the plan's progress (`plan n/m`); a fold the
   user changes stays as they left it.
-- R-0STE1: The direct-agent surface shows whether the agent is connecting, starting, ready for prompts, or failed to
-  start, with a distinct visual transition once startup finishes (and a pre-first-turn ready cue that clears once the
-  first turn begins) (a `/clear`, a failed one, a lost connection, and an accepted gap after a reconnect: detail).
-- R-N40W8: A pending permission request is pinned in an ask bar above the prompt editor, showing the exact command, path
-  or diff untruncated and the agent's options; a key or click acts only on the request and option the bar shows on the
-  current connection, and an ambiguous or stale choice does nothing; keys and clicks wait out a 400 ms guard that starts
-  again on a new connection or a new or changed request, action, details or answers, but not on an unchanged redraw;
-  single keys answer only while the editor is empty (neither text nor completed attachments) and `Alt+1/2/3` answer with
-  a draft; answering by keyboard requires a fresh keypress, Alt with a digit included, and holding a key never selects
-  an answer.
-- R-ATSYP: Prompts typed while the agent is starting or working queue locally and are sent in order once it is ready or
-  the turn ends, except that an agent that takes a prompt mid-turn (its harness part says which) gets each one typed
-  while it works at once, in order, ending its open turn there (exception in detail). Prompts and attachments waiting in
-  the app belong to one run. They survive an ordinary reconnect to that run. If another run replaces it, Farhelm warns
-  and never sends them to the replacement. With the editor empty, `Esc` retracts the last displayed waiting prompt only
-  if it is still last, and a stale retraction does nothing; when no local queue is shown or pending, `Esc` cancels the
-  running turn and can still interrupt a turn before it appears. Holding `Esc` or Ctrl+C takes back, clears or cancels
-  at most once per press (copying and typing keep their repeats). The built-in `/clear` discards waiting prompts as
-  described in R-QHC43.
-- R-Z6HX9: The agent's replies render as styled monospace markdown with clickable web links and file paths (none that
-  contains or touches a visible escape, R-TVR0D), a web link opening on click (or through a tunnel on Cmd-click for a
-  remote loopback link in the Mac app, per R-EAST9), subject to hover disclosure (R-99F5K), whatever the terminals' web
-  link choice, and copying copies what the surface shows.
+- R-0STE1: The surface shows connecting, starting, ready, or failed-to-start status with a distinct ready transition and
+  a pre-first-turn ready cue that clears on the first turn (`/clear`, lost connection, and reconnect gaps in detail).
+- R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options; keys and
+  clicks act only on the shown request and option on the current connection after a 400 ms guard, requiring fresh
+  keypresses (`Alt+1/2/3` with a draft; guard reset and empty-editor rules in detail).
+- R-ATSYP: Prompts typed while starting or working queue locally per run (unless the harness takes prompts mid-turn),
+  survive reconnects to the same run, and drop with a warning on a replacement run; empty-editor `Esc` retracts the last
+  shown queued prompt or else cancels the turn, one action per fresh press (`Ctrl+C`, `/clear`, and edge cases in
+  detail).
+- R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
+  escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
+  web link choice; copying copies what the surface shows.
 - R-TVR0D: Every piece of host or agent text in the surface, controls and transcript alike, is escaped (R-07RYQ).
 - R-Q52B9: A directly integrated agent's transcript and prompt editor draw at the terminal text size and step with it,
   and its surface counts as an open terminal for the text size shortcut.
-- R-QHC43: Typing / at the start of a single-line prompt opens a non-focusing command menu above the editor (and above
-  any pending ask bar) with built-in commands (/clear, /model, /effort) and any commands the agent advertises, navigable
-  by Up/Down, Tab, Enter and Esc (Esc closes the menu without clearing the draft or cancelling a turn); the status line
-  shows the active model and effort alongside the mode when advertised (command behavior in detail). Farhelm's `/clear`
-  discards waiting prompts without confirmation, which its menu row warns about, in the app when sent and on the host
-  when processed, each side reporting how many prompts and attachment references it discarded, even if a fresh
-  conversation is refused or fails. It starts a fresh conversation only when idle and ready (limits and recovery in
+- R-QHC43: Typing `/` at the start of a single-line prompt opens a non-focusing menu above the editor and ask bar with
+  built-ins (`/clear`, `/model`, `/effort`) and agent commands; `/clear` discards waiting prompts on both sides with
+  counts and opens a fresh conversation only when idle and ready (navigation, `/model`/`/effort`, and recovery in
   detail).
 
 **Durability and the transcript**

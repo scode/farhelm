@@ -7,55 +7,49 @@ refused creates.
 
 **Questions**
 
-- R-ZZS4P: The hook-setup answer continues the launch only if the answered launch was available and its destination
-  still matches; otherwise a successful save asks for a fresh press beside the launch button.
-- R-ZS29Q: The hook-setup question's "Launch without" makes no settings write.
-- R-0Y1C2: The launcher's Set up and launch confirmation uses the prompt's inline fallible answer to wait for the
-  setting to save before starting the session.
-- R-MN60Z: Settings and the launcher's first-pick question write the setting through the same route, and the launcher
-  sends a launch that accepted setup only after a successful write.
-- R-SK9D8: A launch answer can act only once its source warning has been shown; the YOLO answer carries that permission
-  through a setting write or a preview wait, the hook-setup answer through its setting write.
-- R-NGHY8: A hook-setup answer that continues while the checkout preview is still loading is refused until a fresh press
-  after the preview is ready; the YOLO answer waits for the preview instead.
+- R-ZZS4P: Hook-setup continues the launch only if available and the destination still matches; otherwise a successful
+  save asks for a fresh press.
+- R-ZS29Q: Hook-setup "Launch without" makes no settings write.
+- R-0Y1C2: Set up and launch uses the prompt's inline fallible answer to wait for the setting save before starting.
+- R-MN60Z: Settings and the launcher write the setting via the same route; accepted setup launches only after a
+  successful write.
+- R-SK9D8: A launch answer acts only after its source warning is shown; YOLO carries that permission through setting
+  writes or preview waits, hook-setup through its setting write.
+- R-NGHY8: Hook-setup while checkout preview loads is refused until a fresh press after ready; YOLO waits for the
+  preview instead.
 
 **Permission escalation notice**
 
-- R-TBNWK: The escalation check runs on completed agent-switch transactions, including cross-agent model picks and
-  search, and a template is compared after its full replay.
-- R-T7TEN: Between harnesses the check compares effective permissions; before the first harness only an explicit
-  permission choice can trigger it.
+- R-TBNWK: Escalation checks run on completed agent-switch transactions (including cross-agent model/search picks and
+  full template replays).
+- R-T7TEN: Between harnesses compare effective permissions; before the first harness only explicit choices trigger it.
 - R-T0FGA: Switching to or from a shell makes no escalation comparison.
-- R-VBMRS: The one escalation notice keeps the complete pre-switch draft and raw editor ownership, never retry intent,
-  connection evidence or cache contents.
-- R-VWK8B: Undo invalidates browse and preview work in flight and retires the draft's ordinary create or replace
-  authority.
-- R-188T6: Notice generations fence queued Undo, dismiss and expiry; a new launcher opening or prefill clears the
-  notice, so no other source's draft is restored.
-- R-V6FWR: The banner shows for eight seconds counted only while neither hovered nor focused, and keeps counting while
-  the window is inactive.
+- R-VBMRS: The escalation notice keeps the pre-switch draft and raw editor ownership, never retry intent, connection
+  evidence, or caches.
+- R-VWK8B: Undo invalidates in-flight browse/preview work and retires the draft's create/replace authority.
+- R-188T6: Notice generations fence queued Undo, dismiss, and expiry; a new opening or prefill clears the notice.
+- R-V6FWR: The banner shows for 8 s counted while neither hovered nor focused (still counting while window-inactive).
 - R-HQQK0: When the notice's controls go away, focus returns through the launcher's existing focus helper.
 
 **Restart with**
 
-- R-AVXBQ: Restart with offers a directly integrated agent's launch, which has no resume command, by the launch's stream
-  kind, and words its required conversation field by stream kind so it holds in every capture state the app cannot tell
-  apart: no claim of a resume command or of a capture either way, a call for a launch whose agent can continue the
-  conversation, and a pointer to the error of a start or Restart that could not continue a conversation for the ID.
+- R-AVXBQ: Restart with identifies directly integrated agent launches by stream kind and words its required conversation
+  field neutrally across all capture states, pointing to continuation-error IDs without claiming a resume command or
+  capture (detail).
 
 **Waking a host**
 
-- R-0MWZD: Each window's launcher owns its wake: it sends the ordinary Resume under a deterministic request tag of its
-  own, one per wake, and waits for pushed host state on the same installation before it sends the create.
-- R-NADRT: A failed outcome under the launcher's own tag ends the wake at once with the helm's reason unless the host
-  already connected; other tags' outcomes, and a ready one under its own, change nothing.
-- R-4EK5D: The launcher retries only the busy marker, once a second within a shared 60-second budget that the accepted
-  request and the provider's Resuming phase pause.
+- R-0MWZD: Each window's launcher owns its wake, sending Resume under a per-wake deterministic tag and waiting for
+  pushed host state on the same installation before creating.
+- R-NADRT: A failed outcome under the launcher's tag ends the wake unless already connected; other tags and ready
+  outcomes change nothing.
+- R-4EK5D: Retry only the busy marker once per second within a shared 60 s budget paused during accepted requests and
+  Resuming.
 
 **Refused creates**
 
-- R-QH0VN: Launchers drop a create identity on the definitely-unaccepted marker, so fixing a missing folder and pressing
-  Launch again starts a fresh attempt; an uncertain or partly successful attempt is never treated as settled.
+- R-QH0VN: Drop create identity on definitely-unaccepted markers so fixing a folder starts a fresh attempt; never treat
+  uncertain/partial attempts as settled.
 
 ## Rules
 

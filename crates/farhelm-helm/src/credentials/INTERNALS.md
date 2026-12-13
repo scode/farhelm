@@ -16,11 +16,9 @@ the one-time legacy settings cleanup and the onboarding seed edit a host's agent
 
 - R-Q6YPE: The delivery record holds the known home and per-slot stamps (legacy cleanup and launch environment per
   agent, GitHub token) identifying name, revision and creation UUID (list in detail).
-- R-0FYHC: Each delivered file's stamp commits before the next file starts; unknown slots retry. Over the supervisor
-  connection a changed slot is made unknown and committed before its request is sent; each request's in-memory order
-  exceeds all this helm process issued for that host's slot since its last removal or identity adoption; a Behind gets
-  one resend above the supervisor's order (at most the maximum); a Replaced stops the pass and fails the slot unless a
-  newer lease is live (environment-host gap in detail).
+- R-0FYHC: Commit each slot's stamp before starting the next (unknown slots retry); over the supervisor connection, mark
+  a changed slot unknown before sending with a strictly increasing in-memory order, retrying `Behind` once and stopping
+  on `Replaced` unless a newer lease is live (environment-host gap in detail).
 - R-FXK33: Delivery reconciles the combined launch environment, then GitHub, resolving each name at its own slot.
 - R-210AQ: On an environment host a successful GitHub stamp implies helper setup succeeded, so ordinary token
   replacements do not rerun it; on an ordinary SSH host it covers only the token file.

@@ -47,10 +47,9 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 
 **Choosing credentials for an ordinary SSH host**
 
-- R-WTKZZ: Ordinary SSH hosts (not the local host or recipe-backed environment hosts) offer a Credentials section in
-  Host settings (GitHub token and Claude Code / Codex None or API endpoint) with an explicit Save credentials action,
-  immediate 20 s push over the supervisor protocol when connected, private-state-only delivery (no ~/.claude.json
-  onboarding seed or vendor-config edits), and nonfatal warning surfacing in Host details, rail, and attention list.
+- R-WTKZZ: Ordinary SSH hosts (not local or recipe-backed hosts) offer a Host settings Credentials section (GitHub token
+  and Claude/Codex None or API endpoint) with explicit Save, 20 s supervisor push, private-state-only delivery, and
+  nonfatal warning surfacing (detail).
 
 **Delivery to hosts**
 
@@ -84,11 +83,9 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
   remains best effort on each connection. While this helm keeps running, it retries unfinished cleanup on subsequent
   connections. Local failures are logged only.
 - R-76Y51: A leaked credential must still be revoked with the vendor even after removing it from Farhelm.
-- R-VRQS8: Upgrading drops saved Claude and Codex login entries and strips them from recipes (switching those agents to
-  None without changing snapshots). On the next connection, refresh credentials once for recipe hosts that may still
-  have a Farhelm-managed Claude OAuth token, including hosts already upgraded and deliveries Farhelm did not record. A
-  failed lookup defers removal until the next successful connection. Failed cleanup of previously marked Claude settings
-  warns and retries on reconnect or applicable credential replacement. Leave existing Codex logins alone.
+- R-VRQS8: Upgrading drops saved Claude and Codex logins, strips them from recipes (to None, snapshots unchanged), and
+  on next connect refreshes recipe hosts that may still hold a Farhelm-managed Claude token; Codex logins are left alone
+  (lookup deferral and cleanup retries in detail).
 
 **Where credentials live and who owns them**
 
@@ -238,8 +235,10 @@ The section is offered on ordinary SSH hosts only; its place in Host settings is
 offers None and the named GitHub tokens; Claude Code and Codex each choose None or API endpoint, with a base URL and an
 optional named endpoint token, as a recipe's agents do (R-4GJDX, R-R7KJH). Save credentials sends the whole selection;
 how the dialog treats a save that is out, or unsaved choices, is R-0GZCQ's and R-DBKX9's. A connected host receives the
-change within 20 s; a disconnected one at its next connection (R-CZ971). A failed delivery is a warning beside a
-successful save, shown in Host details, on the rail avatar and as **Credentials not delivered** in the attention list.
+change within 20 s over the supervisor protocol; a disconnected one at its next connection (R-CZ971). Delivery writes
+private-state files only (no `~/.claude.json` onboarding seed or vendor-config edits). A failed delivery is a warning
+beside a successful save, shown in Host details, on the rail avatar and as **Credentials not delivered** in the
+attention list.
 
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/offers/tests.rs::each_kind_decides_its_own_offers,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::save_credentials_sends_the_selection_and_holds_the_dialog_while_out,
@@ -361,8 +360,12 @@ enforced_by: review
 
 ### R-VRQS8: Upgrading drops saved agent logins
 
-The refresh removes the old Claude token from Farhelm's launch credentials file (R-RCF9H). If either agent's lookup
-fails, the shared file stays intact (R-JGYNP), so new sessions can still get the token until the refresh succeeds.
+Upgrading drops saved Claude and Codex login entries and strips them from recipes (switching those agents to None
+without changing snapshots). On the next connection, refresh credentials once for recipe hosts that may still have a
+Farhelm-managed Claude OAuth token, including hosts already upgraded and deliveries Farhelm did not record. The refresh
+removes the old Claude token from Farhelm's launch credentials file (R-RCF9H). If either agent's lookup fails, removal
+is deferred until the next successful connection and the shared file stays intact (R-JGYNP), so new sessions can still
+get the token until the refresh succeeds.
 
 Only a prior settings stamp authorizes cleanup of `~/.claude/settings.json` (R-3TB7V, R-9VSKP). A failure can leave the
 token there. The host warning names Claude. Replacing a token the connection uses also retries cleanup (R-JP9V3).

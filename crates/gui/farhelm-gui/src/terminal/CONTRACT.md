@@ -33,11 +33,6 @@ reason = "31 rule summaries come to 5.4 KB, over the 3.0 KB summary cap for a mo
 file = "INTERNALS.md"
 kind = "size"
 reason = "the over-limit file disclosure (R-HS80C, R-E8249) took the file past 20.0 KB by under 0.5 KB; splitting the link rules out needs a submodule, left for spec maintenance"
-
-[[allowance]]
-file = "CONTRACT.md"
-kind = "summary"
-reason = "R-8CCXS's summary names the over-limit file's silent click and R-KG94Z's says a reset forgets the text size hold (2026-12-13), together under 0.2 KB past the 2.5 KB cap, which the summaries had already reached; left for summary maintenance"
 +++
 
 # Session terminal: contract
@@ -69,15 +64,14 @@ hovers and clicks) is in `INTERNALS.md`.
 - R-5Q508: Accepted gap: "Copy failed" covers only Farhelm's side; a write the system drops still shows as copied.
 - R-2K6VH: No GUI code touches a downloaded file: saving and opening happen in the helm.
 - R-QYD9H: The file display's stripe and size color use decimal sizes (1000 bytes per KB) and exact byte thresholds.
-- R-8D3PZ: An admitted download click always asks the helm to save into Downloads, adding `open` only for the
-  modifier-click when that hover's stat offered opening; a copy-contents click neither saves nor opens.
+- R-8D3PZ: Admitted downloads ask the helm to save into Downloads, adding `open` only on modifier-click when stat
+  offered it; copy-contents neither saves nor opens.
 
 **Text size and host frame**
 
-- R-WNZFC: Terminal text size stays on the existing steps, every whole point size from 9 to 28.
-- R-KG94Z: A terminal text size step writes `terminal_text_size` to the helm and shows at once, held ahead of the store
-  until the helm replies to the latest write, and forgotten on a reset; the terminals then show the size the helm
-  stores.
+- R-WNZFC: Terminal text size stays on whole point sizes from 9 to 28.
+- R-KG94Z: Stepping terminal text size writes `terminal_text_size` and shows immediately, held ahead of the store until
+  the latest write replies (forgotten on reset).
 - R-4HZHE: An open terminal's frame follows host appearance and frame-preference changes at once from the helm's pushes,
   with no read of its own; whether it draws a frame at all is R-VRV5Q.
 - R-VRV5Q: A session's terminal frame takes its host's identity color while the shared frame preference is on, and has

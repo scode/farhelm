@@ -11,10 +11,9 @@ started with a named conversation.
 
 ## Summary
 
-- R-WQSFF: Farhelm no longer offers Cursor as an agent type or command declaration. Its `cursor` ID stays reserved.
-  Existing Cursor sessions and saved choices remain readable without conversion. Recent setups for Cursor are hidden,
-  and templates that select or declare it keep their bindings but cannot be saved or applied until the choice is changed
-  or removed. Recovery of previously accepted work is unchanged.
+- R-WQSFF: Farhelm no longer offers Cursor as an agent type or declaration (its `cursor` ID stays reserved), keeps
+  existing sessions and saved choices readable without conversion, hides Cursor recents, and blocks saving or applying
+  Cursor templates until repaired (detail).
 - R-9BQA6: Cursor uses generic activity status and has no conversation tracking, automatic Resume, configuration
   editing, hooks or instruction injection.
 - R-HPYP7: Existing sessions that selected or declared Cursor cannot use Restart, Restart with, plain Replace,
@@ -27,6 +26,11 @@ started with a named conversation.
 ## Rules
 
 ### R-WQSFF: Saved Cursor choices and new launches
+
+Farhelm no longer offers Cursor as an agent type or command declaration, and its `cursor` ID stays reserved. Existing
+Cursor sessions and saved choices remain readable without conversion. Recent setups for Cursor are hidden, and templates
+that select or declare it keep their bindings but cannot be saved or applied until the choice is changed or removed.
+Recovery of previously accepted work is unchanged.
 
 enforced_by: test:crates/farhelm-helm/src/custom_agents.rs::cursor_stays_reserved_but_is_not_advertised,
 test:crates/farhelm-helm/src/store.rs::cursor_history_and_bindings_survive_a_helm_restart,

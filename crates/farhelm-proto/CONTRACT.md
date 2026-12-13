@@ -98,10 +98,9 @@ on them.
 **Versions and compatibility**
 
 - R-X5BBH: The whole workspace carries one version number.
-- R-GHG95: Within one protocol version, shipped or not, a new optional field with a decode default whose omission a
-  receiver can ignore harmlessly is additive only on tolerantly decoded wire types; a new field on a strictly decoded
-  type (such as SessionLaunch, LaunchRequest, their nested launch types, or SpawnPlacement), a new tagged variant, or a
-  required field is not additive and needs a bump once its version has shipped (R-62WE3).
+- R-GHG95: Within one protocol version, only a new optional defaulted field on a tolerantly decoded wire type is
+  additive; any new field on a strictly decoded type, new tagged variant, or required field requires a bump once shipped
+  (R-62WE3; strict types in detail).
 - R-BHMV9: The protocol version bumps for any incompatible change to frames, messages or relied-on behavior, including a
   serde-additive field that is semantically load-bearing.
 - R-62WE3: Once a protocol version has shipped, a new tagged variant, a required field, a new field on a strictly
@@ -149,17 +148,12 @@ on them.
 
 **Session fields**
 
-- R-399SH: `DeleteSession.guard` is required even for unconditional deletion. Stop and session Delete can require an
-  ended agent or the same failed run, independently of the no-tabs check. A displayed direct Error whose `agent_ended`
-  is not set requires its failed run, `unknown` when it has none; one with `agent_ended` takes the ended-agent check
-  instead. The helm refuses a run check combined with an ended-agent check. The helm sends all checks from the displayed
-  action together, including for the source of a Replace (flag mapping in detail). The hello excludes peers that cannot
-  enforce the guard.
-- R-M429Y: Marked Restart and both halves of marked Replace carry the batch precondition through every YOLO answer.
-  Omission means an individual action. The supervisor refuses a changed action at dispatch. Before each half of Replace
-  it drains pending reports and refuses a resumable or unverifiable source. Require the same Delete guard before
-  creation (a run check whose run has since ended still matches) and enforce that guard at deletion (fields and version
-  gate in detail).
+- R-399SH: `DeleteSession.guard` is always required; Stop and Delete independently guard tabs and either an ended agent
+  or (for a non-ended direct Error) the displayed failed run (never both); hello excludes peers lacking the guard (flag
+  mapping in detail).
+- R-M429Y: Marked Restart and both halves of marked Replace carry the batch precondition through YOLO answers, refusing
+  changed actions, draining reports before Replace, and enforcing Delete's guard before creation and at deletion (fields
+  and version gate in detail).
 - R-5T2HF: SessionInfo.last_activity_at is unix seconds of the last observed agent terminal change, or protocol event
   for a directly integrated agent; absent decodes to 0, meaning unknown, never 1970, and a receiver then falls back to
   `created_at` for the displayed age.
@@ -208,12 +202,9 @@ on them.
 
 **Managed credential files**
 
-- R-YRX91: `SyncCredentialFile` names one of two fixed slots (`agent_credentials`, `github_token`), never a path, and
-  replaces or removes that file, carrying the helm's nonzero order for that slot; its content is bounded per slot (1
-  MiB, equal to the supervisor reader's cap, and 4096 bytes) and never printed by `Debug`; it is answered by
-  `CredentialFileSynced` once applied, by `CredentialFileBehind` with the slot's last tried order (`tried`) when its
-  order is not above it (nothing written), by `CredentialFileReplaced` when a later-admitted helm connection has
-  delivered since (nothing written), or by an `Error`.
+- R-YRX91: `SyncCredentialFile` names a fixed slot (`agent_credentials` or `github_token`) with a nonzero per-slot order
+  and bounded content redacted in `Debug`, answered by `CredentialFileSynced`, `CredentialFileBehind`,
+  `CredentialFileReplaced`, or `Error` (bounds and semantics in detail).
 
 **Recipes**
 

@@ -121,10 +121,8 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
   list), identifying each solely by its tag; agent hosts live in a directory of their own that it never scans.
 - R-9Q4QD: Host sockets live in `<state dir>/hosts`, agent host sockets in `<state dir>/agents` (each mode 0700); a
   directory there of any other shape, owner or mode, or a symlink, is refused, never repaired.
-- R-9K9QQ: A missing socket directory means no hosts; one in a refused shape fails the scan before anything is
-  contacted. An agent host, reached by name rather than by scan, is held to the same check before every contact and
-  before its recorded first stage is fenced; a refusal leaves it unavailable, never gone: its runtime retries until the
-  directory passes again, and its cleanup and launch records wait for it.
+- R-9K9QQ: A missing socket directory means no hosts; a refused directory shape fails scans and blocks every agent-host
+  contact or first-stage fence, leaving the host unavailable (never gone) until the directory passes again (detail).
 - R-VAAC7: Live hosts answered with a tag this build reads, and the scan's connection becomes their owning connection;
   live means attributable, not adoptable.
 - R-2BWZ4: Unavailable hosts (may run, but cannot be used or attributed) are left alone: never orphans, their sockets

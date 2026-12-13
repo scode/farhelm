@@ -129,11 +129,9 @@ calls. The UI channel's wire types are in `crates/farhelm-proto/src/ui_channel.r
 - R-X1SRH: File-transfer JSON bodies are `farhelm_proto::file_transfers` types shared by helm and helm client.
 - R-P7EN8: Helm and UI share stable lowercase appearance words via `farhelm_proto::host_appearance`; reordering never
   reinterprets saved values and unknown words are refused at HTTP.
-- R-KRECB: All and only ordinary SSH hosts have choices (even all None), by catalog name, never value. Save replaces all
-  (recipe checks, unknown fields refused) if the required identity seen when choosing, even `null`, matches at commit.
-  Report delivery separately as confirmed for these choices, unconfirmed or failed with a reason (detail). Only
-  confirmation counts as sent. Failure never undoes the save. Treat `used_by_hosts` as untrusted (default empty). Any
-  host can have a delivery warning, also nested for environments.
+- R-KRECB: Only ordinary SSH hosts carry named credential choices; Save replaces all if the required opened identity
+  matches at commit, reporting delivery separately (only confirmation counts as sent, failures never undo saves);
+  `used_by_hosts` is untrusted and any host may carry a delivery warning (detail).
 
 ## Rules
 

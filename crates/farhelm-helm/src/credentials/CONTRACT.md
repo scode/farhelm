@@ -90,13 +90,9 @@ R-..." adds only what this module does past that product rule.
 
 **Host credential saves**
 
-- R-M6FBY: `PUT /api/hosts/{id}/credentials` replaces an ordinary SSH host's choices. Cap the body at 16 KiB and check
-  its shape before locking (fixed 400 on decode failure, including an omitted identity). The installation identity seen
-  when editing began (explicit null if unknown) must match the registry at commit or the save writes nothing (409). The
-  host write lock serializes the save with adoption through publication. Deliver outside the lock. Report delivery
-  separately. A failure leaves the choices saved and the reply gives the reason. Only confirmed delivery of this
-  selection counts as sent (R-KRECB). See detail for confirmation, validation, refusals (including 404 during Add) and
-  publication order.
+- R-M6FBY: `PUT /api/hosts/{id}/credentials` replaces an ordinary SSH host's choices (16 KiB cap, shape checked before
+  locking, 409 on installation-identity mismatch), serializing under the host write lock through publication, then
+  delivering outside the lock and reporting delivery separately (R-KRECB; refusals and order in detail).
 
 **When delivery runs**
 
@@ -104,11 +100,9 @@ R-..." adds only what this module does past that product rule.
   host's first pass writes or removes both files, removing both when nothing is selected), at credential replacement and
   at an ordinary SSH host's credentials save; Update relies on reconnection to apply recipe changes; failures are
   nonfatal warnings.
-- R-VFXDK: After Take over, drop the host's state-file stamps before delivery so it rewrites or removes both files. On
-  the local host send both removals instead. Bound each attempt by one command timeout. A failure, interruption or
-  timeout leaves the work pending for the next connection while this helm runs and the host stays added. Keep the
-  connection usable. Log failures and timeouts, and on managed hosts keep a warning until reconciliation succeeds. Local
-  failures stay log-only. See detail for worker replacement and retries on a connected host.
+- R-VFXDK: After Take over, clear state-file stamps before delivery (sending both removals on the local host), bounded
+  by one command timeout; failures keep the connection usable, stay pending for the next connection, and warn on managed
+  hosts (retries and worker replacement in detail).
 - R-2VEEA: The production delivery backend and payload are chosen before manager startup; provisioning, environment
   providers and the connection manager share one delivery object, which reaches ordinary SSH hosts over their supervisor
   connection.
@@ -126,11 +120,9 @@ R-..." adds only what this module does past that product rule.
 - R-XVWGW: The credential connect hook registers a counted lifetime lease before any await of its own or credential read
   and holds it, with the tunnel lease, through Connected and serving until Suspend or Remove drops both; every connected
   ordinary SSH host holds one, and deliveries use the newest live lease's client.
-- R-VWMFB: A replacement pushes to every active lease, hooks not yet Connected included, using the connection's
-  nonsecret selection snapshot. Pending recipe edits wait for a later connection. On ordinary SSH hosts, saves update
-  the snapshot in commit order under the host write lock. An older read cannot overwrite it. A replacement push re-reads
-  the stored choices under the delivery mutex and sends nothing if they no longer use the credential (ordering and
-  accepted gap in detail).
+- R-VWMFB: Credential replacements push to every active lease (including hooks not yet Connected) from its nonsecret
+  selection snapshot, updating ordinary SSH snapshots in commit order under the host write lock and re-reading stored
+  choices under the delivery mutex before sending (ordering and gap in detail).
 - R-MWEF5: A hook that has not loaded its binding reads the committed replacement itself or reports its own delivery
   failure; a skipped push does not supersede that warning.
 - R-B4ZQZ: Dropping the final lease cancels in-progress pushes before their next transport poll; a new lifetime gets a

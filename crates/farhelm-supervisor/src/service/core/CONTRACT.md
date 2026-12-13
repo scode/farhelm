@@ -65,10 +65,9 @@ admission decides is in this module's `INTERNALS.md`.
 
 - R-JB9SF: Plain Restart resumes the session's own conversation (exceptions in detail); the agent relay has no selector
   for a different conversation.
-- R-F9K19: `RestartOffer` is `resume` when the captured conversation can fill the resume command and, for old Grok, the
-  stored launch passes the compatibility check (R-SMPC8). For a directly integrated agent, it is `resume` when its
-  protocol's conversation was captured and its current run is not known to continue none (`direct_agent` R-A6JEC).
-  Otherwise it is `not_captured`, `no_conversation_reporting` or `no_resume_command` (meanings in detail).
+- R-F9K19: `RestartOffer` is `resume` when captured conversation fills the resume command (plus old-Grok R-SMPC8) or,
+  for a direct agent, its protocol captured a conversation and its run can continue (R-A6JEC); else `not_captured`,
+  `no_conversation_reporting`, or `no_resume_command` (detail).
 - R-28TJF: The `resume` offer keeps its spelling, because agents in running sessions read it.
 - R-8J5JV: A restart whose current offer is not `resume` is refused with a `Conflict` naming the reason, before anything
   is stopped (named Restart with bypasses the captured-target offer: R-RG0ME; a directly integrated agent's offer

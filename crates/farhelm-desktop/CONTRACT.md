@@ -66,11 +66,6 @@ tag = "permanent"
 reason = "stays in crates/farhelm-desktop/src"
 
 [[allowance]]
-file = "CONTRACT.md"
-kind = "summary"
-reason = "16 rule summaries come to 2.9 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
-
-[[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
 reason = "36 rule summaries come to 5.9 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
@@ -89,44 +84,37 @@ The user-facing promises are in the product parts this module implements; the bu
 
 **The local supervisor**
 
-- R-V1563: The local supervisor is a separate process: the app reuses one that answers (unless it is the app's own
-  outdated or wedged one) or starts it detached, and it outlives the app.
-- R-SY6RS: Nothing stops the app's supervisor when the app quits, refuses at startup or panics.
-- R-6DCDH: A reused (already running) supervisor keeps its existing environment, including the PATH it started with
-  (known gap).
-- R-QX8WX: The Mac app bundles no tmux, needs none, and hands its managed supervisor no tmux.
-- R-S96Z9: The app decides about, stops and starts its supervisor only under helm-token.lock, taken before it reads its
-  supervisor record; every writer and remover of that record, uninstall included, holds the same lock.
-- R-XRXV5: `FARHELM_DESKTOP_REOPENED` is for the reopened app alone: it is removed from the environment of the
-  supervisor the app starts (and so of every session) and of the next instance Restart to update opens.
+- R-V1563: Reuse an answering local supervisor (unless it is the app's own outdated/wedged one) or start one detached;
+  it outlives the app.
+- R-SY6RS: Nothing stops the app's supervisor on quit, startup refusal, or panic.
+- R-6DCDH: A reused supervisor keeps its existing environment, including PATH (known gap).
+- R-QX8WX: The Mac app bundles no tmux and hands its managed supervisor none.
+- R-S96Z9: Decide about, stop, and start the supervisor under helm-token.lock before reading its record; every
+  writer/remover (including uninstall) takes the same lock.
+- R-XRXV5: Strip `FARHELM_DESKTOP_REOPENED` from the started supervisor's environment and any Restart-to-update child.
 
 **Versions inside Farhelm.app**
 
-- R-KG9RG: In a bundle with `Contents/Versions/`, the app starts its supervisor from its own compiled version's folder
-  and refuses, never falling back to the forwarder, if that is missing; `FARHELM_DESKTOP_FARHELM` overrides the choice.
-- R-NZQBG: When the app chose `farhelm` from its own version folder, it holds that version's lock from before it probes
-  for or spawns a supervisor until it exits; a program named by `FARHELM_DESKTOP_FARHELM` is never held.
-- R-FAN2D: The app's version-lock descriptor is close-on-exec, so neither its supervisor nor the updater's installer
-  inherits it.
-- R-ZM3NP: A long-lived supervisor keeps its version's lock, so pruning keeps that version until the supervisor is
-  replaced.
-- R-GAM94: Startup refuses with one sentence when the app's own version is gone and the app does not reopen under
-  R-QN65Y, or when that version is still held exclusively after five seconds (missing-version wording in R-HYEXX).
-- R-HYEXX: A missing own version that does not reopen refuses with words chosen by the installation's record:
-  uninstalled, an interrupted install, or the plain sentence that keeps the installer's release marker (cases in
-  detail).
+- R-KG9RG: In a `Contents/Versions/` bundle, start the supervisor from the compiled version's folder (never falling back
+  to the forwarder); `FARHELM_DESKTOP_FARHELM` overrides.
+- R-NZQBG: Hold the version lock from before probing/spawning until exit when using the bundle's `farhelm`; never hold
+  it for `FARHELM_DESKTOP_FARHELM`.
+- R-FAN2D: Mark the version-lock descriptor close-on-exec so neither supervisor nor updater inherits it.
+- R-ZM3NP: A long-lived supervisor keeps its version lock so pruning preserves it until replaced.
+- R-GAM94: Startup refuses in one sentence if own version is gone (without R-QN65Y reopen) or still locked exclusively
+  after 5 s (wording in R-HYEXX).
+- R-HYEXX: Missing own version picks refusal wording from the installation record (cases in detail).
 
 **Startup output and inputs**
 
-- R-8A7GJ: Every pre-window desktop refusal prints one `farhelm-desktop: ...` stderr line and exits 1; on macOS it also
-  goes to Console and a critical alert.
-- R-9ZXFW: The app fills the embedded helm's `HelmArgs`: the payload directory from `FARHELM_HELM_PAYLOAD_DIR`, the
-  ensure-hosts file in agent builds only, and the devbuild flag from `FARHELM_DESKTOP_DEVBUILD=1`, which only
-  `scripts/devbuild-mac.sh` sets.
-- R-RAW9Z: `desktop.sock` (mode 0600) is the Linux app's second-launch socket, present only while the app runs; a second
-  launch hands its activation token through it and exits.
-- R-PZE0Q: The standing brick-test filename announcements-test.json in `FARHELM_ANNOUNCEMENTS_PATH` reserves the pending
-  announcement batch for the bell in that process.
+- R-8A7GJ: Pre-window desktop refusals print one `farhelm-desktop: ...` stderr line and exit 1 (plus Console and
+  critical alert on macOS).
+- R-9ZXFW: Fill embedded helm `HelmArgs` from `FARHELM_HELM_PAYLOAD_DIR`, ensure-hosts (agent builds only), and
+  `FARHELM_DESKTOP_DEVBUILD=1` (`scripts/devbuild-mac.sh` only).
+- R-RAW9Z: `desktop.sock` (0600) is the Linux second-launch socket, active only while running; second launches pass
+  their activation token and exit.
+- R-PZE0Q: Standing brick-test filename announcements-test.json in `FARHELM_ANNOUNCEMENTS_PATH` reserves the pending
+  announcement batch for the bell.
 
 ## Rules
 

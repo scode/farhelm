@@ -20,11 +20,9 @@ part.
 - R-3XDE5: Restart is offered only when Farhelm knows the agent type, has captured the conversation and can resume it;
   otherwise Restart is unavailable, never a fresh start or another command (only R-KFY26 runs a fresh command, see also
   R-X7AK4).
-- R-KFY26: When the transcript file Claude reported does not exist once the old agent has stopped, there is nothing to
-  preserve: Restart runs the session's start command (Restart with: the replacement launch's) and clears the capture
-  (R-XV9Y4), and nothing tells the user; this is the only case in which Farhelm runs a fresh command on Restart (see
-  also R-X7AK4). The check is skipped for a named restart and for a capture an older build stored as a bare ID
-  (R-D91AD), and a start command that fails the pre-stop checks makes the Restart resume unchecked (R-3NW63).
+- R-KFY26: When Claude's reported transcript file is missing after stop, Restart runs the start command and clears
+  capture silently (R-XV9Y4) — the only case Restart runs a fresh command (see R-X7AK4; named/bare-ID/pre-stop
+  exceptions in detail).
 - R-8NVQA: Restart is the only relaunch mechanism: the resume offered on an interrupted session is the same operation,
   and there is no fresh-restart variant.
 - R-1B2H0: Bash and Zsh sessions have no conversation to resume: their Restart actions are unavailable, and Replace
@@ -99,10 +97,9 @@ part.
 - R-XAP08: Cursor and OpenCode named starts do not gain a later plain Restart.
 - R-JY2D3: Unreliable heuristics such as correlating vendor files with a launch are not supported; checking the exact
   file a report names is verification, not identification.
-- R-S249S: A launch with no accepted report has no captured identity and cannot be restarted. Restart says why. Replace
-  starts the session over, or Replace with where plain Replace is unavailable (R-2RVX3). A fresh Claude start clears the
-  old capture (R-XV9Y4), so the same rule applies until it reports. For Grok and Antigravity (TUI) see detail for the
-  setup explanation and R-1DHJ0 for the old Grok exception.
+- R-S249S: A launch with no accepted report has no captured identity and refuses Restart (pointing to Replace / Replace
+  with, R-2RVX3), including after a fresh Claude start clears capture (R-XV9Y4; Grok/Antigravity notes and R-1DHJ0 in
+  detail).
 - R-SMPC8: Identities stored by earlier versions remain usable under the same per-type Resume rules, whatever their
   source. Old Grok additionally requires proof that unified Grok can reopen that conversation using the unchanged stored
   command and permissions.

@@ -32,14 +32,9 @@ an agent host. The rule titles double as the section names the crate's code cite
 
 - R-FNSZQ: An agent host owns one program on three plain pipes, journals its stdout and stderr in memory, and serves the
   journal and input to one client at a time over a unix socket; it does not interpret output.
-- R-6Z86Z: Version 1's lifecycle frames are the terminal host's byte for byte; no agent host version changes the frame
-  header, the fixed `Hello` or the `Error` layout, and the other lifecycle encodings are fixed for version 1; what
-  happens before a whole `Hello` is read and the version-1 stop exchange on a version-1 connection are frozen; a later
-  version changes only what it answers to a `Hello` offering it and what its own connections exchange, and an answer a
-  version-1 host could give keeps its version-1 meaning; every other kind lies in ranges reserved for the agent host,
-  which no terminal host kind uses; version 1 has no stop that only closes stdin, and `child_pid` is a sample, so a
-  fresh `Info` narrows the pid-reuse window but does not close it, and when to signal is the client's own cleanup rules'
-  business.
+- R-6Z86Z: Version 1's lifecycle frames match the terminal host byte for byte (frame header, `Hello`, `Error`, and
+  pre-`Hello`/v1 stop behavior are frozen); agent-host kinds stay in reserved ranges, v1 has no stdin-only stop, and
+  `child_pid` is a sample (versioning and signaling limits in detail).
 - R-02TNB: One output stream with one offset covers both pipes in the host's read order; a checkpoint is the client's
   opaque blob at an offset.
 
@@ -70,11 +65,9 @@ an agent host. The rule titles double as the section names the crate's code cite
 **Protocol**
 
 - R-WBBN6: Every message is one length-prefixed, kind-tagged frame with big-endian fields and strict decoding.
-- R-P9XSW: Connections negotiate with the terminal host's fixed `Hello`, which version 1 answers as terminal hosts do:
-  one client, `Busy` or take-over, a `Hello` read the same way in every version and answered in the offered version's
-  terms; the greeting is always accepted, silent peers hold bounded resources, a `Hello` offering version 1 with
-  take-over, then `Shutdown`, sent back to back and both received whole before the close, still end the host, and an
-  `Input` accepted from a closed connection follows everything that connection sent before it.
+- R-P9XSW: Connections negotiate with the terminal host's fixed `Hello` (one client, `Busy` or take-over, bounded silent
+  peers), answering in the offered version's terms; pipelined `Hello`+`Shutdown` and `Input` before close still apply in
+  order (detail).
 - R-R745N: Version 1's client messages are `Hello`, `Info`, `Read`, `Checkpoint`, `Input` and `Shutdown`.
 - R-BEYC2: Version 1's host messages and their fields, the `Error` codes and the checkpoint rejection reasons are fixed;
   an `InfoReply` reports the host's state when it acted on the `Info`.

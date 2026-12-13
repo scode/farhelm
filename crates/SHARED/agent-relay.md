@@ -93,11 +93,9 @@ agent-cli parts.
   create/clone/spawn, the YOLO rule.
 - R-QYJS7: The relay has its own doorway check (`validate_agent_verb`) with no REST counterpart; its refusals are
   relay-specific.
-- R-MT5QX: Before relaying an agent create, the supervisor relay checks only bounds and shape: the launch flags' JSON
-  plus any spawn `--parent` (64 KiB together), the host name (R-N51DP), template names (at most 64, each at most 128
-  bytes without control characters), the intent key (non-empty, at most 512 bytes, bounded on its own), a well-formed
-  `--conversation`, and no `--host` on a spawn. Before relaying a spawn it also refuses inheritance from a legacy
-  session or an inherited launch supplied without `--inherit-agent`. The helm decides whether it can launch.
+- R-MT5QX: Before relaying an agent create, the supervisor checks only bounds and shape (launch+parent 64 KiB, host
+  name, templates, intent key, `--conversation`, no `--host` on spawn) and refuses legacy/unflagged spawn inheritance;
+  the helm decides launchability (exact bounds in detail).
 - R-N51DP: The relay bounds an agent request's host name separately (non-empty, without control characters, at most 1024
   bytes), never against the create-field allowance, which covers only what a create carries (for an agent create, the
   launch flags' JSON plus any spawn `--parent`, R-MT5QX).

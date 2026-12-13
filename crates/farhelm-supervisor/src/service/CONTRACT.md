@@ -146,14 +146,9 @@ this module implements.
 
 **Managed credential files**
 
-- R-4FXJF: `SyncCredentialFile` is full-authority only, runs off the connection's reader, applies requests one at a time
-  across all connections, only from a declared helm connection (any other is refused `Unauthorized`) that no
-  later-admitted connection has delivered on since (else `CredentialFileReplaced`, nothing written, whenever it was
-  read; the fence never moves back, and a connection that never delivers fences nothing), and only when the helm's order
-  it carries is above the last order tried on its slot (else `CredentialFileBehind` with that order as `tried`, nothing
-  written; slots are ordered independently; order 0 is refused), installs only what the spawn path's own readers accept,
-  writes or removes only its slot's file, atomically and durably (mode 0600; removing an absent file is success), and
-  refuses with fixed text; neither its replies nor its logs ever carry the content.
+- R-4FXJF: `SyncCredentialFile` is full-authority and declared-helm only, serialized off the reader behind a monotonic
+  delivering-connection fence (`CredentialFileReplaced`) and per-slot nonzero order (`CredentialFileBehind`), writing or
+  removing only its slot atomically (0600) with fixed refusals and never logging or echoing content (detail).
 
 **Attachments**
 

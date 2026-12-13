@@ -14,20 +14,14 @@ and its named starts gain no later plain Restart (R-XAP08).
 - R-5Y3MN: For an explicit OpenCode model, Farhelm suggests seven `opencode/` Zen models (list in detail).
 - R-DZD9X: OpenCode's custom model accepts a bare Zen name (passed as `opencode/<model>`) or `opencode/<model>`; any
   other provider prefix is refused.
-- R-0G9ZE: For a newly composed launch with a chosen model, Farhelm supplies only the qualified model in
-  OPENCODE_CONFIG_CONTENT after any wrapper. OpenCode's children can inherit it. If that variable is already set, even
-  empty, Farhelm leaves it alone and exits before starting OpenCode, telling the user to leave Model blank or unset the
-  variable without printing its contents. Once the guard runs, a conflict or missing OpenCode leaves the created session
-  Exited. With Model blank Farhelm leaves the setting alone and uses the ordinary launch path. Farhelm edits neither
-  vendor files nor saved conversations. Copies keep the stored command, so an older one can still fail.
+- R-0G9ZE: For a newly composed launch with a chosen model, Farhelm sets only `OPENCODE_CONFIG_CONTENT` after any
+  wrapper and exits before starting OpenCode (without printing its value) if that variable is already set, leaving Model
+  blank on the ordinary path (guard/copy/inheritance details in detail).
 - R-Y8VWY: OpenCode offers no effort choices; its only permission is YOLO (also when omitted), compiled to `--auto`,
   which auto-approves permissions not explicitly denied.
-- R-G66Q2: On a host with an updated supervisor, every new OpenCode launch gets `--standalone` through `{farhelm_args}`
-  even with hooks off, including named starts, copies of older launch definitions and commands declaring OpenCode. Its
-  tool commands run under that session within the ordinary process cleanup limits. A command or wrapper must pass the
-  flag where OpenCode accepts it. An incompatible command, wrapper or OpenCode version outside the support window can
-  fail visibly. Farhelm neither probes the version nor retries without the flag. Legacy launches, running processes and
-  existing shared services keep their old behavior.
+- R-G66Q2: On an updated supervisor, every new OpenCode launch gets `--standalone` through `{farhelm_args}` even with
+  hooks off, without version probing or fallback retries; legacy launches and existing shared services keep old behavior
+  (scope and wrapper compatibility in detail).
 - R-ZMSBZ: OpenCode uses generic activity status with no hooks, conversation capture or resume, or waiting-state
   recognition.
 
@@ -55,6 +49,13 @@ test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::bare_opencode_names_sta
 
 ### R-0G9ZE: Choosing a model without replacing inherited settings
 
+For a newly composed launch with a chosen model, Farhelm supplies only the qualified model in `OPENCODE_CONFIG_CONTENT`
+after any wrapper, and OpenCode's children can inherit it. If that variable is already set (even empty), Farhelm leaves
+it alone and exits before starting OpenCode, telling the user to leave Model blank or unset the variable without
+printing its contents. Once the guard runs, a conflict or missing OpenCode leaves the created session Exited. With Model
+blank, Farhelm leaves the setting alone and uses the ordinary launch path. Farhelm edits neither vendor files nor saved
+conversations. Copies keep the stored command, so an older one can still fail.
+
 An inherited `OPENCODE_CONFIG_CONTENT` can hold explicit denials. Replacing it with the model alone could let OpenCode
 auto-approve those actions (R-Y8VWY). The check belongs on the target host because the login shell or wrapper can set
 the variable there.
@@ -73,6 +74,13 @@ enforced_by: test:crates/farhelm-helm/src/launches.rs::opencode_refuses_an_unsup
 test:crates/farhelm-helm/src/launches.rs::opencode_suggestions_compile_without_implicit_options
 
 ### R-G66Q2: Tool commands stay in the session that requested them
+
+On a host with an updated supervisor, every new OpenCode launch gets `--standalone` through `{farhelm_args}` even with
+hooks off, including named starts, copies of older launch definitions and commands declaring OpenCode. Its tool commands
+run under that session within the ordinary process cleanup limits. A command or wrapper must pass the flag where
+OpenCode accepts it; an incompatible command, wrapper or OpenCode version outside the support window can fail visibly.
+Farhelm neither probes the version nor retries without the flag. Legacy launches, running processes and existing shared
+services keep their old behavior.
 
 OpenCode 2.x can run commands through a shared background service. Stopping or deleting the session that started the
 service can then end another session's commands (R-XEDC6). With `--standalone`, Stop and Delete cover the session's own

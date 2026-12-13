@@ -44,10 +44,8 @@ CONTRACT.
   settle: earlier ones are left to a later start and to Delete, so a wedged one never holds a Restart up, and the held
   host's own is R-5S878's (a directly integrated agent's settle is R-BQ832's).
 - R-9QPBX: Restart never settles a tab's launch record, and its sweep spares tab-marked processes.
-- R-E956A: After the stop and before the generation claim, a terminal Restart reads the old host's history once its
-  runtime caught up and processed the exit (or after at most 5 s what it had processed), encoded on the blocking pool by
-  the old runtime (no seed: R-817Q5, R-KTME5); a directly integrated agent instead copies its runtime's transcript
-  before stopping and waits for nothing (R-KTME5).
+- R-E956A: Terminal Restart encodes scrollback after stop once caught up (or at 5 s) on the blocking pool (R-817Q5,
+  R-KTME5); direct agents copy their runtime's transcript before stopping with no wait (detail).
 - R-PDDWJ: Beyond R-TK73X, the new launch starts in a new host through the create's start, at the previous size, seeded
   (when there is a seed) with the old history fitted to `MAX_SNAPSHOT` by dropping the oldest.
 - R-5S878: Once the new launch is published, Restart ends the old host and, once its end is confirmed, removes its
@@ -76,10 +74,9 @@ CONTRACT.
 
 **Converging after a crash in a Restart**
 
-- R-HQJ57: For terminal hosts the next start converges from both generations' launch records, taking the newest earlier
-  recorded host only when the row's own generation has nothing and passing over only hosts found gone. For a directly
-  integrated agent awaiting confirmation without an address, reload and a keyed retry recover only a verified match for
-  the current launch (R-1PMHJ; rules in detail).
+- R-HQJ57: Terminal-host startups converge from both generations' launch records (taking newest earlier only if current
+  has none, skipping only gone hosts); unconfirmed direct-agent reload/retry recovers only a verified current-launch
+  match (R-1PMHJ; detail).
 - R-H2XE3: After a crash once the new host started, reload finds the new host by its tag and confirms it, and the old
   host is superseded.
 - R-SC37A: Every reload, after committing, ends each unclaimed live agent terminal host whose host row has a confirmed

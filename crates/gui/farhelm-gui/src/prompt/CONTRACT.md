@@ -86,10 +86,9 @@ never on what is current when the answer arrives.
 - R-GYPW2: An answer that can fail keeps its question open and all answers frozen until it reports (except R-PT006).
   Success closes the question. Failure shows the reason in the question and re-arms the answers.
 - R-TRBNN: The host remove confirmation stays up through its request and shows the helm's refusal.
-- R-VMEW7: A focused answer keeps focus while busy unless the user moves it. A retry takes a fresh press. After a
-  refusal, an inline question leaves focus where it is and a centered one moves it to Cancel unless the user has moved
-  on (R-HJR7J). Once the attempt has settled, Escape on the question dismisses it. A fresh Enter on Cancel dismisses the
-  question. On the refused answer it retries the action, and on another enabled answer it runs that answer's action.
+- R-VMEW7: A focused answer keeps focus while busy unless moved; after a refusal, inline questions keep focus and
+  centered ones move it to Cancel (R-HJR7J); once settled, Escape or fresh Enter on Cancel dismisses, and fresh Enter on
+  a refused or enabled answer retries or runs it (detail).
 - R-HJR7J: After a refusal a centered question moves focus to Cancel, inside the question, unless the user has moved on
   by the product's test: any key press or click inside Farhelm since the answer was pressed.
 - R-53Q3V: Presses on the busy question itself (including attempts to dismiss it) and macOS clicks that focus nothing

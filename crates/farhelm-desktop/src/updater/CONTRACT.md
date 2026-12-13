@@ -95,11 +95,6 @@ tag = "permanent"
 reason = "golden release served to the updater: signed SHA256SUMS and install.sh plus refusal variants"
 
 [[allowance]]
-file = "CONTRACT.md"
-kind = "summary"
-reason = "17 rule summaries come to 2.6 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
-
-[[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
 reason = "26 rule summaries come to 4.3 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
@@ -117,20 +112,18 @@ dialog belong to the GUI's desktop module.
 
 **What the updater is and where it runs**
 
-- R-V4RB9: The updater is native code in the desktop app's process with no helm part: no endpoint and no helm state; its
-  requests are the app's own reqwest calls.
-- R-PVVC8: The updater is active only for a release build running as the main program of `~/Applications/Farhelm.app`
-  whose bundle has `Contents/Versions/`.
-- R-K1TMQ: Outside the updater's gate nothing updater-related is registered in the window's context, and every surface
-  behaves as it does without an updater.
-- R-36BCY: Only an installed Mac app running a stable build provides the window with an upgrade highlights check.
+- R-V4RB9: The updater is native desktop code with no helm endpoint or state; its requests are the app's own reqwest
+  calls.
+- R-PVVC8: Active only for a release build running from `~/Applications/Farhelm.app` with `Contents/Versions/`.
+- R-K1TMQ: Outside the updater's gate nothing updater-related is registered in the window's context.
+- R-36BCY: Only an installed Mac app running a stable build provides an upgrade highlights check.
 
 **Published state**
 
-- R-0Z1WY: Only a user-started run, or an automatic run a user's request joined, publishes progress; an unjoined
-  automatic run does not, and may keep showing an earlier failure notice.
-- R-B4A43: The reinstall notice is held in memory only and lasts until a later check verifies and installs a release or
-  finds nothing newer, or Installed moves past the running version; network and HTTP failures never set it.
+- R-0Z1WY: Only a user-started run, or an automatic run a user joined, publishes progress; unjoined automatic runs do
+  not and may keep an earlier failure notice.
+- R-B4A43: The reinstall notice lives in memory until a later check installs, finds nothing newer, or Installed passes
+  the running version; network/HTTP failures never set it.
 - R-ZYV1J: A verification refusal creates no automatic inline failure notice; it sets the lasting reinstall warning
   instead.
 - R-74RJN: An app more than one release-key rotation behind sees the verification-failure reinstall notice (known gap).

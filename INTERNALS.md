@@ -103,10 +103,9 @@ where the reason is known; dated decisions and retired designs are in `spec-lore
 
 - R-3BX7G: Ask of every change: does it change what an older or newer helm or supervisor sends or accepts (messages,
   framing, the hello, the grid and direct-agent streams, stored launches)? If so, read the contracts in detail.
-- R-6D400: Ask of every change: does it change what a running terminal or agent host, its client tag, the client's hello
-  negotiation, adoption and replay, or a stored terminal snapshot or agent checkpoint means to a newer or older build?
-  If so, read `crates/terminal-host/SPEC.md` in full, and `crates/agent-host/CONTRACT.md` for an agent host or a change
-  to the terminal host's kinds or frames, and the contracts in detail.
+- R-6D400: If a change alters how running terminal or agent hosts, client tags, hello negotiation, adoption/replay, or
+  stored snapshots/checkpoints read across builds, read `crates/terminal-host/SPEC.md` (and
+  `crates/agent-host/CONTRACT.md` for agent hosts or shared frames) plus the contracts in detail.
 - R-RDJKN: Ask of every change: does it change what the app or helm fetches from get.farhelm.io or farhelm.io, or what
   the feedback endpoint accepts? If so, read the contracts in detail.
 - R-ZM4W8: Ask of every change: does it change what survives a restart, or what an older or newer build reads back (a
