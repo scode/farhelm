@@ -313,6 +313,20 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   repository path whose own routing does not reach that rule, and warn when a module's code uses another module it does
   not declare as a dependency. Follow-up from the `spec-manifest-routing` plan review (2026-12-13).
 
+- **Let Delete stop leftover earlier agent runs instead of refusing or telling the user to Restart first.** PR #5374 (in
+  `agent-run-cleanup`) added recorded earlier-run direct agent hosts to Delete's consent guard (`R-PEZB3`), creating a
+  UI deadlock when the displayed latest run shows Exited or Error while an earlier run from a botched Restart is still
+  alive: the app only knows about the latest run, so Delete keeps refusing and tells the user to Restart first (or
+  leaves the session undeletable from the app when Restart is unavailable). The maintainer decided (2026-12-13,
+  reviewing `agent-run-cleanup`) that Delete should stop unreachable leftover earlier runs automatically — treating a
+  half-started or leftover past agent the user never had a chance to interact with (or can no longer attach to) like a
+  leftover background job (`R-A4QZ1`) rather than requiring separate consent. Keep real fail-closed safety refusals
+  (foreign session tags, unreadable or corrupt launch records, unsafe socket directories), remove the
+  Restart-before-Delete workaround (`earlier_direct_run_alive`, `R-PEZB3`, and the earlier-run paragraph of `R-1P2ZG` in
+  `crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`), and note the exception in
+  `CONTRACT/destructive-consent.md` (`R-MSEN9`, `R-9BG71`). Check whether terminal hosts hit the same earlier-generation
+  deadlock in `agent_alive()` and align both if so.
+
 ## Near term
 
 - **Decide the testing bar for `agent-host` wire compatibility.** Running `agent-host` processes outlive Farhelm
