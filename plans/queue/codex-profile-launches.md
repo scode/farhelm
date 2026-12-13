@@ -547,3 +547,71 @@ Agreed implementation details for the executor:
      flags contain `-p` or `--profile`.
    - The plan's `## Release note` section has been updated to the maintainer's approved highlighted Breaking entry; keep
      the PR's changelog fragment (`releasing/changelog.d/`) consistent with it.
+
+## Blocked
+
+Blocked while landing on 2026-12-13 (claim 99608e).
+
+### Landing review: two kinds of Codex launch still run silently without Farhelm's profile
+
+**What this plan is.** Codex deprecated the `-c` command-line overrides Farhelm used for every Codex session, so this
+plan moves Farhelm's per-launch settings into a temporary per-session profile file that Farhelm writes into Codex's
+configuration folder (`$CODEX_HOME`, by default `.codex` in the home directory) and names with `--profile`. The profile
+carries the conversation hooks that let Farhelm follow and resume a conversation, the reasoning effort and workspace
+trust chosen in the launcher, a recipe's or host's custom API endpoint, and, for Guarded sessions, Guarded's approval
+and sandbox settings for conversations started later in the session (`/new`, `/clear`). Codex quietly ignores a profile
+name it finds no file for, so a profile written into the wrong folder means the session runs without any of these
+settings, with no sign of it.
+
+**What you decided.** When the executor blocked on this earlier (2026-12-13), you chose to have Farhelm ask Codex itself
+where its folder is, by running the session's own wrapper and `codex` once with `app-server` before the launch (the
+probe), so that a wrapper or `codex` script that points `CODEX_HOME` elsewhere still gets the profile; and, when Codex
+cannot be asked, to fall back to the login shell's folder and log a warning. You also chose to carry Guarded's settings
+in the profile.
+
+**What the landing review found.** Nothing is merged yet; main holds none of this plan. The stack is built, rebased onto
+current main and passes its checks. The spec-compliance review at landing found two cases the probe cannot fix, which
+the plan's specs and docs now describe as accepted gaps, but which no decision of yours covers:
+
+1. **A wrapper that runs Codex in a container or sandbox with its own Codex folder.** The probe runs inside the
+   container and answers correctly, but with a folder on the container's filesystem, while Farhelm writes the profile on
+   the host. If the host cannot write that path, the launch fails visibly. If it can (the same path often exists on the
+   host, such as `.codex` in the home directory), the profile lands in a host folder Codex never reads, and the session
+   runs without hooks, effort, trust or the custom endpoint, and, for a Guarded session, without Guarded's settings in
+   later conversations. The conversation the launch opens is still Guarded, because `--approve-for-me` (the Guarded
+   launch flag Farhelm passes to Codex) is on the command line. No warning is written. This is a regression: before this
+   plan such a wrapper received all these settings on the command line, so they worked inside the container. Such a user
+   has no supported way to get them back short of making the same folder visible at the same path on the host and inside
+   the container (for example by mounting it), which Farhelm does not set up.
+2. **A custom command launch that sets `CODEX_HOME` inline, or runs a program not named `codex` that uses a different
+   Codex folder.** Farhelm never reads a custom command's text, so the probe runs plain `codex` and answers the host's
+   folder. The session's own Codex then looks in another folder, and the session runs without the profile's settings,
+   again with no warning. Setting `CODEX_HOME` in the login shell instead (for a program that honours it) keeps them.
+
+The Codex, wrapper and custom-command docs pages already tell users to set `CODEX_HOME` in the login shell and say that
+these setups lose Farhelm's settings. Neither case can be detected in general: Farhelm cannot tell that a probed folder
+belongs to a container, and reading a custom command's text is something Farhelm deliberately never does.
+
+**The question.** Do you accept these two silent gaps as the plan's specs describe them?
+
+1. **Accept and document them (recommended).** Note your acceptance in the design record beside your earlier decision,
+   and name the container case in the release note's caveats next to the inline `CODEX_HOME` one (the docs pages already
+   cover both). No code change. Cost: container-wrapper users regress, silently losing conversation tracking, the chosen
+   effort and trust and any custom endpoint, and a Guarded session's later conversations follow the container's own
+   Codex settings; a custom command that sets `CODEX_HOME` inline loses the same settings.
+2. **Warn when a Codex session's conversation hooks never report.** Farhelm would note in the session (for example in
+   the details bar) when a Codex session that should report its conversation has not done so after its first prompt,
+   pointing at the login shell's `CODEX_HOME`. Cost: new detection and wording across the supervisor and the desktop,
+   more than this plan set out to build; it warns after the fact rather than fixing anything, it cannot tell these cases
+   apart from a hook that fails for other reasons, and its advice to set `CODEX_HOME` in the login shell does not help a
+   container-wrapper user.
+3. **Keep the old `-c` overrides for every wrapped launch and every custom command launch.** Farhelm cannot tell which
+   of these are affected, so it would have to be all of them. This fixes both gaps for as long as Codex still accepts
+   `-c`; the review found no announced removal date. Cost: those launches keep the deprecated flag you decided to drop,
+   two ways of carrying the same settings stay in the code, and these launches break outright when Codex removes `-c`.
+
+**Recommendation: option 1.** Option 3 is the only one that fixes the gaps, and only until Codex removes `-c`, at the
+price of keeping the mechanism you decided to retire for every wrapped and custom launch. Option 2 only warns, late and
+without telling the cause. Accepting the gaps does knowingly regress container-wrapper users; the Guarded part of that
+is limited to conversations started after the first one, the same kind of exception you already accepted when you agreed
+that a trusted project's own Codex settings may override what Farhelm's profile carries.
