@@ -5,9 +5,9 @@ Rules for changing the supervisor crate as a whole: the state directory it keeps
 
 ## Summary
 
-- R-A9FF3: The state directory's entries are listed in detail, with `<state_dir>/hosts/` and `<state_dir>/agents/` at
-  mode 0700 and each `<state_dir>/launch/` spec, `agent-credentials` and `github-token` at 0600; each entry's owner
-  documents its contents.
+- R-A9FF3: The supervisor's state-directory entries are inventoried in detail (each owned by its module), with
+  `<state_dir>/hosts/` and `<state_dir>/agents/` at mode 0700 and each `<state_dir>/launch/` spec, `agent-credentials`
+  and `github-token` at 0600.
 - R-4RH4T: Accepted gap: the state directory has no symlink TOCTOU hardening (create, chmod, lock, socket and sweep
   follow symlinks); revisit only if it moves somewhere group- or world-writable.
 
@@ -15,7 +15,7 @@ Rules for changing the supervisor crate as a whole: the state directory it keeps
 
 ### R-A9FF3: What the state directory holds
 
-Besides `supervisor.sock` (R-55NEN) and the store, the state directory holds:
+Besides `supervisor.sock` (R-55NEN) and the store, the supervisor keeps in the state directory:
 
 - `tmux.sock` and `tmux.conf`, only where an earlier release's private tmux server left them; they are removed at
   startup once that server is gone.
@@ -25,10 +25,26 @@ Besides `supervisor.sock` (R-55NEN) and the store, the state directory holds:
 - `<state_dir>/hook-log/<session>.log`, each session's hook diagnostics.
 - `<state_dir>/hook-reports/<session>/`, each session's waiting report files.
 - `<state_dir>/launch/`, holding one 0600 JSON spec per launch named `<session>.<generation>.json`, plus a `.status`
-  failure sentinel and an empty `.waypoint` that proves a scoped command reached its wrapper step.
+  failure sentinel, an empty `.waypoint` that proves a scoped command reached its wrapper step, a `.handoff` mark, the
+  session hold's `.held` and `.launched` marks for a launch in the Mac app's version layout, and a `.host` launch record
+  for a launch in a host; a terminal tab in a host leaves only its own record, `<session>.tab-<tab id>.host`.
 - `<state_dir>/agent-credentials` and `<state_dir>/github-token` (each mode 0600), Farhelm's managed launch credentials
   and GitHub token, present only once a helm has delivered them; they stay until a helm removes them (R-42X20, the
   agent-credentials shared contract).
+- `<state_dir>/supervisor.lock`, the state directory's lock, held by the running supervisor.
+- `<state_dir>/running-version`, the running record a session's version forwarder reads (R-271E8).
+- `<state_dir>/desktop-supervisor.json`, the record of a supervisor the desktop app started (`managed_supervisor`).
+- `<state_dir>/attachments/`, one directory per session's attachments (R-AR0S4).
+- `<state_dir>/integrations/`, the agent extensions Farhelm publishes for harnesses that load one.
+- `<state_dir>/spare-builds/`, the spare checkout builder's work.
+- `<state_dir>/container-launch/`, the creation fences (lock, ticket, initialization marker) of retired experimental
+  container sessions, which Delete takes before removing such a container.
+- `<state_dir>/checkout-preparation/`, a checkout preparation's state file and the lock beside it.
+- `<state_dir>/snapshots/`, only where an older build left it; it is deleted whole at startup.
+
+A helm or desktop app using the same directory keeps its own files there (among them `<state_dir>/helm.db`,
+`<state_dir>/helm-token.lock`, the desktop supervisor's `<state_dir>/supervisor.log` and its rotated `.1` (R-AC1JV), the
+desktop app's `desktop-*.json` and `<state_dir>/desktop.sock`), owned by those crates.
 
 The modes are constraints; the contents of each entry are its owning module's.
 

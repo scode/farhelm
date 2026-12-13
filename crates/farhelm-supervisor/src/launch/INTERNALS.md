@@ -17,12 +17,12 @@ error classification, how command text is filled and turned into one Bash line, 
 
 **Launch spec files**
 
-- R-SSCZG: A launch spec holds nothing the session's row does not already hold, except an agent-requested create's
-  initial prompt, of which the row keeps only a digest.
-- R-K3WHQ: Removing launch specs is tidiness, not a credential boundary; the shim, create, the startup sweep and Delete
-  remove them (list in detail).
-- R-39ZW1: The `.waypoint` follows the launch spec's generation cleanup and superseded-launch sweep; orphan waypoints
-  are removed too.
+- R-SSCZG: A launch spec holds nothing its row lacks but transient inputs: a create's prompt, a named start's or named
+  Restart with's argv, and the blocked-agent instruction.
+- R-K3WHQ: Removing launch specs is tidiness, not a credential boundary; the shim, create, startup sweep, settled-launch
+  cleanup and Delete remove them.
+- R-39ZW1: The `.waypoint` follows the launch spec's generation cleanup and superseded-launch sweep; orphan waypoints go
+  too.
 - R-65KE4: `LaunchSpec::browser_command` is optional with a serde default and holds the absolute session `farhelm` plus
   `agent open-url -- %s`.
 
@@ -83,10 +83,13 @@ test:crates/farhelm-supervisor/src/launch.rs::wrapped_launch_records_wrapper_exe
 
 ### R-SSCZG: What a launch spec holds
 
-A launch spec carries the agent's command line and the session credential. Apart from one thing, it holds nothing the
-session's own database row does not already hold, in the same private state directory, for the session's whole lifetime
-(the plaintext invocation, and the credential kept so a restart can inject the same one). The exception is an
-agent-requested create's initial prompt: the create appends it to the command line, while the row keeps only its digest.
+A launch spec carries the agent's command line and the session credential. Apart from one launch's transient inputs, it
+holds nothing the session's own database row does not already hold, in the same private state directory, for the
+session's whole lifetime (the plaintext invocation, and the credential kept so a restart can inject the same one): a
+create's initial prompt (appended to the command line; a keyed create's reservation binds it as R-NCDCD and R-KF45V say,
+an agent's keyed create keeping only its hash), a named start's or named Restart with's transient argv carrying the
+selected conversation, and the blocked-agent instruction a start passes (on the command line, or for Goose in the spec's
+own environment).
 
 enforced_by: review
 
@@ -95,11 +98,13 @@ enforced_by: review
 The shim unlinks its spec as soon as it has read it; creation removes it if the session never starts; the supervisor's
 startup sweep removes specs of sessions that do not exist and of launches a later generation superseded. A
 current-generation spec whose launch never reached the shim (a login shell that exited in its rc files, a reboot, or a
-stop before launch) may stay until the session is deleted, whichever path observed the outcome (startup reconciliation,
-the runtime observers, or Stop); Delete removes it.
+stop before launch) may otherwise stay until the session is deleted, whichever path observed the outcome (startup
+reconciliation, the runtime observers, or Stop); Delete removes it. Once the startup or periodic observers have recorded
+a launch's failure durably, settled-launch cleanup removes its spec with its other artifacts, keeping them whenever
+preserving the failure's evidence fails.
 
-Why: the session's database row already holds the same data in the same private directory for the session's lifetime
-(R-SSCZG).
+Why: apart from R-SSCZG's transient inputs, none of them a credential, the session's database row already holds the same
+data in the same private directory for the session's lifetime.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/launch.rs::consuming_a_spec_preserves_sibling_evidence_and_rejects_absence,

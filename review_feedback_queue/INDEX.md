@@ -515,10 +515,6 @@ consequences.
   checklist and the text input's module docs still describe the removed agent-login editor and Subscription mode, and
   cite deleted tests.
 
-- [`trailing-spec-text-supervisor-modules.md`](trailing-spec-text-supervisor-modules.md) — Supervisor module rules that
-  misstate the code or each other: incomplete lists (state directory, reload causes, undeletable sessions), stale
-  numbers, and summaries claiming more than the detail (about 14 items).
-
 - [`trailing-spec-text-helm-modules.md`](trailing-spec-text-helm-modules.md) — Helm module rules that misstate the code:
   incomplete lists of retries, host registration paths, REST replies and durable writes, and an outdated rule for
   proving an environment was deleted.

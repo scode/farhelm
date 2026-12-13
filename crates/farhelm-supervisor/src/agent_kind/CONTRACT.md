@@ -89,8 +89,9 @@ run. The map of where each per-harness answer lives is the module docs of
 - R-9YE65: Antigravity's `{antigravity:trusted-cwd}` is filled only in a structured Antigravity launch's trust option
   and stays literal in a command launch.
 - R-ZW5KV: Codex's `{farhelm_args}` always starts with `--no-daemon`, even when its hook is disabled or skipped.
-- R-FMHBT: Every spawn re-expands the stored `{farhelm_args}`, so an existing Codex session gains `--no-daemon` at its
-  next start, restart or resume; a running process keeps its old command.
+- R-FMHBT: Every spawn re-expands the stored `{farhelm_args}`, so an existing Codex agent session or declared-Codex
+  command session (excluding legacy sessions, R-89EZQ) gains `--no-daemon` at its next start, restart or resume; a
+  running process keeps its old command.
 - R-Y307A: A Goose resume carries no reporter argument, because Goose persists its reporter in the conversation;
   `FARHELM_GOOSE_REPORTER_ENABLED` switches that reporter through the environment, R-SRHNS's one named exception.
 - R-1555T: A custom agent uses the generic screen reader and gets no injected arguments or hook assets.
@@ -176,7 +177,7 @@ enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_no_daem
 
 ### R-FMHBT: Existing sessions gain the flag at their next spawn
 
-This covers an agent session and a command session that declared Codex.
+This covers an agent session and a command session that declared Codex, not a legacy session (R-89EZQ).
 
 enforced_by: review
 

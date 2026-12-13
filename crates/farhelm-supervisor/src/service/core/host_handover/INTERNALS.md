@@ -235,8 +235,10 @@ The record is settled as a retried create settles its own: the first stage waite
 signal; the socket looked at again while a forked second stage may still bind it. This is because a start its supervisor
 did not finish has its spec and may still bring the host up, during the scan or after it. Cost: nothing much for a first
 stage long gone and a missing socket file; the client's three-second refusal window for a socket file a killed host
-left; at worst, for a first stage that never finishes, about twenty seconds (its five-second wait, the verified signal's
-graces, a forked second stage's five-second wait). Every record is settled at once, so a reload pays only the slowest.
+left; at worst, for a first stage that never finishes, about twenty seconds normally (its five-second wait, the verified
+signal's graces, a forked second stage's five-second wait), up to about forty seconds when process-table reads stall
+(R-2BBXB) and up to about forty-eight seconds including the connect refusal window. Every record is settled at once, so
+a reload pays only the slowest.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::an_interrupted_tab_start_is_settled_and_adopted_at_restart
 

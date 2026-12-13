@@ -4994,8 +4994,9 @@ impl SessionStore {
                     // Relaunches that resume keep capture. A fresh Claude
                     // start, or a named start without reports, withdraws it
                     // below, in this same transaction.
-                    // The Codex pin and OMP launch-provenance
-                    // columns clear — they describe the launch, not the conversation, so a
+                    // The report pin (`codex_report_pin`, shared by every
+                    // pinned kind) and OMP launch-provenance columns clear —
+                    // they describe the launch, not the conversation, so a
                     // resume must not inherit them. Its hook flag clears for
                     // the same reason: the new spawn decides injection afresh.
                     tx.execute(

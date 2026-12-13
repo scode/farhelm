@@ -97,9 +97,11 @@ maps them onto replies.
   session from idle or waiting to working, or from idle or working to waiting.
 - R-89R2Z: Both sides of a work-start transition are readings of the same run; the first informative sample is only a
   baseline, and a "can't tell" sample keeps it.
-- R-5TQY9: A new session's work-start key starts at its creation time in milliseconds.
-- R-E9Y4G: Work-start keys are epoch milliseconds allocated monotonically per supervisor, seeded from the greatest
-  loaded key; each start reserves `max(now_ms, previous + 1)`, saturating.
+- R-5TQY9: A new session's work-start key starts at its whole-second creation time in milliseconds and raises the
+  allocator floor rather than reserving monotonically.
+- R-E9Y4G: Observed work-start burst keys are epoch milliseconds allocated monotonically per supervisor, seeded from the
+  greatest loaded key and raised by creation keys (R-5TQY9); each observed burst reserves `max(now_ms, previous + 1)`,
+  saturating.
 - R-P5TXB: Across supervisors work-start order rests only on wall clocks and the helm's tie-breakers; no distributed
   causality is claimed (accepted).
 - R-AY3K9: Rename shares the sampler state and work-start key; an explicit restart keeps the accepted work-start history
@@ -398,12 +400,16 @@ review
 
 ### R-5TQY9: A new session's work-start key
 
+A new session starts with `created_at * 1000` (saturating) and raises the supervisor's work-start allocator floor to at
+least that value, rather than allocating a monotonic burst key.
+
 enforced_by: review
 
 ### R-E9Y4G: Work-start keys are monotonic per supervisor
 
-The key is milliseconds since the epoch, but allocation is supervisor-local monotonic state rather than a bare clock
-read: startup seeds it to the greatest effective key across every loaded row, ended rows included, and a start reserves
+The key is milliseconds since the epoch, and observed work-start bursts allocate from supervisor-local monotonic state
+rather than a bare clock read: startup seeds it to the greatest effective key across every loaded row (ended rows
+included), new sessions raise the floor with their creation key (R-5TQY9), and each observed burst reserves
 `max(now_ms, previous + 1)` with saturation.
 
 Why: this orders same-millisecond bursts and survives a backward clock step on one supervisor.
