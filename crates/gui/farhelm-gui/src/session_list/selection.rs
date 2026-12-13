@@ -29,13 +29,13 @@
 //!   (`POST /api/sessions/{id}/attention`, `switch`), which clears a blocked mark its agent left (R-KAMR0).
 //!   An automatic choice never says so: the session opening under the user is not evidence they looked at it. Nor does
 //!   a launch or a Replace opening its new session, which no agent can have marked yet. Choosing a session that does
-//!   not read as waiting sends nothing, so ordinary switching costs no traffic; a waiting session's switch still goes,
-//!   even when it is the session already open, since the user chose it again. The same signal withdraws the session's
-//!   ntfy alert during its grace period, and a switch to a session that does not read as waiting would have nothing to
-//!   withdraw: an alert is pending only for a session that is waiting or blocked, both of which read as waiting here,
-//!   and attention before an alert began does not withdraw it anyway (R-Q43TG). A row that has not yet
-//!   caught up with a wait the helm already saw is the one gap, and the pane's interaction signal covers it once the
-//!   row reads as waiting (`session_pane`, "Interaction is attention").
+//!   not read as waiting sends nothing, so ordinary switching costs no traffic (R-B7W3Y); a waiting session's switch
+//!   still goes, even when it is the session already open, since the user chose it again. The same signal withdraws
+//!   the session's ntfy alert during its grace period (R-8XZ82). A row that has not yet caught up with a wait or a
+//!   blocked mark the helm already holds is an accepted gap (R-B7W3Y): the switch sends nothing, so it neither clears
+//!   the mark nor withdraws the alert. Once the row catches up, terminal input (R-X79PX) or another switch clears the
+//!   mark, and the pane's interaction signal withdraws a pending alert (`session_pane`, "Interaction is attention") but
+//!   never clears a mark (R-7MAKJ).
 //! - **Only the user's choice takes focus.** A click on a row ([`choose`]) hands the session and the click's mark to
 //!   the pane, whose terminal for that session then takes focus, also when the session was already open (R-CAC7H). An
 //!   automatic choice ([`open_automatically`]) does not: its terminal only becomes home, and takes focus only when

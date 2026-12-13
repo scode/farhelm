@@ -53944,3 +53944,31 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `srvvzlnttolsuusskmyonuwswmkupkyr`, bookmark
   `plan/notifications-and-activity-status/05-notify-abort-stores-mark`,
   [#5439](https://github.com/scode/farhelm/pull/5439/changes).
+
+## trailing-switch-before-row-update-sends-no-attention.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed in current code on main (04a8d5a6). `selection::switch_to`
+  (`crates/gui/farhelm-gui/src/session_list/selection.rs:325-343`) sends `SessionAttention::Switch` only when
+  `reads_waiting` is true on the app's local store row (or quick-switcher row). During the helm-to-app push window after
+  the helm sees a wait or records a blocked mark, the user's switch qualifies under `R-KAMR0`
+  (`CONTRACT/session-status-row.md:574-575`), `R-8XZ82` (`CONTRACT/notifications-alerts.md:250-252`), and `R-Q43TG`
+  (`CONTRACT/notifications-alerts.md:57`), yet the desktop app drops the signal. Module rule `R-B7W3Y`
+  (`crates/gui/farhelm-gui/src/session_list/CONTRACT.md:189-198`) requires the waiting gate on the unsound rationale
+  that a switch to a non-waiting row "would withdraw nothing", without accepting the propagation gap. The
+  `selection.rs:36-38` comment claims the pane's `interaction` signal covers it, but `interaction` requires further
+  input after the row catches up and never clears a blocked mark (`crates/farhelm-helm/src/attention.rs:76`). Practical
+  helm-to-app push latency under load is unverified.
+- Decision: Accepted Q3 per-item recommendation (`fix spec`: On a local desktop-to-helm connection the propagation
+  window is normally tiny, so documenting it as an accepted gap preserves zero traffic on ordinary switches with minimal
+  work—though always sending the switch signal is also simple if you prefer to close the gap completely.) on the
+  2026-12-12 triage page (submission 1).
+- Completion criteria: If `fix spec`: update `R-B7W3Y` (`crates/gui/farhelm-gui/src/session_list/CONTRACT.md`) to
+  replace the unsound "would withdraw nothing" rationale with an explicit accepted gap for switches during the
+  helm-to-app row-update propagation window, and correct the `selection.rs` comment about interaction clearing blocked
+  marks. If `fix spec+code`: remove the `reads_waiting` gate in `selection::switch_to` so every user switch in an active
+  window sends `SessionAttention::Switch`, update `R-B7W3Y` accordingly, and add a test covering a switch before the row
+  reads waiting. Remove the feedback file and its index entry.
+- Execution: Fixed as decided (`fix spec`). Change `mmlkupowokntourxnnukzlqwprzootlr`, bookmark
+  `plan/notifications-and-activity-status/06-switch-before-row-update`,
+  [#5441](https://github.com/scode/farhelm/pull/5441/changes).

@@ -1,7 +1,7 @@
 +++
 summary = "The sidebar's session list and host rail: rows, status marks, selection, filters, marking and bulk actions, pins and groups, hold, quick switcher, attention list, the row operations (Stop, Restart, Replace, Delete, environment Delete, rename), and checkout trash (the header's Trash button and cue, archive reads, the Trash dialog)."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
-wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor/src/service/status"]
+wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor/src/service/status"]
 implements = ["session-list","session-status-row","direct-agents","session-view","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","session-identity","checkouts-trash","hosts-ui","desktop-chrome-and-ui","environments-sandbox-sessions","environments-containers","environments-credentials","settings-and-preferences","keyboard-focus","templates-quick-launch","launch-agent-options","launcher-flow","harness-custom","notifications-alerts","notifications-notices","security","harness-cursor","harness-grok","helm-connection","tensorlake-hosts","durability-and-upgrades"]
 
 [[owns]]
@@ -83,7 +83,7 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   attention-signal checks (list in detail); lifecycle guards (Restart's working question R-ZHVGQ, Replace, Delete,
   Suspend) read the raw supervisor status, so a blocked mark never counts there.
 - R-B7W3Y: The `switch` signal is sent only from the user's own switch, only while the window is active, and only for a
-  row that reads as waiting; it is best effort on the UI channel's unordered lane.
+  row that reads as waiting; it is best effort on the UI channel's unordered lane (accepted propagation gap in detail).
 - R-Y97EV: When a session's locality is unknown, its row's host-mark slot stays blank.
 
 **Attention list**
@@ -200,8 +200,15 @@ pick; never an automatic choice, or a launch or Replace opening its new session.
 `ticker::is_active` says so. Ordinary switching therefore sends nothing. The signal is an ordinary router command (no
 typed command API), best effort like the seen mark.
 
-Why: A switch to a row that does not read as waiting would withdraw nothing: an alert is held only for a waiting or
-blocked session, and awareness before an alert's start does not count.
+Why: Keeping ordinary switches silent avoids attention traffic on every row click when nothing is waiting or blocked.
+
+Accepted gap: If the user switches to a session after the helm has observed a wait or recorded a blocked mark, but
+before the pushed row update reaches the desktop app, the row does not yet read as waiting locally and no `switch`
+signal is sent. On the local desktop-to-helm loopback link that propagation window is normally small, and accepting it
+avoids sending attention traffic on every ordinary switch. A quick switcher pick of a session the store holds no row for
+(filtered out of the sidebar's query or cut by its cap) is judged by the switcher's own listing, read once when it
+opened (R-GKGJR), so there the window runs from that read to the pick. Once the row catches up, later terminal input or
+another switch clears the blocked mark, and pane interaction withdraws a pending ntfy alert.
 
 enforced_by: test:blocked_tests.rs::the_users_switch_to_a_blocked_session_tells_the_helm,
 test:blocked_tests.rs::no_attention_from_an_inactive_window_or_an_automatic_choice,

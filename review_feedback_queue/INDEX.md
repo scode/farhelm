@@ -316,10 +316,6 @@ consequences.
   tooling: a failed bulk Restart/Replace release-notes shot leaves sessions marked, so later shots can be captured with
   a stray marked bar.
 
-- [`trailing-switch-before-row-update-sends-no-attention.md`](trailing-switch-before-row-update-sends-no-attention.md) —
-  Switching to a session in the moment after it started waiting or reported blocked, before the app's row shows it,
-  tells the helm nothing, so the mark stays and the pending ntfy alert is not withdrawn (R-8XZ82, R-KAMR0).
-
 - [`trailing-waiting-alert-attention-counted-from-listing.md`](trailing-waiting-alert-attention-counted-from-listing.md)
   — R-Q43TG says attention counts from the moment the wait began, but the helm counts it only from when it processed the
   first listing that showed the wait, up to about 30 s later on a busy host, so earlier input does not withdraw the

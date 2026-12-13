@@ -42,6 +42,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   with every row reachable by scrolling, so assistive technology and the test bridge see only those rows, settling the
   open question between P0285.1 (the client renders the whole list) and I0086.1, I0086.3 (virtualized rows); source:
   resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-13 (R-B7W3Y): the switch signal keeps its waiting gate; its earlier reason, that a switch to a row not reading
+  as waiting would withdraw nothing, was wrong for a row that has not yet received a wait or blocked mark the helm
+  already holds, and that window is now an accepted gap (for a quick switcher pick judged by the switcher's own listing,
+  it runs from the switcher's read to the pick); rejected: dropping the gate so every switch sends; source: the
+  maintainer's triage decision (`fix spec`) of 2026-12-12 on `trailing-switch-before-row-update-sends-no-attention.md`,
+  carried out by the `notifications-and-activity-status` plan
 
 ## Rule moves
 
