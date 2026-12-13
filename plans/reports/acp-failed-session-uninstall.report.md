@@ -171,3 +171,90 @@ declaration on the supervisor's core. That declaration changed the rules to cove
 final code and specs, and it came back clean: nothing to fix and nothing needing you. So the specs were reviewed and
 corrected after the first two passes, and reviewed clean at the final revision. The only change after the third pass was
 the changelog curation note mentioned above.
+
+### Landing
+
+#### What landed with it
+
+This plan was the only one in its round. Since its stack was based, main gained no code. It gained documentation and
+spec text only:
+
+- two consent rule wordings aligned with shipped behavior: what Delete does with processes that kept running after the
+  hangup signal once a session shows its agent ended, and what a refused Restart leaves behind;
+- an accepted gap in the desktop app's direct-agent rules about a prompt held behind an unfinished `/clear`;
+- new "Plan decisions to revisit" entries in TODO.md.
+
+An independent review read main's changes against this plan and found no interaction. The one that touches it agrees
+with it: once a stopped, failed Antigravity session shows its agent ended, a Delete with ended-agent consent also kills
+any process that kept running after the hangup signal, as it does for any ended session.
+
+The rebase conflicted only in the product spec's change history, where both sides had added an entry with the same date
+to its consent section. The resolution keeps both. The PR's own changed lines are identical before and after the rebase.
+
+#### Fixes made at landing
+
+The spec-compliance review asked for three text fixes. None changes what the app does, and each brings text in line with
+unchanged code and rules, so they were closed locally without another review pass:
+
+- The helm's comment on Uninstall's session check said that when Farhelm cannot read a failed agent's background
+  process, or has stopped trusting its connection to it for good, "Delete is the way out". For a background process
+  started by a newer Farhelm, or one Farhelm cannot tie to the session, the supervisor refuses Delete too. The comment
+  now says such a session stays counted after a Stop, and that when Farhelm has given up on the process for good, Stop's
+  refusal names whatever way out exists.
+- The protocol rule on the Delete guard said every terminal session's Error "reads as not ended". The code counts a
+  terminal agent's Error as ended, as the same paragraph's last sentence says. The sentence now says that an Error on a
+  terminal session never reports whether its agent has ended (that report is only for directly integrated agents), and
+  always counts as ended.
+- The supervisor's direct-agent rule gave two opposite answers for an agent whose background process was already gone
+  before Farhelm read any of its state. The sibling rules, the code and the tests all count the agent as ended then, and
+  the wording now says so.
+
+#### Review
+
+The spec-compliance review ran in three parts on the rebased stack. The rule changes match the wording you approved at
+planning (the same-run proof for a failed direct agent's Stop, Delete and Replace, and Replace's known gap), and the
+other rule edits follow from that approval. None needs your approval.
+
+The first reviewer of the part that also reviews the change as a whole had its working context condensed mid-review and
+did not re-read the rules afterwards, so its review counted as incomplete. A fresh reviewer redid that part and found
+nothing to fix. The incomplete review's one finding, the terminal-session sentence above, was checked against the code
+and fixed anyway. The other two fixes came from the other two parts. None of the three fixes was reviewed again.
+
+#### Things the report should now say differently
+
+- The report says that when Farhelm cannot read a failed agent's background process, or has stopped trusting its
+  connection to it for good, "Delete is the way past it". That holds only for some of those cases. When the agent's
+  background process was started by a newer Farhelm, or Farhelm cannot tie that process to the session, Delete is
+  refused too. Stop's refusal then tells the user to update Farhelm on that machine, or says that Farhelm will leave the
+  process running. So the suggested follow-up of adding "or delete them" to Uninstall's refusal would be wrong for those
+  cases. If it is taken up, the refusal should point at the session's own Stop refusal instead.
+- Apart from that, nothing in the report became untrue. Its checks still cover the merged code, as the checks below
+  explain.
+
+#### Checks
+
+Since the stack was based, main gained only Markdown files, and the landing fixes changed only a code comment and rule
+text. So no runtime test ran at landing. The executor's runs still cover the merged code:
+
+- the supervisor's direct-agent, status, handler and direct runtime unit tests: run `9d37e0af`;
+- the protocol crate's tests, and the helm's Uninstall, sessions, agent-request, session-cache and aggregate tests: run
+  `d7e960e9`;
+- the desktop app's session list, Replace with and session header tests: run `c6de331b`;
+- the helm's agent-delete guard test, and the app's bulk start and sounds tests: run `b93ffc87`;
+- every end-to-end test of direct agents' sessions and of launches that failed before starting: run `1d77f968`;
+- clippy (it shows only the failure main already has, the unused notification-settings save in the helm), and the docs
+  website build.
+
+Locally, on the rebased tip before and after the landing fixes:
+
+- `python3 -B scripts/spec-for check`: 5 errors and 238 warnings. The warnings match main's count, and the fixes added
+  none. All 5 errors were already on main before this plan: rule IDs cited in TODO.md and in another queued plan's
+  Decisions that only that plan's unmerged PRs define. This plan adds no error.
+- `cargo fmt --all -- --check`: clean.
+- `dprint check` on the changed Markdown, MDX and TOML files: clean.
+- `python3 releasing/check-changelog.py format`: clean.
+- `python3 -B scripts/check-test-sleeps.py`: no unexplained test delays.
+- `python3 scripts/check-agents-md.py`: 0 errors.
+
+Skipped: clippy and builds after the landing fixes, since they changed only a doc comment. The full workspace battery
+was skipped for the reasons the report gives. Hosted CI runs only on demand and was not run.
