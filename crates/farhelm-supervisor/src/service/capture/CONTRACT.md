@@ -85,8 +85,9 @@ accepted report (R-H4XZZ); this module is where reports are accepted. The user-f
 
 **Per-launch hooks**
 
-- R-32V9K: Per-launch hooks write nothing to Claude's or Codex's configuration homes, leave no trust state and cannot
-  outlive the process.
+- R-32V9K: Per-launch hooks write nothing to Claude's configuration home, and nothing to Codex's beyond its temporary
+  per-session profile file (R-T7RS3); they leave no trust state outside that file, and only that file can outlive the
+  process.
 - R-G0FD4: Sessions launched before Stop was injected keep their old argv until relaunch: a Codex pending clear cannot
   be confirmed, and Claude's correction waits for another SessionStart (accepted).
 - R-CB872: For Grok's and Antigravity's hook files, the session hint and Restart wording use the per-generation setup
@@ -94,7 +95,8 @@ accepted report (R-H4XZZ); this module is where reports are accepted. The user-f
   makes a launch with a resume command eligible for Restart at once, subject to the old Grok compatibility check
   (R-F9K19).
 - R-6K6BY: The helm resolves the blocked-agent instruction from its ntfy settings at each create and Restart and sends
-  it as `extra_instructions`; it is never stored or fingerprinted.
+  it as `extra_instructions`; it is never stored with the session or fingerprinted (Codex's per-launch profile carries
+  it for that one launch, R-T7RS3).
 
 **The offer gate**
 
@@ -194,10 +196,10 @@ test:crates/farhelm-supervisor/src/service/core.rs::omp_report_with_an_unverifia
 
 The surface is `farhelm internal hook --vendor <adapter>`, with or without `--announce` (and, beside it,
 `--extra-instructions <text>`), and for Muse also `--session-id` and `--supervisor-socket` (which name the session and
-its supervisor even when Muse scrubs the hook's environment), as injected into Claude's `--settings`, Codex's
-`-c hooks.…` overrides and Muse's `-c hooks=…` (R-YD5T9), and as the user installs it for Grok and Antigravity. The
-durable rule is every hook command line a session holds; the list grows with the harnesses. It is part of what running
-sessions hold across versions (`SHARED/running-sessions.md`).
+its supervisor even when Muse scrubs the hook's environment), as injected into Claude's `--settings`, Codex's per-launch
+profile (`hooks.…`; `-c hooks.…` overrides in a legacy session) and Muse's `-c hooks=…` (R-YD5T9), and as the user
+installs it for Grok and Antigravity. The durable rule is every hook command line a session holds; the list grows with
+the harnesses. It is part of what running sessions hold across versions (`SHARED/running-sessions.md`).
 
 enforced_by: review
 
@@ -225,8 +227,12 @@ enforced_by: test:crates/farhelm-supervisor/src/hook_report.rs::the_report_file_
 ### R-32V9K: Per-launch hooks leave nothing behind
 
 Beyond R-TMZS8 (a hook passed on the command line for one launch writes nothing the vendor owns): nothing is written to
-~/.claude or to Codex's active configuration home (`$CODEX_HOME` when set, ~/.codex otherwise), and the flags cannot
-outlive the process they were passed to.
+~/.claude, and the flags cannot outlive the process they were passed to. Codex's active configuration home (the one
+Codex reports when the launch asks it, with no fallback: a launch Codex cannot be asked about fails (R-T7RS3); asking
+runs Codex, which keeps its own state files there as the session does) gets only the launch's own per-session profile
+file, which carries its hooks, and any workspace trust the launch selected, because Codex's command-line overrides for
+them are deprecated: it outlives the process until a failed launch's unwind, a Restart or a Delete unlinks it,
+best-effort, and a crash can leave it behind (R-T7RS3).
 
 Why: this keeps the rule against changing agent configuration (R-AHMF8) intact rather than merely bent.
 
@@ -252,7 +258,9 @@ test:crates/gui/farhelm-gui/src/session_list/restart.rs::restart_hover_explains_
 
 Beyond R-ZWYMS (the instruction applies at start and Restart and is never stored with a session): the blocked-agent
 instruction is sent as `extra_instructions` on `CreateSession` and `RestartSession` (protocol 94), and since it is not
-fingerprinted a retried create uses the retry's value. Delivery is R-E8CAF's.
+fingerprinted a retried create uses the retry's value. Delivery is R-E8CAF's. "Never stored" means the session's stored
+record: Codex's per-launch profile (R-T7RS3) carries the instruction for that launch only, and each Restart writes a new
+one from the value it was sent.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::a_retry_takes_its_own_extra_instructions_and_is_not_refused_for_them

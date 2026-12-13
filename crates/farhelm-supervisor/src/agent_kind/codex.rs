@@ -6,7 +6,8 @@ use serde_json::Value;
 use std::path::Path;
 
 use super::{
-    MAX_LOCATOR_BYTES, MAX_SESSION_PATH_BYTES, RECORD_PREFIX_BYTES, is_plausible_conversation_id,
+    ConfigOverrides, MAX_LOCATOR_BYTES, MAX_SESSION_PATH_BYTES, RECORD_PREFIX_BYTES, hook_command,
+    is_plausible_conversation_id, resolve_trust_directory, toml_basic_string,
 };
 
 use farhelm_proto::conversation::CODEX_LOCATOR_PREFIX as PREFIX;
@@ -332,6 +333,231 @@ fn codex_invocation_configures_hooks(argv: &[String]) -> bool {
         }
     }
     false
+}
+
+// ---- Per-launch profile ----
+//
+// Codex 0.177 deprecated the `-c key=value` overrides Farhelm used to steer each launch. A launch now names a
+// profile instead (`--profile <name>`), which Codex layers from `$CODEX_HOME/<name>.config.toml` on top of the
+// user's own configuration. Farhelm writes that file per launch through the launch shim (`LaunchSpec::profile`), into
+// the home Codex reports when asked (`home_probe`), so the user's `config.toml` is never edited (the file's lifecycle
+// is R-T7RS3; the launch module unlinks it, R-1C96D). Only the settings Codex used to get through `-c` move into the
+// file; `--no-daemon` and the hook flags stay on argv.
+
+/// The environment variable naming Codex's configuration home, read from the session's login shell by the shim only
+/// for a profile that carries no probe (`home_probe`), which today means a launch spec written before the probe
+/// existed. A profile with a probe never reads it: a probe that gets no answer fails the launch instead.
+pub(super) const HOME_ENV: &str = "CODEX_HOME";
+
+/// Codex's configuration home relative to `$HOME` when `CODEX_HOME` is unset or empty, as Codex itself resolves it.
+pub(super) const HOME_FALLBACK: &str = ".codex";
+
+/// The profile name for one launch generation of one session: `farhelm-<session>-<generation>`.
+///
+/// Farhelm-named so a user browsing `$CODEX_HOME` can tell whose file it is, and per generation so a Restart's new
+/// file never shares a path with the predecessor's file that the Restart unlinks. Codex 0.177.1 accepts letters,
+/// digits, hyphens and underscores in a `--profile` name and refuses a dotted one, which a session id (a UUID) and a
+/// generation number never produce.
+pub(super) fn profile_name(session_id: &str, generation: i64) -> String {
+    format!("farhelm-{session_id}-{generation}")
+}
+
+/// The file Codex reads for profile `name`, relative to its configuration home.
+fn profile_file_name(name: &str) -> String {
+    format!("{name}.config.toml")
+}
+
+/// The profile file's leading comment, so a user who finds a leftover knows what it is and that deleting it is safe.
+const PROFILE_HEADER: &str = "# Written by Farhelm for one Codex session launch. Farhelm deletes it when the session \
+     is restarted or deleted;\n# a file left behind by a crash is safe to delete.\n";
+
+/// The per-launch profile carrying `lines` (top-level TOML key/value lines), or `None` when there are none, so a
+/// launch with nothing to override names no profile and writes no file.
+///
+/// Every line is a top-level dotted key or inline table rather than a `[table]` section, so the lines compose in any
+/// order without one section swallowing the keys after it.
+pub(super) fn profile(
+    session_id: &str,
+    generation: i64,
+    lines: &[String],
+) -> Option<(String, crate::launch::LaunchProfile)> {
+    if lines.is_empty() {
+        return None;
+    }
+    let name = profile_name(session_id, generation);
+    let mut contents = PROFILE_HEADER.to_string();
+    for line in lines {
+        contents.push_str(line);
+        contents.push('\n');
+    }
+    let profile = crate::launch::LaunchProfile {
+        home_env: HOME_ENV.to_string(),
+        home_fallback: HOME_FALLBACK.to_string(),
+        file_name: profile_file_name(&name),
+        contents,
+        // The launch composition fills this from `home_probe`, once it knows
+        // the command the probe has to run.
+        home_probe: None,
+    };
+    Some((name, profile))
+}
+
+/// How the launch asks Codex itself which configuration home it will read, so the profile lands there
+/// (`launch::HomeProbe` has the generic mechanism and its bounds).
+///
+/// Why ask at all: the profile only works in the exact home Codex resolves. Codex refuses an absolute path in
+/// `--profile`, so the file cannot be named from somewhere else, and it silently ignores a profile name it finds no
+/// file for, so a file in the wrong home starts a session without its hooks, effort, trust or endpoint and nothing
+/// says so. The login shell's `CODEX_HOME` (or `~/.codex`) is not always that home: a Farhelm wrapper prefix such as
+/// `env CODEX_HOME=…`, or a `codex` wrapper script or binary earlier on `PATH`, can change it after the login shell,
+/// and the shim cannot see either.
+///
+/// Why this command: `codex app-server --listen stdio://` starts an ephemeral app server that speaks JSON-RPC on stdio.
+/// It runs no model and needs no login to answer `initialize`, whose reply carries the exact resolved `codexHome`
+/// (0.177.4 does start network requests of its own while it runs, `git ls-remote` against GitHub for its plugin list,
+/// as the session then does anyway); it is a separate instance, so it does not conflict with an app-server daemon the
+/// user already runs; and it exits once its stdin closes. That last part cuts both ways: on 0.177.4 the shutdown that
+/// end of input starts races the reply, and a probe that closed stdin right after the request got no answer in 7 of 25
+/// measured runs, so the shim keeps stdin open until the reply has arrived and closes it only then
+/// (`launch::HomeProbe`). Running the launch's own prefix and program (`service::core`'s `home_probe_argv`) makes every
+/// wrapper apply to the probe exactly as it will to the session. The costs, which R-T7RS3 accepts (the maintainer's
+/// call of 2026-12-13): the probe initializes Codex's own state files in that home (its databases, `skills/`, `.tmp/`),
+/// as the session about to start would anyway, and any wrapper runs twice per launch. A command launch's text is never
+/// read (R-V7NRR), so its probe runs plain `codex` on the session's `PATH`, which is exact for the usual `codex …
+/// {farhelm_args}` and misses an inline `CODEX_HOME=` or a differently named program.
+///
+/// When Codex cannot be asked (a wrapper or `codex` script that does not pass `app-server` through, no `codex` on a
+/// custom command's `PATH`, no answer within the shim's deadline), the launch fails with the shim's refusal, which
+/// ends with `advice` below. Guessing the login shell's home instead would be right only when nothing moved the home,
+/// which is exactly what the shim cannot tell, and wrong silently otherwise, a Guarded session's later
+/// conversations included (the maintainer's call, `spec-lore/HISTORY.md`).
+///
+/// This all goes away with a direct Codex integration over `app-server`, which needs no per-session profile file.
+pub(super) fn home_probe() -> super::HomeProbeRecipe {
+    let request = serde_json::json!({
+        "id": 0,
+        "method": "initialize",
+        "params": {
+            "clientInfo": {
+                "name": "farhelm",
+                "title": "Farhelm",
+                "version": env!("CARGO_PKG_VERSION"),
+            },
+        },
+    });
+    super::HomeProbeRecipe {
+        command_program: "codex".to_string(),
+        arguments: ["app-server", "--listen", "stdio://"]
+            .map(String::from)
+            .to_vec(),
+        request: request.to_string(),
+        home_pointer: "/result/codexHome".to_string(),
+        agent_name: farhelm_proto::AgentKind::Codex
+            .display_name()
+            .unwrap_or("Codex")
+            .to_string(),
+        advice: "Check that the session's agent wrapper and its `codex` program (for a custom command, the `codex` \
+                 on the login shell's PATH) pass `app-server --listen stdio://` through to Codex and let it answer."
+            .to_string(),
+    }
+}
+
+/// The profile lines declaring Farhelm's SessionStart and Stop hooks, each running `hook_exe`.
+///
+/// The commands are [`hook_command`]'s shell text rendered as TOML basic strings, as in the legacy `-c` tail
+/// ([`super::AgentIntegration::hook_argv`] for Codex): Codex runs a hook's `command` through a shell. Only the
+/// selecting hook announces instructions (and carries the launch's extra instructions); Stop runs every turn and
+/// exists only to confirm a clear whose record was not ready yet.
+pub(super) fn hook_lines(hook_exe: &str, policy: &super::HookPolicy<'_>) -> [String; 2] {
+    let start = toml_basic_string(&hook_command(
+        hook_exe,
+        policy.instructions,
+        policy.extra_instructions,
+        farhelm_proto::ReportVendor::Codex,
+    ));
+    let stop = toml_basic_string(&hook_command(
+        hook_exe,
+        super::AgentInstructions::Off,
+        None,
+        farhelm_proto::ReportVendor::Codex,
+    ));
+    [
+        format!(
+            "hooks.SessionStart = [{{ hooks = [{{ type = \"command\", command = {start}, timeout = 60 }}] }}]"
+        ),
+        format!(
+            "hooks.Stop = [{{ hooks = [{{ type = \"command\", command = {stop}, timeout = 60 }}] }}]"
+        ),
+    ]
+}
+
+/// The profile lines for the selection's reasoning effort and workspace trust, each only when present.
+///
+/// Trust names the directory already resolved on this host (R-B4ZCE), as a quoted key so any directory name stays
+/// inside one `projects` entry.
+pub(super) fn override_lines(overrides: &ConfigOverrides) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(effort) = &overrides.effort {
+        lines.push(format!(
+            "model_reasoning_effort = {}",
+            toml_basic_string(effort)
+        ));
+    }
+    if let Some((trusted, directory)) = &overrides.workspace_trust {
+        let level = if *trusted { "trusted" } else { "untrusted" };
+        lines.push(format!(
+            "projects = {{ {} = {{ trust_level = \"{level}\" }} }}",
+            toml_basic_string(directory)
+        ));
+    }
+    lines
+}
+
+/// The profile lines selecting a recipe's custom endpoint as the `farhelm` provider.
+///
+/// The provider id stays `farhelm` because Codex records it with each saved conversation, and a resume must find the
+/// same id. The provider names the child environment variable holding the token (`env_key`) only when the recipe
+/// supplies one, so a tokenless endpoint is sent no bearer; the token itself never reaches the file.
+pub(super) fn endpoint_lines(endpoint: &crate::recipe_credentials::CodexEndpoint) -> [String; 2] {
+    let env_key = if endpoint.has_token {
+        format!(
+            ", env_key = {}",
+            toml_basic_string(crate::recipe_credentials::CODEX_ENDPOINT_TOKEN_ENV)
+        )
+    } else {
+        String::new()
+    };
+    [
+        "model_provider = \"farhelm\"".to_string(),
+        format!(
+            "model_providers.farhelm = {{ name = \"Farhelm\", base_url = {}, wire_api = \"responses\", \
+             requires_openai_auth = false{env_key} }}",
+            toml_basic_string(&endpoint.base_url)
+        ),
+    ]
+}
+
+/// The effort and trust a structured Codex launch carries in its profile ([`super::config_overrides`]): exactly the
+/// stored selection's, whatever its stored command holds.
+///
+/// The command is never read for them (R-V7NRR). A launch stored by an earlier helm can still carry
+/// `-c model_reasoning_effort=…` or a `{codex:trusted-cwd}`/`{codex:untrusted-cwd}` marker on its command line. Those
+/// `-c` words sit in Codex's session-flags layer, which outranks a profile, so they win over the profile's copy; the
+/// helm compiled the selection and those words together, so both carry the same value and the launch behaves as it
+/// did. A selection with no workspace trust (Custom flags that carry their own, R-6CA7Y) adds none.
+pub(super) fn config_overrides(
+    selection: &farhelm_proto::LaunchSelection,
+    cwd: &str,
+) -> ConfigOverrides {
+    ConfigOverrides {
+        effort: selection
+            .effort
+            .as_ref()
+            .map(|effort| effort.as_cli_arg().to_string()),
+        workspace_trust: selection
+            .workspace_trust
+            .map(|trusted| (trusted, resolve_trust_directory(cwd))),
+    }
 }
 
 #[cfg(test)]

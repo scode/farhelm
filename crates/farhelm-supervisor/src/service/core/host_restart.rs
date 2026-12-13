@@ -109,6 +109,7 @@ use super::{
 use crate::agent_kind::IntegrationSnapshot;
 use crate::hosts::HostTerminal;
 use crate::launch::LaunchArtifacts;
+use crate::service::launch_artifacts::retire_superseded_profiles;
 use crate::service::sweep::{
     ScopeKillFailure, ScopeUnits, SweepTarget, reap_process_tree,
     reap_process_tree_with_podman_deadline, reap_recorded_scope,
@@ -383,6 +384,7 @@ impl Supervisor {
                 .await;
                 drop(spawning);
                 self.end_replaced(&id, replacing).await;
+                retire_superseded_profiles(&self.state_dir, &id, generation).await;
                 return Err(RelaunchFailure::published(error.context(
                     "confirming the relaunch in the database; the agent is running and the \
                      session lists as unknown until the next observation",
@@ -425,6 +427,9 @@ impl Supervisor {
             return Err(RelaunchFailure::published(crash));
         }
         self.end_replaced(&id, replacing).await;
+        // The replaced launch was stopped before this one started, so its
+        // per-launch profile (and any older one a crash left) has no reader.
+        retire_superseded_profiles(&self.state_dir, &id, generation).await;
         self.restart_reply(info).await
     }
 
@@ -825,6 +830,11 @@ impl Supervisor {
                 "and the failed launch's process tree could not be swept ({sweep:#})"
             )));
         }
+        // Only now that nothing of the relaunch runs: an agent that may still
+        // be running keeps the profile it started with, so an unconfirmed
+        // sweep above leaves the profile for the retained record's Restart or
+        // Delete, as a failed create does.
+        artifacts.remove_profile_best_effort().await;
         // Retain the failed generation's launch record while its recorded
         // scope could still hold descendants. A later cleanup needs both.
         if !artifacts.remove_host_record_best_effort().await {
@@ -1240,7 +1250,13 @@ mod tests {
     use super::*;
 
     /// The portable sweep cannot confirm a scrubbed process in a recorded scope.
-    /// Restart keeps the failed generation when the scope manager is unavailable.
+    /// Restart keeps the failed generation when the scope manager is unavailable,
+    /// and with it the per-launch profile its shim recorded writing.
+    ///
+    /// Why the profile: an agent the sweep could not confirm gone may still be
+    /// running and reading the profile it started with, so the unwind unlinks
+    /// it only after a confirmed sweep (R-1C96D); here it must survive, with
+    /// its record, for the kept record's Restart or Delete.
     #[farhelm_testtrace::test]
     async fn failed_relaunch_keeps_its_record_when_its_scope_cannot_be_confirmed() {
         let state = StateDir::new();
@@ -1269,6 +1285,11 @@ mod tests {
         };
         std::fs::write(artifacts.host(), record.encode())
             .expect("failed generation's record exists");
+        let home = state.path().join("agent-home");
+        std::fs::create_dir(&home).unwrap();
+        let profile = home.join(format!("farhelm-{id}-1.config.toml"));
+        std::fs::write(&profile, "x = 1\n").unwrap();
+        std::fs::write(artifacts.profile_record(), profile.to_str().unwrap()).unwrap();
         let failure = sup
             .unwind_failed_host_relaunch(
                 &id,
@@ -1282,6 +1303,10 @@ mod tests {
         assert!(failure.scope_cleanup_unconfirmed);
         assert!(format!("{:#}", failure.error).contains(&scope));
         assert!(artifacts.host().exists());
+        assert!(
+            profile.exists() && artifacts.profile_record().exists(),
+            "an unconfirmed sweep keeps the profile the agent may still be reading"
+        );
     }
 
     /// A replacement whose row disappeared has no stored scope flag. The launch record only names its host,

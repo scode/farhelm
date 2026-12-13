@@ -36,8 +36,9 @@ a product promise holds are in the harness parts; the facts below are how this m
 
 - R-F0RZ4: An Enter while the latest reading is `Waiting` answers a dialog and does not start the clock; with no reading
   or no dedicated reader, the plain Enter rule applies (accepted gap in detail).
-- R-X039V: The spawn durably records whether the launch received the hook in argv or verified its persistent setup
-  (R-1A9YK) before the agent's terminal host starts, fenced by launch generation.
+- R-X039V: The spawn durably records whether the launch received the hook at launch (in argv, or for Codex in the
+  per-launch profile its argv names, R-46AQ9) or verified its persistent setup (R-1A9YK) before the agent's terminal
+  host starts, fenced by launch generation.
 - R-Q9024: A new spawn records its hook decision in `launch_hooked` before the agent's terminal starts; a relaunch
   clears it, and a pending-create retry records a fresh unhooked decision first.
 - R-V4F5W: No hook clock or diagnostic latch is persisted in the supervisor database.
@@ -135,7 +136,7 @@ a product promise holds are in the harness parts; the facts below are how this m
   command omits `--announce`.
 - R-X04V0: The pointer is one short ASCII line and must not start with `{` and end with `}`.
 - R-E8CAF: Extra instructions are delivered only beside the pointer and only at start, per agent (list in detail);
-  nothing extra is written to disk.
+  nothing extra is written to disk beyond Codex's per-launch profile, which holds its start hook.
 - R-0HP9G: The full instructions print only on demand through `farhelm agent instructions`, whose verb list is generated
   from the binary's clap definition.
 - R-4YEEQ: Beyond R-035YF, `FARHELM_AGENT_INSTRUCTIONS` (`on` by default, also when unset or empty; `off`) is read once
@@ -254,8 +255,8 @@ enforced_by: test:crates/farhelm-supervisor/src/store.rs::launch_hook_policy_is_
 
 ### R-Q9024: Writing `launch_hooked`
 
-`launch_hooked` records whether the launch received the hook in argv or verified its persistent setup (R-1A9YK). It is
-the silent-hook warning's evidence.
+`launch_hooked` records whether the launch received the hook at launch (in argv, or for Codex in the per-launch profile
+its argv names, R-46AQ9) or verified its persistent setup (R-1A9YK). It is the silent-hook warning's evidence.
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::launch_hook_policy_is_fenced_and_reset_on_relaunch,
 test:crates/farhelm-supervisor/src/store.rs::a_create_retry_rewrites_its_launch_hook_policy
@@ -631,7 +632,8 @@ enforced_by: test:crates/farhelm/src/hook.rs::the_pointer_line_is_plain_single_l
 ### R-E8CAF: Delivering extra instructions
 
 - Claude, Codex and Muse: on the injected start hook as `--extra-instructions` (carried on the command because Muse
-  scrubs its hooks' environment).
+  scrubs its hooks' environment). Codex's start hook, and so the instructions, sit in its per-launch profile file in
+  `$CODEX_HOME` until a Restart or Delete unlinks it (R-T7RS3).
 - Goose: in `FARHELM_GOOSE_EXTRA_INSTRUCTIONS` for its reporter.
 - Pi and OMP: in the one `--append-system-prompt` value they already get (OMP keeps only the last such flag).
 

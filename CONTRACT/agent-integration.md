@@ -49,8 +49,10 @@ conversations are captured and resumed is the sessions-restart part.
 **Vendor configuration and hook setup**
 
 - R-VPWKV: Farhelm-supplied integration must not make vendor configuration a condition of launching an agent, except
-  that choosing an OpenCode model requires OPENCODE_CONFIG_CONTENT to be unset after any wrapper. Leaving Model blank
-  imposes no such condition.
+  that choosing an OpenCode model requires OPENCODE_CONFIG_CONTENT to be unset after any wrapper, and a Codex launch
+  carrying non-empty Farhelm profile overrides (effort, workspace trust, hooks, or custom API endpoint) requires Codex
+  to answer when the launch asks it for its home (a command launch asks plain `codex` on the session's PATH), and that
+  home to be writable. Leaving Model blank, or a plain Codex launch without those overrides, imposes no such condition.
 - R-KPPX6: Grok and Antigravity (TUI) hook setup is a helm-wide per-agent opt-in, off by default; when on, the
   supervisor installs or updates hooks before each start.
 - R-VH2PB: Installed hooks persist and run outside Farhelm, only answering the agent; turning setup off leaves them and
@@ -84,7 +86,8 @@ conversations are captured and resumed is the sessions-restart part.
 
 - R-ANJE2: On a hooked launch the hook prints exactly one line for the agent (plus the blocked-agent instruction when
   enabled) pointing at `farhelm agent`, and a directly integrated agent gets the same in its system prompt; nothing
-  reaches the user's terminal or disk (exceptions: R-035YF, R-B7TTN).
+  reaches the user's terminal or disk (exceptions: R-035YF, R-B7TTN; Codex's start hook, with the blocked-agent
+  instruction, sits in its per-session profile file, R-T7RS3).
 - R-035YF: The instructions pointer is on by default; `FARHELM_AGENT_INSTRUCTIONS=off` in the supervisor's environment
   removes it without affecting identity capture.
 - R-V10HW: A launch with no hook and no directly integrated system prompt has no instructions pointer.
@@ -230,6 +233,8 @@ enforced_by: review
 
 ### R-VPWKV: Agents launch without Farhelm's configuration changes
 
+The Codex condition comes from its per-session profile (R-T7RS3), written into the home Codex reports when asked.
+
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::persistent_hook_install_failure_preserves_the_launch,
 test:crates/farhelm/tests/e2e/structured_launches.rs::opencode_leaves_existing_configuration_to_an_omitted_model, review
@@ -329,10 +334,18 @@ the flag.
 The OpenCode model guard is also an exception. It exits with a terminal diagnostic if OPENCODE_CONFIG_CONTENT is already
 set or it cannot run OpenCode.
 
+Codex's per-session profile (R-T7RS3) can also fail a launch visibly: an unwritable Codex home (or, without a probe, a
+non-UTF-8 `$CODEX_HOME`), a duplicate `-p`/`--profile` on a command launch carrying `{farhelm_args}` or among a
+structured launch's stored Custom permission words (new launches are refused those words, R-QTED7), a Codex outside
+R-J5SR4's support window rejecting `--profile`, `--enable hooks` or `--approve-for-me`, or Codex not answering when
+asked for its home. A home the profile does not reach does not fail the launch: Codex 0.177.1 ignores a profile name it
+finds no file for, so the session runs without the profile's settings (R-V0VJX).
+
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_with_no_supervisor_is_silent_and_leaves_its_report,
 test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_outside_a_farhelm_session_does_nothing_silently,
 test:crates/farhelm/tests/e2e/structured_launches.rs::opencode_leaves_existing_configuration_to_an_omitted_model,
-test:crates/farhelm/tests/e2e/structured_launches.rs::missing_opencode_only_exits_once_the_model_guard_runs, review
+test:crates/farhelm/tests/e2e/structured_launches.rs::missing_opencode_only_exits_once_the_model_guard_runs,
+test:crates/farhelm-supervisor/src/service/core.rs::a_stored_codex_custom_profile_still_gets_farhelms_profile, review
 
 ### R-Z9T8Q: A failing hook gives up silently
 
@@ -361,7 +374,8 @@ appends the same line, and the instruction when enabled, to the agent's system p
 `direct-agents`), and `FARHELM_AGENT_INSTRUCTIONS=off` withholds both there too.
 
 Exceptions: `FARHELM_AGENT_INSTRUCTIONS=off` removes the line (R-035YF), and Farhelm's Grok and Antigravity (TUI) hooks
-carry no pointer (R-B7TTN).
+carry no pointer (R-B7TTN). Codex's start hook, with the blocked-agent instruction, sits in its per-session profile file
+(R-T7RS3), so for Codex that instruction is on disk until the profile is unlinked.
 
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::an_announcing_hook_prints_exactly_the_pointer_line,
 test:crates/farhelm/src/hook.rs::announce_writes_one_line_and_nothing_else,

@@ -1778,7 +1778,7 @@ async fn a_report_survives_a_supervisor_restart() {
     }
     drop(sup);
 
-    let restarted = Supervisor::new_with_seams(
+    let restarted = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -1893,9 +1893,19 @@ async fn generic_sessions_get_no_hook_flags() {
 /// build that read the setting as "hooks are disabled" would pass the
 /// claude half on its own. The codex session is the control — same
 /// supervisor, same launch path, opposite outcome.
+///
+/// The hooked codex launch carries Farhelm's per-session profile, so its
+/// shim first asks plain `codex` on the login shell's `PATH` where Codex's
+/// home is, and a launch whose question goes unanswered fails. The
+/// supervisor therefore launches through the structured-launch fixture's
+/// login shell, whose fake `codex` answers
+/// (`FakeHarness::login_shell_seams`); the session's own program is still
+/// this file's `codex` symlink.
 #[farhelm_testtrace::test]
 async fn hooks_can_be_disabled_by_kind() {
+    let probe_answerer = crate::structured_launches::fake_harness();
     let (h, fixtures) = fixture_harness_with_seams(|seams| {
+        *seams = probe_answerer.login_shell_seams(std::mem::take(seams));
         seams.agent_hooks =
             farhelm_supervisor::agent_kind::AgentHooks::Only(vec![farhelm_proto::AgentKind::Codex]);
     })
@@ -1947,6 +1957,11 @@ async fn hooks_can_be_disabled_by_kind() {
         snapshot_of(&h, &allowed.id).await.kind,
         farhelm_proto::AgentKind::Codex,
         "and it must have derived as codex, or the assertion above proves nothing"
+    );
+    assert_eq!(
+        probe_answerer.codex_home_probes(),
+        1,
+        "only the hooked codex launch asked, and the fixture's fake answered"
     );
 }
 
@@ -3279,7 +3294,7 @@ pub(crate) async fn wait_for_hook_log_words(
 /// A supervisor on `state` with production defaults, constructed after its
 /// predecessor is gone.
 async fn successor(state: &std::path::Path) -> Arc<Supervisor> {
-    let restarted = Supervisor::new_with_seams(
+    let restarted = crate::harness::new_supervisor(
         state,
         farhelm_bin().into(),
         SupervisorTimeouts::default(),

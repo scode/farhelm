@@ -94,6 +94,8 @@ mod tests {
             session_id: "session-1",
             supervisor_socket: Some("/state path/with'quote\"and\\slash/supervisor.sock"),
             extra_instructions: None,
+            generation: 1,
+            overrides: &crate::agent_kind::ConfigOverrides::NONE,
         }
     }
 

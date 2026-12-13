@@ -212,7 +212,7 @@ async fn supervisor_with_scopes(
     state: PathBuf,
     scopes: Arc<farhelm_supervisor::scope::ScopeManager>,
 ) -> Arc<Supervisor> {
-    Supervisor::new_with_seams(
+    crate::harness::new_supervisor(
         &state,
         farhelm_bin().into(),
         SupervisorTimeouts::default(),

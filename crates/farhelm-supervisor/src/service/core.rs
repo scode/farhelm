@@ -3154,6 +3154,65 @@ fn wrapped_agent_shell_line(argv: &[String], prefix_words: usize) -> anyhow::Res
     ))
 }
 
+/// The argv a launch's home probe runs (`launch::HomeProbe`): the launch's own
+/// way of starting its agent, with the recipe's arguments in place of every
+/// argument the agent gets.
+///
+/// The point of the probe is to run whatever the session will run, so that a
+/// wrapper changing the agent's configuration home changes the probe's
+/// answer too (`agent_kind::codex::home_probe` says why that matters). By
+/// launch shape:
+///
+/// - A structured launch runs its composed program word (`argv` at
+///   `prefix_words`, after the custom-program expansion and the placeholder
+///   fills), directly when unwrapped, and behind the raw wrapper prefix
+///   through `bash -c` when `wrapped`, exactly as [`wrapped_agent_shell_line`]
+///   composes the real launch.
+/// - A command launch runs the recipe's `command_program` (Codex's plain
+///   `codex`). Its text is the user's and is never read (R-V7NRR), so a
+///   command that runs another program, or sets the home inline, is not
+///   followed; the session's `PATH` still resolves the program, wrappers
+///   there included.
+/// - A legacy launch never has a profile, so `None` here gets no probe.
+///
+/// The agent's own flags, its prompt and `{farhelm_args}` never reach the
+/// probe: they belong to an interactive session, not to a one-request
+/// server, and some (a prompt) would be outright wrong to repeat.
+fn home_probe_argv(
+    recipe: &crate::agent_kind::HomeProbeRecipe,
+    source: Option<ShellSource<'_>>,
+    argv: &[String],
+    prefix_words: usize,
+    wrapped: bool,
+) -> anyhow::Result<Option<Vec<String>>> {
+    match source {
+        Some(ShellSource::Command(_)) => Ok(Some(
+            std::iter::once(recipe.command_program.clone())
+                .chain(recipe.arguments.iter().cloned())
+                .collect(),
+        )),
+        Some(ShellSource::Agent(_)) => {
+            let prefix_words = if wrapped { prefix_words } else { 0 };
+            let program = argv
+                .get(prefix_words)
+                .context("the agent command has no program after its wrapper prefix")?;
+            let words: Vec<String> = argv[..prefix_words]
+                .iter()
+                .chain(std::iter::once(program))
+                .chain(&recipe.arguments)
+                .cloned()
+                .collect();
+            if wrapped {
+                let line = wrapped_agent_shell_line(&words, prefix_words)?;
+                Ok(Some(vec!["bash".into(), "-c".into(), line]))
+            } else {
+                Ok(Some(words))
+            }
+        }
+        None => Ok(None),
+    }
+}
+
 impl FarhelmArgsMode {
     /// Even a launch copied from an older session gets the current
     /// supervisor's arguments for its stored declaration.
@@ -3170,14 +3229,23 @@ impl FarhelmArgsMode {
 /// What [`with_farhelm_args_using`] decides for one spawn: the argv, the
 /// agent's extra environment, whether the launch is hooked, and the hook skip
 /// to tell the user about, if any (see [`super::notifications::HookSkip`]).
-/// The final vector is the exact placeholder expansion, retained separately
-/// so literal provenance and shell execution share one expansion.
+/// The fifth vector is the exact placeholder expansion, retained separately
+/// so literal provenance and shell execution share one expansion. The last
+/// element is the per-launch profile the expansion names, which the shim
+/// writes before exec (`LaunchSpec::profile`), with the integration's recipe
+/// for asking the agent where to write it, which [`home_probe_argv`] turns
+/// into the profile's probe; `None` unless the expansion reached the command
+/// through its `{farhelm_args}` slot.
 type FarhelmArgsExpansion = (
     Vec<String>,
     Vec<(String, String)>,
     bool,
     Option<super::notifications::HookSkip>,
     Vec<String>,
+    Option<(
+        crate::launch::LaunchProfile,
+        Option<crate::agent_kind::HomeProbeRecipe>,
+    )>,
 );
 
 /// The decision half of [`Supervisor::with_farhelm_args`]: the argv to
@@ -3205,6 +3273,8 @@ fn with_farhelm_args_using(
     supervisor_socket: Option<&str>,
     session: &str,
     extra_instructions: Option<&str>,
+    generation: i64,
+    overrides: &crate::agent_kind::ConfigOverrides,
 ) -> FarhelmArgsExpansion {
     let policy = crate::agent_kind::HookPolicy {
         hooks,
@@ -3215,6 +3285,8 @@ fn with_farhelm_args_using(
         session_id: session,
         supervisor_socket,
         extra_instructions,
+        generation,
+        overrides,
     };
     let FarhelmArgsMode::Expand(phase, harness) = mode else {
         let (argv, hooked, skipped) = legacy_hook_injection(argv, snapshot, &policy);
@@ -3227,7 +3299,7 @@ fn with_farhelm_args_using(
             .filter(|reason| crate::agent_kind::hook_skip_notifies(reason))
             .filter(|_| hooks.allows(snapshot.kind))
             .map(super::notifications::HookSkip::Legacy);
-        return (argv, Vec::new(), hooked, skip, Vec::new());
+        return (argv, Vec::new(), hooked, skip, Vec::new(), None);
     };
     let expansion = match snapshot.integration() {
         Some(integration) => integration.farhelm_args(phase, &policy),
@@ -3267,12 +3339,20 @@ fn with_farhelm_args_using(
             expanded.push(element);
         }
     }
+    // A profile only matters when its `--profile` reached the command. Without
+    // a slot nothing names the file, so writing it would leave an unread file
+    // in the user's Codex home for nothing.
+    let profile = expansion
+        .profile
+        .filter(|_| args.is_none())
+        .map(|profile| (profile, expansion.home_probe));
     (
         expanded,
         expansion.env,
         expansion.hooked,
         skip,
         shell_arguments,
+        profile,
     )
 }
 
@@ -3323,6 +3403,8 @@ fn with_hook_argv_using(
         session_id: session,
         supervisor_socket: Some("/state/supervisor.sock"),
         extra_instructions: None,
+        generation: 1,
+        overrides: &crate::agent_kind::ConfigOverrides::NONE,
     };
     let (argv, hooked, _skipped) = legacy_hook_injection(argv, snapshot, &policy);
     (argv, hooked)
@@ -12664,6 +12746,9 @@ impl Supervisor {
             let ended = self.end_unpublished_launch(&terminal, &id).await;
             if ended.is_ok() {
                 artifacts.remove_host_record_best_effort().await;
+                // Like the host record, only once nothing of the launch
+                // runs: an agent that may still be running keeps its profile.
+                artifacts.remove_profile_best_effort().await;
             }
             if let Err(kill_err) = ended {
                 warn!(
@@ -12718,8 +12803,11 @@ impl Supervisor {
             let killed = self.end_unpublished_launch(&terminal, &id).await;
             if killed.is_ok() {
                 // Only once nothing of the launch runs: a kept launching
-                // record keeps its host record, which a retry fences by.
+                // record keeps its host record, which a retry fences by, and
+                // its profile, which the agent may still be using; Restart or
+                // Delete of that record removes the profile later.
                 artifacts.remove_host_record_best_effort().await;
+                artifacts.remove_profile_best_effort().await;
             }
             if let Err(kill_err) = &killed {
                 warn!(
@@ -15862,6 +15950,8 @@ impl Supervisor {
         supervisor_socket: &Path,
         session: &str,
         extra_instructions: Option<&str>,
+        generation: i64,
+        overrides: &crate::agent_kind::ConfigOverrides,
     ) -> FarhelmArgsExpansion {
         with_farhelm_args_using(
             argv,
@@ -15875,6 +15965,8 @@ impl Supervisor {
             supervisor_socket.to_str(),
             session,
             extra_instructions,
+            generation,
+            overrides,
         )
     }
 
@@ -15965,6 +16057,9 @@ impl Supervisor {
         if let Some((slot, program)) = self.expand_custom_program(selection, &argv)? {
             argv[slot] = program;
         }
+        // From the stored selection alone (R-46AQ9): the command is never
+        // read for these, so where this sits among the fills does not matter.
+        let config_overrides = crate::agent_kind::config_overrides(selection, cwd);
         // Placeholder substitution is the FIRST transformation and hook
         // injection the second, so the injected tail — literals this crate
         // wrote, never re-validated — is never itself a substitution
@@ -16016,7 +16111,7 @@ impl Supervisor {
         // environment below this boundary, using the same snapshot so a rotation cannot split the two. The hook and
         // the injected environment name the same state directory even if the vendor strips variables.
         let supervisor_sock = Self::socket_path(&self.state_dir);
-        let (argv, env, hooked, hook_skip, shell_arguments) = self.with_farhelm_args(
+        let (argv, env, hooked, hook_skip, shell_arguments, profile) = self.with_farhelm_args(
             argv,
             args_mode,
             snapshot,
@@ -16025,6 +16120,8 @@ impl Supervisor {
             &supervisor_sock,
             id,
             extra_instructions,
+            generation,
+            &config_overrides,
         );
         // The message is literal user data, including whole arguments that
         // resemble {cwd} or {farhelm_args}. Append it only after both fills;
@@ -16037,6 +16134,32 @@ impl Supervisor {
                     .expect("initial prompt capability validated before launch"),
             );
         }
+        // The profile's home probe runs the same program, behind the same
+        // wrapper, as the command composed above, so it is composed from that
+        // command here and nowhere else (`home_probe_argv`).
+        let profile = match profile {
+            Some((mut profile, recipe)) => {
+                if let Some(recipe) = recipe
+                    && let Some(probe_argv) = home_probe_argv(
+                        &recipe,
+                        shell_source,
+                        &argv,
+                        snapshot.wrapper_prefix_words,
+                        wrapped_agent,
+                    )?
+                {
+                    profile.home_probe = Some(crate::launch::HomeProbe {
+                        argv: probe_argv,
+                        request: recipe.request,
+                        home_pointer: recipe.home_pointer,
+                        agent_name: recipe.agent_name,
+                        advice: recipe.advice,
+                    });
+                }
+                Some(profile)
+            }
+            None => None,
+        };
         // Metadata continues to read literal argv. Only the shim's executable
         // vector receives Bash, so OMP attribution and exact Restart keep their
         // original words and all bytes outside marker spans remain user-owned.
@@ -16122,6 +16245,7 @@ impl Supervisor {
                 farhelm_proto::StreamKind::DirectAgent => true,
                 farhelm_proto::StreamKind::Grid => false,
             },
+            profile,
         };
         // Serialized before the write so the (practically impossible)
         // encoding failure shares the write's rollback path rather than
@@ -18277,6 +18401,225 @@ pub(crate) mod tests {
             assert!(spec.env.is_empty());
             assert!(!prepared.hooked && prepared.hook_skip.is_none());
         }
+    }
+
+    /// Spec: a published Codex profile carries a home probe that runs the
+    /// launch's own program with only `app-server --listen stdio://`: the
+    /// composed program word for an unwrapped structured launch, the same
+    /// word behind the raw wrapper prefix through `bash -c` for a wrapped
+    /// one, and plain `codex` for a command launch; the agent's own flags,
+    /// the prompt and `{farhelm_args}` never reach it, the request is
+    /// Codex's `initialize` naming Farhelm, the advice for a failed probe
+    /// names `app-server`, and a launch without a profile gets no probe.
+    ///
+    /// Why: the probe exists to learn the home the session's own command
+    /// makes Codex read, so it must run that command's program and wrapper
+    /// and nothing of the session itself; a prompt or `--profile` repeated
+    /// into a probe would be wrong, and a command launch's text is never
+    /// read (R-V7NRR), so it can only be probed as plain `codex`. A probe
+    /// that gets no answer fails the launch, and the advice is the only part
+    /// of that refusal telling the user what their wrapper must pass through.
+    #[farhelm_testtrace::test]
+    async fn codex_profiles_carry_a_home_probe_of_the_launchs_own_program() {
+        use crate::agent_kind::LaunchPhase;
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_seams(
+            state.path(),
+            dummy_exe(),
+            SupervisorTimeouts::default(),
+            SupervisorSeams {
+                agent_hooks: crate::agent_kind::AgentHooks::None,
+                ..SupervisorSeams::default()
+            },
+        )
+        .await
+        .unwrap();
+        let words = |argv: &[&str]| argv.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+        let codex = |wrapper: Option<&[&str]>, effort| {
+            let prefix = wrapper.map(words);
+            let mut start = prefix.clone().unwrap_or_default();
+            start.extend(words(&["codex", "--model", "gpt-x", "{farhelm_args}"]));
+            SessionLaunch::Agent {
+                custom_reporting: None,
+                selection: farhelm_proto::LaunchSelection {
+                    custom_agent: None,
+                    harness: LaunchHarness::Codex,
+                    model: None,
+                    effort,
+                    permissions: None,
+                    wrapper_prefix: prefix,
+                    container: None,
+                    workspace_trust: None,
+                    permission_flags: None,
+                },
+                start,
+                resume: None,
+            }
+        };
+        let high = Some(farhelm_proto::LaunchEffortValue::Known(
+            farhelm_proto::LaunchEffort::High,
+        ));
+        let endpoint = crate::recipe_credentials::CodexEndpoint {
+            base_url: "https://example.invalid/v1".into(),
+            has_token: false,
+        };
+        let plain_probe = words(&["codex", "app-server", "--listen", "stdio://"]);
+        let no_endpoint: Option<&crate::recipe_credentials::CodexEndpoint> = None;
+        let cases = [
+            (
+                "unwrapped",
+                codex(None, high.clone()),
+                no_endpoint,
+                Some(plain_probe.clone()),
+            ),
+            (
+                "wrapped",
+                codex(Some(&["env", "CODEX_HOME=\"$HOME/work\""]), high.clone()),
+                None,
+                Some(words(&[
+                    "bash",
+                    "-c",
+                    "env CODEX_HOME=\"$HOME/work\" 'codex' 'app-server' '--listen' 'stdio://'",
+                ])),
+            ),
+            (
+                "command",
+                declared_command("my-codex --flag {farhelm_args}", LaunchHarness::Codex, None),
+                Some(&endpoint),
+                Some(plain_probe),
+            ),
+            ("no-profile", codex(None, None), None, None),
+        ];
+        for (id, launch, endpoint, expected) in cases {
+            launch.validate_new().unwrap();
+            let prepared = sup
+                .prepare_launch(
+                    id,
+                    "credential",
+                    0,
+                    launch.start_argv().unwrap(),
+                    ShellSource::of(&launch, LaunchPhase::Start),
+                    &IntegrationSnapshot::of(&launch),
+                    FarhelmArgsMode::of(&launch, LaunchPhase::Start),
+                    state.path().to_str().unwrap(),
+                    None,
+                    None,
+                    Some((LaunchHarness::Codex, "PROMPT-TEXT")),
+                    false,
+                    endpoint,
+                    None,
+                )
+                .await
+                .unwrap();
+            let spec: crate::launch::LaunchSpec =
+                serde_json::from_slice(&std::fs::read(prepared.artifacts.spec()).unwrap()).unwrap();
+            let Some(expected) = expected else {
+                assert_eq!(spec.profile, None, "{id}");
+                continue;
+            };
+            let probe = spec
+                .profile
+                .and_then(|profile| profile.home_probe)
+                .unwrap_or_else(|| panic!("{id}: a Codex profile needs a home probe"));
+            assert_eq!(probe.argv, expected, "{id}");
+            for word in [
+                "PROMPT-TEXT",
+                "--model",
+                "--flag",
+                "--profile",
+                "--no-daemon",
+            ] {
+                assert!(
+                    !probe.argv.iter().any(|arg| arg.contains(word)),
+                    "{id}: {word} reached the probe: {:?}",
+                    probe.argv
+                );
+            }
+            let request: serde_json::Value = serde_json::from_str(&probe.request).unwrap();
+            assert_eq!(request["method"], "initialize", "{id}");
+            assert_eq!(request["params"]["clientInfo"]["name"], "farhelm", "{id}");
+            assert_eq!(probe.home_pointer, "/result/codexHome", "{id}");
+            assert_eq!(probe.agent_name, "Codex", "{id}");
+            assert!(
+                probe.advice.contains("app-server"),
+                "{id}: {}",
+                probe.advice
+            );
+        }
+    }
+
+    /// Spec: a structured launch's probe uses the program word the launch
+    /// composed (`argv` at the prefix boundary), whatever it is spelled as,
+    /// rather than the recipe's command program; only a command launch uses
+    /// the recipe's, and a legacy launch has no probe.
+    ///
+    /// Why: a custom program path, already expanded from `~/…` before the
+    /// fills, is exactly what the session will run, so it is what the probe
+    /// must run too.
+    #[farhelm_testtrace::test]
+    fn home_probe_argv_runs_the_composed_program_word() {
+        let recipe = crate::agent_kind::HomeProbeRecipe {
+            command_program: "codex".into(),
+            arguments: vec!["app-server".into()],
+            request: "{}".into(),
+            home_pointer: "/home".into(),
+            agent_name: "Codex".into(),
+            advice: String::new(),
+        };
+        let selection = farhelm_proto::LaunchSelection {
+            custom_agent: None,
+            harness: LaunchHarness::Codex,
+            model: None,
+            effort: None,
+            permissions: None,
+            wrapper_prefix: None,
+            container: None,
+            workspace_trust: None,
+            permission_flags: None,
+        };
+        let argv: Vec<String> = ["/home/u/bin/my agent", "--flag"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(
+            home_probe_argv(
+                &recipe,
+                Some(ShellSource::Agent(&selection)),
+                &argv,
+                0,
+                false
+            )
+            .unwrap(),
+            Some(vec![
+                "/home/u/bin/my agent".to_string(),
+                "app-server".into()
+            ])
+        );
+        let wrapped: Vec<String> = ["nice", "/home/u/bin/my agent", "--flag"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(
+            home_probe_argv(
+                &recipe,
+                Some(ShellSource::Agent(&selection)),
+                &wrapped,
+                1,
+                true
+            )
+            .unwrap(),
+            Some(vec![
+                "bash".to_string(),
+                "-c".into(),
+                "nice '/home/u/bin/my agent' 'app-server'".into()
+            ])
+        );
+        assert_eq!(
+            home_probe_argv(&recipe, Some(ShellSource::Command("x")), &argv, 0, false).unwrap(),
+            Some(vec!["codex".to_string(), "app-server".into()])
+        );
+        assert_eq!(
+            home_probe_argv(&recipe, None, &argv, 0, false).unwrap(),
+            None
+        );
     }
 
     /// Cancelling startup does not cancel an already scheduled blocking edit.
@@ -33610,6 +33953,8 @@ exit 1
                     session_id: "session-1",
                     supervisor_socket: Some("/state/supervisor.sock"),
                     extra_instructions: None,
+                    generation: 1,
+                    overrides: &crate::agent_kind::ConfigOverrides::NONE,
                 },
             )
             .expect("the test supplies its hook destination")
@@ -33653,6 +33998,8 @@ exit 1
                 Some("/state/supervisor.sock"),
                 "session-1",
                 None,
+                1,
+                &crate::agent_kind::ConfigOverrides::NONE,
             )
             .3
         };
@@ -33716,7 +34063,9 @@ exit 1
     /// the command changes. Per kind and setting:
     /// - Claude and Codex get their hook flags on start and resume alike;
     ///   Codex always gets `--no-daemon` first, even when hooks are off or
-    ///   their executable path is unavailable; Claude gets nothing when off;
+    ///   their executable path is unavailable, and its hooks themselves go
+    ///   into the launch's profile, named by `--profile` only when it has
+    ///   them; Claude gets nothing when off;
     /// - Goose gets its reporter extension on start only, and its controls
     ///   in the environment on both; with hooks off, a start gets nothing
     ///   at all while a resume still gets `FARHELM_GOOSE_REPORTER_ENABLED=0`,
@@ -33758,7 +34107,7 @@ exit 1
                       instructions: AgentInstructions| {
             let kind = harness.agent_kind();
             let name = format!("{kind:?}").to_lowercase();
-            let (argv, env, hooked, _skip, _shell_arguments) = with_farhelm_args_using(
+            let (argv, env, hooked, _skip, _shell_arguments, _profile) = with_farhelm_args_using(
                 argv(&name),
                 FarhelmArgsMode::Expand(phase, Some(harness)),
                 &hook_snapshot(kind),
@@ -33770,6 +34119,8 @@ exit 1
                 Some("/state/supervisor.sock"),
                 "session-1",
                 None,
+                1,
+                &crate::agent_kind::ConfigOverrides::NONE,
             );
             (argv, env, hooked)
         };
@@ -33795,52 +34146,91 @@ exit 1
             ]
         };
 
-        for (harness, launch_args) in [
-            (LaunchHarness::Claude, Vec::new()),
-            (LaunchHarness::Codex, vec!["--no-daemon".to_string()]),
-        ] {
-            let kind = harness.agent_kind();
-            for phase in [LaunchPhase::Start, LaunchPhase::Resume] {
-                let name = format!("{kind:?}").to_lowercase();
-                let tail = expected_hook_tail(kind, "/opt/farhelm", AgentInstructions::On);
-                assert_eq!(
-                    expand(harness, phase, &AgentHooks::All, AgentInstructions::On),
-                    (
-                        around(&name, [launch_args.clone(), tail].concat()),
-                        Vec::new(),
-                        true
-                    ),
-                    "{kind:?} {phase:?}"
-                );
-                assert_eq!(
-                    expand(harness, phase, &AgentHooks::None, AgentInstructions::On),
-                    (around(&name, launch_args.clone()), Vec::new(), false),
-                    "{kind:?} {phase:?} with hooks off"
-                );
-            }
+        for phase in [LaunchPhase::Start, LaunchPhase::Resume] {
+            let tail = expected_hook_tail(AgentKind::Claude, "/opt/farhelm", AgentInstructions::On);
+            assert_eq!(
+                expand(
+                    LaunchHarness::Claude,
+                    phase,
+                    &AgentHooks::All,
+                    AgentInstructions::On
+                ),
+                (around("claude", tail), Vec::new(), true),
+                "Claude {phase:?}"
+            );
+            assert_eq!(
+                expand(
+                    LaunchHarness::Claude,
+                    phase,
+                    &AgentHooks::None,
+                    AgentInstructions::On
+                ),
+                (around("claude", Vec::new()), Vec::new(), false),
+                "Claude {phase:?} with hooks off"
+            );
         }
 
-        // None is the hook layer's non-UTF-8 executable contract. Even
-        // this skip must leave Codex's process ownership argument in place.
-        for phase in [LaunchPhase::Start, LaunchPhase::Resume] {
-            let (expanded, env, hooked, skip, shell_arguments) = with_farhelm_args_using(
+        // Codex's hooks live in the launch's profile file, which the
+        // expansion hands back for the shim and names with `--profile`. With
+        // hooks off, and with the executable path unavailable (None, the hook
+        // layer's non-UTF-8 contract), only the process ownership argument
+        // remains and no profile is named or written.
+        let codex = |hooks: &AgentHooks, exe: Option<&str>, phase| {
+            with_farhelm_args_using(
                 argv("codex"),
                 FarhelmArgsMode::Expand(phase, Some(LaunchHarness::Codex)),
                 &hook_snapshot(AgentKind::Codex),
-                &AgentHooks::All,
+                hooks,
                 AgentInstructions::On,
-                None,
+                exe,
                 None,
                 None,
                 Some("/state/supervisor.sock"),
                 "session-1",
                 None,
+                3,
+                &crate::agent_kind::ConfigOverrides::NONE,
+            )
+        };
+        for phase in [LaunchPhase::Start, LaunchPhase::Resume] {
+            let (expanded, env, hooked, skip, shell_arguments, profile) =
+                codex(&AgentHooks::All, Some("/opt/farhelm"), phase);
+            let args = [
+                "--no-daemon",
+                "--dangerously-bypass-hook-trust",
+                "--enable",
+                "hooks",
+                "--profile",
+                "farhelm-session-1-3",
+            ]
+            .map(String::from)
+            .to_vec();
+            assert_eq!(expanded, around("codex", args.clone()), "Codex {phase:?}");
+            assert_eq!(shell_arguments, args);
+            assert!(env.is_empty() && hooked && skip.is_none());
+            let (profile, recipe) = profile.expect("a hooked Codex launch names a profile");
+            assert!(
+                recipe.is_some(),
+                "a Codex profile comes with its home probe"
             );
-            assert_eq!(expanded, around("codex", vec!["--no-daemon".to_string()]));
-            assert_eq!(shell_arguments, ["--no-daemon"]);
-            assert!(env.is_empty());
-            assert!(!hooked);
-            assert!(skip.is_none(), "the unreachable path skip never notifies");
+            assert_eq!(profile.file_name, "farhelm-session-1-3.config.toml");
+            assert!(profile.contents.contains("hooks.SessionStart = "));
+            assert!(profile.contents.contains("hooks.Stop = "));
+
+            for (hooks, exe) in [
+                (AgentHooks::None, Some("/opt/farhelm")),
+                (AgentHooks::All, None),
+            ] {
+                let (expanded, env, hooked, skip, shell_arguments, profile) =
+                    codex(&hooks, exe, phase);
+                assert_eq!(expanded, around("codex", vec!["--no-daemon".to_string()]));
+                assert_eq!(shell_arguments, ["--no-daemon"]);
+                assert!(env.is_empty() && !hooked && profile.is_none());
+                assert!(
+                    skip.is_none(),
+                    "neither the opt-out nor the unreachable path notifies"
+                );
+            }
         }
 
         let extension = [
@@ -33986,24 +34376,97 @@ exit 1
                     .expect("valid launch before expansion");
             }
             for hooks in [AgentHooks::All, AgentHooks::None] {
-                let (expanded, env, hooked, skip, shell_arguments) = with_farhelm_args_using(
-                    launch.start_argv().unwrap(),
-                    FarhelmArgsMode::of(&launch, LaunchPhase::Start),
-                    &IntegrationSnapshot::of(&launch),
-                    &hooks,
-                    AgentInstructions::On,
-                    Some("/opt/farhelm"),
-                    None,
-                    None,
-                    Some("/state/supervisor.sock"),
-                    "session-1",
-                    None,
-                );
+                let (expanded, env, hooked, skip, shell_arguments, profile) =
+                    with_farhelm_args_using(
+                        launch.start_argv().unwrap(),
+                        FarhelmArgsMode::of(&launch, LaunchPhase::Start),
+                        &IntegrationSnapshot::of(&launch),
+                        &hooks,
+                        AgentInstructions::On,
+                        Some("/opt/farhelm"),
+                        None,
+                        None,
+                        Some("/state/supervisor.sock"),
+                        "session-1",
+                        None,
+                        1,
+                        &crate::agent_kind::ConfigOverrides::NONE,
+                    );
                 assert_eq!(expanded, expected, "{launch:?}");
                 assert_eq!(shell_arguments, shell, "{launch:?}");
-                assert!(env.is_empty() && !hooked && skip.is_none(), "{launch:?}");
+                assert!(
+                    env.is_empty() && !hooked && skip.is_none() && profile.is_none(),
+                    "{launch:?}"
+                );
             }
         }
+    }
+
+    /// Spec: a stored structured Codex launch whose Custom permission words
+    /// carry the user's own `--profile` still gets Farhelm's `--profile`
+    /// appended by `{farhelm_args}`, and the profile to write, exactly as a
+    /// launch without those words; the supervisor neither drops its own nor
+    /// rewrites the user's.
+    ///
+    /// Why: Codex refuses a repeated `--profile`, so such a launch fails at
+    /// its next start. R-EM332 names that as a visible failure rather than
+    /// a silent loss of the hooks, and R-V7NRR keeps the supervisor from
+    /// reading the command to work around it; new launches are refused the
+    /// words instead (R-QTED7). This pins what those stored launches get.
+    #[test]
+    fn a_stored_codex_custom_profile_still_gets_farhelms_profile() {
+        use crate::agent_kind::{AgentHooks, AgentInstructions, LaunchPhase};
+        let words = |argv: &[&str]| argv.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+        let launch = SessionLaunch::Agent {
+            custom_reporting: None,
+            selection: farhelm_proto::LaunchSelection {
+                custom_agent: None,
+                harness: LaunchHarness::Codex,
+                model: None,
+                effort: None,
+                permissions: Some(farhelm_proto::LaunchPermission::Custom),
+                wrapper_prefix: None,
+                container: None,
+                workspace_trust: None,
+                permission_flags: Some(words(&["--profile", "work"])),
+            },
+            start: words(&["codex", "--profile", "work", "{farhelm_args}"]),
+            resume: None,
+        };
+        let (expanded, _env, hooked, _skip, _shell_arguments, profile) = with_farhelm_args_using(
+            launch.start_argv().unwrap(),
+            FarhelmArgsMode::of(&launch, LaunchPhase::Start),
+            &IntegrationSnapshot::of(&launch),
+            &AgentHooks::All,
+            AgentInstructions::On,
+            Some("/opt/farhelm"),
+            None,
+            None,
+            Some("/state/supervisor.sock"),
+            "session-1",
+            None,
+            2,
+            &crate::agent_kind::ConfigOverrides::NONE,
+        );
+        assert_eq!(
+            expanded,
+            words(&[
+                "codex",
+                "--profile",
+                "work",
+                "--no-daemon",
+                "--dangerously-bypass-hook-trust",
+                "--enable",
+                "hooks",
+                "--profile",
+                "farhelm-session-1-2",
+            ])
+        );
+        assert!(hooked);
+        assert_eq!(
+            profile.expect("the hooks need a profile").0.file_name,
+            "farhelm-session-1-2.config.toml"
+        );
     }
 
     /// The injection appends each integrated kind's OWN hook flags after

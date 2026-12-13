@@ -142,6 +142,8 @@ pub(crate) fn farhelm_args(
         env,
         hooked: enabled,
         log: super::HookLog::Silent,
+        profile: None,
+        home_probe: None,
     }
 }
 

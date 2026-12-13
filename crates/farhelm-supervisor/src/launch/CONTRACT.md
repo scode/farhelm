@@ -1,7 +1,8 @@
 +++
 summary = "Starting a session's program: $SHELL -l -i -c, the exec shim and its preparation states (clone, hook, agent), launch specs/sentinels/waypoints, launch-failure classification, session environment and secrets delivery."
 depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/store"]
-implements = ["session-creation","launcher-flow","sessions-lifecycle","checkouts","environments-sandbox-sessions","environments-containers","environments-credentials","security","agent-cli-core","sessions-restart","harness-codex","harness-goose","harness-pi","harness-omp","harness-grok","open-url-and-tunnels","terminal-core","session-status-row","terminal-tabs","harness-claude","direct-agents","checkouts-trash"]
+implements = ["session-creation","launcher-flow","sessions-lifecycle","checkouts","environments-sandbox-sessions","environments-containers","environments-credentials","security","agent-cli-core","sessions-restart","agent-integration","harness-codex","harness-goose","harness-pi","harness-omp","harness-grok","open-url-and-tunnels","terminal-core","session-status-row","terminal-tabs","harness-claude","direct-agents","checkouts-trash"]
+implements_rules = ["R-ERPMS","R-A2100"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/launch.rs"
@@ -21,7 +22,12 @@ reason = "about 32 consumer rules (launch command, preparation, error classifica
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "32 rule summaries come to 5.1 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "35 rule summaries come to 6.4 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "summary"
+reason = "18 rule summaries come to 3.3 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Starting a session's program
@@ -47,8 +53,9 @@ the environment a launch hands the agent, and checkout preparation in the sessio
   markers and the working directory; rc files are not read again and ordinary aliases and unexported functions are not
   inherited.
 - R-V1J5W: That Bash still honors an inherited `BASH_ENV` and exported Bash functions; Farhelm does not suppress them.
-- R-9GVWJ: Only `LaunchSpec.argv` gets `["bash", "-c", line]`; a missing program inside the line is an ordinary Bash
-  exit (usually 127), with no exit-code classification.
+- R-9GVWJ: Only `LaunchSpec.argv` and a wrapped launch's profile home probe (R-JNRYZ) get `["bash", "-c", line]`; a
+  missing program inside the launch's own line is an ordinary Bash exit (usually 127), with no exit-code classification,
+  while one inside a probe's line leaves the probe unanswered and refuses the launch (R-JNRYZ).
 - R-TP897: The shim runs that Bash vector in the session's environment, container sessions use the same path, and
   unwrapped agent launches and legacy snapshots keep direct exec.
 - R-XQKAZ: For an unwrapped Grok Build agent launch, require a bounded version check on the target host before exec and,
@@ -65,6 +72,18 @@ the environment a launch hands the agent, and checkout preparation in the sessio
   `TMUX` and `TMUX_PANE` before execing the login shell.
 - R-VAG3E: A tab shell keeps its own startup-file cd, while agent startup restores the session folder after those files
   run.
+
+**Per-launch profiles**
+
+- R-R2YMX: The shim writes a launch spec's profile, named `farhelm-…`, after entering the working directory and right
+  before exec, into the home the profile's home probe reports (R-JNRYZ), or for a profile without a probe the one its
+  login shell names, recording its path first; an unusable home (for a profile without a probe: not UTF-8 or unset with
+  no absolute `HOME`; for any profile: unwritable), an unwritable record or a non-regular file at the destination
+  refuses the launch through the sentinel (detail), and a failed exec unlinks the file again.
+- R-JNRYZ: A profile's home probe runs the given argv with one request line on stdin, in the agent's directory and
+  environment minus the session token and supervisor socket, as its own process group with stdout capped and one
+  deadline; no usable answer refuses the launch through the sentinel, naming the agent, the reason and the probe's
+  advice but never the probe's output, and writes no profile and no record (detail).
 
 **Checkout preparation**
 
@@ -189,8 +208,8 @@ test:crates/farhelm/tests/e2e/command_shell.rs::command_bash_honors_configured_s
 
 ### R-9GVWJ: Where `bash -c` applies
 
-Other consumers keep the literal word vector. A missing Bash still produces the shim's exec sentinel (an **error**
-classification, R-HWJTJ).
+Other consumers keep the literal word vector; the home probe runs the launch's own wrapper the way the launch will
+(R-JNRYZ). A missing Bash still produces the shim's exec sentinel (an **error** classification, R-HWJTJ).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/command_shell.rs::a_missing_command_program_exits_127_without_an_exec_failure_sentinel
@@ -251,6 +270,77 @@ test:crates/farhelm-supervisor/src/service/core.rs::a_supervisor_in_the_versione
 This keeps tab startup inside containment.
 
 enforced_by: test:crates/farhelm/tests/e2e/terminal_tabs.rs::agent_restores_session_directory_but_tab_keeps_startup_cd
+
+### R-R2YMX: The shim writes the launch's profile
+
+`LaunchSpec.profile` is an optional, harness-neutral payload (the home's environment variable, its fallback under
+`HOME`, a file name, the contents and an optional home probe); a spec without it, including every spec an older
+supervisor wrote, writes nothing. The file name must be one plain path component starting with `farhelm-`, whatever the
+harness, so the shim never writes over a file in the user's home that is not Farhelm's; a name without the prefix
+refuses the launch. With a home probe, the home is the one it reports, and a probe without an answer refuses the launch
+(R-JNRYZ). Only a profile without a probe takes its home from the login shell: that variable when set and nonempty,
+relative to the working directory when relative, else the fallback under an absolute `HOME`. Before writing the file the
+shim records its path in the launch's profile record (R-1C96D), so a later cleanup can find it; a launch whose record
+cannot be written is refused too. The file is written `0600` beside its destination and renamed over it, a missing home
+is created `0700`, and anything at the destination that is not a regular file is refused rather than replaced or
+followed. Codex's use of it is R-T7RS3.
+
+Why the shim and not the supervisor: only the session's login shell, and the agent's command run from it, know the home
+the agent will read (R-06JRG), and a home that is not UTF-8 would have to be converted lossily into somewhere the agent
+never looks (R-039HR).
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::profile_path_follows_the_agents_own_home_resolution,
+test:crates/farhelm-supervisor/src/launch.rs::publishing_a_profile_writes_only_its_own_regular_file,
+test:crates/farhelm-supervisor/src/launch.rs::the_shim_writes_the_profile_before_exec_and_refuses_an_unusable_home,
+test:crates/farhelm-supervisor/src/launch.rs::a_spec_without_a_profile_round_trips_through_older_readers,
+test:crates/farhelm-supervisor/src/launch.rs::the_shim_writes_the_profile_where_the_probe_says_or_refuses_the_launch
+
+### R-JNRYZ: The shim asks the agent for its home
+
+A profile's optional home probe is plain data: an argv, one request line and a JSON pointer naming the home in a
+response line, plus the agent's name and the integration's advice for the refusal a probe without an answer leaves. The
+supervisor composes the argv from the launch's own command, so the probe runs the same program behind the same wrapper
+the session will; the shim runs whatever argv it is given. A profile without a probe (only a development build of the
+profile change writes one) resolves the home from the login shell alone.
+
+The shim runs the probe after the trust edit and right before the profile write, with the agent's environment contract
+(PATH, session markers, the spec's extra environment, `PWD`) but without the session token and supervisor socket: the
+probe is not the agent and authorizes nothing. It writes the request line and a newline to the probe's stdin and keeps
+stdin open until a stdout line answers, then closes it; it discards the probe's stderr, reads at most 64 KiB of stdout
+before the answer, and gives it 30 seconds to answer (a wrapper may start a container or fetch Codex first); at the
+deadline or past the cap it kills the probe's process group. An answered probe gets up to 2 seconds more (never past the
+30) to exit at the end of its input, and its process group is then killed whether or not it did, so nothing it started
+outlives the probe. The answer is the first stdout line that parses as JSON, carries the request's `id` when the request
+has one, and holds a nonempty absolute path at the pointer; the exit status is not consulted. A relative or empty path,
+other output, a probe that cannot be started, a timeout and a flood are no answer.
+
+With no answer, the shim refuses the launch through the sentinel before it records or writes anything, so no profile and
+no profile record are left behind. The sentinel's text is the error the session shows: Farhelm could not ask the agent
+where its configuration folder is, the reason, that the session was not started without its settings, then the probe's
+advice (Codex's names `app-server`). It never contains the probe's output. With an answer, the home is used as reported:
+a write there that fails refuses the launch like any other unwritable home (R-R2YMX). The shim never falls back to the
+login shell's home for a profile with a probe. Codex's use of it is R-T7RS3.
+
+Why: an agent's command can change its home after the login shell (a wrapper prefix, a wrapper program on `PATH`), and
+an agent that ignores a profile it cannot find makes a file in the wrong home a silent loss. Running the command itself
+is the only way to see the home it will use; the bounds keep a wrapper that cannot answer from holding up or outliving
+the launch. A probe without an answer leaves the home unknown, and the login shell's home is right only when the command
+does not move it, which is what the shim cannot tell; writing there would start the session silently without its
+settings exactly when they matter, so the launch fails visibly instead (the maintainer's call, `spec-lore/HISTORY.md`).
+Stdin stays open until the answer because a server may take the end of its input as a request to shut down and race that
+against its reply: Codex 0.177.4's app server exited without answering in 7 of 25 measured runs when stdin closed right
+after the request, and answered every time when it stayed open.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::a_home_probe_sends_one_request_and_reads_its_answer,
+test:crates/farhelm-supervisor/src/launch.rs::a_home_probe_follows_a_wrapper_that_moves_the_home,
+test:crates/farhelm-supervisor/src/launch.rs::a_home_probe_without_a_usable_answer_says_why,
+test:crates/farhelm-supervisor/src/launch.rs::a_hung_home_probe_times_out_and_leaves_nothing_running,
+test:crates/farhelm-supervisor/src/launch.rs::the_shim_writes_the_profile_where_the_probe_says_or_refuses_the_launch,
+test:crates/farhelm-supervisor/src/launch.rs::a_profile_home_probe_round_trips_and_defaults_to_none,
+test:crates/farhelm-supervisor/src/launch.rs::a_home_probe_answers_a_program_that_needs_its_stdin_open,
+test:crates/farhelm-supervisor/src/bounded_command.rs::stdin_stays_open_until_the_answer_and_closes_after_it,
+test:crates/farhelm-supervisor/src/bounded_command.rs::an_answer_ends_the_run_however_the_program_carries_on,
+test:crates/farhelm-supervisor/src/bounded_command.rs::an_unanswered_run_reports_how_it_ended
 
 ### R-74159: Preparation runs in the session's terminal
 

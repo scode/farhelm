@@ -17,12 +17,14 @@ error classification, how command text is filled and turned into one Bash line, 
 
 **Launch spec files**
 
-- R-SSCZG: A launch spec holds nothing its row lacks but transient inputs: a create's prompt, a named start's or named
-  Restart with's argv, and the blocked-agent instruction.
+- R-SSCZG: A launch spec holds nothing its row lacks but transient inputs (a create's prompt, a named start's or named
+  Restart with's argv, the blocked-agent instruction) and the nonsecret endpoint settings R-1N0VC names.
 - R-K3WHQ: Removing launch specs is tidiness, not a credential boundary; the shim, create, startup sweep, settled-launch
   cleanup and Delete remove them.
 - R-39ZW1: The `.waypoint` follows the launch spec's generation cleanup and superseded-launch sweep; orphan waypoints go
   too.
+- R-1C96D: The startup sweep keeps every profile record (`.codex-profile`); unwind once nothing of the launch runs, a
+  superseding Restart and Delete unlink the file it names (regular `farhelm-` files only) best-effort.
 - R-65KE4: `LaunchSpec::browser_command` is optional with a serde default and holds the absolute session `farhelm` plus
   `agent open-url -- %s`.
 
@@ -88,8 +90,11 @@ holds nothing the session's own database row does not already hold, in the same 
 session's whole lifetime (the plaintext invocation, and the credential kept so a restart can inject the same one): a
 create's initial prompt (appended to the command line; a keyed create's reservation binds it as R-NCDCD and R-KF45V say,
 an agent's keyed create keeping only its hash), a named start's or named Restart with's transient argv carrying the
-selected conversation, and the blocked-agent instruction a start passes (on the command line, or for Goose in the spec's
-own environment).
+selected conversation, and the blocked-agent instruction a start passes (R-E8CAF): on the command line, for Goose in the
+spec's own environment, or for Codex in the spec's `profile` payload (R-R2YMX), whose contents the shim writes to the
+profile file. Otherwise that payload holds only what the command line carried before it (R-46AQ9): the selection's
+settings, the hook commands, and a recipe's or host's nonsecret endpoint (R-1N0VC), which the supervisor's private
+`agent-credentials` file already holds. The row never stores that instruction (R-6K6BY).
 
 enforced_by: review
 
@@ -118,6 +123,27 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::retaking_a_launch_clears_its_waypoint_fail_closed,
 test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::settled_launch_cleanup_removes_the_shim_artifacts,
 review
+
+### R-1C96D: Profile records
+
+The record holds the absolute path the shim wrote (R-R2YMX). A failed create's or relaunch's unwind, a retaken create
+and a Delete that races a relaunch unlink their own launch's file; a published Restart unlinks every earlier
+generation's; Delete unlinks every generation's. A failed create's unwind unlinks only once its terminal is confirmed
+ended, the moment its host record goes too, and a failed relaunch's only once its process tree is confirmed swept: a
+launch that could not be confirmed ended may still be running its agent, so the profile and its record stay for the
+retained launching record's Restart or Delete. Only a regular file whose name starts with `farhelm-` is unlinked: a
+symlink or anything else now at the path, or a record naming another file, is left alone with a warning, and its record
+goes. A file that fails to unlink keeps its record for a later attempt, except on Delete, which removes the record
+regardless because nothing comes back after it. Settling a failed launch leaves the record alone, since the session can
+still be restarted or deleted. The startup sweep keeps every record, so a supervisor crash before one of these moments
+only postpones the unlink to the session's next Restart or Delete; nothing sweeps the agent's home at startup (R-7NVTN),
+so a file whose record or session row is gone stays behind (R-T7RS3).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::profile_records_survive_the_sweep_and_go_with_their_file,
+test:crates/farhelm-supervisor/src/service/core/host_restart.rs::failed_relaunch_keeps_its_record_when_its_scope_cannot_be_confirmed,
+test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::launch_file_names_round_trip_through_the_parser,
+test:crates/farhelm-supervisor/src/launch.rs::removing_a_recorded_profile_touches_only_a_regular_file
 
 ### R-65KE4: The browser command in the spec
 
@@ -188,10 +214,14 @@ Beyond R-4Z3DG, the terminal host receives managed provider credentials only on 
 host likewise in `AgentChildSpec.env`. Keep those credentials out of launch records, logs and the host's own argv and
 environment.
 
-The only provider settings in `LaunchSpec` are nonsecret arguments. Keep the file private. The shim reads the session's
-own bearer token from it (R-SSCZG) and sets `FARHELM_SESSION_TOKEN` in the session's environment (R-FXNS8).
+The only provider settings in `LaunchSpec` are nonsecret: arguments, and for Codex its endpoint's base URL and the name
+of the environment variable holding the token, in the spec's `profile` payload (R-46AQ9). Keep the file private. The
+shim reads the session's own bearer token from it (R-SSCZG) and sets `FARHELM_SESSION_TOKEN` in the session's
+environment (R-FXNS8).
 
-enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::the_host_holds_no_credential_or_marker, review
+enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::the_host_holds_no_credential_or_marker,
+test:crates/farhelm/tests/e2e/host_creates.rs::codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_bearer,
+review
 
 ### R-N26NZ: Where the GitHub token is injected
 

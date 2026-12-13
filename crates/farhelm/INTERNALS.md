@@ -16,7 +16,9 @@ submodule (`crates/farhelm/src/agent`, `crates/farhelm/src/hook`, `crates/farhel
 
 **Real-agent drift tests**
 
-- R-J8PDG: Drift tests never write Farhelm's hook files into the user's real vendor configuration.
+- R-J8PDG: Drift tests never write Farhelm's persistent hook files into the user's real vendor configuration; a
+  real-Codex case may let its per-launch profile (R-T7RS3) land in the real Codex home only if it Deletes every session
+  it creates, and one a crash leaves behind runs nowhere.
 - R-TX2BM: For agents with persistent hook files, each drift case runs Farhelm's own setup into a private mirror of the
   vendor directory, with the paths planned by the supervisor's setup code.
 - R-7241Y: A guard test fails when an agent with persistent hooks has no drift profile, or its setup plans a path
@@ -50,6 +52,10 @@ enforced_by: review
 ### R-J8PDG: Drift tests leave the real vendor configuration alone
 
 Why: those files name the `farhelm` that wrote them and run in every session of that agent on the machine.
+
+A per-launch Codex profile is not such a file: Codex reads it only when started with `--profile` naming it, so the drift
+cases that need the user's logged-in Codex may let the shipped launch write it into the real home, provided every case
+Deletes its sessions.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/real_agent_capture/drift/private_config.rs::the_mirror_keeps_hook_files_private_and_links_everything_else,

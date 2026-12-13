@@ -9,6 +9,18 @@
 //! service side — the async read wrapper, outcome classification, and the
 //! removal and sweep helpers. A never-started error may also retain a
 //! bounded excerpt of the terminal's final screen.
+//!
+//! One artifact names a file OUTSIDE the state directory: a launch's profile
+//! record (`.codex-profile`) holds the path of the per-launch profile its shim
+//! wrote into the agent's own configuration home (today Codex's
+//! `$CODEX_HOME`). Removing that record therefore always first unlinks the
+//! file it names, best-effort: on a failed launch's unwind once nothing of
+//! the launch can still run, when a Restart supersedes the launch, and on
+//! Delete. The startup sweep keeps every record, so a supervisor crash before
+//! one of those moments only postpones the unlink to the session's next
+//! Restart or Delete. Nothing sweeps the agent's home itself, so what a crash
+//! can strand for good is a staged temporary file from an interrupted write,
+//! and a profile whose session row is already gone.
 //! This never runs on the list path. See `service::sweep` for the process-tree
 //! side of a launch's failure classification.
 
@@ -435,11 +447,22 @@ impl LaunchArtifacts {
         {
             error = error.context(cleanup);
         }
+        // Best-effort: a profile left in the agent's home is tidiness, not
+        // evidence or a credential (it never holds a token), so it does not
+        // join the error a retry is fenced by.
+        self.remove_profile_best_effort().await;
         error
     }
 
     /// Remove a failed create's files after its process and terminal cleanup attempts.
     /// Attempt every file. Cleanup warnings must preserve the create failure being unwound.
+    ///
+    /// Not the profile or its record, for the same reason as the host record
+    /// ([`Self::remove_host_record_best_effort`]): this runs whether or not the
+    /// create's terminal was confirmed ended, and an agent that may still run
+    /// keeps the profile it started with. The caller unlinks it
+    /// ([`Self::remove_profile_best_effort`]) only once the terminal is gone;
+    /// otherwise both stay for the retained record's Restart or Delete.
     pub(super) async fn remove_failed_create_best_effort(&self) -> bool {
         let spec_removed = Self::remove_file_best_effort(self.spec(), "launch spec").await;
         let status_removed =
@@ -450,12 +473,43 @@ impl LaunchArtifacts {
         spec_removed && status_removed && waypoint_removed && handoff_removed
     }
 
+    /// Unlink the per-launch profile this launch's shim recorded writing, then
+    /// the record, best-effort (module docs). True when neither is left.
+    ///
+    /// The file goes first: once the record is gone nothing knows the file's
+    /// path. So a file that could not be unlinked keeps its record, for Delete
+    /// to try again. A record naming something Farhelm will not touch (no
+    /// absolute path, or no longer a regular file) is dropped with a warning,
+    /// since no later attempt could do better.
+    pub(super) async fn remove_profile_best_effort(&self) -> bool {
+        let record = self.profile_record().to_path_buf();
+        let unlinked =
+            tokio::task::spawn_blocking(move || crate::launch::unlink_recorded_profile(&record))
+                .await;
+        match unlinked {
+            Ok(Ok(())) => {
+                Self::remove_file_best_effort(self.profile_record(), "launch profile record").await
+            }
+            Ok(Err(error)) => {
+                warn!(record = %self.profile_record().display(), error = %error,
+                    "could not remove a launch's profile file; keeping its record for Delete");
+                false
+            }
+            Err(error) => {
+                warn!(record = %self.profile_record().display(), error = %error,
+                    "launch profile removal task failed");
+                false
+            }
+        }
+    }
+
     /// Remove a launch's host record once its host is confirmed ended.
     ///
     /// Kept apart from [`Self::remove_failed_create_best_effort`], which also
     /// runs before a failed create knows whether its terminal ended: the
     /// record is what a later retry fences a host that may still run by, so
-    /// it goes only once nothing at its socket can run.
+    /// it goes only once nothing at its socket can run. A failed create's
+    /// profile follows the same moment (see that method).
     pub(super) async fn remove_host_record_best_effort(&self) -> bool {
         Self::remove_file_best_effort(self.host(), "launch host record").await
     }
@@ -477,12 +531,22 @@ impl LaunchArtifacts {
         if let Err(error) = Self::remove_file_fail_closed(self.handoff(), "launch handoff").await {
             errors.push(error);
         }
+        // Delete's own pass may have run before this relaunch's shim wrote its
+        // profile, so this launch's profile is unlinked here too, best-effort.
+        self.remove_profile_best_effort().await;
     }
 
     /// Preserve the existing confirmed-absent restart cleanup before its sweep.
     /// Remove the input spec and readiness markers. Keep the failure sentinel.
     /// Unlink failures contextualize the existing launch error without skipping the
     /// caller's later process sweep or changing its final disposition.
+    ///
+    /// Not the profile or its record: this runs before the caller's sweep has
+    /// confirmed that nothing the relaunch started still runs, and an agent
+    /// that may still run keeps the profile it started with. The caller
+    /// unlinks it ([`Self::remove_profile_best_effort`]) only once that sweep
+    /// succeeded, as a failed create does once its terminal is gone;
+    /// otherwise both stay for the retained record's Restart or Delete.
     pub(super) async fn remove_unconsumed_relaunch_fail_closed(
         &self,
         mut error: anyhow::Error,
@@ -548,12 +612,66 @@ impl LaunchArtifacts {
             &crate::session_hold::launched_mark_path(self.spec()),
             "the previous launch's launched mark",
         )
-        .await
+        .await?;
+        // The retake's shim rewrites the same profile path if its launch has
+        // one; if it has none, the interrupted attempt's file must not stay.
+        self.remove_profile_best_effort().await;
+        Ok(())
+    }
+}
+
+/// Retire the per-launch profiles of every launch of `session_id` before
+/// `current`, best-effort (module docs).
+///
+/// A Restart calls this once its new launch is published and the launch it
+/// replaced was stopped: nothing will read an earlier launch's profile again.
+/// It enumerates rather than derives the one predecessor, because a launch
+/// that failed earlier or a crash between a Restart and this call can leave
+/// older records too. A directory that cannot be read is logged and left for
+/// Delete.
+pub(crate) async fn retire_superseded_profiles(state_dir: &Path, session_id: &str, current: i64) {
+    let launch_dir = state_dir.join("launch");
+    let mut entries = match tokio::fs::read_dir(&launch_dir).await {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => {
+            warn!(session = %session_id, error = %e,
+                "could not list launch files to retire superseded profiles");
+            return;
+        }
+    };
+    loop {
+        let entry = match entries.next_entry().await {
+            Ok(None) => return,
+            Ok(Some(entry)) => entry,
+            Err(e) => {
+                warn!(session = %session_id, error = %e,
+                    "could not list launch files to retire superseded profiles");
+                return;
+            }
+        };
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !crate::launch::is_profile_record_name(&name) {
+            continue;
+        }
+        if let Some((id, crate::launch::LaunchFileOf::Launch(generation))) =
+            crate::launch::parse_launch_file_name(&name)
+            && id == session_id
+            && generation < current
+        {
+            LaunchArtifacts::for_launch(state_dir, session_id, generation)
+                .remove_profile_best_effort()
+                .await;
+        }
     }
 }
 
 /// Remove every launch spec, sentinel and waypoint belonging to `session_id`, across
 /// all of its generations, fail-closed.
+///
+/// A profile record's file in the agent's home is unlinked first, best-effort
+/// (module docs); only the record itself is fail-closed.
 ///
 /// Delete's cleanup, and the one place that has to enumerate rather than
 /// derive: a session that was restarted owns one artifact set per launch
@@ -604,9 +722,26 @@ impl LaunchArtifacts {
             };
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if crate::launch::parse_launch_file_name(&name).is_some_and(|(id, _)| id == session_id)
-                || staged_name_belongs_to(&name, session_id)
-            {
+            let owned = crate::launch::parse_launch_file_name(&name)
+                .is_some_and(|(id, _)| id == session_id);
+            if owned && crate::launch::is_profile_record_name(&name) {
+                // The file the record names goes first, best-effort: Delete is
+                // the last moment anything knows its path, but a profile left
+                // in the agent's home never blocks a Delete (module docs).
+                let record = entry.path();
+                let unlinked = tokio::task::spawn_blocking(move || {
+                    crate::launch::unlink_recorded_profile(&record)
+                })
+                .await;
+                match unlinked {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => warn!(session = %session_id, error = %error,
+                        "could not remove a deleted session's launch profile; leaving it behind"),
+                    Err(error) => warn!(session = %session_id, error = %error,
+                        "launch profile removal task failed; leaving the profile behind"),
+                }
+            }
+            if owned || staged_name_belongs_to(&name, session_id) {
                 Self::remove_file_fail_closed(&entry.path(), "launch file").await?;
             }
         }
@@ -710,7 +845,10 @@ impl LaunchArtifacts {
 /// generation, so a live session's superseded specs are removed too.
 ///
 /// A launch's host record (`.host`) is kept whatever its session and
-/// generation: it names a terminal host that may still run.
+/// generation: it names a terminal host that may still run. So is a launch's
+/// profile record (`.codex-profile`): it is the only thing that knows where a
+/// per-launch profile in the agent's home is, and the moments that unlink that
+/// file (a failed launch's unwind, a superseding Restart, Delete) remove it.
 ///
 /// The version-hold marks (`.held`, `.launched`; `crate::session_hold`)
 /// follow the spec rather than the sentinel: they are evidence of nothing
@@ -804,10 +942,19 @@ impl LaunchArtifacts {
                 // startup sweep), which removes it once its host is gone and
                 // never ends a host it names. A terminal tab's host record
                 // (`<id>.tab-<tab id>.host`) is such a record too.
+                //
+                // A profile record (`.codex-profile`) is never removed here
+                // either: removing it would forget the file it names in the
+                // agent's own home, which this sweep does not touch.
                 match owner {
                     // The parser yields a tab only for a `.host` record.
                     crate::launch::LaunchFileOf::Tab(_) => false,
                     crate::launch::LaunchFileOf::Launch(_) if name.ends_with(".host") => false,
+                    crate::launch::LaunchFileOf::Launch(_)
+                        if crate::launch::is_profile_record_name(&name) =>
+                    {
+                        false
+                    }
                     crate::launch::LaunchFileOf::Launch(generation) => match sessions.get(id) {
                         None => !name.ends_with(".status"),
                         Some(current) => generation < *current,
@@ -979,7 +1126,22 @@ mod tests {
         let held = crate::session_hold::held_mark_path(&spec);
         let launched = crate::session_hold::launched_mark_path(&spec);
         let handoff = spec.with_extension("handoff");
-        for path in [&spec, &status, &waypoint, &handoff, &held, &launched] {
+        let profile_record = crate::launch::LaunchArtifacts::for_launch(state, "sess-1", 7)
+            .profile_record()
+            .to_path_buf();
+        assert_eq!(
+            profile_record,
+            std::path::Path::new("/state/launch/sess-1.7.codex-profile")
+        );
+        for path in [
+            &spec,
+            &status,
+            &waypoint,
+            &handoff,
+            &held,
+            &launched,
+            &profile_record,
+        ] {
             let name = path.file_name().unwrap().to_string_lossy();
             assert_eq!(
                 crate::launch::parse_launch_file_name(&name),
@@ -1178,6 +1340,126 @@ mod tests {
         ] {
             assert_eq!(launch_dir.join(name).exists(), kept, "{name}");
         }
+    }
+
+    /// A launch's profile record outlives the startup sweep and goes, with
+    /// the file it names, only at the moments that end its launch.
+    ///
+    /// Why: the record is the only thing that knows where the per-launch
+    /// profile sits in the user's Codex home, and nothing sweeps that home, so
+    /// a record the sweep dropped would strand the file for good, while a
+    /// moment that unlinked too early would pull the profile from under an
+    /// agent that may still run. Spec: the sweep keeps the records of a
+    /// superseded launch, the current launch and a session no longer on
+    /// record; retiring a session's superseded profiles unlinks every earlier
+    /// generation's file and record and keeps the current one; a failed
+    /// create's fail-closed unwind, a retaken create and a relaunch that lost
+    /// its row to Delete each unlink their own launch's; a failed create's
+    /// best-effort unwind (whose terminal may not have ended), an unconsumed
+    /// relaunch's file cleanup (which runs before its process sweep; its
+    /// caller unlinks the profile once the sweep succeeds) and settlement
+    /// keep theirs; Delete unlinks the rest and removes their records; and a
+    /// record whose path now holds a symlink leaves the symlink and its
+    /// target alone.
+    #[farhelm_testtrace::test]
+    async fn profile_records_survive_the_sweep_and_go_with_their_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let launch_dir = tmp.path().join("launch");
+        std::fs::create_dir(&launch_dir).unwrap();
+        let home = tmp.path().join("codex-home");
+        std::fs::create_dir(&home).unwrap();
+        let profile = |session: &str, generation: i64| {
+            let file = home.join(format!("farhelm-{session}-{generation}.config.toml"));
+            std::fs::write(&file, "x = 1\n").unwrap();
+            let record = launch_dir.join(format!("{session}.{generation}.codex-profile"));
+            std::fs::write(&record, file.to_str().unwrap()).unwrap();
+            (file, record)
+        };
+        let live_0 = profile("live", 0);
+        let live_1 = profile("live", 1);
+        let live_2 = profile("live", 2);
+        let gone_0 = profile("gone", 0);
+
+        let sessions = std::collections::HashMap::from([("live".to_string(), 2)]);
+        sweep_launch_dir(&launch_dir, &sessions).await;
+        for (file, record) in [&live_0, &live_1, &live_2, &gone_0] {
+            assert!(file.exists() && record.exists(), "{}", record.display());
+        }
+
+        // Generation 0's path now holds a symlink: never followed.
+        let target = tmp.path().join("not-farhelms");
+        std::fs::write(&target, "kept").unwrap();
+        std::fs::remove_file(&live_0.0).unwrap();
+        std::os::unix::fs::symlink(&target, &live_0.0).unwrap();
+        retire_superseded_profiles(tmp.path(), "live", 2).await;
+        assert!(!live_0.1.exists() && !live_1.0.exists() && !live_1.1.exists());
+        assert!(
+            std::fs::symlink_metadata(&live_0.0)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept");
+        assert!(
+            live_2.0.exists() && live_2.1.exists(),
+            "the current launch keeps its profile"
+        );
+
+        let artifacts = |generation| LaunchArtifacts::for_launch(tmp.path(), "live", generation);
+        let unwound = profile("live", 3);
+        drop(
+            artifacts(3)
+                .remove_failed_create_fail_closed(anyhow::anyhow!("create failed"))
+                .await,
+        );
+        assert!(!unwound.0.exists() && !unwound.1.exists(), "failed create");
+        let retaken = profile("live", 4);
+        artifacts(4).clear_for_retake_fail_closed().await.unwrap();
+        assert!(!retaken.0.exists() && !retaken.1.exists(), "retaken create");
+        let unconsumed = profile("live", 5);
+        drop(
+            artifacts(5)
+                .remove_unconsumed_relaunch_fail_closed(anyhow::anyhow!("relaunch failed"))
+                .await,
+        );
+        assert!(
+            unconsumed.0.exists() && unconsumed.1.exists(),
+            "an unconsumed relaunch's cleanup runs before its sweep, so it keeps its profile"
+        );
+        let raced = profile("live", 6);
+        let mut errors = Vec::new();
+        artifacts(6)
+            .remove_deleted_relaunch_fail_closed(&mut errors)
+            .await;
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(
+            !raced.0.exists() && !raced.1.exists(),
+            "a relaunch that raced Delete"
+        );
+
+        let possibly_running = profile("live", 7);
+        assert!(artifacts(7).remove_failed_create_best_effort().await);
+        assert!(
+            possibly_running.0.exists() && possibly_running.1.exists(),
+            "a failed create whose terminal may still run keeps its profile"
+        );
+        let settled = profile("live", 8);
+        assert!(artifacts(8).remove_settled_best_effort().await);
+        assert!(
+            settled.0.exists() && settled.1.exists(),
+            "settling a failed launch keeps its profile for Restart or Delete"
+        );
+
+        remove_launch_artifacts_for_session(tmp.path(), "live")
+            .await
+            .unwrap();
+        for (file, record) in [&live_2, &unconsumed, &possibly_running, &settled] {
+            assert!(!file.exists() && !record.exists(), "{}", record.display());
+        }
+        assert!(
+            gone_0.0.exists() && gone_0.1.exists(),
+            "another session's profile stays"
+        );
     }
 
     /// The version-hold marks follow their launch's spec through every

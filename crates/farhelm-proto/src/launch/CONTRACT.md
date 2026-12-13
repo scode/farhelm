@@ -195,7 +195,9 @@ enforced_by: review
 ### R-CDEEH: The launch snapshot is provenance
 
 The durable optional structured launch snapshot travels with a create and with `SessionInfo`, beside the resolved
-invocation. Old sessions stay without one rather than being reconstructed from a command.
+invocation. Old sessions stay without one rather than being reconstructed from a command. The supervisor reads the
+stored selection wherever its own work needs it (for example the custom program, `{farhelm_args}` and Codex's per-launch
+profile, R-46AQ9), and no client supplies it as compiler input.
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::old_shape_session_info_rows_decode_with_defaulted_new_fields, review
 

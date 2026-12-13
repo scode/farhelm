@@ -191,7 +191,7 @@ async fn direct_harness() -> Harness {
 /// Restart `h`'s supervisor on its state directory with the same seams.
 async fn restart(h: Harness) -> Harness {
     h.restart_supervisor(|state| async move {
-        Supervisor::new_with_seams(
+        crate::harness::new_supervisor(
             &state,
             farhelm_bin().into(),
             SupervisorTimeouts::default(),
@@ -1256,7 +1256,7 @@ async fn an_output_gap_while_no_supervisor_reads_is_recovered() {
         // sleep-ok: the fake agent signals the end of its flood only by creating a file in another process.
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let sup = Supervisor::new_with_seams(
+    let sup = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -2185,7 +2185,7 @@ async fn orphaned_agent_hosts_are_reclaimed_and_recorded_ones_left() {
     let recorded_pid =
         crate::host_terminals::host_process(&recorded).expect("premise: the recorded host runs");
 
-    let sup = Supervisor::new_with_seams(
+    let sup = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),

@@ -106,6 +106,7 @@ async fn stop_attached_supervisor(stop: Stop) {
     command
         .args(["supervisor", "run", "--state-dir"])
         .arg(state.path());
+    crate::harness::isolate_codex_home(&mut command, state.path());
     if matches!(stop, Stop::TetherClosed) {
         command
             .arg("--exit-on-stdin-close")
@@ -294,6 +295,7 @@ async fn an_inherited_ignored_hangup_leaves_the_supervisor_running() {
         .arg(farhelm_bin())
         .args(["supervisor", "run", "--state-dir"])
         .arg(state.path());
+    crate::harness::isolate_codex_home(&mut command, state.path());
     let mut child = command
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

@@ -186,7 +186,8 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 - R-158VX: A created session's launch failure shows on it: Error if the program handed to exec could not start, Exited
   if it started then ended; a directly integrated agent whose protocol session cannot be opened or kept shows Error,
   also after its process ends (detail).
-- R-0WZW2: A missing bare program makes the session Error naming the program; a wrapper that exits 127 makes it Exited.
+- R-0WZW2: A missing bare program makes the session Error naming the program; a wrapper that exits 127 makes it Exited,
+  except that a Codex launch whose home probe goes unanswered is Error with Farhelm's explanation (R-158VX).
 - R-Q8HQG: In the session launcher, every refused draft, helm or wake-preparation launch shows a bordered warning alert
   beside the action, starting "Not launched." (or "Restart error." in Restart mode); template-refused quick launches
   follow R-EZ7S8.
@@ -705,6 +706,10 @@ For a command launch or a wrapped agent the program handed to exec is Bash, so a
 with Bash's code 127 and its message in the terminal instead. Exited shows the exit code; a session the user stopped
 before its agent finished starting is Exited with that annotation.
 
+A Codex launch that carries a per-session profile asks Codex for its home before exec (R-T7RS3, launch module R-JNRYZ).
+When that question goes unanswered, a missing `codex` included, the session shows Error with Farhelm's explanation
+instead of Bash's 127 or an exec failure.
+
 A directly integrated agent's program can start and its launch still fail: when its protocol session cannot be opened or
 kept (R-N0Z5E), the session shows Error with a message naming the cause, and keeps it after the process ends.
 
@@ -720,7 +725,8 @@ test:crates/farhelm-supervisor/src/service/status.rs::a_stop_during_a_direct_age
 
 ### R-0WZW2: The short form
 
-This is R-158VX's split applied to a bare program and a wrapper.
+This is R-158VX's split applied to a bare program and a wrapper. A Codex launch's unanswered home probe is the exception
+(R-158VX).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/launch_sentinel_error_status.rs::exec_that_succeeds_and_exits_126_or_127_is_exited_never_error,

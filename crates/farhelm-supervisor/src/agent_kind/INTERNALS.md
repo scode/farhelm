@@ -13,12 +13,16 @@ until the harness crate exists.
 
 - R-K84W7: A legacy session goes through the previous release's injection (`AgentIntegration::inject_hooks`, with its
   shape checks and `env` prefix).
-- R-7PZ55: Besides legacy injection, the only command-line reader is OMP's process attribution, which decides nothing
-  about YOLO, agent type or resume.
-- R-89EZQ: Codex's `--no-daemon` precedes the hook tail in its `{farhelm_args}` and is absent from `hook_argv` and the
+- R-7PZ55: Besides legacy injection, the only command-line readers are OMP's process attribution and Codex's home probe
+  (R-3E2NR), which copies a structured launch's composed program word only to run it; neither decides anything about
+  YOLO, agent type or resume.
+- R-89EZQ: Codex's `--no-daemon` precedes the hook flags in its `{farhelm_args}` and is absent from `hook_argv` and the
   frozen legacy injection (known gap in detail).
 - R-Z5CJW: Only the Codex endpoint descriptor reaches launch composition; Codex Start and Resume select the `farhelm`
   provider even with hooks off, using `env_key` only when a bearer is present.
+- R-3E2NR: A Codex profile comes with a home probe of the launch's own program and wrapper prefix (plain `codex` for a
+  command launch, which fails when that `codex` does not answer) running only `app-server --listen stdio://`, never the
+  agent's flags, prompt or `{farhelm_args}`.
 
 **The Claude workspace-trust edit**
 
@@ -118,8 +122,8 @@ until the harness crate exists.
 
 **Hook injection**
 
-- R-YD5T9: Hook injection shapes: Claude `--settings`, Codex trust-bypass `-c` flags after `--no-daemon`, Muse
-  `-c hooks=<JSON>` (list in detail).
+- R-YD5T9: Hook injection shapes: Claude `--settings`, Codex's trust bypass and `--enable hooks` after `--no-daemon`
+  with its hooks in the per-launch profile, Muse `-c hooks=<JSON>` (list in detail).
 - R-KRQ5X: Legacy sessions from before launch kinds keep the old appended injection and skip it, with a logged reason,
   for conflicting argv shapes (list in detail).
 - R-TNYV2: The per-launch hook-trust bypass is accepted only until hook installation becomes an explicit, user-accepted
@@ -189,15 +193,18 @@ test:crates/farhelm-supervisor/src/agent_kind/mod.rs::extra_instructions_ride_th
 ### R-7PZ55: The only command-line readers
 
 OMP's process attribution (`classify_omp_launch`) reads the program word of every OMP launch, new ones included, to
-choose how the running process is matched to the session. The `env`-prefix helpers in `farhelm_proto::yolo` stay for
-these two readers.
+choose how the running process is matched to the session. Codex's home probe (R-3E2NR, `home_probe_argv` in
+`crates/farhelm-supervisor/src/service/core.rs`) also takes a structured Codex launch's composed program word, with any
+wrapper prefix before it, but only to run it with the probe's own arguments; it decides nothing from the word. The
+`env`-prefix helpers in `farhelm_proto::yolo` stay for legacy injection and OMP's process attribution.
 
 enforced_by: review
 
 ### R-89EZQ: Where Codex's `--no-daemon` sits
 
 Beyond R-RA9ED (a Codex session's commands stay in that session's environment and process ownership): the flag precedes
-the hook tail in `CodexIntegration::farhelm_args`, preserving that tail's hooked verdict and exact log decision.
+the hook flags and `--profile` in `CodexIntegration::farhelm_args`, preserving the hook decision's hooked verdict and
+exact log decision.
 
 Known gap: the flag is absent from `hook_argv` and from the frozen legacy injection, so a legacy session can still use
 the shared server when hooks are off or its hook injection is skipped, including for a bare `--`.
@@ -206,10 +213,30 @@ enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_no_daem
 
 ### R-Z5CJW: The Codex endpoint in launch composition
 
-Codex Start and Resume select the `farhelm` provider in `-c` overrides even when session hooks are disabled.
+Codex Start and Resume select the `farhelm` provider in their per-launch profile (R-46AQ9) even when session hooks are
+disabled. The profile names the token's environment variable and never holds the token.
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_recipe_endpoint_is_independent_of_hooks,
 test:crates/farhelm/tests/e2e/host_creates.rs::codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_bearer
+
+### R-3E2NR: Codex's home probe
+
+Beyond R-T7RS3 (the profile goes into the home Codex reports when asked) and R-JNRYZ in the launch module (how the shim
+runs a probe): `CodexIntegration::farhelm_args` returns, beside a non-empty profile, the recipe `codex::home_probe` (the
+`app-server --listen stdio://` arguments, an `initialize` request naming Farhelm and its version, the pointer
+`/result/codexHome`, `codex` as a command launch's program, and the advice that ends the launch's error when Codex does
+not answer, which names `app-server`). The supervisor's launch preparation composes the argv from the command it has
+just composed (`home_probe_argv` in `crates/farhelm-supervisor/src/service/core.rs`): an unwrapped structured launch
+runs its program word (after the custom-program expansion and the fills), a wrapped one runs the raw prefix and that
+word through `bash -c` as the real launch does, and a command launch runs the recipe's `codex`, since its text is never
+read (R-V7NRR). A command launch whose plain `codex` on the session's `PATH` does not answer, or that has none,
+therefore fails like any other launch Codex could not be asked about (R-JNRYZ), even when the command itself runs
+another program. No profile means no probe. The code comments in `codex::home_probe` carry the reasons, which the
+maintainer required them to state.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::codex_profiles_carry_a_home_probe_of_the_launchs_own_program,
+test:crates/farhelm-supervisor/src/service/core.rs::home_probe_argv_runs_the_composed_program_word
 
 ### R-R9Z44: The trust choice is frozen in the launch
 
@@ -579,14 +606,17 @@ test:crates/farhelm-supervisor/src/agent_kind/grok.rs::event_time_is_canonical_a
 ### R-YD5T9: Injection shapes
 
 - Claude takes `SessionStart` and `Stop` entries in `--settings <json>`, each with a 60-second timeout.
-- Codex takes `--dangerously-bypass-hook-trust -c features.hooks=true -c hooks.SessionStart=… -c hooks.Stop=…`, after
-  the independent `--no-daemon` argument (R-ZW5KV).
+- Codex takes `--dangerously-bypass-hook-trust --enable hooks`, after the independent `--no-daemon` argument (R-ZW5KV),
+  and `hooks.SessionStart` and `hooks.Stop` entries, each with a 60-second timeout, in its per-launch profile (R-46AQ9).
+  A legacy session's injection keeps
+  `--dangerously-bypass-hook-trust -c features.hooks=true -c hooks.SessionStart=… -c hooks.Stop=…` (R-K84W7).
 - Muse takes `-c hooks=<JSON>` with Claude-shaped command arrays for `SessionStart` and `Stop`, each with a 60-second
   timeout.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::with_hook_argv_appends_each_integrated_kinds_own_flags,
 test:crates/farhelm-supervisor/src/agent_kind/muse.rs::muse_hook_argv_roundtrips_json_and_shell_quoting,
-test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_no_daemon_preserves_the_hook_decision
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_no_daemon_preserves_the_hook_decision,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_hooked_profile_composes_every_section_into_one_document
 
 ### R-KRQ5X: Legacy sessions
 

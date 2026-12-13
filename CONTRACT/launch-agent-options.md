@@ -26,7 +26,7 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 **The wrapper prefix**
 
 - R-ERPMS: The wrapper prefix is a shell-style word list placed before both start and resume commands (also before
-  Goose's `env` words), each word kept exactly as typed.
+  Goose's `env` words, and before Codex's home probe, R-T7RS3), each word kept exactly as typed.
 - R-A2100: At execution the prefix words are joined with spaces, followed by Farhelm's launch arguments as single-quoted
   words, and run by non-login, non-interactive `bash -c`.
 - R-2EJVX: The wrapper editor refuses empty prefixes, NUL and Farhelm placeholder words; placeholders are never
@@ -212,7 +212,10 @@ test:crates/farhelm-helm/src/launches.rs::opencode_refuses_an_unsupported_effort
 
 ### R-ERPMS: The prefix is a word list
 
-Each word keeps its quotes and escapes exactly as typed.
+Each word keeps its quotes and escapes exactly as typed. A Codex launch that carries a per-session profile also runs the
+prefix once before the session, in front of the launch's own Codex program with `app-server --listen stdio://`, to ask
+Codex for its configuration home (R-T7RS3). A wrapper therefore runs twice for such a launch. Such a launch fails, with
+an error saying so, when the wrapper does not pass that subcommand through or Codex behind it does not answer.
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::wrapper_prefix_preserves_raw_spelling_and_join_roundtrips,
 test:crates/farhelm-helm/src/launches.rs::wrapper_prefix_surrounds_every_agent_start_and_resume

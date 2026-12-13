@@ -165,7 +165,11 @@
 //!   `antigravity.rs` holds Antigravity (ACP)'s adapter),
 //!   [`AgentIntegration`] impl per kind (record parsing, hook argv,
 //!   [`AgentIntegration::farhelm_args`] for what an integrated launch's
-//!   `{farhelm_args}` expands to on start and on resume, and the legacy
+//!   `{farhelm_args}` expands to on start and on resume, including any
+//!   per-launch configuration file it asks the shim to write
+//!   ([`FarhelmArgs::profile`], fed by the exhaustive [`config_overrides`])
+//!   and how to ask the agent which home to write it into
+//!   ([`FarhelmArgs::home_probe`]), and the legacy
 //!   [`AgentIntegration::inject_hooks`]), `FarhelmArgs::without_integration`
 //!   for launch arguments that distinguish harnesses sharing the generic
 //!   kind (OpenCode's `--standalone`), the exhaustive
@@ -735,6 +739,49 @@ pub struct FarhelmArgs {
     pub env: Vec<(String, String)>,
     pub hooked: bool,
     pub log: HookLog,
+    /// The per-launch configuration file `args` names, which the launch
+    /// shim must write before exec (`LaunchSpec::profile`), or `None` when the
+    /// arguments name none. Only Codex has one today, and only when it has
+    /// something to carry (R-ZW5KV's `--no-daemon` alone needs none).
+    pub profile: Option<crate::launch::LaunchProfile>,
+    /// How to ask the agent where its configuration home is, so the shim
+    /// writes `profile` where the agent will read it ([`HomeProbeRecipe`]).
+    /// Meaningful only beside a `profile`; `None` writes it into the login
+    /// shell's home without asking. With one, a probe that gets no answer
+    /// fails the launch rather than guessing that home.
+    pub home_probe: Option<HomeProbeRecipe>,
+}
+
+/// The integration's half of a launch's home probe (`launch::HomeProbe`):
+/// what to run after the program and what to say to it. The supervisor's
+/// launch composition supplies the other half, the program itself (with the
+/// launch's raw wrapper prefix, when it has one), because only it knows the
+/// composed command (`service::core`'s `home_probe_argv`).
+///
+/// Plain data so shared code never asks which harness it is probing
+/// (R-48XTJ). Codex's recipe, and why it is safe to run, is
+/// `codex::home_probe`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HomeProbeRecipe {
+    /// The program a command launch's probe runs. A command launch's text is
+    /// never read (R-V7NRR), so its real program is unknown and the probe
+    /// runs the agent's ordinary program name on the session's `PATH`.
+    pub command_program: String,
+    /// The words after the program, in place of every argument the launch
+    /// itself passes: the probe never gets the agent's flags, prompt or
+    /// `{farhelm_args}`.
+    pub arguments: Vec<String>,
+    /// The one request line written to the probe's stdin.
+    pub request: String,
+    /// The JSON pointer naming the home in the response line.
+    pub home_pointer: String,
+    /// The agent's name for people, for the launch failure the shim reports
+    /// when the probe gives no answer (`launch::HomeProbe::agent_name`).
+    pub agent_name: String,
+    /// What a person can do when the probe gives no answer, which ends that
+    /// launch failure (`launch::HomeProbe::advice`): the integration knows
+    /// what its program has to pass through, the shim does not.
+    pub advice: String,
 }
 
 impl FarhelmArgs {
@@ -779,6 +826,8 @@ impl FarhelmArgs {
             env: Vec::new(),
             hooked: false,
             log: HookLog::Silent,
+            profile: None,
+            home_probe: None,
         }
     }
 
@@ -793,7 +842,7 @@ impl FarhelmArgs {
 }
 
 /// The hook portion of `{farhelm_args}` for kinds with a tail from
-/// [`AgentIntegration::hook_argv`] (Claude, Codex, Muse, Grok): the
+/// [`AgentIntegration::hook_argv`] (Claude, Muse, Grok; Codex carries its hooks in a profile instead): the
 /// opt-out, then the executable path, then the tail. Unlike
 /// [`inject_hook_argv_tail`] nothing here looks at the user's command; a
 /// command launch puts `{farhelm_args}` where its command can take them.
@@ -822,6 +871,8 @@ fn hook_tail_args(
         env: Vec::new(),
         hooked: true,
         log: HookLog::Injected,
+        profile: None,
+        home_probe: None,
     }
 }
 
@@ -876,6 +927,8 @@ pub(crate) fn reporter_extension_args(
         env: vec![(exe_env_var.to_string(), exe.to_string())],
         hooked: true,
         log: HookLog::Silent,
+        profile: None,
+        home_probe: None,
     }
 }
 
@@ -907,9 +960,75 @@ pub struct HookPolicy<'a> {
     /// Instructions the helm sent with this launch, delivered after the instructions pointer, or `None`. Given only
     /// where the pointer is ([`AgentInstructions::announces`]), so `FARHELM_AGENT_INSTRUCTIONS=off` withholds both, and
     /// only at the start of a session's conversation, never by a turn-end hook. Each kind delivers them inline in its
-    /// own launch (a hook flag, an environment variable, or the system prompt it already appends), so nothing extra
-    /// is written to disk and a repeated or delayed start hook still prints them.
+    /// own launch (a hook flag, an environment variable, or the system prompt it already appends), so no separate
+    /// instructions file is ever written and a repeated or delayed start hook still prints them. Codex's hook flag
+    /// sits in its start hook's command, which lives in the launch's profile file in `$CODEX_HOME` until a Restart or
+    /// Delete unlinks it (R-T7RS3).
     pub extra_instructions: Option<&'a str>,
+    /// The launch generation this spawn starts, which names any per-launch file the integration asks the shim to
+    /// write ([`FarhelmArgs::profile`]): a Restart's new file then never shares a path with the one its predecessor
+    /// wrote, which the Restart unlinks.
+    pub generation: i64,
+    /// The selection's settings this kind carries in its per-launch configuration rather than on its command line
+    /// ([`config_overrides`]). Empty for a command launch and for every kind without such a file.
+    pub overrides: &'a ConfigOverrides,
+}
+
+/// Settings a structured launch selected that its integration delivers through its per-launch configuration file
+/// (today Codex's `--profile`), straight from the stored selection.
+///
+/// A setting is absent only when the selection did not choose it. Nothing here looks at the command line: a launch an
+/// earlier helm stored may also carry a setting there as a `-c` override, which Codex ranks above the profile and
+/// which holds the same value, because the helm compiled both from one selection (`codex::config_overrides`). A
+/// command launch has no selection, so it gets none (R-V7NRR).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConfigOverrides {
+    /// The reasoning effort, spelled as the selection stores it.
+    pub effort: Option<String>,
+    /// The workspace trust choice (`true` trusted, `false` untrusted) and the working directory it applies to,
+    /// resolved on the target host as Codex's trust markers are (R-B4ZCE).
+    pub workspace_trust: Option<(bool, String)>,
+}
+
+impl ConfigOverrides {
+    /// No overrides: the value for a command launch, a non-Codex kind, and legacy injection. A constant so a policy
+    /// can borrow it for `'static`.
+    pub const NONE: Self = Self {
+        effort: None,
+        workspace_trust: None,
+    };
+}
+
+/// What a structured launch's selection asks its integration to carry in configuration rather than in argv, for a
+/// spawn in `cwd` ([`ConfigOverrides`]). Exhaustive per harness so a new harness decides whether it has such settings.
+///
+/// Reads only the stored selection, never the command (R-V7NRR, R-7PZ55). Resolving the trusted directory touches the
+/// filesystem, so this runs at spawn, on the target host.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn config_overrides(
+    selection: Option<&farhelm_proto::LaunchSelection>,
+    cwd: &str,
+) -> ConfigOverrides {
+    let Some(selection) = selection else {
+        return ConfigOverrides::default();
+    };
+    match selection.harness {
+        LaunchHarness::Codex => codex::config_overrides(selection, cwd),
+        LaunchHarness::Antigravity
+        | LaunchHarness::AntigravityAcp
+        | LaunchHarness::Bash
+        | LaunchHarness::Claude
+        | LaunchHarness::Cursor
+        | LaunchHarness::Goose
+        | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
+        | LaunchHarness::Muse
+        | LaunchHarness::Omp
+        | LaunchHarness::OpenCode
+        | LaunchHarness::Pi
+        | LaunchHarness::Zsh
+        | LaunchHarness::Custom => ConfigOverrides::default(),
+    }
 }
 
 /// The skip reason for a kind whose hooks `FARHELM_AGENT_HOOKS` turned off.
@@ -1125,11 +1244,11 @@ pub fn integration_for(kind: AgentKind) -> Option<&'static dyn AgentIntegration>
     }
 }
 
-/// Test seam that detects an instructions pointer in a supported start's argv or environment.
+/// Test seam that detects an instructions pointer in a supported start's argv, environment or per-launch profile.
 ///
 /// Both expansions use the same hook inputs so the drift inventory
 /// follows the launcher's behavior. Goose carries the setting in its
-/// environment. A skipped expansion fails the check because these inputs
+/// environment, Codex in its profile's start hook. A skipped expansion fails the check because these inputs
 /// no longer describe a valid launch for that kind.
 #[cfg(any(test, feature = "test-seams"))]
 pub fn delivers_instructions(kind: AgentKind) -> bool {
@@ -1148,6 +1267,8 @@ pub fn delivers_instructions(kind: AgentKind) -> bool {
                 session_id: "session-1",
                 supervisor_socket: Some("/state/supervisor.sock"),
                 extra_instructions: None,
+                generation: 1,
+                overrides: &crate::agent_kind::ConfigOverrides::NONE,
             },
         );
         if let HookLog::Skipped(reason) = &expansion.log {
@@ -1157,7 +1278,7 @@ pub fn delivers_instructions(kind: AgentKind) -> bool {
     };
     let enabled = start(AgentInstructions::On);
     let disabled = start(AgentInstructions::Off);
-    (enabled.args, enabled.env) != (disabled.args, disabled.env)
+    (enabled.args, enabled.env, enabled.profile) != (disabled.args, disabled.env, disabled.profile)
 }
 
 /// Whether `kind`'s screen reader reads `screen` (one visible grid, bottom
@@ -1731,13 +1852,47 @@ impl AgentIntegration for CodexIntegration {
         false
     }
 
+    /// `--no-daemon`, then the hook flags when hooks are on, then `--profile` naming this launch's profile file when
+    /// it has anything to carry.
+    ///
+    /// Codex 0.177 deprecated the `-c` overrides the legacy tail ([`Self::hook_argv`]) still uses, so a new launch's
+    /// settings go into a per-launch profile the shim writes (`codex::profile`): the hook declarations, the
+    /// selection's effort and workspace trust ([`HookPolicy::overrides`]) and a recipe's custom endpoint. Only flags
+    /// Codex has no profile key for stay on argv. `--no-daemon` keeps commands in this session's process tree and
+    /// environment even without hooks (R-ZW5KV). `--dangerously-bypass-hook-trust` is Codex's only per-launch way
+    /// past its hook review dialog, and `--enable hooks` turns on the feature gate the whole hooks subsystem sits
+    /// behind; see [`Self::hook_argv`] for what accepting the bypass costs.
     fn farhelm_args(&self, _phase: LaunchPhase, policy: &HookPolicy<'_>) -> FarhelmArgs {
-        let mut expansion = hook_tail_args(self, AgentKind::Codex, policy);
-        // Keep commands in this session's process tree and environment even
-        // without hooks; see R-ZW5KV.
-        expansion.args.insert(0, "--no-daemon".to_string());
+        let mut expansion = FarhelmArgs {
+            args: vec!["--no-daemon".to_string()],
+            ..FarhelmArgs::none()
+        };
+        let mut lines = Vec::new();
+        if !policy.hooks.allows(AgentKind::Codex) {
+            expansion.log = HookLog::Skipped(HOOKS_DISABLED_REASON);
+        } else if let Some(exe) = policy.exe {
+            expansion.args.extend([
+                "--dangerously-bypass-hook-trust".to_string(),
+                "--enable".to_string(),
+                "hooks".to_string(),
+            ]);
+            lines.extend(codex::hook_lines(exe, policy));
+            expansion.hooked = true;
+            expansion.log = HookLog::Injected;
+        } else {
+            expansion.log = HookLog::Skipped(EXE_NOT_UTF8_REASON);
+        }
+        lines.extend(codex::override_lines(policy.overrides));
         if let Some(endpoint) = policy.codex_endpoint {
-            expansion.args.extend(codex_endpoint_args(endpoint));
+            lines.extend(codex::endpoint_lines(endpoint));
+        }
+        if let Some((name, profile)) = codex::profile(policy.session_id, policy.generation, &lines)
+        {
+            expansion.args.extend(["--profile".to_string(), name]);
+            expansion.profile = Some(profile);
+            // Codex finds the file only in the home it resolves itself, which
+            // the launch's own command can change (`codex::home_probe`).
+            expansion.home_probe = Some(codex::home_probe());
         }
         expansion
     }
@@ -1750,11 +1905,17 @@ impl AgentIntegration for CodexIntegration {
         Ok(codex::parse_record(text)?.map(|(record, _)| record))
     }
 
-    /// Five argv elements: the per-launch hook-trust bypass, then two `-c`
-    /// overrides that both land in Codex's `SessionFlags` config layer
+    /// The `-c` hook tail. In a session's own launch only frozen legacy
+    /// injection uses it ([`Self::inject_hooks`], R-K84W7): a new launch's
+    /// `{farhelm_args}` carries its hooks in a per-launch profile instead
+    /// ([`Self::farhelm_args`]). Outside a session's launch, the real-agent
+    /// drift tests use it to hook a child `codex exec` they start themselves.
+    ///
+    /// Seven argv elements: the per-launch hook-trust bypass, then three `-c`
+    /// overrides that all land in Codex's `SessionFlags` config layer
     /// (`codex-rs/config/src/config_layer_source.rs`, audited in plan §1)
-    /// — one turning on the hooks feature gate, one declaring the
-    /// SessionStart hook itself.
+    /// — one turning on the hooks feature gate, then the SessionStart and
+    /// Stop hooks themselves.
     ///
     /// `--dangerously-bypass-hook-trust` is the ONLY per-launch trust
     /// bypass Codex offers (plan D2): without it, an untrusted hook
@@ -1819,29 +1980,6 @@ impl AgentIntegration for CodexIntegration {
             ),
         ])
     }
-}
-
-/// Retain the provider ID associated with saved conversations. The override names the child environment key only
-/// when the recipe supplies a token, so a clean tokenless configuration sends no bearer.
-fn codex_endpoint_args(endpoint: &crate::recipe_credentials::CodexEndpoint) -> [String; 4] {
-    let env_key = if endpoint.has_token {
-        format!(
-            ",env_key={}",
-            toml_basic_string(crate::recipe_credentials::CODEX_ENDPOINT_TOKEN_ENV)
-        )
-    } else {
-        String::new()
-    };
-    let provider = format!(
-        "model_providers.farhelm={{name=\"Farhelm\",base_url={},wire_api=\"responses\",requires_openai_auth=false{env_key}}}",
-        toml_basic_string(&endpoint.base_url)
-    );
-    [
-        "-c".into(),
-        "model_provider=farhelm".into(),
-        "-c".into(),
-        provider,
-    ]
 }
 
 // ---------------------------------------------------------------------
@@ -2882,15 +3020,7 @@ pub(crate) fn fill_cwd(
     if antigravity_slot.is_none() && !argv.iter().skip(1).any(|word| is_codex_trust_slot(word)) {
         return argv;
     }
-    // Codex and Antigravity match trust by the path they see after chdir. Resolve
-    // symlinks here, on the target host, so the per-run override names that
-    // same directory. If the path changes after the earlier usability check,
-    // retain the original spelling: the subsequent exec will decide whether
-    // the directory still exists, without accidentally trusting another key.
-    let resolved = std::fs::canonicalize(cwd)
-        .ok()
-        .and_then(|path| path.into_os_string().into_string().ok())
-        .unwrap_or_else(|| cwd.to_string());
+    let resolved = resolve_trust_directory(cwd);
     if let Some(index) = antigravity_slot {
         argv[index] = serde_json::json!({ "trustedWorkspaces": [&resolved] }).to_string();
     }
@@ -2907,6 +3037,21 @@ pub(crate) fn fill_cwd(
         *element = format!("projects={{{path}={{trust_level=\"{level}\"}}}}");
     }
     argv
+}
+
+/// The directory a per-run workspace trust override names for `cwd`.
+///
+/// Codex and Antigravity match trust by the path they see after chdir. Resolve
+/// symlinks here, on the target host, so the per-run override names that
+/// same directory. If the path changes after the earlier usability check,
+/// retain the original spelling: the subsequent exec will decide whether
+/// the directory still exists, without accidentally trusting another key.
+/// Shared by the trust markers' fill and Codex's profile, so both name one key.
+pub(crate) fn resolve_trust_directory(cwd: &str) -> String {
+    std::fs::canonicalize(cwd)
+        .ok()
+        .and_then(|path| path.into_os_string().into_string().ok())
+        .unwrap_or_else(|| cwd.to_string())
 }
 
 /// Codex trust markers can also occur in user-written Command source.
@@ -3367,7 +3512,8 @@ mod tests {
     /// own start expansion, so each kind that delivers the pointer must also carry them exactly once (its turn-end
     /// hook must not repeat them every turn), and a kind that delivers nothing, or a launch with instructions off,
     /// must not carry them at all. Specified: for every kind, a start expansion with hooks on, instructions on and an
-    /// extra instruction holds that instruction exactly once across its arguments and environment when the kind
+    /// extra instruction holds that instruction exactly once across its arguments, environment and per-launch profile
+    /// when the kind
     /// supports instruction injection and never otherwise, and never with instructions off.
     ///
     /// A direct-integration kind is exempt: it gets its instructions in the system prompt it sends over its
@@ -3396,12 +3542,15 @@ mod tests {
                         session_id: "session-1",
                         supervisor_socket: Some("/state/supervisor.sock"),
                         extra_instructions: Some(MARK),
+                        generation: 1,
+                        overrides: &crate::agent_kind::ConfigOverrides::NONE,
                     },
                 );
                 expansion
                     .args
                     .iter()
                     .chain(expansion.env.iter().map(|(_, value)| value))
+                    .chain(expansion.profile.iter().map(|profile| &profile.contents))
                     .map(|text| text.matches(MARK).count())
                     .sum::<usize>()
             };
@@ -3468,6 +3617,10 @@ mod tests {
     /// Otherwise disabling reporting could also move commands outside their
     /// Farhelm session. A missing executable models the non-UTF-8 hook seam;
     /// supervisor startup rejects such paths before a live launch reaches it.
+    ///
+    /// Specified: a hooked launch adds the trust bypass, `--enable hooks` and
+    /// `--profile` naming this session's generation; a skipped one, with
+    /// nothing else to carry, names no profile and has none to write.
     #[test]
     fn codex_no_daemon_preserves_the_hook_decision() {
         for phase in [LaunchPhase::Start, LaunchPhase::Resume] {
@@ -3489,19 +3642,31 @@ mod tests {
                     session_id: "session-1",
                     supervisor_socket: Some("/state/supervisor.sock"),
                     extra_instructions: None,
+                    generation: 1,
+                    overrides: &crate::agent_kind::ConfigOverrides::NONE,
                 };
                 let expansion = CodexIntegration.farhelm_args(phase, &policy);
                 assert_eq!(expansion.args[0], "--no-daemon");
                 assert!(expansion.env.is_empty());
                 assert_eq!(expansion.hooked, skipped.is_none());
                 match (skipped, expansion.log) {
-                    (None, HookLog::Injected) => assert_eq!(
-                        &expansion.args[1..],
-                        CodexIntegration.hook_argv("/opt/farhelm", &policy).unwrap()
-                    ),
+                    (None, HookLog::Injected) => {
+                        assert_eq!(
+                            &expansion.args[1..],
+                            [
+                                "--dangerously-bypass-hook-trust",
+                                "--enable",
+                                "hooks",
+                                "--profile",
+                                "farhelm-session-1-1"
+                            ]
+                        );
+                        assert!(expansion.profile.is_some());
+                    }
                     (Some(expected), HookLog::Skipped(actual)) => {
                         assert_eq!(actual, expected);
                         assert_eq!(expansion.args, ["--no-daemon"]);
+                        assert!(expansion.profile.is_none());
                     }
                     _ => panic!("the ownership flag must preserve the hook log decision"),
                 }
@@ -3510,7 +3675,9 @@ mod tests {
     }
 
     /// Provider selection survives a hook opt-out on both phases. The environment key points to a secret
-    /// supplied separately, and a tokenless recipe leaves that key out of Codex's config.
+    /// supplied separately, and a tokenless recipe leaves that key out of Codex's config. Specified: the provider
+    /// lives in the launch's profile, named by `--profile`, and the profile never holds a bearer token: it sits in
+    /// the user's own Codex home, where nothing protects it the way the child environment is protected.
     #[test]
     fn codex_recipe_endpoint_is_independent_of_hooks() {
         use crate::recipe_credentials::{CODEX_ENDPOINT_TOKEN_ENV, CodexEndpoint};
@@ -3533,15 +3700,23 @@ mod tests {
                         session_id: "session-1",
                         supervisor_socket: Some("/state/supervisor.sock"),
                         extra_instructions: None,
+                        generation: 1,
+                        overrides: &crate::agent_kind::ConfigOverrides::NONE,
                     },
                 );
                 assert_eq!(
-                    &expansion.args[..4],
-                    ["--no-daemon", "-c", "model_provider=farhelm", "-c"]
+                    expansion.args,
+                    ["--no-daemon", "--profile", "farhelm-session-1-1"]
                 );
                 assert!(expansion.env.is_empty());
                 assert!(!expansion.hooked);
-                let doc: toml::Value = toml::from_str(&expansion.args[4]).unwrap();
+                let contents = &expansion
+                    .profile
+                    .expect("an endpoint needs a profile")
+                    .contents;
+                assert!(!contents.to_lowercase().contains("bearer"), "{contents}");
+                let doc: toml::Value = toml::from_str(contents).unwrap();
+                assert_eq!(doc["model_provider"].as_str(), Some("farhelm"));
                 let provider = &doc["model_providers"]["farhelm"];
                 assert_eq!(provider["base_url"].as_str(), Some(base_url));
                 assert_eq!(provider["wire_api"].as_str(), Some("responses"));
@@ -3553,6 +3728,191 @@ mod tests {
                 assert!(provider.get("experimental_bearer_token").is_none());
             }
         }
+    }
+
+    /// A policy for Codex's `{farhelm_args}` with these overrides and hooks, for the profile tests below.
+    fn codex_profile_of(
+        hooks: &AgentHooks,
+        overrides: &ConfigOverrides,
+        endpoint: Option<&crate::recipe_credentials::CodexEndpoint>,
+    ) -> FarhelmArgs {
+        CodexIntegration.farhelm_args(
+            LaunchPhase::Start,
+            &HookPolicy {
+                hooks,
+                instructions: AgentInstructions::On,
+                exe: Some("/opt/farhelm"),
+                vendor_extension: None,
+                codex_endpoint: endpoint,
+                session_id: "session-1",
+                supervisor_socket: Some("/state/supervisor.sock"),
+                extra_instructions: None,
+                generation: 4,
+                overrides,
+            },
+        )
+    }
+
+    /// Spec: a Codex launch's profile carries the reasoning effort and the
+    /// workspace trust exactly when the launch has them to add, as
+    /// `model_reasoning_effort` and a `projects` entry for the resolved
+    /// directory, with the recipe for asking Codex its home beside it, and a
+    /// launch with nothing to carry (hooks off, no override, no endpoint)
+    /// names no profile and has no probe at all.
+    ///
+    /// Why: these settings used to travel as `-c` overrides, which Codex
+    /// 0.177 deprecated. A profile that dropped one would silently change how
+    /// the agent runs, and one written for nothing would leave a file in the
+    /// user's Codex home with no reason to be there.
+    #[test]
+    fn codex_profile_carries_each_override_only_when_present() {
+        let directory = "/work/\"quoted\" dir";
+        for effort in [None, Some("high".to_string())] {
+            for trust in [None, Some(true), Some(false)] {
+                let overrides = ConfigOverrides {
+                    effort: effort.clone(),
+                    workspace_trust: trust.map(|trusted| (trusted, directory.to_string())),
+                };
+                let expansion = codex_profile_of(&AgentHooks::None, &overrides, None);
+                if effort.is_none() && trust.is_none() {
+                    assert_eq!(expansion.args, ["--no-daemon"]);
+                    assert!(expansion.profile.is_none());
+                    assert!(expansion.home_probe.is_none(), "no profile, no probe");
+                    continue;
+                }
+                assert_eq!(
+                    expansion.args,
+                    ["--no-daemon", "--profile", "farhelm-session-1-4"]
+                );
+                // Every profile comes with the way to ask Codex where to put it.
+                let probe = expansion.home_probe.expect("a home probe recipe");
+                assert_eq!(probe.command_program, "codex");
+                assert_eq!(probe.arguments, ["app-server", "--listen", "stdio://"]);
+                assert_eq!(probe.home_pointer, "/result/codexHome");
+                let profile = expansion.profile.expect("a profile");
+                assert_eq!(profile.home_env, "CODEX_HOME");
+                assert_eq!(profile.home_fallback, ".codex");
+                assert_eq!(profile.file_name, "farhelm-session-1-4.config.toml");
+                let doc: toml::Value = toml::from_str(&profile.contents).unwrap();
+                assert_eq!(
+                    doc.get("model_reasoning_effort")
+                        .and_then(toml::Value::as_str),
+                    effort.as_deref()
+                );
+                assert_eq!(
+                    doc.get("projects")
+                        .map(|projects| projects[directory]["trust_level"].as_str().unwrap()),
+                    trust.map(|trusted| if trusted { "trusted" } else { "untrusted" })
+                );
+                assert!(doc.get("hooks").is_none(), "hooks are off");
+                assert!(doc.get("model_provider").is_none(), "no endpoint");
+            }
+        }
+    }
+
+    /// Spec: with hooks on, the profile declares Farhelm's SessionStart and
+    /// Stop hooks as command hooks running the farhelm executable with a
+    /// 60 second timeout, and every override composes with them into one
+    /// valid TOML document that opens with a comment saying whose file it is.
+    ///
+    /// Why: Codex rejects a malformed profile outright (verified against
+    /// 0.177.1), which would fail the launch rather than degrade it, and a
+    /// user who finds a leftover file needs to know it is safe to delete.
+    #[test]
+    fn codex_hooked_profile_composes_every_section_into_one_document() {
+        let endpoint = crate::recipe_credentials::CodexEndpoint {
+            base_url: "https://example.invalid/v1".into(),
+            has_token: true,
+        };
+        let overrides = ConfigOverrides {
+            effort: Some("low".into()),
+            workspace_trust: Some((true, "/work".into())),
+        };
+        let expansion = codex_profile_of(&AgentHooks::All, &overrides, Some(&endpoint));
+        assert!(expansion.hooked);
+        let contents = expansion.profile.expect("a profile").contents;
+        assert!(contents.starts_with("# Written by Farhelm"), "{contents}");
+        let doc: toml::Value = toml::from_str(&contents).unwrap();
+        for event in ["SessionStart", "Stop"] {
+            let hook = &doc["hooks"][event][0]["hooks"][0];
+            assert_eq!(hook["type"].as_str(), Some("command"), "{event}");
+            assert_eq!(hook["timeout"].as_integer(), Some(60), "{event}");
+            assert!(
+                hook["command"].as_str().unwrap().contains("/opt/farhelm"),
+                "{event}"
+            );
+        }
+        assert_eq!(doc["model_reasoning_effort"].as_str(), Some("low"));
+        assert_eq!(
+            doc["projects"]["/work"]["trust_level"].as_str(),
+            Some("trusted")
+        );
+        assert_eq!(doc["model_provider"].as_str(), Some("farhelm"));
+    }
+
+    /// Spec: a structured Codex launch's profile overrides are exactly its
+    /// stored selection's effort and workspace trust, the trust naming the
+    /// working directory with symlinks resolved; a selection without
+    /// workspace trust (Custom flags that carry their own, R-6CA7Y) adds
+    /// none; a command launch, and any other harness, gets no overrides.
+    ///
+    /// Why: the supervisor composes these from the selection alone and never
+    /// reads the stored command for them (R-V7NRR). A launch an earlier helm
+    /// stored with `-c model_reasoning_effort=…` or a trust marker keeps
+    /// those words, which Codex ranks above the profile and which hold the
+    /// same value, so the profile's copy changes nothing for it. Codex
+    /// matches trust by the directory it sees after chdir (R-B4ZCE).
+    #[test]
+    fn codex_overrides_come_from_the_stored_selection_alone() {
+        let temp = tempfile::tempdir().unwrap();
+        let real = temp.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let alias = temp.path().join("alias");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        let cwd = alias.to_str().unwrap();
+        let resolved = real.canonicalize().unwrap().to_str().unwrap().to_string();
+        let mut selection = farhelm_proto::LaunchSelection {
+            custom_agent: None,
+            harness: LaunchHarness::Codex,
+            model: None,
+            effort: Some(farhelm_proto::LaunchEffortValue::Known(
+                farhelm_proto::LaunchEffort::High,
+            )),
+            permissions: None,
+            permission_flags: None,
+            wrapper_prefix: None,
+            container: None,
+            workspace_trust: Some(false),
+        };
+
+        assert_eq!(
+            config_overrides(Some(&selection), cwd),
+            ConfigOverrides {
+                effort: Some("high".into()),
+                workspace_trust: Some((false, resolved.clone())),
+            }
+        );
+        selection.workspace_trust = Some(true);
+        assert_eq!(
+            config_overrides(Some(&selection), cwd).workspace_trust,
+            Some((true, resolved))
+        );
+
+        selection.workspace_trust = None;
+        selection.effort = None;
+        assert_eq!(
+            config_overrides(Some(&selection), cwd),
+            ConfigOverrides::NONE,
+            "a selection without effort or trust adds neither"
+        );
+
+        assert_eq!(config_overrides(None, cwd), ConfigOverrides::NONE);
+        selection.harness = LaunchHarness::Claude;
+        selection.workspace_trust = Some(true);
+        assert_eq!(
+            config_overrides(Some(&selection), cwd),
+            ConfigOverrides::NONE
+        );
     }
 
     /// Sessions created before launch kinds go through each kind's legacy injection on Restart, and must get the
@@ -3588,6 +3948,8 @@ mod tests {
                             session_id: "session-1",
                             supervisor_socket: Some("/state/supervisor.sock"),
                             extra_instructions: Some(MARK),
+                            generation: 1,
+                            overrides: &crate::agent_kind::ConfigOverrides::NONE,
                         },
                     );
                 injection
@@ -3632,6 +3994,8 @@ mod tests {
             session_id: "session-1",
             supervisor_socket: Some("/state/supervisor.sock"),
             extra_instructions: None,
+            generation: 1,
+            overrides: &crate::agent_kind::ConfigOverrides::NONE,
         };
         let argv = |program: &str| vec![program.to_string()];
         let decide = |kind: AgentKind, program: &str| {
@@ -5228,6 +5592,8 @@ mod tests {
             session_id: "session-1",
             supervisor_socket: Some("/state/supervisor.sock"),
             extra_instructions: None,
+            generation: 1,
+            overrides: &crate::agent_kind::ConfigOverrides::NONE,
         };
         // The default (announcing) shape, which is what ships. The `off`
         // shape is checked at the end, against the same path.

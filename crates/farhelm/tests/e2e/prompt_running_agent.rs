@@ -333,7 +333,25 @@ async fn prove_prompt(agent: LaunchHarness, expect: Expect) {
     // The fixture files must outlive the processes and their failure diagnostics.
     let work = farhelm_teststate::tempdir().expect("prompt recorder workdir");
     std::fs::write(work.path().join("recorder.py"), RECORDER).expect("write the raw recorder");
-    let supervisor = supervisor_process().await;
+    // A Codex recorder is a custom command declaring Codex with hooks on, so
+    // its launch first asks plain `codex` on the login shell's `PATH` where
+    // Codex's home is, and fails when nothing answers. The structured-launch
+    // fixture's login shell puts a fake `codex` that answers first
+    // (`FakeHarness::login_shell_seams` has the in-process counterpart);
+    // the recorder itself still runs `python3` from the `PATH` after it.
+    // Other agents ask nothing and keep the ordinary login shell.
+    let (probe_answerer, supervisor) = match agent {
+        LaunchHarness::Codex => {
+            let answerer = crate::structured_launches::fake_harness();
+            let supervisor = supervisor_process_with_env([
+                ("HOME", answerer.login_home_with_fake_path()),
+                ("SHELL", answerer.bash_shell()),
+            ])
+            .await;
+            (Some(answerer), supervisor)
+        }
+        _ => (None, supervisor_process().await),
+    };
     let helm = start_helm(supervisor.state.path()).await;
     let client = helm.client();
     trust_local_commands(&client, &helm.base).await;
@@ -365,6 +383,17 @@ async fn prove_prompt(agent: LaunchHarness, expect: Expect) {
         SessionStatus::Running,
         "the proof requires a working target"
     );
+    // The target's recorder has already echoed the viewer's probe, so its
+    // launch got past the shim's home probe, and that question went to the
+    // fixture's fake `codex`, not one the developer has installed. The
+    // asking session's launch may not have reached its probe yet, so this
+    // checks a floor rather than a count.
+    if let Some(answerer) = &probe_answerer {
+        assert!(
+            answerer.codex_home_probes() >= 1,
+            "the target's home probe must reach the fixture's fake codex"
+        );
+    }
 
     let text = "first line\nsecond\tline λ";
     let output = prompt_cli(&asking, &token, &socket, &target.session.id, text).await;

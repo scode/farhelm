@@ -94,6 +94,14 @@ impl StreamText {
 /// configuration a user gets. The drift cases redirect only the vendor
 /// configuration directories of agents with global hook files
 /// (`drift/private_config.rs`).
+///
+/// The one supervisor in the suite built without `harness::new_supervisor`'s
+/// private `CODEX_HOME`: these cases run the user's installed, logged-in
+/// Codex, which needs its real home. A hooked Codex launch here writes its
+/// per-launch profile into that home (R-T7RS3); the drift cases, its only
+/// callers, Delete every session they create whatever the check did, which
+/// unlinks it. A supervisor crash mid-case can still leave one behind. A case that wants a private home puts
+/// `CODEX_HOME` in `seams.launch_env` (`drift::codex_home_launch_env`).
 async fn serving_supervisor(
     state: &std::path::Path,
     seams: SupervisorSeams,

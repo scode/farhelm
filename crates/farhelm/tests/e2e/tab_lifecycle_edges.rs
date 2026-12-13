@@ -71,7 +71,7 @@ async fn opening_a_tab_on_a_restart_gap_session_is_a_restart_first_conflict() {
         observed.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }));
-    let sup = Supervisor::new_with_seams(
+    let sup = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),

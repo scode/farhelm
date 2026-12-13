@@ -1622,6 +1622,75 @@ retired: R-0TFT7
   R-6D18Q's summary keeps the R-47Y29 clause approved on 2026-12-12 beside the new wording; source: the maintainer's
   triage decision of 2026-12-12 (outcome `trailing-tunnel-gesture-summary.md`), with the rule wording approved in the
   `tunnels-and-transcript-links` plan's planning answers of 2026-12-13.
+- 2026-12-13 (R-AHMF8, R-TMZS8, R-ZED3J, R-VPWKV, R-EM332, R-V0VJX, R-T7RS3, R-ANJE2, R-Q6EV7, R-75ND8): Codex 0.177
+  deprecated the `-c` overrides Farhelm used for each launch's hooks, effort, workspace trust and custom endpoint. The
+  maintainer approved carrying them in a temporary Farhelm-named per-session profile in `$CODEX_HOME` that Codex layers
+  over the user's own configuration: an allowed automatic write that leaves `$CODEX_HOME/config.toml` untouched, is
+  unlinked best-effort on unwind, Restart and Delete, and may be left behind by a crash. A launch that carries such
+  settings now needs a writable UTF-8 `$CODEX_HOME`, and in Codex 0.177.1 a trusted project's `.codex/config.toml` can
+  override what the profile carries. Source: the approved `codex-profile-launches` plan. Two departures from the
+  approved texts, found during implementation and settled in the maintainer's answer of 2026-12-13 to the plan's blocked
+  question. The R-EM332 case of a wrapper that overrides `CODEX_HOME`, approved as a visible launch failure, turned out
+  not to fail: Codex ignores a profile name it finds no file for, so such a session ran without the profile. The
+  maintainer chose to ask Codex instead, replacing the approved "login-shell `$CODEX_HOME` only" text of R-T7RS3 (and
+  the matching homes in R-VPWKV, R-EM332 and R-V0VJX): right before Codex starts, the launch runs its own program,
+  behind its own wrapper prefix, as `codex app-server --listen stdio://`, sends one `initialize` request and writes the
+  profile into the `codexHome` the reply reports, so a wrapper prefix or a `codex` wrapper on `PATH` that moves the home
+  is followed; when Codex cannot be asked, the profile goes to the login shell's `$CODEX_HOME` (`$HOME/.codex` when
+  unset or empty) and a warning goes to the session's hook log, as the answer's "log a warning" asked, leaving the
+  terminal as R-EM332 keeps it. Only a home the probe cannot see (a command launch's inline `CODEX_HOME=`, whose text is
+  never read, or a launch Codex could not be asked about) still runs without the profile (R-EM332, R-V0VJX), and so does
+  a wrapper that runs Codex in a container or sandbox with its own home, since the shim writes the reported path on the
+  host (the launch fails instead when the host cannot write it). The maintainer required the code comments to say why
+  the probe exists; the launch module's R-JNRYZ and the agent-kind module's R-3E2NR record the mechanism. And R-EM332's
+  visible failures also cover a structured launch whose stored Custom permission words carry `-p`/`--profile`, which
+  Codex refuses beside Farhelm's own `--profile`, as the approved text did for command launches (new launches are
+  refused those words, R-QTED7); the maintainer accepted that visible failure in the same answer, to be called out in
+  the release notes. Codex 0.172.0, the oldest release in the support window that day, was checked to read
+  `<name>.config.toml` for `--profile` and to accept the flags these launches use; it is recorded as the verified
+  minimum (R-T7RS3). R-ANJE2 now names the one place its instruction reaches disk: Codex's start hook, with the
+  blocked-agent instruction, sits in the profile. R-Q6EV7 and R-75ND8 now name R-T7RS3 among the accepted tracking gaps:
+  the approved caveat that a trusted project's configuration can override what the profile carries includes its hooks,
+  and the probing answer leaves a home the probe cannot see without the profile; a session whose hooks are overridden or
+  never read never reports its conversations to Farhelm.
+- 2026-12-13 (R-T7RS3, R-EM332, R-V0VJX, R-Q6EV7): the landing monitor, answering the plan's landing block on the
+  maintainer's behalf under the standing delegation for blocks that are not huge, accepted the two cases the home probe
+  cannot fix as silent gaps, with no code change. A wrapper that runs Codex in a container or sandbox with its own Codex
+  folder answers the probe with a path inside the container; the shim writes the profile at that path on the host, where
+  Codex never reads it (or the launch fails when the host cannot write there). Such a wrapper received Farhelm's
+  settings on the command line while `-c` carried them, so this is a regression for it, avoidable only by making the
+  same folder visible at the same path on the host and inside the container. A custom command launch that sets
+  `CODEX_HOME` inline or runs a program not named `codex` that uses another folder is probed as plain `codex`, since
+  Farhelm never reads a command's text. Either kind of launch may run without the per-session profile (hooks, effort,
+  trust, custom endpoint, and Guarded's settings for later conversations) with no warning; the rules above already
+  described both as accepted gaps, and this records the decision they rest on. The alternatives were a warning when a
+  Codex session's hooks never report (late, and unable to tell these cases from other hook failures) and keeping `-c`
+  for every wrapped and custom launch (the deprecated mechanism the maintainer chose to drop). Source: the second
+  2026-12-13 Decisions entry of the `codex-profile-launches` plan, a landing monitor's answer on the maintainer's
+  behalf.
+- 2026-12-13 (R-T7RS3, R-ANTM3): the maintainer confirmed the Guarded part of the landing monitor's answer above, which
+  that delegation could not cover because it weakens an approval and sandbox guarantee: a Guarded session behind a
+  wrapper that runs Codex in a container or sandbox with its own Codex folder is Guarded only for the conversation its
+  launch opens, which `--approve-for-me` pins, and the conversations after it (`/new`, `/clear`) follow that folder's
+  own approval and sandbox settings while Farhelm still shows the session as Guarded. The alternatives were keeping the
+  old Guarded flags, `-c approvals_reviewer` included, for every Guarded launch with an agent wrapper (Farhelm cannot
+  tell which wrappers run containers), and a launcher warning on every such launch. Source: the maintainer's answer of
+  2026-12-13 ("Yes, this is something we accept."), recorded in the third Decisions entry of the same plan (dated
+  2026-12-14).
+- 2026-12-14 (R-T7RS3, R-EM332, R-VPWKV, R-V0VJX, R-Q6EV7, R-ERPMS): the maintainer confirmed that a Codex launch whose
+  home probe gets no usable answer (an error, no answer within the deadline, an unusable reply, no `codexHome`) fails
+  visibly through the launch failure sentinel, with an error naming the reason and what to check, and never falls back
+  to the login shell's `$CODEX_HOME` or `~/.codex`. This supersedes the fallback clause of the first 2026-12-13 probe
+  decision above (profile in the login shell's home, a warning in the session's hook log), and with it the Guarded lapse
+  that clause allowed: a wrapper, or a `codex` script on `PATH`, that both points Codex at another folder and does not
+  answer the probe no longer starts a session shown as Guarded whose later conversations lack Guarded's settings.
+  Launches with nothing for a profile to carry still skip the probe. A launch spec prepared before the probe existed (no
+  probe in its profile, which only a development build of this change writes) keeps the login-shell resolution. A
+  command launch is still probed as plain `codex` on the session's `PATH` (the plan executor's reading of the decision,
+  which covers every launch that runs the probe), so one whose plain `codex` does not answer now fails too. The launch
+  module's R-R2YMX and R-JNRYZ and the agent-kind module's R-3E2NR say the same. Source: the maintainer's answer of
+  2026-12-13 ("Hard failure. This is obvious to me."), recorded in the fourth Decisions entry of the
+  `codex-profile-launches` plan (dated 2026-12-14).
 
 ## Agent CLI
 

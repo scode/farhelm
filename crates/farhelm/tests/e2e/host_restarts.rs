@@ -65,10 +65,14 @@ impl Stack {
         seams: SupervisorSeams,
         timeouts: SupervisorTimeouts,
     ) -> (Arc<Supervisor>, Arc<SupervisorClient>) {
-        let sup =
-            Supervisor::new_with_seams(self.state.path(), farhelm_bin().into(), timeouts, seams)
-                .await
-                .expect("supervisor");
+        let sup = crate::harness::new_supervisor(
+            self.state.path(),
+            farhelm_bin().into(),
+            timeouts,
+            seams,
+        )
+        .await
+        .expect("supervisor");
         assert!(
             sup.owns_state_dir(),
             "premise: the supervisor holds its state directory"
