@@ -170,3 +170,105 @@ rule's coverage, the spec review was run again instead, as noted below.
   #5464 rebased on top. The fix changes no behavior, routing or test, so no repeat review ran. The other shard, which
   also checked the change as a whole, was clean with notes for the record only (listed under follow-ups above). Neither
   shard found anything that needs your decision.
+
+### Landing
+
+#### What landed with it
+
+This plan was the only one in its round. Since its stack was based, main gained these code changes:
+
+- the plan permission-request-integrity (#5354 to #5426), which changed how direct-agent sessions keep, show and answer
+  permission requests, gave each tool call its own identity and added a third checkpoint format;
+- the plan notifications-and-activity-status (#5427 to #5442), about when a session counts as seen and alert timing;
+- spec tooling and spec-tree changes (#5454 to #5463), which split several large spec modules into smaller ones and
+  tightened rule summaries, with no code changes.
+
+Main also gained documentation and TODO.md changes and plan bookkeeping.
+
+The permission-request work changed the same direct-agent driver and runtime files as this plan. An independent review
+read the two against each other and found no interaction. The state this plan adds (whether a cleared conversation is
+saved yet, and which recovery warnings to repeat) lives only in memory and never enters a checkpoint, so the new
+checkpoint format is untouched. A clear is refused while a permission request is pending, and requests that arrive
+during a clear are cancelled, so the kept-request work never meets a clear in flight. Main's change that sends a
+permission request to viewers whole is held back like any other event while the cleared conversation is unsaved. Main
+added a database schema step in the helm; this plan adds none, and neither side bumps the protocol version.
+
+The rebase left each PR's code unchanged. Its conflicts were all in text:
+
+- the triage records and the review-queue index, where both sides added or moved entries: the landing kept both;
+- the direct-agent spec files, where main had shortened the rule summaries this plan extends: the landing added the
+  plan's sentences to main's shorter summaries, and shortened them further so the internal notes stay under their size
+  limit. The rules' detail sections carry the plan's full wording, unchanged;
+- the relaunch check that refuses a relaunch when a conversation report races Restart (R-8G7M0). As the report foresaw,
+  main's split had put it in the internal notes of the new report-admission module. The landing moved it from there into
+  the supervisor core's contract, as #5451 intended, with its text unchanged, and reworded that PR's history note to say
+  where it came from.
+
+#### Fixes made at landing
+
+The spec-compliance review asked for one fix, which the landing made in #5456 without another review: the rule and
+routing checks were rerun on the changed file and found nothing new. The product rule on which conversation a Restart
+racing a clear resumes (R-BPTZ2) lists, in its detail, the checks Restart still makes after it has chosen. That list now
+names the refusal #5456 adds when the old agent closes: while the agent runs and the clear still holds a prompt, Restart
+refuses, to try again once the prompt has been sent. Before the fix, the list ended with "otherwise the brief window
+above applies", which a reader could take to mean Restart goes on and the prompt is lost. The rule's summary line, which
+you approved, is unchanged.
+
+#### Review
+
+The cross-plan review and the spec-compliance review ran on the rebased stack. The spec-compliance review ran in two
+parts: the host's direct-agent, Restart and product rules, and the protocol and terminal-host rules with the change as a
+whole. Both found the rule summary you approved for the Restart cutoff matching its approved wording exactly, and no
+rule violated. The relaunch check's new place in the core's contract was judged right, because the comparison is part of
+the core's Restart code and the direct-agent rules route their reviewers to the core's contract.
+
+Both parts left record-only notes, beyond those the report already lists:
+
+- the docs page on stopping, restarting and resuming does not yet list the new "prompts are waiting" refusal; nothing on
+  it is untrue;
+- the relaunch check's rule has a one-line summary and no explanatory text; a sentence there, and citing it by ID from
+  the Restart rules that rely on it, would make it easier to follow;
+- #5450's change (a clear's new conversation is shown only once it is saved) has no history entry, unlike the other
+  three PRs; its reasoning is in the rule's detail and the code's documentation.
+
+The reviewer of the first part lost part of its working context partway through. It re-read the review procedure and
+every rule its findings rest on before judging further, as the procedure asks.
+
+#### Things the report should now say differently
+
+- The report says the stack was not rebased and lists three overlaps for the landing. The landing rebased it and worked
+  through all three, as described above. The driver files did not conflict as text; only the spec files did.
+- Among declined record-only wordings, the report says the Restart cutoff rule's list of later checks does not name the
+  held-prompt refusal at close. The landing added it, as above.
+
+#### Checks
+
+Main gained code since the stack was based, in some of the same files, so the combination was tested at landing. Runtime
+tests and clippy ran on the SSH test worker (arm64 Linux) on the rebased stack before the landing's one text fix. Each
+test run went through the test recorder with the pinned nextest, and the run IDs are the recorder's:
+
+- `cargo clippy --workspace --all-targets` and `cargo clippy -p farhelm --bins` (the shipped binary's feature set), both
+  without `-D warnings`: only the warning main already has (the helm's unused notification-settings save);
+- the host's library tests, `cargo nextest run -p farhelm-supervisor --lib`: run `77f18ce4`, 1970 passed (12 skipped,
+  the usual fixture writers, helper children and measurements);
+- the end-to-end direct-agent and Restart tests, `cargo nextest run -p farhelm --test e2e` with a filter selecting the
+  tests whose names start with `direct_agents::`, `restart_with_resume::`, `host_relaunches::` or `session_lifecycle::`:
+  run `e69b9471`, 147 passed. One test reported that the worker has no zsh, so it did not check its zsh case.
+
+The landing's fix changed one paragraph of a product rule's detail and no code, so these runs still cover the merged
+code.
+
+Locally, on the rebased stack, and again after the fix where noted:
+
+- `python3 -B scripts/spec-for check`: 0 errors and 236 warnings, the same count as main, at every PR of the stack and
+  after the fix. The fix raised no new warning on its file, and the rule routing found no newly routed path.
+- `cargo fmt --all -- --check`: clean.
+- `dprint check` on the changed Markdown files: clean. The triage archive was left out: main's copy already has older
+  entries dprint would rewrap, and those records are frozen; this stack's own appended entries are formatted.
+- `python3 releasing/check-changelog.py format`: clean.
+- `python3 -B scripts/check-test-sleeps.py`: no unexplained test delays.
+
+Skipped: the full workspace battery, the helm, protocol and desktop suites and the GUI golden screenshots. The stack
+changes only the host (the supervisor) and its specs, and the targeted runs cover the host's library and the end-to-end
+paths through direct agents and Restart, where main's permission-request work and this stack meet. Hosted CI runs only
+on demand and was not run.
