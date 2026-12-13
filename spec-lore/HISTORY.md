@@ -252,6 +252,17 @@ where a later entry describes one of those decisions at more length, it repeats 
   needs a case-by-case approval for its locks or sweeps; the rule came from a desktop-app cleanup problem and had been
   read as covering tooling only because it sits in the repository-wide principles; source: the maintainer's instruction
   of 2026-12-09.
+- 2026-12-13 (R-7NVTN, R-AVBFC, R-SC37A, R-CH45P): the maintainer scoped R-7NVTN's approval list to additions since the
+  policy took effect on 2026-10-20, rather than enumerating every older mechanism with its basis. The start-up cleanups
+  and inter-process locks module contracts specify on their own (attachment reconciliation, repository-cache sweeps and
+  flocks, spare-claim and build-artifact cleanup, trash startup recovery, launch-spec cleanup, the state-directory and
+  installation locks) stay in place, named as pre-existing in the rule's detail. The approved wording's date split is
+  not exact: spare-claim and build-artifact cleanup (R-X4J3N, R-RAZEW, R-M3R89) landed on 2026-10-21 and trash startup
+  recovery (R-NB8H4) on 2026-11-07, after the policy, while the installer's leftover sweep (R-1172X), listed as approved
+  since the policy, was approved on 2026-10-11. Reload's ending of a superseded agent terminal host (R-SC37A) joined the
+  post-policy list, and R-AVBFC stopped calling the startup reclaim the one start-up cleanup for terminal hosts. A
+  review had found the list incomplete against those module specs; source: the maintainer's planning answer of
+  2026-12-13 for the `spec-text-accuracy` plan (triage outcome `trailing-startup-sweep-approval-list-incomplete.md`).
 
 ## Process cleanup
 

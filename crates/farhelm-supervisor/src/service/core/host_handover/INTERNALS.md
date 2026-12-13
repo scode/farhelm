@@ -70,9 +70,10 @@ contract; how Restart replaces a host is `crates/farhelm-supervisor/src/service/
 
 **The startup reclaim**
 
-- R-AVBFC: The startup reclaim is the one approved start-up sweep for terminal hosts: it shuts down readable live hosts
-  whose tag names no known session or tab, and removes sockets of hosts that are gone (limits in R-0S6R5, R-SZKEH,
-  R-XA5BZ and R-JWCYN).
+- R-AVBFC: The startup reclaim is the approved start-up sweep for orphaned terminal hosts (beside reload's
+  superseded-host ending R-SC37A and deleted-session Restart retry R-TTSY5): it shuts down readable live hosts whose tag
+  names no known session or tab, and removes sockets of hosts that are gone (limits in R-0S6R5, R-SZKEH, R-XA5BZ and
+  R-JWCYN).
 - R-S3JXN: A session is known if the store has a row or create reservation for it or a host launch record is named for
   it; a tab is known if a runtime of its session holds it or a tab record names it.
 - R-0S6R5: An orphan is a readable host whose tag names no known session, or the host of a tab of a known session that
@@ -314,11 +315,12 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readopt
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_keeps_agent_process_pins_when_its_socket_disappears
 
-### R-AVBFC: The approved start-up sweep
+### R-AVBFC: The approved start-up sweep of orphaned terminal hosts
 
-The maintainer approved this one start-up cleanup for terminal hosts ("Approve startup reclaim") as an exception to
-R-7NVTN. The program of a host it shuts down gets the terminal's hangup. Agent hosts have their own approved reclaim,
-which mirrors this one (R-45HRB).
+The maintainer approved this start-up reclaim of orphaned terminal hosts ("Approve startup reclaim") under R-7NVTN
+(distinct from reload's ending of superseded agent terminal hosts, R-SC37A, and the startup retry of deleted-session
+Restart cleanups, R-TTSY5). The program of a host it shuts down gets the terminal's hangup. Agent hosts have their own
+approved reclaim, which mirrors this one (R-45HRB).
 
 Why: cleanup on quit cannot cover this case: a host outlives the supervisor that started it on purpose, so no quit is
 the moment it should end; and the tag a host carries already says which session and tab it is for, so telling an
