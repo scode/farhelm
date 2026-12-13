@@ -7,3 +7,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`spec-manifest-routing`](reports/spec-manifest-routing.report.md) landed 2026-12-13 in #5365, #5366: Fix spec-for manifest routing and checker gaps
 - [`spec-text-accuracy`](reports/spec-text-accuracy.report.md) landed 2026-12-13 in #5368, #5369, #5370, #5372, #5373, #5375, #5376, #5377, #5379, #5380, #5381, #5383, #5384, #5385: Fix product and module specification inaccuracies
 - [`reply-file-path-links`](reports/reply-file-path-links.report.md) landed 2026-12-13 in #5378, #5389: Fix unclickable file paths and explain over-100 MB files on hover
+- [`discard-triaged-review-items`](reports/discard-triaged-review-items.report.md) landed 2026-12-13 in #5405: Remove 23 discarded review feedback items from the queue

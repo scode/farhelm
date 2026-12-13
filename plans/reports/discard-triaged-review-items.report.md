@@ -74,3 +74,54 @@ The whole-stack spec-compliance review was clean. The PR edits no spec file and 
 any of the removed items, and every finding was record only: the two rules the plan had to honor (keep the PR to queue
 and ledger bookkeeping, and do nothing beyond what the triage outcomes decided) both hold. The one departure from the
 written process, grouping the outcomes into one PR instead of one each, is covered by your planning approval.
+
+### Landing
+
+#### What landed with it
+
+This plan was the only one in its round. Since the stack was based, main gained only plan bookkeeping, so nothing could
+interact with it. The stack rebased without conflicts, and #5405 merged.
+
+#### Fixes made at landing
+
+None. Nothing in the executor's report was made untrue by the landing.
+
+#### Review
+
+The spec-compliance reviewer found the change compliant, with nothing to fix. It also checked the bookkeeping the
+landing relies on, mechanically, comparing the stack's base with its rebased tip:
+
+- The 23 removed feedback items are exactly the 23 the plan lists. Each was a discard outcome from your 2026-12-12
+  triage, scheduled to this plan.
+- The review queue's index lost exactly those 23 entries. The 219 items left match the 219 index entries one to one.
+- The 23 triage outcomes moved to the end of the outcome archive unchanged except for their Execution field, which now
+  records the discard and this PR. The remaining 219 outcomes and the older archive entries are untouched.
+- Nothing in the code, the specs, the docs or the instructions refers to a removed item.
+
+Landing all 23 in one PR rather than one PR each follows your planning decision of 2026-12-13.
+
+#### Possible follow-ups
+
+None from the landing. As the reviewer noted, a discard leaves the problems those findings described where they were.
+Four alleged a departure from a product rule:
+
+- the initial prompt landing after a bare `--` in Antigravity's custom flags;
+- unconfirmed settings shown as current after `/clear`;
+- the launcher's template rows not using a computed text width;
+- the mid-turn wait rule and docs not naming the exception for sessions restored from older checkpoints.
+
+They are now recorded only in the archive, so a later review may raise them again.
+
+#### Checks
+
+The checks ran at the rebased tip (`52719d28`); the merged commit differs from it only in `plans/`. The change only
+edits and removes Markdown that nothing generates or executes, so only the checks that read those files ran.
+
+- `python3 -B scripts/spec-for check`: 0 errors and 238 warnings, the same warning count as main has without this plan.
+- `python3 scripts/check-agents-md.py`: 0 errors, with only the 6 warnings main already has.
+- `dprint check` on the three changed Markdown files: `TRIAGE_OUTCOMES.md` and `review_feedback_queue/INDEX.md` pass.
+  `TRIAGE_OUTCOMES_ARCHIVE.md` fails only on older entries that were already unformatted on main; the 23 entries this
+  plan appended are formatted.
+
+Skipped: every Rust, JavaScript, desktop, installer and provisioning test, since a Markdown-only change cannot affect
+them. Hosted CI runs only on demand and was not run.
