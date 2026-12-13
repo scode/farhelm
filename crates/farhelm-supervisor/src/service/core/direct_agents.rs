@@ -147,12 +147,44 @@ impl AgentLaunchRecord {
     }
 
     /// The socket's full path, in `state_dir`'s agent socket directory,
-    /// spelled absolute as the spawn spells it.
+    /// spelled absolute as the spawn spells it, once that directory has
+    /// passed the private-shape check ([`checked_agent_socket`]). Every
+    /// reader of a record fences the recorded first stage and connects to
+    /// this path next, so an error here means neither may happen.
     pub(crate) fn socket_in(&self, state_dir: &Path) -> anyhow::Result<PathBuf> {
-        let state_dir = std::path::absolute(state_dir)
-            .map_err(|error| anyhow::Error::new(error).context("resolving the state directory"))?;
-        Ok(self.socket.socket_in(&crate::hosts::agents_dir(&state_dir)))
+        checked_agent_socket(state_dir, &self.socket)
     }
+}
+
+// ---- Finding an agent host's socket ----------------------------------------------
+
+/// Agent host socket `name`'s path in `state_dir`'s agent socket directory,
+/// spelled absolute as the spawn spells it (the verified signal compares
+/// that spelling with the host's command line). Nothing is checked: a
+/// caller about to contact the socket uses [`checked_agent_socket`]; the
+/// runtime, which reconnects on its own, checks before each connection.
+pub(crate) fn agent_socket_path(state_dir: &Path, name: &HostName) -> anyhow::Result<PathBuf> {
+    let state_dir = std::path::absolute(state_dir)
+        .map_err(|error| anyhow::Error::new(error).context("resolving the state directory"))?;
+    Ok(name.socket_in(&crate::hosts::agents_dir(&state_dir)))
+}
+
+/// [`agent_socket_path`] for a caller that contacts the socket (or signals a
+/// first stage recorded for it) next: `Err` when the agent socket directory
+/// exists in a shape R-9Q4QD refuses, in which case nothing may be
+/// contacted.
+///
+/// The one lookup every reader that contacts a direct agent's recorded
+/// socket goes through ([`AgentLaunchRecord::socket_in`]), so the check
+/// R-9K9QQ asks for before each contact is made in one place. The `Err` is
+/// never absence (R-9K9QQ): a caller reports it as unresolved rather than
+/// as a gone host. A missing directory is not refused: it holds no socket,
+/// and the connection that follows finds the host gone.
+pub(crate) fn checked_agent_socket(state_dir: &Path, name: &HostName) -> anyhow::Result<PathBuf> {
+    let socket = agent_socket_path(state_dir, name)?;
+    crate::hosts::check_agent_socket(&socket)
+        .with_context(|| format!("refusing to contact the agent host at {}", socket.display()))?;
+    Ok(socket)
 }
 
 /// The agent launch record at `path` when the file there is one:
@@ -350,16 +382,18 @@ pub(crate) fn agent_host_tag_refusal(tag: &[u8], session_id: &str) -> Option<Str
 }
 
 /// Whether a direct Restart may stop a running agent, from the status of
-/// the runtime it replaces (`None`: no runtime), before anything stops:
+/// the runtime it replaces and that runtime's socket (`None`: no runtime),
+/// before anything stops:
 /// `Ok(true)` when the agent runs and the Restart may stop it, `Ok(false)`
 /// when nothing runs it, or the refusal.
 ///
 /// A runtime that cannot tell refuses, as Stop does, with or without the
 /// user's consent to stop a working agent:
 ///
-/// - Connecting or reconnecting: "try again shortly". It may hold a stale
-///   core that still reads as running, and the sweep would then reap a
-///   working agent without the user's consent.
+/// - Connecting or reconnecting: [`retrying_host_refusal`], which says
+///   "try again shortly" unless the socket directory is what holds it
+///   back. It may hold a stale core that still reads as running, and the
+///   sweep would then reap a working agent without the user's consent.
 /// - Stopped trying its host for good (R-BQ832): the cause's way out
 ///   ([`stopped_direct_refusal`]). The Restart sweeps nothing and leaves
 ///   the host untouched, which keeps R-HADPJ's promise for a host this
@@ -367,10 +401,10 @@ pub(crate) fn agent_host_tag_refusal(tag: &[u8], session_id: &str) -> Option<Str
 ///
 /// No runtime at all means nothing in this supervisor runs the agent.
 pub(super) fn direct_restart_may_stop(
-    status: Option<&DirectStatus>,
+    old: Option<(&DirectStatus, &Path)>,
 ) -> Result<bool, super::RequestError> {
     use super::{ErrorKind, RequestError};
-    let Some(status) = status else {
+    let Some((status, socket)) = old else {
         return Ok(false);
     };
     match direct_agent_running(status) {
@@ -382,8 +416,7 @@ pub(super) fn direct_restart_may_stop(
             )),
             None => Err(RequestError::new(
                 ErrorKind::Conflict,
-                "this session's agent host cannot be read right now, so nothing was restarted; \
-                 try again shortly",
+                retrying_host_refusal(socket, "this session's", "nothing was restarted"),
             )),
         },
     }
@@ -484,17 +517,78 @@ pub(super) fn continues_none_refusal(captured: Option<&str>) -> String {
     }
 }
 
-/// What Stop answers when a direct agent's runtime cannot tell whether its
-/// agent runs: "try again shortly" while the runtime is still connecting or
-/// retrying, and the cause's way out once it has stopped retrying
-/// ([`stopped_direct_refusal`]), since waiting would never help. Restart
-/// refuses the same states the same way ([`direct_restart_may_stop`]).
-pub(crate) fn unreadable_direct_stop_refusal(status: &DirectStatus) -> String {
+/// What Stop answers when a direct agent's runtime, whose host's socket is
+/// `socket`, cannot tell whether its agent runs: [`retrying_host_refusal`]
+/// while the runtime is still connecting or retrying, and the cause's way
+/// out once it has stopped retrying ([`stopped_direct_refusal`]), since
+/// waiting would never help. Restart refuses the same states the same way
+/// ([`direct_restart_may_stop`]).
+pub(crate) fn unreadable_direct_stop_refusal(status: &DirectStatus, socket: &Path) -> String {
     match direct_host_stopped(status) {
         Some((stopped, reason)) => stopped_direct_refusal(status, stopped, reason, "stopped"),
-        None => "this session's agent host cannot be read right now, so nothing was stopped; \
-                 try again shortly"
-            .to_string(),
+        None => retrying_host_refusal(socket, "this session's", "nothing was stopped"),
+    }
+}
+
+/// Whether a direct runtime cannot tell whether its agent runs but has not
+/// given up on its host: still connecting, retrying, connected without a
+/// restored core, or closed (`Link::Closed`, as between a failed teardown
+/// closing it and its replacement starting). These are the states
+/// [`retrying_host_refusal`] answers for Stop, Restart, a Delete that needs
+/// the agent ended and a bulk Replace's precheck, so all four tell the user
+/// the same thing. A runtime that stopped trying for good is left to each
+/// action's own refusal ([`stopped_direct_refusal`] for Stop and Restart).
+pub(crate) fn direct_runtime_retrying(status: &DirectStatus) -> bool {
+    direct_agent_running(status).is_none() && direct_host_stopped(status).is_none()
+}
+
+/// The refusal of an action on a direct session whose runtime is retrying
+/// ([`direct_runtime_retrying`]) its host at `socket`, so cannot tell
+/// whether the agent runs, in the form "`whose` agent host … (or, when the
+/// directory cannot be checked, "`whose` agent socket folder …"), so
+/// `outcome`; what to do". `whose` names the session the way the action's
+/// other messages do ("this session's", "The original session's" where the
+/// refusal is a sentence of its own).
+///
+/// The socket directory is checked again here, live, rather than read off
+/// the runtime's last reason: the user may have fixed or broken it since,
+/// and the runtime only looks again on its next retry. Most retrying states
+/// pass on their own, so "try again shortly". A directory the check refuses
+/// (R-9K9QQ) holds the runtime back until the user makes it private, which
+/// waiting never does, so the refusal names it and what is wrong with it
+/// (R-0GZCQ). One that cannot be checked at all (an I/O error such as a
+/// permission denied on the state directory) is not called unsafe: it is
+/// reported as unreadable, with the error.
+pub(super) fn retrying_host_refusal(socket: &Path, whose: &str, outcome: &str) -> String {
+    retrying_host_refusal_for(crate::hosts::check_agent_socket(socket), whose, outcome)
+}
+
+/// [`retrying_host_refusal`] for the check's result `checked`, apart so
+/// the wording of each result can be tested without building a directory
+/// in each shape.
+pub(super) fn retrying_host_refusal_for(
+    checked: Result<(), crate::hosts::HostsDirError>,
+    whose: &str,
+    outcome: &str,
+) -> String {
+    use crate::hosts::HostsDirError;
+    match checked {
+        Ok(()) => {
+            format!("{whose} agent host cannot be read right now, so {outcome}; try again shortly")
+        }
+        Err(error @ HostsDirError::Io { .. }) => format!(
+            "{whose} agent socket folder cannot be checked ({error}), so {outcome}; retry once \
+             Farhelm can read it"
+        ),
+        Err(
+            refused @ (HostsDirError::NotADirectory { .. }
+            | HostsDirError::WrongOwner { .. }
+            | HostsDirError::WrongMode { .. }
+            | HostsDirError::NotInSocketDir { .. }),
+        ) => format!(
+            "{whose} agent host is not contacted while its socket folder is unsafe ({refused}), \
+             so {outcome}; make that folder private again and retry"
+        ),
     }
 }
 
@@ -1233,7 +1327,11 @@ impl Supervisor {
             let Some(record) = read_agent_launch_record(&path).await? else {
                 continue;
             };
-            let socket = record.socket_in(&self.state_dir)?;
+            // Only a name comparison, so the unchecked path: the running
+            // launch is exempt from settling whatever shape the socket
+            // directory is in, and every launch that is settled has the
+            // directory checked there, before its host is contacted.
+            let socket = agent_socket_path(&self.state_dir, &record.socket)?;
             if running.is_some_and(|running| running.file_name() == socket.file_name()) {
                 earlier.running = Some(generation);
                 continue;
@@ -1487,11 +1585,23 @@ impl Supervisor {
     /// or no usable answer is never shut down or signalled: `Err` says why
     /// it may still run, and the caller keeps what it would otherwise
     /// remove. Every wait is bounded by the client's deadlines.
+    ///
+    /// Nothing is contacted while the socket's directory fails its check
+    /// (`crate::hosts::check_agent_socket`): that is an `Err` too, never an
+    /// end (R-9K9QQ). Some callers pass a runtime's socket rather than one
+    /// they looked up through [`checked_agent_socket`] (a Restart's old
+    /// host, a failed start's leftover), so the check is made here for all.
     pub(crate) async fn end_agent_host(
         &self,
         socket: &Path,
         session_id: &str,
     ) -> Result<(), String> {
+        if let Err(refused) = crate::hosts::check_agent_socket(socket) {
+            return Err(format!(
+                "the agent host at {} was left alone: {refused}",
+                socket.display()
+            ));
+        }
         let (connection, info) =
             match AgentConnection::connect_with(socket, ClientDeadlines::default()).await {
                 Ok(connected) => connected,
@@ -1783,7 +1893,11 @@ impl Supervisor {
             )
             .into());
         };
-        let running = direct_restart_may_stop(old_status.as_ref())?;
+        let running = direct_restart_may_stop(
+            old_status
+                .as_ref()
+                .zip(old.as_ref().map(DirectAgentHandle::socket)),
+        )?;
         super::refuse_unconsented_stop(running, stop_if_running, entry)?;
         super::ensure_cwd_usable(&entry.info.cwd).await?;
         let launch_cwd =

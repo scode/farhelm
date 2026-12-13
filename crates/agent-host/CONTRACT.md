@@ -84,7 +84,9 @@ an agent host. The rule titles double as the section names the crate's code cite
   within the bounds.
 - R-44FSA: Version 1's decoder ceilings are fixed, and the host's memory and descriptors are bounded by tunables held to
   the contract's guarantees.
-- R-6338B: The host trusts its own user, refuses other users where it can tell, and keeps secrets off its command line.
+- R-6338B: The host trusts its own user, refuses other users where it can tell, and keeps secrets off its command line,
+  its own environment being the starter's to keep free of them; its socket's directory is the boundary, and creating it
+  private is the caller's job.
 - R-D5JYH: The protocol only grows; nothing before a whole `Hello` depends on a version, and a `Hello` offering N gets
   only answers a version-N client understands; decoder ceilings belong to a version, host-wide bounds say what an older
   connection gets; the journal and process setup are contract too, the tunable internals are not; golden fixtures stay

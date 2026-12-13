@@ -79,8 +79,8 @@ pub use client::{
 pub use process::{HostProcess, TerminateError, Termination, terminate_verified};
 
 pub use dir::{
-    AGENTS_DIR_NAME, HOSTS_DIR_NAME, HostsDirError, SocketDir, agents_dir, ensure_agents_dir,
-    ensure_hosts_dir, existing_agents_dir, existing_hosts_dir, hosts_dir,
+    AGENTS_DIR_NAME, HOSTS_DIR_NAME, HostsDirError, SocketDir, agents_dir, check_agent_socket,
+    ensure_agents_dir, ensure_hosts_dir, existing_agents_dir, existing_hosts_dir, hosts_dir,
 };
 pub use names::HostName;
 pub use registry::{

@@ -221,3 +221,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   "every newcomer without `take_over`" get `Busy` in every version. That now holds for this version whatever the
   newcomer offers, and for every host version when it offers version 1; source: confirm of the sixth review of PR 1 of
   plan directly-integrated-harnesses-acp.
+
+## Summary clarifications
+
+- 2026-12-12 (R-6338B): the summary now says what the detail always did: the host's own environment is its starter's to
+  keep free of secrets, and the socket's directory is the boundary, which the caller creates private. A supervisor
+  change that checks that directory before every contact (`crates/farhelm-supervisor/src/hosts`, R-9K9QQ) rests on it,
+  and a summary-only reader could not see it. "Creates" rather than "keeps" private, so it reads as no duty to repair
+  the directory, which R-9Q4QD forbids; no behavior changed; source: review of PR 01 of plan agent-run-cleanup.

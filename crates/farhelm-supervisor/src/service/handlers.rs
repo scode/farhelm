@@ -925,7 +925,8 @@ async fn handle_stop_session(
                 match super::core::direct_agent_running(&status) {
                     Some(running) => running,
                     None => {
-                        let message = super::core::unreadable_direct_stop_refusal(&status);
+                        let message =
+                            super::core::unreadable_direct_stop_refusal(&status, direct.socket());
                         reply_error(&tx, req_id, ErrorKind::Conflict, message).await;
                         return;
                     }
@@ -1257,6 +1258,34 @@ async fn handle_stop_session(
     ));
 }
 
+/// The answer to a Delete whose liveness check returned `error`. A refusal
+/// that is already a whole message (a direct agent's retrying runtime,
+/// `Supervisor::still_alive_for_delete`) passes through as it is; any other
+/// error means the check itself failed, and nothing was deleted.
+///
+/// Only a bare `RequestError`, with no context around it, is such a
+/// refusal. `anyhow`'s `downcast` would also find one under context layers,
+/// so a future `.context(..)` over a `RequestError` deep in the check
+/// (`session_hosts`, say) would replace this Internal answer and drop the
+/// context that says what failed. The chain length tells the two apart.
+fn delete_check_error(error: anyhow::Error) -> RequestError {
+    let error = if error.chain().count() == 1 {
+        match error.downcast::<RequestError>() {
+            Ok(refused) => return refused,
+            Err(error) => error,
+        }
+    } else {
+        error
+    };
+    RequestError::new(
+        ErrorKind::Internal,
+        format!(
+            "could not check whether this session is still running, so nothing was deleted: \
+             {error:#}"
+        ),
+    )
+}
+
 /// Both session Delete routes check the displayed run before any
 /// teardown or seal. The lifecycle claim the caller holds until cleanup
 /// finishes keeps a Restart or tab open from slipping past this check.
@@ -1269,15 +1298,7 @@ async fn prepare_session_delete<'a>(
     let (alive, hosts) = sup
         .still_alive_for_delete(entry, guard)
         .await
-        .map_err(|error| {
-            RequestError::new(
-                ErrorKind::Internal,
-                format!(
-                    "could not check whether this session is still running, so \
-                     nothing was deleted: {error:#}"
-                ),
-            )
-        })?;
+        .map_err(delete_check_error)?;
     if let Some(alive) = alive {
         return Err(RequestError::new(
             ErrorKind::Conflict,

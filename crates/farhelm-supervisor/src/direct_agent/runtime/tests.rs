@@ -3239,6 +3239,88 @@ async fn a_flooding_agent_is_read_again_once_it_reads_its_input() {
     drop(host.dir);
 }
 
+/// Why: R-9K9QQ: the socket directory is checked before every contact with
+/// an agent host. Reading deferred output again opens a new connection
+/// outside the reconnect loop that makes that check, and it once connected
+/// unchecked, so a folder another local user could reach was contacted
+/// anyway. The refusal must leave the session coming back the ordinary way,
+/// by an adoption from the checkpoint stored before the refusal.
+///
+/// Specified: with the flood agent's output deferred and its socket folder
+/// set to mode 0755, letting the agent read ends the old connection with the
+/// link unavailable, saying the socket directory is refused, and with no
+/// count reported; once the folder is back at 0700 the runtime adopts the
+/// host again and the agent reports 6000 answers to 6000 distinct requests,
+/// none twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn reading_deferred_output_again_checks_the_socket_folder_first() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let host = host(FLOOD_AGENT, launch(None)).await;
+    let folder = host
+        .config
+        .socket
+        .parent()
+        .expect("premise: the socket is in a folder")
+        .to_path_buf();
+    let handle = DirectAgentHandle::start(host.config.clone());
+    until(&handle, "the session to open", |status| {
+        status.link == Link::Connected && session(status) == SessionStatus::Idle
+    })
+    .await;
+    until_core(&handle, "the agent's output to be deferred", Core::deferred).await;
+
+    // Loosened while the old connection is still serving, which only the
+    // new connection's check can notice: the old one is already open.
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755))
+        .expect("loosen the socket folder");
+    let go = host.dir.path().join("go");
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let mut fifo = loop {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&go)
+        {
+            Ok(fifo) => break fifo,
+            Err(error) if error.raw_os_error() == Some(libc::ENXIO) => {}
+            Err(error) => panic!("opening the agent's FIFO: {error}"),
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no reader ever opened the agent's FIFO; status: {:?}",
+            handle.status()
+        );
+        // sleep-ok: polling a FIFO for a reader, which signals nothing; bounded by WAIT above
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    std::io::Write::write_all(&mut fifo, b"go\n").expect("let the agent read");
+    drop(fifo);
+    until(&handle, "the refused reconnect", |status| {
+        matches!(
+            &status.link,
+            Link::Unavailable { reason, stopped: None, .. }
+                if reason.contains("socket directory is refused")
+        )
+    })
+    .await;
+    assert!(
+        !said(&with_core(&handle, |core| core.transcript_events())).starts_with("answered"),
+        "nothing was read on a connection the check refused"
+    );
+
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700))
+        .expect("make the socket folder private again");
+    until_core(&handle, "the agent's count", |core| {
+        said(&core.transcript_events()).starts_with("answered")
+    })
+    .await;
+    let count = with_core(&handle, |core| said(&core.transcript_events()));
+    assert_eq!(count, "answered 6000 distinct 6000 twice 0");
+    handle.close();
+    drop(host.dir);
+}
+
 /// Why: R-AE47K: every shipped checkpoint format, initial checkpoints
 /// included, must be adoptable by this build through the real adoption
 /// path, not only decodable.
@@ -3751,4 +3833,61 @@ async fn the_yolo_latch_survives_a_lost_connection_and_a_supervisor_restart_clea
     );
     restarted.close();
     drop(host.dir);
+}
+
+/// Why: the runtime's own reason is what the attach and tab refusals show
+/// and what its log says while it holds back from a host. An I/O error
+/// while checking the socket directory shows nothing about the directory's
+/// shape, so calling it refused would send the user after the wrong
+/// problem.
+///
+/// Specified: an I/O error reads "its socket directory cannot be checked"
+/// with the error and never "refused"; each refused shape (not a
+/// directory, another owner, a mode other than 0700, a socket outside any
+/// `agents` directory) reads "its socket directory is refused" with the
+/// check's finding.
+#[farhelm_testtrace::test]
+fn a_socket_directory_reason_tells_an_unreadable_directory_from_a_refused_one() {
+    use crate::hosts::HostsDirError;
+    let path = || std::path::PathBuf::from("state/agents");
+    let unreadable = socket_dir_reason(&HostsDirError::Io {
+        what: "agent host",
+        path: path(),
+        source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+    });
+    assert!(
+        unreadable.starts_with("its socket directory cannot be checked: ")
+            && unreadable.contains("permission denied")
+            && !unreadable.contains("refused"),
+        "{unreadable}"
+    );
+    for refused in [
+        HostsDirError::NotADirectory {
+            what: "agent host",
+            path: path(),
+        },
+        HostsDirError::WrongOwner {
+            what: "agent host",
+            path: path(),
+            owner: 2,
+            expected: 1,
+        },
+        HostsDirError::WrongMode {
+            what: "agent host",
+            path: path(),
+            mode: 0o755,
+        },
+        HostsDirError::NotInSocketDir {
+            what: "agent host",
+            path: std::path::PathBuf::from("state/host"),
+            dir: "agents",
+        },
+    ] {
+        let finding = refused.to_string();
+        let reason = socket_dir_reason(&refused);
+        assert_eq!(
+            reason,
+            format!("its socket directory is refused: {finding}")
+        );
+    }
 }

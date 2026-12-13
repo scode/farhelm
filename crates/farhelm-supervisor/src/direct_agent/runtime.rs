@@ -91,7 +91,15 @@
 //! the viewers attached, the conversation reported, and the state no
 //! checkpoint carries; anything unexpected on the new connection falls
 //! back to an ordinary re-adoption, which reaches the same state from the
-//! stored checkpoint.
+//! stored checkpoint. That new connection is a contact like any other: the
+//! socket directory is checked first (R-9K9QQ), and a refusal ends the
+//! connection the way `run` handles one, leaving the link unavailable
+//! until the directory passes and the host is adopted again from the
+//! checkpoint just stored. A runtime already closed when that checkpoint
+//! is stored starts no new connection, so it does not take the host over
+//! from the connection a Stop, Restart or Delete is ending it on
+//! (R-K6QFQ). A close that lands while the connection is being made is not
+//! caught here; the reconnect loop in `run` has the same window.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -2185,22 +2193,61 @@ enum Ended {
     Gone,
     /// The handle was closed.
     Closed,
+    /// The socket directory failed its check, so nothing was contacted;
+    /// check again, as after [`Self::Lost`]. Kept apart from a lost
+    /// connection so the log does not report one that never existed. It
+    /// carries the link's reason ([`socket_dir_reason`]), in words for the
+    /// attach and tab refusals that show it. Nothing classifies by that
+    /// text: Stop, Restart, Delete and the bulk Replace precheck check the
+    /// directory again themselves
+    /// (`service::core::direct_agents::retrying_host_refusal`).
+    Refused(String),
+}
+
+/// The reason a runtime reports while its host's socket directory fails its
+/// check (`error`): refused for a shape R-9Q4QD refuses, and "cannot be
+/// checked" for an I/O error, which shows nothing about the directory's
+/// shape, so it must not be called refused.
+fn socket_dir_reason(error: &crate::hosts::HostsDirError) -> String {
+    use crate::hosts::HostsDirError;
+    match error {
+        HostsDirError::Io { .. } => format!("its socket directory cannot be checked: {error}"),
+        HostsDirError::NotADirectory { .. }
+        | HostsDirError::WrongOwner { .. }
+        | HostsDirError::WrongMode { .. }
+        | HostsDirError::NotInSocketDir { .. } => {
+            format!("its socket directory is refused: {error}")
+        }
+    }
 }
 
 async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
     let mut backoff = RECONNECT_FIRST;
+    // The socket directory reason last warned about, so a directory that
+    // keeps failing its check logs once rather than on every retry. A
+    // different reason (the directory changed shape) warns again.
+    let mut warned_refusal: Option<String> = None;
     loop {
         if is_closed(&shared) {
             set_link(&shared, Link::Closed);
             return;
         }
-        let ended = match AgentConnection::connect_with(&config.socket, config.deadlines).await {
-            Ok((connection, info)) => {
-                set_link(&shared, Link::Connecting);
-                serve(&shared, &config, connection, info).await
+        // The socket directory is checked before every connection, the
+        // first included, and a refusal leaves the link unavailable while
+        // this loop keeps checking (R-9K9QQ): the session comes back once
+        // the directory passes again. The startup reload relies on this
+        // for the hosts it finds by a row's address.
+        let ended = if let Err(refused) = crate::hosts::check_agent_socket(&config.socket) {
+            Ended::Refused(socket_dir_reason(&refused))
+        } else {
+            match AgentConnection::connect_with(&config.socket, config.deadlines).await {
+                Ok((connection, info)) => {
+                    set_link(&shared, Link::Connecting);
+                    serve(&shared, &config, connection, info).await
+                }
+                Err(ConnectError::Gone(_)) => Ended::Gone,
+                Err(error) => Ended::Lost(error.to_string()),
             }
-            Err(ConnectError::Gone(_)) => Ended::Gone,
-            Err(error) => Ended::Lost(error.to_string()),
         };
         match ended {
             Ended::Closed => {
@@ -2229,7 +2276,23 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
                 set_link(&shared, Link::Closed);
                 return;
             }
+            Ended::Refused(reason) => {
+                if warned_refusal.as_ref() != Some(&reason) {
+                    tracing::warn!(socket = %config.socket.display(), %reason,
+                        "not connecting to a direct agent host until its socket directory passes its check");
+                }
+                set_link(
+                    &shared,
+                    Link::Unavailable {
+                        reason: reason.clone(),
+                        stopped: None,
+                        run_id: None,
+                    },
+                );
+                warned_refusal = Some(reason);
+            }
             Ended::Lost(reason) => {
+                warned_refusal = None;
                 tracing::info!(socket = %config.socket.display(), %reason, "direct agent host connection lost");
                 set_link(
                     &shared,
@@ -2869,6 +2932,16 @@ async fn resume_deferred_output(
     last_seq: &mut u64,
 ) -> Result<u64, Ended> {
     let at = publish_checkpoint(shared, connection, last_seq).await?;
+    // The new connection is held to what every contact is (module docs,
+    // "Deferring the agent's output"): a closed runtime makes none, and the
+    // socket directory is checked first. Both end the connection the way
+    // `run` already handles, after the checkpoint above is stored.
+    if is_closed(shared) {
+        return Err(Ended::Closed);
+    }
+    if let Err(refused) = crate::hosts::check_agent_socket(&config.socket) {
+        return Err(Ended::Refused(socket_dir_reason(&refused)));
+    }
     let (mut resumed, info) =
         match AgentConnection::connect_with(&config.socket, config.deadlines).await {
             Ok(pair) => pair,

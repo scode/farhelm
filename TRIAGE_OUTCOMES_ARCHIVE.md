@@ -53199,3 +53199,17 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `loxowrvytwlypnvspnrrnvwxuvxtvtkm`, bookmark
   `plan/records-tool-fixes/06-records-pattern-name-test`, [#5416](https://github.com/scode/farhelm/pull/5416/changes).
+
+## trailing-direct-agent-reload-skips-agents-dir-check.md
+
+- Outcome: `fix code`.
+- Assessment: When the supervisor reconnects to a direct agent or retries cleanup, it can trust a socket in an unsafe
+  directory. Confirmed. Reload and the launch record reader build paths directly. Only the later orphan check validates
+  the directory. The client checks no peer user ID. R-9Q4QD requires refusal. R-4RH4T concerns races during checks.
+- Decision: Check before connecting. Leave only the affected sessions unavailable until the folder is safe. The
+  maintainer requires “a gate on actual complexity”.
+- Completion criteria: Use the existing directory check before contact. Reject symlinks, foreign owners and modes other
+  than 0700. Keep affected sessions unavailable and cleanup pending without blocking other sessions. If execution
+  reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
+  continue the drain. No line-count gate.
+- Execution: implemented in `lylsnvynonurupozprwywouqyssksruu` on `plan/agent-run-cleanup/01-agents-dir-check` ([#5355](https://github.com/scode/farhelm/pull/5355/changes)).
