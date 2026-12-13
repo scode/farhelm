@@ -3221,29 +3221,6 @@
   feedback file and its index entry.
 - Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
 
-## trailing-subscription-removal-docs-stale.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6). docs/gpui/parity/settings-and-hosts.md:414-433 still describes "the
-  agent-login kinds with Codex's `auth.json` pasted or chosen through the platform's file dialog" and cites deleted
-  tests (`a_chosen_codex_login_is_hidden_and_saved_only_on_submit`, `switching_agents_empties_the_secret`,
-  `a_cancelled_file_dialog_frees_choose_file`), and lines 1287-1292 cite deleted/renamed tests
-  (`claude_modes_keep_drafts_and_submit_only_the_selected_credentials`,
-  `codex_modes_keep_drafts_and_submit_exclusive_selections`, `switching_an_agents_mode_keeps_each_modes_draft`) and "a
-  local refusal for Subscription without a login". Also crates/gui/farhelm-gui/src/components/text_input.rs:39-40 still
-  lists "or a credential" among `TextInputState::new_growing` callers, while `git grep new_growing` confirms no
-  credential editor uses it.
-- Decision: Accepted Q5 per-item recommendation (`fix code`: Quick cleanup if the parity checklist is still kept
-  current; also completely safe to discard if the checklist is no longer actively relied on.) on the 2026-12-12 triage
-  page (submission 1). The maintainer requires an actual-complexity gate. Planning priority (maintainer): queue this
-  plan at the head of the queue as much as possible so spec reviewers for remaining work see these fixes first.
-- Completion criteria: Update the Credentials and recipe-credential sections of docs/gpui/parity/settings-and-hosts.md
-  to note that agent-login cases were retired under R-RCF9H and point to the surviving/renamed tests, and remove "or a
-  credential" from the module doc comment in crates/gui/farhelm-gui/src/components/text_input.rs. If execution reveals
-  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
-  drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/docs-and-comment-cleanup.md`.
-
 ## trailing-boat-pool-and-lease-bugs.md
 
 - Outcome: `fix code`.

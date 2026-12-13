@@ -36,8 +36,8 @@
 //!
 //! ## The growing box
 //!
-//! [`TextInputState::new_growing`] is the multi-line field: a launch's first message, a template's prompt, a recipe or
-//! a credential. The old app's were `<textarea>`s with a drag-to-resize corner, which is not rebuilt (decided by the
+//! [`TextInputState::new_growing`] is the multi-line field: a launch's first message, a template's prompt, a recipe's
+//! packages, the post-clone command, the ntfy alert criteria or a feedback message. The old app's were `<textarea>`s with a drag-to-resize corner, which is not rebuilt (decided by the
 //! maintainer on 2026-11-13); instead the box grows with its text, from the rows its caller starts it at to
 //! [`GROWING_MAX_ROWS`], and then scrolls. Lines wrap softly at the box's width. Enter and Shift+Enter type a line
 //! break; it reports no [`TextInputEvent::Submitted`], so an editor saves it with its Save. Tab moves focus, as it did
