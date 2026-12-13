@@ -2720,36 +2720,6 @@
   that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
-## trailing-notify-abort-stores-mark-without-wake.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed in current code on main (04a8d5a6). `AgentVerb::Notify` returns `false` from `is_mutating()`
-  (`crates/farhelm-proto/src/lib.rs:2650-2659`, whose comment still refers to the retired bell notice), so
-  `SupervisorClient::spawn_agent_answer` (`crates/farhelm-helm/src/client.rs:2790, 2896-2898`) registers its task in
-  `agent_tasks` where `abort_agent_tasks` (`client.rs:2113-2122`) cancels it on connection withdrawal. Inside
-  `notify_blocked` (`crates/farhelm-helm/src/agent_requests.rs:1335-1362`), `state.store.mark_blocked(&key).await?` runs
-  on the blocking SQLite thread (`crates/farhelm-helm/src/store/session_blocked.rs:201-263`), followed sequentially by
-  `if marked.newly_blocked { state.manager.events().bump(); }`, `attention::cleared_marks(... &marked.evicted)`, a
-  cached title lookup, and `state.ntfy.enqueue_blocked(...)`. Aborting the future while `mark_blocked` is pending lets
-  the DB commit complete while skipping the revision bump, evicted-mark alert withdrawals, and alert enqueue; a retry
-  sees `newly_blocked == false` and still does not bump. Whether the connection withdrawal itself promptly triggers an
-  unrelated host-state bump in practice is unverified, and even then evicted alerts and the new alert remain skipped.
-  Note that flipping `is_mutating()` to `true` directly would break
-  `notify_takes_no_fence_asks_nobody_and_keeps_its_wire_tags` (`CONTRACT/agent-cli-core.md:574`), so a server-owned task
-  or separate ownership distinction is needed under `R-S6GA7` / `R-CWTPV`.
-- Decision: Accepted Q3 per-item recommendation (`fix code`: Moving the short blocked-report sequence onto a
-  server-owned task is a small fix that directly matches Farhelm's server-owned work principle without changing
-  session-lock behavior, while also cleaning up a stale comment.) on the 2026-12-12 triage page (submission 1). The
-  maintainer requires an actual-complexity gate.
-- Completion criteria: Run `notify_blocked`'s mark-bump-evict-alert sequence
-  (`crates/farhelm-helm/src/agent_requests.rs`) on a server-owned task per `R-S6GA7` and `R-CWTPV` without taking the
-  supervisor's session change fence (preserving `notify_takes_no_fence_asks_nobody_and_keeps_its_wire_tags`), update the
-  stale `is_mutating` comment in `crates/farhelm-proto/src/lib.rs`, and add a regression test proving cancellation
-  during `mark_blocked` still bumps events, processes evictions, and enqueues the alert. If execution reveals
-  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
-  drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/notifications-and-activity-status.md`.
-
 ## trailing-switch-before-row-update-sends-no-attention.md
 
 - Outcome: `fix spec`.

@@ -1342,6 +1342,10 @@ fn notify_reason(reason: &str) -> Result<String, String> {
 /// dot segment) is refused before anything is stored or queued, the same way `resolve_target` refuses it for the verbs
 /// that act on the asking session. The supervisor names the asking session, and a broken or hostile host could otherwise
 /// leave a blocked mark, and an alert titled by that raw id, for a session the helm would not let any other verb act on.
+///
+/// Once admitted, the mark and everything that follows from it (waking clients, withdrawing the alerts of marks the
+/// per-host cap evicted, queueing the alert) run on a helm-owned task, so a supervisor connection lost mid-report costs
+/// only the reply.
 async fn notify_blocked(
     state: &Arc<AppState>,
     origin: AgentOrigin,
@@ -1355,26 +1359,37 @@ async fn notify_blocked(
         ));
     }
     let key = crate::store::SessionKey::new(origin.host, session_id);
-    // The alert's start, read before the mark can reach any client: a switch to the session from then on is
-    // attention after the report, and must withdraw the alert.
-    let reported = tokio::time::Instant::now();
-    let marked = state.store.mark_blocked(&key).await?;
-    if marked.newly_blocked {
-        state.manager.events().bump();
-    }
-    // The cap's evictions are removals like any other.
-    crate::attention::cleared_marks(state.manager.events(), &state.ntfy, &marked.evicted);
-    let title = state
-        .store
-        .cached_session(origin.host, session_id)
-        .await
-        .ok()
-        .flatten()
-        .map(|info| info.title)
-        .filter(|title| !title.is_empty())
-        .unwrap_or_else(|| session_id.to_owned());
-    state.ntfy.enqueue_blocked(key, title, reason, reported);
-    Ok(AgentReply::Notified {})
+    let session_id = session_id.to_owned();
+    let state = Arc::clone(state);
+    // On a helm-owned task (R-S6GA7), because the relay client drops this future when the supervisor's connection is
+    // withdrawn: Notify is not mutating, so its answer task is cancellable. The mark's transaction runs on the blocking
+    // pool and commits anyway; inline, a drop while it was pending skipped every step after it, leaving the mark stored
+    // with no client woken, the alerts of marks the cap evicted still held, and the report's own alert never queued. A
+    // retry would find the mark already there and wake nobody either. `run_owned` spawns when first polled, and nothing
+    // above awaits, so once this function is polled at all the whole sequence runs to the end.
+    crate::run_owned(async move {
+        // The alert's start, read before the mark can reach any client: a switch to the session from then on is
+        // attention after the report, and must withdraw the alert.
+        let reported = tokio::time::Instant::now();
+        let marked = state.store.mark_blocked(&key).await?;
+        if marked.newly_blocked {
+            state.manager.events().bump();
+        }
+        // The cap's evictions are removals like any other.
+        crate::attention::cleared_marks(state.manager.events(), &state.ntfy, &marked.evicted);
+        let title = state
+            .store
+            .cached_session(origin.host, &session_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|info| info.title)
+            .filter(|title| !title.is_empty())
+            .unwrap_or(session_id);
+        state.ntfy.enqueue_blocked(key, title, reason, reported);
+        Ok(AgentReply::Notified {})
+    })
+    .await
 }
 
 impl ParsedAgentVerb {
