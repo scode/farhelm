@@ -10,45 +10,6 @@ in the templates INTERNALS.
 
 ## Summary
 
-**Questions**
-
-- R-ZZS4P: The hook-setup answer continues the launch only if the answered launch was available and its destination
-  still matches; otherwise a successful save asks for a fresh press beside the launch button.
-- R-ZS29Q: The hook-setup question's "Launch without" makes no settings write.
-- R-0Y1C2: The launcher's Set up and launch confirmation uses the prompt's inline fallible answer to wait for the
-  setting to save before starting the session.
-- R-MN60Z: Settings and the launcher's first-pick question write the setting through the same route, and the launcher
-  sends a launch that accepted setup only after a successful write.
-- R-SK9D8: A launch answer can act only once its source warning has been shown; the YOLO answer carries that permission
-  through a setting write or a preview wait, the hook-setup answer through its setting write.
-- R-NGHY8: A hook-setup answer that continues while the checkout preview is still loading is refused until a fresh press
-  after the preview is ready; the YOLO answer waits for the preview instead.
-
-**Permission escalation notice**
-
-- R-TBNWK: The escalation check runs on completed agent-switch transactions, including cross-agent model picks and
-  search, and a template is compared after its full replay.
-- R-T7TEN: Between harnesses the check compares effective permissions; before the first harness only an explicit
-  permission choice can trigger it.
-- R-T0FGA: Switching to or from a shell makes no escalation comparison.
-- R-VBMRS: The one escalation notice keeps the complete pre-switch draft and raw editor ownership, never retry intent,
-  connection evidence or cache contents.
-- R-VWK8B: Undo invalidates browse and preview work in flight and retires the draft's ordinary create or replace
-  authority.
-- R-188T6: Notice generations fence queued Undo, dismiss and expiry; a new launcher opening or prefill clears the
-  notice, so no other source's draft is restored.
-- R-V6FWR: The banner shows for eight seconds counted only while neither hovered nor focused, and keeps counting while
-  the window is inactive.
-- R-HQQK0: When the notice's controls go away, focus returns through the launcher's existing focus helper.
-
-**Recent setups**
-
-- R-2J498: Recent setups group a complete selection by canonical destination and effective permission, so an omitted
-  YOLO default and an explicit YOLO row are one setup.
-- R-WJ053: Legacy launch rows without a canonical destination keep their own spelling as a distinct group.
-- R-Z9J65: Recent setups sort by frequency, descending, the newest retained occurrence breaking ties.
-- R-RSGN2: An omitted model or effort is part of a selection's identity, not a wildcard that merges explicit choices.
-
 **Folder field and folder check**
 
 - R-392EN: Automatic folder checks are serial: an edit never admits a second outstanding check, and the latest
@@ -80,17 +41,6 @@ in the templates INTERNALS.
 - R-JDHR5: Whether the folder default is still waiting is part of the draft; a permission Undo restores it and it
   settles from the reply current then.
 
-**Model field**
-
-- R-CE2QH: The model field is a bounded combobox over the selected harness's catalog that can reveal other harnesses'
-  rows suffixed with their harness, and accepts a custom ID only after an explicit harness choice.
-- R-95K17: Enter applies an arrow-highlighted model row over the typed text, so a half-typed filter never becomes a
-  custom ID.
-- R-JE7NV: Model rows are not tab stops: Arrow and Enter reach them through the input's active descendant, and Tab
-  leaves the field.
-- R-KT8B8: Composer search lists older catalog matches under their own heading, still offers past-launch matches, and
-  keeps headings out of the keyboard's option indices.
-
 **Wrapper prefix, custom flags and More options**
 
 - R-VZFNF: The wrapper prefix is a raw shell-style draft under More options; invalid text stays in the input and blocks
@@ -106,40 +56,6 @@ in the templates INTERNALS.
 - R-MP85E: The request prerequisites drive More options' inline warnings, which reveal the affected field even while
   Launch shows an earlier refusal.
 - R-VK3W5: After a correction the More options disclosure stays open until the user closes it.
-
-**Command field and pane**
-
-- R-RJ347: The launcher's command field is the dialog frame's control heading; its rocket and Return hint share the
-  input's focus outline and send clicks to its editor, and Close stays aligned to the input.
-- R-S6TPM: Query notices and refusals have their own bounded scrolling area by the command field, visible at any form
-  scroll position.
-- R-SSYB3: At a wide size the launcher has two independently scrolling regions, the command pane painting the narrow
-  popover's grouped search rows; narrow windows keep the popover.
-- R-DTNEW: The pane's keyboard highlight follows the setup or template identity without taking focus from the editor,
-  and picks resolve that identity again at dispatch.
-- R-KSDXN: A stale-choice refusal clears the highlight and closes results with the query intact, so its warning shows
-  below the field.
-- R-N11WK: Tab, Escape and outside clicks first clear the highlight or close results before the dialog handles
-  dismissal; repeats of an Escape that cleared the empty pane's highlight keep the form open.
-- R-HVQ8T: Held-field reasons come from the same rules as template application, including the no-op treatment of equal
-  held values.
-- R-GCKJP: The form remembers the last applied template or setup across hand edits; Reset clears that mark and
-  permission Undo restores the earlier one.
-- R-84YN8: The launcher footer keeps its own bounded notices and names the launch target through the main action's
-  accessible name.
-
-**Command tab**
-
-- R-NTGC2: Of the built-in agent types, the Command tab's declared agent type offers only those a command launch may
-  declare: no shell (R-8TXJ4) and no directly integrated agent (R-YHNGN); None, Custom and registered custom agents stay
-  (R-XR5J9).
-
-**Restart with**
-
-- R-AVXBQ: Restart with offers a directly integrated agent's launch, which has no resume command, by the launch's stream
-  kind, and words its required conversation field by stream kind so it holds in every capture state the app cannot tell
-  apart: no claim of a resume command or of a capture either way, a call for a launch whose agent can continue the
-  conversation, and a pointer to the error of a start or Restart that could not continue a conversation for the ID.
 
 **Host picker**
 
@@ -161,139 +77,12 @@ in the templates INTERNALS.
 - R-WZ9QD: Recent setups leave the prompt alone, Clone and Replace prefills clear it, templates keep an empty prompt
   edit distinct from absence, and permission Undo restores it.
 
-**Waking a host**
-
-- R-0MWZD: Each window's launcher owns its wake: it sends the ordinary Resume under a deterministic request tag of its
-  own, one per wake, and waits for pushed host state on the same installation before it sends the create.
-- R-NADRT: A failed outcome under the launcher's own tag ends the wake at once with the helm's reason unless the host
-  already connected; other tags' outcomes, and a ready one under its own, change nothing.
-- R-4EK5D: The launcher retries only the busy marker, once a second within a shared 60-second budget that the accepted
-  request and the provider's Resuming phase pause.
-
 **The repository list**
 
 - R-MN0BY: The launcher reads the repository list once on opening and filters it locally; a failed read still permits
   manually entered owner/repo pairs.
 
-**Refused creates**
-
-- R-QH0VN: Launchers drop a create identity on the definitely-unaccepted marker, so fixing a missing folder and pressing
-  Launch again starts a fresh attempt; an uncertain or partly successful attempt is never treated as settled.
-
 ## Rules
-
-### R-ZZS4P: When the hook-setup answer continues
-
-enforced_by: test:view_tests.rs::hook_setup_success_continues_the_launch_once,
-test:folder_default_tests.rs::hook_setup_reports_the_save_after_the_user_edits_the_destination
-
-### R-ZS29Q: Launch without writes nothing
-
-enforced_by: review
-
-### R-0Y1C2: Set up and launch waits for the save
-
-The fallible answer is the prompt's inline contract for an answer whose own write can fail.
-
-enforced_by: test:view_tests.rs::hook_setup_launch_waits_for_consent_and_keeps_the_one_off_answer, review
-
-### R-MN60Z: One setting route, written before launching
-
-Beyond R-MDAXG (Set up and launch saves the setting before launching), the launcher and Settings use the same route, and
-only a successful write lets the launch go.
-
-enforced_by: test:view_tests.rs::hook_setup_success_continues_the_launch_once, review
-
-### R-SK9D8: Answers act after their source warning
-
-Each launch answer can act once its source warning has been shown. The YOLO answer carries that permission through a
-setting write or a wait for the checkout preview: it waits for a loading preview and then submits
-(`Launcher::submit_or_wait_for_preview` in `crates/gui/farhelm-gui/src/launcher/view/checkout.rs`). The hook-setup
-answer carries it through its setting write, and a loading preview refuses it (R-NGHY8).
-
-enforced_by: test:replace_with_tests.rs::a_hook_setup_answer_keeps_the_replace_warning_it_showed, review
-
-### R-NGHY8: A loading preview refuses a continuation
-
-A hook-setup answer that continues while a connected checkout's preview is still loading is refused, and the user must
-press Launch again after the preview is ready (`continue_launch` in
-`crates/gui/farhelm-gui/src/launcher/view/hook_question.rs`). The YOLO answer is not refused this way; it waits for the
-preview (R-SK9D8).
-
-enforced_by: review
-
-### R-TBNWK: When escalation is checked
-
-A template's explicit permission is a deliberate choice, not an automatic fallback, so the comparison runs after the
-template's full replay, not after each inner edit.
-
-enforced_by: test:draft_tests.rs::a_cross_agent_model_pick_can_raise_the_banner,
-test:escalation_tests.rs::a_cross_agent_model_pick_shows_the_escalation_banner, review
-
-### R-T7TEN: What the escalation check compares
-
-Beyond R-2456G (the banner on an automatic move to a more dangerous permission), effective permissions include passive
-memory seeds; before the first harness a passive memory seed or a displayed default cannot trigger the notice.
-
-enforced_by: test:draft_tests.rs::the_first_agent_escalates_only_a_deliberate_choice, review
-
-### R-T0FGA: Shells skip escalation
-
-Why: a shell has no permission mode.
-
-enforced_by: review
-
-### R-VBMRS: What the notice keeps
-
-enforced_by: test:escalation_tests.rs::an_escalating_switch_shows_the_banner_and_undo_restores_the_draft, review
-
-### R-VWK8B: Undo retires in-flight authority
-
-enforced_by: review
-
-### R-188T6: Notice generations
-
-Undo also checks the live launcher opening generation, so a mounted Clone or Replace reseed cannot receive another
-source's saved draft.
-
-enforced_by: test:escalation_tests.rs::a_later_switch_clears_the_banner, review
-
-### R-V6FWR: The banner's eight seconds
-
-Beyond R-2456G (the banner, its timing and motion), the slide and the permission outline's fade are the component
-layer's one-shot transitions keyed on the banner's generation, and the eight seconds are a ticker deadline
-(`crates/gui/farhelm-gui/src/launcher/view/escalation.rs`).
-
-enforced_by: test:escalation_tests.rs::the_banner_shows_eight_seconds_unless_hovered_or_focused, review
-
-### R-HQQK0: Focus after the notice
-
-The controls are Undo and dismiss; focus is returned, not dropped.
-
-enforced_by: review
-
-### R-2J498: How recent setups group
-
-Ordinary recents and search-result recents use the same grouping.
-
-enforced_by: test:recents_tests.rs::an_omitted_default_and_its_explicit_value_are_one_setup,
-test:recents_tests.rs::aliases_group_by_canonical_folder
-
-### R-WJ053: Legacy rows stay apart
-
-No mutable folder projection is consulted and no aliases are guessed.
-
-enforced_by: review
-
-### R-Z9J65: Recent setup order
-
-enforced_by: test:recents_tests.rs::frequency_then_recency_and_three_at_most
-
-### R-RSGN2: Omitted model or effort is identity
-
-An omitted model or effort stands for the saved harness default.
-
-enforced_by: test:recents_tests.rs::default_and_explicit_models_and_two_folders_stay_apart
 
 ### R-392EN: Folder checks are serial
 
@@ -379,37 +168,6 @@ A permission Undo restores the whole draft from before the switch.
 
 enforced_by: review
 
-### R-CE2QH: The model combobox
-
-Beyond R-98DHP (picking another harness's model switches harness; custom IDs need an explicit harness), the list is the
-selected harness's catalog filtered by the typed text, and the full list suffixes each foreign row with its harness.
-
-Why: this keeps known ownership visible while preserving the custom-model contract without a separate disclosure.
-
-enforced_by: test:view_tests.rs::show_all_lists_every_agents_models_and_picking_one_switches_the_agent,
-test:model_tests.rs::model_options_filter_and_keep_harness_defaults,
-test:model_tests.rs::a_borrowed_catalog_is_offered_as_the_borrowers_own,
-test:view_tests.rs::antigravity_acp_offers_antigravitys_models_as_its_own
-
-### R-95K17: Enter takes the highlighted model
-
-enforced_by: test:view_tests.rs::the_model_list_filters_and_enter_picks_the_highlighted_row,
-test:model_tests.rs::model_enter_target_distinguishes_navigation_and_draft_semantics
-
-### R-JE7NV: Model rows are not tab stops
-
-Why: blur closes the list, so a tabbable row would unmount under the keyboard and drop focus out of the surrounding
-dialog.
-
-enforced_by: test:view_tests.rs::leaving_the_model_field_closes_its_list, review
-
-### R-KT8B8: Older models in search
-
-Headings use the existing suggestion-list label.
-
-enforced_by: test:search_tests.rs::older_model_search_groups_known_rows_and_keeps_past_launches,
-test:view_tests.rs::the_model_list_heading_keeps_older_rows_keyboard_selectable
-
 ### R-VZFNF: The wrapper prefix is a raw draft
 
 `LauncherState` and template snapshots hold the parsed words.
@@ -453,90 +211,6 @@ enforced_by: review
 Why: it keeps the field available for continued editing.
 
 enforced_by: review
-
-### R-RJ347: The command field in the frame heading
-
-Mode guidance can wrap beneath that row.
-
-enforced_by: review
-
-### R-S6TPM: Query notices have their own area
-
-enforced_by: review
-
-### R-SSYB3: The wide command pane
-
-The wide layout is `DialogFrame` with two scrolling regions; the pane uses the search's default row and ordering, and
-its empty state reads the ordinary history filter and template catalog. Narrow windows use the existing popover and
-field anchor.
-
-enforced_by: review
-
-### R-DTNEW: The pane's highlight follows identity
-
-enforced_by: test:recents_view_tests.rs::focus_follows_the_setup_when_the_rows_change,
-test:search_view_tests.rs::a_custom_agent_rename_keeps_its_search_highlight, review
-
-### R-KSDXN: A stale choice keeps the query
-
-enforced_by: test:recents_view_tests.rs::clicking_a_withdrawn_empty_pane_recent_warns
-
-### R-N11WK: Dismissal order in the command pane
-
-enforced_by: test:search_view_tests.rs::a_held_escape_clears_the_template_highlight_without_closing_the_launcher,
-test:search_view_tests.rs::a_held_escape_closes_inline_results_without_discarding_the_launcher, review
-
-### R-HVQ8T: Held-field reasons
-
-A held-field reason says why a held field cannot change.
-
-enforced_by: test:search_view_tests.rs::restart_with_refuses_a_held_field_and_says_why, review
-
-### R-GCKJP: The applied-template mark
-
-The mark records an applied template with its edits, or the setup that filled the form.
-
-enforced_by: review
-
-### R-84YN8: The footer
-
-enforced_by: test:view_tests.rs::the_launch_action_names_its_target_without_a_footer_summary, review
-
-### R-NTGC2: The declared agent type offers only declarable types
-
-For the built-in types, the list asks `LaunchHarness::declarable_by_command`, the same answer the create and template
-refusals use.
-
-Why: a create declaring any other type is refused, so offering one would only lead to a refusal after Launch.
-
-enforced_by: test:view_tests.rs::the_commands_agent_type_offers_only_declarable_types
-
-### R-AVXBQ: Restart with for a directly integrated agent
-
-This is how the launcher delivers R-0B625's directly integrated half. The editor's baseline (`RestartBaseline::of`) and
-the menu's greyed reason (`entry::restart_with_reason`) both ask `SessionLaunch::has_resume`, which answers for a
-directly integrated agent by `AgentKind::stream_kind`. They ask the same question so the menu never offers an entry that
-opens nothing, and neither names a harness (R-48XTJ).
-
-The conversation field is required while the session's offer is not `resume`, the only thing the app knows about the
-capture. For a terminal agent that means nothing resumable is captured. For a directly integrated agent it can mean,
-among other states the app cannot tell apart, that nothing is captured yet (the agent never answered its first session
-request), that the current run's agent can continue no conversation and so captures none, or that the session keeps a
-conversation an earlier run captured which its current run cannot continue, whose ID the failed Restart's error names
-(the supervisor's `direct_agent` R-A6JEC). While the current run can continue no conversation, the supervisor refuses a
-Restart with the same launch, named or not (R-A6JEC; `service/core` R-8J5JV). So the field's explanation is chosen by
-stream kind in `view/more_options.rs`. The directly integrated one is worded to be true in every state: Farhelm has no
-conversation it can resume, the conversation entered needs a launch whose agent can continue it, and the error of a
-start or Restart that could not continue a conversation names the ID to enter.
-
-What the editor offers such a launch is the launcher's ordinary per-harness answer (R-V600X), so a Restart with cannot
-send a choice the launcher would refuse; Antigravity (ACP) has no Custom permission.
-
-enforced_by: test:restart_with_tests.rs::a_direct_agents_restart_with_requires_a_conversation_while_none_can_be_resumed,
-test:restart_with_tests.rs::a_direct_agents_restart_with_needs_no_conversation_once_it_can_resume,
-test:restart_with_tests.rs::a_direct_agents_restart_with_offers_the_launchers_own_choices,
-test:restart_with_tests.rs::restart_with_names_why_it_is_not_offered,
-test:draft_tests.rs::restart_with_is_offered_for_a_directly_integrated_launch
 
 ### R-FXEER: The host picker keeps focus
 
@@ -583,29 +257,6 @@ Templates replay the shared application result.
 
 enforced_by: test:draft_tests.rs::a_recent_setup_keeps_the_typed_prompt, review
 
-### R-0MWZD: The launcher owns its wake
-
-The tag is the process ID, the time the app minted its first tag and a counter, with no randomness.
-
-Why: the helm keeps only the latest tagged outcome per host and grants nothing for a tag, so no randomness is needed.
-
-enforced_by: test:wake_tests.rs::the_launchers_resume_carries_one_tag_per_wake,
-test:wake_tests.rs::a_wake_uses_the_fresh_connection_and_the_unsuffixed_host_name, review
-
-### R-NADRT: Wake outcomes under the launcher's tag
-
-Beyond R-HPPWE (a failed own Resume returns the draft at once with the reason), the outcome is read from the hosts list,
-and only the launcher's own tag counts.
-
-enforced_by: test:wake_tests.rs::a_late_resume_failure_keeps_the_provider_diagnosis, review
-
-### R-4EK5D: Retrying a busy host
-
-Beyond R-6J06Y (the launch keeps retrying within one minute while another operation holds the host), only the busy
-marker is retried, once a second.
-
-enforced_by: test:wake_tests.rs::a_busy_wake_retries_then_fails_on_a_new_suspension, review
-
 ### R-MN0BY: One repository read per opening
 
 The list is the helm's recent repositories (R-HZ6W7). The launcher reads it once when it opens and filters it locally in
@@ -615,14 +266,3 @@ chosen.
 enforced_by: test:checkout_tests.rs::repository_history_loads_on_open_and_enter_picks_a_filtered_match,
 test:checkout_tests.rs::a_typed_pair_is_chosen_when_repository_history_fails,
 test:checkout_tests.rs::gh_search_offers_recent_repositories_and_a_valid_typed_pair
-
-### R-QH0VN: A create the helm proves unaccepted is settled
-
-The marker is the helm's `create_unaccepted` (`HelmMarker::CreateUnaccepted`). The GUI sends no request keys (R-8BYNK),
-so the identity the launcher drops is the attempt itself: a refusal carrying the marker reads as not launched, and the
-next press of Launch, once the missing folder is repaired, sends a fresh create with the same draft. A refusal without
-the marker is not treated as settled, so recovery after an uncertain or partly successful attempt is unchanged.
-
-enforced_by: test:replace_with_tests.rs::replace_with_can_retry_the_unchanged_draft_after_a_folder_refusal,
-test:launch_tests.rs::a_create_the_host_never_accepted_is_not_launched,
-test:launch_tests.rs::a_timed_out_create_comes_back_without_not_launched
