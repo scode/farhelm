@@ -66,7 +66,9 @@ part.
 - R-6HGQG: Conversation reports made while a host's supervisor is down wait on the host and are applied when it returns,
   so a later Restart uses the recorded conversation.
 - R-BPTZ2: After a session or its conversation is replaced, Restart may resume the previous conversation within a brief
-  window, and Farhelm may then keep following it (accepted).
+  window, and Farhelm may then keep following it (accepted). For a directly integrated agent, Restart can keep the
+  matching conversation and transcript it selected if a clear completes after that decision. It still refuses a mismatch
+  already visible at the decision.
 - R-Q6EV7: A new conversation Farhelm never learns of, leaving it undiscoverable long term, is a defect, except where an
   accepted gap names it (R-WB6GW).
 - R-J0AV3: When tracking silently stops updating under a recorded conversation, resuming that conversation is an
@@ -326,6 +328,17 @@ test:crates/farhelm/tests/e2e/hook_identity.rs::a_report_made_while_no_superviso
 
 Replaced means by clicking, `/clear` in the agent, or similar. Farhelm then continues with the conversation Restart
 resumed instead of the one the agent had switched to.
+
+For a directly integrated agent, the decision is the moment Restart reads the run's conversation and its transcript
+together and compares that conversation with the one it would resume. If by then the agent has switched to a
+conversation Farhelm has not recorded yet, that is a mismatch, and an unnamed Restart refuses it, to try again shortly
+(the supervisor's direct-agent rules). A clear that completes later, while Restart settles the session's earlier
+launches or as it closes and stops the old run, does not undo the decision: an unnamed Restart resumes the conversation
+it selected with that conversation's own transcript, a consistent pair, never one conversation under another's
+transcript. The checks Restart makes after the decision still apply: a prompt the clear held that sets the agent working
+before the old run closes needs consent to stop it (R-2AHS7), and if the switch was recorded for the session before
+Restart relaunches, Restart's last comparison with the recorded conversation stops the relaunch, after the old agent has
+been stopped; otherwise the brief window above applies.
 
 enforced_by: review
 

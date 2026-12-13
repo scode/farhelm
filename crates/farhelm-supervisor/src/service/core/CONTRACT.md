@@ -18,12 +18,12 @@ reason = "process-level test of this module through the real farhelm binary; sta
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "about 35 consumer rules across create admission, the seal, restart offers, Restart with, named starts and prompt delivery; splitting needs a module redesign"
+reason = "about 36 consumer rules across create admission, the seal, restart offers, Restart with, named starts and prompt delivery; splitting needs a module redesign"
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "35 rule summaries come to 5.7 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "36 rule summaries come to 5.8 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 
 [[allowance]]
@@ -95,6 +95,7 @@ admission decides is in this module's `INTERNALS.md`.
   launch and its snapshot.
 - R-C0AHZ: Only a definitive relaunch failure (nothing outside the database left running) restores the previous launch;
   every other outcome keeps the replacement.
+- R-8G7M0: The final relaunch comparison still fences a conversation report that races Restart.
 - R-E8RX5: Restart with is the only exception to the create-time immutability of a session's launch.
 
 **Named starts**
@@ -355,6 +356,10 @@ launch.
 enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_refused_restart_with_keeps_the_previous_launch,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::an_interrupted_restart_with_keeps_its_launch_through_the_next_start,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_with_whose_confirmation_fails_keeps_its_launch
+
+### R-8G7M0: The relaunch comparison fences racing reports
+
+enforced_by: review
 
 ### R-E8RX5: A session's launch is otherwise immutable
 

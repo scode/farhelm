@@ -180,3 +180,9 @@ cited rule; nothing here is a current rule.
   without its command, and a call that had already ended there shows none of the agent's late messages about it. Both
   came with PRs 1 and 6 of the `permission-request-integrity` plan; decided by the landing monitor's answer of
   2026-12-13, on the maintainer's behalf, to that plan's question at landing (option 1).
+- 2026-12-13 (R-BQ832, R-BWGME): stated where an unnamed Restart's conversation check falls: when Restart reads the
+  run's conversation and transcript together. A clear the agent completes after that, while the earlier launches settle
+  or the old run closes, leaves Restart resuming the conversation it chose with that conversation's own transcript, and
+  R-BWGME's promise that Restart does not revert after a published switch excepts such a Restart. The code already
+  behaved this way; the wording records the cutoff the maintainer approved (`CONTRACT/sessions-restart.md`, R-BPTZ2);
+  source: triage of `trailing-clear-during-restart`, plan clear-and-restart, PR 02.

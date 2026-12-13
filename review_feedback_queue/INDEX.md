@@ -13,9 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-clear-during-restart.md`](trailing-clear-during-restart.md) — Restart can resume the old conversation if a
-  clear finishes during detachment. The allowed timing window may cover this.
-
 - [`trailing-clear-restart-held-prompts.md`](trailing-clear-restart-held-prompts.md) — Restart during setup after a
   clear can silently lose submitted prompts.
 

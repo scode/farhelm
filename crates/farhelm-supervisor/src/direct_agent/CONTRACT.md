@@ -250,7 +250,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-BWGME: `/clear` on a ready run always discards held prompts with counts, and opens a fresh conversation (resetting
   transcript and refreshing viewers) only when idle, never resending the initial prompt. The switch is published only
   once a reconnect can recover it even if the host's journal lost the agent's answer; after that, prompts and Restart
-  never revert to the prior conversation (in-flight prompts and permission requests in detail).
+  never revert to the prior conversation, except a Restart that chose its conversation before it (R-BPTZ2) (in-flight
+  prompts and permission requests in detail).
 
 **Viewers and other agents**
 
@@ -782,7 +783,8 @@ conversation in that window warns that the conversation was not cleared, as abov
 host that ends in that window takes the clear with it, with no runtime left to warn: Restart then goes on from the
 recorded conversation with no transcript carried, as for a runtime still replaying when its host went (R-BQ832), and an
 attach is told why the host cannot be served rather than to retry. Once the checkpoint is accepted, a rebuilt runtime
-starts in the new conversation, so later prompts go to it and Restart continues it.
+starts in the new conversation, so later prompts go to it and a Restart decided after it continues it; one that chose
+its conversation before the switch may resume the old one (`CONTRACT/sessions-restart.md`, R-BPTZ2).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_is_refused_unless_the_session_is_idle_and_ready,

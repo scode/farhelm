@@ -54014,3 +54014,16 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: Fixed as decided. Change `kvuupumptpsrqursyxyvozlvlowzolmu`, bookmark
   `plan/clear-and-restart/01-keep-new-conversation`, [#5450](https://github.com/scode/farhelm/pull/5450/changes).
+
+## trailing-clear-during-restart.md
+
+- Outcome: `fix spec`.
+- Assessment: If a direct agent finishes clearing while Restart detaches the viewer, Restart can continue the previous
+  conversation. Confirmed timing window. Restart checks the conversation and transcript together before detaching. A
+  changed stored ID stops relaunch, but a later switch can miss storage. R-K32D7 and R-BQ832 support this cutoff.
+  R-BPTZ2 allows a brief overlap without explaining why.
+- Decision: Keep that cutoff and document it. A change already visible when Restart makes its choice must still count.
+- Completion criteria: Clarify R-BPTZ2 and R-BQ832. Accept the matched pair at the decision because it is consistent.
+  Keep refusing mismatches already visible then.
+- Execution: Fixed as decided. Change `nrrovmvzxrmrumvyzrsqrqqznstxwmww`, bookmark
+  `plan/clear-and-restart/02-restart-conversation-cutoff`, [#5451](https://github.com/scode/farhelm/pull/5451/changes).

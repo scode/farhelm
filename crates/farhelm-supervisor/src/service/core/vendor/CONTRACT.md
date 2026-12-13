@@ -7,7 +7,7 @@ implements = ["harness-claude","harness-codex","harness-grok","harness-muse","ha
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "35 report-admission rule summaries exceed the 3.0 KB summary cap for a module INTERNALS"
+reason = "34 report-admission rule summaries exceed the 3.0 KB summary cap for a module INTERNALS"
 +++
 
 # Vendor report admission: contract
