@@ -153,6 +153,9 @@ and the local queue behind it waits until the next reattach's snapshot settles i
 
 Accepted gap: a lost prompt whose text equals the last prompt the agent did get reads as delivered.
 
+Accepted gap: a prompt the supervisor is holding until an unfinished `/clear` finishes is dropped without a warning when
+Restart replaces the agent.
+
 enforced_by: test:tests.rs::a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent,
 test:tests.rs::a_replacement_run_drops_the_waiting_queue_with_a_note_even_without_a_separator,
 test:tests.rs::a_replacement_run_drops_a_cut_off_prompt_rather_than_putting_it_back,

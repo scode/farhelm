@@ -157,3 +157,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   Source: PR 5 of the `queued-prompt-delivery` plan, executing the triage decision on `trailing-held-escape-retracts.md`
   (require a fresh press for each removal or interruption, keep ordinary copying and typing unchanged); the R-DBDAA
   wording is the plan's and where the guard sits is an executor decision.
+- 2026-12-13 (R-A70GF): recorded as an accepted gap that a prompt held on the supervisor waiting behind an unfinished
+  `/clear` is dropped without a warning when Restart replaces the agent, aligning the rule with existing behavior;
+  source: maintainer review of the `agent-run-cleanup` plan, 2026-12-13.
