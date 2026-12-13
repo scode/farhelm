@@ -67,14 +67,21 @@ to be re-read in full; re-read all of them before judging anything further, and 
 
 The must-read set is everything the routing command lists under "MUST READ IN FULL": the root INTERNALS, the global part
 and the nested legacy specs whole, and the whole `## Summary` section of every other listed spec file (with `--shard N`,
-of that shard's files). Read every file on it in full before judging anything. Read each from its first line to the end
-of what is listed (the file's last line, or the end of its `## Summary` section), in the listed order, in sequential
-bounded chunks of at most 250 lines per read, each chunk starting at the line after the previous chunk ended. Keep going
-until a read returns that last line; a read that stops early is not the end of the file. Searching the files, by rule ID
-or by concept, never stands in for reading them: the searches under "Looking for what routing missed" come on top of the
-full read. Then judge each effect of the change against every rule that governs it, including rules whose wording does
-not match the change's words: for each effect, name the product behavior it changes and find every rule about that
-behavior, wherever it sits in the listed files.
+of that shard's files). Read every file on it in full before judging anything, from line 1 through the end of what is
+listed (the file's last line, or the heading that ends `## Summary`, so the manifest front matter and intro stay in
+view). Read whole listed ranges directly rather than slicing every file into small sequential chunks: issue parallel
+file reads where your harness supports them (Claude Code's `Read` handles up to 25,000 tokens per call, so whole files
+and summaries can be read in parallel batches and paginated only if a call clips or errors), or, with a shell tool that
+caps output per call (Codex caps a tool response at about 10,000 tokens and drops the middle with
+`…N tokens truncated…`), batch small files or `## Summary` sections within one call's budget and split only files that
+exceed it. After every read, verify both that the tool did not truncate or abbreviate the output (no partial-view or
+tail clip, no `…N tokens truncated…` middle omission, and no short preview pointing at a saved output file) and that you
+received line 1 through the target end; whenever anything was omitted or saved to a file, read the missing lines
+directly until the whole listed range is in view. Searching the files, by rule ID or by concept, never stands in for
+reading them: the searches under "Looking for what routing missed" come on top of the full read. Then judge each effect
+of the change against every rule that governs it, including rules whose wording does not match the change's words: for
+each effect, name the product behavior it changes and find every rule about that behavior, wherever it sits in the
+listed files.
 
 Beyond the must-read set, read the detail section of every rule the change plausibly touches, and process files only
 where the change is about the process they govern. Read at the base revision a file listed only for base-mapping
