@@ -1976,6 +1976,16 @@ fn a_prompt_and_its_turn_start_reach_a_viewer_in_one_batch() {
     );
 }
 
+/// The conversation `core` reports once the host has accepted a checkpoint
+/// taken now. A conversation a `/clear` opened is reported only from then
+/// on (runtime module docs, "Publishing a cleared conversation"), so a test
+/// about which conversation a clear leaves, rather than about when it is
+/// published, reads it here.
+fn saved_conversation(core: &mut Core) -> Option<String> {
+    core.recorded_through(core.input_mark());
+    core.status().conversation
+}
+
 /// The first `/clear` after [`idle_with_history`] has request ID 3.
 /// The same answer can arrive live or in the host's replay.
 fn first_clear_answer(opens: bool) -> &'static [u8] {
@@ -2029,6 +2039,9 @@ fn a_fresh_transcript_keeps_only_the_openings_discard_counts() {
         assert!(notices[1].contains("2 queued prompts at the agent (4 attachments)"));
         assert!(notices.iter().all(|s| s.contains("already being started")));
         stdout(core, first_clear_answer(opens), 8);
+        // The host accepts the checkpoint the opening asks for, which is
+        // what publishes it.
+        core.recorded_through(core.input_mark());
         sync_viewers(&mut state);
         assert_eq!(viewer_ended(&mut viewer), opens);
         let core = state.core.as_ref().expect("core");
@@ -2144,7 +2157,7 @@ fn a_replayed_opening_keeps_the_lost_discard_warning() {
         stdout(&mut restored, answer, 8);
         assert!(!restored.replaying());
         let target = if opens { "s2" } else { "s1" };
-        assert_eq!(restored.status().conversation.as_deref(), Some(target));
+        assert_eq!(saved_conversation(&mut restored).as_deref(), Some(target));
         assert!(snapshot_queue(&restored).is_empty());
         let transcript = transcript_of(&restored.snapshot());
         assert!(transcript.iter().any(|event| matches!(
@@ -2174,7 +2187,7 @@ fn a_replayed_opening_keeps_the_lost_discard_warning() {
             b"{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"sessionId\":\"s3\"}}\n",
             11,
         );
-        assert_eq!(restored.status().conversation.as_deref(), Some("s3"));
+        assert_eq!(saved_conversation(&mut restored).as_deref(), Some("s3"));
         assert!(warnings(&transcript_of(&restored.snapshot())).is_empty());
     }
 }
@@ -2185,16 +2198,23 @@ fn a_replayed_opening_keeps_the_lost_discard_warning() {
 /// a reset, not a launch, so the session must read Idle throughout (no
 /// Running flicker in the session list) and stderr meanwhile is the
 /// agent's logging, not a checkout's progress. The request is a user's
-/// message, so it is written ahead like a prompt (R-650Q4).
+/// message, so it is written ahead like a prompt (R-650Q4). The switch is
+/// shown only once a checkpoint holding it is accepted: a reconnect that
+/// rebuilds the core from an older one, after the journal lost the answer,
+/// would end the clear in the old conversation after viewers, capture and
+/// Restart had moved on (R-BWGME).
 ///
 /// Specified: from an idle session with history and earlier events marked
 /// omitted, a clear asks for an urgent checkpoint and counts as an
 /// unrecorded user message of the new conversation kind; the session reads
 /// Idle before the agent answers, stderr then is no checkout notice, and
 /// the viewer attached before stays attached; once the agent names
-/// conversation `s2`, the session still reads Idle in `s2`, that viewer is
-/// ended, and the snapshot holds none of the old conversation's events and
-/// no omitted mark.
+/// conversation `s2`, the session still reads Idle and asks for a
+/// checkpoint at once, but reports no conversation and keeps that viewer
+/// until the host accepts a checkpoint taken after the answer (one taken
+/// just before it and accepted after it does not count); then it
+/// reports `s2`, the viewer is ended, and the snapshot holds none of the
+/// old conversation's events and no omitted mark.
 #[test]
 fn a_clear_starts_an_empty_transcript_and_stays_idle() {
     let mut state = shared_with_history();
@@ -2238,14 +2258,42 @@ fn a_clear_starts_an_empty_transcript_and_stays_idle() {
         "stderr while clearing is the agent's logging"
     );
 
+    // A checkpoint encoded just before the answer arrives, whose acceptance
+    // comes back after it: the answer can land inside that very request.
+    let before_the_answer = core.input_mark();
     stdout(
         core,
         b"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"sessionId\":\"s2\"}}\n",
         7,
     );
     assert_eq!(listed(core), SessionStatus::Idle);
-    assert_eq!(core.status().conversation.as_deref(), Some("s2"));
     assert!(!core.status().ended_before_opening);
+    // Until a checkpoint holding the switch is accepted, a reconnect could
+    // still end the clear in `s1`, so nothing outside the core learns of
+    // `s2` yet.
+    assert!(
+        core.wants_checkpoint_now() && core.take_urgent(),
+        "the switch asks for a checkpoint at once"
+    );
+    core.recorded_through(before_the_answer);
+    assert!(
+        core.opening_unsaved(),
+        "a checkpoint taken before the answer does not hold the switch"
+    );
+    assert_eq!(core.status().conversation, None, "nothing to capture yet");
+    assert_eq!(
+        core.carried_run().conversation.as_deref(),
+        Some("s2"),
+        "Restart reads a conversation not yet recorded"
+    );
+    sync_viewers(&mut state);
+    assert!(
+        !viewer_ended(&mut before),
+        "the viewer keeps the old conversation until the switch is saved"
+    );
+    let core = state.core.as_mut().expect("core");
+    core.recorded_through(core.input_mark());
+    assert_eq!(core.status().conversation.as_deref(), Some("s2"));
     sync_viewers(&mut state);
     assert!(viewer_ended(&mut before), "the old conversation's viewer");
     let core = state.core.as_mut().expect("core");
@@ -2260,6 +2308,205 @@ fn a_clear_starts_an_empty_transcript_and_stays_idle() {
         )),
         "the old conversation is gone: {:?}",
         new.transcript
+    );
+}
+
+/// Why: a trailing review found a clear shown as done that could come
+/// undone. The switch went out before any checkpoint held it; a reconnect
+/// then rebuilt the core from the older checkpoint, the host's journal had
+/// trimmed the agent's answer meanwhile (agent host R-G7KCV), and the
+/// rebuilt core ended the clear in the old conversation, which later
+/// prompts and Restart went back to (R-BWGME). The switch is now published
+/// only once a checkpoint holding it is accepted, so a core rebuilt after
+/// that no longer needs the journal to know where the run is.
+///
+/// Specified: from an idle session in `s1`, a clear whose request was
+/// written and which the agent answers naming `s2` reports no conversation
+/// until the host accepts the checkpoint taken after the answer, and `s2`
+/// from then on. A core rebuilt from that stored checkpoint whose next
+/// record is a gap is in `s2` with no warning that the conversation was not
+/// cleared: it reports `s2`, a Restart reads `s2` as the run's conversation,
+/// and the next prompt is sent to `s2`. Rebuilt instead from the checkpoint
+/// stored before the answer, the same gap ends the clear in `s1` with that
+/// warning: the case the live core never published.
+///
+/// The two halves pin different things. The rebuilt cores only pin the
+/// premise, plain checkpoint semantics that held before the fix too: a
+/// saved switch survives a reconnect that lost the answer, and an unsaved
+/// one does not. What pins the fix is that the live core reports no
+/// conversation in between, so nothing was shown that the second rebuild
+/// takes back.
+#[test]
+fn a_published_clear_survives_a_reconnect_whose_journal_lost_the_answer() {
+    let mut core = idle_with_history();
+    core.on_input(DirectAgentInput::NewConversation, 5)
+        .expect("an idle session clears");
+    core.assign(1_000);
+    let (start, bytes) = core.next_unsent().expect("the clear's session/new");
+    core.recorded_through(core.input_mark());
+    let before_answer = (core.checkpoint_body(), core.offset());
+    core.mark_sent(start);
+    core.acknowledged(
+        start + bytes.len() as u64,
+        agent_host::protocol::InputOutcome::Written,
+    );
+    stdout(&mut core, first_clear_answer(true), 6);
+    assert_eq!(core.status().conversation, None, "not yet saved");
+    let mark = core.input_mark();
+    let saved = (core.checkpoint_body(), core.offset());
+    core.recorded_through(mark);
+    assert_eq!(core.status().conversation.as_deref(), Some("s2"));
+
+    let (body, at) = saved;
+    let mut rebuilt = from_checkpoint(body, at);
+    rebuilt.reconcile(&crate::direct_agent::checkpoint::tests::info(
+        start + bytes.len() as u64,
+        start + bytes.len() as u64,
+        agent_host::protocol::StdinState::Open,
+    ));
+    rebuilt.on_gap(at, at + 4096, 7);
+    assert!(
+        !warnings(&rebuilt.take_fresh())
+            .iter()
+            .any(|text| text.contains("not cleared")),
+        "the stored checkpoint already holds the switch"
+    );
+    assert_eq!(rebuilt.status().conversation.as_deref(), Some("s2"));
+    assert_eq!(rebuilt.carried_run().conversation.as_deref(), Some("s2"));
+    rebuilt
+        .on_input(
+            DirectAgentInput::SendPrompt {
+                text: "next".to_string(),
+                attachments: Vec::new(),
+            },
+            8,
+        )
+        .expect("the cleared conversation takes a prompt");
+    let prompt: serde_json::Value = serde_json::from_slice(
+        &rebuilt
+            .intents
+            .back()
+            .expect("the prompt is recorded to send")
+            .bytes,
+    )
+    .expect("a protocol message");
+    assert_eq!(prompt["method"], "session/prompt");
+    assert_eq!(prompt["params"]["sessionId"], "s2");
+
+    let (body, at) = before_answer;
+    let mut older = from_checkpoint(body, at);
+    older.reconcile(&crate::direct_agent::checkpoint::tests::info(
+        start + bytes.len() as u64,
+        start + bytes.len() as u64,
+        agent_host::protocol::StdinState::Open,
+    ));
+    older.on_gap(at, at + 4096, 7);
+    assert!(
+        warnings(&older.take_fresh())
+            .iter()
+            .any(|text| text.contains("not cleared")),
+        "the answer was lost with the journal"
+    );
+    assert_eq!(older.status().conversation.as_deref(), Some("s1"));
+}
+
+/// Why: an attach is served from the core, which switches to a cleared
+/// conversation in the step that reads the agent's answer. A snapshot taken
+/// then would show a viewer the switch before any checkpoint holds it, and
+/// a reconnect could still take it back (R-BWGME); refused as unavailable,
+/// the attach is retried (R-ZE9PQ).
+///
+/// Specified: a handle whose core has a clear answered naming `s2`, with
+/// no checkpoint accepted since, refuses an attach with a reason saying to
+/// attach again shortly; once a checkpoint taken after the answer is
+/// accepted, the attach is served a snapshot of the new conversation's
+/// empty transcript.
+#[test]
+fn an_attach_waits_for_the_cleared_conversation_to_be_saved() {
+    let handle = DirectAgentHandle::reporting(DirectStatus {
+        link: Link::Connected,
+        core: None,
+    });
+    let mut core = idle_with_history();
+    core.on_input(DirectAgentInput::NewConversation, 5)
+        .expect("an idle session clears");
+    core.recorded_through(core.input_mark());
+    stdout(&mut core, first_clear_answer(true), 6);
+    handle.shared.state.lock().expect("state").core = Some(core);
+
+    let refusal = handle.attach().expect_err("not yet saved");
+    assert!(
+        refusal.0.contains("new conversation is not saved yet")
+            && refusal.0.contains("attach again shortly"),
+        "{}",
+        refusal.0
+    );
+
+    with_core(&handle, |core| core.recorded_through(core.input_mark()));
+    let (snapshot, _) = handle.attach().expect("saved");
+    assert!(said(&transcript_of(&snapshot)).is_empty());
+}
+
+/// Why: only a checkpoint the host accepts saves a cleared conversation.
+/// Once the host is gone, none ever will, and a Restart told to try again
+/// shortly would be refused for good: the review of the first version of
+/// this gate found exactly that. The clear ended with the host, so the
+/// session goes on from the conversation it recorded, the way a core still
+/// replaying when its host went does (R-BWGME, R-BQ832). An attach is told
+/// why the host cannot be served, not to try again.
+///
+/// Specified: with a clear answered naming `s2` and no checkpoint accepted
+/// since, a handle whose link is connected carries `s2`, which an unnamed
+/// Restart of the recorded `s1` refuses as not recorded yet, to try again
+/// shortly, while one whose link is gone carries no conversation, no
+/// transcript and no replay, which it takes (both judged by
+/// `restart_carry`, whose own test,
+/// `a_restarts_carried_transcript_matches_what_it_resumes`, pins those two
+/// answers); an attach to one gone says the host is gone, and one to a host
+/// that stopped being tried gives that reason, neither saying to attach
+/// again.
+#[test]
+fn a_cleared_conversation_lost_with_its_host_lets_restart_go_on() {
+    let gated = || {
+        let mut core = idle_with_history();
+        core.on_input(DirectAgentInput::NewConversation, 5)
+            .expect("an idle session clears");
+        core.recorded_through(core.input_mark());
+        stdout(&mut core, first_clear_answer(true), 6);
+        assert!(core.opening_unsaved(), "the premise: the switch is unsaved");
+        core
+    };
+    let with_link = |link: Link| {
+        let handle = DirectAgentHandle::reporting(DirectStatus { link, core: None });
+        handle.shared.state.lock().expect("state").core = Some(gated());
+        handle
+    };
+    let connected = with_link(Link::Connected);
+    let carried = connected.carried_run();
+    assert_eq!(carried.conversation.as_deref(), Some("s2"));
+    assert!(!carried.replaying);
+
+    let gone = with_link(Link::Gone);
+    let carried = gone.carried_run();
+    assert_eq!(carried.conversation, None);
+    assert!(carried.transcript.is_empty() && !carried.replaying);
+    let refusal = gone.attach().expect_err("the host is gone");
+    assert!(
+        refusal.0.contains("host is gone") && !refusal.0.contains("shortly"),
+        "{}",
+        refusal.0
+    );
+
+    let stopped = with_link(Link::Unavailable {
+        reason: "its checkpoint was refused".to_string(),
+        stopped: Some(Stopped::Unusable),
+        run_id: None,
+    });
+    let refusal = stopped.attach().expect_err("stopped for good");
+    assert!(
+        refusal.0.contains("its checkpoint was refused") && !refusal.0.contains("shortly"),
+        "{}",
+        refusal.0
     );
 }
 
@@ -2454,7 +2701,7 @@ fn a_gap_before_the_clear_reaches_the_agent_keeps_the_clear() {
             .any(|text| text.contains("not cleared")),
         "still waiting"
     );
-    assert_eq!(unsent.status().conversation.as_deref(), Some("s2"));
+    assert_eq!(saved_conversation(&mut unsent).as_deref(), Some("s2"));
 
     let mut sent = idle_with_history();
     sent.on_input(DirectAgentInput::NewConversation, 5)
@@ -2500,7 +2747,7 @@ fn a_whole_message_right_after_a_gap_is_kept() {
 
     let mut first = gapped();
     stdout(&mut first, answer, 7);
-    assert_eq!(first.status().conversation.as_deref(), Some("s2"));
+    assert_eq!(saved_conversation(&mut first).as_deref(), Some("s2"));
 
     let mut cut = gapped();
     stdout(
@@ -2514,7 +2761,7 @@ fn a_whole_message_right_after_a_gap_is_kept() {
         "the cut end is dropped"
     );
     stdout(&mut cut, answer, 8);
-    assert_eq!(cut.status().conversation.as_deref(), Some("s2"));
+    assert_eq!(saved_conversation(&mut cut).as_deref(), Some("s2"));
 }
 
 /// Why: a core rebuilt at a reconnect is the stored checkpoint's state

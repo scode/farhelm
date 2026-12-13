@@ -13,9 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-clear-reconnect-reverts.md`](trailing-clear-reconnect-reverts.md) — A reconnect with missing output can
-  undo a successful clear and restore the previous conversation as the Restart target.
-
 - [`trailing-clear-during-restart.md`](trailing-clear-during-restart.md) — Restart can resume the old conversation if a
   clear finishes during detachment. The allowed timing window may cover this.
 

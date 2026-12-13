@@ -53999,3 +53999,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided (`fix spec`). Change `yutnypltlplnqtzrqtzwrsyypyslprxq`, bookmark
   `plan/notifications-and-activity-status/07-waiting-alert-attention-counted`,
   [#5442](https://github.com/scode/farhelm/pull/5442/changes).
+
+## trailing-clear-reconnect-reverts.md
+
+- Outcome: `fix code`.
+- Assessment: After a direct agent shows a fresh conversation, later prompts and Restart can use the old one
+  indefinitely. Confirmed if the link breaks before the next save and subsequent output pushes the answer out of the
+  host journal. Replay then treats the clear as unfinished and republishes the old ID. R-BWGME covers a missing answer.
+  R-BPTZ2 covers a brief overlap.
+- Decision: Make sure Farhelm can recover the new conversation before showing that clearing succeeded. The maintainer
+  requires “a gate on actual complexity”.
+- Completion criteria: Make the new ID recoverable before showing success or prevent rollback to the older ID. Test
+  journal eviction and subsequent prompts and Restart under R-QHC43. If execution reveals significant complexity the
+  plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: Fixed as decided. Change `kvuupumptpsrqursyxyvozlvlowzolmu`, bookmark
+  `plan/clear-and-restart/01-keep-new-conversation`, [#5450](https://github.com/scode/farhelm/pull/5450/changes).

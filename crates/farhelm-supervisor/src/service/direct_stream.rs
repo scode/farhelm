@@ -15,9 +15,10 @@
 //!
 //! The attach handler takes the runtime's catch-up
 //! (`DirectAgentHandle::attach`) before it takes anything over, so an attach
-//! the runtime cannot serve (its host still being adopted, or unreadable)
-//! is refused without costing the current viewer anything. The catch-up is
-//! a snapshot and a receiver of every event after it, paired under the
+//! the runtime cannot serve (its host still being adopted, or unreadable,
+//! or a cleared conversation not yet saved on it) is refused without
+//! costing the current viewer anything. The catch-up is a snapshot and a
+//! receiver of every event after it, paired under the
 //! runtime's lock, so nothing falls between them. The [`DirectSender`] then
 //! sends the snapshot, the `ReplayComplete` marker every attachment sends,
 //! and the live events.
