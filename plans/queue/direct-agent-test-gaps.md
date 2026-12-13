@@ -8,7 +8,7 @@
 
 ## The goal
 
-Execute the 8 triaged review-feedback outcome(s) listed below from `TRIAGE_OUTCOMES.md` in accordance with
+Execute the 7 triaged review-feedback outcome(s) listed below from `TRIAGE_OUTCOMES.md` in accordance with
 `review_feedback_queue/.agents/execute-outcomes.md`, "Execute triage outcomes": **one reviewable commit, bookmark, and
 draft PR per outcome** in a single linear stack.
 
@@ -38,9 +38,7 @@ Planned stack (one draft PR per outcome):
    `## trailing-cancelled-command-fixture.md` (`review_feedback_queue/trailing-cancelled-command-fixture.md`)
 6. PR 06 (`plan/direct-agent-test-gaps/06-clear-mode-test`): `TRIAGE_OUTCOMES.md` heading
    `## trailing-clear-mode-test.md` (`review_feedback_queue/trailing-clear-mode-test.md`)
-7. PR 07 (`plan/direct-agent-test-gaps/07-checkpoint-reserve-test`): `TRIAGE_OUTCOMES.md` heading
-   `## trailing-checkpoint-reserve-test.md` (`review_feedback_queue/trailing-checkpoint-reserve-test.md`)
-8. PR 08 (`plan/direct-agent-test-gaps/08-clear-gap-test`): `TRIAGE_OUTCOMES.md` heading `## trailing-clear-gap-test.md`
+7. PR 07 (`plan/direct-agent-test-gaps/07-clear-gap-test`): `TRIAGE_OUTCOMES.md` heading `## trailing-clear-gap-test.md`
    (`review_feedback_queue/trailing-clear-gap-test.md`)
 
 ### Acceptance criteria and execution complexity gate
@@ -277,34 +275,7 @@ independent reviewers can check every implementation choice against the original
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: pending.
 
-#### PR 07: `trailing-checkpoint-reserve-test.md`
-
-- Outcome: `fix code`.
-- Assessment: Confirmed in source on main (04a8d5a6). Production code in
-  crates/farhelm-supervisor/src/direct_agent/runtime.rs:100,801-805 correctly reserves INTENT_HEADROOM (64) slots below
-  checkpoint::MAX_INTENTS (4096) when admitting viewer/agent input
-  (`self.intents.len() + INTENT_HEADROOM > MAX_INTENTS`). However, its enforcing test cited by R-PS4ZX
-  (crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:326-335),
-  `input_is_refused_before_unwritten_messages_outgrow_a_checkpoint` at
-  crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs:305-325, only asserts `taken > 16`, refusal string
-  equality, `core.intents.len() <= checkpoint::MAX_INTENTS`, and that the checkpoint decodes. Removing
-  `+ INTENT_HEADROOM` from runtime.rs:802 would still pass every assertion in the test. Not covered_plan:
-  plans/queue/agent-launch-and-mode.md PR 04 (`trailing-direct-agent-unbounded-intents-brick-checkpoint.md`) addresses
-  bounding automatic replies and released batches across producers, not specifically pinning the 64-slot viewer
-  admission threshold in this test. Production behavior complies with R-PS4ZX, so not clearly_settled.
-- Decision: Accepted Q7 per-item recommendation (`fix code`: The test is explicitly cited as enforcing the reserve rule,
-  and pinning the exact headroom threshold is a tiny, low-risk test edit that prevents silent regressions (though
-  discarding is also reasonable if you prefer not to spend a PR on a test-only tightening).) on the 2026-12-12 triage
-  page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Tighten `input_is_refused_before_unwritten_messages_outgrow_a_checkpoint` in
-  crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs so it asserts the exact INTENT_HEADROOM (64) reserve
-  boundary (admitting while `intents.len() + INTENT_HEADROOM <= MAX_INTENTS`, refusing once fewer than 64 slots remain)
-  in addition to checkpoint decodability. If execution reveals significant complexity the plan didn’t anticipate, use
-  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
-  its index entry.
-- Execution: pending.
-
-#### PR 08: `trailing-clear-gap-test.md`
+#### PR 07: `trailing-clear-gap-test.md`
 
 - Outcome: `fix code`.
 - Assessment: Confirmed in source on main (04a8d5a6). Production code in
@@ -421,11 +392,7 @@ acknowledge the initial `ClearSetup` mode-switch intent (`next_unsent()` + `ackn
 injecting `unknown`, then assert the newly appended `ClearSetup` intent carries `"session/set_config_option"` for
 `"model"`.
 
-PR 07 (`trailing-checkpoint-reserve-test.md`): In `crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs:305-325`,
-pin `runtime.rs:802`'s exact `INTENT_HEADROOM` (64) boundary
-(`core.intents.len() == checkpoint::MAX_INTENTS - INTENT_HEADROOM + 1` on refusal).
-
-PR 08 (`trailing-clear-gap-test.md`): In `crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs:1792-1804`, assert
+PR 07 (`trailing-clear-gap-test.md`): In `crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs:1792-1804`, assert
 `warnings(&cut.take_fresh()).is_empty()` immediately after feeding the cut fragment.
 
 ## Scope reassessment
@@ -614,8 +581,6 @@ python3 -B scripts/spec-for --part direct-agents
 - R-AE47K: Direct-agent checkpoint golden blobs are never regenerated and are all adopted against a real agent host;
   format-1 rejects format-2 states.
 - R-HADPJ: Unreadable checkpoints are refused safely without touching the running host.
-- R-PS4ZX: Direct-agent input is refused once fewer than 64 (INTENT_HEADROOM) unwritten-message slots remain below
-  MAX_INTENTS.
 - R-2G0T3: Post-gap recovery keeps a whole first message after a gap and drops cut post-gap fragments before they reach
   the driver.
 - R-GB1W8: Non-protocol lines reaching the driver emit noise notices (cut post-gap fragments must not trigger them).
@@ -760,7 +725,7 @@ maintainer-approved below was approved verbatim by the maintainer on 2026-12-13.
 
 ### Concern checklist answers
 
-- **R-3BX7G (supervisor wire):** No. All 8 PRs are test, fixture, test-helper, comment, and internal memory-accounting
+- **R-3BX7G (supervisor wire):** No. All 7 PRs are test, fixture, test-helper, comment, and internal memory-accounting
   updates; no helm-supervisor wire message, frame format, hello, grid/direct-agent stream format, or stored launch
   changes (FakeStream::act is updated only to match existing Stream::<C>::serve Codec::encode checks).
 - **R-6D400 (terminal and agent host wire):** No. PR 01's optional INPUT_COST adjustment (64 -> 96) is a non-contract

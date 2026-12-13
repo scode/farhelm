@@ -51546,3 +51546,33 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: Fixed as decided. Change `nkqvlrqquynxlprnqtpklpklntkktoqq`, bookmark
   `plan/agent-launch-and-mode/06-complete-mode-reply`, [#5352](https://github.com/scode/farhelm/pull/5352/changes).
+
+## trailing-checkpoint-reserve-test.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in source on main (04a8d5a6). Production code in
+  crates/farhelm-supervisor/src/direct_agent/runtime.rs:100,801-805 correctly reserves INTENT_HEADROOM (64) slots below
+  checkpoint::MAX_INTENTS (4096) when admitting viewer/agent input
+  (`self.intents.len() + INTENT_HEADROOM > MAX_INTENTS`). However, its enforcing test cited by R-PS4ZX
+  (crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:326-335),
+  `input_is_refused_before_unwritten_messages_outgrow_a_checkpoint` at
+  crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs:305-325, only asserts `taken > 16`, refusal string
+  equality, `core.intents.len() <= checkpoint::MAX_INTENTS`, and that the checkpoint decodes. Removing
+  `+ INTENT_HEADROOM` from runtime.rs:802 would still pass every assertion in the test. Not covered_plan:
+  plans/queue/agent-launch-and-mode.md PR 04 (`trailing-direct-agent-unbounded-intents-brick-checkpoint.md`) addresses
+  bounding automatic replies and released batches across producers, not specifically pinning the 64-slot viewer
+  admission threshold in this test. Production behavior complies with R-PS4ZX, so not clearly_settled.
+- Decision: Accepted Q7 per-item recommendation (`fix code`: The test is explicitly cited as enforcing the reserve rule,
+  and pinning the exact headroom threshold is a tiny, low-risk test edit that prevents silent regressions (though
+  discarding is also reasonable if you prefer not to spend a PR on a test-only tightening).) on the 2026-12-12 triage
+  page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Tighten `input_is_refused_before_unwritten_messages_outgrow_a_checkpoint` in
+  crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs so it asserts the exact INTENT_HEADROOM (64) reserve
+  boundary (admitting while `intents.len() + INTENT_HEADROOM <= MAX_INTENTS`, refusing once fewer than 64 slots remain)
+  in addition to checkpoint decodability. If execution reveals significant complexity the plan didn’t anticipate, use
+  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
+  its index entry.
+- Execution: Superseded by `plans/queue/agent-launch-and-mode.md` PR 04
+  ([#5350](https://github.com/scode/farhelm/pull/5350/changes)), which replaced the fixed 64-message `INTENT_HEADROOM`
+  reserve with a per-step worst-case budget check pinned by its own tests; closed and dropped from
+  `plans/queue/direct-agent-test-gaps.md` at landed-plan review on 2026-12-13.
