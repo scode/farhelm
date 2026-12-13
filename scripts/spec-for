@@ -239,14 +239,16 @@ Subcommands
 
 Options of `check` and `new-id` follow the subcommand. Input paths are relative to the current directory when it is
 inside the checkout (as with git), otherwise to the root. A deleted old root spec (`SPEC_impl.md`, or `SPEC.md` when
-absent) given as a path is an error that points at its frozen copy and `--old`; the `SPEC.md` stub that replaced the
-old product spec routes normally, with a note saying so. The listing shows each file's first reason in its column
-(padded to at most REASON_COLUMN_CAP characters) and each other reason it was listed for on an `also:` line of its
-own; JSON carries them as `also_reasons`. In a diff, a reason only the base mapping gave is marked "(base mapping)",
-in the column and on `also:` lines alike. `--json` gives any of these as JSON; `--root` points at another checkout
-(the self-tests use it). Exit codes: 0 ok, 1 errors (unowned paths, check failures), 2 usage. Sizes are in KB of
-1024 bytes, and a spec file's size never includes its TOML front matter (the manifest is routing data, not spec
-text). Self-tests: `python3 -B scripts/test-spec-for.py`.
+absent) given as a path is an error that points at its frozen copy and `--old`; the `SPEC.md` stub that replaced the old
+product spec routes normally, with a note saying so. An existing directory given as a path is an error naming the inputs
+that do route (the files themselves, `--diff`, `--part`): ownership is defined for files, and the directory's own
+nearest module would miss the claims and modules under it. The listing shows each file's first reason in its column
+(padded to at most REASON_COLUMN_CAP characters) and each other reason it was listed for on an `also:` line of its own;
+JSON carries them as `also_reasons`. In a diff, a reason only the base mapping gave is marked "(base mapping)", in the
+column and on `also:` lines alike. `--json` gives any of these as JSON; `--root` points at another checkout (the
+self-tests use it). Exit codes: 0 ok, 1 errors (unowned paths, check failures), 2 usage. Sizes are in KB of 1024 bytes,
+and a spec file's size never includes its TOML front matter (the manifest is routing data, not spec text). Self-tests:
+`python3 -B scripts/test-spec-for.py`.
 """
 from __future__ import annotations
 
@@ -345,8 +347,9 @@ NESTED_LEGACY_SPECS = {
 }
 
 # Where a mention of the old root specs is not a citation that needs rewiring (check 12). Each entry is a path (exact)
-# or a prefix (ending in "/"), and the spec names the exemption covers there. Landed plan files are exempt too; they
-# are found from plans/queue/INDEX.md at run time, not listed here.
+# or a prefix (ending in "/"), and the spec names the exemption covers there. Landed plan files and queued review
+# feedback files are exempt too; they are found from plans/queue/INDEX.md and review_feedback_queue/INDEX.md at run
+# time, not listed here (`plan_files`, `queued_feedback_files`).
 BOTH = ("SPEC.md", "SPEC_impl.md")
 # A mention of an old root spec: either file name, or the implementation spec's bare name ("recorded in SPEC_impl",
 # "SPEC_impl's admission ordering"), which prose used about as often as the file name. A longer identifier that only
@@ -1557,6 +1560,19 @@ def retired_spec_error(path: str) -> str:
     )
 
 
+def directory_input_error(path: str) -> str:
+    """The error for an existing directory given where spec-for expects the files of a change.
+
+    Routing a directory would need its own rules (every module and claim under it, or only the nearest module), and
+    neither answers the question an agent asks before changing files. Naming the alternatives keeps the refusal from
+    reading like a missing claim.
+    """
+    return (
+        f"{path} is a directory; spec-for routes files, so give the paths of the files the change touches (existing "
+        "or planned), `--diff <base>` for a change already made, or `--part <part>` for a product promise"
+    )
+
+
 def is_structural(path: str) -> bool:
     """Spec files that sit in a module directory by construction and need no claim even in a mixed directory."""
     return posixpath.basename(path) in ("CONTRACT.md", "INTERNALS.md")
@@ -1800,6 +1816,13 @@ def resolve(
         # vanished path and resolves as one.
         if not diff_mode and path in BOTH and path not in mapping.tree.paths:
             errors.append(retired_spec_error(path))
+            continue
+        # Ownership is defined for files, so an existing directory has no answer of its own: in a `mixed` directory
+        # it would fail as an unclaimed new file, which sends the reader to write a claim for something that is not
+        # new and not a file, and elsewhere it would route to one module and miss the claims and modules under it. A
+        # diff only ever names files, so this is a command-line mistake, refused with what to give instead.
+        if not diff_mode and path in mapping.tree.dirs and path not in mapping.tree.paths:
+            errors.append(directory_input_error(path))
             continue
         if path == "SPEC.md" and path in mapping.tree.paths and after_cutover(mapping.tree):
             note = (
@@ -3110,15 +3133,35 @@ def text_files(mapping: Mapping, exempt: Iterable[str]) -> Iterable[tuple[str, s
             yield path, text
 
 
-def landed_plan_files(tree: Tree) -> set[str]:
-    """Plan files under plans/queue/ that INDEX.md no longer lists; they are frozen once landed."""
+def plan_files(tree: Tree) -> tuple[set[str], set[str]]:
+    """(landed, queued): plan files under plans/queue/ that INDEX.md no longer lists, and those it still lists.
+
+    Landed plan files are frozen. Queued ones quote triage records verbatim (`TRIAGE_OUTCOMES.md` is exempt from check
+    12), and those records name the old root specs by their frozen copies' paths, the spelling check 12 accepted until
+    it began treating that path as a citation; a queued plan may keep that spelling, never a bare citation.
+    """
     index = tree.read("plans/queue/INDEX.md") or ""
     listed = set(re.findall(r"^- \[[^\]]+\] `([^`]+\.md)`", index, re.M))
-    return {
+    plans = {
         p for p in tree.paths
         if p.startswith("plans/queue/") and p.endswith(".md") and p != "plans/queue/INDEX.md"
-        and posixpath.basename(p) not in listed
     }
+    queued = {p for p in plans if posixpath.basename(p) in listed}
+    return plans - queued, queued
+
+
+def queued_feedback_files(tree: Tree) -> set[str]:
+    """The review feedback files `review_feedback_queue/INDEX.md` lists, exempt from check 12 while they are queued.
+
+    Each is a reviewer's record copied verbatim, and many cite the old root specs because the code they reviewed did;
+    rewriting them would change the evidence triage reads. They leave the queue when their outcome is executed, so the
+    exemption shrinks on its own. Only listed feedback files are exempt: the queue's own instructions, index and filter
+    are live text and stay checked. A file counts as listed only through an index entry, a list item that opens with
+    its link (`` - [`name.md`](name.md) — ... ``), so a link in the index's prose exempts nothing.
+    """
+    index = tree.read("review_feedback_queue/INDEX.md") or ""
+    listed = set(re.findall(r"^- \[`[^`]+`\]\(([^)/]+\.md)\)", index, re.M))
+    return {f"review_feedback_queue/{name}" for name in listed} & tree.paths
 
 
 def old_citations(mapping: Mapping) -> tuple[list[str], list[str]]:
@@ -3128,7 +3171,13 @@ def old_citations(mapping: Mapping) -> tuple[list[str], list[str]]:
     A mention is either file name or the bare word `SPEC_impl` (`OLD_SPEC_MENTION`). One preceded by a path
     (`docs/readme-hero/SPEC.md`) names another document; one preceded by nothing, by only `./` and `../` segments, or
     by a word joined without a slash (`non-SPEC_impl`, `pre-SPEC_impl`) is a citation of the old root spec. Only a
-    slash makes the prefix a directory: skipping every hyphenated prefix let `pre-SPEC_impl` prose through.
+    slash makes the prefix a directory: skipping every hyphenated prefix let `pre-SPEC_impl` prose through. The one
+    directory that does not name another document is the frozen copy's own (`spec-lore/frozen/SPEC_impl.md`, with or
+    without leading `./` and `../` segments): it is the retired text under its new path, so it is a citation too.
+
+    Landed plan files and queued review feedback files are exempt as wholes (`plan_files`, `queued_feedback_files`),
+    alongside the fixed table `OLD_CITATION_EXEMPT`. Queued plan files may still name the frozen copies by path, as
+    their quoted triage records do (`plan_files` says why), but a bare citation in one is an error like anywhere else.
 
     A stale allowlist entry excuses nothing today, but it would silently excuse the same text if it came back, and
     nothing else would ever prompt its removal; the warning keeps the table limited to lines that exist.
@@ -3143,9 +3192,13 @@ def old_citations(mapping: Mapping) -> tuple[list[str], list[str]]:
                 f"{path}: the old-citation allowlist entry {line.strip()[:60]!r} matches no line of the file; remove "
                 "it from OLD_CITATION_ALLOWLIST in scripts/spec-for"
             )
-    landed = landed_plan_files(tree)
+    landed_plans, queued_plans = plan_files(tree)
     errors = []
-    for path, text in text_files(mapping, landed):
+    for path, text in text_files(mapping, landed_plans | queued_feedback_files(tree)):
+        # Which path prefixes still make a citation: `./` and `../` segments always, the frozen directory itself
+        # except in a queued plan.
+        frozen = "" if path in queued_plans else f"(?:{re.escape(FROZEN_DIR)}/)?"
+        citing_prefix = re.compile(rf"(?:\.\.?/)*{frozen}")
         exempt_names = set()
         for entry, names in OLD_CITATION_EXEMPT:
             if token_matches(entry, path):
@@ -3157,7 +3210,7 @@ def old_citations(mapping: Mapping) -> tuple[list[str], list[str]]:
                 continue
             for match in OLD_SPEC_MENTION.finditer(line):
                 prefix = re.search(r"[\w./-]*$", line[:match.start()]).group()
-                if "/" in prefix and not re.fullmatch(r"(?:\.\.?/)+", prefix):
+                if "/" in prefix and not citing_prefix.fullmatch(prefix):
                     continue
                 # The exemption table is keyed by file name; a bare `SPEC_impl` is that file under another spelling.
                 name = match.group() if match.group().endswith(".md") else match.group() + ".md"

@@ -505,10 +505,6 @@ consequences.
   Maintainer tooling: the private Codex server's 720 s scope limit counts from the server's start, so a drift case
   killed by its budget or Ctrl-C can leave it running for minutes, against its comment.
 
-- [`trailing-spec-for-tooling-gaps.md`](trailing-spec-for-tooling-gaps.md) — Maintainer tooling: spec-for rejects a
-  directory inside a mixed directory, its old-citation check lets frozen-path citations through, goldens.txt is marked
-  bookkeeping against its own rule, and three self-tests do not pin the guarantees they name.
-
 - [`trailing-boat-harness-comment-and-test-overclaims.md`](trailing-boat-harness-comment-and-test-overclaims.md) —
   Maintainer tooling: the boat target-directory test claims to pin a refusal before anything is packed but only
   exercises pure helpers, and reset.sh's header says it never touches /tmp/farhelm-tmp while it removes the checkout

@@ -1,6 +1,6 @@
 +++
 summary = "The GPUI desktop GUI: bootstrap and quit, window root and main view, sidebar frame, assets, the test harness and screenshot goldens; INTERNALS holds how the foundation children fit together and the GPUI cookbook."
-depends = ["crates/farhelm-helm-client","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-grid-model","crates/gui/farhelm-input-mapping"]
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-input-mapping"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel"]
 exports = ["crates/gui/farhelm-gui/src/desktop"]
 implements = ["helm-connection","desktop-chrome-and-ui","security","keyboard-focus","session-view","hosts-ui","terminal-tabs","direct-agents"]
@@ -65,10 +65,6 @@ reason = "the GUI screenshot scenes the app renders"
 path = "docs/gui-agent.md"
 tag = "permanent"
 reason = "how agents drive the GPUI app to verify GUI changes; stays in docs/"
-
-[[bookkeeping]]
-path = "crates/gui/farhelm-gui/tests/goldens.txt"
-reason = "generated list of golden pictures (scripts/gui-goldens.py publish writes it): the golden check compares against what it names, but no rule governs its lines; the drawing change that re-rendered them routes on its own"
 
 [[allowance]]
 file = "INTERNALS.md"

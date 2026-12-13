@@ -194,8 +194,9 @@ open = ["crates/proto", "sessions"]
 def bookkeeping_files() -> dict[str, str]:
     """`base_files` plus bookkeeping marks, one per routing source a marked path must not reach.
 
-    The helm marks a list under its `tests/` (the real goldens list's shape) and a directory of notes, so its
-    dependency, part and SHARED contract are what a marked path drops; proto marks a file under its trigger-watched
+    The helm marks a list a script writes under its `tests/` (test timings: the module docstring allows a marked list
+    there, unlike test data such as a golden list) and a directory of notes, so its dependency, part and SHARED contract
+    are what a marked path drops; proto marks a file under its trigger-watched
     `src/`; the store, a child module, marks a file so its ancestors can be seen kept; the website marks its mapped docs
     page. `BookkeepingTest.test_the_marked_fixture_passes_every_check` keeps it check-clean.
     """
@@ -206,7 +207,7 @@ def bookkeeping_files() -> dict[str, str]:
     helm_exports = 'exports = ["crates/helm/store"]'
     files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace(
         helm_exports,
-        helm_exports + mark("crates/helm/tests/goldens.txt", "a list a script writes")
+        helm_exports + mark("crates/helm/tests/timings.txt", "a list a script writes")
         + mark("crates/helm/fragments/", "draft notes"),
     )
     files["crates/proto/CONTRACT.md"] = files["crates/proto/CONTRACT.md"].replace(
@@ -216,7 +217,7 @@ def bookkeeping_files() -> dict[str, str]:
     files["website/CONTRACT.md"] = files["website/CONTRACT.md"].replace(
         'parts = ["sessions"]\n', 'parts = ["sessions"]' + mark("website/docs/sessions.mdx", "an example") + "\n")
     files.update({
-        "crates/helm/tests/goldens.txt": "scene.png 0123\n",
+        "crates/helm/tests/timings.txt": "basic.rs 0.4s\n",
         "crates/helm/fragments/one.md": "a note\n",
         "crates/proto/src/gen.txt": "generated\n",
         "crates/helm/store/schema.lock": "lock\n",
@@ -518,10 +519,13 @@ class InstructionsParserTest(unittest.TestCase):
             "crates/helm/tests/e2e.rs", "crates/helm/src/store_tests.rs", "crates/helm/src/x/tests.rs",
             "deflake/test-deflake.py", "releasing/mac-vm-test/test_guest.py", "scripts/test_hunt.py",
             "crates/farhelm-supervisor/asset-js-tests/omp-conversation.test.mjs", "website/src/a.test.ts",
+            # Only the `*-tests/` directory makes these tests: neither name matches any file-name convention.
+            "crates/farhelm-supervisor/asset-js-tests/scenarios.mjs", "vendor/pair-tests/src/lib.rs",
         ]
         for path in tests:
             self.assertTrue(sf.is_test_path(path), path)
-        for path in ("crates/helm/src/testing.rs", "crates/helm/src/latest.py", "docs/testing.md", "attest.py"):
+        for path in ("crates/helm/src/testing.rs", "crates/helm/src/latest.py", "docs/testing.md", "attest.py",
+                     "crates/farhelm-supervisor/assets/scenarios.mjs", "vendor/pair/src/lib.rs"):
             self.assertFalse(sf.is_test_path(path), path)
 
     def test_synthetic_section_stops_at_the_next_heading(self):
@@ -1462,7 +1466,7 @@ class BookkeepingTest(unittest.TestCase):
         full = self.resolve("crates/helm/src/lib.rs")
         for path in ("crates/proto/CONTRACT.md", "CONTRACT/sessions.md", "SHARED/bundle.md"):
             self.assertIn(path, paths_of(full), "premise: an ordinary helm file routes to its fan-out")
-        result = self.resolve("crates/helm/tests/goldens.txt")
+        result = self.resolve("crates/helm/tests/timings.txt")
         self.assertEqual(result.errors, [])
         self.assertEqual(result.owners, ["crates/helm"])
         self.assertEqual(paths_of(result, sf.FULL), ["INTERNALS.md", "CONTRACT/global.md"])
@@ -1471,7 +1475,7 @@ class BookkeepingTest(unittest.TestCase):
         self.assertEqual(paths_of(result, sf.HISTORY), ["spec-lore/HISTORY.md", "spec-lore/crates/helm/HISTORY.md"])
         self.assertEqual(len(result.notes), 1)
         self.assertTrue(
-            result.notes[0].startswith("crates/helm/tests/goldens.txt is bookkeeping in crates/helm (a list a script"),
+            result.notes[0].startswith("crates/helm/tests/timings.txt is bookkeeping in crates/helm (a list a script"),
             result.notes,
         )
 
@@ -1520,7 +1524,7 @@ class BookkeepingTest(unittest.TestCase):
             with self.subTest(path):
                 self.assertEqual(paths_of(self.resolve(path), sf.SUMMARY), own)
         self.assertIn("crates/proto/CONTRACT.md", paths_of(self.resolve("crates/helm/fragmentsx.md")))
-        self.assertIn("crates/proto/CONTRACT.md", paths_of(self.resolve("crates/helm/tests/goldens.txt.orig")),
+        self.assertIn("crates/proto/CONTRACT.md", paths_of(self.resolve("crates/helm/tests/timings.txt.orig")),
                       "a file mark covers that exact file only")
 
     def test_a_shared_file_is_bookkeeping_only_when_every_owner_marks_it(self):
@@ -1550,8 +1554,8 @@ class BookkeepingTest(unittest.TestCase):
             return [(e.path, e.reason, e.tier) for e in result.entries if e.tier != sf.PROCESS]
 
         ordinary = self.resolve("crates/helm/src/lib.rs")
-        for paths in (["crates/helm/tests/goldens.txt", "crates/helm/src/lib.rs"],
-                      ["crates/helm/src/lib.rs", "crates/helm/tests/goldens.txt"]):
+        for paths in (["crates/helm/tests/timings.txt", "crates/helm/src/lib.rs"],
+                      ["crates/helm/src/lib.rs", "crates/helm/tests/timings.txt"]):
             with self.subTest(paths):
                 self.assertEqual(shape(self.resolve(*paths)), shape(ordinary))
 
@@ -2723,6 +2727,69 @@ class BudgetTest(unittest.TestCase):
         )
         self.assertIn("CONTRACT/global.md: product part global is", check_errors(files))
 
+    def test_root_internals_and_an_ordinary_part_have_their_own_budgets(self):
+        """Only the global part's budget was pinned, so the root INTERNALS and every other product part could stop
+        being measured without a test noticing.
+
+        Spec: root INTERNALS over 25 KB fails as `root INTERNALS`, and a non-global part over 25 KB fails as
+        `product part <name>`; each passes at exactly its budget and fails one byte over it.
+        """
+        cases = [
+            ("INTERNALS.md", "Principles", "R-3PR1N", sf.ROOT_INTERNALS_BUDGET, "INTERNALS.md: root INTERNALS is"),
+            ("CONTRACT/sessions.md", "Sessions", "R-1SE55", sf.ROOT_PART_BUDGET,
+             "CONTRACT/sessions.md: product part sessions is"),
+        ]
+        for path, title, rule_id, budget, error in cases:
+            with self.subTest(path):
+                files = base_files()
+
+                def sized(size: int) -> str:
+                    text = spec(title, {rule_id: "x"}, details={rule_id: ""})
+                    return spec(title, {rule_id: "x"}, details={rule_id: "d" * (size - len(text.encode()))})
+
+                files[path] = sized(budget)
+                self.assertEqual(len(files[path].encode()), budget, "premise: exactly at the budget")
+                self.assertNotIn(error, check_errors(files))
+                files[path] = sized(budget + 1)
+                self.assertIn(f"{error} {sf.kb(budget + 1)}, 1 bytes over", check_errors(files))
+
+    def test_a_module_split_into_parts_is_budgeted_as_a_whole(self):
+        """A listing that names a split module asks for every part, so measuring each part alone would let the module
+        grow far past its budget in parts that each look small.
+
+        Spec: below the root, the bytes of a module's CONTRACT parts add up against the 15 KB CONTRACT budget, and of
+        its INTERNALS parts against the 20 KB INTERNALS budget, each reported under the unit name `CONTRACT` or
+        `INTERNALS`; a `size` allowance for that directory waives it.
+        """
+        manifest = 'summary = "Parts."'
+
+        def parts_files(kind: str, budget: int, allowance: str = "") -> dict[str, str]:
+            files = base_files()
+            half = budget // 2 + 100
+            # The split side is `kind`; the other side is one file. A CONTRACT split keeps its manifest in the index.
+            if kind == "CONTRACT":
+                files["crates/parts/CONTRACT/index.md"] = spec(
+                    "Parts", None, manifest + allowance).split("## Summary")[0]
+                files["crates/parts/INTERNALS.md"] = spec("Parts internals")
+            else:
+                files["crates/parts/CONTRACT.md"] = spec("Parts", None, manifest + allowance)
+            files.update({
+                f"crates/parts/{kind}/a.md": spec("A", {"R-AAAA1": "a"}, details={"R-AAAA1": "a" * half}),
+                f"crates/parts/{kind}/b.md": spec("B", {"R-BBBB1": "b"}, details={"R-BBBB1": "b" * half}),
+            })
+            return files
+
+        for kind, budget in (("CONTRACT", sf.CONTRACT_BUDGET), ("INTERNALS", sf.INTERNALS_BUDGET)):
+            with self.subTest(kind):
+                files = parts_files(kind, budget)
+                specs = mapping_of(files).specs
+                parts = [specs[f"crates/parts/{kind}/{n}.md"].bytes for n in ("a", "b")]
+                self.assertTrue(all(size < budget for size in parts), "premise: every part is under the budget")
+                self.assertGreater(sum(parts), budget, "premise: together they are over it")
+                self.assertIn(f"crates/parts/{kind}: {kind} is", check_errors(files))
+                waived = parts_files(kind, budget, f'\n\n[[allowance]]\nfile = "{kind}/"\nkind = "size"\nreason = "x"')
+                self.assertEqual(check_errors(waived), "")
+
 
 class ReferenceChecksTest(unittest.TestCase):
     """Checks 5, 6, 9, 10 and 12: everything a spec names must exist, and every citation must resolve."""
@@ -2989,6 +3056,73 @@ class OldCitationCheckTest(unittest.TestCase):
             self.assertIn(f"crates/helm/src/lib.rs:{number}: cites the old {name}", errors)
         self.assertNotIn("other.rs", errors)
 
+    def test_the_frozen_copys_path_is_a_citation(self):
+        """Every slash prefix used to excuse a mention, so `spec-lore/frozen/SPEC_impl.md, "Drafts"` passed the check
+        although it cites exactly the retired text the check keeps out of live code and docs.
+
+        Spec: a mention under `spec-lore/frozen/`, bare or after `./` and `../` segments, is reported like a bare
+        mention; under any other directory (one that merely ends in that path included) it still names another
+        document; exempt material keeps the frozen spelling.
+        """
+        files = self.files_after_cutover()
+        files["crates/helm/src/lib.rs"] = (
+            '// spec-lore/frozen/SPEC_impl.md, "Drafts"\n// ../../spec-lore/frozen/SPEC.md:123\n'
+            "// ./spec-lore/frozen/SPEC_impl\n"
+        )
+        files["crates/helm/src/other.rs"] = "// docs/spec-lore/frozen/SPEC.md\n"
+        files["lore/2026-01-01-decision.md"] = "see spec-lore/frozen/SPEC_impl.md\n"
+        files["TRIAGE_OUTCOMES.md"] = "spec-lore/frozen/SPEC.md, \"Status\"\n"
+        errors = check_errors(files)
+        for number, name in ((1, "SPEC_impl.md;"), (2, "SPEC.md;"), (3, "SPEC_impl;")):
+            self.assertIn(f"crates/helm/src/lib.rs:{number}: cites the old {name}", errors)
+        for path in ("other.rs", "lore/", "TRIAGE_OUTCOMES.md"):
+            self.assertNotIn(path, errors)
+
+    def test_queued_feedback_files_are_exempt_but_the_queue_instructions_are_not(self):
+        """Queued review feedback files are reviewers' records copied verbatim, and many name the old specs by their
+        frozen paths, the spelling this check accepted until it treated that path as a citation; they drain as their
+        outcomes are executed. The queue's own instructions are live text.
+
+        Spec: a file an entry of `review_feedback_queue/INDEX.md` links to is exempt whole; an unlisted file there,
+        the queue's AGENTS.md and FILTER.md (even when the index's prose links to them), INDEX.md itself and its
+        `.agents/` procedures are checked.
+        """
+        files = self.files_after_cutover()
+        cite = 'Reviewed against spec-lore/frozen/SPEC_impl.md, "Drafts", and SPEC.md.\n'
+        files.update({
+            "review_feedback_queue/INDEX.md": (
+                "# Index\n\nSee [the filter](FILTER.md) and [the rules](AGENTS.md).\n\n"
+                "- [`item.md`](item.md) — an item\n"
+            ),
+            "review_feedback_queue/item.md": cite,
+        })
+        self.assertEqual(check_errors(files), "")
+        for path in ("review_feedback_queue/unlisted.md", "review_feedback_queue/AGENTS.md",
+                     "review_feedback_queue/FILTER.md", "review_feedback_queue/.agents/triage.md"):
+            files[path] = cite
+        files["review_feedback_queue/INDEX.md"] += cite
+        errors = check_errors(files)
+        for path in ("unlisted.md:1", "AGENTS.md:1", "FILTER.md:1", ".agents/triage.md:1", "INDEX.md:6"):
+            self.assertIn(f"review_feedback_queue/{path}: cites the old SPEC_impl.md", errors)
+        self.assertNotIn("review_feedback_queue/item.md", errors)
+
+    def test_a_queued_plan_may_name_the_frozen_copy_but_never_cite_bare(self):
+        """A queued plan quotes its triage records verbatim, and they name the old specs by their frozen paths; a plan
+        written by a planner must still cite rule IDs.
+
+        Spec: in a plan file `plans/queue/INDEX.md` lists, a mention under `spec-lore/frozen/` is accepted and a bare
+        one is reported; a landed plan stays exempt whole.
+        """
+        files = self.files_after_cutover()
+        files["plans/queue/INDEX.md"] = "# Plans queue\n\n- [pending] `open-plan.md` — open\n"
+        files["plans/queue/open-plan.md"] = 'Quoted: spec-lore/frozen/SPEC_impl.md, "Drafts".\n'
+        files["plans/queue/landed-plan.md"] = "Honor SPEC_impl.md.\n"
+        self.assertEqual(check_errors(files), "")
+        files["plans/queue/open-plan.md"] += "Honor SPEC.md.\n"
+        errors = check_errors(files)
+        self.assertIn("plans/queue/open-plan.md:2: cites the old SPEC.md", errors)
+        self.assertNotIn("open-plan.md:1", errors)
+
     def test_vendor_exempts_only_the_upstream_trees(self):
         """The whole of vendor/ was exempt as "upstream code", which also exempted vendor/README.md, Farhelm's own
         text about the vendored crates, and let a bare SPEC_impl there outlive the cutover.
@@ -3008,6 +3142,50 @@ class OldCitationCheckTest(unittest.TestCase):
         errors = check_errors(files)
         self.assertIn("vendor/README.md:1: cites the old SPEC_impl;", errors)
         self.assertIn("vendor/pair-tests/src/lib.rs:1: cites the old SPEC.md;", errors)
+
+
+class DirectoryInputTest(unittest.TestCase):
+    """spec-for routes files. A directory given as a path used to fail as an unclaimed new file whenever its parent
+    was declared `mixed` (every top-level directory, since the real root is mixed), sending the reader to write a claim
+    for something neither new nor a file, and elsewhere it quietly routed to one module."""
+
+    def test_an_existing_directory_is_refused_with_what_to_give_instead(self):
+        """Spec: an existing directory (inside a mixed directory, a plain one, or a module directory) is exactly one
+        error naming it as a directory and pointing at file paths, `--diff` and `--part`, never the mixed-directory
+        claim error, and routes to no module; a path that does not exist yet is still a planned file; a diff never
+        refuses, since it names only files.
+        """
+        files = base_files()
+        files["crates/gui/src/widgets/button.rs"] = "// button\n"
+        mapping = mapping_of(files)
+        self.assertEqual(sf.run_checks(mapping).errors, [], "premise: the fixture with a widgets directory is clean")
+        self.assertIn("new file in mixed directory crates/gui/src must be claimed",
+                      sf.resolve(mapping, ["crates/gui/src/planned.rs"]).errors[0], "premise: crates/gui/src is mixed")
+        for path in ("crates/gui/src/widgets", "crates/helm/src", "crates/helm", "."):
+            with self.subTest(path):
+                result = sf.resolve(mapping, [path])
+                self.assertEqual(result.errors, [sf.directory_input_error(path)])
+                self.assertEqual(result.owners, [])
+        message = sf.directory_input_error("crates/helm")
+        for hint in ("crates/helm is a directory", "the paths of the files", "--diff <base>", "--part <part>"):
+            self.assertIn(hint, message)
+        planned = sf.resolve(mapping, ["crates/helm/newdir"])
+        self.assertEqual((planned.errors, planned.owners), ([], ["crates/helm"]))
+        self.assertEqual(sf.resolve(mapping, ["crates/helm/src"], diff_mode=True).errors, [])
+
+    def test_the_command_line_refuses_a_directory_with_or_without_a_trailing_slash(self):
+        """The reviewer's reproduction was `spec-for crates/farhelm-helm/src/ssh/`; the command line strips the slash.
+
+        Spec: exit 1 with the directory error on stderr and no mixed-directory claim error.
+        """
+        repo = GitRepo(self)
+        repo.write(base_files())
+        for raw in ("crates/helm/src", "crates/helm/src/"):
+            with self.subTest(raw):
+                code, _, err = repo.cli(raw)
+                self.assertEqual(code, 1)
+                self.assertIn("crates/helm/src is a directory", err)
+                self.assertNotIn("must be claimed", err)
 
 
 class RetiredRootSpecTest(unittest.TestCase):
@@ -3398,13 +3576,32 @@ class OldTest(unittest.TestCase):
 class NewIdTest(unittest.TestCase):
     """new-id mints IDs no spec, history, ledger or extra file uses, so concurrent agents do not collide by reuse."""
 
-    def test_minted_ids_avoid_used_ones_and_each_other(self):
-        """Minted IDs are well formed, distinct from each other, and never one already in use."""
-        alphabet_ids = {"R-" + a * 5 for a in sf.RULE_ID_ALPHABET}
-        minted = sf.new_ids(alphabet_ids, 50)
+    def test_minted_ids_are_well_formed_and_distinct(self):
+        """Real draws from the minter are rule IDs; whether it skips taken ones is pinned with forced draws below."""
+        minted = sf.new_ids(set(), 50)
         self.assertEqual(len(set(minted)), 50)
-        self.assertFalse(set(minted) & alphabet_ids)
         self.assertTrue(all(sf.RULE_ID.fullmatch(i) for i in minted))
+
+    def test_minted_ids_skip_used_ones_repeats_and_the_placeholder(self):
+        """A minter that handed out a used ID would let a new rule reuse a retired one, which `check` cannot see; with
+        random draws over 33.5 million IDs the skips were almost never exercised, so the draws are forced here.
+
+        Spec: a candidate already in `used`, one already minted in this call, and the placeholder `R-XXXXX` are each
+        drawn again; every character comes from the rule-ID alphabet.
+        """
+        candidates = ["R-AAAAA", "R-BBBBB", "R-BBBBB", sf.PLACEHOLDER_ID, "R-CCCCC"]
+        draws = iter("".join(c[2:] for c in candidates))
+        alphabets = []
+
+        def choose(alphabet):
+            alphabets.append(alphabet)
+            return next(draws)
+
+        with mock.patch.object(sf.secrets, "choice", side_effect=choose):
+            minted = sf.new_ids({"R-AAAAA"}, 2)
+        self.assertEqual(minted, ["R-BBBBB", "R-CCCCC"])
+        self.assertEqual(len(alphabets), 5 * len(candidates), "every forced candidate was drawn")
+        self.assertEqual(set(alphabets), {sf.RULE_ID_ALPHABET})
 
     def test_used_ids_come_from_specs_spec_lore_and_also_files(self):
         """Taken IDs include spec files, history, the ledger index and `--also` files; the CLI prints N IDs."""
