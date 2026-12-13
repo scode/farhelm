@@ -2,4 +2,3 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`acp-early-cancel`](reports/acp-early-cancel.report.md) landed 2026-12-12 in #5299: Honor Escape and Ctrl+C before the app shows the ACP turn starting
