@@ -53725,3 +53725,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: change `xuqsxpvrrqml` on `plan/permission-request-integrity/04-fresh-keypress`,
   [#5382](https://github.com/scode/farhelm/pull/5382/changes).
+
+## trailing-direct-agent-ask-bar-stale-rendered-ask.md
+
+- Outcome: `fix spec+code`.
+- Assessment: After a direct agent reconnects, a rejection shortcut can approve a different request. A changed command
+  or diff can also stay immediately answerable. Confirmed. Recovery after lost output can reuse a request number. The
+  bar redraws current buttons and details but keeps the old shortcuts and timer by number alone. Existing R-N40W8 tests
+  never reorder choices. Live duplicate numbers from a normal supervisor are unverified.
+- Decision: Update shortcuts with the displayed choices. Restart the safety delay when the action or answers change. The
+  maintainer requires “a gate on actual complexity”.
+- Completion criteria: Tie keys and clicks to the same displayed request and connection. Specify in R-N40W8 and R-K1HWE
+  when changes restart the 400 ms delay. Test replacement, reordered options, duplicates and changed details. If
+  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
+  and continue the drain. No line-count gate.
+- Execution: change `mroktzsxvmlm` on `plan/permission-request-integrity/05-displayed-question`,
+  [#5387](https://github.com/scode/farhelm/pull/5387/changes).

@@ -117,15 +117,26 @@
 //! Those plain keys act only while the editor is empty and no input method is composing, so a prompt being typed is
 //! never read as an answer. Empty means no text and no completed attachment: a chip alone is a prompt, and Enter sends
 //! it (`DirectAgentView::has_draft`, R-N40W8). With a draft, Alt with a digit answers instead, and the bar's hints
-//! say which keys apply. Every key waits out a short guard after the request appears ([`ASK_GUARD`]), so a key the
-//! user was already pressing as it arrived types through into nothing rather than approving something unread. Past
-//! the guard only a fresh press answers: a held key's auto-repeat, Alt with a digit included, goes on to the editor
-//! as ordinary typing, a held Enter does nothing, and a held Up or Down leaves the highlighted answer where it is
-//! (R-N40W8, R-K1HWE). The guard alone did not cover a key held across something else that empties the editor, such
-//! as a click on a `/model` choice while the letter that filtered the menu is still down: the next repeat met an empty
-//! editor past the guard and answered. A plain letter or digit a Wayland input method commits is never marked held,
-//! so it never answers either and types instead (`DirectAgentView::key_down`). A key answers with the
-//! option ID the bar drew (R-N40W8), frozen when the request first showed. One scrolling box holds the complete title
+//! say which keys apply. Every key and every click on an answer waits out a short guard after the request is shown
+//! ([`ASK_GUARD`]), so a key or click already on its way as it arrived lands on nothing rather than approving something
+//! unread. Past the guard only a fresh press answers: a held key's auto-repeat, Alt with a digit included, goes on to
+//! the editor as ordinary typing, a held Enter does nothing, and a held Up or Down leaves the highlighted answer where
+//! it is (R-N40W8, R-K1HWE). The guard alone did not cover a key held across something else that empties the editor,
+//! such as a click on a `/model` choice while the letter that filtered the menu is still down: the next repeat met an
+//! empty editor past the guard and answered. A plain letter or digit a Wayland input method commits is never marked
+//! held, so it never answers either and types instead (`DirectAgentView::key_down`).
+//!
+//! Keys and clicks answer only the request the bar shows, as it shows it. The bar keeps a record of the request it drew
+//! (`RenderedAsk`) and draws its buttons and hints from that same request; the keys and clicks read the record, and an
+//! answer goes only while the request waiting now is identical to it and came over the same connection (R-N40W8,
+//! R-K1HWE). Request and option IDs alone cannot say that: after a recovery the supervisor can give a different
+//! request, or the same one with its answers reordered, the IDs the bar already showed. Any change to what the bar
+//! shows makes a new record with the pick back on the first answer and a new guard from when it is shown. A new
+//! connection with the identical request makes a new record and guard too, but keeps the pick, so a reconnect that
+//! changes nothing never moves a highlighted Reject back to an Allow listed first; one that changes the request does
+//! put the pick back on the first answer, as any change does. An identical redraw keeps the record and its guard. A press
+//! from a replaced drawing, or one naming an ID two waiting requests or two answers share, does nothing, since the
+//! supervisor would take the first match, which need not be the one chosen. One scrolling box holds the complete title
 //! and, when the request is about a tool call, that call's locations and body. The answers stay visible.
 //!
 //! ## Attachments
@@ -244,7 +255,7 @@ use farhelm_input_mapping::Platform;
 use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
     ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS, DirectAgentInput, DirectAgentOutput,
-    DirectAgentPhase, PermissionOptionKind,
+    DirectAgentPhase, PermissionOption, PermissionOptionKind, PermissionRequest,
 };
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::launch::LaunchHarness;
@@ -413,9 +424,9 @@ pub(crate) const CHIP_ID: &str = "direct-agent-chip";
 pub(crate) const CHIPS_ID: &str = "direct-agent-chips";
 pub(crate) const SELECTION_ID: &str = "direct-agent-select";
 
-/// How long a permission request must have shown before a key answers it (see "Answering by key" in the module docs):
-/// long enough that a key already on its way as the request arrived is not taken as an answer, short enough not to slow
-/// a user who read it.
+/// How long a permission request must have been on screen before a key or a click answers it (see "Answering by key"
+/// in the module docs): long enough that a key or click already on its way as the request arrived, or as it changed,
+/// is not taken as an answer, short enough not to slow a user who read it.
 pub(crate) const ASK_GUARD: Duration = Duration::from_millis(400);
 
 /// How far, in pixels, a press must travel before it is a drag that selects rows rather than a click.
@@ -554,16 +565,27 @@ struct Chip {
     path: String,
 }
 
-/// The ask bar's request as the bar first drew it: what the keys answer with (see "Answering by key").
+/// The ask bar's request exactly as the bar draws it, and the only thing a key or a click answers (see "Answering by
+/// key"). The bar builds a new one, with a new guard, whenever the request on screen would differ in anything it shows
+/// or in the connection it came from; an identical redraw keeps it, guard and pick included (R-N40W8, R-K1HWE).
 struct RenderedAsk {
-    request_id: String,
-    /// A new request starts at its own title, even when it replaces a scrolled request.
+    /// The view's [`DirectAgentView::connection`] this request came from. Request and option IDs are only unique
+    /// within one connection's state: after a recovery the supervisor can give a different request the same IDs.
+    connection: u64,
+    /// The whole request as drawn: its ID, title, locations, body and ordered options. The bar draws its buttons and
+    /// hints only while the waiting request equals it, and the keys and clicks answer from it, so no two of them can
+    /// disagree about what an answer means.
+    request: PermissionRequest,
+    /// This drawing's number, unique in the view, which each option button's click carries. A click handled after the
+    /// bar was rebuilt names an older drawing and answers nothing, even when the new drawing has an option at the
+    /// same place.
+    drawing: u64,
+    /// A new drawing starts at its own title, even when it replaces a scrolled request.
     details: ScrollHandle,
-    /// The options as drawn, in order, by the ID each button carries. Frozen with the request: a key answers with the
-    /// option the user saw, never a position in whatever the request holds now (R-N40W8).
-    options: Vec<(String, PermissionOptionKind)>,
-    /// When the bar first drew the request, on the executor's clock, which the tests advance: the guard's start.
-    shown_at: Instant,
+    /// When this drawing was first presented, on the executor's clock, which the tests advance: the guard's start.
+    /// `None` until the frame that drew it has been shown (`prompt::when_shown`), since a drawn frame alone does not
+    /// mean the user saw it (R-TS3VJ).
+    shown_at: Rc<Cell<Option<Instant>>>,
     /// The option Up and Down picked, which Enter in an empty editor answers.
     pick: usize,
 }
@@ -657,8 +679,13 @@ pub struct DirectAgentView {
     cleared: Vec<String>,
     /// The prompt history walk under way, if any.
     history: Option<Browse>,
-    /// The waiting request as the ask bar drew it, which the answer keys act on.
+    /// The waiting request as the ask bar drew it, which the answer keys and the option buttons act on.
     rendered_ask: Option<RenderedAsk>,
+    /// Counts the snapshots this view has applied: the identity of the connection whose state the transcript shows.
+    /// An answer may only act on a request drawn from the current one ([`RenderedAsk::connection`]).
+    connection: u64,
+    /// The number the ask bar's next drawing gets ([`RenderedAsk::drawing`]).
+    next_ask_drawing: u64,
     /// The uploads a paste or a drop starts, and their strip ([`attachments`]).
     attachments: Entity<Attachments>,
     /// The completed attachments the next prompt carries, in upload order.
@@ -828,6 +855,8 @@ impl DirectAgentView {
             cleared: Vec::new(),
             history: None,
             rendered_ask: None,
+            connection: 0,
+            next_ask_drawing: 0,
             attachments,
             chips: Vec::new(),
             next_chip_id: 0,
@@ -1304,6 +1333,9 @@ impl DirectAgentView {
             } else {
                 self.attached_run = run;
             }
+            // A new connection's state: whatever the ask bar drew from the last one no longer says what an answer
+            // means, even when the snapshot carries the same request and option IDs (R-N40W8).
+            self.connection += 1;
             // A rebuild may lay the rows out differently, so a selection by row no longer names what was selected, and
             // the last layout no longer says where a reader's rows went.
             self.selection = None;
@@ -1676,7 +1708,7 @@ impl DirectAgentView {
         };
         let state = composer.state.clone();
         let text = state.text(cx).to_string();
-        if !self.has_draft(cx) && !state.is_composing(window, cx) && self.ask_keys_ready(cx) {
+        if !self.has_draft(cx) && !state.is_composing(window, cx) && self.ask_ready(cx) {
             if let Some(pick) = self.rendered_ask.as_ref().map(|ask| ask.pick) {
                 self.answer_rendered(pick, cx);
             }
@@ -1885,24 +1917,32 @@ impl DirectAgentView {
         cx.notify();
     }
 
-    /// A press on one of the ask bar's option buttons: an answer as a key's is, and under the same guard, so a click
-    /// already on its way as the request appeared lands on nothing rather than approving something unread
-    /// ([`ASK_GUARD`]).
-    fn option_clicked(&mut self, request_id: String, option_id: String, cx: &mut Context<Self>) {
-        let now = cx.background_executor().now();
-        let settled = self.rendered_ask.as_ref().is_some_and(|ask| {
-            ask.request_id == request_id && now.saturating_duration_since(ask.shown_at) >= ASK_GUARD
-        });
-        if settled {
-            self.answer(request_id, option_id, cx);
+    /// A press on the `index`th option button of the ask bar's drawing number `drawing`: an answer as a key's is, under
+    /// the same guard, so a click already on its way as the request appeared or changed lands on nothing rather than
+    /// approving something unread ([`ASK_GUARD`]). A click from a drawing the bar has since replaced is stale and does
+    /// nothing, whatever the new drawing holds at that place (R-N40W8).
+    fn option_clicked(&mut self, drawing: u64, index: usize, cx: &mut Context<Self>) {
+        if self
+            .rendered_ask
+            .as_ref()
+            .is_some_and(|ask| ask.drawing == drawing)
+        {
+            self.answer_rendered(index, cx);
         }
     }
 
-    /// Answer the request the ask bar drew with its `index`th option as drawn (see "Answering by key").
+    /// Answer the request the ask bar drew with its `index`th option as drawn (see "Answering by key"), if the drawing
+    /// may be answered now ([`Self::ask_ready`]). An option whose ID another option of the request shares is ambiguous:
+    /// the supervisor would take the first with that ID, which may not be the one chosen, so it answers nothing.
     fn answer_rendered(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !self.ask_ready(cx) {
+            return;
+        }
         let Some((request_id, option_id)) = self.rendered_ask.as_ref().and_then(|ask| {
-            let (option_id, _) = ask.options.get(index)?;
-            Some((ask.request_id.clone(), option_id.clone()))
+            let options = &ask.request.options;
+            let option = options.get(index)?;
+            let shared = options.iter().filter(|other| other.id == option.id).count() > 1;
+            (!shared).then(|| (ask.request.request_id.clone(), option.id.clone()))
         }) else {
             return;
         };
@@ -1922,22 +1962,29 @@ impl DirectAgentView {
                 .is_some_and(|composer| !composer.state.text(cx).is_empty())
     }
 
-    /// Whether a key may answer the waiting request now: the bar drew it, the surface can send, no answer is on its
-    /// way, and [`ASK_GUARD`] has passed since it appeared. Whether the editor holds a draft
-    /// ([`Self::has_draft`]) is the caller's to ask, since Alt with a digit answers past one.
-    fn ask_keys_ready(&self, cx: &App) -> bool {
+    /// Whether a key or a click may answer the waiting request now (R-N40W8, R-K1HWE). The bar's drawing must be of the
+    /// request waiting now, identical in everything it shows, from the current connection; its request ID must name
+    /// no other waiting request, since the supervisor answers the first with that ID; the surface must be able to
+    /// send with no answer on its way; and [`ASK_GUARD`] must have passed since the drawing was presented. A request
+    /// that changed since the bar last drew it is refused until the bar draws and presents it again. Whether the editor
+    /// holds a draft ([`Self::has_draft`]) is the caller's to ask, since Alt with a digit and clicks answer past one.
+    fn ask_ready(&self, cx: &App) -> bool {
         let Some(ask) = &self.rendered_ask else {
             return false;
         };
-        let open = self.transcript.ask().map(|open| open.request_id.as_str());
-        open == Some(ask.request_id.as_str())
+        let Some(shown_at) = ask.shown_at.get() else {
+            return false;
+        };
+        ask.connection == self.connection
+            && self.transcript.ask() == Some(&ask.request)
+            && self.transcript.ask_unique()
             && self.is_live()
             && !self.inert
             && self.answering.is_none()
             && cx
                 .background_executor()
                 .now()
-                .saturating_duration_since(ask.shown_at)
+                .saturating_duration_since(shown_at)
                 >= ASK_GUARD
     }
 
@@ -1951,10 +1998,10 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<usize> {
-        if !self.ask_keys_ready(cx) {
+        if !self.ask_ready(cx) {
             return None;
         }
-        let ask = self.rendered_ask.as_ref()?;
+        let options = &self.rendered_ask.as_ref()?.request.options;
         let composer = self.composer.as_ref()?;
         if composer.state.is_composing(window, cx) {
             return None;
@@ -1966,7 +2013,7 @@ impl DirectAgentView {
             .ok()
             .filter(|digit| (1..=9).contains(digit))
             .map(|digit| digit - 1)
-            .filter(|&index| index < ask.options.len());
+            .filter(|&index| index < options.len());
         if modifiers.alt
             && !(modifiers.control || modifiers.platform || modifiers.shift || modifiers.function)
         {
@@ -1978,7 +2025,7 @@ impl DirectAgentView {
         let first_of = |kinds: &[PermissionOptionKind]| {
             kinds
                 .iter()
-                .find_map(|wanted| ask.options.iter().position(|(_, kind)| kind == wanted))
+                .find_map(|wanted| options.iter().position(|option| option.kind == *wanted))
         };
         match keystroke.key.as_str() {
             "y" => first_of(&[PermissionOptionKind::AllowOnce]),
@@ -2092,7 +2139,7 @@ impl DirectAgentView {
         if !self.has_draft(cx)
             && self.history.is_none()
             && !state.is_composing(window, cx)
-            && self.ask_keys_ready(cx)
+            && self.ask_ready(cx)
             && let Some(ask) = &mut self.rendered_ask
         {
             // Taken either way, so a held arrow cannot fall through to the history walk or the caret either. Kit's
@@ -2101,7 +2148,7 @@ impl DirectAgentView {
             if crate::focus::key_held(cx) {
                 return true;
             }
-            let last = ask.options.len().saturating_sub(1);
+            let last = ask.request.options.len().saturating_sub(1);
             ask.pick = match vertical {
                 Vertical::Up => ask.pick.saturating_sub(1),
                 Vertical::Down => (ask.pick + 1).min(last),
@@ -2869,7 +2916,7 @@ fn alt_digit(digit: impl std::fmt::Display) -> String {
 /// option the request offers, and the digits it has options for (`1` or `1–N`, at most 9), so no hint names a key
 /// that does nothing. With a draft (text or a completed attachment, `DirectAgentView::has_draft`), only Alt with a
 /// digit answers.
-fn ask_hint(options: &[(String, PermissionOptionKind)], draft: bool) -> String {
+fn ask_hint(options: &[PermissionOption], draft: bool) -> String {
     let count = options.len().min(9);
     let digits = match count {
         0 => None,
@@ -2882,7 +2929,7 @@ fn ask_hint(options: &[(String, PermissionOptionKind)], draft: bool) -> String {
         });
     }
     let offers =
-        |kinds: &[PermissionOptionKind]| options.iter().any(|(_, kind)| kinds.contains(kind));
+        |kinds: &[PermissionOptionKind]| options.iter().any(|option| kinds.contains(&option.kind));
     let mut parts = Vec::new();
     if offers(&[PermissionOptionKind::AllowOnce]) {
         parts.push("y allow".to_owned());
@@ -3149,31 +3196,45 @@ impl DirectAgentView {
     /// it: its title, paths and body, never the call's drawer, whose copy may be cut, trimmed away or describe the
     /// call before the request changed it (R-2G0T3). Its title alone can wrap past the bottom of the pane. Scroll it
     /// together with the whole action, keeping the answers and their keys in reach.
-    /// Record the request as drawn, which the keys act on (see "Answering by key").
+    ///
+    /// Record the request as drawn, which the keys and the buttons act on (see "Answering by key"). Any difference from
+    /// the last drawing, in the connection or in anything the bar shows, makes a new drawing: a new guard that starts
+    /// when its frame is presented and buttons whose clicks name the new drawing. The pick goes back to the first option
+    /// when the request changed, and stays where the user put it when only the connection did: the choices are the same
+    /// ones in the same order. An identical redraw keeps the drawing, so output elsewhere in the transcript never
+    /// restarts the guard (R-N40W8, R-K1HWE).
     fn ask_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Some(ask) = self.transcript.ask().cloned() else {
             self.rendered_ask = None;
             return None;
         };
-        if self
-            .rendered_ask
-            .as_ref()
-            .is_none_or(|rendered| rendered.request_id != ask.request_id)
-        {
-            self.rendered_ask = Some(RenderedAsk {
-                request_id: ask.request_id.clone(),
-                details: ScrollHandle::new(),
-                options: ask
-                    .options
-                    .iter()
-                    .map(|option| (option.id.clone(), option.kind))
-                    .collect(),
-                shown_at: cx.background_executor().now(),
-                pick: 0,
+        if self.rendered_ask.as_ref().is_none_or(|rendered| {
+            rendered.connection != self.connection || rendered.request != ask
+        }) {
+            // Only a request equal to the last drawing's, which leaves the same choices in the same order, keeps the
+            // user's pick; anything else starts at the first answer.
+            let pick = self
+                .rendered_ask
+                .as_ref()
+                .filter(|rendered| rendered.request == ask)
+                .map_or(0, |rendered| rendered.pick);
+            let shown_at = Rc::new(Cell::new(None));
+            let shown = shown_at.clone();
+            crate::prompt::when_shown(window, move |cx| {
+                shown.set(Some(cx.background_executor().now()));
             });
+            self.rendered_ask = Some(RenderedAsk {
+                connection: self.connection,
+                request: ask.clone(),
+                drawing: self.next_ask_drawing,
+                details: ScrollHandle::new(),
+                shown_at,
+                pick,
+            });
+            self.next_ask_drawing += 1;
         }
         let rendered = self.rendered_ask.as_ref()?;
-        let pick = rendered.pick;
+        let (pick, drawing) = (rendered.pick, rendered.drawing);
         // Text or a chip in the editor turns the plain keys into typing, so the hints and the keys beside the
         // options name Alt with a digit and no option stands out as Enter's pick.
         let draft = self.has_draft(cx);
@@ -3254,7 +3315,6 @@ impl DirectAgentView {
             let sentence =
                 HostSentence::new(ElementId::named_usize("direct-agent-ask-label", index))
                     .host(&HostText::from_host(option.label.as_str()));
-            let (request_id, option_id) = (ask.request_id.clone(), option.id.clone());
             let view = cx.weak_entity();
             Button::new(
                 format!("{ASK_OPTION_ID}-{index}"),
@@ -3280,14 +3340,11 @@ impl DirectAgentView {
             .disabled(!usable)
             .busy(answering)
             .on_click(move |_, _, cx| {
-                let (request_id, option_id) = (request_id.clone(), option_id.clone());
-                let _ = view.update(cx, |view, cx| {
-                    view.option_clicked(request_id, option_id, cx)
-                });
+                let _ = view.update(cx, |view, cx| view.option_clicked(drawing, index, cx));
             })
             .into_any_element()
         });
-        let hint = ask_hint(&rendered.options, draft);
+        let hint = ask_hint(&ask.options, draft);
         Some(
             div()
                 .id(ASK_BAR_ID)

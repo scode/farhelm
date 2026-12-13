@@ -216,7 +216,7 @@ reason = "114 rules, one per reviewable promise; 50.9 KB, over the 25.0 KB budge
 [[allowance]]
 file = "CONTRACT/direct-agents.md"
 kind = "size"
-reason = "13 rules whose details carry the slash-command, mid-turn and queued-prompt cases whole; 25.1 KB, just over the 25 KB part budget"
+reason = "13 rules whose details carry the slash-command, mid-turn and queued-prompt cases whole, and the ask bar's (R-N40W8) answer guard, connection and draft obligations with their enforcing tests; about 28 KB, over the 25 KB part budget; not folded to fit"
 
 [[allowance]]
 file = "CONTRACT/checkouts.md"

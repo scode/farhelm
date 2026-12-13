@@ -57,8 +57,11 @@ copy holds, and how a row's links are found and followed.
 **Keys, attachments, drafts and copy**
 
 - R-K1HWE: A permission answer needs a fresh key press through the surface's capture-phase key listener or the editor's
-  arrow and Enter hooks, past a 400 ms guard on the executor's clock, with the option IDs the bar first drew. Repeats
-  never answer, even with Alt, and ordinary typing still repeats.
+  arrow and Enter hooks, past a 400 ms guard on the executor's clock from the current request's presentation, and acts
+  only on the connection, request, action details and ordered choices the bar presented; any change to them rebuilds the
+  option mapping and restarts the guard, an identical redraw keeps the guard, and an ambiguous or stale answer does
+  nothing. Repeats never answer, even with Alt, nor does a key while an input method composes or a plain key with no
+  native identity (an input method's commit: detail); ordinary typing still repeats.
 - R-1S9PD: A direct agent's draft has 32 attachment slots. Chips and outstanding uploads each occupy one. Refuse an
   entire offer that does not fit before uploading any of it and show how many were refused and the limit. A refusal
   stays visible alongside an unsent-prompt note, even while uploads finish or the transcript is scrolled up. A
@@ -391,9 +394,11 @@ test:tests.rs::an_agent_command_named_as_a_built_in_is_listed_and_sent_to_the_ag
 Beyond R-N40W8 and the GUI's R-AMSNJ: `y`, `a`, `n`, digits and Alt with a digit are read by the surface's root
 `capture_key_down`, which stops a key it takes so it never types; Kit's field binds none of them. Up, Down and Enter are
 Kit's bindings, so they reach the surface through the editor's `on_vertical_if` hook and its `Submitted` event instead.
-Every one checks the guard against `cx.background_executor().now()`, the clock the tests advance, from when the bar
-first drew the request, and asks the editor whether an input method is composing. The options a key answers with are
-recorded as the bar first drew them and kept for that request, so a key acts on the ID the user saw.
+Every one checks the guard against `cx.background_executor().now()`, the clock the tests advance, from presentation of
+the current request and checks composition. Keys and clicks act only on that same connection, request, action details
+and ordered choices. Rebuild the option mapping and restart the 400 ms guard on any change to them. Identical redraws
+keep the guard. Refuse ambiguous or stale answers. A new connection that shows the identical request restarts the guard
+but keeps the highlighted answer; any change to the request puts the highlight back on its first answer.
 
 Only a fresh press answers or moves the highlighted answer. The listener reads the key-down's `is_held` and lets an
 auto-repeat, Alt with a digit included, go on to the editor unanswered, where it types as any held key does. The
@@ -418,7 +423,14 @@ enforced_by: test:tests.rs::ask_keys_wait_out_the_guard_and_a_draft_takes_only_a
 test:tests.rs::an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option,
 test:tests.rs::answer_keys_wait_while_an_input_method_composes,
 test:tests.rs::a_held_key_never_answers_across_a_click_and_a_fresh_press_does,
-test:tests.rs::an_input_method_commit_types_rather_than_answering
+test:tests.rs::an_input_method_commit_types_rather_than_answering,
+test:tests.rs::a_reconnect_that_reorders_a_requests_answers_restarts_the_guard_and_keys_follow,
+test:tests.rs::a_changed_request_restarts_the_guard_and_an_unchanged_redraw_does_not,
+test:tests.rs::ambiguous_requests_and_answers_send_nothing,
+test:tests.rs::the_guard_starts_when_the_request_is_shown_not_drawn,
+test:transcript.rs::a_second_request_under_a_waiting_id_never_takes_its_record,
+test:transcript.rs::a_waiting_requests_record_outlasts_a_replayed_request_under_its_id,
+test:transcript.rs::a_resolution_cut_from_its_request_never_names_a_waiting_request
 
 ### R-1S9PD: Attachments become chips
 

@@ -13,11 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-direct-agent-ask-bar-stale-rendered-ask.md`](trailing-direct-agent-ask-bar-stale-rendered-ask.md) — The
-  direct-agent ask bar neither re-arms its 400 ms safety guard when tool-call details mutate nor reconciles cached
-  shortcut bindings when options reorder under the same request ID (and its R-N40W8 tests miss reordered options).
-  Recovery can reuse the request number for a different approval and retain the old shortcuts.
-
 - [`trailing-direct-agent-multiline-tool-title-truncated.md`](trailing-direct-agent-multiline-tool-title-truncated.md) —
   Multi-line tool titles in direct-agent transcripts silently drop lines 2..N even in open drawers, and the permission
   ask bar omits the referenced tool call's title when the permission request does not repeat it.
