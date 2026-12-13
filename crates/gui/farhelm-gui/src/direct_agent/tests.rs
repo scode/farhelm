@@ -717,6 +717,104 @@ fn escape_with_only_held_prompts_cancels_the_turn_and_leaves_them(cx: &mut TestA
     );
 }
 
+/// Why: R-ATSYP, R-DBDAA, R-TS3VJ. An empty editor's Escape is the user taking back the waiting prompt they see. An agent
+/// that takes prompts mid-turn gets that prompt the moment the one before it comes back, which can be before any frame
+/// shows it gone. Read against the live queue, the press then found nothing to take back and cancelled the turn,
+/// ending the commands the agent left running (R-7SXR6). A take-back that has gone stale must do nothing.
+///
+/// The early interrupt must survive the fix: once the frame on screen shows no queue, streaming output that redraws the
+/// view leaves what Escape acts on unchanged, so a press that beats the next frame still interrupts. Every other test
+/// that expects a cancel presents a frame first, so without that last step a target that changed on every render would
+/// silently swallow each interrupt during a streaming turn.
+///
+/// Spec: with turn 1 running and the metadata flag set, `first` goes at once and `second` waits queued, with a frame
+/// showing it on screen. `first`'s echo sends `second`. An Escape before the next frame is shown sends nothing and
+/// leaves the queue empty. Once a frame showing `second` as sending is on screen, agent text arrives and an Escape that
+/// beats the frame drawing it sends `CancelTurn`.
+#[gpui::test]
+fn escape_aimed_at_a_queued_prompt_that_went_meanwhile_does_not_interrupt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(taking_prompts_mid_turn(snapshot(
+        Vec::new(),
+        turn_one(),
+        Vec::new(),
+    )));
+    h.choose();
+    assert_mid_turn_premise(&mut h, Some(1), false);
+    h.submit("first");
+    assert_eq!(h.sent(), [send_prompt("first")]);
+    h.submit("second");
+    assert_eq!(h.read(|view, _| view.queued()), ["second"]);
+    assert!(
+        h.sent().is_empty(),
+        "the premise: `second` waits for `first`"
+    );
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.escape_shows_a_queued_prompt()),
+        Some(true),
+        "the premise: the frame on screen shows `second` waiting"
+    );
+    h.send(user_prompt("first"));
+    assert_eq!(
+        h.sent(),
+        [send_prompt("second")],
+        "the premise: the echo sent the queued prompt at once"
+    );
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    // Raw input: the press beats the frame that shows `second` gone.
+    h.cx.simulate_keystrokes("escape");
+    settle(h.cx);
+    assert!(h.sent().is_empty(), "a stale take-back is no interrupt");
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    assert_eq!(
+        h.read(|view, _| view.sending().map(str::to_owned)),
+        Some("second".into())
+    );
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.escape_shows_a_queued_prompt()),
+        Some(false),
+        "the premise: the frame on screen shows no local queue"
+    );
+    h.send(DirectAgentOutput::AssistantTextDelta {
+        text: "still working".into(),
+    });
+    // Raw input again: the press beats the frame that draws the new text.
+    h.cx.simulate_keystrokes("escape");
+    settle(h.cx);
+    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+}
+
+/// Why: R-ATSYP, R-TS3VJ. The prompt Escape takes back is the newest one the user was shown. A press that lands after
+/// `second` was queued but before any frame shows it was aimed at `first`, which is no longer the newest, and `second`
+/// was never seen, so neither is the press's to take.
+///
+/// Spec: with turn 1 running, `first` queued and on screen, `second` queued by a raw Enter, an Escape before the next
+/// frame is shown leaves both queued and sends nothing; once that frame is on screen, Escape drops `second` alone.
+#[gpui::test]
+fn escape_takes_back_only_the_newest_prompt_on_screen(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    h.submit("first");
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.escape_shows_a_queued_prompt()),
+        Some(true),
+        "the premise: the frame on screen shows `first` waiting"
+    );
+    h.cx.simulate_input("second");
+    settle(h.cx);
+    h.cx.simulate_keystrokes("enter escape");
+    settle(h.cx);
+    assert_eq!(h.read(|view, _| view.queued()), ["first", "second"]);
+    assert!(h.sent().is_empty());
+    keys(h.cx, "escape");
+    assert_eq!(h.read(|view, _| view.queued()), ["first"]);
+    assert!(h.sent().is_empty());
+}
+
 /// Ctrl+C must leave selected text available for copying. With no selection it clears the draft first, so only
 /// a press in an empty editor interrupts the turn.
 #[gpui::test]

@@ -78,11 +78,14 @@
 //! a change to the stream's wire format.
 //!
 //! Enter submits and Shift+Enter breaks the line (the shared text input's composer). In an empty editor, Escape drops
-//! the newest locally queued prompt first. Ctrl+C with nothing selected clears a draft first (kept in the prompt
-//! history, so a slip loses nothing) and leaves the queue alone. Neither key takes back a prompt the supervisor holds.
-//! Otherwise in the empty editor both interrupt the turn, even before the view hears it start. A live prompt during
-//! startup can be history, so an interrupt then waits for the very next event to confirm the turn unless the view
-//! already shows one (`DirectAgentView::cancel_turn`, R-DBDAA).
+//! the newest locally queued prompt the frame on screen showed, and only while it is still the newest; a press whose
+//! prompt has since gone (sent at once to an agent that takes prompts mid-turn, say) or that the screen has not caught
+//! up with does nothing, rather than interrupting in its place. Ctrl+C with nothing selected clears a draft first (kept
+//! in the prompt history, so a slip loses nothing) and leaves the queue alone. Neither key takes back a prompt the
+//! supervisor holds. Otherwise in the empty editor (for Escape: with no local queue shown or waiting) both interrupt
+//! the turn, even before the view hears it start. A live prompt during startup can be history, so an interrupt then
+//! waits for the very next event to confirm the turn unless the view already shows one (`DirectAgentView::cancel_turn`,
+//! R-DBDAA).
 //!
 //! Up on the editor's first line steps back through the prompt history (the transcript's prompts, the
 //! cleared drafts, then what is still on its way) and Down on its last line forward again, back to the draft the user
@@ -253,6 +256,7 @@ use crate::components::{
 use crate::drafts::{self, PromptDraft};
 use crate::focus::{self, OnPress};
 use crate::host_text::{Emphasis, HostSentence, HostText, TextProbe};
+use crate::prompt::{ActionFrame, ShownAction};
 use crate::session::{self, UiSession};
 use crate::terminal::attached::{BATCH, Measured, yield_now};
 use crate::terminal::attachments::{self, Attachments, Offered, Paste, Uploaded};
@@ -502,6 +506,10 @@ struct Drawn {
 
 /// A prompt waiting in the local queue, with the host paths of the attachments it carries.
 struct Queued {
+    /// This view's own number for the prompt, unique for the view's lifetime. Two queued prompts can carry the same
+    /// text, so Escape needs it to tell the prompt the user was shown as newest from one queued after it
+    /// ([`DirectAgentView::escape`]).
+    id: u64,
     text: String,
     attachments: Vec<String>,
 }
@@ -606,6 +614,13 @@ pub struct DirectAgentView {
     transcript: Transcript,
     /// Prompts waiting to be sent, oldest first.
     queued: VecDeque<Queued>,
+    /// The id the next queued prompt gets ([`Queued::id`]).
+    next_queued_id: u64,
+    /// The newest local prompt each render drew as `queued` (`None` with none drawn), which an empty editor's Escape
+    /// acts on once that frame is on screen, not merely drawn (R-TS3VJ, [`DirectAgentView::escape`]). The same newest
+    /// prompt drawn again keeps its snapshot, so streaming output never makes Escape wait for a frame; a change of the
+    /// newest prompt, or the queue emptying, starts a new one.
+    escape_frame: ActionFrame<Option<u64>>,
     /// Drafts the user cleared with Ctrl+C, oldest first, for the prompt history.
     cleared: Vec<String>,
     /// The prompt history walk under way, if any.
@@ -772,6 +787,8 @@ impl DirectAgentView {
             live: false,
             transcript: Transcript::default(),
             queued: VecDeque::new(),
+            next_queued_id: 0,
+            escape_frame: ActionFrame::default(),
             cleared: Vec::new(),
             history: None,
             rendered_ask: None,
@@ -971,6 +988,18 @@ impl DirectAgentView {
             .iter()
             .map(|queued| queued.text.clone())
             .collect()
+    }
+
+    /// What an empty editor's Escape would act on now, for tests: `None` while the latest drawn target is not on
+    /// screen, otherwise whether the frame on screen showed a local prompt waiting. Lets a stale-press test assert its
+    /// premise that the frame showing the queue was presented, rather than passing through the not-presented case.
+    #[cfg(test)]
+    pub(crate) fn escape_shows_a_queued_prompt(&self) -> Option<bool> {
+        let drawn = self.escape_frame.current();
+        drawn
+            .as_ref()
+            .and_then(ShownAction::shown)
+            .map(Option::is_some)
     }
 
     /// The attachments' strip lines, for tests: what a refused or failed upload says.
@@ -1486,7 +1515,10 @@ impl DirectAgentView {
         let (Some(handle), Some(attachment)) = (&self.handle, self.attachment) else {
             return;
         };
-        let Some(Queued { text, attachments }) = self.queued.pop_front() else {
+        let Some(Queued {
+            text, attachments, ..
+        }) = self.queued.pop_front()
+        else {
             return;
         };
         handle.input(
@@ -1616,18 +1648,52 @@ impl DirectAgentView {
         self.discard = None;
         self.uncertain_before_clear = None;
         self.cancel_on_start = false;
-        self.queued.push_back(Queued { text, attachments });
+        let id = self.next_queued_id;
+        self.next_queued_id += 1;
+        self.queued.push_back(Queued {
+            id,
+            text,
+            attachments,
+        });
         self.flush();
         // Sending is the user looking at the newest rows: follow them again.
         self.jump = true;
         cx.notify();
     }
 
-    /// In an empty editor Escape drops the newest locally queued prompt first (R-ATSYP). With none queued it asks
-    /// [`Self::cancel_turn`] to interrupt even before the turn shows up. A prompt the supervisor holds stays held.
+    /// In an empty editor Escape acts on what the user was shown (R-ATSYP, R-DBDAA, R-TS3VJ): it drops the newest
+    /// locally queued prompt the frame on screen showed, and only while that prompt is still the newest; with no local
+    /// prompt shown or waiting it asks [`Self::cancel_turn`] to interrupt, even before the turn shows up. A prompt the
+    /// supervisor holds stays held.
+    ///
+    /// Anything else is a stale press and does nothing, never an interrupt in its place. The case this guards: an
+    /// agent that takes prompts mid-turn gets the next queued prompt the moment the previous one's echo frees the
+    /// queue, which can be before any frame shows it gone, so a press meant to take that prompt back would otherwise
+    /// find the queue empty and cancel the turn, ending the commands the agent left running (R-7SXR6). The same holds
+    /// for a prompt queued after the frame on screen (it was never shown) and for a frame drawn but not yet presented:
+    /// the press is ignored, and a refused press is not replayed when the frame shows.
+    ///
+    /// GPUI draws a dirty window before it dispatches a key, so in practice a stale press lands in the "not on screen"
+    /// arm. The comparisons against the live queue in the other arms guard a queue change that skipped a redraw.
+    ///
+    /// A prompt submitted while another is sending, then sent by that one's echo, all before the next frame, leaves
+    /// the drawn target as it was (no queue), so a press in that window still interrupts: the frame on screen showed no
+    /// local queue, which is R-DBDAA's interrupt case. Telling it apart would mean tracking prompts that waited unseen,
+    /// for a race that needs Enter, the echo and Escape inside one frame.
     fn escape(&mut self, cx: &mut Context<Self>) {
-        if self.queued.pop_back().is_none() {
-            self.cancel_turn();
+        let drawn = self.escape_frame.current();
+        match drawn.as_ref().and_then(ShownAction::shown) {
+            // The newest prompt on screen: still the newest, so it is what the press takes back.
+            Some(Some(shown)) => {
+                if self.queued.back().is_some_and(|newest| newest.id == *shown) {
+                    self.queued.pop_back();
+                }
+            }
+            // No local queue on screen, and none waiting unseen: the press is an interrupt.
+            Some(None) if self.queued.is_empty() => self.cancel_turn(),
+            // Nothing drawn yet, the latest frame is not on screen, or a prompt was queued since it was: what the user
+            // saw is unknown or gone.
+            _ => {}
         }
         cx.notify();
     }
@@ -3800,6 +3866,9 @@ impl Render for DirectAgentView {
                     .children(tunnel_notice)
             });
         let local = self.local_rows();
+        // Record the newest `queued` row these local rows draw, for Escape to act on once the frame is on screen.
+        let newest = self.queued.back().map(|newest| newest.id);
+        self.escape_frame.capture(newest, (), window);
         let scroller = div()
             .id(TRANSCRIPT_ID)
             .debug_selector(|| TRANSCRIPT_ID.into())

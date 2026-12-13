@@ -242,12 +242,13 @@ A prompt on its way shows `sending…`. It can still be waiting on the session's
 while the agent is asking for approval, ending a turn you cancelled or opening a new conversation. If the session
 reconnects while the prompt is waiting there, it shows as `queued at the agent`.
 
-With the editor empty, Escape drops the last prompt queued in the app. With none left there, Escape cancels the
-current turn, which also stops the commands the agent left running. The Escape that closes a dialog does not also
-cancel the turn. Ctrl+C clears what you have typed, which Up brings back. With the editor empty it cancels the turn
-too. Neither key takes back a prompt queued at the agent. Farhelm's [`/clear`](#slash-commands) can discard prompts
-waiting in either place. Once the host starts delivering a prompt to the agent, even `/clear` can't take it back.
-That can happen while the prompt still shows `sending…`.
+With the editor empty, Escape drops the last prompt you see queued in the app. If that prompt has just gone out, or a
+newer one appeared that the window has not shown yet, the press does nothing. Look again before pressing: with nothing
+queued there, Escape cancels the current turn, which also stops the commands the agent left running. The Escape that
+closes a dialog does not also cancel the turn. Ctrl+C clears what you have typed, which Up brings back.
+With the editor empty it cancels the turn too. Neither key takes back a prompt queued at the agent. Farhelm's
+[`/clear`](#slash-commands) can discard prompts waiting in either place. Once the host starts delivering a prompt to
+the agent, even `/clear` can't take it back. That can happen while the prompt still shows `sending…`.
 
 If Farhelm cannot deliver a prompt, for example because it cannot reach the agent's host, a warning says so. The
 prompt stays `sending…` until the session reconnects, holding up any prompts still queued behind it. After a start

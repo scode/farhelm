@@ -51608,3 +51608,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `utlukvtvvqnxpwpwqrnwzpyxsomnmnmp`, bookmark
   `plan/acp-viewer-step-order/01-batch-viewer-steps`, [#5363](https://github.com/scode/farhelm/pull/5363/changes).
+
+## trailing-escape-draining-queue.md
+
+- Outcome: `fix spec+code`.
+- Assessment: In Antigravity (ACP), Escape meant to retract the last visible queued prompt can cancel the turn as that
+  prompt leaves. Confirmed in source. The previous prompt’s echo frees the next send before redraw. Escape checks the
+  live queue and cancels even before the turn appears. R-5NHH8 and R-XRNS6 permit early input but don’t explain
+  accepting this switch. Timing unmeasured.
+- Decision: If the message you saw has already gone, ignore that press. Keep a deliberate interrupt available. The
+  maintainer requires “a gate on actual complexity”.
+- Completion criteria: Make R-ATSYP and R-DBDAA explicitly protect the displayed action. Ignore a stale retraction and
+  test Escape before presentation, preserving intentional early interrupts. If execution reveals significant complexity
+  the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
+  gate.
+- Execution: change `sokmkzuzkyuspwopptkwpstoutmsvump`, bookmark `plan/queued-prompt-delivery/01-stale-escape`,
+  [#5341](https://github.com/scode/farhelm/pull/5341/changes).

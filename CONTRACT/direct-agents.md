@@ -35,9 +35,10 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   only while the editor is empty, after a 400 ms guard, and `Alt+1/2/3` answer it with a draft typed.
 - R-ATSYP: Prompts typed while the agent is starting or working queue locally and are sent in order once it is ready or
   the turn ends, except that an agent that takes a prompt mid-turn (its harness part says which) gets each one typed
-  while it works at once, in order, ending its open turn there (exception in detail); `Esc` in an empty editor drops the
-  last queued prompt or cancels the running turn. The built-in `/clear` discards waiting prompts as described in
-  R-QHC43.
+  while it works at once, in order, ending its open turn there (exception in detail). With the editor empty, `Esc`
+  retracts the last displayed waiting prompt only if it is still last, and a stale retraction does nothing; when no
+  local queue is shown or pending, `Esc` cancels the running turn and can still interrupt a turn before it appears. The
+  built-in `/clear` discards waiting prompts as described in R-QHC43.
 - R-Z6HX9: The agent's replies render as styled monospace markdown with clickable web links and file paths (none that
   contains or touches a visible escape, R-TVR0D), a web link opening on click (or through a tunnel on Cmd-click for a
   remote loopback link in the Mac app, per R-EAST9), subject to hover disclosure (R-99F5K), whatever the terminals' web
@@ -159,17 +160,21 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_the_who
 
 While the agent starts, every prompt waits in the desktop app, whatever its harness part says about mid-turn prompts,
 and the waiting prompts go in order once it is ready, or, to an agent that takes prompts only between turns, once the
-turn a launch prompt started there ends. `Esc` with an empty editor drops the last queued prompt, or cancels the running
-turn when nothing is queued. Which agents take a prompt mid-turn, and when such a prompt still waits, is their harness
-part's to say (Antigravity (ACP): R-7SXR6). A prompt sent at once has left the editor's queue, so `Esc` cannot take it
-back. Each built-in `/clear` discards only prompts still waiting when each side handles it (R-QHC43). It never recalls
-one already taken for delivery. Later prompts follow whichever conversation it leaves. If a send predating the command
-appears neither sent nor held on reattach, the app names it as uncertain without putting it back in the editor.
+turn a launch prompt started there ends. With the editor empty, Escape retracts the last displayed waiting prompt only
+if it is still last. A stale retraction does nothing. When no local queue is shown or pending, Escape cancels the
+running turn, and can interrupt a turn even before it appears. Which agents take a prompt mid-turn, and when such a
+prompt still waits, is their harness part's to say (Antigravity (ACP): R-7SXR6). A prompt sent at once has left the
+editor's queue, so `Esc` cannot take it back. Each built-in `/clear` discards only prompts still waiting when each side
+handles it (R-QHC43). It never recalls one already taken for delivery. Later prompts follow whichever conversation it
+leaves. If a send predating the command appears neither sent nor held on reattach, the app names it as uncertain without
+putting it back in the editor.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_drops_the_last_queued_prompt_before_it_cancels_the_turn,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_aimed_at_a_queued_prompt_that_went_meanwhile_does_not_interrupt,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_takes_back_only_the_newest_prompt_on_screen,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_discards_waiting_prompts_before_the_turn_can_finish,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_keeps_the_send_gate_until_the_snapshot_settles_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_a_missing_send_out_of_an_empty_editor,

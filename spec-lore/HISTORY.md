@@ -1160,6 +1160,14 @@ retired: R-0TFT7
 - 2026-12-12 (R-QHC43): the summary now also says the menu row warns about the discard and each side reports how many
   prompts and attachment references it discarded, duties only the detail had stated; no change of meaning; source: the
   landing spec-compliance review of the `acp-clear-queue` plan, fixed by the landing monitor
+- 2026-12-12 (R-ATSYP): the maintainer approved, word for word, that with the editor empty Escape retracts the last
+  displayed waiting prompt only if it is still last, that a stale retraction does nothing, and that with no local queue
+  shown or pending Escape can still interrupt a turn before it appears. A prompt sent at once to an agent that takes
+  prompts mid-turn could leave the queue before any frame showed it gone, so a press meant to take it back cancelled the
+  turn instead. The earlier promise stays that, with no local queue shown or pending, Escape cancels the running turn.
+  The whole-stack spec review later merged that promise and the approved early-interrupt sentence into one sentence
+  ("Escape cancels the running turn, and can interrupt a turn even before it appears"), with no change of meaning.
+  Source: the approved `queued-prompt-delivery` plan.
 - 2026-12-11 (R-0G9ZE, R-4YZGR, R-EKYNT, R-VPWKV, R-EM332): OpenCode 2.5.1 refused `--model` on interactive launches.
   The maintainer approved supplying a chosen model through `OPENCODE_CONFIG_CONTENT` after any wrapper, with a fixed
   shell command that preserves literal arguments. Replacing an inherited setting could discard explicit denials, so a
