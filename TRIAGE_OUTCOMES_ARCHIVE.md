@@ -53680,3 +53680,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   line-count gate.
 - Execution: change `wtuvwqwqwpup` on `plan/permission-request-integrity/01-tool-identity`,
   [#5354](https://github.com/scode/farhelm/pull/5354/changes).
+
+## trailing-direct-agent-ask-bar-truncation-and-update-loss.md
+
+- Outcome: `fix code`.
+- Assessment: When a direct agent asks to run a command or edit a file, the approval can cut off the change, omit paths
+  or show an earlier diff, even across turns. Confirmed. The supervisor cuts titles at 1 KiB and single diffs at 16 KiB
+  per side. It skips revised details for open calls and paths without content. Reconnect can trim the only copy. Vendor
+  use of rawInput alone is unknown.
+- Decision: Keep the complete request through reconnects. If it’s too large, cancel it and explain why. The maintainer
+  requires “a gate on actual complexity”.
+- Completion criteria: Keep exact details with each request through reconnect. Cancel with a warning when they cannot
+  fit R-2G0T3, so approval never relies on partial history. If execution reveals significant complexity the plan didn’t
+  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: change `mmrpwoyzrpqk` on `plan/permission-request-integrity/02-complete-action`,
+  [#5367](https://github.com/scode/farhelm/pull/5367/changes).

@@ -462,7 +462,7 @@ Beyond R-Z6HX9, recognize complete addresses and paths in the row's displayed ho
 (`farhelm_grid_model::text_links`). A fragment recognized only when a styled span is read in isolation is ambiguous and
 gets no separate link. For example, `**https://one.example**:bad/docs` offers no link to `https://one.example`. Keep
 only matches that neither contain nor touch an escape in the whole row (`HostText::plain_stretches`). A printed address
-that `web_target`'s strict rule refuses is no link. The ask bar's copy of a call's details offers none.
+that `web_target`'s strict rule refuses is no link. The ask bar's copy of a request's own details offers none.
 
 The pointer is mapped to a link by the row's drawn text itself (`TextProbe`: the GPUI text layout of the last painted
 frame), never by measuring the monospace face, so wrapping and emphasis cannot shift a link from where it is drawn. A

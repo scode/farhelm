@@ -160,7 +160,11 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_empty_editors_single_k
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_the_whole_call_it_asks_about,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_before_its_calls_start_names_the_call_the_start_joins,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_after_its_call_ended_names_a_call_of_its_own,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_the_details_of_a_running_call_only, review
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_the_requests_own_details_never_a_drawers,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_a_running_call_shows_its_whole_action,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_pending_request_keeps_the_action_it_was_asked_with,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_small_edit_to_a_large_file_is_asked_about_and_a_large_one_is_not,
+review
 
 ### R-ATSYP: The local prompt queue
 

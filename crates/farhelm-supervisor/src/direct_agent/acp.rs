@@ -87,6 +87,18 @@
 //! conversation, and a run restored with a longer one sends nothing that
 //! carries it ([`AcpDriver::conversation_fits`]).
 //!
+//! A permission request carries the whole action it asks about
+//! ([`PermissionWait::details`], R-2G0T3): what the request itself says,
+//! merged with what the agent had already reported about the call
+//! ([`CallRef::action`]), exact and uncut, so the ask bar never depends on
+//! the transcript, whose copy of a call is cut to its event bound and can
+//! be trimmed away. An action this driver cannot hold whole (a path the
+//! stream cannot carry, content it cannot show, more than the pending
+//! budget) gets the request answered cancelled with a warning, never shown
+//! in part. The action is fixed when the request arrives: later updates to
+//! the call reach its drawer, not the question already asked, so an answer
+//! always approves what the viewer was shown under that request's ID.
+//!
 //! A checkpoint carries [`AcpState`] whole. That includes pending
 //! request IDs in both directions, the permission requests waiting
 //! for an answer (with the agent's own JSON-RPC IDs, so an
@@ -103,9 +115,10 @@ use std::collections::VecDeque;
 
 use farhelm_proto::direct_agent::{
     ActiveTurn, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DIRECT_AGENT_MAX_ID_BYTES,
-    DirectAgentInput, DirectAgentOutput, ModeInfo, NoticeKind, PermissionOption,
-    PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus, SessionMeta,
-    StopReason, ToolBody, ToolKind, ToolLocation, ToolOutcome,
+    DIRECT_AGENT_MAX_LIST, DirectAgentInput, DirectAgentOutput, ModeInfo, NoticeKind,
+    PermissionOption, PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry,
+    PlanStatus, SessionMeta, StopReason, ToolBody, ToolKind, ToolLocation, ToolOutcome,
+    diff_as_drawn,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -119,7 +132,7 @@ use super::driver::{
 };
 use super::transcript::{
     MAX_KEPT_LIST, clamp_label, clamp_text, fit_body, fit_locations, fits_stream_id, tool_wire_id,
-    wire_id,
+    wire_id, wire_path,
 };
 
 /// The ACP protocol version this driver speaks.
@@ -146,6 +159,18 @@ pub(crate) const MAX_PENDING_PERMISSIONS: usize = 8;
 /// trimmed to the current mode, well within the half of the bound the
 /// snapshot keeps for its state.
 pub(crate) const MAX_PENDING_PERMISSION_BYTES: usize = 256 * 1024;
+
+/// The most bytes the actions of running tool calls take together, encoded
+/// as the driver's state holds them ([`CallRef::action`]). A request about a
+/// running call that leaves out a field (a diff, the paths) takes that field
+/// from the call as the agent last reported it, so the driver keeps each
+/// running call's action whole beside its cut transcript copy. This bounds
+/// what that costs the checkpoint: twice the pending requests' budget,
+/// small beside the transcript's, since a call holding more than one
+/// request's worth could never be asked about whole anyway. Past it, the
+/// call whose action would cross it keeps none, and a later request about
+/// it must give its action whole or is answered cancelled.
+const MAX_RETAINED_ACTION_BYTES: usize = 2 * MAX_PENDING_PERMISSION_BYTES;
 
 /// The limit here applies to every prompt held at the supervisor (R-D4659),
 /// including one the desktop app sent before it knew the agent had to wait.
@@ -403,6 +428,25 @@ struct CallRef {
     /// The call has not ended: the agent has reported no final status and
     /// its turn has not ended with it.
     running: bool,
+    /// What the call does, as the agent last reported it, whole: what a
+    /// permission request about it that leaves a field out takes that
+    /// field from. `None` when the driver does not know it whole: the call
+    /// ended (a request then names a new call), the agent reported
+    /// something of it the stream cannot carry ([`CallRef::unshowable`]),
+    /// it was adopted from format 1 or 2, which kept no actions, or keeping
+    /// it would pass [`MAX_RETAINED_ACTION_BYTES`].
+    ///
+    /// Written only when set, and read as unknown when absent, so a format
+    /// 3 state from before calls kept their actions reads as knowing none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    action: Option<CallAction>,
+    /// The running call's action is unknown because the agent reported
+    /// something of it the stream cannot carry (content it cannot show, a
+    /// path it cannot hold, too many parts), not because it was too large
+    /// to keep: only so a request that leans on it is cancelled naming the
+    /// real cause. Written only when set.
+    #[serde(default, skip_serializing_if = "is_false")]
+    unshowable: bool,
 }
 
 /// The stream ID of the `number`th tool call a run tagged `run_tag` mints:
@@ -576,8 +620,79 @@ struct PermissionWait {
     /// The stream's ID for it.
     request_id: String,
     tool_call: Option<String>,
+    /// What the request asks to do, exact. Formats 1 and 2 cut it to
+    /// [`super::transcript::MAX_KEPT_LABEL`]; format 3 keeps it whole.
     title: String,
     options: Vec<WaitOption>,
+    /// The rest of the action asked about, whole (R-2G0T3): fixed when the
+    /// request arrived and listed with it in every snapshot, so an answer
+    /// approves exactly what a viewer was shown under this request's ID.
+    /// `None` for a request adopted from format 1 or 2, which kept only
+    /// the title (possibly cut) and left the details to a transcript that
+    /// may have lost them, and for a format 3 request written before
+    /// requests carried their action: such a request is answered only as a
+    /// refusal (R-2G0T3, [`approves`], [`permission_request`]).
+    ///
+    /// Read as unknown when absent; an older format's request never holds
+    /// it ([`state_fits_format`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    details: Option<Details>,
+}
+
+/// The locations and body of an action as the agent gave them, a diff
+/// without the byte-identical lines around its change that a viewer does
+/// not draw ([`Supplied::of`], R-BGGMT).
+/// The driver's own frozen copy of the stream's [`ToolLocation`] and
+/// [`ToolBody`] (format 3), so the checkpoint's strict state does not
+/// follow the stream's types (R-FTVTY): a later stream format that changes
+/// those must not make a held request unreadable, nor read it as one
+/// without details.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Details {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    locations: Vec<KeptLocation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    body: Vec<KeptPart>,
+}
+
+/// A file an action touches ([`Details`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptLocation {
+    path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    line: Option<u32>,
+}
+
+/// One part of an action's body ([`Details`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case", deny_unknown_fields)]
+enum KeptPart {
+    Diff {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        old_text: Option<String>,
+        new_text: String,
+    },
+    Text {
+        text: String,
+    },
+}
+
+/// A running call's action as the agent last reported it, whole
+/// ([`CallRef::action`]): its title, when it gave one, and its details.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CallAction {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    details: Details,
+    /// What it counts against [`MAX_RETAINED_ACTION_BYTES`]: its encoded
+    /// size, measured when it is set (or restored) rather than on every
+    /// update to every call.
+    #[serde(skip)]
+    bytes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -886,11 +1001,44 @@ impl AcpDriver {
             key: id.clone(),
             id,
             running: true,
+            action: None,
+            unshowable: false,
         }));
         if state.calls.len() > MAX_OPEN_TOOLS {
             return Err(format!(
                 "{} tool calls, over {MAX_OPEN_TOOLS}",
                 state.calls.len()
+            ));
+        }
+        // A kept action becomes part of a permission request listed whole in
+        // every snapshot, so it is held to what `keep_action` lets in: the
+        // stream's bounds, one request's worth, and the budget for all of
+        // them together. Its size is measured again, since it is not saved.
+        let mut retained = 0usize;
+        for call in &mut state.calls {
+            let Some(action) = call.action.as_mut() else {
+                continue;
+            };
+            action.measure();
+            DirectAgentOutput::ToolCallUpdated {
+                id: call.id.clone(),
+                title: None,
+                locations: Some(action.details.locations()),
+                body: Some(action.details.body()),
+            }
+            .validate()
+            .map_err(|error| format!("a tool call's kept action: {error}"))?;
+            if action.bytes > MAX_PENDING_PERMISSION_BYTES {
+                return Err(format!(
+                    "a tool call's kept action of {} bytes, over {MAX_PENDING_PERMISSION_BYTES}",
+                    action.bytes
+                ));
+            }
+            retained = retained.saturating_add(action.bytes);
+        }
+        if retained > MAX_RETAINED_ACTION_BYTES {
+            return Err(format!(
+                "{retained} bytes of kept tool call actions, over {MAX_RETAINED_ACTION_BYTES}"
             ));
         }
         // Queued prompts are listed whole in every snapshot, so they are
@@ -2034,6 +2182,8 @@ impl AcpDriver {
         if how != TurnEnd::Superseded {
             for call in self.state.calls.iter_mut().filter(|call| call.running) {
                 call.running = false;
+                call.action = None;
+                call.unshowable = false;
                 out.event(DirectAgentOutput::ToolCallFinished {
                     id: call.id.clone(),
                     outcome: ToolOutcome::Cancelled,
@@ -2334,19 +2484,51 @@ impl AcpDriver {
             return;
         }
         // The call the request is about, by the stream ID its start and
-        // updates use, so the ask bar shows that call's own details and never
-        // those of another call ("Tool calls" below): the one running under
-        // the agent's ID, or else a new call, whose start (from the request's
-        // content, or the agent's own `tool_call` after it) takes the ID
-        // named here. A call under that ID that ended, or one from an earlier
-        // run, is never named, so its command cannot stand in for this one.
+        // updates use, so its drawer is that call's own and never another
+        // call's ("Tool calls" below): the one running under the agent's ID,
+        // or else a new call, whose start (from the request's content or
+        // paths, or the agent's own `tool_call` after it) takes the ID named
+        // here. A call under that ID that ended, or one from an earlier run,
+        // is never named, so its command cannot stand in for this one.
         let key = params.tool_call.tool_call_id.as_deref().map(tool_wire_id);
-        let running = key.as_deref().and_then(|key| self.running_call(key));
+        let running = key
+            .as_deref()
+            .and_then(|key| self.running_call(key))
+            .map(str::to_string);
         let fresh = key.is_some() && running.is_none();
-        let tool_call = match (running, &key) {
-            (Some(id), _) => Some(id.to_string()),
+        let tool_call = match (&running, &key) {
+            (Some(id), _) => Some(id.clone()),
             (None, Some(_)) => Some(mint_call_id(self.state.run_tag, self.state.next_call)),
             (None, None) => None,
+        };
+        // The action asked about (R-2G0T3): what the request gives, in place
+        // of what a running call last reported, field by field, so a request
+        // that leaves the diff out still shows the diff its call carries and
+        // one that gives a new diff shows that one. A new call has nothing
+        // reported yet. All of it whole, or the request is not held: the ask
+        // bar must never show part of what the user approves.
+        let Some(supplied) = Supplied::of(&params.tool_call) else {
+            cancel_permission(id, "with details Farhelm cannot show in full", out);
+            return;
+        };
+        let base = match &running {
+            Some(call) => self.call_action(call),
+            None => Some(CallAction::default()),
+        };
+        let Some(action) = CallAction::merged(base.as_ref(), &supplied) else {
+            let unshowable = running.as_deref().is_some_and(|call| {
+                self.state
+                    .calls
+                    .iter()
+                    .any(|kept| kept.id == call && kept.unshowable)
+            });
+            let refusal = if unshowable {
+                "about a tool call whose earlier details hold what Farhelm cannot show"
+            } else {
+                "about a tool call whose earlier details Farhelm did not keep"
+            };
+            cancel_permission(id, refusal, out);
+            return;
         };
         let request_id = format!("p{}", self.state.next_permission);
         let options: Vec<WaitOption> = params
@@ -2361,17 +2543,17 @@ impl AcpDriver {
                 kind: option.kind.clone(),
             })
             .collect();
-        let title = params
-            .tool_call
-            .title
-            .as_deref()
-            .map_or_else(|| "The agent asks for permission".to_string(), clamp_label);
         let wait = PermissionWait {
             rpc_id: id,
             request_id,
             tool_call,
-            title,
+            // Whole: the pending budget below is what bounds it.
+            title: action
+                .title
+                .clone()
+                .unwrap_or_else(|| "The agent asks for permission".to_string()),
             options,
+            details: Some(action.details.clone()),
         };
         let pending_bytes = self
             .state
@@ -2388,18 +2570,39 @@ impl AcpDriver {
             return;
         }
         self.state.next_permission += 1;
-        // Only a request that is held registers its new call, so the ID named
-        // above is the one `remember_call` mints now.
-        if fresh && let Some(key) = key {
-            let id = self.remember_call(key, true);
-            debug_assert_eq!(wait.tool_call.as_deref(), Some(id.as_str()));
-            // A request about a call the transcript has not seen yet brings
-            // the call's own content (a diff, a command): show it first, so
-            // the ask bar has something to point at. The start finds the call
-            // just remembered running, and takes its ID.
-            if params.tool_call.content.is_some() {
-                self.start_tool(&params.tool_call, out);
+        // A request is also the agent's word on its call: the call's drawer
+        // shows what it gave (cut to the transcript's bounds, as any update
+        // is), and the call keeps the merged action for the next request.
+        // Only a request that is held does this, so the ID named above is
+        // the one `remember_call` mints now.
+        let call = match (fresh, key, &wait.tool_call) {
+            (true, Some(key), _) => {
+                let id = self.remember_call(key, true);
+                debug_assert_eq!(wait.tool_call.as_deref(), Some(id.as_str()));
+                // A request about a call the transcript has not seen yet
+                // starts its drawer when it brings anything to show in one
+                // (a diff, a command, the paths it touches). The start finds
+                // the call just remembered running, and takes its ID.
+                if params.tool_call.content.is_some() || params.tool_call.locations.is_some() {
+                    self.start_tool(&params.tool_call, out);
+                }
+                Some(id)
             }
+            (false, _, Some(id)) => {
+                // Only what the request changes about the call: one that
+                // repeats the call's title (the usual case) is no news for
+                // its drawer.
+                if let Some(update) =
+                    drawer_update(id.clone(), &params.tool_call, base.as_ref(), &supplied)
+                {
+                    out.event(update);
+                }
+                Some(id.clone())
+            }
+            _ => None,
+        };
+        if let Some(call) = call {
+            self.keep_action(&call, Some(action), false);
         }
         out.event(DirectAgentOutput::PermissionRequested(permission_request(
             &wait,
@@ -2582,12 +2785,14 @@ impl AcpDriver {
             key,
             id: id.clone(),
             running,
+            action: None,
+            unshowable: false,
         });
         id
     }
 
     /// Show a call the agent started (`tool_call`), or the call a permission
-    /// request brought with its content.
+    /// request brought with its content or paths.
     ///
     /// A start under the ID of a call still running is that call again, not
     /// a second one, and keeps its stream ID: the agent cannot tell two
@@ -2598,6 +2803,10 @@ impl AcpDriver {
     /// call, which then no longer runs: kept as running, a call reported
     /// again as done would have the ending it was given replaced with
     /// "cancelled" when its turn ends.
+    ///
+    /// A start describes the call afresh, so the action the call keeps for
+    /// later permission requests is what this start gives, a field it
+    /// leaves out being empty.
     fn start_tool(&mut self, fields: &ToolCallFields, out: &mut Effects) {
         let key = tool_wire_id(fields.tool_call_id.as_deref().unwrap_or(""));
         let outcome = tool_outcome(fields.status.as_deref());
@@ -2613,6 +2822,7 @@ impl AcpDriver {
             }
             None => self.remember_call(key, outcome.is_none()),
         };
+        self.note_report(&id, Some(&CallAction::default()), fields);
         out.event(DirectAgentOutput::ToolCallStarted {
             id: id.clone(),
             kind: tool_kind(fields.kind.as_deref()),
@@ -2643,6 +2853,10 @@ impl AcpDriver {
     /// past [`MAX_OPEN_TOOLS`], or ended before a format 1 or 2 checkpoint
     /// was adopted) goes nowhere: no drawer is known to be its call, and
     /// sending it under another call's ID is what R-5B6V2 rules out.
+    ///
+    /// The call's kept action takes what the update gives in place of what
+    /// it had, field by field, as a later permission request about the call
+    /// does; an update that gives none of them leaves it be.
     fn update_tool(&mut self, fields: ToolCallFields, out: &mut Effects) {
         let key = tool_wire_id(fields.tool_call_id.as_deref().unwrap_or(""));
         let outcome = tool_outcome(fields.status.as_deref());
@@ -2653,27 +2867,83 @@ impl AcpDriver {
             call.running = false;
         }
         let id = call.id.clone();
-        let body = fields.content.as_ref().map(|content| tool_body(content));
         match outcome {
             Some(outcome) => {
+                let body = fields.content.as_ref().map(|content| tool_body(content));
+                self.keep_action(&id, None, false);
                 out.event(DirectAgentOutput::ToolCallFinished { id, outcome, body });
             }
             None => {
-                let title = fields.title.as_deref().map(clamp_label);
-                let locations = fields
-                    .locations
-                    .as_ref()
-                    .map(|locations| tool_locations(locations));
-                if title.is_some() || locations.is_some() || body.is_some() {
-                    out.event(DirectAgentOutput::ToolCallUpdated {
-                        id,
-                        title,
-                        locations,
-                        body,
-                    });
+                if fields.title.is_some() || fields.locations.is_some() || fields.content.is_some()
+                {
+                    let base = self.call_action(&id);
+                    self.note_report(&id, base.as_ref(), &fields);
+                }
+                if let Some(update) = drawer_update(id, &fields, None, &Supplied::NOTHING) {
+                    out.event(update);
                 }
             }
         }
+    }
+
+    /// The action the call shown under stream ID `id` keeps, if it keeps
+    /// one ([`CallRef::action`]).
+    fn call_action(&self, id: &str) -> Option<CallAction> {
+        self.state
+            .calls
+            .iter()
+            .rev()
+            .find(|call| call.id == id)
+            .and_then(|call| call.action.clone())
+    }
+
+    /// Take what one agent message (a start over an empty action, an
+    /// update over what the call kept) gave about the call shown under `id`
+    /// as the action it keeps ([`AcpDriver::keep_action`]). A message
+    /// holding something the stream cannot carry leaves the call keeping
+    /// nothing and marked [`CallRef::unshowable`]; one that replaces the
+    /// call's content clears that mark, since what could not be shown is
+    /// gone.
+    fn note_report(&mut self, id: &str, base: Option<&CallAction>, fields: &ToolCallFields) {
+        match Supplied::of(fields) {
+            None => self.keep_action(id, None, true),
+            Some(supplied) => {
+                let unshowable = supplied.body.is_none()
+                    && self
+                        .state
+                        .calls
+                        .iter()
+                        .any(|call| call.id == id && call.unshowable);
+                self.keep_action(id, CallAction::merged(base, &supplied), unshowable);
+            }
+        }
+    }
+
+    /// Have the call shown under stream ID `id` keep `action` as what it
+    /// does, or keep nothing. Only a running call keeps one (a request
+    /// about an ended call's agent ID names a new call), and only within
+    /// one request's worth and, with every other call's,
+    /// [`MAX_RETAINED_ACTION_BYTES`]; past either it keeps nothing, so a
+    /// later request about it must give its action whole. `unshowable` is
+    /// why it keeps nothing ([`CallRef::unshowable`]); a call that keeps an
+    /// action, or no longer runs, is never marked.
+    fn keep_action(&mut self, id: &str, action: Option<CallAction>, unshowable: bool) {
+        let others = self
+            .state
+            .calls
+            .iter()
+            .filter(|call| call.id != id)
+            .filter_map(|call| call.action.as_ref())
+            .fold(0usize, |sum, action| sum.saturating_add(action.bytes));
+        let Some(call) = self.state.calls.iter_mut().rev().find(|call| call.id == id) else {
+            return;
+        };
+        call.action = action.filter(|action| {
+            call.running
+                && action.bytes <= MAX_PENDING_PERMISSION_BYTES
+                && others.saturating_add(action.bytes) <= MAX_RETAINED_ACTION_BYTES
+        });
+        call.unshowable = unshowable && call.running && call.action.is_none();
     }
 }
 
@@ -2849,6 +3119,41 @@ impl DirectAgentDriver for AcpDriver {
                 else {
                     return Err("that permission request offers no such choice".to_string());
                 };
+                // A request adopted from a checkpoint that kept only its title
+                // has no action a viewer can be shown whole, so nothing may
+                // approve it (R-2G0T3); a refusal still answers it. Viewers
+                // are offered only the refusals ([`permission_request`]); this
+                // refuses an approval from a viewer still holding the list an
+                // older supervisor showed, or from any client that names one,
+                // or, with no refusal to offer, answers it cancelled (below).
+                if self.state.permissions[index].details.is_none() && approves(&option.kind) {
+                    let refusable = self.state.permissions[index]
+                        .options
+                        .iter()
+                        .any(|option| !approves(&option.kind));
+                    if refusable {
+                        return Err(
+                            "Farhelm cannot show what this request asks to do, so it can only be refused"
+                                .to_string(),
+                        );
+                    }
+                    // With no choice that refuses, every choice is listed and
+                    // any of them ends the request as cancelled, the one
+                    // refusal ACP always allows: an error here would leave the
+                    // viewer's ask bar waiting on an answer that never comes.
+                    let wait = self.state.permissions.remove(index);
+                    cancel_permission(
+                        wait.rpc_id,
+                        "about an action Farhelm did not keep, offering no choice that refuses",
+                        out,
+                    );
+                    out.event(DirectAgentOutput::PermissionResolved {
+                        request_id: wait.request_id,
+                        outcome: PermissionOutcome::Cancelled,
+                    });
+                    self.send_queued(now_ms, out);
+                    return Ok(());
+                }
                 let wait = self.state.permissions.remove(index);
                 out.send(
                     OutboundKind::PermissionAnswer,
@@ -3168,8 +3473,9 @@ const FORMAT_THREE_FIELDS: [&str; 3] = ["run_tag", "next_call", "calls"];
 
 /// Refuse driver state that the checkpoint format its header names cannot
 /// hold (R-AE47K), so a header never claims a format its body breaks: a
-/// format 3 field, or no `open_tools`, under format 1 or 2, whose writers
-/// always wrote `open_tools` and never the others; `open_tools`, or a
+/// format 3 field (a permission request's `details` included), or no
+/// `open_tools`, under format 1 or 2, whose writers always wrote
+/// `open_tools` and never the others; `open_tools`, or a
 /// missing format 3 field, under format 3; and under format 1 what only
 /// format 2 can hold ([`state_in_format_one`]). State that does not read at
 /// all is [`AcpDriver::restore`]'s to refuse.
@@ -3181,6 +3487,16 @@ pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
         }
         if !has("open_tools") {
             return Err("no `open_tools`, which formats 1 and 2 always hold".to_string());
+        }
+        let permissions = saved.get("permissions").and_then(Value::as_array);
+        if permissions.is_some_and(|permissions| {
+            permissions
+                .iter()
+                .any(|permission| permission.get("details").is_some())
+        }) {
+            return Err(
+                "a permission request with `details`, which only format 3 holds".to_string(),
+            );
         }
     } else {
         if has("open_tools") {
@@ -3223,8 +3539,9 @@ fn state_in_format_one(saved: &Value) -> Result<(), String> {
 }
 
 /// Answer the agent's permission request `id` as cancelled, at once, and
-/// say why in a warning notice: a request this driver will not hold
-/// (`refusal` completes "the agent asked for permission ...").
+/// say why in a warning notice: a request this driver will not hold, or
+/// will not let be approved (`refusal` completes "the agent asked for
+/// permission ...").
 fn cancel_permission(id: Value, refusal: &str, out: &mut Effects) {
     out.send(
         OutboundKind::PermissionAnswer,
@@ -3243,14 +3560,28 @@ fn permission_bytes(wait: &PermissionWait) -> usize {
     serde_json::to_vec(&permission_request(wait)).map_or(usize::MAX, |bytes| bytes.len())
 }
 
+/// The request as viewers see it: with its whole action, or, for one
+/// without it (adopted from format 1 or 2, [`PermissionWait::details`]),
+/// with the title alone and only the options that refuse. Such a request
+/// takes no answer that approves (`RespondPermission`), so a viewer must
+/// never offer one: a choice that can only fail would leave the ask bar
+/// waiting on an answer that never comes. With no refusing option among
+/// them, every option is listed, since a request with none cannot be shown,
+/// and choosing any of them answers the request cancelled.
 fn permission_request(wait: &PermissionWait) -> PermissionRequest {
+    let details = wait.details.as_ref();
+    let refusal_only =
+        details.is_none() && wait.options.iter().any(|option| !approves(&option.kind));
     PermissionRequest {
         request_id: wait.request_id.clone(),
         tool_call: wait.tool_call.clone(),
         title: wait.title.clone(),
+        locations: details.map(Details::locations).unwrap_or_default(),
+        body: details.map(Details::body).unwrap_or_default(),
         options: wait
             .options
             .iter()
+            .filter(|option| !refusal_only || !approves(&option.kind))
             .map(|option| PermissionOption {
                 id: option.id.clone(),
                 label: option.label.clone(),
@@ -3309,30 +3640,248 @@ fn tool_locations(locations: &[AcpLocation]) -> Vec<ToolLocation> {
     )
 }
 
+/// A call's content as its drawer shows it: the parts the stream can show,
+/// fitted to the transcript's event bound ([`fit_body`]). What a permission
+/// request shows is [`Supplied::of`]'s instead, whole or not at all.
 fn tool_body(content: &[Value]) -> Vec<ToolBody> {
-    let parts = content
-        .iter()
-        .filter_map(|part| match part.get("type").and_then(Value::as_str) {
-            Some("diff") => Some(ToolBody::Diff {
-                path: part.get("path")?.as_str()?.to_string(),
-                old_text: part
-                    .get("oldText")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-                new_text: part
-                    .get("newText")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-            }),
-            Some("content") => part
-                .get("content")
-                .and_then(content_text)
-                .map(|text| ToolBody::Text { text }),
-            _ => None,
+    fit_body(content.iter().filter_map(body_part).collect())
+}
+
+/// One part of a call's ACP content as the stream shows it: a diff, or a
+/// content block of text. `None` for anything else (an image, a terminal,
+/// a kind newer than this driver), which the stream has no way to show.
+fn body_part(part: &Value) -> Option<ToolBody> {
+    match part.get("type").and_then(Value::as_str) {
+        Some("diff") => Some(ToolBody::Diff {
+            path: part.get("path")?.as_str()?.to_string(),
+            old_text: part
+                .get("oldText")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            new_text: part
+                .get("newText")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        }),
+        Some("content") => part
+            .get("content")
+            .and_then(content_text)
+            .map(|text| ToolBody::Text { text }),
+        _ => None,
+    }
+}
+
+/// The fields of a call's action one agent message gave (a `tool_call`, a
+/// `tool_call_update`, a permission request's `toolCall`), each exactly as
+/// given. A field the message left out is `None`, which keeps what the
+/// call had, where an empty list it gave replaces it (ACP's update rule).
+/// Only the display fields ACP defines (`title`, `content`, `locations`)
+/// count. `rawInput`, whose shape is the agent's own and cannot be shown
+/// faithfully, and `_meta` never do.
+struct Supplied {
+    title: Option<String>,
+    locations: Option<Vec<KeptLocation>>,
+    body: Option<Vec<KeptPart>>,
+}
+
+impl Supplied {
+    /// A message that gave none of the fields: what [`drawer_update`]
+    /// compares against when there is no kept action to compare with.
+    const NOTHING: Supplied = Supplied {
+        title: None,
+        locations: None,
+        body: None,
+    };
+
+    /// What `fields` gives, or `None` when a field it gives cannot be held
+    /// whole: a path the stream cannot carry, a content part it cannot
+    /// show, or more locations or parts than its list bound. Such a field
+    /// is never kept in part, since a permission request would then show
+    /// part of what the user approves. A diff is kept without the
+    /// byte-identical lines around its change that a viewer does not draw
+    /// ([`diff_as_drawn`], R-BGGMT): every line that differs in any byte
+    /// stays, and the viewer draws it as it would the whole texts.
+    fn of(fields: &ToolCallFields) -> Option<Self> {
+        let locations = match &fields.locations {
+            None => None,
+            Some(locations) if locations.len() > DIRECT_AGENT_MAX_LIST => return None,
+            Some(locations) => Some(
+                locations
+                    .iter()
+                    .map(|location| {
+                        Some(KeptLocation {
+                            path: wire_path(&location.path)?,
+                            line: location.line,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?,
+            ),
+        };
+        let body = match &fields.content {
+            None => None,
+            Some(content) if content.len() > DIRECT_AGENT_MAX_LIST => return None,
+            Some(content) => Some(
+                content
+                    .iter()
+                    .map(|part| match body_part(part)? {
+                        ToolBody::Diff {
+                            path,
+                            old_text,
+                            new_text,
+                        } => {
+                            // Agents commonly send a whole file on both
+                            // sides. The viewer draws only the changed lines,
+                            // so the identical lines around them are dropped:
+                            // a one-line edit to a large file then fits the
+                            // pending budget, and what the viewer draws is
+                            // exactly what it would draw from the whole file
+                            // (`diff_as_drawn`, R-BGGMT).
+                            let (old_text, new_text) =
+                                diff_as_drawn(old_text.as_deref(), &new_text);
+                            Some(KeptPart::Diff {
+                                path: wire_path(&path)?,
+                                old_text,
+                                new_text,
+                            })
+                        }
+                        ToolBody::Text { text } => Some(KeptPart::Text { text }),
+                    })
+                    .collect::<Option<Vec<_>>>()?,
+            ),
+        };
+        Some(Supplied {
+            title: fields.title.clone(),
+            locations,
+            body,
         })
-        .collect();
-    fit_body(parts)
+    }
+}
+
+impl CallAction {
+    /// `base` with each field `supplied` gives in its place. With no `base`
+    /// (a call whose action is not known), only a message that gives every
+    /// field makes one known: a field taken from nowhere would be shown as
+    /// empty when the agent had reported something there.
+    fn merged(base: Option<&CallAction>, supplied: &Supplied) -> Option<CallAction> {
+        let (title, locations, body) = match base {
+            Some(base) => (
+                supplied.title.clone().or_else(|| base.title.clone()),
+                supplied
+                    .locations
+                    .clone()
+                    .unwrap_or_else(|| base.details.locations.clone()),
+                supplied
+                    .body
+                    .clone()
+                    .unwrap_or_else(|| base.details.body.clone()),
+            ),
+            None => (
+                Some(supplied.title.clone()?),
+                supplied.locations.clone()?,
+                supplied.body.clone()?,
+            ),
+        };
+        let mut action = CallAction {
+            title,
+            details: Details { locations, body },
+            bytes: 0,
+        };
+        action.measure();
+        Some(action)
+    }
+
+    /// Record its encoded size ([`CallAction::bytes`]).
+    fn measure(&mut self) {
+        self.bytes = serde_json::to_vec(self).map_or(usize::MAX, |bytes| bytes.len());
+    }
+}
+
+impl Details {
+    /// The locations as the stream carries them.
+    fn locations(&self) -> Vec<ToolLocation> {
+        self.locations
+            .iter()
+            .map(|location| ToolLocation {
+                path: location.path.clone(),
+                line: location.line,
+            })
+            .collect()
+    }
+
+    /// The body as the stream carries it.
+    fn body(&self) -> Vec<ToolBody> {
+        self.body
+            .iter()
+            .map(|part| match part {
+                KeptPart::Diff {
+                    path,
+                    old_text,
+                    new_text,
+                } => ToolBody::Diff {
+                    path: path.clone(),
+                    old_text: old_text.clone(),
+                    new_text: new_text.clone(),
+                },
+                KeptPart::Text { text } => ToolBody::Text { text: text.clone() },
+            })
+            .collect()
+    }
+}
+
+/// The drawer's update for what an agent message gave about a running
+/// call's title, paths and content, cut to the transcript's bounds as every
+/// drawer is; `None` when it gave none of them. A field left out is left
+/// out of the update too, which keeps what the drawer shows. With the
+/// call's kept action as `base`, a field the message gave that equals it
+/// as the driver keeps it (`supplied`, [`Supplied::of`] the same message)
+/// is left out as well: a permission request repeating its call's title is
+/// no news for the drawer. The driver keeps a diff without the identical
+/// lines around its change ([`diff_as_drawn`], R-BGGMT), so a diff whose
+/// whole texts changed only in lines nobody is shown counts as equal too,
+/// and the drawer keeps the older whole texts: it draws the same lines, but
+/// must not be read as holding the agent's latest whole text.
+fn drawer_update(
+    id: String,
+    fields: &ToolCallFields,
+    base: Option<&CallAction>,
+    supplied: &Supplied,
+) -> Option<DirectAgentOutput> {
+    let unchanged = |same: bool| base.is_some() && same;
+    let title = fields
+        .title
+        .as_deref()
+        .filter(|_| {
+            !unchanged(base.and_then(|base| base.title.as_ref()) == supplied.title.as_ref())
+        })
+        .map(clamp_label);
+    let locations = fields
+        .locations
+        .as_ref()
+        .filter(|_| {
+            !unchanged(base.map(|base| &base.details.locations) == supplied.locations.as_ref())
+        })
+        .map(|locations| tool_locations(locations));
+    let body = fields
+        .content
+        .as_ref()
+        .filter(|_| !unchanged(base.map(|base| &base.details.body) == supplied.body.as_ref()))
+        .map(|content| tool_body(content));
+    (title.is_some() || locations.is_some() || body.is_some()).then_some(
+        DirectAgentOutput::ToolCallUpdated {
+            id,
+            title,
+            locations,
+            body,
+        },
+    )
+}
+
+/// Whether answering with an option of ACP kind `kind` lets the agent go
+/// ahead: every kind but the two that refuse, as [`permission_request`]
+/// shows any kind it does not know as a plain allow.
+fn approves(kind: &str) -> bool {
+    !matches!(kind, "reject_once" | "reject_always")
 }
 
 fn plan_entries(entries: &[Value]) -> Vec<PlanEntry> {

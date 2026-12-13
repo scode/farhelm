@@ -3084,8 +3084,10 @@ impl DirectAgentView {
         self.gutter_tone()
     }
 
-    /// Pin the oldest waiting request above the editor (R-N40W8). Its title alone can wrap past the bottom
-    /// of the pane. Scroll it together with the whole call, keeping the answers and their keys in reach.
+    /// Pin the oldest waiting request above the editor (R-N40W8), showing the action exactly as the request carries
+    /// it: its title, paths and body, never the call's drawer, whose copy may be cut, trimmed away or describe the
+    /// call before the request changed it (R-2G0T3). Its title alone can wrap past the bottom of the pane. Scroll it
+    /// together with the whole action, keeping the answers and their keys in reach.
     /// Record the request as drawn, which the keys act on (see "Answering by key").
     fn ask_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Some(ask) = self.transcript.ask().cloned() else {
@@ -3134,12 +3136,7 @@ impl DirectAgentView {
                 .flex_none()
                 .into_any_element()
             });
-        let details = ask
-            .tool_call
-            .as_deref()
-            .and_then(|id| self.transcript.tool_call(id))
-            .map(detail_rows)
-            .unwrap_or_default()
+        let details = detail_rows(&ask)
             .into_iter()
             .enumerate()
             .map(|(index, row)| {
@@ -3147,7 +3144,7 @@ impl DirectAgentView {
                     row.mark.glyph(),
                     row.indented,
                     tone_color(row.tone),
-                    // The ask bar's copy of the tool call's details is not the transcript: its rows are drawn without
+                    // The ask bar's details are the request's own, not the transcript's: its rows are drawn without
                     // links, which only the transcript's rows follow.
                     sentence(ElementId::named_usize(ASK_DETAILS_ID, index), index, &row).0,
                     None,

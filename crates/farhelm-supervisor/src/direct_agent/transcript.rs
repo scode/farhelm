@@ -30,7 +30,7 @@ use std::collections::VecDeque;
 use farhelm_proto::direct_agent::{
     DIRECT_AGENT_MAX_ID_BYTES, DIRECT_AGENT_MAX_LABEL_BYTES, DIRECT_AGENT_MAX_OUTPUT_MESSAGE,
     DIRECT_AGENT_MAX_PATH_BYTES, DIRECT_AGENT_MAX_SNAPSHOT_EVENTS, DirectAgentOutput,
-    DirectAgentSnapshot, ToolBody, ToolLocation,
+    DirectAgentSnapshot, PermissionRequest, ToolBody, ToolLocation,
 };
 use sha2::Digest as _;
 
@@ -270,6 +270,20 @@ pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
                 outcome,
                 body: body.map(shrink_body),
             }]
+        }
+        // A request's whole action is up to the pending requests' budget,
+        // past this bound. Viewers live get it whole, and every snapshot
+        // lists the requests still waiting whole beside the transcript
+        // (`super::runtime`'s `emit`, R-2G0T3), so the transcript's copy is
+        // only the record of what was asked: its title is cut and its
+        // details left out, as nothing shows them from there.
+        DirectAgentOutput::PermissionRequested(request) => {
+            vec![DirectAgentOutput::PermissionRequested(PermissionRequest {
+                title: clamp_text(&request.title, chunk),
+                locations: Vec::new(),
+                body: Vec::new(),
+                ..request
+            })]
         }
         // Everything else is bounded by its parts' own bounds, which the
         // drivers apply when they build it.
@@ -718,6 +732,8 @@ mod tests {
             request_id: format!("p{index}"),
             tool_call: Some(id(format!("t{index}"))),
             title: label(),
+            locations: Vec::new(),
+            body: Vec::new(),
             options: (0..options)
                 .map(|option| PermissionOption {
                     id: format!("o{option}"),

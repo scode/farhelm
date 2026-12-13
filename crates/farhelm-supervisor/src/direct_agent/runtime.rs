@@ -1300,9 +1300,21 @@ impl Core {
         if self.direct_agent_phase() != DirectAgentPhase::Ready {
             self.note_phase();
         }
+        // A permission request goes to viewers whole, with the action it asks
+        // about, even past the event bound the transcript keeps its copy to
+        // (`fit_event`): the ask bar shows what the user approves from the
+        // request alone (R-2G0T3), and the pending budget already keeps it
+        // within the stream's bound. Every other event goes live as kept.
+        let whole =
+            matches!(event, DirectAgentOutput::PermissionRequested(_)).then(|| event.clone());
         for part in fit_event(event) {
             self.transcript.push(part.clone());
-            self.fresh.push(part);
+            if whole.is_none() {
+                self.fresh.push(part);
+            }
+        }
+        if let Some(whole) = whole {
+            self.fresh.push(whole);
         }
         self.dirty = true;
     }

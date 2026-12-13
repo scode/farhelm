@@ -191,6 +191,15 @@ the agent named alike can still fold together. Caveat: if the session's host dro
 Farhelm's supervisor was down or far behind, a command can come back with its drawer folded or opened as you left another command, or
 with your choice for it reset; permission questions still show the right command's details.
 
+Its second PR makes a permission question show the whole action it asks about, exactly as the agent asked: a long
+command in full, every file path, and every changed line of a diff, even in a large file, also after you reconnect or
+Farhelm's supervisor restarts. If the agent changes the command while the question waits, the question keeps showing
+what it asked, and the change shows in the command's details in the transcript. A question Farhelm cannot show in full
+(one whose changed lines or text are too large, or with content the app cannot display, such as an image) is turned down
+with a warning naming why, instead of shown in part. Caveat: a question that was already waiting when Farhelm was
+updated shows its title alone and offers only its deny choices (if the agent offered none, any choice turns it down),
+since its details were not kept.
+
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.
 

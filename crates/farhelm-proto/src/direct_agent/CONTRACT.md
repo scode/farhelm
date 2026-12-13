@@ -1,5 +1,5 @@
 +++
-summary = "Direct-agent stream format: how a directly integrated agent's session reaches its viewer as protocol-neutral events and what the viewer sends back; 't'-tagged JSON in both directions, decode bounds, the prompt size bound, attachments as host paths."
+summary = "Direct-agent stream format: how a directly integrated agent's session reaches its viewer as protocol-neutral events and what the viewer sends back; 't'-tagged JSON in both directions, decode bounds, the prompt size bound, attachments as host paths, how a viewer draws a diff."
 depends = ["crates/farhelm-proto", "crates/farhelm-proto/src/grid"]
 implements = ["checkouts","direct-agents","security","session-view","sessions-restart"]
 
@@ -11,12 +11,12 @@ reason = "module file beside its directory"
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "R-6A50T names the run a snapshot shows and that input on the attachment reaches only that run, since the app binds its waiting prompts to it, and R-5B6V2 names both exceptions to one id per call (calls an older checkpoint format wrote, and accepted cases after lost output), since a viewer keys folds and the ask bar's lookup by id alone. That puts the summary just over 2.5 KB."
+reason = "R-6A50T names the run a snapshot shows and that input on the attachment reaches only that run, since the app binds its waiting prompts to it, and that each pending permission request comes with its action; R-5B6V2 names both exceptions to one id per call (calls an older checkpoint format wrote, and accepted cases after lost output), since a viewer keys folds and the ask bar's lookup by id alone; and R-BGGMT's line is a boundary invariant between the supervisor and the desktop that must reach a change on either side. Meaning-keeping trims were spent; that puts the summary past 2.5 KB."
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "R-5B6V2's detail states each accepted case in which lost output can give a call a new id or a shared one, and R-6A50T's the run a snapshot names and what a viewer may rely on across a reattachment; together they take the file just over 15 KB."
+reason = "R-5B6V2's detail states each accepted case in which lost output can give a call a new id or a shared one; R-6A50T's the run a snapshot names, what a viewer may rely on across a reattachment, and the action each pending request carries; and R-BGGMT (how a viewer draws a diff, which the supervisor's reduction of a permission request's diff relies on) the version-skew and byte-exactness terms it needs. Its home is here because both the supervisor and the desktop depend on this module, and splitting the stream's rules would need a new submodule; together they take the file past 15 KB after meaning-keeping trims were spent."
 +++
 
 # Direct-agent streams
@@ -44,11 +44,15 @@ than a grid is R-HJEGZ.
   protocol version, like the grid's (R-D8EV6).
 - R-6A50T: An attach's catch-up is one snapshot of the session's run (the same across reattachments, a supervisor
   restart included, and another for any replacement; `unknown` matches none; input sent on the attachment reaches only
-  that run), phase, state and most recent transcript, then live events with nothing replayed between; a snapshot never
-  nests another or a phase change, which is live only; held prompts appear in it until sent or discarded (reattach on
-  discard in detail), a prompt's `UserPrompt` comes when it goes to the agent and is directly followed by its turn's
-  `TurnStarted`, a prompt the step that makes the agent ready sends comes with its `TurnStarted` before the move to
-  ready, and a load's replayed prompts come while starting with no turn (detail).
+  that run), phase, state and most recent transcript, then live events, nothing replayed between; each pending
+  permission request comes with its action, independent of the transcript; a snapshot never nests another or a phase
+  change (live only); held prompts appear until sent or discarded (reattach on discard in detail), a prompt's
+  `UserPrompt` comes when it goes to the agent, directly followed by its turn's `TurnStarted`, one the step making the
+  agent ready sends comes with its `TurnStarted` before the move to ready, and a load's replayed prompts come while
+  starting with no turn (detail).
+- R-BGGMT: A viewer draws a diff as its changed lines alone, with no context lines or line numbers; a permission
+  request's diff drops only lines identical to the byte around its change, keeping what the viewer needs to draw the
+  same (R-2G0T3). Changing either side bumps the protocol (detail).
 
 **Decoding and bounds**
 
@@ -56,7 +60,7 @@ than a grid is R-HJEGZ.
   every identifier, label and list bounded (and a permission request offers at least one option); identifiers refuse
   control characters.
 - R-7KWMV: An output message is at most 1 MiB and an input message at most 64 KiB; an encoded prompt is held to 60 KiB,
-  strictly below the input ceiling (R-4DZA6), and the composer and the supervisor both enforce that bound.
+  strictly below the input ceiling (R-4DZA6), by the composer and the supervisor both.
 - R-MQ6EB: A prompt's attachments are at most 32 absolute host paths of at most 4096 bytes without control characters
   (the app sends upload paths; nothing checks that), never file contents.
 
@@ -81,9 +85,8 @@ which step of which protocol makes each move is the supervisor's (R-ZE9PQ).
 
 A Restart's line between the carried transcript and the new run is an information notice whose text is the stream's
 shared constant (`RESTART_SEPARATOR`), not an event of its own, so a viewer finds where the current run starts by that
-text. The supervisor writes it, and reads it too, to keep the current run's checkout notices when a load's replay
-replaces the transcript (R-A6JEC); a viewer reads it from the same constant. It is kept in checkpoints, so changing the
-text would leave earlier runs' lines unrecognized.
+text. The supervisor writes it, and reads it to keep the current run's checkout notices across a load's replay
+(R-A6JEC). It is kept in checkpoints, so changing the text would leave earlier runs' lines unrecognized.
 
 The inputs are what the user does in the direct surface: send a prompt, cancel the turn, answer a permission request,
 change the mode or a configuration option, and discard waiting prompts and ask for a fresh conversation on the running
@@ -99,20 +102,18 @@ test:crates/farhelm-proto/src/direct_agent/tests.rs::json_shape_is_pinned, revie
 
 ### R-5B6V2: A tool call's ID
 
-One `id`, one call. The supervisor mints each tool call's `id`; the agent's own tool call ID only matches its later
-messages to the call and never reaches the stream. Each run mints under a tag no other run of the session uses, and a
-`/clear` does not restart its count, so no two calls get one `id` within a session, across a `/clear` (R-BWGME) and a
-Restart's separator (R-MG4R6), even when the agent gives a later call the ID of one that ended or a new run's agent
-numbers its calls as the earlier run did. Lost output keeps this, with accepted cases. A supervisor can stop before
-checkpointing output viewers saw, and the host's journal then drop it (R-G7KCV): every adoption from that checkpoint
-through the same gap shows the same `id`s, none of them a lost call's. The accepted cases all need both such a stop and
-such a drop, from an agent writing more than the journal holds while no supervisor reads it or the reader lags that far:
+The supervisor mints each tool call's `id`; the agent's own tool call ID only matches its later messages to the call and
+never reaches the stream. Each run mints under a tag no other run of the session uses, and a `/clear` (R-BWGME) does not
+restart its count, so no two calls of a session share an `id`, across a `/clear` and a Restart's separator (R-MG4R6),
+even when the agent reuses an ended call's ID or a new run's agent numbers its calls as the earlier run did. Lost output
+keeps this, with accepted cases. A supervisor can stop before checkpointing output viewers saw, and the host's journal
+then drop it (R-G7KCV): every adoption from that checkpoint through the same gap shows the same `id`s, none of them a
+lost call's. Each accepted case needs both, from an agent writing more than the journal holds while no supervisor reads
+it or the reader lags that far:
 
 - An adoption can give a call the `id` a viewer saw on another call an earlier supervisor of the same run showed but
   never checkpointed; a fold choice kept for that `id` lands on it.
 - A call viewers saw before the stop, its start still in the journal, can show under a new `id`, its fold choice reset.
-
-Neither reaches the ask bar, whose request names a call of the adopted run.
 
 A viewer keys per-call state, such as a fold, by the `id` alone.
 
@@ -123,9 +124,9 @@ joins, and one about a call that already ended names a call of its own. Checkpoi
 and the run's count (R-AE47K).
 
 One exception: calls a supervisor from before checkpoint format 3 wrote. Its transcripts and checkpoints show calls
-under the IDs their agent gave them, so those calls can share an `id` with each other, and one whose agent gave it an ID
-shaped like those the adopting supervisor mints can share it with a call minted after the adoption. A call such a
-checkpoint left running keeps its `id` once adopted (R-AE47K, which also states the gaps in that).
+under the IDs their agent gave them, so those calls can share an `id` with each other, and one whose agent ID is shaped
+like a minted one can share it with a call minted after the adoption. A call such a checkpoint left running keeps its
+`id` once adopted (R-AE47K, which also states the gaps in that).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::tool_ids_keep_pass_throughs_apart_from_digests,
@@ -167,11 +168,13 @@ The run is the same value a direct Error carries as its failed run (R-399SH), or
 name it, which a receiver never takes for the same run as anything, another `unknown` included. Input sent on an
 attachment reaches only the run its snapshot named: the supervisor ends an attachment whose runtime re-adopts a host or
 is replaced, so a viewer that matched the run at attach need not check it again for each send. It holds the session's
-phase (R-MG4R6), the advertised modes and choices, the plan, the turn in progress, every pending permission request, the
-prompts the supervisor still holds, and the most recent transcript that fits, with a flag when earlier events were
-dropped. It holds these within the output bound (R-7KWMV); what gives way first is the supervisor's (R-ZE9PQ). The phase
-is required: a viewer has no safe default for it. Every other event but a phase change can appear in its transcript, so
-a viewer renders replayed and live events alike.
+phase (R-MG4R6), the advertised modes and choices, the plan, the turn in progress, every pending permission request with
+its exact current action independent of the retained transcript, withholding approval if an older checkpoint cannot
+establish it (title alone, answered only as a refusal: R-2G0T3), the prompts the supervisor still holds, and the most
+recent transcript that fits, with a flag when earlier events were dropped. It holds these within the output bound
+(R-7KWMV); what gives way first is the supervisor's (R-ZE9PQ). The phase is required: a viewer has no safe default for
+it. Every other event but a phase change can appear in its transcript, so a viewer renders replayed and live events
+alike.
 
 A phase change is live only. It tells a viewer that the phase changed since the snapshot or the change before it; in a
 transcript, replayed after the snapshot's own phase, it would set a stale one. A snapshot whose transcript holds one is
@@ -179,17 +182,17 @@ refused as one nesting a snapshot is.
 
 A prompt's `UserPrompt` comes when the prompt goes to the agent, directly followed by its turn's `TurnStarted`, with no
 event between them; a held prompt is visible only in a snapshot's held prompts and leaves without a `UserPrompt` if
-discarded. A viewer whose prompt's fate a reconnect cut off therefore finds it either in the transcript or among the
-held prompts, and calls it unsent only when it is in neither (R-PXT0D). If a clear followed that send and neither shows
-it, its fate stays uncertain (R-A70GF). A discard refreshes the snapshot without a delivery event.
+discarded. A viewer whose prompt's fate a reconnect cut off therefore finds it in the transcript or among the held
+prompts, and calls it unsent only when it is in neither (R-PXT0D). If a clear followed that send and neither shows it,
+its fate stays uncertain (R-A70GF). A discard refreshes the snapshot without a delivery event.
 
 A `session/load` replay (R-TK73X) carries the conversation's earlier prompts as `UserPrompt` events too, with no
 `TurnStarted` after them, and runs only while the phase is starting. No prompt goes to the agent before it is ready
 (R-MG4R6), but the step that makes it ready can send some (a launch's initial prompt, and prompts held while it
 started), and the move to ready is told after that step's own events (R-ZE9PQ): each such prompt and its `TurnStarted`
 come while the phase still reads starting, and a prompt sent in any later step comes after the move to ready. A viewer
-therefore reads a `UserPrompt` that comes while the agent starts as history unless the very next event is its
-`TurnStarted`, and knows of the turn that runs by the time it reads ready.
+therefore reads a `UserPrompt` that comes while the agent starts as history unless the next event is its `TurnStarted`,
+and knows of the turn that runs by the time it reads ready.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_is_flat_and_bounded,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
@@ -201,7 +204,28 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_replayed_prompt_while_s
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_launch_turn_before_ready_holds_the_queue_until_it_ends,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ready_cue_shows_after_a_loads_replay,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_snapshot_run_is_pinned_and_required,
-test:crates/farhelm/tests/e2e/direct_agents.rs::a_snapshot_names_its_run_through_reattaches_and_a_new_one_after_restart
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_snapshot_names_its_run_through_reattaches_and_a_new_one_after_restart,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::a_permission_requests_action_is_pinned_and_bounded
+
+### R-BGGMT: How a diff is drawn
+
+A viewer draws a `ToolBody::Diff` as its changed lines alone: those between the lines its old and new text share at the
+start and at the end (`diff_common_lines`); a new file (no `old_text`) is all added lines. The supervisor sends a
+permission request's diff without the lines around its change that are identical to the byte, line breaks included
+(`diff_as_drawn`), so a small edit to a large file fits the pending budget: every line that differs in any byte stays,
+as the agent wrote it. It keeps the identical lines the viewer's comparison needs to draw what the whole texts would
+draw, and one beside a pure insertion or deletion; a new file is sent whole. That the desktop compares lines as laid out
+(`layout_lines`), drawing a change of only a tab against spaces or a line ending as none, is its own behavior, not this
+rule; the request still carries such a change. Drawing more of a diff (context, line numbers) would make the ask bar
+show less than the agent asked about. A supervisor and a desktop of other builds meet at one protocol version (R-AF6SM),
+so changing the drawing or the reduction bumps the protocol (R-BHMV9).
+
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::a_diff_reduced_to_what_is_drawn_draws_the_same,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::a_small_edit_to_a_large_file_reduces_to_the_changed_lines,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::a_change_only_in_layout_stays_in_the_reduced_diff,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_ask_bar_draws_a_reduced_diff_as_the_whole_one,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_small_edit_to_a_large_file_is_asked_about_and_a_large_one_is_not,
+review
 
 ### R-77XBE: Hardened decode
 
@@ -224,8 +248,7 @@ test:crates/farhelm-proto/src/direct_agent/tests.rs::decode_holds_prompts_to_the
 
 ### R-MQ6EB: Attachments
 
-Each path is absolute, at most 4096 bytes, and holds no NUL or control character. Decoding checks only that shape.
-Nothing checks that a path came from the upload pipeline: the supervisor passes every path to the agent, because it
-trusts its owning helm (R-BN9KY).
+Decoding checks only the shape the summary states. Nothing checks that a path came from the upload pipeline: the
+supervisor passes every path to the agent, because it trusts its owning helm (R-BN9KY).
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::attachments_are_host_paths
