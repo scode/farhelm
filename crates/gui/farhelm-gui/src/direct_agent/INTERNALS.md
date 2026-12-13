@@ -346,30 +346,40 @@ command list and a value command's choices are one menu that changes in place, n
 listed as the agent's own row after the built-ins.
 
 While it is open, Up and Down move its highlight before the prompt history sees them, plain Tab completes the
-highlighted row with the caret after it, in the agent's parts' escaped spelling (sending reads it back to the raw value,
-R-TVR0D), and Enter or a click runs it. A choice the typed filter names exactly is highlighted ahead of the active one,
-by the precedence Enter with the menu closed also uses, so the choice Tab completed is the one sent. The highlight is
-held by the row's identity, never its index: the agent changing its rows never moves it to another; a completed choice
-stays the pick until the next edit or arrow. A completed agent command keeps its identity across Tab and Enter until its
-name is edited or another row is completed or chosen with the arrows, also after the menu closes (most such completions
-close it, and Escape closes the rest): arguments typed after the name keep it, and with only whitespace after the name
-Enter sends what a click on that command sends (save for the `model` and `effort` case below). It is kept with the draft
-when the view is made again (R-F8PMQ), and a menu that a later edit opens again over the intact name (Backspace over the
-space Tab added) has that command's row picked. A space or value typed after an agent command named `model` or `effort`
-ends the identity, since the draft is then one of Farhelm's own choice queries, whose menu owns it whether or not it is
-drawn; a command whose own name is already such a query (`model x`) keeps it. Once the picked row is withdrawn nothing
-is highlighted, and Enter reads the typed text as with the menu closed. Two exceptions apply to both withdrawn and
-hidden picks. Enter refuses the agent's `/clear` even if the draft is still a partial filter like `/cl`. It also refuses
-to run Farhelm's `/clear` in place of any other pick (for example, `/clear` typed and the agent's `/clearer` picked, or
-the agent's `clear ` completed as `/clear  ` and then withdrawn). Keep the draft, chips and queue intact and ask the
-user to choose again. The refusal ends when the pick is shown again or the user edits, chooses another row or dismisses
-the menu, except that for a completed agent command it lasts until the agent advertises it again, its name is edited or
-another row is chosen.
+highlighted row with the caret after it, in the agent's parts' escaped spelling, and Enter or a click runs it. Sending
+reads a command's name back to the raw value only while the name Farhelm inserted for the chosen command is intact and
+the agent still advertises it; typed or pasted lookalikes stay literal (R-TVR0D, R-P8XKC). A choice is matched by its
+escaped ID as well as its raw one. A choice the typed filter names exactly is highlighted ahead of the active one, by
+the precedence Enter with the menu closed also uses, so the choice Tab completed is the one sent. The highlight is held
+by the row's identity, never its index: the agent changing its rows never moves it to another; a completed choice stays
+the pick until the next edit or arrow. A completed agent command keeps its identity across Tab and Enter until its name
+is edited or another row is completed or chosen with the arrows, also after the menu closes (most such completions close
+it, and Escape closes the rest): arguments typed after the name keep it, and with only whitespace after the name Enter
+sends what a click on that command sends (save for the `model` and `effort` case below). For a name the escaping
+changed, a paste that lands in the name, or whose text the editor reads in time and repeats the name's escaped spelling
+anywhere in the draft, also ends the identity, even one that leaves the text as it was, since the editor reports only
+its active selection and pasted text must go out as written (R-3K9DF); a paste after the name that does not repeat it
+keeps it, as typing does. A name the escaping leaves as it is reads back to itself, so a paste never ends its identity
+unless it edits the name. It is kept with the draft when the view is made again (R-F8PMQ), and a menu that a later edit
+opens again over the intact name (Backspace over the space Tab added) has that command's row picked. A space or value
+typed after an agent command named `model` or `effort` ends the identity, since the draft is then one of Farhelm's own
+choice queries, whose menu owns it whether or not it is drawn; a command whose own name is already such a query
+(`model x`) keeps it. Once the picked row is withdrawn nothing is highlighted, and Enter reads the typed text as with
+the menu closed. Two exceptions apply to both withdrawn and hidden picks. Enter refuses the agent's `/clear` even if the
+draft is still a partial filter like `/cl`. It also refuses to run Farhelm's `/clear` in place of any other pick (for
+example, `/clear` typed and the agent's `/clearer` picked, or the agent's `clear ` completed as `/clear  ` and then
+withdrawn). Keep the draft, chips and queue intact and ask the user to choose again. The refusal ends when the pick is
+shown again or the user edits, chooses another row or dismisses the menu, except that for a completed agent command it
+lasts until the agent advertises it again, its name is edited or another row is chosen.
 
 A history walk and a prompt put back after a reattach show a leading `/word` that holds an invisible or
-direction-changing character escaped, as Tab writes a command's name, whether or not the agent still advertises it; an
-entry already in that spelling stays as it is, since escaping is not idempotent. Escape records a dismissal that holds
-until the next edit; the draft is not empty, so it never drops a queued prompt or cancels the turn (R-DBDAA).
+direction-changing character escaped, as Tab writes a command's name, whether or not the agent still advertises it, and
+that name, kept intact, is read back to the raw value when sent while the agent advertises it, as a name Tab inserted
+is; an entry already in that spelling stays as it is, since escaping is not idempotent, and is read back to the raw
+value when sent only when it is a draft cleared with Ctrl+C whose name Farhelm wrote (Tab, a history walk or a
+put-back). Two entries that look the same but differ in that (a prompt sent with the raw name and one typed as its
+literal notation) are kept apart, each sent as it was. Escape records a dismissal that holds until the next edit; the
+draft is not empty, so it never drops a queued prompt or cancels the turn (R-DBDAA).
 
 A built-in (`/clear`, `/model <choice>`, `/effort <choice>`) runs only while the surface is live and connected (not
 ended, failed, lost or inert) and the agent is ready, and is never queued as a prompt is: while it is not, the draft
@@ -417,8 +427,15 @@ test:tests.rs::a_view_made_again_keeps_what_tab_completed,
 test:tests.rs::a_value_typed_after_an_agent_model_command_belongs_to_farhelms_choices,
 test:tests.rs::a_menu_reopened_over_a_completed_agent_command_keeps_it_picked,
 test:tests.rs::a_hidden_menu_reopened_over_a_completed_agent_clear_refuses_until_dismissed,
+test:tests.rs::a_pasted_argument_never_ends_the_pick_of_a_plainly_named_agent_command,
+test:tests.rs::an_unreadable_paste_over_a_plain_agent_command_keeps_the_pick,
 test:tests.rs::an_agent_command_named_like_a_choice_keeps_what_tab_completed,
-test:tests.rs::a_view_made_again_forgets_a_completion_the_user_replaced
+test:tests.rs::a_view_made_again_forgets_a_completion_the_user_replaced,
+test:tests.rs::typed_or_pasted_text_naming_an_agent_command_goes_out_as_written,
+test:tests.rs::a_recalled_literal_prompt_never_takes_a_lookalikes_raw_name,
+test:tests.rs::a_paste_over_a_completed_agent_command_goes_out_as_written,
+test:tests.rs::a_paste_ends_a_written_names_record_only_inside_the_name_or_spelling_it,
+test:tests.rs::a_paste_the_editor_cannot_read_yet_still_ends_a_written_names_record
 
 ### R-K1HWE: Where the answer keys are read
 
@@ -504,13 +521,15 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agent_sessions_r
 ### R-F8PMQ: The draft outlives the view, not the UI session
 
 Every edit, and every change the surface makes itself (`set_text` reports none), writes the draft and chips to
-`drafts::PromptDrafts` under the current UI session, with the agent command Tab completed in it while its name is intact
-(R-51AQN); the editor is seeded from it when made. A reset makes a new UI session, which finds nothing (R-PFA82). A
-history walk shows entries without touching the kept draft, so leaving the walk restores what the user had typed.
+`drafts::PromptDrafts` under the current UI session, with the agent command name Farhelm wrote into it (Tab's
+completion, or a prompt put back) while that name is intact (R-51AQN); the editor is seeded from it when made. A reset
+makes a new UI session, which finds nothing (R-PFA82). A history walk shows entries without touching the kept draft, so
+leaving the walk restores what the user had typed.
 
 enforced_by: test:tests.rs::up_and_down_walk_the_prompt_history_back_to_the_draft,
 test:tests.rs::a_remounted_view_opens_on_the_kept_draft, test:tests.rs::a_view_made_again_keeps_what_tab_completed,
-test:tests.rs::a_view_made_again_forgets_a_completion_the_user_replaced
+test:tests.rs::a_view_made_again_forgets_a_completion_the_user_replaced,
+test:tests.rs::a_paste_over_a_walked_entry_ends_the_walk_as_an_edit_does
 
 ### R-NZ6AQ: A copy is the drawn text
 

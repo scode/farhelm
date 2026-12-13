@@ -398,6 +398,18 @@ impl TextInputState {
         }
     }
 
+    /// The active selection as a UTF-8 byte range of [`Self::text`], empty at the caret. Read before an edit lands
+    /// (a paste's handler, [`TextInput::on_paste`]), it says which part of the text the edit replaces, which the
+    /// text before and after cannot: pasting the very characters a selection holds leaves the text unchanged.
+    pub(crate) fn selected_range(&self, cx: &App) -> std::ops::Range<usize> {
+        match &self.0 {
+            Field::Line(input) => input.read(cx).selected_range(),
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
+                area.read(cx).selected_range()
+            }
+        }
+    }
+
     /// Whether an input method is composing in the field: it holds marked text the user has not committed yet. GPUI's
     /// key events do not say so, and a key that acts on an empty field (an agent composer's single-key answers) must
     /// not act on keys the input method is still turning into text.
@@ -724,7 +736,7 @@ type VerticalHandler = Rc<dyn Fn(Vertical, &mut Window, &mut App)>;
 type VerticalIfHandler = Rc<dyn Fn(Vertical, &mut Window, &mut App) -> bool>;
 
 /// What a field shows a paste's clipboard to first, which answers whether it took the paste ([`TextInput::on_paste`]).
-type PasteHandler = Rc<dyn Fn(&ClipboardItem, &mut Window, &mut App) -> bool>;
+type PasteHandler = Rc<dyn Fn(Option<&ClipboardItem>, &mut Window, &mut App) -> bool>;
 
 /// Which arrow a field handed to its owner ([`TextInput::on_vertical`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -936,9 +948,14 @@ impl TextInput {
     /// Ctrl+V, and the Edit menu's Paste. A paste it answers `true` for stops there and inserts nothing; one it answers
     /// `false` for goes on to Kit. The clipboard is read synchronously, as Kit's own paste reads it, so the handler
     /// sees what Kit would insert. A read-only field takes no paste, so the handler is never asked there.
+    ///
+    /// The handler is asked with `None` when that synchronous read finds nothing. That is not always an empty
+    /// clipboard: on Wayland another application's clipboard can only be read asynchronously, and Kit then starts that
+    /// read itself and inserts whatever text it finds, after the handler has answered. Such a paste cannot be taken,
+    /// but its owner still learns that one is on its way, and where the selection is as it lands.
     pub(crate) fn on_paste(
         mut self,
-        handler: impl Fn(&ClipboardItem, &mut Window, &mut App) -> bool + 'static,
+        handler: impl Fn(Option<&ClipboardItem>, &mut Window, &mut App) -> bool + 'static,
     ) -> Self {
         self.on_paste = Some(Rc::new(handler));
         self
@@ -1157,10 +1174,9 @@ impl RenderOnce for TextInput {
         // only then.
         let wrapper = match self.on_paste.filter(|_| !self.state.2.get()) {
             Some(handler) => wrapper.capture_action(move |_: &input::Paste, window, cx| {
-                let Some(item) = cx.read_from_clipboard() else {
-                    return;
-                };
-                if handler(&item, window, cx) {
+                // Asked even when the read finds nothing, as Kit may still paste text it reads asynchronously.
+                let item = cx.read_from_clipboard();
+                if handler(item.as_ref(), window, cx) {
                     cx.stop_propagation();
                 }
             }),

@@ -219,3 +219,15 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   `slash-command-selection` plan, executing the triage decision on `trailing-slash-tab-clear.md` (Tab then Enter does
   what a click does); the `model`/`effort` carve-out and keeping the record with the draft are executor decisions within
   that scope.
+- 2026-12-13 (R-3K9DF, R-51AQN, R-P8XKC, R-F8PMQ): sending reads an agent command's escaped name back to the raw name
+  only through the record of a name Farhelm wrote into the editor (Tab's completion, or a prompt a history walk or a
+  reattach put back escaped), while that name is intact and the agent still advertises it; typed or pasted text in the
+  same spelling goes out exactly as written, and the prompt history keeps a sent raw name and the user's literal
+  notation for it apart even though they look the same. Before, any prompt whose first word matched an advertised
+  command's escaped spelling was read back (the 2026-12-11 entry), so pasting the escape notation sent a hidden
+  character the user never wrote. A choice is still matched by its escaped ID, since setting it sends no text. For a
+  name the escaping changed, a paste that lands in the name or repeats its escaped spelling anywhere in the draft ends
+  the record, because the editor reports only its active selection (a second cursor's paste is unseen); a plain name
+  reads back to itself, so a paste never ends its record unless it edits the name, which keeps Farhelm's `/clear` from
+  standing in for the agent's `clear `. Source: PR 2 of the `slash-command-selection` plan, executing the triage
+  decision on `trailing-slash-pasted-command.md`; the paste rules are executor decisions within that scope.

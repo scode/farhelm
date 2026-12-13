@@ -683,8 +683,11 @@ pub struct DirectAgentView {
     /// prompt drawn again keeps its snapshot, so streaming output never makes Escape wait for a frame; a change of the
     /// newest prompt, or the queue emptying, starts a new one.
     escape_frame: ActionFrame<Option<u64>>,
-    /// Drafts the user cleared with Ctrl+C, oldest first, for the prompt history.
-    cleared: Vec<String>,
+    /// Drafts the user cleared with Ctrl+C, oldest first, for the prompt history, each with the record of a command name
+    /// Farhelm wrote into it ([`slash::Completed`]: Tab's, or a recalled or put-back prompt's), if that name was still
+    /// intact: the cleared text is in the editor's escaped spelling, so without the record a recalled draft could only
+    /// go out as shown, never as the command the user picked.
+    cleared: Vec<(String, Option<slash::Completed>)>,
     /// The prompt history walk under way, if any.
     history: Option<Browse>,
     /// The waiting request as the ask bar drew it, which the answer keys and the option buttons act on. Released as
@@ -1762,12 +1765,12 @@ impl DirectAgentView {
         }
     }
 
-    /// Enter runs the visible choice; failing that, sends the agent command Tab completed while the draft still holds
-    /// its name ([`slash::Completed`]), as a click on its row would; failing that, reads the draft as a command or
-    /// prompt. Never substitute Farhelm's `/clear` for a different pick or submit the draft for a hidden or withdrawn
-    /// agent `/clear` (R-51AQN).
-    /// With no draft ([`Self::has_draft`]: neither text nor chips) Enter answers a waiting request with the option Up and
-    /// Down picked. Chips alone are a prompt, sent or queued like any other (R-P8XKC).
+    /// Enter runs the visible choice; failing that, sends the agent command whose name Farhelm wrote into the draft
+    /// (Tab's completion or a put-back prompt) while the draft still holds it ([`slash::Completed`]), as a click on its
+    /// row would; failing that, reads the draft as a command or prompt. Never substitute Farhelm's `/clear` for a
+    /// different pick or submit the draft for a hidden or withdrawn agent `/clear` (R-51AQN). With no draft
+    /// ([`Self::has_draft`]: neither text nor chips) Enter answers a waiting request with the option Up and Down
+    /// picked. Chips alone are a prompt, sent or queued like any other (R-P8XKC).
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(composer) = &self.composer else {
             return;
@@ -1786,10 +1789,11 @@ impl DirectAgentView {
         let selected = self
             .slash_shown_open(window, cx)
             .and_then(|shown| shown.selected().cloned());
-        // An agent command Tab completed is still the user's pick once the menu has closed over it, as most such
-        // completions close it: Enter sends it as a click on its row would, never as whatever the draft reads as
-        // when typed (R-51AQN, R-P8XKC). `follow_slash` already drops a record the draft no longer holds; checking
-        // again here keeps Enter honest should a change to the text ever reach it before that does.
+        // An agent command whose name Farhelm wrote (Tab's completion or a put-back prompt) is still the user's pick
+        // once the menu has closed over it, as most such completions close it: Enter sends it as a click on its row
+        // would, never as whatever the draft reads as when typed (R-51AQN, R-P8XKC). `follow_slash` already drops a
+        // record the draft no longer holds; checking again here keeps Enter honest should a change to the text ever
+        // reach it before that does.
         let completed = self
             .slash
             .completed
@@ -1949,7 +1953,13 @@ impl DirectAgentView {
             .map(|composer| composer.state.clone());
         match draft {
             Some(state) => {
-                self.cleared.push(state.text(cx).to_string());
+                let text = state.text(cx).to_string();
+                let completed = self
+                    .slash
+                    .completed
+                    .clone()
+                    .filter(|completed| completed.intact(&text));
+                self.cleared.push((text, completed));
                 state.set_text("", window, cx);
                 self.history = None;
                 self.keep_draft(cx);
@@ -2266,12 +2276,40 @@ impl DirectAgentView {
     }
 
     /// The prompt history, oldest first: the transcript's prompts, the drafts the user cleared, then the prompt on its
-    /// way and the queued ones, with a repeat right after itself shown once.
-    fn history_entries(&self) -> Vec<String> {
-        let mut entries: Vec<String> = self.transcript.prompts().map(str::to_owned).collect();
-        entries.extend(self.cleared.iter().cloned());
-        entries.extend(self.sending.iter().map(|sending| sending.text.clone()));
-        entries.extend(self.queued.iter().map(|queued| queued.text.clone()));
+    /// way and the queued ones, with a repeat right after itself shown once. Each entry is as the editor shows it, with
+    /// the record of a command name Farhelm wrote into it ([`slash::Completed`]), so that sending it again sends what it
+    /// meant: a cleared draft brings the record it had when cleared, and any other entry one for a leading name the
+    /// editor has to escape ([`slash::put_back`]). A repeat is one that matches in both: a raw name and the user's
+    /// literal notation for it look the same in the editor, and only the record says which of the two to send. So the
+    /// same prompt can show twice in a row when only its record's origin differs (a cleared draft Tab completed after
+    /// the same prompt sent); both send the same text.
+    fn history_entries(&self) -> Vec<(String, Option<slash::Completed>)> {
+        let mut entries: Vec<(String, Option<slash::Completed>)> =
+            self.transcript.prompts().map(slash::put_back).collect();
+        // A cleared draft is already in the editor's spelling where Farhelm wrote a name, and escaping it again would
+        // change it (the escaping is not idempotent); any other cleared draft is read as a prompt would be, so a raw
+        // invisible character pasted into it still comes back escaped.
+        entries.extend(
+            self.cleared
+                .iter()
+                .map(|(text, completed)| match completed {
+                    Some(completed) => (text.clone(), Some(completed.clone())),
+                    None => slash::put_back(text),
+                }),
+        );
+        entries.extend(
+            self.sending
+                .iter()
+                .map(|sending| slash::put_back(&sending.text)),
+        );
+        entries.extend(
+            self.queued
+                .iter()
+                .map(|queued| slash::put_back(&queued.text)),
+        );
+        // Text alone would merge a prompt sent with an agent's raw name into the user's literal notation for it right
+        // after it (or before it), and recalling one would then send the other's text: the hidden character for text
+        // the user typed as visible notation, or the reverse.
         entries.dedup();
         entries
     }
@@ -2304,11 +2342,12 @@ impl DirectAgentView {
             (Some(browse), false) => (browse.index + 1, browse.draft, browse.completed),
         };
         match entries.get(index) {
-            Some(entry) => {
+            Some((entry, entry_completed)) => {
                 // A prompt that ran an agent's command holds its raw name; the editor shows it escaped, as Tab
-                // wrote it, whether or not the agent still advertises it (R-TVR0D).
-                let entry = slash::editor_spelling(entry);
-                state.set_text(entry, window, cx);
+                // wrote it, whether or not the agent still advertises it (R-TVR0D), and the entry's record lets
+                // Enter send it raw again. Text the user typed in that spelling has no record and goes out as written.
+                state.set_text(entry.clone(), window, cx);
+                self.slash.completed = entry_completed.clone();
                 self.history = Some(Browse {
                     index,
                     draft,
@@ -2418,8 +2457,9 @@ impl DirectAgentView {
     /// It also forgets a completed agent command ([`slash::Completed`]) the draft no longer holds intact. Every change to
     /// the draft comes through here except three, none of which can leave a stale record: a history walk sets the
     /// record aside itself, and the draft a view made again opens on and a prompt put back after a reattach each go
-    /// into an editor that held no record, the first with its own record checked against its text. So a name edited
-    /// away never counts again, even if the same text is typed later or a sent prompt leaves the editor empty first.
+    /// into an empty editor with their own record, the first checked against its text and the second made from the
+    /// very text it puts there ([`slash::put_back`]). So a name edited away never counts again, even if the same text
+    /// is typed later or a sent prompt leaves the editor empty first.
     fn follow_slash(&mut self, edit: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(completed) = &self.slash.completed {
             let text = self
@@ -2670,14 +2710,49 @@ impl DirectAgentView {
     /// The editor's paste, offered before Kit pastes: files or an image are uploaded and taken (`true`); text is left
     /// to the editor (`false`), as is an empty clipboard. The attachments' rule decides which
     /// ([`attachments::classify`]). The field reads the clipboard synchronously, as every text field's paste does.
-    fn composer_paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
-        match attachments::classify(item) {
-            Paste::Attach(offered) => {
+    ///
+    /// For a command name Farhelm wrote into the draft whose spelling the escaping changed, text pasted over any part
+    /// of it, or holding that spelling, ends that record first, as the paste makes the name the user's own: without
+    /// this, pasting the name's escaped spelling over it (with arguments, or even unchanged) would leave a draft that
+    /// still starts with it, and Enter would send the raw name for text the user pasted (R-3K9DF, R-51AQN). A paste
+    /// after the name that does not spell it, such as an argument after Tab, keeps it, and a name the escaping left as
+    /// it was keeps its record unless the paste edits it ([`slash::Completed::pasted_over`]). Ending the record also
+    /// ends a history walk, as an edit does.
+    ///
+    /// A paste whose clipboard the field could not read in time (`None`: on Wayland, another application's clipboard,
+    /// which Kit then reads and inserts later) is judged by where it lands alone, as its text is not known yet, and
+    /// leaves a history walk going: it may insert nothing, and the change Kit's later insert raises ends the walk.
+    fn composer_paste(&mut self, item: Option<&ClipboardItem>, cx: &mut Context<Self>) -> bool {
+        let pasted = match item.map(attachments::classify) {
+            Some(Paste::Attach(offered)) => {
                 self.offer(offered, cx);
-                true
+                return true;
             }
-            Paste::Text(_) | Paste::Nothing => false,
+            Some(Paste::Nothing) => return false,
+            Some(Paste::Text(pasted)) => Some(pasted),
+            None => None,
+        };
+        let touched = self.composer.as_ref().is_some_and(|composer| {
+            let selection = composer.state.selected_range(cx);
+            self.slash.completed.as_ref().is_some_and(|completed| {
+                completed.pasted_over(&selection, pasted.as_deref().unwrap_or(""))
+            })
+        });
+        if touched {
+            self.slash.completed = None;
+            // A paste is an edit, so a history walk ends where it stands, the shown entry becoming the draft, as
+            // `composer_changed` would have it. A paste that leaves the text as it was raises no change, so this
+            // cannot wait for that, or a walked entry would be kept as the draft while the walk went on and later
+            // put the user's own draft back in the editor. A paste the field could not read is the exception: an
+            // empty clipboard reads the same and inserts nothing, so it must not end a walk and lose the draft the
+            // walk set aside. Should Kit insert text it reads later, that change ends the walk as any edit does.
+            let unread = pasted.is_none();
+            if !(unread && self.history.is_some()) {
+                self.history = None;
+                self.keep_draft(cx);
+            }
         }
+        false
     }
 
     /// Paste via file upload (its key or the Mac Edit menu item): files and an image upload as a paste's do, and text
@@ -3585,8 +3660,11 @@ impl DirectAgentView {
         let state = self.composer.as_ref()?.state.clone();
         if let Some(text) = self.restore.take() {
             if state.text(cx).is_empty() {
-                // In the editor's spelling: a prompt that ran an agent's command holds its raw name (R-TVR0D).
-                state.set_text(slash::editor_spelling(&text), window, cx);
+                // In the editor's spelling: a prompt that ran an agent's command holds its raw name (R-TVR0D). The
+                // record says so, so that Enter sends the raw name again, as the prompt did the first time.
+                let (shown, completed) = slash::put_back(&text);
+                self.slash.completed = completed;
+                state.set_text(shown, window, cx);
                 // `set_text` reports no change, and the put-back prompt is the draft now: keep it as one.
                 self.keep_draft(cx);
                 self.unsent = Some(Unsent::Restored);
@@ -3623,7 +3701,7 @@ impl DirectAgentView {
                 .update(cx, |view, cx| view.vertical(direction, window, cx))
                 .unwrap_or(false)
         })
-        .on_paste(move |item, _, cx| {
+        .on_paste(move |item: Option<&ClipboardItem>, _, cx| {
             paste
                 .update(cx, |view, cx| view.composer_paste(item, cx))
                 .unwrap_or(false)

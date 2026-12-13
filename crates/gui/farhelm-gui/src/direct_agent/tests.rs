@@ -9063,6 +9063,525 @@ fn tab_completes_the_agents_names_escaped_and_sending_reads_them_back(cx: &mut T
         Run::Prompt("/other<U+202E>cmd x".into()),
         "text naming no advertised command keeps its literal meaning"
     );
+    assert_eq!(
+        typed("/evil<U+202E>cmd x", &meta),
+        Run::Prompt("/evil<U+202E>cmd x".into()),
+        "nor does text naming one: only a name Farhelm wrote is read back"
+    );
+}
+
+/// Why: a review found that sending read any prompt whose first word matched an advertised command's escaped spelling
+/// back to the raw name, whoever wrote that word. A user who typed or pasted the literal notation (`/evil<U+202E>cmd`,
+/// all visible ASCII) had a direction override the agent chose put into what they sent, even across several lines and
+/// without ever picking the command (R-P8XKC, R-TVR0D, R-3K9DF). Only a name Farhelm itself wrote, and the user left
+/// intact, may go back raw.
+///
+/// Spec: with the command `evil<U+202E>cmd` advertised and the agent idle, each of these sends its text exactly as the
+/// editor shows it, literal notation and all: `/evil<U+202E>cmd x` pasted, the same pasted on two lines with `more`
+/// under it, and the same typed. `/ev`, Tab and `x` send the raw `/evil` U+202E `cmd x`, and so do `/ev`, Tab,
+/// Shift+Enter and `more`, with the line break kept. `/ev`, Tab, then the name's last letter deleted and typed back,
+/// sends the literal `/evil<U+202E>cmd ` again: the name is the user's own once edited.
+#[gpui::test]
+fn typed_or_pasted_text_naming_an_agent_command_goes_out_as_written(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        SessionMeta {
+            commands: vec![command("evil\u{202e}cmd", None)],
+            ..SessionMeta::default()
+        },
+    ));
+    h.choose();
+    // Each prompt is answered by a finished turn, so the next one is sent rather than queued.
+    let mut turn = 0;
+    let mut enter_sends = |h: &mut Harness<'_>, expected: &str, label: &str| {
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt(expected)], "{label}");
+        turn += 1;
+        h.send(user_prompt(expected));
+        h.send(DirectAgentOutput::TurnStarted {
+            turn,
+            started_at_ms: 0,
+        });
+        h.send(DirectAgentOutput::TurnFinished {
+            turn,
+            stop_reason: StopReason::EndTurn,
+            finished_at_ms: 1,
+        });
+    };
+    let paste = |h: &mut Harness<'_>, text: &str| {
+        h.cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
+        h.cx.dispatch_action(crate::actions::Paste);
+        settle(h.cx);
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(text),
+            "the premise: the paste is the draft"
+        );
+    };
+
+    paste(&mut h, "/evil<U+202E>cmd x");
+    enter_sends(&mut h, "/evil<U+202E>cmd x", "a pasted line");
+    paste(&mut h, "/evil<U+202E>cmd\nmore");
+    enter_sends(&mut h, "/evil<U+202E>cmd\nmore", "pasted lines");
+    h.type_in("/evil<U+202E>cmd y");
+    enter_sends(&mut h, "/evil<U+202E>cmd y", "typed");
+
+    h.type_in("/ev");
+    keys(h.cx, "tab");
+    h.type_in("x");
+    enter_sends(&mut h, "/evil\u{202e}cmd x", "Tab and an argument");
+    h.type_in("/ev");
+    keys(h.cx, "tab shift-enter");
+    h.type_in("more");
+    enter_sends(&mut h, "/evil\u{202e}cmd \nmore", "Tab and a new line");
+    h.type_in("/ev");
+    keys(h.cx, "tab backspace backspace");
+    h.type_in("d ");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/evil<U+202E>cmd "),
+        "the premise: the edited draft reads as Tab left it"
+    );
+    enter_sends(&mut h, "/evil<U+202E>cmd ", "the name edited");
+}
+
+/// Why: the name Farhelm wrote into the draft is read back to the agent's raw name only while it is still the one
+/// Farhelm wrote. A spec review found that a paste over it of the very same escaped spelling (copied from the
+/// transcript, say) left the draft starting with that spelling, so the record held and Enter sent the hidden direction
+/// override for text the user pasted as visible notation (R-3K9DF, R-51AQN, R-TVR0D).
+///
+/// Spec: with the command `evil<U+202E>cmd` advertised and `/ev` and Tab done each time, select all and paste
+/// `/evil<U+202E>cmd x`, then Enter, sends that text literally; select all and paste the completion unchanged,
+/// `/evil<U+202E>cmd `, then Enter, sends it literally; pasting ` /evil<U+202E>cmd` after the completion (where a
+/// second cursor's paste of the name lands, which the editor's active selection does not show) and Enter sends the
+/// draft literally too; while pasting `x` after the completion and Enter sends the raw `/evil` U+202E `cmd x`, since a
+/// paste after the name that does not spell it leaves it Farhelm's.
+#[gpui::test]
+fn a_paste_over_a_completed_agent_command_goes_out_as_written(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        SessionMeta {
+            commands: vec![command("evil\u{202e}cmd", None)],
+            ..SessionMeta::default()
+        },
+    ));
+    h.choose();
+    // Each prompt is answered by a finished turn, so the next one is sent rather than queued.
+    let mut turn = 0;
+    let mut enter_sends = |h: &mut Harness<'_>, expected: &str, label: &str| {
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt(expected)], "{label}");
+        turn += 1;
+        h.send(user_prompt(expected));
+        h.send(DirectAgentOutput::TurnStarted {
+            turn,
+            started_at_ms: 0,
+        });
+        h.send(DirectAgentOutput::TurnFinished {
+            turn,
+            stop_reason: StopReason::EndTurn,
+            finished_at_ms: 1,
+        });
+    };
+    let complete = |h: &mut Harness<'_>| {
+        h.type_in("/ev");
+        keys(h.cx, "tab");
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("/evil<U+202E>cmd "),
+            "the premise: Tab completed the agent's command"
+        );
+    };
+    let paste = |h: &mut Harness<'_>, text: &str, draft: &str| {
+        h.cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
+        h.cx.dispatch_action(crate::actions::Paste);
+        settle(h.cx);
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(draft),
+            "the premise: the paste landed where intended"
+        );
+    };
+
+    complete(&mut h);
+    test_support::select_all_text(h.cx);
+    paste(&mut h, "/evil<U+202E>cmd x", "/evil<U+202E>cmd x");
+    enter_sends(
+        &mut h,
+        "/evil<U+202E>cmd x",
+        "pasted over the name, with an argument",
+    );
+
+    complete(&mut h);
+    test_support::select_all_text(h.cx);
+    paste(&mut h, "/evil<U+202E>cmd ", "/evil<U+202E>cmd ");
+    enter_sends(
+        &mut h,
+        "/evil<U+202E>cmd ",
+        "pasted over the name, unchanged",
+    );
+
+    complete(&mut h);
+    paste(
+        &mut h,
+        " /evil<U+202E>cmd",
+        "/evil<U+202E>cmd  /evil<U+202E>cmd",
+    );
+    enter_sends(
+        &mut h,
+        "/evil<U+202E>cmd  /evil<U+202E>cmd",
+        "a paste after the name that spells it",
+    );
+
+    complete(&mut h);
+    paste(&mut h, "x", "/evil<U+202E>cmd x");
+    enter_sends(&mut h, "/evil\u{202e}cmd x", "pasted after the name");
+}
+
+/// Why: on Wayland the editor cannot read another application's clipboard synchronously, so the paste reaches the
+/// view with no text while Kit reads and inserts it afterwards. A spec review found that the view's paste check never
+/// ran for such a paste, so selecting all and pasting the escaped name copied from a browser kept the record and sent
+/// the raw name (R-3K9DF). The test platform's empty clipboard stands in for that read: the view is asked with nothing
+/// to read either way.
+///
+/// Spec: with the command `evil<U+202E>cmd` advertised and nothing on the clipboard, `/ev`, Tab, select all and Paste
+/// leave `/evil<U+202E>cmd ` as it was, and Enter sends that text literally rather than the raw name.
+#[gpui::test]
+fn a_paste_the_editor_cannot_read_yet_still_ends_a_written_names_record(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        SessionMeta {
+            commands: vec![command("evil\u{202e}cmd", None)],
+            ..SessionMeta::default()
+        },
+    ));
+    h.choose();
+    assert!(
+        h.cx.read_from_clipboard().is_none(),
+        "the premise: the clipboard holds nothing to read"
+    );
+    h.type_in("/ev");
+    keys(h.cx, "tab");
+    test_support::select_all_text(h.cx);
+    h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/evil<U+202E>cmd "),
+        "the premise: the paste inserted nothing"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/evil<U+202E>cmd ")]);
+}
+
+/// Why: a paste over a name Farhelm wrote ends its record, and when the paste leaves the text as it was nothing else
+/// reports it. A spec review found that during a history walk this kept the walked entry as the draft while the walk
+/// went on, so walking back down put the user's own draft in the editor while a view made again opened on the entry
+/// (R-F8PMQ: a walk never touches the kept draft).
+///
+/// Spec: with `/evil` U+202E `cmd old` in the transcript and `mine` typed, Up shows `/evil<U+202E>cmd old`; select all,
+/// paste that same text, and Down: the walk has ended, so the editor keeps `/evil<U+202E>cmd old`, and a view made
+/// again opens on that same text.
+#[gpui::test]
+fn a_paste_over_a_walked_entry_ends_the_walk_as_an_edit_does(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let meta = SessionMeta {
+        commands: vec![command("evil\u{202e}cmd", None)],
+        ..SessionMeta::default()
+    };
+    h.attach(advertising(
+        snapshot(vec![user_prompt("/evil\u{202e}cmd old")], None, Vec::new()),
+        meta.clone(),
+    ));
+    h.choose();
+    h.type_in("mine");
+    keys(h.cx, "up");
+    let shown = "/evil<U+202E>cmd old";
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(shown),
+        "the premise: Up recalled the entry"
+    );
+    test_support::select_all_text(h.cx);
+    h.cx.write_to_clipboard(ClipboardItem::new_string(shown.into()));
+    h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    keys(h.cx, "down");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(shown),
+        "the paste ended the walk, so Down left the entry"
+    );
+    h.remount();
+    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+    h.choose();
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(shown),
+        "the view made again opens on what the editor showed"
+    );
+}
+
+/// Why: a paste the editor cannot read in time may insert nothing at all (an empty clipboard reads the same), so it
+/// must not end a history walk the way an edit does. A code review found that it did: the walked entry became the
+/// draft, and the draft the walk had set aside was lost (R-F8PMQ: a walk never touches the kept draft).
+///
+/// Spec: with `/evil` U+202E `cmd old` in the transcript and `mine` typed, Up shows `/evil<U+202E>cmd old`; select all
+/// and a Paste with nothing on the clipboard leave it as it was, and Down brings back `mine`.
+#[gpui::test]
+fn an_unreadable_paste_over_a_walked_entry_keeps_the_walk(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(vec![user_prompt("/evil\u{202e}cmd old")], None, Vec::new()),
+        SessionMeta {
+            commands: vec![command("evil\u{202e}cmd", None)],
+            ..SessionMeta::default()
+        },
+    ));
+    h.choose();
+    h.type_in("mine");
+    keys(h.cx, "up");
+    let shown = "/evil<U+202E>cmd old";
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(shown),
+        "the premise: Up recalled the entry"
+    );
+    assert!(
+        h.cx.read_from_clipboard().is_none(),
+        "the premise: the clipboard holds nothing to read"
+    );
+    test_support::select_all_text(h.cx);
+    h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(shown),
+        "the premise: the paste inserted nothing"
+    );
+    keys(h.cx, "down");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("mine"),
+        "the walk went on, so Down brought back the draft it set aside"
+    );
+}
+
+/// Why: the paste check ends the record of a name Farhelm wrote when the pasted text spells it, which matters only
+/// where the escaping changed the name. A code review found that for the agent's plain `clear` it ended the user's
+/// pick too: an argument naming `clear` pasted after it and deleted again left `/clear` with no record, and Enter ran
+/// Farhelm's own `/clear`, discarding the queued prompt (R-P8XKC, R-51AQN).
+///
+/// Spec: with `keep` queued and a chip attached, the agent's `clear` completed by Tab, a space, `clear` pasted after
+/// it, the pasted word and the space deleted again, then Escape and Enter queue the agent's `/clear` behind `keep`,
+/// send nothing and discard nothing.
+#[test]
+fn a_pasted_argument_never_ends_the_pick_of_a_plainly_named_agent_command() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.complete_agent_clear();
+        h.type_in(" ");
+        h.cx.write_to_clipboard(ClipboardItem::new_string("clear".into()));
+        h.cx.dispatch_action(crate::actions::Paste);
+        settle(h.cx);
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("/clear clear"),
+            "the premise: the paste went after the name"
+        );
+        keys(
+            h.cx,
+            "backspace backspace backspace backspace backspace backspace",
+        );
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("/clear"),
+            "the premise: the argument and the space are gone"
+        );
+        keys(h.cx, "escape");
+        assert!(!h.menu_open(), "the premise: Escape dismissed the menu");
+        keys(h.cx, "enter");
+        assert!(h.sent().is_empty(), "nothing ran: the prompt waits");
+        assert_eq!(h.read(|view, _| view.queued()), ["keep", "/clear"]);
+        assert!(!h.has_element(DISCARD_ID));
+    });
+}
+
+/// Why: a paste the editor cannot read in time (an empty clipboard, or on Wayland another application's) is judged by
+/// where it lands alone. A spec review found that over the agent's plain `clear ` it ended the user's pick although
+/// it inserted nothing, so Enter read `/clear  ` as Farhelm's own `/clear` and discarded the queued prompt (R-P8XKC).
+///
+/// Spec: with `keep` queued and a chip attached, the agent's `clear ` completed by Tab to `/clear  `, select all and a
+/// Paste with nothing on the clipboard leave the draft as it was, and Enter sends nothing, queues the agent's prompt
+/// `/clear ` behind `keep` and discards nothing.
+#[gpui::test]
+fn an_unreadable_paste_over_a_plain_agent_command_keeps_the_pick(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.pick_agent_command("clear ", "/cl");
+    keys(h.cx, "tab");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear  "),
+        "the premise: Tab completed the agent's command"
+    );
+    assert!(
+        h.cx.read_from_clipboard().is_none(),
+        "the premise: the clipboard holds nothing to read"
+    );
+    let editor = h.read(|view, _| view.composer_state()).unwrap();
+    test_support::select_all_text(h.cx);
+    assert_eq!(
+        h.read(|_, cx| editor.selected_range(cx)),
+        0..8,
+        "the premise: the paste lands over the whole name"
+    );
+    h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear  "),
+        "the premise: the paste inserted nothing"
+    );
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "nothing ran: the prompt waits");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep", "/clear "]);
+    assert!(!h.has_element(DISCARD_ID));
+}
+
+/// Why: whether a paste ends the record of a name Farhelm wrote turns on where it lands, and an off-by-one at the
+/// name's end would either keep the record for a paste into the name or drop it for every argument pasted after Tab.
+///
+/// Spec: for Tab's record of `evil<U+202E>cmd`, written as `/evil<U+202E>cmd` (16 bytes), a paste with the caret at 15
+/// (the name's last byte) or over 0..16 is over the name; a paste of `x` at 16, right after it, is not; a paste at 16
+/// of text holding `evil<U+202E>cmd` is. For the plain `clear`, not even `/clear` pasted over the whole name is.
+#[test]
+fn a_paste_ends_a_written_names_record_only_inside_the_name_or_spelling_it() {
+    let completed = super::slash::Completed::of(&super::slash::Entry::Agent {
+        name: "evil\u{202e}cmd".into(),
+        description: None,
+    })
+    .expect("an agent command has a record");
+    assert!(
+        completed.pasted_over(&(15..15), "x"),
+        "a caret on the name's last byte"
+    );
+    assert!(
+        completed.pasted_over(&(0..16), "x"),
+        "a selection over the whole name"
+    );
+    assert!(
+        !completed.pasted_over(&(16..16), "x"),
+        "a caret right after the name"
+    );
+    assert!(
+        completed.pasted_over(&(16..16), " /evil<U+202E>cmd"),
+        "a paste after the name that spells it"
+    );
+    let plain = super::slash::Completed::of(&super::slash::Entry::Agent {
+        name: "clear".into(),
+        description: None,
+    })
+    .expect("an agent command has a record");
+    assert!(
+        !plain.pasted_over(&(0..6), "/clear"),
+        "a name the escaping leaves as it is never counts as pasted over"
+    );
+}
+
+/// Why: the prompt history shows each entry in the editor's spelling, where a prompt sent with an agent's raw name and
+/// the user's own literal notation for it (`/evil<U+202E>cmd`, all visible ASCII) read the same. A gate review found
+/// that history merged two such neighbours on their shown text, keeping the first one's record, so recalling the
+/// literal prompt sent the hidden direction override the user never typed (R-3K9DF, R-51AQN, R-TVR0D).
+///
+/// Spec: with the command `evil<U+202E>cmd` advertised, `/ev`, Tab, `x` and Enter send the raw `/evil` U+202E `cmd x`,
+/// and the pasted literal `/evil<U+202E>cmd x` and Enter send it literally. Up shows `/evil<U+202E>cmd x` and Enter
+/// sends it literally again; Up twice more shows the same text, and Enter sends the raw prompt. The literal text pasted
+/// and cleared with Ctrl+C comes back with Up and goes out literally too.
+#[gpui::test]
+fn a_recalled_literal_prompt_never_takes_a_lookalikes_raw_name(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        SessionMeta {
+            commands: vec![command("evil\u{202e}cmd", None)],
+            ..SessionMeta::default()
+        },
+    ));
+    h.choose();
+    let raw = "/evil\u{202e}cmd x";
+    let literal = "/evil<U+202E>cmd x";
+    // Each prompt is answered by a finished turn, so the next one is sent rather than queued, and its echo puts it in
+    // the transcript's history.
+    let mut turn = 0;
+    let mut enter_sends = |h: &mut Harness<'_>, expected: &str, label: &str| {
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt(expected)], "{label}");
+        turn += 1;
+        h.send(user_prompt(expected));
+        h.send(DirectAgentOutput::TurnStarted {
+            turn,
+            started_at_ms: 0,
+        });
+        h.send(DirectAgentOutput::TurnFinished {
+            turn,
+            stop_reason: StopReason::EndTurn,
+            finished_at_ms: 1,
+        });
+    };
+    let paste = |h: &mut Harness<'_>, text: &str| {
+        h.cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
+        h.cx.dispatch_action(crate::actions::Paste);
+        settle(h.cx);
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(text),
+            "the premise: the paste is the draft"
+        );
+    };
+    let shows = |h: &mut Harness<'_>, label: &str| {
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(literal),
+            "{label}"
+        );
+    };
+
+    h.type_in("/ev");
+    keys(h.cx, "tab");
+    h.type_in("x");
+    enter_sends(&mut h, raw, "the Tab-completed prompt goes out raw");
+    paste(&mut h, literal);
+    enter_sends(&mut h, literal, "the pasted notation goes out as written");
+
+    keys(h.cx, "up");
+    shows(&mut h, "the premise: Up recalls the literal prompt");
+    enter_sends(
+        &mut h,
+        literal,
+        "the recalled literal prompt goes out as written",
+    );
+    // History now holds raw, literal, literal: the two literal prompts are one entry, the raw one another.
+    keys(h.cx, "up up");
+    shows(&mut h, "the premise: the raw prompt shows the same text");
+    enter_sends(&mut h, raw, "the recalled raw prompt goes out raw");
+
+    paste(&mut h, literal);
+    keys(h.cx, "ctrl-c");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(""),
+        "the premise: Ctrl+C cleared the draft"
+    );
+    keys(h.cx, "up");
+    shows(&mut h, "the premise: Up recalls the cleared draft");
+    enter_sends(
+        &mut h,
+        literal,
+        "the cleared literal draft goes out as written",
+    );
 }
 
 /// Why: the agent can change what it advertises while the menu is open. A review found that the highlight was an index,
@@ -9200,8 +9719,9 @@ fn the_choice_tab_completes_is_the_one_enter_sends(cx: &mut TestAppContext) {
 /// reattach, put the raw name in the editor, with its direction override hidden there (R-TVR0D).
 ///
 /// Spec: with the command `evil<U+202E>cmd` advertised and `/evil` U+202E `cmd old` in the transcript, Up shows
-/// `/evil<U+202E>cmd old`. `/ev`, Tab, `now` and Enter send the raw `/evil` U+202E `cmd now`; when the link drops and
-/// the reattach's snapshot does not hold it, the prompt comes back to the editor as `/evil<U+202E>cmd now`.
+/// `/evil<U+202E>cmd old`, and Enter on it sends the raw `/evil` U+202E `cmd old` again. `/ev`, Tab, `now` and Enter send
+/// the raw `/evil` U+202E `cmd now`; when the link drops and the reattach's snapshot does not hold it, the prompt comes
+/// back to the editor as `/evil<U+202E>cmd now`, and Enter sends the raw prompt again.
 #[gpui::test]
 fn a_recalled_or_put_back_command_prompt_shows_the_agents_name_escaped(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -9220,8 +9740,15 @@ fn a_recalled_or_put_back_command_prompt_shows_the_agents_name_escaped(cx: &mut 
         h.read(|view, cx| view.draft(cx)),
         Some("/evil<U+202E>cmd old".into())
     );
-    keys(h.cx, "down");
-    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [send_prompt(old)],
+        "the recalled prompt goes out as it went the first time"
+    );
+    h.send(user_prompt(old));
+    h.send(turn_one_started());
+    h.send(turn_one_done());
     h.type_in("/ev");
     keys(h.cx, "tab");
     h.type_in("now");
@@ -9237,6 +9764,12 @@ fn a_recalled_or_put_back_command_prompt_shows_the_agents_name_escaped(cx: &mut 
         h.read(|view, cx| view.draft(cx)),
         Some("/evil<U+202E>cmd now".into()),
         "the put-back prompt shows the name escaped"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [send_prompt("/evil\u{202e}cmd now")],
+        "the put-back prompt goes out raw again"
     );
 }
 

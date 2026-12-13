@@ -13,6 +13,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-08 (R-20AN9, R-WFSDX): decided that the sequence pill fades in over 200 ms at full size without scaling,
   settling the open question between P0132.12 (fade and scale) and I0172.2 (fade only; I0861.9 said no entrance);
   source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-13 (R-3K9DF): the direct-agent editor's raw read-back is narrowed to command names Farhelm wrote into the
+  editor; typed and pasted text stays literal. See the direct_agent history entry of the same date. Source: PR 2 of the
+  `slash-command-selection` plan, executing the triage decision on `trailing-slash-pasted-command.md`.
 
 ## How the port compared with the old app
 

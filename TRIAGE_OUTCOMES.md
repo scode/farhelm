@@ -86,20 +86,6 @@
   that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: planned in `plans/queue/prompt-history-drafts.md`.
 
-## trailing-slash-pasted-command.md
-
-- Outcome: `fix code`.
-- Assessment: Pasting a slash prompt into a direct agent can turn literal notation into hidden characters on Enter, even
-  across multiple lines without selecting a command. Confirmed. Multiline text closes the menu, but slash.rs still
-  matches the first word against advertised spellings and substitutes the raw name before sending. R-P8XKC promises
-  typed text. R-3K9DF covers completions and restored commands.
-- Decision: Send pasted and typed text exactly. Translate a displayed command back only when you actually chose it. The
-  maintainer requires “a gate on actual complexity”.
-- Completion criteria: Track which name Farhelm inserted. Decode only that intact name while advertised. Compare paste
-  and Tab with arguments, edits and newlines. If execution reveals significant complexity the plan didn’t anticipate,
-  use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/slash-command-selection.md`.
-
 ## trailing-recalled-command-draft.md
 
 - Outcome: `fix code`.
