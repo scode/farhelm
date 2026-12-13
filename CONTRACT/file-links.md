@@ -161,8 +161,10 @@ enforced_by: review
 A deliberate exception to conservative recognition. A path cut by a program's line break links to the joined path from
 either half when all of these hold:
 
-- the head row ends in an unclosed path-like token, and padding after it is ignored;
-- the next row starts with its continuation (indentation is ignored);
+- the head row ends in an unclosed path-like token with no trailing sentence or label punctuation or `:line` location
+  (padding after it is ignored);
+- the next row starts with its continuation (indentation is ignored), which does not begin a new `~/` path root or a
+  repeated decorative divider line;
 - that continuation would not fit in the head row's remaining columns after allowing up to four columns for a TUI's
   right margin;
 - both the head's final token and the joined token meet the ordinary path rules, so a plain word cannot donate a head.
@@ -173,6 +175,10 @@ enforced_by:
 test:crates/gui/farhelm-grid-model/tests/paths.rs::a_path_cut_near_the_right_edge_joins_through_a_soft_wrap_and_a_program_break,
 test:crates/gui/farhelm-grid-model/tests/paths.rs::cut_paths_keep_delimiters_column_limits_and_the_two_row_boundary,
 test:crates/gui/farhelm-grid-model/tests/paths.rs::a_plain_word_cannot_donate_a_head_to_a_cut_path,
+test:crates/gui/farhelm-grid-model/tests/paths.rs::a_head_ending_in_punctuation_or_a_label_never_joins_the_path_below,
+test:crates/gui/farhelm-grid-model/tests/paths.rs::a_tail_that_opens_a_new_home_path_is_never_a_continuation,
+test:crates/gui/farhelm-grid-model/tests/paths.rs::a_divider_line_below_a_path_is_never_its_continuation,
+test:crates/gui/farhelm-grid-model/tests/paths.rs::a_cut_of_the_reported_path_still_joins_wherever_it_falls,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::both_halves_of_a_cut_path_check_and_save_the_whole_file
 
 ### R-F53V8: A silent check, then a disclosure

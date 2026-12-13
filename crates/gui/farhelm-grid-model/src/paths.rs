@@ -71,9 +71,33 @@ const CHUNK_END: &[char] = &[
     '.', ',', ';', '!', '?', '"', '\'', '`', '<', '>', '(', ')', '{', '}', '[', ']',
 ];
 
+/// The ASCII characters plain text and Markdown draw rules with: `---`, `***` and `___` thematic breaks, `===` and
+/// `---` heading underlines, and `~~~` fences.
+const ASCII_RULE: &[char] = &['-', '=', '_', '*', '~'];
+/// How many rule glyphs in a row make a drawn line rather than part of a file name. Two leading dashes or underscores
+/// are ordinary in names (`--verbose.log`, `__init__.py`), so a shorter run never counts.
+const RULE_RUN: usize = 3;
+
 /// The C0 controls and DEL, which no path may contain.
 fn is_control(ch: char) -> bool {
     ch <= '\u{1f}' || ch == '\u{7f}'
+}
+
+/// Whether `ch` is a glyph a terminal program draws rules and bars with: anything in Unicode's Box Drawing
+/// (`─`, `═`, `━`, `├`, `╰`) and Block Elements (`▔`, `▁`, `█`) blocks, or one of the [`ASCII_RULE`] characters.
+fn is_rule_glyph(ch: char) -> bool {
+    ('\u{2500}'..='\u{259f}').contains(&ch) || ASCII_RULE.contains(&ch)
+}
+
+/// Whether `text` begins with a drawn divider line: at least [`RULE_RUN`] rule glyphs in a row, in any mix, since a
+/// TUI's border joins lines with corners and junctions (`├──`, `╰─┴─`).
+///
+/// This is structure, not a list of what each harness draws: a cut path's tail is the rest of a file name, and a name
+/// almost never opens with a run of rule glyphs, while the rule a TUI draws under its output does. Such a
+/// row only looks like a continuation because it is wide enough that the cut's fit rule cannot tell it apart.
+fn starts_with_divider(text: &str) -> bool {
+    let mut chars = text.chars();
+    (0..RULE_RUN).all(|_| chars.next().is_some_and(is_rule_glyph))
 }
 
 /// Text that names a URI rather than a file: a scheme, `://` anywhere, or a `//` network path.
@@ -423,6 +447,15 @@ impl GridModel {
     /// token is judged by the ordinary rules over the whole joined line, so a scheme-bearing head still cannot donate
     /// a file-looking suffix.
     ///
+    /// The fit rule alone cannot tell a cut from a TUI's own hard-wrapped output, where a full-width row ends in a
+    /// token and a path, or a drawn rule, starts the next one. So the rows must also look like a cut, not like two
+    /// things printed in turn. The head's path must reach the padding whole: a sentence that ends `render.py.`, a
+    /// `:line` location or a label like `video/mp4:` ends with something a path does not, so the row finished there.
+    /// The tail must not open a new `~/` path, which is another path rather than the rest of this one, or a divider
+    /// line ([`starts_with_divider`]). A tail starting with `/` stays joinable, because a program may break a path
+    /// just before one of its slashes. The price is that a path cut right after a `.` (`demo.` above `mp4`), another
+    /// sentence mark or a colon (`T10:` above `30/out.log`) is not joined either; each half is left to stand alone.
+    ///
     /// The flag says whether a program's hyperlink owns any of the joined path's cells. Such a cut is never offered,
     /// but it is still returned: [`GridModel::path_links`] counts it as a possible cut when it looks for a chain, so
     /// that refusing it never lets the cut beside it join two rows of a three-row path.
@@ -445,16 +478,20 @@ impl GridModel {
         }
         // Padding and indentation stop at a hyperlink's cell: a space a hyperlink owns stays, and then separates.
         let end = a.padded_end();
-        let (last_at, last) = runs(&a.text[..end], separates).pop()?;
+        // The head row's last path must end exactly at the padding. A path token starts where a run between
+        // separators does and loses only what it strips from its end, so a token ending at the padding is the row's
+        // whole last run: no quote or bracket, sentence end or `:line` suffix follows it. A plain word or a URI there
+        // gives no token, and an earlier path then ends short of the padding.
+        let (last_at, last_end) = path_tokens(&a.text[..end]).pop()?;
         let indent = b.indentation();
         let rest = &b.text[indent..];
         let next_len = rest.find(separates).unwrap_or(rest.len());
-        if last_at + last.len() != end
+        if last_end != end
+            || a.text[last_at..end].ends_with(':')
             || next_len == 0
             || rest.starts_with([',', ';', '!', '?', ':'])
-            || !path_tokens(&a.text[..end])
-                .iter()
-                .any(|&(start, _)| start == last_at)
+            || rest.starts_with("~/")
+            || starts_with_divider(rest)
         {
             return None;
         }
