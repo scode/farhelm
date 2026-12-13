@@ -260,6 +260,7 @@ import os
 import posixpath
 import re
 import secrets
+import string
 import subprocess
 import sys
 import tomllib
@@ -441,17 +442,49 @@ PATH_EXTENSIONS = (
 )
 
 # Words that suggest a rule carries history instead of a current statement (check 13). Warnings only: a version number
-# can be a live rule.
-HISTORY_WORDS = (
-    re.compile(r"\b20\d\d-\d\d-\d\d\b"),
-    re.compile(r"\bProtocol \d+ adds\b"),
-    re.compile(r"\b(?:previously|used to|no longer|was changed)\b", re.I),
-    re.compile(r"\bv\d+\.\d+(?:\.\d+)?\b"),
-    re.compile(r"\b\d+\.\d+\.\d+\b"),
-    re.compile(r"\b0\.\d+\b"),
+# can be a live rule. Each entry pairs a compiled pattern with a cheap literal pre-filter used by `_history_word_hits`
+# so rules without any candidate substring skip the `\b`-anchored regex scans (which cannot use CPython's literal
+# prefix scan).
+def _has_digit_dot_digit(text: str) -> bool:
+    """Whether `text` contains a `<digit>.<digit>` substring (pre-filter for version-number patterns)."""
+    idx = text.find(".")
+    last = len(text) - 1
+    while idx != -1:
+        if 0 < idx < last and text[idx - 1].isdigit() and text[idx + 1].isdigit():
+            return True
+        idx = text.find(".", idx + 1)
+    return False
+
+
+_HISTORY_WORD_SPECS: tuple[tuple[re.Pattern[str], Callable[[str, str, bool], bool]], ...] = (
+    (re.compile(r"\b20\d\d-\d\d-\d\d\b"), lambda t, _tl, _d: "20" in t and "-" in t),
+    (re.compile(r"\bProtocol \d+ adds\b"), lambda t, _tl, _d: "Protocol " in t),
+    (
+        re.compile(r"\b(?:previously|used to|no longer|was changed)\b", re.I),
+        lambda _t, tl, _d: "previously" in tl or "used to" in tl or "no longer" in tl or "was changed" in tl,
+    ),
+    (re.compile(r"\bv\d+\.\d+(?:\.\d+)?\b"), lambda t, _tl, has_dot: has_dot and "v" in t),
+    (re.compile(r"\b\d+\.\d+\.\d+\b"), lambda _t, _tl, has_dot: has_dot),
+    (re.compile(r"\b0\.\d+\b"), lambda t, _tl, has_dot: has_dot and "0." in t),
     # Compatibility rules phrased against a past state ("the old app still sends...") age silently.
-    re.compile(r"\b(?:old (?:app|client|browser)|reference commit)\b", re.I),
+    (
+        re.compile(r"\b(?:old (?:app|client|browser)|reference commit)\b", re.I),
+        lambda _t, tl, _d: "old app" in tl or "old client" in tl or "old browser" in tl or "reference commit" in tl,
+    ),
 )
+HISTORY_WORDS = tuple(pattern for pattern, _ in _HISTORY_WORD_SPECS)
+
+
+def _history_word_hits(text: str) -> list[str]:
+    """Sorted unique matches across `HISTORY_WORDS` for `text`."""
+    tl = text.lower()
+    has_dot = _has_digit_dot_digit(text)
+    hits: set[str] = set()
+    for pattern, may_match in _HISTORY_WORD_SPECS:
+        if may_match(text, tl, has_dot):
+            for match in pattern.finditer(text):
+                hits.add(match.group())
+    return sorted(hits)
 
 # Tiers. FULL and SUMMARY make up the spec must-read total that the shard target applies to. LEGACY (nested legacy
 # specs, binding and read whole) is must-read but totalled separately, because its size is not something the module
@@ -568,11 +601,13 @@ def worktree(root: Path) -> Tree:
     jj checkout git sees every new file as untracked.
     """
     out = run_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-    paths = sorted({p for p in out.decode().split("\0") if p and os.path.lexists(root / p)})
+    root_prefix = os.fspath(root) + os.sep
+    paths = sorted({p for p in out.decode().split("\0") if p and os.path.lexists(root_prefix + p)})
 
     def reader(path: str) -> bytes | None:
         try:
-            return (root / path).read_bytes()
+            with open(root_prefix + path, "rb") as fh:
+                return fh.read()
         except OSError:
             return None
 
@@ -701,7 +736,7 @@ def code_flags(lines: list[str]) -> list[bool]:
     """For each line, whether it sits inside (or delimits) a fenced code block, so headings in code do not count."""
     flags, fence = [], None
     for line in lines:
-        match = FENCE.match(line)
+        match = FENCE.match(line) if ("`" in line or "~" in line) else None
         if fence is None and match:
             fence = match.group(1)[0] * len(match.group(1))
             flags.append(True)
@@ -727,6 +762,12 @@ def enforcer_values(text: str) -> list[str]:
     return [v.strip() for v in ENFORCER_SEPARATOR.split(text) if v.strip()]
 
 
+_SUMMARY_BULLET_ID = re.compile(r"^- (R-[^\s:]*):\s?(.*)$")
+_SUMMARY_BULLET_ANY = re.compile(r"^- (\S*)()")
+_GROUP_LABEL = re.compile(r"\*\*[^*]+\*\*")
+_RULE_HEADING = re.compile(r"^### (R-[^\s:]*): (.+)$")
+
+
 def parse_spec(path: str, text: str, kind: str) -> SpecFile:
     """Parse one spec file and collect every grammar error in it (check 4), never raising.
 
@@ -746,7 +787,7 @@ def parse_spec(path: str, text: str, kind: str) -> SpecFile:
             errors.append(f"{path}: front matter is not valid TOML: {err}")
             front_matter = {}
     raw = text.split("\n")
-    flags = code_flags(raw)
+    flags = code_flags(raw) if ("```" in text or "~~~" in text) else [False] * len(raw)
     lines = [(i + 1, raw[i], flags[i]) for i in range(body_start, len(raw))]
     front = "\n".join(raw[:body_start]) + "\n" if body_start else ""
     size = len(text.encode()) - len(front.encode())
@@ -802,8 +843,10 @@ def parse_spec(path: str, text: str, kind: str) -> SpecFile:
             if not line.strip():
                 current, in_bullet = None, False
                 continue
-            bullet = re.match(r"^- (R-[^\s:]*):\s?(.*)$", line) or re.match(r"^- (\S*)()", line)
-            if bullet and not in_code:
+            bullet = None
+            if not in_code and line.startswith("- "):
+                bullet = _SUMMARY_BULLET_ID.match(line) or _SUMMARY_BULLET_ANY.match(line)
+            if bullet:
                 rule_id, rest = bullet.groups()
                 current, in_bullet = None, True
                 if not RULE_ID.fullmatch(rule_id):
@@ -817,7 +860,7 @@ def parse_spec(path: str, text: str, kind: str) -> SpecFile:
                     current.summary = f"{current.summary} {line.strip()}".strip()
             elif line.strip() == "No rules yet." and not in_code:
                 no_rules = True
-            elif re.fullmatch(r"\*\*[^*]+\*\*", line.strip()) and not line.startswith(" ") and not in_code:
+            elif line.startswith("**") and not in_code and _GROUP_LABEL.fullmatch(line.strip()):
                 # A group label (`**Session list**`) only structures the summary for the reader: no rule, no parity.
                 current, in_bullet = None, False
             else:
@@ -839,7 +882,7 @@ def parse_spec(path: str, text: str, kind: str) -> SpecFile:
         current_id: str | None = None
         for number, line, in_code in lines[start + 1:end]:
             if line.startswith("### ") and not in_code:
-                heading = re.match(r"^### (R-[^\s:]*): (.+)$", line)
+                heading = _RULE_HEADING.match(line)
                 if not heading or not RULE_ID.fullmatch(heading.group(1)):
                     errors.append(
                         f"{path}:{number}: `{line.strip()[:60]}` under `## Rules` is not `### R-XXXXX: title`"
@@ -3127,11 +3170,60 @@ def nearest_common_module(mapping: Mapping, modules: list[str]) -> str | None:
     return nearest_module(mapping, "/".join(common) or ".")
 
 
+_ASCII_WORD = frozenset(string.ascii_letters + string.digits + "_")
+_WORD_CHAR = re.compile(r"\w")
+_RULE_CITATION_RAW = re.compile(r"R-[0-9A-HJKMNP-TV-Z]{5}")
+_PREFIX_BEFORE_SPEC = re.compile(r"[\w./-]*$")
+_CITING_PREFIX_QUEUED = re.compile(r"(?:\.\.?/)*")
+_CITING_PREFIX_DEFAULT = re.compile(rf"(?:\.\.?/)*(?:{re.escape(FROZEN_DIR)}/)?")
+_BACKTICK_TOKEN = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+_LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?$")
+_BAD_PATH_CHARS = re.compile(r"[\s*?\[\]{}<>$=]")
+
+
+def _is_word_char(ch: str) -> bool:
+    """Whether single character `ch` matches regex `\\w` (ASCII set fast path with Unicode fallback)."""
+    return ch in _ASCII_WORD or (not ch.isascii() and _WORD_CHAR.match(ch) is not None)
+
+
+def _iter_rule_citations(text: str) -> Iterable[tuple[int, str]]:
+    """Yield `(start_offset, rule_id)` for every whole-word `RULE_CITATION` match in `text`.
+
+    Scanning for the literal prefix `R-` and checking boundary characters only on matches lets CPython use its fast
+    substring pre-scan instead of evaluating a leading `\\b` across every byte of the file.
+    """
+    text_len = len(text)
+    ascii_word = _ASCII_WORD
+    for match in _RULE_CITATION_RAW.finditer(text):
+        start, end = match.start(), match.end()
+        if start > 0:
+            left = text[start - 1]
+            if left in ascii_word or (not left.isascii() and _WORD_CHAR.match(left) is not None):
+                continue
+        if end < text_len:
+            right = text[end]
+            if right in ascii_word or (not right.isascii() and _WORD_CHAR.match(right) is not None):
+                continue
+        yield start, match.group()
+
+
+def _split_exempt(exempt: Iterable[str]) -> tuple[set[str], tuple[str, ...]]:
+    """Partition exemption tokens into exact paths (O(1) set lookup) and `/`-terminated directory prefixes."""
+    exact = {e for e in exempt if not e.endswith("/")}
+    prefixes = tuple(e for e in exempt if e.endswith("/"))
+    return exact, prefixes
+
+
+def _is_exempt(path: str, exact: set[str], prefixes: tuple[str, ...]) -> bool:
+    """Whether `path` matches a pre-partitioned exemption set from `_split_exempt`."""
+    return path in exact or (bool(prefixes) and path.startswith(prefixes))
+
+
 def text_files(mapping: Mapping, exempt: Iterable[str]) -> Iterable[tuple[str, str]]:
     """(path, text) for every readable text file in the tree outside `exempt` (paths or `/`-terminated prefixes)."""
-    exempt = tuple(exempt)
+    exact_exempt, prefix_exempt = _split_exempt(exempt)
     for path in sorted(mapping.tree.paths):
-        if any(token_matches(e, path) for e in exempt):
+        if _is_exempt(path, exact_exempt, prefix_exempt):
             continue
         text = mapping.tree.read(path, cache=False)
         if text is not None:
@@ -3169,6 +3261,64 @@ def queued_feedback_files(tree: Tree) -> set[str]:
     return {f"review_feedback_queue/{name}" for name in listed} & tree.paths
 
 
+def _scan_old_citations_file(
+    path: str,
+    text: str,
+    queued_plans: set[str],
+    partial_exempt: tuple[tuple[str, set[str]], ...],
+    both_set: set[str],
+    errors: list[str],
+) -> None:
+    """Append check-12 old-spec citation errors found in one file's text."""
+    if "SPEC" not in text:
+        return
+    # Which path prefixes still make a citation: `./` and `../` segments always, the frozen directory itself
+    # except in a queued plan.
+    citing_prefix = _CITING_PREFIX_QUEUED if path in queued_plans else _CITING_PREFIX_DEFAULT
+    exempt_names: set[str] = set()
+    for entry, names in partial_exempt:
+        if token_matches(entry, path):
+            exempt_names.update(names)
+    if exempt_names >= both_set:
+        return
+    for number, line in enumerate(text.split("\n"), 1):
+        if "SPEC" not in line:
+            continue
+        if (path, line) in OLD_CITATION_ALLOWLIST:
+            continue
+        for match in OLD_SPEC_MENTION.finditer(line):
+            prefix = _PREFIX_BEFORE_SPEC.search(line[:match.start()]).group()
+            if "/" in prefix and not citing_prefix.fullmatch(prefix):
+                continue
+            # The exemption table is keyed by file name; a bare `SPEC_impl` is that file under another spelling.
+            name = match.group() if match.group().endswith(".md") else match.group() + ".md"
+            if name in exempt_names:
+                continue
+            errors.append(
+                f"{path}:{number}: cites the old {match.group()}; cite the rule ID instead (spec-for --old "
+                "finds it)"
+            )
+
+
+def _old_citation_setup(tree: Tree) -> tuple[list[str], set[str], set[str], tuple[tuple[str, set[str]], ...], set[str]]:
+    """Shared setup for check 12: allowlist warnings, fully exempt paths, queued plans, and partial exemptions."""
+    warnings = []
+    for path, line in sorted(OLD_CITATION_ALLOWLIST):
+        if line not in (tree.read(path) or "").split("\n"):
+            warnings.append(
+                f"{path}: the old-citation allowlist entry {line.strip()[:60]!r} matches no line of the file; remove "
+                "it from OLD_CITATION_ALLOWLIST in scripts/spec-for"
+            )
+    landed_plans, queued_plans = plan_files(tree)
+    both_set = set(BOTH)
+    # Entries exempting both old spec names never need to be read from disk at all.
+    full_exempt = landed_plans | queued_feedback_files(tree) | {
+        entry for entry, names in OLD_CITATION_EXEMPT if set(names) >= both_set
+    }
+    partial_exempt = tuple((entry, set(names)) for entry, names in OLD_CITATION_EXEMPT if set(names) < both_set)
+    return warnings, full_exempt, queued_plans, partial_exempt, both_set
+
+
 def old_citations(mapping: Mapping) -> tuple[list[str], list[str]]:
     """Check 12: (errors, warnings). Errors are mentions of the root SPEC.md or SPEC_impl.md outside the exempt set,
     once the old specs are gone; warnings are OLD_CITATION_ALLOWLIST entries whose exact line is no longer in its file.
@@ -3190,41 +3340,10 @@ def old_citations(mapping: Mapping) -> tuple[list[str], list[str]]:
     tree = mapping.tree
     if not after_cutover(tree):
         return [], []
-    warnings = []
-    for path, line in sorted(OLD_CITATION_ALLOWLIST):
-        if line not in (tree.read(path) or "").split("\n"):
-            warnings.append(
-                f"{path}: the old-citation allowlist entry {line.strip()[:60]!r} matches no line of the file; remove "
-                "it from OLD_CITATION_ALLOWLIST in scripts/spec-for"
-            )
-    landed_plans, queued_plans = plan_files(tree)
-    errors = []
-    for path, text in text_files(mapping, landed_plans | queued_feedback_files(tree)):
-        # Which path prefixes still make a citation: `./` and `../` segments always, the frozen directory itself
-        # except in a queued plan.
-        frozen = "" if path in queued_plans else f"(?:{re.escape(FROZEN_DIR)}/)?"
-        citing_prefix = re.compile(rf"(?:\.\.?/)*{frozen}")
-        exempt_names = set()
-        for entry, names in OLD_CITATION_EXEMPT:
-            if token_matches(entry, path):
-                exempt_names.update(names)
-        if exempt_names >= set(BOTH):
-            continue
-        for number, line in enumerate(text.split("\n"), 1):
-            if (path, line) in OLD_CITATION_ALLOWLIST:
-                continue
-            for match in OLD_SPEC_MENTION.finditer(line):
-                prefix = re.search(r"[\w./-]*$", line[:match.start()]).group()
-                if "/" in prefix and not citing_prefix.fullmatch(prefix):
-                    continue
-                # The exemption table is keyed by file name; a bare `SPEC_impl` is that file under another spelling.
-                name = match.group() if match.group().endswith(".md") else match.group() + ".md"
-                if name in exempt_names:
-                    continue
-                errors.append(
-                    f"{path}:{number}: cites the old {match.group()}; cite the rule ID instead (spec-for --old "
-                    "finds it)"
-                )
+    warnings, full_exempt, queued_plans, partial_exempt, both_set = _old_citation_setup(tree)
+    errors: list[str] = []
+    for path, text in text_files(mapping, full_exempt):
+        _scan_old_citations_file(path, text, queued_plans, partial_exempt, both_set, errors)
     return errors, warnings
 
 
@@ -3265,8 +3384,22 @@ def names_symbol(text: str, name: str) -> bool:
     A plain substring test let `test:tests/basic.rs::restart` pass against a file that only defines
     `restart_keeps_conversation`, so a rule could name a test that does not exist. The boundaries are word characters
     only, so a name that starts or ends in punctuation (a JavaScript test title, say) still matches where it stands.
+
+    Implemented with `str.find` plus boundary checks rather than `re.search(r"(?<!\\w)...")`: a leading negative
+    lookbehind disables CPython's literal prefix scan and forces per-character backtracking across large test files,
+    which previously accounted for ~50 s of every `spec-for check` run.
     """
-    return re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text) is not None
+    if not name:
+        return re.search(r"(?<!\w)(?!\w)", text) is not None
+    length = len(name)
+    text_len = len(text)
+    start = text.find(name)
+    while start != -1:
+        end = start + length
+        if (start == 0 or not _is_word_char(text[start - 1])) and (end == text_len or not _is_word_char(text[end])):
+            return True
+        start = text.find(name, start + 1)
+    return False
 
 
 def looks_like_path(token: str, roots: Iterable[str] = ()) -> str | None:
@@ -3277,8 +3410,8 @@ def looks_like_path(token: str, roots: Iterable[str] = ()) -> str | None:
     repository root and in the spec's module directory), so a typo deeper in a real path is still caught.
     """
     token = token.split("::")[0]
-    token = re.sub(r":\d+(?:-\d+)?$", "", token)
-    if not token or re.search(r"[\s*?\[\]{}<>$=]", token) or "://" in token or "..." in token:
+    token = _LINE_SUFFIX.sub("", token)
+    if not token or _BAD_PATH_CHARS.search(token) or "://" in token or "..." in token:
         return None
     # Absolute paths, home paths, flags and parent-relative paths are not repository paths; a dot-led token without a
     # slash is an extension (`.md`), while `.agents/` and `.github/` paths are real and checked.
@@ -3286,7 +3419,7 @@ def looks_like_path(token: str, roots: Iterable[str] = ()) -> str | None:
         return None
     if token.startswith("./"):
         token = token[2:]
-    if token.endswith(PATH_EXTENSIONS) or ("/" in token and token.split("/")[0] in set(roots)):
+    if token.endswith(PATH_EXTENSIONS) or ("/" in token and token.split("/")[0] in roots):
         return token
     return None
 
@@ -3383,17 +3516,20 @@ def run_checks(mapping: Mapping) -> CheckResult:
         error = owners_of(mapping, path).error
         if error:
             errors.append(error)
-    for directory, declarers in sorted(mapping.mixed.items()):
+    if mapping.mixed:
+        files_by_dir: dict[str, list[str]] = {}
         for path in sorted(tree.paths):
-            if parent_dir(path) != directory:
-                continue
-            # A claimed file's own error is a sharing problem, reported above through its claim; this is about files
-            # nothing claims.
-            ownership = owners_of(mapping, path)
-            if not ownership.claimed and ownership.error:
-                errors.append(
-                    f"{path}: file in mixed directory {directory} (declared by {', '.join(declarers)}) is not claimed"
-                )
+            files_by_dir.setdefault(parent_dir(path), []).append(path)
+        for directory, declarers in sorted(mapping.mixed.items()):
+            for path in files_by_dir.get(directory, ()):
+                # A claimed file's own error is a sharing problem, reported above through its claim; this is about files
+                # nothing claims.
+                ownership = owners_of(mapping, path)
+                if not ownership.claimed and ownership.error:
+                    errors.append(
+                        f"{path}: file in mixed directory {directory} (declared by {', '.join(declarers)}) is not "
+                        "claimed"
+                    )
     for trigger in mapping.triggers:
         for target in trigger.open:
             target = target.strip()
@@ -3424,7 +3560,8 @@ def run_checks(mapping: Mapping) -> CheckResult:
         if len(rules) > 1:
             errors.append(f"{rule_id} is defined in more than one place: {', '.join(r.path for r in rules)}")
 
-    # 5. enforced_by targets exist.
+    # 5. enforced_by targets exist. Deduplicate (file, symbol) checks because many rules name the same test.
+    symbol_cache: dict[tuple[str, str], bool] = {}
     for rule_id, rules in sorted(rule_index.items()):
         for rule in rules:
             for value in rule.enforced_by:
@@ -3434,40 +3571,70 @@ def run_checks(mapping: Mapping) -> CheckResult:
                     found, problem = enforcer_path(mapping, rule.path, file)
                     if problem:
                         errors.append(f"{rule.path}: {rule_id} enforced_by {value}: {problem}")
-                    elif not names_symbol(tree.read(found) or "", name.strip()):
-                        errors.append(
-                            f"{rule.path}: {rule_id} enforced_by {value}: {found} does not contain {name.strip()}"
-                        )
+                    else:
+                        stripped = name.strip()
+                        key = (found, stripped)
+                        present = symbol_cache.get(key)
+                        if present is None:
+                            present = names_symbol(tree.read(found) or "", stripped)
+                            symbol_cache[key] = present
+                        if not present:
+                            errors.append(
+                                f"{rule.path}: {rule_id} enforced_by {value}: {found} does not contain {stripped}"
+                            )
                 elif kind == "check":
                     script = target.split()[0] if target.split() else ""
                     found, problem = enforcer_path(mapping, rule.path, script)
                     if problem:
                         errors.append(f"{rule.path}: {rule_id} enforced_by {value}: {problem}")
 
-    # 6 and 14. Rule citations resolve; owned code citing a part's rules implements that part.
+    # 6 and 14 (rule citations) plus 12 (old-spec citations) share one disk-reading pass over the tree, keeping check
+    # 12's errors and warnings buffered until check 12's slot below so output order stays unchanged.
     part_of = {
         rule.id: posixpath.basename(rule.path)[:-3]
         for rules in rule_index.values() for rule in rules if mapping.specs[rule.path].kind == "part"
     }
-    for path, text in text_files(mapping, RULE_CITATION_EXEMPT):
-        cited = set()
-        for number, line in enumerate(text.split("\n"), 1):
-            for rule_id in RULE_CITATION.findall(line):
+    rule_exact, rule_prefixes = _split_exempt(RULE_CITATION_EXEMPT)
+    run_old = after_cutover(tree)
+    citation_errors: list[str] = []
+    citation_warnings: list[str] = []
+    if run_old:
+        citation_warnings, old_full_exempt, queued_plans, partial_exempt, both_set = _old_citation_setup(tree)
+        old_exact, old_prefixes = _split_exempt(old_full_exempt)
+    else:
+        old_exact, old_prefixes = set(), ()
+        queued_plans, partial_exempt, both_set = set(), (), set()
+    for path in sorted(tree.paths):
+        want_rule = not _is_exempt(path, rule_exact, rule_prefixes)
+        want_old = run_old and not _is_exempt(path, old_exact, old_prefixes)
+        if not want_rule and not want_old:
+            continue
+        text = tree.read(path, cache=False)
+        if text is None:
+            continue
+        if want_rule and "R-" in text:
+            cited = set()
+            line_no = 1
+            pos = 0
+            for start, rule_id in _iter_rule_citations(text):
                 if rule_id == PLACEHOLDER_ID:
                     continue
                 cited.add(rule_id)
                 if rule_id not in rule_index and rule_id not in mapping.retired:
-                    errors.append(f"{path}:{number}: cites {rule_id}, which is no rule and not retired")
-        if not cited or path in mapping.specs or child_of(path, SPEC_LORE):
-            continue
-        for owner in owners_of(mapping, path).owners:
-            if owner == ".":
-                continue
-            implemented = set(mapping.modules[owner].implements)
-            for part in sorted({part_of[r] for r in cited if r in part_of} - implemented - {GLOBAL_PART}):
-                warnings.append(
-                    f"{path} (owned by {owner}) cites rules of part {part}, which {owner} does not implement"
-                )
+                    line_no += text.count("\n", pos, start)
+                    pos = start
+                    errors.append(f"{path}:{line_no}: cites {rule_id}, which is no rule and not retired")
+            if cited and path not in mapping.specs and not child_of(path, SPEC_LORE):
+                for owner in owners_of(mapping, path).owners:
+                    if owner == ".":
+                        continue
+                    implemented = set(mapping.modules[owner].implements)
+                    for part in sorted({part_of[r] for r in cited if r in part_of} - implemented - {GLOBAL_PART}):
+                        warnings.append(
+                            f"{path} (owned by {owner}) cites rules of part {part}, which {owner} does not implement"
+                        )
+        if want_old:
+            _scan_old_citations_file(path, text, queued_plans, partial_exempt, both_set, citation_errors)
 
     # 7. Every product part has an implementer.
     for name in sorted(mapping.parts):
@@ -3479,15 +3646,19 @@ def run_checks(mapping: Mapping) -> CheckResult:
 
     # 9. Paths named in backticks exist.
     basenames = {posixpath.basename(p) for p in tree.paths}
-    top_level = {p.split("/")[0] for p in tree.paths}
+    top_level = frozenset(p.split("/")[0] for p in tree.paths)
+    roots_by_base: dict[str, frozenset[str]] = {".": top_level}
     for spec in mapping.specs.values():
         base = nearest_module(mapping, spec.path) or "."
-        prefix = "" if base == "." else base + "/"
-        roots = top_level | {p[len(prefix):].split("/")[0] for p in tree.paths if p.startswith(prefix)}
+        roots = roots_by_base.get(base)
+        if roots is None:
+            prefix = base + "/"
+            roots = top_level | {p[len(prefix):].split("/")[0] for p in tree.paths if p.startswith(prefix)}
+            roots_by_base[base] = roots
         for number, line, in_code in spec.lines:
-            if in_code:
+            if in_code or "`" not in line:
                 continue
-            for token in re.findall(r"(?<!`)`([^`\n]+)`(?!`)", line):
+            for token in _BACKTICK_TOKEN.findall(line):
                 path = looks_like_path(token, roots)
                 if path is None:
                     continue
@@ -3517,8 +3688,7 @@ def run_checks(mapping: Mapping) -> CheckResult:
     # 11. Instructions by path parse, bullet by bullet.
     errors += mapping.instructions_errors
 
-    # 12. Old-spec citations after the cutover, and allowlist entries that no longer excuse anything.
-    citation_errors, citation_warnings = old_citations(mapping)
+    # 12. Old-spec citations after the cutover, and allowlist entries that no longer excuse anything (scanned with 6).
     errors += citation_errors
     warnings += citation_warnings
 
@@ -3526,7 +3696,7 @@ def run_checks(mapping: Mapping) -> CheckResult:
     for rule_id, rules in sorted(rule_index.items()):
         for rule in rules:
             text = " ".join([rule.summary, rule.title, *rule.prose])
-            hits = sorted({m.group() for pattern in HISTORY_WORDS for m in pattern.finditer(text)})
+            hits = _history_word_hits(text)
             if hits:
                 warnings.append(
                     f"{rule.path}: {rule_id} has history words ({', '.join(hits)}); move history to spec-lore"
