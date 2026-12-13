@@ -146,8 +146,8 @@
 //! A retired containerized session supports Delete only, so its row, its menu and its open view withdraw everything
 //! else, and the marked bar's Stop leaves it out ([`retired`]).
 //!
-//! The session pane makes New the focus target when the helm confirms the fleet is empty (R-R9CNH
-//! leaves which control is home there open). A blank filtered or unread list alone does not establish that.
+//! The session pane makes Welcome's Start a session the focus target when the helm confirms the fleet is empty
+//! (R-R9CNH; no home while it is disabled). A blank filtered or unread list alone does not establish that.
 
 pub(crate) mod age;
 mod attention;

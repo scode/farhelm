@@ -450,10 +450,10 @@ fn next_frame(cx: &mut VisualTestContext) -> usize {
     waiting
 }
 
-/// R-CST41: the pill comes in with a short fade, switched off under reduced motion, never looping (whether it fades is
-/// that rule's open question). The entrance is keyed so each armed sequence fades once: a fade that restarted on every
-/// typed key would flicker, and one that never ran again would leave the second sequence without its cue. Showing the
-/// pill asks for one ordinary redraw either way, so a running fade is told apart by asking again on the frame after it.
+/// R-CST41: the pill fades in over 200 ms, has no entrance motion under reduced motion, and never loops. The entrance
+/// is keyed so each armed sequence fades once: a fade that restarted on every typed key would flicker, and one that
+/// never ran again would leave the second sequence without its cue. Showing the pill asks for one ordinary redraw
+/// either way, so a running fade is told apart by asking again on the frame after it.
 /// Specified: just after arming, a second frame is still asked for (the fade runs); once the fade is over, a typed key
 /// asks for no frame beyond its own redraw (no restart); a new sequence after a cancel fades again; with motion
 /// reduced, nothing is asked for after the first frame.
