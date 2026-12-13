@@ -130,7 +130,7 @@ fn a_change_to_the_listing_keeps_the_scroll_position(cx: &mut TestAppContext) {
 }
 
 /// GPUI's list draws a row only while it is near its view, and a control's focus handle kept in its element state ends
-/// with the row's last frame (a trap in the GPUI cookbook, crates/gui/farhelm-gui/INTERNALS.md), which would throw
+/// with the row's last frame (a trap recorded as R-DQE7Y), which would throw
 /// focus home to the terminal while the user's focus was on the row. Each row's item carries a handle of the list's
 /// that contains its controls' focus, and the list state keeps drawing the row whose handle contains focus. Specified:
 /// after s000's menu is opened and closed with Escape, focus is on s000's menu button; scrolled far down by the wheel,

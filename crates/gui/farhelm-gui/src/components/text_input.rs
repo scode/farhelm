@@ -100,7 +100,7 @@
 //! Only a key-down says whether it was held, and Kit's binding runs before any key listener sees it (R-RP3S2, "Bindings
 //! beat listeners"). [`TextInput`] records the Enter key-down as it passes the field's wrapper, after Kit has emitted
 //! its event; the event reaches the owner's subscription only when GPUI flushes effects after the whole keystroke
-//! ("Effects flush only after the outermost update returns"), and reads the record then.
+//! (R-T7BJX, "Effects flush only after the outermost update returns"), and reads the record then.
 //!
 //! NOTE: Shift+Enter in the field that keeps line breaks is turned into a plain Enter at the action, which then stops
 //! the keystroke, so no key listener sees its key-down. It is reported as not held, a held one included. No owner of
@@ -119,14 +119,14 @@
 //!
 //! A text field keeps the quick-launch sequence prefix, Cmd+X on a Mac and Ctrl+Shift+X on Linux, as its own key
 //! (`crate::actions`, `TEXT_FIELD_KEYS`), except that R-NJ651 has the session launcher's fields begin a sequence with
-//! it when nothing is selected ("In the launcher's own text fields it starts a sequence only when no text is selected;
-//! with a selection it keeps Cut"). [`TextInput::on_unselected_prefix`] is that exception, for the launcher's fields
-//! alone. On a Mac the chord is Kit's Cut binding, so the field catches Kit's Cut action on its way down, before Kit's
-//! handler runs, and takes it only when nothing is selected; with a selection Kit cuts as usual. A Cut from the Edit
-//! menu is the same action, so with nothing selected it begins a sequence too, as its Cmd+X would. On Linux the chord
-//! is not Cut (that is Ctrl+X, which this leaves alone) and Kit binds it to nothing, so the field takes the chord's
-//! key-down instead, again only with nothing selected; with a selection the chord keeps a field's ordinary meaning,
-//! which in Kit's fields is none.
+//! it when nothing is selected ("In the launcher's own text fields the prefix starts a sequence only when no text is
+//! selected; with a selection it keeps that normal Cut or text-direction key"). [`TextInput::on_unselected_prefix`] is
+//! that exception, for the launcher's fields alone. On a Mac the chord is Kit's Cut binding, so the field catches Kit's
+//! Cut action on its way down, before Kit's handler runs, and takes it only when nothing is selected; with a selection
+//! Kit cuts as usual. A Cut from the Edit menu is the same action, so with nothing selected it begins a sequence too,
+//! as its Cmd+X would. On Linux the chord is not Cut (that is Ctrl+X, which this leaves alone) and Kit binds it to
+//! nothing, so the field takes the chord's key-down instead, again only with nothing selected; with a selection the
+//! chord keeps a field's ordinary meaning, which in Kit's fields is none.
 //!
 //! ## The Edit menu
 //!

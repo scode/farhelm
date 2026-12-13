@@ -4077,11 +4077,11 @@ fn a_text_size_press_leaves_focus_on_the_terminal_under_the_macs_click_rule(
     assert_eq!(focused_id(cx).as_deref(), Some("terminal-grid"));
 }
 
-/// R-KG94Z, R-51HMW: a step held ahead of the store belongs to the UI session, and a
-/// reset forgets it, since the reset drops the reply that would end the hold. A hold that outlived the reset would keep
-/// every terminal at a size the helm may never have stored, with nothing left to release it. Specified: Larger shows
-/// 15 with its write unanswered; after the channel breaks and the reconnect's snapshot still has the size unset, the
-/// readout shows 14 and the reopened terminal draws at the font measured at 14 points.
+/// R-KG94Z: a step held ahead of the store is forgotten on a reset, as R-TH7YZ has the sidebar's hold forgotten, since
+/// the reset drops the UI session (R-PFA82) and with it the reply that would end the hold. A hold that outlived the
+/// reset would keep every terminal at a size the helm may never have stored, with nothing left to release it.
+/// Specified: Larger shows 15 with its write unanswered; after the channel breaks and the reconnect's snapshot still
+/// has the size unset, the readout shows 14 and the reopened terminal draws at the font measured at 14 points.
 #[gpui::test]
 fn a_reset_forgets_an_unanswered_text_size_step(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, sized(None));

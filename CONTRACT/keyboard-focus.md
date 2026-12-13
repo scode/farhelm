@@ -65,9 +65,11 @@ the test in R-8E0C9.
 
 **Opening and closing**
 
-- R-YNKQ8: The confirmations for session Stop, Delete, Replace and Restart, tab close, host setup, removal and
-  uninstall, and permanent trash deletion start on the confirming button, or on Cancel when it is disabled.
-- R-4PAGG: Prompts that warn of an unexpected risk start on Cancel.
+- R-YNKQ8: The confirmations for session Stop, Delete, Replace and Restart, tab close, host setup, ordinary host removal
+  and uninstall, and permanent trash deletion start on the confirming button, or on Cancel when it is disabled; deleting
+  a disposable sandbox or container host starts on Cancel (R-4PAGG).
+- R-4PAGG: Prompts that warn of an unexpected risk, and confirmations that irreversibly delete a disposable sandbox or
+  container host, start on Cancel.
 - R-VHSJ2: The Restart with launcher starts on Cancel.
 - R-9K1CK: A held or composing Enter never answers a newly shown question or confirms a dialog; a fresh Enter goes to
   the new focus, whose control applies its own activation rules.
@@ -371,11 +373,14 @@ Why: the user has already made their intent clear.
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_starts_on_the_answer_the_rules_pick,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::delete_then_enter_asks_about_a_live_session_and_enter_deletes_it
 
-### R-4PAGG: Unexpected risk starts on Cancel
+### R-4PAGG: Unexpected risk and disposable host deletion start on Cancel
 
-An example is a warning before a YOLO launch on a host set to ask for confirmation.
+An example is a warning before a YOLO launch on a host set to ask for confirmation. A confirmation that irreversibly
+deletes a disposable sandbox or container host also starts on Cancel.
 
-enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_starts_on_the_answer_the_rules_pick, review
+enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_starts_on_the_answer_the_rules_pick,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_machines_deletion_starts_on_cancel_and_enter_keeps_it,
+review
 
 ### R-VHSJ2: Restart with starts on Cancel
 

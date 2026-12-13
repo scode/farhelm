@@ -140,8 +140,9 @@ pub enum Work {
     /// same host waits for the first to settle.
     RemoveHost,
     /// The user's answer to an agent's approval request (`POST /api/approvals/{id}`), under the request's own key
-    /// ([`OpKey::approval`]). Not supersedable: the first answer pressed wins, and a second waits for it to settle
-    /// (`CONTRACT/agent-cli-approvals.md`).
+    /// ([`OpKey::approval`]). Not supersedable: the first answer pressed wins, and a second waits for it to settle.
+    /// That is the operation store's own choice for every answer; R-3YG60 states it only for the Add host dialog's
+    /// answers sharing the card's key.
     Answer,
     /// A host's Update (`POST /api/hosts/{id}/update`), under the host's key: first the plan request without a body,
     /// which answers 200 with a one-use plan, then the confirming request naming that plan, which the helm accepts

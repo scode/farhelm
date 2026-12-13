@@ -2,8 +2,8 @@
 //!
 //! R-6DGH0: "The answer buttons pause for 700 ms whenever the waiting list or the expanded request changes", so that
 //! "a click already aimed at the previous request cannot answer the next one"; the first answer pressed wins, an answer
-//! that arrives after its request stopped waiting says so (R-FBNMB), and "if turning the setting on fails, nothing is
-//! approved and the card stays up with the reason" (R-J5RH7). Ported from the old app's `ApprovalCards` answer
+//! that arrives after its request stopped waiting says so (R-FBNMB), and if turning the setting on fails, nothing is
+//! approved and the card stays up with the reason (R-J5RH7). Ported from the old app's `ApprovalCards` answer
 //! handling at the reference commit.
 //!
 //! An answer is work in the operation store under the request's own key ([`OpKey::approval`]), so the first answer

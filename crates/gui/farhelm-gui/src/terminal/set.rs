@@ -2,9 +2,9 @@
 //! the strip that chooses which one shows.
 //!
 //! `CONTRACT/terminal-tabs.md`: the view "supports additional terminal tabs: plain shells spawned in the session's
-//! working directory", which "survive client disconnects and supervisor restarts exactly like the agent terminal", and
-//! "a tab whose process exits on its own is reaped automatically and silently". Ported from the old app's `tabs.rs` and
-//! the tab half of `session_view.rs` (reference commit `24bc0580`). Here's the TLDR of the mechanics:
+//! working directory" (R-DR3QM), which "survive client disconnects and supervisor restarts like the agent terminal"
+//! (R-W8CDF), and "A tab whose process exits on its own is reaped silently" (R-X6VMT). Ported from the old app's
+//! `tabs.rs` and the tab half of `session_view.rs` (reference commit `24bc0580`). Here's the TLDR of the mechanics:
 //!
 //! - **The tabs are the helm's list.** The set follows the open session's pushed row: its `tabs`, in creation order,
 //!   each named by its place ("Terminal 1", "Terminal 2"), as `CONTRACT/terminal-tabs.md` gives tabs no names. A tab

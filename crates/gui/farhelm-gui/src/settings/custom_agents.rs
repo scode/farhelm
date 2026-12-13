@@ -545,7 +545,9 @@ impl Editor {
             HoverHelp::tooltip("Keep this registration"),
             Tier::Neutral,
         ))
-        // R-4PAGG: a risky action that cannot be undone starts on Cancel.
+        // Starts on Cancel: deleting a registration cannot be undone. No rule names this question's start; it follows
+        // R-4PAGG's start for deleting a disposable sandbox or container host, the nearest irreversible deletion the
+        // spec names.
         .starts_on_cancel();
         let editor = cx.weak_entity();
         self.delete_question = Some(prompt::ask_inline(

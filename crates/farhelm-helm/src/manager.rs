@@ -2969,8 +2969,8 @@ impl ConnectionManager {
     /// Separate from the cache-write lock so a long run never stalls the
     /// host's session write-backs and refreshes, which take only that one:
     /// R-F39XV lets registry edits wait for an install or update, and R-1QVQG
-    /// never the session list. Stable across
-    /// actor replacement; see [`Self::provision_locks`].
+    /// never lets the session list wait. Stable across actor replacement; see
+    /// [`Self::provision_locks`].
     pub async fn host_provision_lock(&self, host: HostId) -> ProvisionLockGuard {
         let provision_lock = self.provision_lock_entry(host);
         ProvisionLockGuard {

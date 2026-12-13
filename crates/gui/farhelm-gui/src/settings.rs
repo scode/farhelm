@@ -29,7 +29,8 @@
 //!   switches and Checkouts' spare switch save the same way through their own routes ([`configured`]). While the save
 //!   is in flight the control shows the value being saved (its draft); otherwise it shows what the helm stores, so a
 //!   refused save shows the stored value again, with the failure line under the control until its next save starts
-//!   (R-GP73S: a failed save restores the last known value and shows an adjacent error). Nothing is optimistic,
+//!   (R-ZAXXN: a failed save is reported and its attempted change discarded; R-GP73S adds the adjacent error for the
+//!   settings it lists). Nothing is optimistic,
 //!   queued, retried or read back. Checkouts' folder and post-clone command are the exception: each is a text field the
 //!   user saves explicitly, a [`CheckoutField`] of its own. It discards a refused draft and reads back after either
 //!   a done or refused save ([`checkout_field`]). So are Notifications' ntfy alerts: a form the user saves

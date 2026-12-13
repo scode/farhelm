@@ -180,10 +180,10 @@ fn every_marking_choice_counts_and_pruning_does_not() {
     assert!(!marks.contains("a"), "pruned");
 }
 
-/// Why this matters: R-6WZNJ has the marked menu offer "Pin (only unpinned marks), Unpin (only pinned), Mark read and
-/// Mark unread (only marks whose own menu offers it)". Specified: an unpinned row is Pin's and a pinned one Unpin's; an
-/// idle row with output nobody has seen is Mark read's, with the activity its row shows; an idle row seen is Mark
-/// unread's; an exited row is neither's.
+/// Why this matters: R-6WZNJ: "Bulk Pin applies only to unpinned marked rows, Unpin only to pinned ones, and Mark
+/// read/unread and Mute/Unmute only to rows whose own menus offer them". Specified: an unpinned row is Pin's and a
+/// pinned one Unpin's; an idle row with output nobody has seen is Mark read's, with the activity its row shows; an idle
+/// row seen is Mark unread's; an exited row is neither's.
 #[test]
 fn each_metadata_action_takes_the_rows_its_own_menu_would() {
     let unpinned = session("a").row();
@@ -849,12 +849,12 @@ fn metadata_writes_go_once_per_eligible_row_and_clear_the_marks(cx: &mut TestApp
     );
 }
 
-/// Why this matters: R-87FAP: a refused row "gets the ordinary action-specific not-started message, including a row
-/// engaged by its own question or rename", and the line lasts as the row's refusals do, until the session's next
-/// operation starts (`outcome`'s rule). Without it a marked row with a request in flight would silently be left out.
-/// Specified: with b's Rename in flight and a and b marked, Pin sends a's pin alone and b's row line says "Pin: not
-/// started, another operation was in progress. Try again."; the line stays once the Rename is answered (a success
-/// leaves the row's line alone), and goes when b's next request (its seen toggle) starts.
+/// Why this matters: R-87FAP: each refused row "gets the ordinary action-specific not-started message", and "A row
+/// engaged by its own question or rename also gets the ordinary not-started message"; the line lasts as the row's
+/// refusals do, until the session's next operation starts (`outcome`'s rule). Without it a marked row with a request in
+/// flight would silently be left out. Specified: with b's Rename in flight and a and b marked, Pin sends a's pin alone
+/// and b's row line says "Pin: not started, another operation was in progress. Try again."; the line stays once the
+/// Rename is answered (a success leaves the row's line alone), and goes when b's next request (its seen toggle) starts.
 #[gpui::test]
 fn a_busy_row_gets_the_not_started_line_until_its_next_operation(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(cx, fleet(&["a", "b"]));

@@ -671,10 +671,9 @@ Replacing tests for the setup, in `crates/gui/farhelm-gui/src/hosts/setup/tests.
   mutates nothing before confirmation": `a_plan_opens_the_setup_confirmation_in_place_of_add_host` (the plan's text, the
   answers' order, focus on Set up, nothing sent), with the golden `host-add-setup-plan` for the layout. The narrow
   window's stacked answers are not built: the window's minimum width is above the old 560-pixel breakpoint. Focus starts
-  on Set up because R-YNKQ8 lists host setup among the confirmations that start on their confirming button ("This covers
-  session Stop, Delete, Replace, Restart and tab close, host setup, removal and uninstall, and permanent trash
-  deletion"); its rule that questions arriving later start on their harmless answer does not apply, since this one opens
-  only while the user has not moved on since Add.
+  on Set up because R-YNKQ8 lists host setup among the confirmations that start on their confirming button; R-DJG9G's
+  rule that questions arriving later start on their harmless answer does not apply, since this one opens only while the
+  user has not moved on since Add.
 - Without asking, a refusal reopens Add host when the user stayed:
   `without_asking_a_refusal_reopens_add_host_when_the_user_stayed`.
 - Copy plan: `copy_plan_copies_the_helms_plan_text`.
@@ -1795,8 +1794,8 @@ Where the port does not match the old app, and why. Each stays until the work na
   brings a newer result for that host, the host leaves the pushed list, or the next Refresh; a push about another host
   leaves it.
 - **The Delete question starts on Cancel.** The old inline question left focus on the Delete that opened it. Here it is
-  the prompt's inline question, which takes focus, and starts on Cancel since deleting a container cannot be undone
-  (R-4PAGG).
+  the prompt's inline question, which takes focus, and starts on Cancel since deleting a container cannot be undone. No
+  rule names this question's start; it follows R-4PAGG's start for deleting a container host.
 - **A Delete or listing that waits on a host gives up after 20 seconds.** The old routes waited for every Podman
   command; the helm now answers within its host reply bound, so a container host that stops answering shows "did not
   answer within 20 seconds" where the list or the refusal would be, and a Delete carries on and shows in the list's next
@@ -2083,9 +2082,9 @@ Where the port does not match the old app, and why. Each stays until the work na
   the destination. The title names the host as its row does. Its 504 at the helm's reply bound ("the removal carries
   on") shows in the question as any refusal does; the old dialog had no bound.
 - **Delete sandbox's and Delete container's questions start on Cancel.** The old dialog started on its confirming answer
-  for every host, Delete included, so Enter deleted the machine. R-4PAGG starts a risky action that cannot be undone on
-  Cancel, and a deletion takes every session and file in the machine with it. An SSH host's Remove, which adding the
-  host again undoes, still starts on Remove, as the old dialog did.
+  for every host, Delete included, so Enter deleted the machine. R-4PAGG starts a confirmation that irreversibly deletes
+  a disposable sandbox or container host on Cancel, since a deletion takes every session and file in the machine with
+  it. An SSH host's Remove, which adding the host again undoes, still starts on Remove, as the old dialog did.
 - **Delete is hidden while a deletion runs.** The old menu always offered its removal item on a sandbox or container,
   and the helm answered it as busy while a destruction ran; here the menu offers neither Delete nor Retry while a
   deletion is under way, and both come back if it fails.

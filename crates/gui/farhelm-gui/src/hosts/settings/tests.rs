@@ -440,7 +440,7 @@ fn each_permission_saves_its_own_route_and_field(cx: &mut TestAppContext) {
     }
 }
 
-/// Why this matters: R-CST9V, "A failed save restores the last known value and shows an adjacent error", and with no
+/// Why this matters: R-ZAXXN and R-68T9A have a failed save reported and its attempted change discarded, and with no
 /// optimistic copy a switch that kept its refused value would claim a permission the helm does not hold. Specified: the
 /// YOLO switch shows on while its save is in flight; the helm's refusal puts it back off with the helm's words, escaped,
 /// in the line under it; the next save that succeeds takes the line away.

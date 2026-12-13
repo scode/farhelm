@@ -383,8 +383,9 @@ pub(super) fn new_in_tmp<'a>(
 
 /// The strip shows only while some setup matches the draft, takes no room otherwise, lists the matching setups agent
 /// type first, and narrows as the user chooses an agent type. Why: R-CHJ9S, the Recent group appears only when it has
-/// matches for the current filter, and the dialog reserves no space for it otherwise (old "composer recent slots appear
-/// only with matches").
+/// matches for the current filter, and the beside-the-form column is R-7Y3X4's; that the dialog reserves no space for
+/// the strip otherwise is the old launcher's behavior this test keeps (old "composer recent slots appear only with
+/// matches").
 #[gpui::test]
 fn the_strip_shows_matching_setups_only(cx: &mut TestAppContext) {
     let (_helm, cx) = new_in_tmp(cx, &two_setups());
@@ -425,8 +426,9 @@ fn the_strip_shows_matching_setups_only(cx: &mut TestAppContext) {
     assert!(!strip_shown(cx), "no setup matches /nowhere, so no strip");
 }
 
-/// An empty history shows no strip, and no heading either. Why: R-CHJ9S, the dialog reserves no space for recent setups
-/// when none match (old "composer reserves no space for recents when launch history is empty").
+/// An empty history shows no strip, and no heading either. Why: R-CHJ9S shows the Recent group only when it has
+/// matches; that the dialog reserves no space for recent setups when none match is the old launcher's behavior this
+/// test keeps (old "composer reserves no space for recents when launch history is empty").
 #[gpui::test]
 fn an_empty_history_shows_no_strip(cx: &mut TestAppContext) {
     let (_helm, cx) = new_in_tmp(cx, &history(Vec::new()));

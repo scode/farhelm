@@ -898,14 +898,14 @@ fn an_unreadable_catalog_keeps_the_rows_and_retry_loading_asks_again(cx: &mut Te
     assert!(!drawn(cx, "recipes-load-error"));
 }
 
-/// A build takes minutes and bills, so the helm accepts it (202) and runs it on its own task (R-JXQ38: recipe builds
-/// take the accepted form), and pushes the recipe building before its reply; the row must then follow the build's steps
-/// to its end without reading anything. It goes through the store under the recipe's key, so a second press while the
-/// first is out sends nothing. Specified: Build snapshot sends `POST /api/tensorlake/recipes/<name>/build` with no
-/// body, as Save work on the recipe's key, and the button is busy while it is out; the helm's push of the build at its
-/// fourth step and then the 202 settle the key, show "Building snapshot: connecting and checking the base (step 4 of
-/// 9)" and no build button, and send nothing; a push of the fifth step shows it; a push of the built snapshot shows
-/// "Snapshot built" with Rebuild snapshot; and nothing is read throughout.
+/// A build takes minutes and bills, so the helm accepts it (202) and runs it on its own task (R-327ED: the build route
+/// answers 202; R-JXQ38: the store keeps no result for accepted work), and pushes the recipe building before its reply;
+/// the row must then follow the build's steps to its end without reading anything. It goes through the store under the
+/// recipe's key, so a second press while the first is out sends nothing. Specified: Build snapshot sends `POST
+/// /api/tensorlake/recipes/<name>/build` with no body, as Save work on the recipe's key, and the button is busy while
+/// it is out; the helm's push of the build at its fourth step and then the 202 settle the key, show "Building snapshot:
+/// connecting and checking the base (step 4 of 9)" and no build button, and send nothing; a push of the fifth step
+/// shows it; a push of the built snapshot shows "Snapshot built" with Rebuild snapshot; and nothing is read throughout.
 #[gpui::test]
 fn build_is_accepted_under_the_recipes_key_and_the_push_follows_it_to_its_end(
     cx: &mut TestAppContext,

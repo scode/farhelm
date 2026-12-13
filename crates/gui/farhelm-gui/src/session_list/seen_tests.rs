@@ -108,8 +108,8 @@ fn help_after_crossing(
 
 // ---- The menu item -------------------------------------------------------------------------------------------------
 
-/// R-X848T: a row's menu offers a Mark read / Mark unread toggle that "sets or clears the stamp directly", and the old
-/// menu's label followed the row's current seen state on every render. The body is the route's contract: a stamp to
+/// R-X848T: a row's menu offers a Mark read / Mark unread toggle that "sets or clears the seen stamp directly", and the
+/// old menu's label followed the row's current seen state on every render. The body is the route's contract: a stamp to
 /// record, or `null` to clear it (a missing key would be refused, never read as unread). The old `sidebar.spec.ts` case
 /// "the mark-seen item is reachable and operable by role and keyboard" is the first half. Specified: with a open and b
 /// idle with unseen output, b's menu offers "Mark read" right after Rename (Tab from Rename reaches it) with its

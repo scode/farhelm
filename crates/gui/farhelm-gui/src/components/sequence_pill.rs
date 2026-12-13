@@ -3,11 +3,11 @@
 //! `.launch-sequence-candidates` at reference commit `24bc0580`.
 //!
 //! It is display only, and has to be: the layer manager draws it above every layer through `layers::show_pill`, and a
-//! press on it must reach whatever it covers (R-CST41: "Neither the pill nor the list takes
-//! focus or pointer input"). So nothing here asks for the pointer or holds focus: no listener, hover style, cursor,
-//! hover help, scrolling or focus tracking (the NOTE on `layers::Pill` lists what would break that). That is also why
-//! its constructor takes no hover help or focus handle, unlike a control's; like [`super::Banner`], it is a container
-//! for text, not a control. Its role is the old indicator's `status`.
+//! press on it must reach whatever it covers (R-CST41: "Neither the pill nor the candidate list takes focus or pointer
+//! input"). So nothing here asks for the pointer or holds focus: no listener, hover style, cursor, hover help,
+//! scrolling or focus tracking (the NOTE on `layers::Pill` lists what would break that). That is also why its
+//! constructor takes no hover help or focus handle, unlike a control's; like [`super::Banner`], it is a container for
+//! text, not a control. Its role is the old indicator's `status`.
 //!
 //! The words are the feature's: the pill draws the label, chips, word, hint and candidates it is handed. Template names
 //! are host-supplied text (an agent may have written a template's name), so they arrive as [`HostText`] and are drawn

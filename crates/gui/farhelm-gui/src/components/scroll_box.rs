@@ -1,11 +1,10 @@
 //! The scroll box, and the scroll stop it shares with the dialog frame: a region the keyboard reaches with Tab and
 //! scrolls with the arrows, Page Up and Page Down, Home, End and Space, because nothing inside it takes focus.
 //!
-//! R-A06TZ: "A region whose content holds nothing focusable gets its own tab stop
-//! with an accessible name." GPUI scrolls nothing from the keyboard on its own, and a scrolling container takes no
-//! focus, so such a region needs a stop drawn for it. Two kinds of region need one, and both get it from
-//! [`scroll_stop`](super::scroll_stop), so their keys, ring, role and Tab reach cannot drift apart. They differ only in
-//! when the stop exists:
+//! R-A06TZ: "A scrollable region whose content holds nothing focusable gets its own tab stop with an accessible name."
+//! GPUI scrolls nothing from the keyboard on its own, and a scrolling container takes no focus, so such a region needs
+//! a stop drawn for it. Two kinds of region need one, and both get it from [`scroll_stop`](super::scroll_stop), so
+//! their keys, ring, role and Tab reach cannot drift apart. They differ only in when the stop exists:
 //!
 //! - [`ScrollBox`], a bounded box of text inside a card (an agent approval's command or prompt), has its stop whenever
 //!   it is drawn, short content included. It is the old app's `PeerBlock` given a `scroll_label` (`peer.rs` at

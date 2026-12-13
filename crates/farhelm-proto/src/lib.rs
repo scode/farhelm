@@ -395,13 +395,13 @@ impl std::fmt::Debug for SecretText {
 /// The number is a ceiling on the fleet the product is built for, not a
 /// page size: R-H5R6G fixes the scale assumption at
 /// tens of sessions on a few hosts, and asks that the list be served and
-/// rendered WHOLE up to R-39S32's "fixed cap of a few hundred". Five hundred is an
+/// held whole up to R-39S32's "fixed cap of a few hundred". Five hundred is an
 /// order of magnitude past the assumption — comfortably above anything a
 /// person accumulates by hand, so hitting it means something has gone
 /// wrong (a runaway agent spawning sessions, retained sessions nobody deletes)
 /// rather than an ordinary fleet — while staying small enough that every
 /// consumer downstream (the helm merging and sorting every host's reply
-/// in memory, the desktop app holding and rendering the capped array) does so in
+/// in memory, the desktop app holding the capped array) does so in
 /// milliseconds. It is also what keeps a whole reply under
 /// [`MAX_FRAME_LEN`] for any ordinary fleet: a `SessionInfo` is a few
 /// hundred bytes, or about three kilobytes for a session holding its full
@@ -984,9 +984,10 @@ impl SessionStatus {
     /// trap rather than removing it. Spelling out every arm makes a new
     /// status a compile error here, which is where the decision belongs.
     ///
-    /// `Unknown` is deliberately NOT live, matching R-RSKP3's no-guessing
-    /// rule: an unclassified status is uncertainty, and rounding it up to a
-    /// liveness claim is precisely the guess that rule forbids.
+    /// `Unknown` is deliberately NOT live: an unclassified status is
+    /// uncertainty, and a session nothing has classified yet shows no status
+    /// at all (R-NDD3T, R-A2A3P). Rounding it up to a liveness claim would
+    /// invent a classification no evidence supports.
     pub fn is_live(&self) -> bool {
         match self {
             SessionStatus::Running | SessionStatus::Waiting | SessionStatus::Idle => true,
@@ -1904,10 +1905,10 @@ impl RestartReadiness {
 }
 
 crate::enum_with_all! {
-    /// An agent's integration kind (PLAN_M3.md item 7): the ones R-4JAN2
-    /// requires conversation-identity capture for, plus `Generic` for
-    /// everything else: a launch that names no kind gets generic
-    /// treatment.
+    /// An agent's integration kind (PLAN_M3.md item 7): the integrated
+    /// harnesses (R-4JAN2's required set, plus OMP and custom agents, whose
+    /// integration their own harness parts define) and `Generic` for
+    /// everything else: a launch that names no kind gets generic treatment.
     ///
     /// A session's kind comes from its launch, never from reading its
     /// command ([`SessionLaunch::agent_kind`]): an agent launch's agent
@@ -8464,8 +8465,8 @@ mod tests {
         }
     }
 
-    /// Why this matters: R-RSKP3's no-guessing rule presents an unresolved
-    /// status as uncertain rather than rounding it toward either answer. A
+    /// Why this matters: an unresolved status is uncertainty, shown as no
+    /// status at all (R-NDD3T, R-A2A3P), not rounded toward either answer. A
     /// refactor that "simplifies" one predicate into `!other()` would erase
     /// that silently, since every other variant agrees.
     ///

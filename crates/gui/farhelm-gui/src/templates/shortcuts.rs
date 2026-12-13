@@ -11,8 +11,9 @@
 //! - **The mark** is written as the name it now holds, or `null` to clear it, and only when the store does not already
 //!   say so: a click meant to mark a template an agent has just marked writes nothing.
 //! - **The keys** are written as the whole map, built from the map the store holds at the moment of the click, so a
-//!   concurrent change to another key can be lost, which R-8J3MK accepts ("a GUI save, which re-reads the bindings
-//!   first, can undo an agent's or the command line's binding change that lands between that read and its write").
+//!   concurrent change to another key can be lost, which R-8J3MK accepts: "A GUI save re-reads the bindings
+//!   first", and "a GUI save can still undo an agent's or the command line's binding change that lands between that
+//!   read and its write".
 //!   The store is that re-read: it holds what the helm pushed last, and the channel delivers a change before the reply
 //!   of anything sent after it.
 //! - **Unknown bindings refuse.** While the helm reports its preferences unavailable, or before they have arrived,

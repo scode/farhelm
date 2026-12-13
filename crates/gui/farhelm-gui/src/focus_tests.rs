@@ -1978,7 +1978,7 @@ fn a_second_escape_after_the_last_layer_closed_reaches_nothing_within_the_interv
 /// Why this matters: a key that closes one layer often opens the next, as a row's menu item opens its question, and
 /// that layer starts on the answer the user asked for, so a new Enter goes ahead (R-YNKQ8: from
 /// a row's menu, Delete then Enter deletes). Swallowing that Enter as a repeat would undo the start rule; a held one
-/// still must not answer ("Repeated or composing Enter cannot answer the new question").
+/// still must not answer (R-9K1CK: "A held or composing Enter never answers a newly shown question").
 ///
 /// Specified: Enter closes a question and another opens at once; a held repeat of that Enter leaves the new question
 /// unanswered, and a fresh Enter at once, within 500 ms of the first, answers it.

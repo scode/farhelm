@@ -1164,10 +1164,11 @@ fn a_missing_or_unusable_mark_opens_templates_with_its_hint(cx: &mut TestAppCont
     }
 }
 
-/// R-Y78T9: "A missing mark or failed read shows its refusal"; the old app opened New with "Couldn't prepare quick
-/// launch" when its template read failed. Saying the mark is missing, or opening Templates, would be false while ⚡ is
-/// set. Specified: with `go` marked and the helm reporting its templates unavailable ("busy"), the chord sends no create
-/// and opens New with "Not launched. Couldn't prepare quick launch: busy".
+/// R-RTA1T: while the helm reports templates unavailable, a press on the page is refused with "Couldn't prepare quick
+/// launch:" on New; the old app opened New with "Couldn't prepare quick launch" when its template read failed. Saying
+/// the mark is missing, or opening Templates, would be false while ⚡ is set. Specified: with `go` marked and the helm
+/// reporting its templates unavailable ("busy"), the chord sends no create and opens New with "Not launched. Couldn't
+/// prepare quick launch: busy".
 #[gpui::test]
 fn unavailable_templates_refuse_a_press_on_the_page(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("go"));

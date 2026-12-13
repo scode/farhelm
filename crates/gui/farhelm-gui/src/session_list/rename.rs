@@ -37,8 +37,8 @@
 //!   met is open (`super::replace_yolo`); and a Save while other work started on the session is refused by the store.
 //! - **A session the list does not show.** The editor reads the session from the store by key, never from the list,
 //!   and the helm keeps the open session in the store while a filter or the listing cap leaves it out of the list
-//!   (`super::filters`, "The query names the open session"). So the shortcut renames the open session "including when
-//!   its row is filtered out" (R-JV4T2), seeded from its current title, and the editor follows its title there as for a
+//!   (`super::filters`, "The query names the open session"). So the shortcut renames the open session "even if its row
+//!   is filtered out" (R-JV4T2), seeded from its current title, and the editor follows its title there as for a
 //!   listed one. Naming mode is the one case that opens without a store row: a just-created session can be missing from
 //!   the store at its success, so it starts from the create reply's title instead.
 //!

@@ -321,7 +321,7 @@ fn a_press_while_a_tunnel_warning_is_up_asks_nothing_and_says_why(cx: &mut TestA
 }
 
 /// The old app opened the card's warning over whatever dialog was open, and R-2805S, "Nothing closes a dialog, menu,
-/// popup list or confirmation that it did not open" holds for the dialog's owner: closing that dialog (a bulk question
+/// popup list or confirmation it did not open" holds for the dialog's owner: closing that dialog (a bulk question
 /// whose targets went away) must not take the warning the user is reading along, as closing a layer closes the layers
 /// opened from it. On macOS a press on the card moves no focus, so focus is still in the dialog when the warning opens,
 /// and the focus rules alone would make the dialog the warning's parent; the warning's opener says it was opened from

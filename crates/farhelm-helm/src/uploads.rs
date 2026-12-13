@@ -1727,12 +1727,13 @@ mod tests {
         peer.await.unwrap();
     }
 
-    /// An absent `?filename=` must forward as the empty proposal —
-    /// R-9A5T9/`ControlMsg::BeginUpload`'s "names are never a refusal"
-    /// contract — never a locally-invented default name and never a
-    /// refusal. A present-but-empty `?filename=` shares the same decode
-    /// (see `UploadQuery`'s own docs), so only the absent case needs its
-    /// own test.
+    /// An absent `?filename=` must forward as the empty proposal, never a
+    /// locally-invented default name and never a refusal: per
+    /// `ControlMsg::BeginUpload`'s docs, the supervisor sanitizes any
+    /// proposed name and generates a fallback, and no rule refuses a file
+    /// for its name (R-9A5T9 refuses only directories). A present-but-empty
+    /// `?filename=` shares the same decode (see `UploadQuery`'s own docs), so
+    /// only the absent case needs its own test.
     #[farhelm_testtrace::test]
     async fn upload_attachment_absent_filename_forwards_as_the_empty_proposal() {
         use farhelm_proto::{ControlMsg, ErrorKind};

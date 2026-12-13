@@ -37,7 +37,7 @@ reason = "the over-limit file disclosure (R-HS80C, R-E8249) took the file past 2
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "R-8CCXS's summary names the over-limit file's silent click (under 0.1 KB past the 2.5 KB cap, which the summaries had already reached); left for summary maintenance"
+reason = "R-8CCXS's summary names the over-limit file's silent click and R-KG94Z's says a reset forgets the text size hold (2026-12-13), together under 0.2 KB past the 2.5 KB cap, which the summaries had already reached; left for summary maintenance"
 +++
 
 # Session terminal: contract
@@ -76,7 +76,8 @@ hovers and clicks) is in `INTERNALS.md`.
 
 - R-WNZFC: Terminal text size stays on the existing steps, every whole point size from 9 to 28.
 - R-KG94Z: A terminal text size step writes `terminal_text_size` to the helm and shows at once, held ahead of the store
-  until the helm replies to the latest write; the terminals then show the size the helm stores.
+  until the helm replies to the latest write, and forgotten on a reset; the terminals then show the size the helm
+  stores.
 - R-4HZHE: An open terminal's frame follows host appearance and frame-preference changes at once from the helm's pushes,
   with no read of its own; whether it draws a frame at all is R-VRV5Q.
 - R-VRV5Q: A session's terminal frame takes its host's identity color while the shared frame preference is on, and has
@@ -198,12 +199,14 @@ enforced_by: test:tests.rs::text_sizes_are_whole_points_in_range_and_bad_geometr
 A step, from the session pane's text size buttons or a held shortcut, writes `terminal_text_size` to the helm and every
 terminal shows the new size at once. The GUI holds the stepped size ahead of the store until the helm replies to the
 latest `terminal_text_size` write; then the terminals show the size the helm stores, so a refused write falls back to
-it. It is the second value held this way, beside the sidebar width (R-Z9VG6, R-51HMW).
+it. A reset of the UI session (a broken channel) forgets an unanswered step, as it forgets the sidebar's width hold
+(R-TH7YZ). It is the second value held this way, beside the sidebar width (R-Z9VG6, R-51HMW).
 
 Why: falling back for the round trip would refit every terminal twice per step, and a held chord would step from a stale
 size.
 
-enforced_by: review
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_reset_forgets_an_unanswered_text_size_step,
+review
 
 ### R-4HZHE: The host frame follows pushed state
 

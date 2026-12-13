@@ -39,3 +39,8 @@ retired: R-0P8MA
 - 2026-12-08 (R-KG94Z): decided that a text size step shows at once and is held ahead of the store until the helm
   replies to the latest write, settling the open question between I0054.2 and I0085.3, I0085.4; source: resolved on the
   maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-13 (R-KG94Z): stated in R-KG94Z that a reset forgets an unanswered text size step, as R-TH7YZ says of the
+  sidebar's hold. The old implementation spec held the text size "the same way" as the sidebar, reset included, but the
+  migration kept the reset clause only for the sidebar, while the app and a test already forgot the text size hold too;
+  source: the maintainer's 2026-12-12 triage decision on `trailing-citation-rewrite-misattributions.md`, carried by the
+  `docs-and-comment-cleanup` plan.

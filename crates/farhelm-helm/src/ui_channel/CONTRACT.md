@@ -16,7 +16,12 @@ reason = "module file beside its directory"
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "26 rule summaries come to 4.3 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "26 rule summaries come to 4.4 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "26 rules, one per reviewable promise; 15.6 KB, just over the 15.0 KB budget once R-EJKGK stated whole-query replacement and R-HEVXV the fixed listing cap (2026-12-13); not folded to fit"
 +++
 
 # The UI channel, helm side
@@ -31,7 +36,8 @@ live in `crates/farhelm-proto/src/ui_channel.rs`.
 - R-G39MG: Except for the channel-local session query (R-EJKGK), the helm runs UI-channel commands through its existing
   HTTP router in process; there is no second, typed command API (a route that cannot is a recorded decision).
 - R-EJKGK: The session-list query is the channel-local command `PUT /ui/session-query`, which the channel handles itself
-  and never routes.
+  without routing; each accepted PUT replaces the whole query (omitted fields reset), while a refused one keeps the
+  prior query.
 - R-K9Q1A: A reply relays status and body; only the closed set of helm-only headers set from the helm's typed refusals
   crosses, as markers, so no host can set one.
 - R-B39R9: A segment with an encoded `/` or `\` is canonical and decodes, but the dispatcher refuses that command with
@@ -67,8 +73,8 @@ live in `crates/farhelm-proto/src/ui_channel.rs`.
 
 **The session-list query**
 
-- R-HEVXV: The session list is a per-channel query (filter, sort, cap set by a command); the helm serves the filtered,
-  capped view with `total`, `matching` and `truncated` counts.
+- R-HEVXV: The session list is a per-channel query (filter and sort set by a command) under the fixed listing cap; the
+  helm serves the filtered, capped view with `total`, `matching` and `truncated` counts.
 - R-KT5XZ: A channel starts unfiltered in the stored shared list order (most recent activity if none or unknown), so its
   first snapshot, after a reset too, is already in the user's order.
 - R-28GD0: Until a GUI query names its own sort, the channel follows the stored order preference, so a change made
@@ -100,10 +106,15 @@ test:crates/farhelm-helm/src/ui_channel_tests.rs::a_yolo_launch_refused_over_a_r
 
 ### R-EJKGK: The session-list query is channel-local
 
-The channel handles `PUT /ui/session-query` itself and never routes it to the HTTP router.
+The channel handles `PUT /ui/session-query` itself and never routes it to the HTTP router. Each accepted PUT replaces
+the channel's whole session query—omitted filter, sort, or selected-session fields reset rather than merging with the
+prior query (handing sort back to the stored preference when omitted)—while a refused PUT leaves the prior query in
+force.
 
 enforced_by:
 test:crates/farhelm-helm/src/ui_channel_tests.rs::the_session_query_filters_the_pushed_list_and_refusals_keep_the_old_one,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::an_accepted_session_query_resets_the_fields_it_omits,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::an_open_channel_follows_the_stored_order_until_the_gui_names_one,
 review
 
 ### R-K9Q1A: What a reply carries
@@ -236,7 +247,7 @@ enforced_by: review
 
 ### R-HEVXV: The session list is a query
 
-The filter, sort and cap are this channel's state, set by a command.
+The filter and sort are this channel's state, set by a command; the cap is the fixed listing cap, which no command sets.
 
 enforced_by:
 test:crates/farhelm-helm/src/ui_channel_tests.rs::the_session_query_filters_the_pushed_list_and_refusals_keep_the_old_one

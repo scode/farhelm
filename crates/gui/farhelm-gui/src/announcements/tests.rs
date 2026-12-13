@@ -303,7 +303,7 @@ fn text_is_never_markup_and_the_link_opens_in_the_browser(cx: &mut TestAppContex
     assert!(any_open(cx), "following the link leaves the dialog open");
 }
 
-/// R-V6067: the Help item "appears after the first successful showing", so before any showing there is no history to
+/// R-V6067: the Help item stays "after at least one successful showing", so before any showing there is no history to
 /// open; pending announcements are not history. Specified: with one pending and nothing shown, opening the history
 /// opens nothing.
 #[gpui::test]

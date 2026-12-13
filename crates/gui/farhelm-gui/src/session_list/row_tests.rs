@@ -218,9 +218,9 @@ fn an_age_moves_on_when_the_clock_ticks_even_in_an_inactive_window(cx: &mut Test
 
 // ---- The last line -----------------------------------------------------------------------------------------------
 
-/// R-Y12FT: the last line is the host's name, `:`, then the working directory, and "without either a
-/// registry match or a supplied host name it shows only the directory, rather than inventing a local identity or a
-/// dangling separator". A row with no directory is the mirror case, and one with neither has nothing to say. With no
+/// R-Y12FT: the last line is the host's name, `:`, then the working directory, and "With neither a registry match nor
+/// a supplied host name the line shows only the directory, rather than inventing a local identity or a dangling
+/// separator". A row with no directory is the mirror case, and one with neither has nothing to say. With no
 /// host list read, the host's name is the one the helm sent. Specified: a row with both paints `buildbox`, `:` and its
 /// directory with the home folded (`~/src/a`); a row with no directory paints `buildbox` and no `:`; a row whose helm
 /// sent no host name paints its directory (`/srv/ci`) and no `:`; a row with neither paints only its title and age.

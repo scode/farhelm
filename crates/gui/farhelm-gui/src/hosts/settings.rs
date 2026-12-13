@@ -42,8 +42,9 @@
 //!   folder included, which admits one request at a time: a press while another save on this host is in flight sends
 //!   nothing, whichever control it is on, and a line beside that control says so ([`Refused`]). A switch or a choice
 //!   shows the value being saved only while its save is in flight and the stored value otherwise, so a refused save
-//!   shows the stored value again, with the helm's words under the control until its next save starts (R-CST9V: "A
-//!   failed save restores the last known value and shows an adjacent error"). The refusal also shows under the host's
+//!   shows the stored value again, with the helm's words under the control until its next save starts. R-ZAXXN and
+//!   R-68T9A have a failed save reported and its attempted change discarded; showing the words beside the control is
+//!   this dialog's own choice, which no rule states for host settings. The refusal also shows under the host's
 //!   row in the Hosts panel, as every refused work on a host does.
 //! - **Opening and closing.** [`open_settings`] is the entry point. Focus starts on the first Edit (the destination's,
 //!   or the alias's on a host without one), as the old dialog's did. Escape, the header's close control and Close close

@@ -868,7 +868,7 @@ fn key(cx: &mut VisualTestContext, chord: &str) {
     redraw(cx);
 }
 
-/// Why this matters: R-G2PSX shows the session summary card "on keyboard focus too", and the old app showed every
+/// Why this matters: R-G2PSX shows the session summary card "on keyboard focus" too, and the old app showed every
 /// focus-visible control's help, so a keyboard user learns what a control does; a click focusing a control is not that
 /// (pointer focus is not `:focus-visible`), and help popping up after every click would cover what was clicked.
 ///

@@ -409,7 +409,7 @@ impl Window<'_> {
 
 // ---- Attaching -----------------------------------------------------------------------------------------------------
 
-/// R-W8CDF: tabs "survive client disconnects ... exactly like the agent terminal", and the old app kept
+/// R-W8CDF: "Tabs survive client disconnects and supervisor restarts like the agent terminal", and the old app kept
 /// every tab attached, choosing one only by showing it, because attaching on each choice would pay a full replay. The
 /// helm groups a view's streams by lease, so the agent terminal and its tabs must share one, or the view's own tabs
 /// would take each other over. Specified: with session a listing tabs t1 and t2, the window opens three streams, for the
@@ -447,7 +447,7 @@ fn every_tab_attaches_under_the_views_lease_at_the_shown_terminals_size(cx: &mut
     assert_eq!(window.chosen(), None);
 }
 
-/// R-1TMAS: a shell tab "can be closed individually, which kills that shell and its processes"; the
+/// R-1TMAS: a shell tab "can be closed individually, which kills its shell and its processes"; the
 /// agent terminal is not such a tab, and its agent stops only through the session's own Stop or Delete, each with its
 /// own question. A × beside Agent would offer to kill the agent from a control that reads as closing a shell (old
 /// `terminal-tabs.spec.ts`, "the strip labels tabs positionally and gives the agent terminal no close control"). And

@@ -11,6 +11,16 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-08 (R-898GY): decided that the terminal text size is a second value the GUI holds ahead of the store, beside
   the sidebar width, settling the open question between I0054.2 and I0085.3, I0085.4; source: resolved on the
   maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-13 (R-EJKGK): stated in R-EJKGK that each accepted `PUT /ui/session-query` replaces the channel's whole query,
+  omitted fields resetting, while a refused one keeps the prior query. The channel already behaved so and the GUI's
+  filters relied on it, citing R-EJKGK, but no rule said it. The detail names no cap field among those that reset, since
+  the query has none (the listing cap is fixed); source: the maintainer's 2026-12-12 triage decision on
+  `trailing-citation-rewrite-misattributions.md`, carried by the `docs-and-comment-cleanup` plan.
+- 2026-12-13 (R-HEVXV): R-HEVXV no longer says a command sets the session list's cap. The query has filter, sort and
+  selected-session fields and never had a cap field; the cap is the fixed listing cap, which the GUI cannot change
+  (R-39S32), so the rule now says so in its summary and detail. Found by the spec review of the
+  `docs-and-comment-cleanup` plan, after R-EJKGK's detail had dropped the same wrong cap field; source: the code,
+  correcting the rule's wording with no change in behavior.
 
 ## Rejected designs
 

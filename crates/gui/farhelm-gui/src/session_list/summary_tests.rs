@@ -593,10 +593,10 @@ fn row_controls_show_help_beside_the_sidebar_with_a_ring(cx: &mut TestAppContext
     }
 }
 
-/// A compact row hides its last line, and R-SEM24 points to the card for what it hides ("the directory in the row's
-/// hover summary card"; the Compact item says the folder is "shown on hover"); the old app showed the same card in
-/// either density. The card's words stay what the compact row's description said, so a screen reader still hears the
-/// hidden ended wording and cause. Specified, in compact mode, over a row `x` that exited with code 17 on the
+/// A compact row hides its last line, and R-SEM24 points to the card for what it hides ("the directory appears in full
+/// in the row's hover summary card"; the Compact item says the folder is "shown on hover"); the old app showed the same
+/// card in either density. The card's words stay what the compact row's description said, so a screen reader still
+/// hears the hidden ended wording and cause. Specified, in compact mode, over a row `x` that exited with code 17 on the
 /// unreachable host 3: its title shows the same card a noncompact row shows, beside the sidebar, its Directory
 /// `/home/user/src/x` in full and its status `Exited`, reporting `Exited (code 17) · Waiting for supervisor ·
 /// /home/user/src/x — open this session`; its ended mark (`Exited (code 17)`) and its stale clock (`Waiting for

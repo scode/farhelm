@@ -2219,9 +2219,10 @@ mod tests {
     /// The list must always contain the helm's own machine, named as
     /// itself, with no destination and no management affordances implied.
     ///
-    /// R-FMHRZ: the machine running the helm is always in the list, "never
-    /// a ghost, never needing registration". Asserted on the JSON because
-    /// that is what a hosts panel decodes.
+    /// R-FMHRZ: the registry always has one local row for the machine
+    /// running the helm, created at open if absent and never registered,
+    /// retargeted or removed through the management API. Asserted on the
+    /// JSON because that is what a hosts panel decodes.
     #[farhelm_testtrace::test]
     async fn the_local_host_is_always_listed_and_carries_no_destination() {
         let harness = lone_local_helm().await;

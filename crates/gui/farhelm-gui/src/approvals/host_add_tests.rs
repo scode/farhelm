@@ -735,7 +735,7 @@ fn an_agents_add_always_asks_the_setup_confirmation(cx: &mut TestAppContext) {
     );
 }
 
-/// R-K4QZE: the confirmation always shows for an agent's add, "including after a refused setup submission is
+/// R-K4QZE: the confirmation always shows for an agent's add, and "This holds also after a refused setup submission is
 /// reopened": the reopened dialog's next plan asks too, whatever the setup preference says. Specified: with "Set up new
 /// hosts without asking" on, a refused provision request reopens Add host, whose Add probes again, and its plan opens
 /// the confirmation rather than going out.

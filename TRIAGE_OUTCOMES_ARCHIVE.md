@@ -53514,3 +53514,82 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `vswmzwxnvylwxxykwzzonosowqtxzszs`, bookmark
   `plan/docs-and-comment-cleanup/05-stale-open-question-comments`,
   [#5396](https://github.com/scode/farhelm/pull/5396/changes).
+
+## trailing-citation-rewrite-misattributions.md
+
+- Outcome: `fix spec+code`.
+- Assessment: Confirmed on current main (04a8d5a6): all 27 reviewer records (r01/f1 through r10/f1 plus c12/f1, spanning
+  ~70 locations) still hold, with zero records fixed since reviewed commit 0707b891. Minor drift noted on main: line
+  numbers shifted in several edited files; r10/f1 items (6)-(7) (R-QT6HH / R-X6VMT quotes) moved verbatim from
+  crates/gui/farhelm-gui/src/terminal/attached.rs to crates/gui/farhelm-gui/src/terminal/chrome.rs:163-167; in r07/f4,
+  crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs:1574 collapsed `nightly` to `nightly` (one space per
+  side, which still renders as `nightly` in CommonMark and disagrees with `set_query(main.cx, " nightly ")` on line
+  1583) rather than zero spaces in source; in r02/f2, R-4JAN2 now includes Antigravity (ACP), but AgentKind in
+  crates/farhelm-proto/src/lib.rs:1855-1906 still contains Omp and Custom outside R-4JAN2. Breakdown of the 27 records:
+  (a) Substantive wrong/neighboring rule IDs or misleading claims: r01/f1 (agent_requests.rs:7834 cites R-HFCDH instead
+  of R-QK3AE), r01/f3 (terminal.rs:471,501 cites R-D7EJM instead of R-PSX9S; proto/src/io.rs:27 says R-FA3JX/R-7VNHE cut
+  only viewers that stop consuming entirely), r02/f1 (proto/src/lib.rs:979,8108 cites R-RSKP3 exit-code rule for Unknown
+  liveness), r02/f2 (proto/src/lib.rs:1855 AgentKind doc omits Omp/Custom from R-4JAN2), r02/f6
+  (proto/src/lib.rs:396-398 claims R-H5R6G asks list be "rendered WHOLE" while R-H5R6G says holding does not mean
+  drawing), r02/f7 (hook_identity.rs:2998-3002 quotes R-3XDE5 under R-H4XZZ), r03/f2 (text_input.rs:95 quotes R-T7BJX
+  without citing it), r04/f1 (hosts/remove.rs:61,283, hosts/environment_tests.rs:365,
+  docs/gpui/parity/settings-and-hosts.md:1799,2086 attribute Delete sandbox/container start-on-Cancel to R-4PAGG, while
+  R-4PAGG is unexpected risk and R-YNKQ8 says host removal starts on confirming button), r04/f2 (hosts/settings.rs:45,
+  settings/tests.rs:441 cite auto-update switch R-CST9V instead of R-ZAXXN/R-68T9A), r05/f1
+  (launcher/environment_tests.rs:215 R-W2PMD; recents_view_tests.rs:385,428 R-CHJ9S), r06/f2 (filters/tests.rs:146
+  R-EJKGK; operations.rs:141-143 CONTRACT/agent-cli-approvals.md vs R-3YG60; rail_notices/tests.rs:760 R-Q48J6 missing
+  R-0GZCQ), r06/f3 (list_tests.rs:133 points to gui/INTERNALS.md instead of R-DQE7Y in focus/INTERNALS.md), r07/f1
+  (stop.rs:15 credits R-9BG71 with R-7KJS4's acceptance), r07/f2 (selection.rs:36 cites R-JGNN8 instead of R-Q43TG),
+  r08/f1 (session_list/tests.rs:959 quotes R-KD04V under R-J5DDH/R-SWM7Z), r08/f3 (card_tests.rs:1593 cites
+  CONTRACT/keyboard-focus.md instead of R-KB8RG), r08/f5 (header_tests.rs:4076 cites R-KG94Z/R-51HMW for reset
+  forgetting text-size hold; R-TH7YZ states it for sidebar only, R-PFA82 covers UI-session teardown), r08/f6
+  (session.rs:296 R-CTQCG vs R-269TH; settings.rs:32 R-GP73S vs R-ZAXXN; recipe_tests.rs:901 R-JXQ38 vs R-327ED), r09/f1
+  (sounds.rs:10 R-48FS7 vs R-85PA5; templates/armed.rs:234 R-Y78T9 vs R-B589R; sidebar.rs:3 R-HMEQP/R-SJJ3S;
+  dispatch_tests.rs:1167 R-Y78T9 vs R-RTA1T), r09/f3 (templates/editor.rs:24, editor_tests.rs:880,1490 cite
+  initial-prompt rule R-FFS9P for all template text fields, matching R-FFS9P's own enforced_by but wider than its text),
+  r10/f1 item 16 (docs/gpui/screenshot-scenes.json:2378 calls R-8JZA6 an "accepted gap" when layers/CONTRACT.md marks it
+  a "Known gap"), and c12/f1 (crates/farhelm-common/src/supervisor_socket.rs:134 falsely states the crate's tests spawn
+  no processes, while crates/farhelm-common/src/files.rs:1245,1607 both call Command::new). (b) Stale verbatim quotes
+  from retired root spec or PLAN_M6 under rule IDs whose substance mostly matches: r01/f2 (6 locations, including
+  R-MYHGM "marked stale", R-08DR0 "host-unreachable notice", R-9A5T9 "names are never a refusal", R-93YW1
+  "ask-don't-guess"), r03/f1 (~20 locations, also including wrong-rule quotes at desktop/updates.rs:9 R-WJQWR vs
+  R-AP3N5, feedback/tests.rs:257,280,406, focus_tests.rs:1981 R-YNKQ8 vs R-9K1CK), r07/f3 (8 locations, also missing
+  R-P951M and R-AVK7G), and r10/f1 items 1-15,17 (including files/tests.rs:1247 R-VSRPH vs R-MMYJW,
+  trash/listing/tests.rs:475-476 missing R-WC0GZ, gui-e2e-smoke.py:1174-1176 R-0JGEP vs R-7RRYK). (c) Prose/docstring
+  breaks: r01/l3 (manager.rs:2994-2995 dropped verb "and R-1QVQG never the session list") and r07/f4
+  (quick_switcher/tests.rs:1574 collapsed spaces in `nightly`). (d) Four small spec gaps surfaced: r04/f1 (Delete
+  sandbox/container focus on Cancel vs R-YNKQ8/R-4PAGG), r08/f5 (reset forgets text-size hold missing from
+  R-KG94Z/R-51HMW), r09/f3 (R-FFS9P text scoped to prompt despite every-field enforced_by test), and r06/f2 item 1
+  (whole-query replacement on PUT /ui/session-query missing from ui_channel/CONTRACT.md).
+- Decision: Accepted Q5 per-item recommendation (`fix spec+code`: Misleading rule links, false concurrency comments, and
+  calling an open gap accepted can cause future contributors or automated compliance checks to undo intentional
+  safeguards (such as starting sandbox deletion on Cancel or retrying a socket test across process forks). Fixing both
+  the comments and the four small specification wording gaps keeps the codebase and specification aligned in one pass;
+  alternatively, you can scope the fix to only the substantive misattributions and spec gaps to avoid low-value
+  quote-rewording churn, or discard the whole bundle if comment cleanup is not worth the effort right now.) on the
+  2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate. Planning priority
+  (maintainer): queue this plan at the head of the queue as much as possible so spec reviewers for remaining work see
+  these fixes first.
+- Completion criteria: Fix the confirmed comment, citation, and prose defects across all 27 records in
+  trailing-citation-rewrite-misattributions.md (including the two moved comments in
+  crates/gui/farhelm-gui/src/terminal/chrome.rs:163-167, the false process-spawning comment in
+  crates/farhelm-common/src/supervisor_socket.rs:134, the "accepted gap" vs "Known gap" wording for R-8JZA6 in
+  docs/gpui/screenshot-scenes.json:2378, the dropped verb in crates/farhelm-helm/src/manager.rs:2994-2995, and the
+  `nightly` code span in crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs:1574). Replace stale verbatim
+  quotes with either the cited rule's current text or unquoted paraphrases. Reconcile the four surfaced spec gaps: (1)
+  clarify in CONTRACT/keyboard-focus.md (R-YNKQ8 / R-4PAGG) whether deleting a disposable sandbox or container starts
+  focus on Cancel; (2) state in R-KG94Z (or R-51HMW) that a reset forgets an unanswered terminal text-size hold,
+  matching R-TH7YZ; (3) widen R-FFS9P (or add a companion rule in CONTRACT/templates.md) so the invisible-formatting
+  escaping and remove-then-add reset apply to every template editor text field, matching its enforced_by test; and (4)
+  state whole-query replacement for PUT /ui/session-query beside R-EJKGK in
+  crates/farhelm-helm/src/ui_channel/CONTRACT.md (or stop citing R-EJKGK for it). Run
+  `python3 -B scripts/spec-for check` and remove the feedback item and its INDEX.md entry in the same change. If
+  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
+  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided except gap (3), which is fixed in a later PR of the same stack. Change
+  `nopwrqrmtrnyovmvrtowoymsnvpklrut`, bookmark `plan/docs-and-comment-cleanup/06-citation-rewrite-misattributions`,
+  [#5397](https://github.com/scode/farhelm/pull/5397/changes). Gap (3), widening R-FFS9P: execution found that the
+  template editor's Custom approvals flags box never escaped, and the plan's second 2026-12-13 Decisions answer had a PR
+  of its own make it escape, so the widening went into that PR, keeping each PR's rule text true at its own commit:
+  bookmark `plan/docs-and-comment-cleanup/10-escape-custom-flags`,
+  [#5423](https://github.com/scode/farhelm/pull/5423/changes).

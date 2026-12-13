@@ -9327,10 +9327,10 @@ async fn the_session_list_merges_every_host_into_one_creation_order() {
 /// stay, marked stale, while every other host's rows keep their place
 /// in the same order.
 ///
-/// This is R-MYHGM's central multi-host promise — "sessions on an
-/// unreachable host stay in the list from the helm's last-known
-/// knowledge, clearly marked stale, rather than vanishing" — at the
-/// REST boundary, where the UI actually reads it.
+/// This is R-MYHGM's central multi-host promise — "Sessions on an
+/// unreachable host stay listed from the helm's last-known data, with a
+/// neutral cause mark, rather than vanishing" — at the REST boundary,
+/// where the UI actually reads it as each row's `stale` mark.
 #[farhelm_testtrace::test]
 async fn a_down_hosts_sessions_stay_listed_and_marked_stale() {
     let (harness, alpha, beta) = three_host_fleet().await;

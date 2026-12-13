@@ -1571,9 +1571,9 @@ fn loading_keeps_the_new_row_from_the_keys_and_a_failed_read_leaves_it_usable(
 /// R-NS099: picking it "opens New with that name", and R-DK175: "Closing something the user opened returns focus to
 /// where it was before it opened". New refuses while any dialog is open, so the switcher must close before New opens,
 /// and New then returns focus to where the switcher found it. The name is the query trimmed, as the row shows it.
-/// Specified: from a's focused terminal, with ` nightly ` as the query and its row selected, Enter closes the switcher
-/// and opens New with focus inside it and `nightly` in its Name field; Escape closes New with focus back in a's
-/// terminal.
+/// Specified: from a's focused terminal, with `"  nightly  "` (two spaces each side) as the query and its row
+/// selected, Enter closes the switcher and opens New with focus inside it and `nightly` in its Name field; Escape
+/// closes New with focus back in a's terminal.
 #[gpui::test]
 fn enter_on_the_new_row_opens_new_named_and_closing_it_returns_focus(cx: &mut TestAppContext) {
     let mut main = open_main(cx, fleet());

@@ -293,8 +293,9 @@ fn receive(connection: &WeakEntity<Connection>, event: ChannelEvent, cx: &mut Ap
 ///
 /// Only a complete, successful read can show that: the sessions collection is the channel's session query, cut at the
 /// helm's listing cap, and a failed read arrives as `Unavailable` with no entries. A missing row in a truncated,
-/// filtered or unavailable list is not evidence that the session was deleted (R-CTQCG), so this says `false`
-/// then, as it does before the collection has arrived at all.
+/// filtered or unavailable list is not evidence that the session was deleted (R-269TH: removal detection needs a
+/// complete, unfiltered reply; R-CTQCG for the open session on a cut host), so this says `false` then, as it does
+/// before the collection has arrived at all.
 pub(crate) fn listing_proves_gone(collections: &Collections, key: &str) -> bool {
     let complete = collections.meta(Collection::Sessions).is_some_and(|meta| {
         meta.availability == Availability::Available

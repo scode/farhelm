@@ -238,8 +238,9 @@ impl Editor {
                 answer("Delete", "Delete this recipe", Tier::Danger),
             )
         };
-        // R-4PAGG: a risky action that cannot be undone starts on Cancel. Deleting cancels the recipe's builds and
-        // deletes its snapshots and images, which only a billed rebuild brings back.
+        // Starts on Cancel: deleting cancels the recipe's builds and deletes its snapshots and images, which only a
+        // billed rebuild brings back. No rule names this question's start; it follows R-4PAGG's start for deleting a
+        // disposable sandbox or container host, the nearest irreversible deletion the spec names.
         let question = Question::new(words, confirm, name).starts_on_cancel();
         let editor = cx.weak_entity();
         let inline = prompt::ask_inline(
