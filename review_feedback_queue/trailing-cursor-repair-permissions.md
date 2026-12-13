@@ -62,3 +62,8 @@ clears Cursor's default, and with permissions absent apply.rs:618-629 does not s
 template definition with explicit YOLO retained through editor/rows.rs:439-445 or helm agent_requests.rs:3992-4010. On
 subsequent application :618-629 then actively sets that field. Omitted or null permission on that definition does not
 establish r20.
+
+## Triage note (Grok (old))
+
+The `grok-build` plan (#5306) routed retired Grok (old) sessions and templates through the same retired-agent handling
+as Cursor. During triage, check whether this finding applies to Grok (old) as well and widen the outcome if so.

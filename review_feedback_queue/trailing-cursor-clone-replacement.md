@@ -54,3 +54,8 @@ button state.
 R-XRNS6 CONTRACT/helm-connection.md:337-341 explicitly names Replace with, and R-2TZ5M GUI prompt/CONTRACT.md:175-180
 requires the admitted snapshot. That separate presentation flaw does not follow from the clone refusal itself, which
 dispatches no replacement and remains a diagnostic issue.
+
+## Triage note (Grok (old))
+
+The `grok-build` plan (#5306) routed retired Grok (old) sessions and templates through the same retired-agent handling
+as Cursor. During triage, check whether this finding applies to Grok (old) as well and widen the outcome if so.

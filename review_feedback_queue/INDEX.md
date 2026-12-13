@@ -730,7 +730,8 @@ consequences.
   names and model IDs can look identical in narrow search results, even on hover.
 
 - [`trailing-experimental-recents-direction.md`](trailing-experimental-recents-direction.md) — Recent setups and saved
-  Cursor summaries can mix the experimental warning with right-to-left text from saved settings.
+  Cursor summaries can mix the experimental warning with right-to-left text from saved settings (also check retired Grok
+  (old) during triage).
 
 - [`trailing-claude-wait-prefix.md`](trailing-claude-wait-prefix.md) — The Claude activity rule omits a special case for
   lines starting with “Waiting for”. No live misclassification was observed.
@@ -739,22 +740,22 @@ consequences.
   rejects Guarded launches before it can test isolation.
 
 - [`trailing-cursor-command-resume-rule.md`](trailing-cursor-command-resume-rule.md) — The retirement rule overlooks
-  user-written Resume commands saved with Cursor.
+  user-written Resume commands saved with Cursor (also check retired Grok (old) during triage).
 
 - [`trailing-spawn-relay-budget.md`](trailing-spawn-relay-budget.md) — The stated limit for starting a child session
   omits the space its parent reference consumes.
 
 - [`trailing-cursor-clone-template-approvals.md`](trailing-cursor-clone-template-approvals.md) — A template saved from a
-  cloned Cursor session can omit its Custom approval flags.
+  cloned Cursor session can omit its Custom approval flags (also check retired Grok (old) during triage).
 
 - [`trailing-cursor-recovery-rule.md`](trailing-cursor-recovery-rule.md) — The recovery rule misses the Replace
-  exception for resumable sessions that used Cursor.
+  exception for resumable sessions that used Cursor (also check retired Grok (old) during triage).
 
 - [`trailing-cursor-adoption-tests.md`](trailing-cursor-adoption-tests.md) — The Cursor upgrade tests miss the usual
-  saved permission and never check that an adopted command still responds.
+  saved permission and never check that an adopted command still responds (also check retired Grok (old) during triage).
 
 - [`trailing-cursor-test-real-program.md`](trailing-cursor-test-real-program.md) — A replacement test can start the
-  installed Cursor program if shell startup changes the search path.
+  installed Cursor program if shell startup changes the search path (also check retired Grok (old) during triage).
 
 - [`trailing-clear-stale-viewer.md`](trailing-clear-stale-viewer.md) — A viewer still showing the old conversation can
   change settings or clear the new one.
@@ -863,7 +864,8 @@ consequences.
   one agent’s Custom permission flags into another agent’s command.
 
 - [`trailing-cursor-custom-edit-rule.md`](trailing-cursor-custom-edit-rule.md) — Clone and Replace with show a retired
-  agent’s Custom flags read-only despite the promise that you can edit them.
+  agent’s Custom flags read-only despite the promise that you can edit them (also check retired Grok (old) during
+  triage).
 
 - [`trailing-experimental-show-all-index.md`](trailing-experimental-show-all-index.md) — When the model list arrives,
   pressing Enter on Show all can select a model and close the list.
@@ -918,16 +920,17 @@ consequences.
   while you read earlier messages.
 
 - [`trailing-cursor-clone-replacement.md`](trailing-cursor-clone-replacement.md) — The guidance for copying a Cursor
-  session recommends an action that deletes the original.
+  session recommends an action that deletes the original (also check retired Grok (old) during triage).
 
 - [`trailing-cursor-repair-permissions.md`](trailing-cursor-repair-permissions.md) — Repairing a template can carry
-  Cursor’s default YOLO into Codex as an explicit choice. The launch still asks for confirmation where required.
+  Cursor’s default YOLO into Codex as an explicit choice. The launch still asks for confirmation where required (also
+  check retired Grok (old) during triage).
 
 - [`trailing-slash-empty-settings.md`](trailing-slash-empty-settings.md) — With no choices available, the menu closes
   and tells you to reopen a list it cannot show.
 
 - [`trailing-cursor-standalone-repair.md`](trailing-cursor-standalone-repair.md) — Following the advice for repairing a
-  saved Cursor command can still leave it unable to launch alone.
+  saved Cursor command can still leave it unable to launch alone (also check retired Grok (old) during triage).
 
 - [`trailing-close-busy.md`](trailing-close-busy.md) — A tunnel finishing its close can erase the explanation of a later
   failed Cmd-click.
@@ -966,7 +969,7 @@ consequences.
   setup fails without showing where it went.
 
 - [`trailing-cursor-bulk-refusal.md`](trailing-cursor-bulk-refusal.md) — Bulk Restart/Replace advises resuming and
-  retrying a Cursor session that it can never start.
+  retrying a Cursor session that it can never start (also check retired Grok (old) during triage).
 
 - [`trailing-thought-after-restart.md`](trailing-thought-after-restart.md) — Reconnecting after Restart can open a
   different thought and collapse the one you were reading.
@@ -975,7 +978,8 @@ consequences.
   queued work after the agent has already stopped accepting prompts.
 
 - [`trailing-cursor-hidden-template-prompt.md`](trailing-cursor-hidden-template-prompt.md) — When cloning a Cursor
-  session, Enter on a replacement agent can send a template’s first message without showing it.
+  session, Enter on a replacement agent can send a template’s first message without showing it (also check retired Grok
+  (old) during triage).
 
 - [`trailing-clear-mode-comment.md`](trailing-clear-mode-comment.md) — A code comment overlooks that clearing a
   conversation can restore permission information lost on restart.

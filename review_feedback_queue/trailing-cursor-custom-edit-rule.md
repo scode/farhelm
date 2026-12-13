@@ -43,3 +43,8 @@ corrected. No coverage searches.
 
 **caveats** — Source only. No reason to permit new Cursor sessions. This is an overbroad promise about retired choices,
 not evidence of a launch bypass.
+
+## Triage note (Grok (old))
+
+The `grok-build` plan (#5306) routed retired Grok (old) sessions and templates through the same retired-agent handling
+as Cursor. During triage, check whether this finding applies to Grok (old) as well and widen the outcome if so.

@@ -41,3 +41,8 @@ At tip the supervisor refuses Restart independently of stored text, and helm ses
 disallows Cursor reuse. The drift/d7 fixture at crates/farhelm/tests/e2e/agent_listing_real_stack.rs:582-587 supplies
 None, so its missing post-adoption probe cannot resolve the wording issue. Picker/p3 concerns eligible supported
 sessions, separate from a Cursor restart.
+
+## Triage note (Grok (old))
+
+The `grok-build` plan (#5306) retired Grok (old) alongside Cursor. During triage, check whether the Grok (old)
+equivalent in the product rules has the same gap and widen the outcome if so.
