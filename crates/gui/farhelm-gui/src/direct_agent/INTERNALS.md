@@ -34,8 +34,9 @@ copy holds, and how a row's links are found and followed.
   detached and come back in the snapshot go uncounted: accepted gap in detail), and rows leaving above the reader (a
   trim, startup notices hidden) keep the reader's rows in place (accepted gaps: detail).
 - R-9AFFA: Past 8192 items or 2 MiB of item text, trim oldest items to three quarters of both and mark the cut. Keep the
-  newest item regardless of size. Rebuild rows on generation changes, reusing sentences and link targets for unchanged
-  rows at the same index (detail).
+  newest item regardless of size. A waiting permission request is no item: no trim reaches it, and its resolution leaves
+  only its record line. Rebuild rows on generation changes, reusing sentences and link targets for unchanged rows at the
+  same index (detail).
 
 **Focus**
 
@@ -267,6 +268,14 @@ the rows they made, and marks the cut above the first row as a cut snapshot does
 remains stay as they were. The slack keeps trims rare: trimming only to the budget would cut again on every later delta
 once a long session reached it, moving the rows under a reader and every row's index.
 
+The bound is the history's alone. A waiting permission request is no item: the model keeps it whole beside the items
+from its arrival until the supervisor resolves it or a snapshot that omits it arrives, and the ask bar draws and answers
+it from that copy only (R-N40W8, R-2G0T3). So output that trims away the call a request is about, before the bar first
+draws the request or while it shows it, changes neither what the bar shows nor what an answer approves, and does not
+restart the bar's guard (R-K1HWE). Its resolution releases the model's copy, the record kept to name its answer and the
+bar's drawing of it as the resolution is applied, whether or not the surface is drawn then, so nothing of the request
+outlives its resolution but its one record line among the bounded items.
+
 Laying out rows, building their host sentences and finding their links is the costly part of a frame. The model counts a
 generation that every change to what it shows bumps (an applied event, a fold toggled, a trim), and the view lays its
 rows out again only when that generation moves. Even then the rows themselves are made again from the whole model, but a
@@ -276,7 +285,11 @@ GPUI's own scroll handling redraws the view, so the view adds no notify of its o
 rows up to its last row change, since its indices would then name other rows.
 
 enforced_by: test:transcript.rs::the_model_drops_its_oldest_items_past_its_bounds_and_says_so,
-test:tests.rs::a_selection_goes_when_the_rows_above_it_change, review
+test:tests.rs::a_selection_goes_when_the_rows_above_it_change,
+test:tests.rs::a_waiting_request_keeps_its_whole_action_past_the_item_bound,
+test:tests.rs::a_waiting_request_keeps_its_whole_action_past_the_byte_bound,
+test:transcript.rs::a_resolution_releases_its_requests_record,
+test:tests.rs::a_resolution_in_the_background_releases_the_bars_drawing, review
 
 ### R-40VYY: Focus goes on to the editor
 
@@ -428,6 +441,7 @@ test:tests.rs::a_reconnect_that_reorders_a_requests_answers_restarts_the_guard_a
 test:tests.rs::a_changed_request_restarts_the_guard_and_an_unchanged_redraw_does_not,
 test:tests.rs::ambiguous_requests_and_answers_send_nothing,
 test:tests.rs::the_guard_starts_when_the_request_is_shown_not_drawn,
+test:tests.rs::a_request_resolved_and_asked_again_in_one_delivery_is_a_new_request,
 test:transcript.rs::a_second_request_under_a_waiting_id_never_takes_its_record,
 test:transcript.rs::a_waiting_requests_record_outlasts_a_replayed_request_under_its_id,
 test:transcript.rs::a_resolution_cut_from_its_request_never_names_a_waiting_request

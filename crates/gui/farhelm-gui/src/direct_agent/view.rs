@@ -134,8 +134,11 @@
 //! shows makes a new record with the pick back on the first answer and a new guard from when it is shown. A new
 //! connection with the identical request makes a new record and guard too, but keeps the pick, so a reconnect that
 //! changes nothing never moves a highlighted Reject back to an Allow listed first; one that changes the request does
-//! put the pick back on the first answer, as any change does. An identical redraw keeps the record and its guard. A press
-//! from a replaced drawing, or one naming an ID two waiting requests or two answers share, does nothing, since the
+//! put the pick back on the first answer, as any change does. An identical redraw keeps the record and its guard. The
+//! record goes as soon as an applied event leaves its request no longer waiting first, drawn or not, so a request
+//! resolved and then asked again identically under the same ID is a new record with a new guard, even within one
+//! delivery, and an answer given to the first no longer holds the second busy (R-K1HWE, R-9AFFA). A press from a
+//! replaced drawing, or one naming an ID two waiting requests or two answers share, does nothing, since the
 //! supervisor would take the first match, which need not be the one chosen. One scrolling box holds the complete title
 //! and, when the request is about a tool call, that call's locations and body. The answers stay visible.
 //!
@@ -679,7 +682,9 @@ pub struct DirectAgentView {
     cleared: Vec<String>,
     /// The prompt history walk under way, if any.
     history: Option<Browse>,
-    /// The waiting request as the ask bar drew it, which the answer keys and the option buttons act on.
+    /// The waiting request as the ask bar drew it, which the answer keys and the option buttons act on. Released as
+    /// soon as an applied event leaves another request, or none, waiting first ([`Self::release_rendered_ask`]), so a
+    /// resolved request's action outlives its resolution nowhere, drawn or not (R-9AFFA).
     rendered_ask: Option<RenderedAsk>,
     /// Counts the snapshots this view has applied: the identity of the connection whose state the transcript shows.
     /// An answer may only act on a request drawn from the current one ([`RenderedAsk::connection`]).
@@ -731,7 +736,9 @@ pub struct DirectAgentView {
     attachment_refusal: Option<AttachmentRefusal>,
     /// The slash-command menu's state besides the draft ([`slash`]).
     slash: Slash,
-    /// The permission request this view answered and the supervisor has not resolved yet, by ID.
+    /// The permission request this view answered and the supervisor has not resolved yet, by ID. Cleared by that
+    /// request's resolution as it is applied, so a new request under the same ID in the same delivery starts
+    /// answerable, and at the end of each delivery when the request waiting first has another ID.
     answering: Option<String>,
     /// Made at the first draw, which has the window a text input needs.
     composer: Option<Composer>,
@@ -1158,6 +1165,14 @@ impl DirectAgentView {
         )
     }
 
+    /// The request the ask bar's drawing holds, for tests: `None` before the bar has drawn one, and from the moment an
+    /// applied event leaves another request, or none, waiting first (its own resolution, or a snapshot that omits it
+    /// or puts another request first), until the bar draws again.
+    #[cfg(test)]
+    pub(crate) fn rendered_request(&self) -> Option<&PermissionRequest> {
+        self.rendered_ask.as_ref().map(|rendered| &rendered.request)
+    }
+
     /// The transcript's scroll offset, for tests: zero at the top, negative further down.
     #[cfg(test)]
     pub(crate) fn scroll_offset(&self) -> Pixels {
@@ -1181,7 +1196,19 @@ impl DirectAgentView {
     /// its own before the next event can be dispatched.
     #[cfg(test)]
     pub(crate) fn deliver_now(&mut self, output: DirectAgentOutput, cx: &mut Context<Self>) {
-        self.deliver(vec![StreamEvent::Output(output)], cx);
+        self.deliver_batch_now(vec![output], cx);
+    }
+
+    /// Deliver `outputs` as one batch of the current stream, for a test whose premise is that they arrive together:
+    /// the batch-end settling then sees only what the whole batch left. The fake stream's pump would batch events
+    /// queued before it runs too, but how it splits them is its own business, so a test cannot rest on it.
+    #[cfg(test)]
+    pub(crate) fn deliver_batch_now(
+        &mut self,
+        outputs: Vec<DirectAgentOutput>,
+        cx: &mut Context<Self>,
+    ) {
+        self.deliver(outputs.into_iter().map(StreamEvent::Output).collect(), cx);
     }
 
     // ---- The stream ------------------------------------------------------------------------------------------------
@@ -1297,7 +1324,16 @@ impl DirectAgentView {
             self.appended(self.transcript.rows().len())
                 .saturating_sub(self.seen_end)
         });
+        // An answer this view gave is no longer on its way once the supervisor resolves its request, even when a new
+        // request under the same ID arrives in the same delivery: the batch-end check in `settle_sending` compares IDs
+        // alone and would leave that new request busy, unanswerable.
+        if let DirectAgentOutput::PermissionResolved { request_id, .. } = &output
+            && self.answering.as_ref() == Some(request_id)
+        {
+            self.answering = None;
+        }
         self.transcript.apply(output);
+        self.release_rendered_ask();
         if cancel {
             // The turn is known now. Interrupt it before the flush at the end of this batch can send another prompt.
             self.cancel_turn();
@@ -1688,6 +1724,25 @@ impl DirectAgentView {
             stale: false,
             before_clear: false,
         });
+    }
+
+    /// Let go of the ask bar's drawing once the request it holds is no longer the one waiting first: the supervisor
+    /// resolved it, or a snapshot no longer lists it there. Checked after every applied event, not at the next draw,
+    /// for two reasons. A session in the background is not drawn, and its drawing would otherwise keep the resolved
+    /// request's whole action for as long as it stays there (R-9AFFA). And a delivery that resolves a request and
+    /// brings a new one equal to it, with no frame between, must still make a new drawing for the new request, with
+    /// its own guard (R-N40W8, R-K1HWE); compared only at the draw, the two would look like one unchanged request.
+    ///
+    /// A request that stays first, a reattach's snapshot listing it again included, keeps its drawing: the bar's
+    /// next draw keeps the user's pick and restarts the guard for the new connection, as before.
+    fn release_rendered_ask(&mut self) {
+        if self
+            .rendered_ask
+            .as_ref()
+            .is_some_and(|rendered| self.transcript.ask() != Some(&rendered.request))
+        {
+            self.rendered_ask = None;
+        }
     }
 
     /// Drop an answer the supervisor has resolved, so its request no longer reads as being answered.

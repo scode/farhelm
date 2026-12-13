@@ -62,6 +62,11 @@
 //! shifting every row's index, which the view's per-row cache keys on. The model counts the rows it dropped
 //! ([`Transcript::trimmed_rows`]) so the view can tell new rows from a trim's shrinking.
 //!
+//! The bounds are the history's alone. A permission request still waiting is no item: the model keeps it whole beside
+//! the items, from its arrival until the supervisor resolves it, and the ask bar draws and answers it from that copy
+//! alone ([`Transcript::ask`], [`detail_rows`]). So output that trims away the call a request is about, before the bar
+//! first draws it or while the user reads it, changes neither what the bar shows nor what an answer approves (R-2G0T3).
+//!
 //! A fold changes the row count too, without anything arriving: a drawer the user opens adds its body's rows, and a
 //! running read whose call finishes folds away its body by default. The model keeps the net rows such fold changes
 //! added ([`Transcript::fold_rows`]), so the view can take them out of its count of new rows as it takes a trim's.
@@ -189,11 +194,16 @@ pub(crate) struct Transcript {
     last_turn: Option<u64>,
     /// How many thoughts each turn has had, for their fold keys (`None`: thoughts outside any turn seen).
     thoughts: HashMap<Option<u64>, usize>,
-    /// Permission requests still waiting, oldest first.
+    /// Permission requests still waiting, oldest first, each whole as it arrived: the one copy of its action the ask
+    /// bar draws and answers from (R-N40W8, R-2G0T3). They are not items, so no trim ([`MAX_ITEMS`],
+    /// [`MAX_ITEM_BYTES`]) reaches them, however much output follows while one waits; each leaves only when the
+    /// supervisor resolves it or a snapshot replaces the list.
     asks: Vec<PermissionRequest>,
-    /// Every request seen in this attachment, by ID, so a resolution can name the option label it chose: each without
-    /// its action ([`resolution_record`]). While requests wait, an ID names the first waiting request with it, the one
-    /// the ask bar would show, even when a later request reuses the ID.
+    /// The record of each request seen in this attachment and not yet resolved, by ID, so a resolution can name the
+    /// option label it chose: each without its action ([`resolution_record`]). While requests wait, an ID names the
+    /// first waiting request with it, the one the ask bar would show, even when a later request reuses the ID. A
+    /// resolution takes its record away with it: past that, it would name nothing still asked, and kept until the
+    /// attachment ends, the records would grow with every request a long session makes, beyond the items' bounds.
     seen_asks: HashMap<String, PermissionRequest>,
     /// Prompts the supervisor accepted and holds until the agent can take them, oldest first: the snapshot's
     /// `queued_prompts`, each gone when its `UserPrompt` comes (or the agent ends, or its run fails or loses its
@@ -471,8 +481,13 @@ impl Transcript {
                 request_id,
                 outcome,
             } => {
+                // Every waiting request under the ID goes, and its record with it, so nothing of a resolved request
+                // outlives its resolution but the record line below, which the item bounds trim like any other. A
+                // later resolution under the same ID with no request between names the bare IDs, never this one's
+                // title.
                 self.asks.retain(|ask| ask.request_id != request_id);
-                let request = self.seen_asks.get(&request_id);
+                let request = self.seen_asks.remove(&request_id);
+                let request = request.as_ref();
                 let title = request.map_or_else(|| request_id.clone(), |r| r.title.clone());
                 let answer = match outcome {
                     PermissionOutcome::Selected { option_id } => Answer::Chose(
@@ -671,7 +686,8 @@ impl Transcript {
         })
     }
 
-    /// The oldest permission request still waiting: the one the ask bar shows.
+    /// The oldest permission request still waiting: the one the ask bar shows, with its whole action, whatever the
+    /// trims have since dropped from the items (the call's drawer included). `None` once the supervisor resolved it.
     pub(crate) fn ask(&self) -> Option<&PermissionRequest> {
         self.asks.first()
     }
@@ -1160,8 +1176,8 @@ fn body_lines(part: &ToolBody, out: &mut Vec<BodyLine>) {
 }
 
 /// What a resolution's record row needs of `request`: its title and options, without the action's locations and body.
-/// A request carries its action whole (a diff can run to the supervisor's pending budget), and every request an
-/// attachment sees is remembered until it detaches, so the record keeps none of it.
+/// A request carries its action whole (a diff can run to the supervisor's pending budget), and the waiting request
+/// already holds that whole copy for the ask bar, so the record, kept beside it until the resolution, holds none of it.
 fn resolution_record(request: &PermissionRequest) -> PermissionRequest {
     PermissionRequest {
         request_id: request.request_id.clone(),
@@ -2062,6 +2078,34 @@ mod tests {
             .expect("the replayed resolution left a row");
         assert_eq!(row.text, RowText::Host("r1".into()));
         assert_eq!(row.suffix, Some((" → ", Some("o1".to_owned()))));
+        let (text, label) = record_after_resolving(&mut transcript, "r1");
+        assert_eq!(text, RowText::Host("rm src".into()));
+        assert_eq!(label.as_deref(), Some("Go"));
+    }
+
+    /// Why: a waiting request's copies live outside the items, so the item bounds never release them; only its
+    /// resolution does. Kept past it, the records would grow with every request a long attachment sees, and a later
+    /// resolution under a reused ID would name a request that is no longer asked (R-N40W8).
+    ///
+    /// Spec: `r1` "rm build" waits and is resolved with `o1`: no request waits, and the record line names "rm build"
+    /// and "Allow". A second resolution of `r1` with no request between names the bare IDs `r1` and `o1`, neither
+    /// "rm build" nor "Allow". A new `r1` "rm src" then records its own title and label.
+    #[test]
+    fn a_resolution_releases_its_requests_record() {
+        let mut transcript = Transcript::default();
+        transcript.apply(DirectAgentOutput::PermissionRequested(asked(
+            "r1", "rm build", "Allow",
+        )));
+        let (text, label) = record_after_resolving(&mut transcript, "r1");
+        assert!(transcript.ask().is_none());
+        assert_eq!(text, RowText::Host("rm build".into()));
+        assert_eq!(label.as_deref(), Some("Allow"));
+        let (text, label) = record_after_resolving(&mut transcript, "r1");
+        assert_eq!(text, RowText::Host("r1".into()));
+        assert_eq!(label.as_deref(), Some("o1"));
+        transcript.apply(DirectAgentOutput::PermissionRequested(asked(
+            "r1", "rm src", "Go",
+        )));
         let (text, label) = record_after_resolving(&mut transcript, "r1");
         assert_eq!(text, RowText::Host("rm src".into()));
         assert_eq!(label.as_deref(), Some("Go"));

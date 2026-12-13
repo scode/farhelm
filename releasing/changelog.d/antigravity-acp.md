@@ -231,6 +231,18 @@ about the same command again. Caveat: a question about a tool call that is too l
 content the app cannot display (such as an image), or that was already running when Farhelm was updated, is turned down
 with a warning, even when the agent restates the whole action, until the agent reports that tool call again in full.
 
+Its seventh PR checks that a waiting permission question keeps its whole command or diff, and stays answerable as it was
+shown, while a long run of output pushes the command's own row out of the transcript the app keeps (more than 8,192
+entries or 2 MiB of text), whether that happens before the question first shows or while you read it. The second PR's
+change already does this; before it, the question lost those details while its buttons stayed active. Once the agent has
+its answer, the app now lets go of the question's details at once, even for a session out of view.
+
+For the curator, likely no entry: the seventh PR also makes the app treat a question settled and then asked again
+identically under the same ID, in one burst of updates, as a new question with its own short pause. Before, it kept the
+old pause, and when you had answered the first question in this window, the second stayed busy and could not be
+answered. No known path reaches this in normal use: Farhelm numbers questions afresh only for each run, and a Restart
+ends the app's connection, whose reconnect already restarts the pause and clears the busy state.
+
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.
 

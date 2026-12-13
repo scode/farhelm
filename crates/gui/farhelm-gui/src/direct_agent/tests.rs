@@ -2757,6 +2757,326 @@ fn long_edit_body() -> Vec<ToolBody> {
     }]
 }
 
+// ---- A waiting request across the transcript's bounds --------------------------------------------------------------
+
+/// The edit [`trimmed_ask`] asks about: `/work/notes.txt`, changing `Draft` to `Approved`.
+fn notes_edit() -> Vec<ToolBody> {
+    vec![ToolBody::Diff {
+        path: "/work/notes.txt".into(),
+        old_text: Some("Draft\n".into()),
+        new_text: "Approved\n".into(),
+    }]
+}
+
+/// Request `r1` about call `t1`, carrying its whole action as the supervisor sends it (R-2G0T3): its title, the path
+/// and line it names, and the edit ([`notes_edit`]).
+fn trimmed_ask() -> PermissionRequest {
+    PermissionRequest {
+        title: "Edit notes.txt".into(),
+        locations: vec![ToolLocation {
+            path: "/work/notes.txt".into(),
+            line: Some(3),
+        }],
+        body: notes_edit(),
+        ..three_way_ask("r1", Some("t1"))
+    }
+}
+
+/// The accessible names drawn inside the ask bar's details box (the request's title, its paths and its diff), or
+/// nothing when the box is not drawn.
+fn ask_detail_labels(h: &mut Harness<'_>) -> Vec<String> {
+    let frame = test_support::frame(h.cx);
+    if !frame
+        .iter()
+        .any(|node| node.element_id.as_deref() == Some(ASK_DETAILS_ID))
+    {
+        return Vec::new();
+    }
+    crate::session_list::tests::within(&frame, ASK_DETAILS_ID)
+        .into_iter()
+        .filter_map(|node| node.label.as_ref().map(ToString::to_string))
+        .collect()
+}
+
+/// The whole action [`trimmed_ask`] carries, as the ask bar names its lines.
+const TRIMMED_ASK_LINES: [&str; 5] = [
+    "Edit notes.txt",
+    "/work/notes.txt:3",
+    "/work/notes.txt",
+    "- Draft",
+    "+ Approved",
+];
+
+/// Whether `labels` name every line of [`TRIMMED_ASK_LINES`].
+fn shows_whole_trimmed_ask(labels: &[String]) -> bool {
+    TRIMMED_ASK_LINES
+        .iter()
+        .all(|line| labels.iter().any(|label| label == line))
+}
+
+impl Harness<'_> {
+    /// Deliver `outputs` from the current stream, each as the pump delivers a batch, all with no frame drawn between
+    /// them, then settle.
+    ///
+    /// Sent one by one through the fake stream, the thousands of events it takes to reach the item bound kept a test
+    /// running past nextest's five-minute limit. Inside one update no frame can be drawn between them, and those
+    /// frames are not what the bound tests exercise: they check what the model holds and what the frames drawn before
+    /// and after the flood show.
+    fn deliver_between_frames(&mut self, outputs: Vec<DirectAgentOutput>) {
+        let view = self.view.clone();
+        self.cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                for output in outputs {
+                    view.deliver_now(output, cx);
+                }
+            });
+        });
+        settle(self.cx);
+    }
+}
+
+/// The shared body of the two bound tests below. `flood(round)` is output that takes the model past one of its bounds
+/// ([`super::transcript::MAX_ITEMS`] or [`super::transcript::MAX_ITEM_BYTES`]); round 0's and round 1's items differ,
+/// so a front item gone shows that a trim dropped it. `bound` checks, right after each flood and before anything relies
+/// on it, that the bound the test is about is the one that trimmed.
+///
+/// The session is in the background (a shell tab in front of it) as call `t1`, request `r1` about it
+/// ([`trimmed_ask`]) and flood 0 arrive, so the bar holds no drawing of the request when the trim drops `t1`'s drawer
+/// from the model. Brought to the front, the bar shows the request's whole action. Past [`ASK_GUARD`], flood 1 trims
+/// the model again while the bar is on screen; the bar still shows the whole action, and a click on its first answer,
+/// with no new wait, answers `r1` with `o-once`: the trim neither changed the request the bar shows nor restarted its
+/// guard. Once the supervisor resolves `r1`, the bar and its details are gone, the view holds no drawing of `r1`, no
+/// drawn line names the diff, the model holds no waiting request, and the history keeps the one record line.
+fn a_waiting_request_outlives_trims(
+    h: &mut Harness<'_>,
+    flood: &dyn Fn(usize) -> Vec<DirectAgentOutput>,
+    bound: &dyn Fn(&mut Harness<'_>),
+) {
+    let first = |h: &mut Harness<'_>| h.read(|view, _| view.transcript().items().first().cloned());
+    let has_call = |h: &mut Harness<'_>| {
+        h.read(|view, _| {
+            view.transcript()
+                .items()
+                .iter()
+                .any(|item| matches!(item, super::transcript::Item::Tool(call) if call.id == "t1"))
+        })
+    };
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    h.show(false);
+    h.send(DirectAgentOutput::ToolCallStarted {
+        id: "t1".into(),
+        kind: ToolKind::Edit,
+        title: "Edit notes.txt".into(),
+        locations: Vec::new(),
+        body: notes_edit(),
+    });
+    h.send(DirectAgentOutput::PermissionRequested(trimmed_ask()));
+    h.deliver_between_frames(flood(0));
+    bound(h);
+    assert!(
+        !has_call(h) && h.read(|view, _| view.transcript().earlier_omitted()),
+        "the premise: the trim dropped the call's drawer"
+    );
+    assert!(
+        h.read(|view, _| view.rendered_request().is_none()),
+        "the premise: the bar has not drawn the request yet"
+    );
+
+    h.show(true);
+    h.present();
+    let shown = ask_detail_labels(h);
+    assert!(shows_whole_trimmed_ask(&shown), "{shown:?}");
+
+    advance(h.cx, ASK_GUARD);
+    let before = first(h);
+    h.deliver_between_frames(flood(1));
+    bound(h);
+    h.present();
+    assert_ne!(
+        first(h),
+        before,
+        "the premise: flood 1 trimmed the model while the request was on screen"
+    );
+    let shown = ask_detail_labels(h);
+    assert!(shows_whole_trimmed_ask(&shown), "{shown:?}");
+    click(h.cx, "direct-agent-ask-option-0");
+    assert_eq!(h.sent(), [answered("r1", "o-once")]);
+
+    h.send(resolved("r1", "o-once"));
+    assert!(
+        h.read(|view, _| view.rendered_request().is_none()),
+        "the resolution released the bar's drawing"
+    );
+    h.present();
+    assert!(
+        !test_support::drawn(h.cx, ASK_BAR_ID),
+        "the bar goes once resolved"
+    );
+    assert!(h.read(|view, _| view.transcript().ask().is_none()));
+    let (texts, labels) = h.painted();
+    for line in ["- Draft", "+ Approved"] {
+        assert!(
+            !texts
+                .iter()
+                .chain(&labels)
+                .any(|drawn| drawn.contains(line)),
+            "nothing of the answered request's diff stays drawn: {labels:?}"
+        );
+    }
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == "asked: Edit notes.txt → Allow once"),
+        "{labels:?}"
+    );
+}
+
+/// Why: R-N40W8, R-2G0T3 and R-9AFFA: the desktop keeps at most 8,192 transcript items, and a long run of small
+/// output can push out the call a waiting request is about before the request is first shown or while the user reads
+/// it. The trailing review found the bar looking its details up in those items, so it lost the command or diff while
+/// its answers stayed live. The bar must show and answer the request's own whole action whatever the item bound drops.
+///
+/// Spec: [`a_waiting_request_outlives_trims`], each flood being [`super::transcript::MAX_ITEMS`] one-line
+/// checkout-preparation notices; after each, the model holds only those notices, with far less than
+/// [`super::transcript::MAX_ITEM_BYTES`] of text, so the item bound alone trimmed it. The bound counts every item,
+/// drawn or not; these notices draw no row once the agent is ready, which keeps the frames before and after a flood
+/// cheap (the same test with notices drawn as rows took about 25 s, nearly all of it laying out those rows).
+#[gpui::test]
+fn a_waiting_request_keeps_its_whole_action_past_the_item_bound(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    a_waiting_request_outlives_trims(
+        &mut h,
+        &|round| {
+            (0..super::transcript::MAX_ITEMS)
+                .map(|n| checkout_prep(&format!("{round}-{n}")))
+                .collect()
+        },
+        &|h| {
+            let text = h.read(|view, _| {
+                view.transcript()
+                    .items()
+                    .iter()
+                    .map(|item| match item {
+                        super::transcript::Item::Notice { text, .. } => Some(text.len()),
+                        _ => None,
+                    })
+                    .sum::<Option<usize>>()
+            });
+            assert!(
+                text.is_some_and(|text| text < super::transcript::MAX_ITEM_BYTES / 4),
+                "the premise: the model holds only the flood's short notices, so the item bound did the trimming"
+            );
+        },
+    );
+}
+
+/// Why: as for the item bound, but for the 2 MiB of item text the desktop keeps (R-9AFFA): a few large thoughts or
+/// command outputs push out the call a waiting request is about long before 8,192 items do.
+///
+/// Spec: [`a_waiting_request_outlives_trims`], each flood being eight thoughts of a little over 300 KiB
+/// ([`heavy_thought`]) split by one-line notices; after each, the model holds far fewer than
+/// [`super::transcript::MAX_ITEMS`] items, so the byte bound alone trimmed it.
+#[gpui::test]
+fn a_waiting_request_keeps_its_whole_action_past_the_byte_bound(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    a_waiting_request_outlives_trims(
+        &mut h,
+        &|round| {
+            (0..8)
+                .flat_map(|n| {
+                    [
+                        heavy_thought(round * 8 + n),
+                        DirectAgentOutput::Notice {
+                            kind: NoticeKind::Info,
+                            text: format!("{round}-{n}"),
+                        },
+                    ]
+                })
+                .collect()
+        },
+        &|h| {
+            assert!(
+                h.read(|view, _| view.transcript().items().len())
+                    < super::transcript::MAX_ITEMS / 4,
+                "the premise: the byte bound, not the item bound, did the trimming"
+            );
+        },
+    );
+}
+
+/// Why: R-N40W8 and R-K1HWE: a request the supervisor resolves and one it then brings under the same ID, with the
+/// same action and answers, are two requests; the guard starts again for the second, and the answer given to the
+/// first is no longer on its way. Delivered together, with no frame between, the bar compared only what it drew
+/// against what waited at its next draw, so it kept the first drawing, past its guard; and when this view had sent the
+/// first answer, the busy state that answer left, held by ID until a delivery ended with no request under it, made the
+/// second request unanswerable. The supervisor numbers requests afresh for each run only, and a Restart ends the
+/// stream, so no known path brings this on one connection; the view still must not rest on how IDs are minted.
+///
+/// Spec: `r1` is drawn, shown and past [`ASK_GUARD`]; a click answers it with `o-once`. One delivery
+/// ([`DirectAgentView::deliver_batch_now`]) then resolves `r1` and brings an identical `r1`. Shown, a click on its
+/// first answer at once sends nothing; past [`ASK_GUARD`] the same click answers `r1` with `o-once`.
+#[gpui::test]
+fn a_request_resolved_and_asked_again_in_one_delivery_is_a_new_request(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    advance(h.cx, ASK_GUARD);
+    click(h.cx, "direct-agent-ask-option-0");
+    assert_eq!(h.sent(), [answered("r1", "o-once")]);
+    let view = h.view.clone();
+    h.cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.deliver_batch_now(
+                vec![
+                    resolved("r1", "o-once"),
+                    DirectAgentOutput::PermissionRequested(three_way_ask("r1", None)),
+                ],
+                cx,
+            );
+        });
+    });
+    settle(h.cx);
+    h.present();
+    click(h.cx, "direct-agent-ask-option-0");
+    assert!(
+        h.sent().is_empty(),
+        "the new request's guard started when it was shown"
+    );
+    advance(h.cx, ASK_GUARD);
+    click(h.cx, "direct-agent-ask-option-0");
+    assert_eq!(h.sent(), [answered("r1", "o-once")]);
+}
+
+/// Why: R-9AFFA: a resolution releases every copy of its request, the ask bar's drawing included. A session in the
+/// background is not drawn, so a drawing released only at the bar's next draw would keep the resolved request's whole
+/// action for as long as the session stays behind another.
+///
+/// Spec: `r1` is drawn and shown; with the view no longer drawn, the supervisor resolves it; the view holds no drawing
+/// of it, and once drawn again, no bar.
+#[gpui::test]
+fn a_resolution_in_the_background_releases_the_bars_drawing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), vec![trimmed_ask()]));
+    assert!(
+        h.read(|view, _| view.rendered_request() == Some(&trimmed_ask())),
+        "the premise: the bar drew the request"
+    );
+    h.show(false);
+    h.send(resolved("r1", "o-no"));
+    assert!(
+        h.read(|view, _| view.rendered_request().is_none()),
+        "the resolution released the drawing without a draw"
+    );
+    h.show(true);
+    h.present();
+    assert!(!test_support::drawn(h.cx, ASK_BAR_ID));
+}
+
 // ---- Escape after a dialog -----------------------------------------------------------------------------------------
 
 /// Why: R-REG31: the Escape that closes a dialog over the session repeats while held, and its repeat must not reach

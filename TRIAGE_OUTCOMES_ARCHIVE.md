@@ -53756,3 +53756,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   gate.
 - Execution: change `vylnpkunvtow` on `plan/permission-request-integrity/06-multiline-commands`,
   [#5395](https://github.com/scode/farhelm/pull/5395/changes).
+
+## trailing-direct-agent-trim-evicts-pending-ask-tool.md
+
+- Outcome: `fix code`.
+- Assessment: While a direct agent waits for permission, more output can remove the command, path or diff before the
+  question first appears or while you read it. Confirmed. The desktop drops old rows past 8,192 items or 2 MiB under
+  R-9AFFA. It keeps the request but looks up details in those rows on each draw. The buttons stay active.
+- Decision: Keep the relevant details until the question is answered, even if earlier messages are gone. The maintainer
+  requires “a gate on actual complexity”.
+- Completion criteria: Keep an independent copy with each pending request before first draw, release it on resolution
+  and test both limits. Preserve history trimming without changing what you can approve. If execution reveals
+  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
+  drain. No line-count gate.
+- Execution: change `wzkvvqyuvpkl` on `plan/permission-request-integrity/07-keep-action-visible`,
+  [#5403](https://github.com/scode/farhelm/pull/5403/changes).
