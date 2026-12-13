@@ -828,6 +828,10 @@ retired: R-M5WZD
   directly integrated agent's transcript opening its web links on click always, subject to hover disclosure and mismatch
   warnings; source: maintainer decision 2026-12-08, on the planning questions page of the
   `directly-integrated-harnesses-acp` plan
+- 2026-12-12 (R-47Y29, R-MMYJW, R-6D18Q): the maintainer approved stating the Mac app's loopback known-destination
+  refusal (R-SZ05K) in the product rules and pointing R-MMYJW and R-6D18Q at it, clarifying that a loopback URL is local
+  only when the session itself runs on this Mac rather than merely looking local from a remote host's perspective;
+  source: maintainer review of the `link-and-tunnel-consent` plan
 - 2026-12-09 (R-869QJ): dropped "and Enter sends" from R-869QJ's detail, which went past the approved Shift+Enter
   scoping; that Enter sends from a directly integrated agent's prompt editor is the GUI direct-agent module's own rule;
   source: maintainer decision 2026-12-08, approval 3 on the planning questions page of the
