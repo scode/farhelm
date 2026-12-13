@@ -53618,3 +53618,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `xvzqszvtonuwpzsvvpmswqlpytvpmlqq`, bookmark
   `plan/docs-and-comment-cleanup/07-subscription-removal-docs-stale`,
   [#5398](https://github.com/scode/farhelm/pull/5398/changes).
+
+## trailing-clear-choice-comment.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in crates/farhelm-supervisor/src/direct_agent/acp.rs:2835-2902 on main (04a8d5a6). Lines
+  2835-2837 ('The option and value that set `category` to `wanted`, and whether it is already the current value. A value
+  matches by ID, or by name ignoring case.') sit directly above enum CarriedChoice (2838-2847), contradicting
+  carried_choice's docstring at 2849-2856 ('Matched by exact choice ID only') and R-A6JEC, while find_choice (2877-2902)
+  lacks its docstring. Zero runtime effect.
+- Decision: Accepted Q5 per-item recommendation (`fix code`: A wrong doc comment right above a type can mislead future
+  readers about an exact-ID matching rule, and moving three lines is trivial.) on the 2026-12-12 triage page (submission
+  1). The maintainer requires an actual-complexity gate. Planning priority (maintainer): queue this plan at the head of
+  the queue as much as possible so spec reviewers for remaining work see these fixes first.
+- Completion criteria: Move the misplaced three-line doc comment from CarriedChoice
+  (crates/farhelm-supervisor/src/direct_agent/acp.rs:2835-2837) onto find_choice (lines 2877-2902) so CarriedChoice
+  documents exact-ID carried choices only and find_choice carries its matching-by-ID-or-label documentation per R-A6JEC.
+  If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the
+  cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `yyunullwwsvvkxrmuyvtsrtxopvvkmuq`, bookmark
+  `plan/docs-and-comment-cleanup/08-clear-choice-comment`, [#5399](https://github.com/scode/farhelm/pull/5399/changes).

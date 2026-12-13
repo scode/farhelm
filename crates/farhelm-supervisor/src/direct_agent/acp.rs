@@ -3125,9 +3125,6 @@ fn collect_choices(options: Option<&Value>, choices: &mut Vec<ConfigChoice>) {
     }
 }
 
-/// The option and value that set `category` to `wanted`, and whether it is
-/// already the current value. A value matches by ID, or by name ignoring
-/// case.
 /// How a carried setting ([`StartupStep::Carry`]) applies to the
 /// configuration the agent last reported.
 enum CarriedChoice {
@@ -3167,6 +3164,12 @@ fn carried_choice(
         })
 }
 
+/// The option and choice that set `category` to `wanted`, a launch's
+/// selector, and whether that choice is already the option's current value.
+/// Options are tried in order, and within each a choice matches by ID first,
+/// then by name ignoring ASCII case, since the selector is what a user typed
+/// and may name a choice by its label. A carried value never comes through
+/// here: [`carried_choice`] matches by ID only.
 fn find_choice(
     meta: &SessionMeta,
     category: ConfigCategory,
