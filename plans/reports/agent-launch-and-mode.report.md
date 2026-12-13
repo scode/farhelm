@@ -174,3 +174,112 @@ Two reviewers had their context summarized during the long reading; one re-read 
 the other had already finished judging. Record-only notes from the review: a few rule texts could be tightened (one
 rule's exception reads broader than the rules it summarizes), and a test that one held-back session leaves others
 responsive would add coverage.
+
+### Landing
+
+#### What landed with it
+
+This plan was the only one in its round. Since the stack was built on main, main had gained only documentation: product
+rules for the 32-file limit on attachments to a directly integrated agent's prompt, the Mac app's refusal of loopback
+link clicks until it knows where a session runs, an updated known gap for the Replace with… action, and two TODO entries
+about Antigravity (ACP) prompts. None of it touches what this plan changes. The stack rebased without conflicts, changes
+neither the protocol version nor a database, and keeps Antigravity's saved-session format.
+
+#### Fixes made at landing
+
+Two spec text fixes in the supervisor's rules for directly integrated agents, in #5352, the last PR that edits them. No
+change to what the code does:
+
+- The rule on keeping a busy session's unsent messages within what a later reconnect can read (R-PS4ZX) did not say what
+  happens to the agent's exit while its output is held back. It now says, as an accepted gap, that if the agent exits
+  while a process it started still keeps the agent's input open, the session keeps showing its last status (Running,
+  say) until that input closes or Stop ends the agent and everything it started. The report lists this among PR 04's
+  gaps; the rule now states it too.
+- The rule on Guarded setup (R-3CZP5) said setup fails when the agent leaves an asking mode while its model or effort
+  are being set. The code also fails it when that happens while Guarded's own mode switch is still being answered. The
+  rule now says setup fails when the agent leaves an asking mode at any point before setup finishes.
+
+#### Review
+
+The cross-plan review found no interaction with anything on main. Three spec-compliance reviewers split the rules
+between them. Apart from the two fixes above, everything complies, and nothing needed you:
+
+- The new text of the launch card rule (R-PQBQ7) is the wording you approved at planning, word for word.
+- The three other product rule edits keep their meaning, as the report says. The rule on agent-chosen wrapper prefixes
+  (R-H87KX) now states in its summary what its detail already required. The session row rules (R-XJB4D, R-X3YRS) now
+  count an Antigravity agent's reported switch as evidence for "YOLO observed", which R-X3YRS already covered, and
+  describe the hover and screen-reader text your triage decision asked for.
+- One addition to the report: a desktop app too old to know the new card for a launch naming a conversation does more
+  than fail to approve that card. While such a card waits, the older app cannot read the list of waiting approvals at
+  all, so it can approve nothing until the card is answered from an up-to-date app. That is how the existing card for a
+  new disposable environment already behaves with older apps.
+
+#### Possible follow-ups
+
+- The queued review finding `trailing-checkpoint-reserve-test.md` asks for a test of the fixed 64-message reserve that
+  PR 04 removed, so it cannot be done as written. The report recommends closing it as superseded; it waits for your
+  re-triage.
+- The permission-request-integrity plan, in flight now, changes the same Antigravity driver. If it raises how many
+  permission requests or held prompts one step can carry, or how long their IDs may be, it has to raise PR 04's estimate
+  of how much one step can add to a saved session to match, or a busy session could again save more than a reconnect can
+  read.
+- The TODO entry about keeping a prompt's echo and the start of its turn together in the session view: the warnings that
+  can land between the two include "the agent is not reading its input", and PR 04 makes that warning more frequent
+  while an agent's output is held back. Whoever fixes the entry should test with held-back output.
+- The TODO entry about a single prompt queue in the helm: it should account for the new places where the supervisor
+  drops held prompts, each of which shows a warning naming the prompt.
+- The helm accepts an Antigravity conversation ID over the 128-byte limit, shows the approval card, and the start then
+  fails with an error. It could refuse such an ID before showing the card.
+- The Antigravity docs page does not mention that a Guarded session's setup now fails when the agent drops its asking
+  mode, or the 128-byte limit.
+- Optional tests the reviewers suggested: one held-back session leaving other sessions responsive, an agent exiting
+  while its output is held back, and the protocol crate's older-decoder check for the new card.
+- The report's open questions stand, above all one real-agent run to check how Antigravity answers the mode switch.
+
+#### Checks
+
+The plan was checked at its rebased tip (`6f39830a`), before the landing's spec text fixes. The merged heads differ from
+it only in those two rule texts in the supervisor's direct-agent contract and in queue bookkeeping under `plans/`, none
+of which any test reads.
+
+Run on the test worker, an arm64 (aarch64) Ubuntu machine:
+
+- `cargo clippy --all-targets` and `cargo clippy -p farhelm --bins`: no warnings but the unused notification-settings
+  method main already has, which is why they ran without `-D warnings`;
+- `cargo build -p farhelm --locked`: built;
+- the whole Rust workspace's tests except the desktop app crate, through the recorder
+  (`cargo nextest run --workspace --exclude farhelm-desktop`): run 7a2718f7-41bc-40bf-a6cd-460f08386559, 10,046 reported
+  as passed. One of them printed a runtime `SKIPPED` and returned early, which is missing coverage, not a pass: a
+  login-shell check that needs zsh, which the worker lacks. It covers nothing this plan changed. The run included the
+  end-to-end tests of directly integrated agent sessions and the real Podman environment lifecycle test, which passed.
+  The executor had run only focused selections, so this is the first full run of the stack;
+- the doctests of the protocol, helm and supervisor crates, through the recorder: run
+  15603b8f-303d-480a-a54d-f108f982627c. Those crates have no doctests, so it only confirmed they build;
+- the desktop app's end-to-end smoke (`python3 -B scripts/gui-e2e-smoke.py`), which drives the real app, including agent
+  spawn requests answered on their approval cards: run 32942b5b-bef0-4b00-93ec-4e6e009a743c, 48 of its 49 steps passed.
+  The paste step was skipped, as on every Linux run, because headless Mutter never gives the app the clipboard. It does
+  not show a launch card naming a conversation or an Antigravity session, so the focused tests in the workspace run are
+  the coverage for those.
+
+Run locally at the same tip: the screenshot goldens (`python3 scripts/check-gui-goldens.py`), run
+19cd9905-cd11-408b-aadb-51e26f20a67b, matched, so the change to how approval cards draw their values left every existing
+card picture as it was; `python3 -B scripts/spec-for check`: 0 errors, before and after the fixes;
+`cargo fmt --all -- --check`, `python3 releasing/check-changelog.py format`, the test-sleep check
+(`python -B scripts/check-test-sleeps.py`) and the docs website build (`bun run build`, for the edited page on approving
+agent requests): passed; `python3 scripts/check-agents-md.py`: 0 errors and the one warning main already has.
+`dprint check` passed on every changed Markdown, JSON and TOML file except `TRIAGE_OUTCOMES_ARCHIVE.md`, which is
+already unformatted on main. The plan only appends to it, and its appended entries are formatted.
+
+Reused: nothing from the executor's runs. They were taken before the stack's last rebase, and the workspace run above
+covers more at the tip.
+
+Skipped:
+
+- the desktop app crate's own tests (its startup, updater and supervisor discovery), since the plan does not change that
+  crate, and the end-to-end smoke covers the app;
+- the Mac-only test of host-supplied text shaping, since the plan does not change how host text is shaped: approval
+  cards show the conversation ID through the existing host-text path;
+- the Linux app lifecycle run, since startup and quit did not change;
+- the real-agent tests, which spend vendor turns and are opt-in. They are what would settle the report's unverified
+  points about Antigravity's replies;
+- hosted CI, which runs only on demand and would repeat the worker's suites.
