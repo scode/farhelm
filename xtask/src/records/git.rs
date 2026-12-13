@@ -411,7 +411,7 @@ mod tests {
         ] {
             assert!(env.iter().any(|(k, _)| k == key), "{key}");
         }
-        // File names under notes/ may contain `[`, `*`, `?` or a leading `:`; as pathspecs they must stay names.
+        // File names under notes/ may contain `[`, `*` or `?`; as pathspecs they must stay names, not globs.
         assert!(
             env.iter()
                 .any(|(k, v)| k == "GIT_LITERAL_PATHSPECS" && v == "1")
