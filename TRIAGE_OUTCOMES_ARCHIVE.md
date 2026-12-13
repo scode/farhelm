@@ -51859,3 +51859,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `zlypvquvxpoxtuzsznzmkssvkywozymy`, bookmark
   `plan/spec-text-accuracy/02-restart-always-resumes-text`, [#5369](https://github.com/scode/farhelm/pull/5369/changes).
+
+## trailing-spec-impl-codex-clear-test-claim-stale.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed on main (04a8d5a6). The deleted standalone test
+  `real_codex_stop_names_the_persisted_transcript_after_clear` (removed in 197fcf86) no longer exists anywhere in the
+  repo. Both R-X0ZC7 (crates/farhelm-supervisor/src/service/core/INTERNALS.md:421-428) and R-EFH4B
+  (CONTRACT/harness-codex.md:291-305) still list
+  `test:crates/farhelm/tests/e2e/real_agent_capture/drift/conversation_rotation.rs::drift_codex` in `enforced_by`
+  alongside `a_pending_clear_promotes_only_its_exact_unchanged_transcript`. In conversation_rotation.rs:136-141, Codex
+  `/clear` uses `BeforePrompt::Unspecified` and only checks that a resumable capture of a different conversation appears
+  after the next prompt — it does not verify inside the Stop callback that the transcript file already exists on disk or
+  that the old header remained intact.
+- Decision: Accepted Q5 per-item recommendation (`fix spec`: The code intentionally delegated the pending-before-file
+  check to deterministic fixtures when the drift category was introduced; narrowing the two spec enforcement notes
+  aligns the spec with that choice cheaply.) on the 2026-12-12 triage page (submission 1). Planning priority
+  (maintainer): queue this plan at the head of the queue as much as possible so spec reviewers for remaining work see
+  these fixes first.
+- Completion criteria: Either (a) remove
+  `test:crates/farhelm/tests/e2e/real_agent_capture/drift/conversation_rotation.rs::drift_codex` from the `enforced_by`
+  lists of R-X0ZC7 (crates/farhelm-supervisor/src/service/core/INTERNALS.md) and R-EFH4B (CONTRACT/harness-codex.md) (or
+  add a Coverage note explaining that `drift_codex` only exercises post-prompt rotation while the pending-before-file
+  path is covered by deterministic fixtures), and run `python3 -B scripts/spec-for check`; or (b) add a real-agent
+  callback-time transcript check in the drift suite if live vendor pinning is wanted. Remove the feedback file and its
+  index entry.
+- Execution: Fixed as decided. Change `rurrnvlynyoyppwrmzqoklprtqnyzuyz`, bookmark
+  `plan/spec-text-accuracy/03-spec-impl-codex-clear`, [#5370](https://github.com/scode/farhelm/pull/5370/changes).
