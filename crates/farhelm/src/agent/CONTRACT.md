@@ -73,7 +73,8 @@ here add the command-line surface on top of them. Agents are taught this surface
   is the in-session spawn CLI; `--inherit-agent` needs `--cwd` (R-96QQ9).
 - R-TMYWJ: clap refuses `--inherit-agent` beside a launch flag or `--conversation`, and a spawn with neither
   `--inherit-agent` nor a launch flag, as a usage error before anything is dialed.
-- R-FTXSA: `farhelm spawn --inherit-agent` needs the helm, because every spawn waits for the user.
+- R-FTXSA: `farhelm spawn --inherit-agent` needs the helm, because the owning helm decides every spawn (approval or
+  waiver, R-RS4TZ).
 - R-K80C8: A keyed `--inherit-agent` spawn retried across the update that moved its key reservation to the helm is not
   replayed: the retry is a new request on a card and can create a second child if allowed (accepted gap).
 - R-ZZF7A: Sessions launched before the spawn credential existed must be restarted before an agent in them can use

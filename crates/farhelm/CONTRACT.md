@@ -43,6 +43,9 @@ helm and the supervisor run are all subcommands of it. The agent CLI's promises 
   ssh-exec stdio proxy.
 - R-BBSA6: `farhelm helm checkout-config` inspects and edits existing helm checkout settings, globally or per registered
   host with `--host` (verbs in detail).
+- R-AT403: `farhelm internal build-info` exits 0 and writes exactly two `key=value` lines with no spaces
+  (`version=<version>` matching `farhelm --version`, then `release-build=yes` for a build carrying the release mark
+  (R-DT3KE), else `release-build=no`), compared byte for byte by release validation before signing (R-Q0D7T).
 
 **The stdio proxy**
 
@@ -79,6 +82,15 @@ run the hook) is R-YBCRR.
 enforced_by:
 test:crates/farhelm/tests/checkout_config_cli.rs::checkout_config_set_show_clear_round_trip_through_the_binary,
 test:crates/farhelm/src/main.rs::checkout_config_cli_parses_all_verbs_with_hyphen_leading_values
+
+### R-AT403: The build-info output
+
+`farhelm internal build-info` prints `version=<CARGO_PKG_VERSION>\nrelease-build=yes|no\n`, the mark reflecting
+`farhelm_helm::RELEASE_BUILD` (R-DT3KE), with exit status 0 and nothing else. `.github/workflows/sign-sums.yml` compares
+those bytes exactly (R-Q0D7T), so a change to the format updates that check in the same change.
+
+enforced_by: test:crates/farhelm/src/main.rs::build_info_renders_a_marked_build_exactly,
+test:crates/farhelm/tests/build_info_cli.rs::build_info_reports_an_unmarked_test_build, review
 
 ### R-H2BKR: The connected marker
 

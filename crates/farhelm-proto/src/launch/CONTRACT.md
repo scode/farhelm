@@ -109,9 +109,9 @@ rule here names the shared type or function every side uses, so no side keeps it
   digests are unchanged.
 - R-63DTB: Custom flag text is split by one shared `shell_words::split` in editors and the helm: quotes and backslashes
   group, a `#` starting a word begins a comment, nothing expands.
-- R-EC7RJ: The compiler refuses the five reserved supervisor placeholders as whole custom words. Custom option words go
-  where YOLO flags go, before trust flags and the resume selector. For Antigravity (TUI) and Grok Build 2.x, a bare `--`
-  and any following words come after those options.
+- R-EC7RJ: The compiler refuses the reserved supervisor placeholders (`RESERVED_PLACEHOLDERS`) as whole custom words.
+  Custom option words go where YOLO flags go, before trust flags and the resume selector. For Antigravity (TUI) and Grok
+  Build 2.x, a bare `--` and any following words come after those options.
 - R-XTVNJ: Templates store custom words explicitly paired with Custom; editing the permission to anything else clears
   them.
 - R-JY8JV: Custom is never the remembered permission (read, write validation, create projection), while recent setups

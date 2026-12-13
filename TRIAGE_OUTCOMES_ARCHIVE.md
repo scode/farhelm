@@ -52271,3 +52271,48 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `roppqlomnklwrpwtuuxxszsywxnmzuus`, bookmark
   `plan/spec-text-accuracy/10-spec-text-gui-modules`, [#5380](https://github.com/scode/farhelm/pull/5380/changes).
+
+## trailing-spec-text-protocol-and-cli.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed: all 6/6 sub-items still hold on main (04a8d5a6), and none are fixed or covered by any unlanded
+  plan in plans/queue/INDEX.md, BUGS.md, or FILTER.md. (1) R-FTXSA (crates/farhelm/src/agent/CONTRACT.md:76) still
+  states "`farhelm spawn --inherit-agent` needs the helm, because every spawn waits for the user", contradicting
+  CONTRACT/agent-cli-approvals.md R-RS4TZ, R-M77NW, R-050NV and CONTRACT/agent-cli-core.md R-PHYNF ("asks the user first
+  unless a permission waives the card"). (2) R-DT3KE (packaging/CONTRACT.md:19-20,28-31) still claims
+  FARHELM_RELEASE_BUILD "does one thing" / "does exactly one thing" (default payload downloads), omitting
+  farhelm_helm::RELEASE_BUILD (crates/farhelm-helm/src/lib.rs:187), hidden `farhelm internal build-info` exact stdout
+  contract (crates/farhelm/src/main.rs:1544,1964,2246), and the pre-signing gate in
+  .github/workflows/sign-sums.yml:274-309 ("Prove the published farhelm is release-shaped"), which is undocumented in
+  both crates/farhelm/CONTRACT.md and releasing/CONTRACT.md. (3) R-PSX9S (crates/farhelm-proto/CONTRACT.md:156-157 vs
+  detail :492-498) omits from its summary line the distinct obligation in detail that a non-displacing attach refused
+  for another holder returns ErrorKind::TakenOver rather than a message-matched Conflict. (4) R-MV2BV
+  (crates/farhelm-proto/CONTRACT.md:633-635) still says "The types live in `farhelm_proto::tensorlake::recipes`",
+  whereas crates/farhelm-proto/src/tensorlake/recipes.rs is a 4-line compatibility re-export
+  (`pub use crate::recipes::*;`) and the actual definitions live in crates/farhelm-proto/src/recipes.rs (which the
+  manifest claims). (5) R-EC7RJ (crates/farhelm-proto/src/launch/CONTRACT.md:112) still counts "the five reserved
+  supervisor placeholders", while RESERVED_PLACEHOLDERS in crates/farhelm-proto/src/session_launch.rs:55-62 holds six
+  (including ANTIGRAVITY_TRUSTED_CWD_PLACEHOLDER). (6) R-GC02T (crates/farhelm-proto/CONTRACT.md:88-89,259-265) still
+  describes the handshake hello as having only two capped free-text fields (build version and host identity), whereas
+  read_hello in crates/farhelm-proto/src/io.rs:516-553 also length-caps auth.session_id, auth.token (128 bytes),
+  helm.expected_host_identity, helm.take_over, and helm_owner_refusal.owner_revision (256 bytes each), with role
+  uncapped because it is not retained.
+- Decision: Accepted Q5 per-item recommendation (`fix spec`: These are concise spec-only corrections that close real
+  documentation gaps—especially documenting the byte-exact build-info check that gates release signing and removing a
+  false claim that every agent spawn waits for human approval.) on the 2026-12-12 triage page (submission 1). Planning
+  priority (maintainer): queue this plan at the head of the queue as much as possible so spec reviewers for remaining
+  work see these fixes first.
+- Completion criteria: Update all 6 protocol, CLI, packaging, and releasing spec points: (1) R-FTXSA in
+  crates/farhelm/src/agent/CONTRACT.md to say inherited spawn needs the helm because the owning helm decides every spawn
+  (approval or waiver, R-RS4TZ); (2) R-DT3KE in packaging/CONTRACT.md to note the release-build mark is also reported by
+  `farhelm internal build-info` for release validation, and add rules in crates/farhelm/CONTRACT.md and
+  releasing/CONTRACT.md covering `farhelm internal build-info`'s exact output contract and sign-sums.yml's pre-signing
+  release-shape check; (3) R-PSX9S in crates/farhelm-proto/CONTRACT.md to surface the ErrorKind::TakenOver obligation
+  for refused non-displacing attaches in the summary (or split into its own rule); (4) R-MV2BV in
+  crates/farhelm-proto/CONTRACT.md to point to `farhelm_proto::recipes` (noting `tensorlake::recipes` as a compatibility
+  re-export); (5) R-EC7RJ in crates/farhelm-proto/src/launch/CONTRACT.md to drop the hardcoded count "five" in favor of
+  the shared reserved placeholder list; (6) R-GC02T in crates/farhelm-proto/CONTRACT.md to cover all retained text
+  fields of the hello and their caps rather than counting two. Run `python3 -B scripts/spec-for check`. Remove the
+  feedback file and its index entry.
+- Execution: Fixed as decided. Change `wmtpxprktxxnporqvlkpzuxpmvqtlrzo`, bookmark
+  `plan/spec-text-accuracy/11-spec-text-protocol-and`, [#5381](https://github.com/scode/farhelm/pull/5381/changes).

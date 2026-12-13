@@ -85,8 +85,9 @@ on them.
   normal.
 - R-KMQPJ: Beyond R-AF6SM, the helm-supervisor hello carries protocol and build versions, and an incompatible protocol
   is refused with a clear error at connect.
-- R-GC02T: The hello's two free-text fields are capped at 256 bytes each at handshake decode; over-long is refused,
-  never truncated, and only length (never shape) is checked.
+- R-GC02T: Every retained free-text field of the hello is length-capped at handshake decode (in detail), refused rather
+  than truncated, with only length (never shape) checked; the helm's id and display tags are checked by fixed length and
+  character class, and the unretained role is uncapped.
 - R-V2WEV: The hello rejects a supervisor older than protocol 84, which would accept the trust selection and start
   Claude without applying it.
 - R-P57RP: The hello's optional `helm` object carries the helm's owner id and display tag on both host connection and
@@ -165,7 +166,8 @@ on them.
 - R-3YVZD: `AgentSession::host` is optional, so a reply can say a session exists without a host name the helm can vouch
   for.
 - R-PSX9S: Every terminal detach carries a DetachCode (taken_over, stalled, tab_closed, replaced, other) beside
-  free-text reason; the helm forwards the code in its detached notice.
+  free-text reason (both forwarded in the helm's detached notice), and a non-displacing attach refused for another
+  holder returns `ErrorKind::TakenOver` rather than a message-matched `Conflict`.
 - R-7WTY8: `ResolvedGithubCheckout` carries the frozen `keep_spare`; the hello refuses older protocols, and omitting
   false keeps old fingerprint bytes.
 
@@ -269,10 +271,13 @@ test:crates/farhelm-helm/src/manager.rs::version_skew_names_both_versions_and_re
 
 ### R-GC02T: Hello field caps
 
-The two free-text fields are the build version and the host identity.
+The length-capped fields are `build_version`, `host_identity`, `helm.expected_host_identity`, `helm.take_over` and
+`helm_owner_refusal.owner_revision` (256 bytes each), `auth.session_id` (1024 bytes, the session id cap) and
+`auth.token` (128 bytes). The helm's `helm.id` must be 64 ASCII hex characters and its display tags (`helm.tag`,
+`helm_owner_refusal.tag`) 4 lowercase ASCII letters or digits. `role` is not capped, because nothing retains it.
 
-Why: the peer's counterpart retains both for the connection's whole life, so an unbounded one is a memory cost a peer
-chooses for the other side on every reconnect; a shortened identity would map two distinct hosts onto one claim; an
+Why: the peer's counterpart retains these for the connection's whole life, so an unbounded one is a memory cost a peer
+chooses for the other side on every reconnect; a shortened identity would map two distinct hosts onto one claim; a host
 identity is opaque to every consumer, so a format check would invent a compatibility rule nothing else has.
 
 enforced_by: test:crates/farhelm-proto/src/io.rs::handshake_refuses_over_long_hello_fields,
@@ -701,7 +706,7 @@ test:crates/farhelm-helm/src/client.rs::credential_file_sync_succeeds_only_on_it
 
 ### R-MV2BV: One recipe vocabulary
 
-The types live in `farhelm_proto::tensorlake::recipes`.
+The types live in `farhelm_proto::recipes` (re-exported at `farhelm_proto::tensorlake::recipes` for compatibility).
 
 enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::wire_shapes_are_tagged_and_saves_are_strict,
 review
