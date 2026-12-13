@@ -59,9 +59,10 @@ For each plan, run `scode-build-goal` with the entry's text (and whatever the ma
 with these overrides on top of the skill's own rules:
 
 - No-workhorse mode.
-- Run the spec-compliance review on the drafted plan before asking the up-front questions, and again on the written goal
-  file when the answers changed the planned behavior (`plans/.agents/planning.md`, "The spec-compliance review at
-  planning").
+- Run the spec-compliance review on the drafted plan before asking the up-front questions (and again before the
+  questions page if draft repairs require it under `.agents/spec-compliance-review.md`, "Repeating a review"), and again
+  on the written goal file when the answers or any unreviewed change alter planned behavior, approved rule wording,
+  steps or routing (`plans/.agents/planning.md`, "The spec-compliance review at planning").
 - Ask the up-front questions using the `interactive-artifact` skill (`plans/.agents/planning.md`, "Asking the up-front
   questions on a local page"), never as a prose batch in conversation, a published snippet, or one question at a time
   through a question tool.
@@ -92,9 +93,11 @@ with these overrides on top of the skill's own rules:
   per `.agents/spec-compliance-review.md`, "Fan-out over shards"), with each must-change rule's ID, current text and
   planned new text (marking which changes were confirmed with the maintainer and which follow directly from the settled
   behavior), and the answers to the planning checklist of concerns. Each spec edit on the must-change list is an
-  explicit step in the plan, in the PR whose code makes the old rule false. The section demands the execution-time
-  review (`plans/.agents/executing.md`, "Executing one plan", steps 8 and 11) and says that a rule change it does not
-  list, if it needs the maintainer, is a block.
+  explicit step in the plan, in the PR whose code makes the old rule false. The section cites the execution-time review
+  (`plans/.agents/executing.md`, "Executing one plan", steps 8 and 11) and `.agents/spec-compliance-review.md`,
+  "Repeating a review" — do not write a separate re-review loop policy into the goal file — and says that a rule change
+  it does not list, if it needs the maintainer, is a block. Verified local text and spec corrections do not restart
+  ordinary code review, scope reassessment or unaffected runtime checks.
 - Stack and PRs: the stack's base is `main@origin`, or the plan's own open PRs when it resumes, never another plan's
   PRs; set up per `plans/.agents/executing.md`, "Executing one plan". Bookmarks are `plan/<slug>/<nn>-<short-name>`. PRs
   stay drafts; the executor never marks one ready and never merges. Within a run, a PR that needs correcting is
@@ -185,13 +188,17 @@ For each plan:
    "Asking the up-front questions on a local page"); you never settle a security-critical or cross-cutting-principle
    change yourself. Do not ask ceremonial wording confirmations for routine product-part edits that clearly reflect the
    TODO entry or the maintainer's answers — carry those directly on `## Spec compliance`'s must-change list instead. A
-   finding you think is wrong is answered with evidence on the page or in your log, not dropped silently. An incomplete
-   outcome is not a pass: supply or fix what it names and run the review again before the up-front questions go out.
+   finding you think is wrong is answered with evidence on the page or in your log, not dropped silently. Decide whether
+   draft repairs require another pass before the up-front questions go out under `.agents/spec-compliance-review.md`,
+   "Repeating a review" (rerun on incomplete coverage or when draft repairs change planned behavior, obligations, rule
+   changes, steps or routing; do not rerun solely for wording polish).
 5. Write the goal file's `## Spec compliance` section as the overrides in `plans/.agents/planning.md`, "Planning: "plan
    to implement <TODO items>"", describe.
-6. When the maintainer's answers changed what the plan builds (another behavior, a rule change approved with other
-   wording, a step added or dropped), run the review again on the written goal file, with the answers among its inputs,
-   before the planning PR. A new finding that needs the maintainer goes back on the page.
+6. When the maintainer's answers (or any unreviewed change since the last reviewed draft) changed what the plan builds
+   (planned behavior, approved rule wording, a step added or dropped, or routing), run the review again on the written
+   goal file, with the answers among its inputs, before the planning PR, and resolve any findings under
+   `.agents/spec-compliance-review.md`, "Repeating a review". A new finding that needs the maintainer goes back on the
+   page.
 
 Say in the closing summary which plans change rules, noting which were confirmed with the maintainer and which followed
 directly from the settled behavior.

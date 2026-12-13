@@ -16,17 +16,23 @@ calling flow, which routes them (the planning questions page, the block path, or
 
 ## When it runs
 
-- **Planning**, mandatory: on the drafted plan, before its up-front questions go to the maintainer, so the questions it
-  raises go on the same page; and again on the written goal file when the maintainer's answers changed the planned
-  behavior. A problem caught here costs a paragraph; caught during execution it costs a rebuilt stack.
-- **Execution**: on the plan's whole stack before delivery, and on any PR that edits a spec file.
-- **Landing**: once per plan after its careful rebase.
+- **Planning**, mandatory: on the drafted plan before its up-front questions go to the maintainer (and again before the
+  questions page if draft repairs require it under "Repeating a review"), so the questions it raises go on the same
+  page; and again on the written goal file before the planning PR when the maintainer's answers or any unreviewed change
+  since the last reviewed draft alter planned behavior, approved rule wording, steps or routing. A problem caught here
+  costs a paragraph; caught during execution it costs a rebuilt stack.
+- **Execution**: on any qualifying PR (`plans/.agents/executing.md`, "Executing one plan", step 8), and on the plan's
+  whole stack before delivery (step 11). For a one-PR plan, a single review commissioned for both scopes satisfies both
+  steps.
+- **Landing**: once per plan after its careful rebase, reviewing the whole rebased stack plus what `main` gained and the
+  round's other plans.
 - **Any other change** that edits a spec file or changes behavior a rule describes, when its task asks for this review
   (an interactive PR, a triage outcome, a trailing-review fix).
 
 It runs as a fresh-context sub-agent at the calling session's own model, given this file in full, writing its findings
 to a file the caller names. When the routing splits the rules into shards, one such reviewer runs per shard ("Fan-out
-over shards").
+over shards"). Whether fixing findings requires another review pass is governed by "Repeating a review" below: one
+complete pass per unchanged set of premises, never repeated for wording polish alone.
 
 ## Inputs
 
@@ -108,12 +114,19 @@ deleted spec files that are in no shard; names the size warning's largest contri
 no shard (rules the plan adds, removed rules, rules no command routes), and reassessing the concern answers.
 
 The caller keeps every reviewer's findings file and treats them together as the review. The outcome is the most
-demanding any of them reports, incomplete when any is incomplete or any shard went unreviewed. Findings about the same
-rule from two shards are one finding to act on. At planning, the caller joins every reviewer's must-honor and
-must-change lists into the one pair the goal file records, an entry two reviewers give being one entry. Where reviewers
-disagree about a rule, the more demanding entry wins: must change over must honor, among verdicts the one "Output" lists
-first, and among outcome tags the one "Outcome" ranks first. The caller reconciles different proposed texts or homes for
-one rule into one entry; for a rule change that needs the maintainer, both versions go on the planning questions page.
+demanding any of them reports, incomplete when any is incomplete or any shard went unreviewed. Group findings by rule ID
+and failed case (not by rule ID alone, so two distinct violations of the same global rule are not collapsed). To avoid
+shards copyediting the same rule in opposite directions, one owner proposes the consolidated repair per rule (summary,
+detail, history and spec/history citations together; code comment-scope citations stay with the lead): the head file's
+owner in the first applicable command, the base owner for a deletion, and the lead for root, unrouted or ambiguous rules
+(across multiple routing commands, the caller designates that owner or enforces first-command ownership when
+reconciling). Other shards still report concrete counterexamples, affected consumers and missing approval; the caller
+reconciles the batch before editing so one edit covers every known case. At planning, the caller joins every reviewer's
+must-honor and must-change lists into the one pair the goal file records, an entry two reviewers give being one entry.
+Where reviewers disagree about a rule, the more demanding entry wins: must change over must honor, among verdicts the
+one "Output" lists first, and among outcome tags the one "Outcome" ranks first. The caller reconciles different proposed
+texts or homes for one rule into one entry; for a rule change that needs the maintainer, both versions go on the
+planning questions page.
 
 Sharding leaves one gap no reviewer covers: two rules in different shards that contradict each other, neither naming the
 other, are seen by nobody. Keeping summaries small enough that most changes fit one reviewer is what keeps this rare.
@@ -166,10 +179,15 @@ Then list the routed rule IDs judged untouched, grouped per file ("all other rul
 case). A verdict for every one of a hundred routed rules would be a rubber stamp; the list is what lets a later reader
 see what was considered.
 
-**Rule defects.** For any rule you read, edited or not, whose summary disagrees with its detail (broader, narrower,
-contradicting, or missing an obligation the detail adds) or that is plainly stale, report a rule defect with both texts
-quoted. A defect in wording or stale mechanism is fixed in this work when the change touches or depends on the rule, and
-recorded only otherwise; one whose fix would change what the rule requires is a disagreement.
+**Rule defects.** For any rule you read, edited or not, whose summary disagrees with its detail or that is plainly
+stale, report a rule defect with both texts quoted. Use the same concrete failed-case test as the Spec edits check under
+"Checks beyond the verdicts": a summary-vs-detail mismatch is a defect only when you can give a concrete case where a
+reader following the summary would permit a forbidden action, forbid a supported one, omit a required action, promise an
+unavailable result, or hide a condition that changes the decision. Allow ordinary compression, rationale and narrow
+qualifications consistent with `R-765KA`, and suppress preferences between two accurate sentences (or put an optional
+wording suggestion under `record only`). A defect in wording or stale mechanism is `fix in this work` only when the
+change edits or relies on that rule (including making an unchanged rule false), and `record only` for unrelated
+pre-existing rules (including in the same file); one whose fix would change what the rule requires is a disagreement.
 
 ## At planning, and checking against the plan later
 
@@ -222,21 +240,32 @@ database schema or migration, the CLI surface (commands, flags, output agents pa
 and edits no contract of the module that owns the changed item nor a part or shared contract describing it, say
 explicitly whether a contract changed. "No contract changed because ..." is a fine answer; silence is not.
 
-**Spec edits.** For every spec file the change adds or edits:
+**Spec edits.** For every rule the change adds or edits (and any unchanged rule in an edited file that the change relies
+on or makes false; unrelated pre-existing rules in a touched file are `record only` even when the file's manifest
+changed):
 
 - each summary line is true and conservative on its own: a reader who follows only the summary line never breaks the
   rule. A detail section may add nuance and exceptions but never a new obligation. An exception that would reverse a
-  decision is named in the summary line itself, or the line explicitly points to its detail;
+  decision is named in the summary line itself, or the line explicitly points to the relevant case in its detail (a
+  generic "see details" cannot rescue a false absolute). Flag a summary-vs-detail mismatch as `fix in this work` only
+  with a concrete failed case (per the Rule defects check under "Verdicts") — never for a stylistic preference between
+  two accurate sentences. When a finding requires editing both summary and detail (or history), request the consolidated
+  replacement in one finding so it does not split across rounds;
 - new rule text states only what the code cannot show (constraints, contracts, accepted gaps, rationale nobody could
   reconstruct); mechanism the code already states belongs in the code's own docs;
 - a changed or removed rule was checked against its history in `spec-lore/` (read it before judging the change), and a
-  removed rule's ID is retired in its module's history (`retired: R-XXXXX`);
+  removed rule's ID is retired in its module's history (`retired: R-XXXXX`). `HISTORY.md` records lasting decisions,
+  relevant superseded designs, maintainer confirmations (`R-SMCM7`) and retirements — never a narration of intra-PR
+  review rounds (those belong in the working log);
 - for each history-word warning on a touched rule, say whether it is a live rule or history that belongs in
-  `spec-lore/`, cited by rule ID.
+  `spec-lore/`, cited by rule ID. Do not auto-move every dated clause on a warning.
 
 **Comment scope.** Comments and docstrings explain the code they sit on, including its mechanism and local rationale.
 They do not carry the spec's authority and must not re-specify another module's contract or restate cross-cutting rules;
-they cite the rule ID instead. Flag new or changed comments that do either.
+they cite the rule ID instead. Flag new or changed comments that do either by naming the external or cross-cutting claim
+and its owning rule ID. Keep local explanations of why the code orders or structures operations; replace a duplicated
+guarantee with a citation and the local consequence. A comment exposing a disagreement between code and contract goes
+through "Disagreements" rather than being silently deleted.
 
 **Path-independent concerns.** Rules about patterns rather than places cannot be routed by path. Answer each concern
 trigger in the root INTERNALS by its rule ID (they are the authority), and also the checklist below, each against the
@@ -288,7 +317,8 @@ three kinds of spec change require explicit maintainer confirmation:
    in `INTERNALS.md`).
 2. **High-level cross-cutting principles.** Adding, removing or changing the meaning of a rule in `CONTRACT/global.md`
    or root `INTERNALS.md`, or editing any rule that makes the maintainer's approval a condition for specific cases (such
-   as `R-7NVTN`'s approved startup sweeps and inter-process locks, adding an approved case included).
+   as `R-7NVTN`'s approved startup sweeps and inter-process locks, adding an approved case included; that specific
+   approval condition controls over the general rewording allowance below).
 3. **Other product-part changes where confidence is low.** Adding, removing or changing the meaning of any other rule in
    a root product part (`CONTRACT/<part>.md`) when the reviewer or author is not confident that the change directly
    reflects what is being discussed or settled — for example, a surprising side effect, an unsettled design fork or
@@ -335,32 +365,93 @@ Open the findings with one outcome, and tag every finding with the one it needs:
 - **fix in this work**: violations, stale or missing rules that do not need the maintainer (including confident
   feature-level product-part updates that clearly reflect what is being discussed or settled), ambiguous intent the
   author can settle within the decisions already made, rule defects in wording or stale mechanism in rules the change
-  touches or depends on, not-routed flags (fixed in the manifest), manifest-honesty, blast-radius, spec-edit and
-  comment-scope findings. They are fixed in the plan or the stack before delivery or landing.
-- **record only**: complies verdicts, pre-existing disagreements the change does not depend on, rule defects in rules
-  the change neither touches nor depends on, and proposed tests or lints. Nothing has to happen before the work goes on.
-- **incomplete**: coverage the reviewer could not establish (see Inputs). The caller supplies what is missing and runs
-  the review again.
+  edits, relies on or makes false, not-routed flags (fixed in the manifest), manifest-honesty, blast-radius, spec-edit
+  (on rules the change edits, relies on or makes false) and comment-scope findings. They are fixed in the plan or the
+  stack before delivery or landing.
+- **record only**: complies verdicts, pre-existing disagreements the change does not depend on, rule defects in
+  unrelated pre-existing rules (including in a file whose manifest or another rule was edited), optional wording
+  suggestions, and proposed tests or lints. Nothing has to happen before the work goes on.
+- **incomplete**: coverage the reviewer could not establish (see Inputs). The caller supplies what is missing and reruns
+  the missing coverage per "Repeating a review".
 
 The outcome at the top is the most demanding tag any finding carries (incomplete first, then needs the maintainer, then
-fix in this work), or **clean** when every finding is record only.
+fix in this work), or **clean** when every finding is record only. Whether a finding must be fixed and whether its fix
+requires another independent review are separate questions ("Repeating a review"). For every mandatory text repair in
+`fix in this work`, give the smallest usable drop-in replacement (from the rule's repair owner when sharded, per
+"Fan-out over shards", covering summary, detail and history together) and name the unchanged authority that makes it
+correct, so the caller can verify and close purely local corrections without launching another review pass.
 
 For a `violates` finding on a rule enforced only by `review` that has been violated before (its history, the review
 feedback queue or a findings file you were given shows it), propose a deterministic test, lint or check and the rule's
 new `enforced_by` (`test:<path>::<name>`, `lint:<path>::<name>` or `check:<script> [args]`), or say what prevents one.
 For a first occurrence, propose one when it would add useful coverage.
 
+## Repeating a review
+
+Run one complete review of a coherent candidate, then resolve all mandatory findings together. Before pushing,
+delivering or merging, compare the final candidate against the last independently reviewed revision, including all
+intervening edits and changed inputs. Repeat the review only for incomplete coverage or a changed premise of the review
+— never solely to obtain a `clean` label or to re-check wording polish. Never advance with an unresolved approval issue,
+mandatory fix or coverage gap.
+
+Apply these checks in order, keeping every finding visible (an `incomplete` headline must not hide a
+`needs the maintainer` finding):
+
+1. **Authority first.** Check every proposed fix against "Rules that need the maintainer", regardless of author, size or
+   file. An entry on the plan's `### Must change` list covers only the authorized change; preserve exact wording where
+   required. An uncovered maintainer-gated edit goes to the planning questions page or blocks — never close it locally,
+   and a review cannot grant approval.
+2. **Incomplete is no pass.** Supply the missing input, fix the routing or checker error, and rerun the missing work. On
+   identical inputs where peer shards completed cleanly, replace only the failed shard (including all lead duties if it
+   was the lead). If the repair changes routing, coverage or the candidate's premises, recompute the listing and review
+   the revised candidate afresh.
+3. **Close locally (no re-review) when positively determined.** Do not launch another spec-compliance review when the
+   fix is fully determined by already-reviewed, mutually consistent authority: no changed behavior, obligation,
+   exception, ordering, accepted gap, approval, test claim, ownership or routing, and no unexamined caller, concern or
+   dependent. Typical local closes: bringing a summary line in line with an unambiguous, already-reviewed detail and
+   code, replacing a restated contract in a comment with its rule ID, or trimming intra-PR narration from `HISTORY.md`.
+   Re-read the final diff against the cited authority and the failed case, run
+   `python3 -B scripts/spec-for check --warnings <touched paths>`, and re-run `scripts/spec-for` routing whenever
+   changed lines or citations could trip a content trigger or expose a newly routed rule. If `spec-for check` fails,
+   raises a new undeclared-part citation warning on a touched path, or `spec-for` routing adds any previously unreviewed
+   rule, trigger or blast-radius entry, it cannot close locally — go to item 4. Otherwise record the disposition as
+   "fixed and verified locally" rather than claiming a clean rerun. Verified local prose, comment and spec fixes do not
+   restart ordinary code review, scope reassessment or unaffected runtime tests.
+4. **Otherwise review again.** Require a fresh review whenever a fix changes a rule-relevant outcome or its evidence —
+   including any changed guard, default, failure branch, ordering edge, weakened test, new rule or promise, changed
+   exception, updating a `made stale` rule or editing a `CONTRACT`, product part or `SHARED` file the reviewed diff did
+   not touch (which expands blast-radius routing), adding, altering or removing a maintainer confirmation (`R-SMCM7`) or
+   `retired:` ID in `HISTORY.md`, a code-review fix that alters behavior, an amendment to an earlier PR that invalidates
+   later conclusions, a manifest routing change (`implements`, `depends`, `wire_depends`, `[[owns]]`, `participants` or
+   triggers), or any new undeclared-part warning or expanded routing from item 3. Before launching a third substantive
+   pass on the same candidate, state in the working log the specific case or changed premise the previous review no
+   longer covers and batch all pending repairs first; no identifiable changed premise means no launch.
+
+Whenever a later independent review runs (including across stages such as step 11 after step 8, or landing after step
+11), keep the fresh reviewer blind to prior conclusions. Afterwards the caller compares the new findings against earlier
+settled wording and reopens a settled wording choice only on a new concrete failed case, a changed premise or evidence
+that the repair failed — never on a phrasing preference alone, never dismissing a `needs the maintainer` finding or a
+new substantive finding just because the rule ID appeared before, and always recording the finding and comparison basis
+in the working log when declining to reopen settled wording.
+
+Record the review state briefly in the plan's working log (or the landing round record): reviewed base and head as git
+commit IDs, scope and completed shards, resulting head after fixes, and either the local-verification basis or the
+concrete changed premise that triggered a repeat. In public reports, distinguish "reviewed clean at this revision" from
+"reviewed, then corrected locally".
+
 ## Output
 
-Write the findings file in this order: the outcome and a one-paragraph reason; the commands run and anything incomplete;
-findings grouped by verdict, most severe first (violates, made stale, missing, then complies), each with the rule ID (or
-the proposed home for a missing rule), the file it lives in, the quoted evidence, its outcome tag, the not-routed flag
-if any, the originating range at landing, and the smallest fix; the rule changes the work makes, each with its ID, base
-and new text, whether it needs the maintainer, the approval or settled intent that covers it (or none), and whether the
-plan lists it; at planning, the must-honor and must-change lists; the searches for unrouted rules and what they found;
-the manifest-honesty, blast-radius, co-change, spec-edit and comment-scope results; the concern answers; the size
-warning's largest contributors and files, when the routing warned; rule defects; disagreements; proposed tests or lints;
-and the untouched list. A shard's reviewer opens with its shard number and command. Only the lead gives the searches for
+Write the findings file in this order: the outcome and a one-paragraph reason; the reviewed range (`base..head`), intent
+revision (or draft path at planning), scope, commands run and anything incomplete; findings grouped by verdict, most
+severe first (violates, made stale, missing, then complies), each with the rule ID (or the proposed home for a missing
+rule), the file it lives in, the quoted evidence, its outcome tag, the not-routed flag if any, the originating range at
+landing, and the smallest drop-in fix (from the rule's repair owner when sharded, per "Fan-out over shards", with the
+unchanged authority that determines it when local); the rule changes the work makes, each with its ID, base and new
+text, whether it needs the maintainer, the approval or settled intent that covers it (or none), and whether the plan
+lists it; at planning, the must-honor and must-change lists; the searches for unrouted rules and what they found; the
+manifest-honesty, blast-radius, co-change, spec-edit and comment-scope results; the concern answers; the size warning's
+largest contributors and files, when the routing warned; rule defects; disagreements; proposed tests or lints; and the
+untouched list. A shard's reviewer opens with its shard number and command. Only the lead gives the searches for
 unrouted rules, the manifest-honesty, co-change and comment-scope results, the concern answers and the size warning's
 contributors. Every other section is per shard: each reviewer gives it for its own shard's rules and spec files (the
 rule changes the work makes among them), and the lead's also covers the spec files and plan entries in no shard. Write a
