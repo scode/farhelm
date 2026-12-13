@@ -168,10 +168,11 @@
 //! the `Agent ready` cue, the prompts the supervisor holds, the `sending…` slot and the local queue), the ask bar while
 //! a permission request waits (R-N40W8), the prompt editor, or once the agent takes no more prompts a calm line in its
 //! place, and the status line (the agent's mode, model and effort, the queue's length) with `· exp` at its right for an
-//! experimental integration (R-X7A0R). An unsent prompt and a refused attachment each get a warning between the ask
-//! bar and editor (or the closed line), clear of the transcript's upload strip, and `/clear`'s notes follow them
-//! there. The ask bar, warnings, notes and editor share the slash menu's anchor, so the menu opens above all of them
-//! and closes when the editor goes.
+//! experimental integration (R-X7A0R). An unsent prompt, a refused submission or command, and a refused attachment
+//! each get a warning between the ask bar and editor (or the closed line), in that order, clear of the transcript's
+//! upload strip, and `/clear`'s notes follow them there. None takes another's place, so a refusal never hides the only
+//! note naming a prompt that may not have gone (R-A70GF). The ask bar, warnings, notes and editor share the slash
+//! menu's anchor, so the menu opens above all of them and closes when the editor goes.
 //!
 //! ## Following the newest rows
 //!
@@ -356,9 +357,9 @@ pub(crate) fn too_many_files_text() -> String {
     format!("At most {DIRECT_AGENT_MAX_ATTACHMENTS} files per prompt. Remove extra files.")
 }
 
-/// The editor's note in the app's own words alone, as a host sentence with no host part.
-fn note(words: impl Into<SharedString>) -> HostSentence {
-    HostSentence::new(NOTE_ID).text(words)
+/// The editor's refusal in the app's own words alone, as a host sentence with no host part.
+fn refusal_sentence(words: impl Into<SharedString>) -> HostSentence {
+    HostSentence::new(REFUSAL_ID).text(words)
 }
 
 /// What a prompt the supervisor holds for the agent says after its text: it is the agent's queue, not this view's.
@@ -389,6 +390,8 @@ pub(crate) const DISCARD_ID: &str = "direct-agent-discard";
 pub(crate) const CLEAR_REFUSAL_ID: &str = "direct-agent-clear-refusal";
 pub(crate) const UNCERTAIN_ID: &str = "direct-agent-clear-uncertain";
 pub(crate) const NOTE_ROW_ID: &str = "direct-agent-note-row";
+pub(crate) const REFUSAL_ID: &str = "direct-agent-refusal";
+pub(crate) const REFUSAL_ROW_ID: &str = "direct-agent-refusal-row";
 pub(crate) const ATTACHMENT_NOTE_ID: &str = "direct-agent-attachment-note";
 pub(crate) const ATTACHMENT_NOTE_ROW_ID: &str = "direct-agent-attachment-note-row";
 pub(crate) const STATUS_ID: &str = "direct-agent-status";
@@ -414,10 +417,11 @@ const DRAG_SLOP: f32 = 4.;
 /// At most this many lines of a call fit above the permission buttons. Short panes can show fewer.
 const ASK_DETAIL_LINES: f32 = 12.;
 
-/// Rough height in pixels to leave for fixed-size controls with a request up. The two warnings can take
-/// six 17 px lines, the chip row 27 px and the strip or menu 44 px. That leaves about 145 px for the
-/// permission buttons, their key hint and the bar's spacing at the narrowest width.
-const ASK_CONTROLS: f32 = 320.;
+/// Rough height in pixels to leave for fixed-size controls with a request up. The three warnings (the unsent
+/// prompt's note and the editor's refusal at two lines each, the attachment count's full row) can take eight 17 px
+/// lines, the chip row 27 px and the strip or menu 44 px. That leaves about 145 px for the permission buttons, their
+/// key hint and the bar's spacing at the narrowest width.
+const ASK_CONTROLS: f32 = 354.;
 
 /// The surface's inner padding, the terminal pane's.
 const PANE_PADDING: f32 = 8.;
@@ -683,8 +687,10 @@ pub struct DirectAgentView {
     uncertain_before_clear: Option<HostSentence>,
     /// The rows as last laid out, for the model's generation then.
     cache: Option<RowCache>,
-    /// The editor's refusal of the last submission or command, as the note's sentence: a host sentence, since a
-    /// command's refusal can quote what the user typed (R-67S0N).
+    /// The editor's refusal of the last submission or command, drawn in its own row beside the editor: a host
+    /// sentence, since a command's refusal can quote what the user typed (R-67S0N). Independent of
+    /// [`Self::unsent`]: a refusal never takes the place of the note about a prompt that may not have gone, and both
+    /// show beside the editor (R-A70GF).
     refusal: Option<HostSentence>,
     /// A count refusal stays beside the unsent prompt until a later offer or successful submission supersedes it.
     /// An earlier upload can still be finishing.
@@ -1269,7 +1275,7 @@ impl DirectAgentView {
         // failed or lost its session), by a live change or a reattach's snapshot: left up, it would contradict the
         // header and the failure line beside it. Every other refusal still says what is wrong.
         if self.ready() || self.closed().is_some() {
-            if self.refusal.as_ref() == Some(&note(NOT_READY_TEXT)) {
+            if self.refusal.as_ref() == Some(&refusal_sentence(NOT_READY_TEXT)) {
                 self.refusal = None;
             }
             if self.clear_refusal == Some(NOT_READY_TEXT) {
@@ -1425,9 +1431,16 @@ impl DirectAgentView {
         self.settle_stale();
         self.recovery = None;
         self.recovery_held = false;
-        // The not-connected refusal asked for exactly this, so it goes.
+        // The not-connected refusals asked for exactly this, so they go: the upload one, and the editor's. Left up, the
+        // editor's would contradict the live surface beside the note a reattach may have just written.
         self.attachments
             .update(cx, |attachments, cx| attachments.live(cx));
+        if self.refusal.as_ref() == Some(&refusal_sentence(NOT_CONNECTED_TEXT)) {
+            self.refusal = None;
+        }
+        if self.clear_refusal == Some(NOT_CONNECTED_TEXT) {
+            self.clear_refusal = None;
+        }
         if self.faults > 0 {
             let view = cx.weak_entity();
             self.forget_faults = Some(ticker::after(
@@ -1715,7 +1728,7 @@ impl DirectAgentView {
             return;
         }
         if let Some(closed) = self.closed() {
-            self.refusal = Some(note(closed.line()));
+            self.refusal = Some(refusal_sentence(closed.line()));
             cx.notify();
             return;
         }
@@ -1735,7 +1748,7 @@ impl DirectAgentView {
         .encode()
         .is_err();
         if refused {
-            self.refusal = Some(note(TOO_LONG_TEXT));
+            self.refusal = Some(refusal_sentence(TOO_LONG_TEXT));
             cx.notify();
             return;
         }
@@ -2213,9 +2226,10 @@ impl DirectAgentView {
     ) {
         let input = match run {
             Run::Prompt(text) => return self.send_prompt(text, state, window, cx),
+            // The refusal sits beside the note about a prompt that may not have gone rather than replacing it: that
+            // note can be the only trace of the prompt (R-A70GF), and a command that ran nothing settles nothing.
             Run::Refuse(refusal) if self.closed().is_none() && self.ready() => {
-                self.refusal = Some(refusal.sentence(NOTE_ID));
-                self.unsent = None;
+                self.refusal = Some(refusal.sentence(REFUSAL_ID));
                 cx.notify();
                 return;
             }
@@ -2238,7 +2252,7 @@ impl DirectAgentView {
             if clear {
                 view.clear_refusal = Some(reason);
             } else {
-                view.refusal = Some(note(reason));
+                view.refusal = Some(refusal_sentence(reason));
             }
             cx.notify();
         };
@@ -2281,10 +2295,11 @@ impl DirectAgentView {
             // Follow on dispatch. An ordinary reattach still preserves the reader's place (R-Q76YA).
             self.jump = true;
         } else {
+            // A setting change sends no prompt and settles none, so the notes naming a prompt that may not have gone
+            // stay (R-A70GF): either can be the only trace of it. Only the clear's count and the last refusal, which
+            // this command answers, go.
             self.discard = None;
-            self.uncertain_before_clear = None;
             self.refusal = None;
-            self.unsent = None;
         }
         self.clear_refusal = None;
         handle.input(attachment, vec![input]);
@@ -3378,13 +3393,13 @@ impl DirectAgentView {
             composer.room_for_menu = room_for_menu;
             cx.notify();
         }
-        // Without a request, budget 240 px for six 17 px warning lines, three chip rows (85 px) and
-        // the strip or menu (44 px). Allow two terminal lines for the header and one for the status,
+        // Without a request, budget 274 px for eight 17 px warning lines (see `ASK_CONTROLS`), three chip rows
+        // (85 px) and the strip or menu (44 px). Allow two terminal lines for the header and one for the status,
         // plus at least one for the request's scrolling text when it is up.
         let (controls, lines) = if self.transcript.ask().is_some() {
             (ASK_CONTROLS, 4)
         } else {
-            (240., 3)
+            (274., 3)
         };
         let rows = ((height - px(controls)) / self.metrics.line_height()) as usize;
         let max_rows = rows
@@ -3585,9 +3600,9 @@ impl DirectAgentView {
         .flatten()
     }
 
-    /// The rows after the transcript's own. Command and submission refusals keep their place here, giving way to
-    /// an unsent prompt as before. The unsent prompt itself, attachment refusals and the clear's notes stay by the
-    /// editor.
+    /// The rows after the transcript's own: the ready cue, held prompts, the prompt on its way and the local queue.
+    /// The warnings (an unsent prompt, a refused submission or command, attachment refusals and the clear's notes)
+    /// stay by the editor instead, where scrolling the transcript cannot take them away ([`Self::prompt_warnings`]).
     fn local_rows(&self) -> Vec<AnyElement> {
         let dim = tone_color(Tone::Dim);
         let mut rows = Vec::new();
@@ -3645,26 +3660,14 @@ impl DirectAgentView {
                 .into_any_element(),
             );
         }
-        if self.unsent.is_none()
-            && let Some(note) = &self.refusal
-        {
-            rows.push(
-                self.line(
-                    Mark::Notice.glyph(),
-                    false,
-                    tone_color(Tone::Warning),
-                    note.clone(),
-                    None,
-                )
-                .into_any_element(),
-            );
-        }
         rows
     }
 
-    /// Neither warning can replace the other or scroll away with the transcript (R-1S9PD). A quoted prompt can
-    /// fill the pane, so limit its preview to two wrapped lines while keeping the whole first line in the
-    /// sentence's escaped accessible name. The attachment count always gets its full row.
+    /// No warning can replace another or scroll away with the transcript (R-1S9PD, R-A70GF): the note about a prompt
+    /// that may not have gone, the editor's refusal of a submission or command, and an attachment refusal each get a
+    /// row of their own, in that order above the editor. A quoted prompt or typed value can fill the pane, so limit
+    /// those previews to two wrapped lines while keeping the whole first line in the sentence's escaped accessible
+    /// name. The attachment count always gets its full row.
     fn prompt_warnings(&self) -> Vec<AnyElement> {
         let warning = |id: &'static str, sentence| {
             self.line(
@@ -3703,6 +3706,14 @@ impl DirectAgentView {
                     .when(!matches!(unsent, Unsent::Restored), |row| {
                         row.line_clamp(2).text_ellipsis()
                     })
+                    .into_any_element(),
+            );
+        }
+        if let Some(refusal) = &self.refusal {
+            rows.push(
+                warning(REFUSAL_ROW_ID, refusal.clone())
+                    .line_clamp(2)
+                    .text_ellipsis()
                     .into_any_element(),
             );
         }

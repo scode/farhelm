@@ -144,3 +144,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   scroll together at one named stop (R-A06TZ), keeping the answers in view. Shift+Tab reaches the transcript through any
   intervening stops even with the slash menu open, when plain Tab completes the highlighted row. The
   `acp-attachment-limit` spec review called out the distinction.
+- 2026-12-12 (R-A70GF): the note naming a prompt that may not have gone now outlasts a `/model` or `/effort` change,
+  whether the change is refused or goes through, and every refusal of the editor shows on its own line beside the editor
+  instead of in the transcript, where the note had hidden it. Clearing the note on a successful change was rejected: a
+  setting change sends no prompt and settles none, and the note is the only trace of the one that may be missing.
+  Source: PR 4 of the `queued-prompt-delivery` plan (its acceptance criteria; keeping the note across a successful
+  change is an executor decision from that PR's review).
