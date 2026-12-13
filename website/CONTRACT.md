@@ -18,11 +18,11 @@ parts = ["launch-agent-options","session-creation","process-cleanup","harness-gr
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/antigravity.md"
-parts = ["harness-antigravity","direct-agents","sessions-restart","sessions-lifecycle","checkouts"]
+parts = ["harness-antigravity","direct-agents","launch-agent-options","sessions-restart","sessions-lifecycle","checkouts"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/claude.md"
-parts = ["harness-claude"]
+parts = ["harness-claude","launch-agent-options"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/codex.md"
@@ -62,7 +62,7 @@ parts = ["launch-agent-options","sessions-restart","session-status-row","agent-i
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/muse.md"
-parts = ["harness-muse"]
+parts = ["harness-muse","launch-agent-options"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/omp.md"
@@ -74,7 +74,7 @@ parts = ["harness-opencode","process-cleanup","session-creation","sessions-lifec
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/pi.md"
-parts = ["harness-pi"]
+parts = ["harness-pi","launch-agent-options"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/shells.md"

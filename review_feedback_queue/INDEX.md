@@ -237,11 +237,6 @@ consequences.
   — When a close-save finishes after the user opened an inline Delete question for a leftover Tensorlake sandbox or
   Podman container, Settings closes and drops the unanswered question.
 
-- [`trailing-agent-docs-trust-scope-installed-hosts.md`](trailing-agent-docs-trust-scope-installed-hosts.md) — The
-  Codex, Antigravity, Pi and other agent docs pages still say the trust switches apply "on installed hosts", the wording
-  571096872e replaced in Settings and the product spec (now R-DAWVX); they also cover persistent hosts created with Add
-  host.
-
 - [`trailing-hook-log-parser-drops-identity-pair.md`](trailing-hook-log-parser-drops-identity-pair.md) — Test tooling
   only: the new hook-log reader misreads two kinds of hook line that do name a conversation, and a test now asserts that
   such a line names none.

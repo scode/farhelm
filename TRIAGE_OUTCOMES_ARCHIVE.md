@@ -53365,3 +53365,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: implemented in `npssxslppvllxynosnvnkvqkmtlxtwqs` on
   `plan/agent-run-cleanup/07-restart-reply-from-published-session`
   ([#5407](https://github.com/scode/farhelm/pull/5407/changes)).
+
+## trailing-agent-docs-trust-scope-installed-hosts.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). All five per-agent docs pages still scope the trust switches to "installed
+  hosts": website/src/content/docs/docs/agents/codex.md:35, muse.md:42-43, pi.md:14-15, antigravity.md:22, and
+  claude.md:17. Meanwhile website/src/content/docs/docs/using/start-a-session.mdx:402 lists "installed hosts and hosts
+  you create with **Add host**" as separate groups; CONTRACT/launch-agent-options.md R-DAWVX states "Local hosts, SSH
+  hosts and persistent hosts created with Add host follow Settings for workspace trust";
+  crates/farhelm-helm/src/workspace_trust.rs:31-37 routes all non-session-owned hosts to HostSettings; and
+  crates/gui/farhelm-gui/src/settings/agent_trust.rs:60 (`TRUST_LAUNCHES`) uses the updated wording in the app itself.
+- Decision: Accepted Q5 per-item recommendation (`fix code`: Small, straightforward docs edit across five short pages
+  that aligns the per-agent guides with the Start a session guide and in-app Settings text.) on the 2026-12-12 triage
+  page (submission 1). The maintainer requires an actual-complexity gate. Planning priority (maintainer): queue this
+  plan at the head of the queue as much as possible so spec reviewers for remaining work see these fixes first.
+- Completion criteria: Update the workspace-trust wording on
+  website/src/content/docs/docs/agents/{codex,muse,pi,antigravity,claude}.md so they match R-DAWVX, Settings → Agents,
+  and start-a-session.mdx (stating that the switches apply on local hosts, SSH hosts, and persistent hosts created with
+  Add host, or linking clearly to the Workspace trust scope definition). If execution reveals significant complexity the
+  plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+  Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `tsomsyyoqtmyoqmmovqstxxvrvzvoxqt`, bookmark
+  `plan/docs-and-comment-cleanup/01-agent-docs-trust-scope`,
+  [#5390](https://github.com/scode/farhelm/pull/5390/changes).

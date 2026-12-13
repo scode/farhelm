@@ -32,10 +32,11 @@ specific to Codex.
   and [how to turn it off](/docs/how-it-works/agent-hook-injection/#turning-it-off).
 - **Restart** becomes available only after you submit your first prompt. A Codex session you never prompted cannot be
   restarted; replace it instead.
-- On installed hosts, **Answer Codex's folder-trust question** under **Settings → Agents → Codex** skips the question.
-  The switch applies in any directory. Farhelm passes a trust argument for the launch and Codex keeps its saved
-  configuration. See [workspace trust](/docs/using/start-a-session/#workspace-trust) for when the switch and the note
-  above the terminal apply.
+- On local hosts, SSH hosts and persistent hosts you create with **Add host**, **Answer Codex's folder-trust question**
+  under **Settings → Agents → Codex** skips the question. The switch applies in any directory. Farhelm passes a trust
+  argument for the launch and Codex keeps its saved configuration. See
+  [workspace trust](/docs/using/start-a-session/#workspace-trust) for when the switch and the note above the terminal
+  apply.
 - **Restart** resumes the conversation Farhelm last learned of. After `/clear`, Farhelm learns of the new conversation
   when you send your next prompt, and restart can resume it once Codex has finished that reply. Restarting before you
   send that prompt can bring back the earlier conversation.
