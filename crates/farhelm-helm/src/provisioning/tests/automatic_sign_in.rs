@@ -458,6 +458,153 @@ async fn ready_setup_sign_in_resumes_while_another_hosts_probe_is_held() {
     assert_eq!(fixture.launches(), 1);
 }
 
+/// An update whose SSH sign-in the user answers while another host's automatic update holds the automatic slot starts
+/// at once, beside that update, and takes none of the shared interactive run slots (R-R4XDT's exception, R-WWEPC,
+/// R-5PK8W).
+///
+/// Why it matters: automatic updates otherwise run one host at a time, and an answered sign-in stays usable for only
+/// about a minute. Waiting for a slow host's update to finish would let it lapse and ask the user the same question
+/// again, so the plan's 2026-12-13 decision, made on the maintainer's behalf, starts it right away, on condition that
+/// setups, manual Updates, uninstalls and new environment launches are no more delayed for it. The test holds every
+/// shared slot itself, so an answered update that queued for one, or for the automatic slot, never finishes.
+#[farhelm_testtrace::test]
+async fn an_answered_sign_in_updates_beside_a_running_automatic_update_without_a_shared_slot() {
+    let fixture = Fixture::new(false, true).await;
+    let batch = fixture.batch_host.unwrap();
+    // The scan asks the signed-out host's question first (hosts go in id order), then admits the other host, whose
+    // update is the first run to reach its first action and parks there holding the automatic slot.
+    fixture.backend.block_first.store(true, Ordering::SeqCst);
+    fixture.enabled(true).await;
+    let question = fixture.question().await;
+    tokio::time::timeout(Duration::from_secs(5), fixture.backend.entered.notified())
+        .await
+        .expect("premise: the other host's automatic update reached its first action");
+    assert_eq!(
+        fixture.service.view(batch).await.unwrap().status,
+        RunStatus::Running,
+        "premise: the other host's automatic update is running"
+    );
+    assert_eq!(
+        fixture.service.automatic_run_slots.available_permits(),
+        0,
+        "premise: the stuck update holds the automatic slot"
+    );
+    let shared = Arc::clone(&fixture.service.run_slots)
+        .try_acquire_many_owned(u32::try_from(MAX_CONCURRENT_RUNS).unwrap())
+        .expect("premise: no run holds a shared interactive slot");
+
+    fixture.update_build_on_restart(fixture.host);
+    fixture
+        .reply(
+            &question,
+            serde_json::json!({"action":"send","answer":"fixture-code"}),
+        )
+        .await;
+    assert_eq!(
+        fixture.completion(&question.attempt).await,
+        SshSignInOutcome::Ready
+    );
+    // Declined, queued for a shared slot and queued for the automatic slot
+    // all look like "never finished", so a timeout reports what separates
+    // them: no run at all, or a run stuck before its first operation.
+    let Some(finished) = try_wait_finished(&fixture.service, fixture.host).await else {
+        panic!(
+            "the answered host's update did not finish beside the stuck one; answered host {:?}, \
+             other host still {:?}, automatic slots free {}",
+            fixture.service.view(fixture.host).await,
+            fixture.service.view(batch).await.map(|view| view.status),
+            fixture.service.automatic_run_slots.available_permits(),
+        );
+    };
+    assert_eq!(
+        finished.status,
+        RunStatus::Completed,
+        "the answered host's update ran beside the stuck one: {:?}",
+        finished.message
+    );
+    assert_eq!(
+        fixture.service.view(batch).await.unwrap().status,
+        RunStatus::Running,
+        "the answered update did not wait for the first one to finish"
+    );
+    assert_eq!(
+        fixture.launches(),
+        1,
+        "the update used the answered sign-in rather than asking again"
+    );
+
+    drop(shared);
+    fixture.update_build_on_restart(batch);
+    fixture.backend.release.notify_one();
+    assert_eq!(
+        wait_finished(&fixture.service, batch).await.status,
+        RunStatus::Completed
+    );
+}
+
+/// An update whose SSH sign-in the user answers while the automatic slot is free takes that slot, the way the scan's
+/// own updates do (R-5PK8W).
+///
+/// Why it matters: running beside the slot's holder is only the exception for a slot that is already taken. An
+/// answered update that ran without the slot even when it was free would leave the scan free to start another host's
+/// update alongside it, so automatic updates would overlap outside the exception. Nothing else would notice: every
+/// other answered-sign-in test asserts only that the update finishes.
+#[farhelm_testtrace::test]
+async fn an_answered_sign_in_takes_a_free_automatic_slot() {
+    let fixture = Fixture::new(false, true).await;
+    let batch = fixture.batch_host.unwrap();
+    fixture.update_build_on_restart(batch);
+    fixture.enabled(true).await;
+    let question = fixture.question().await;
+    assert_eq!(
+        wait_finished(&fixture.service, batch).await.status,
+        RunStatus::Completed
+    );
+    // The run's task gives the slot back just after publishing its end.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while fixture.service.automatic_run_slots.available_permits() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("premise: the other host's ended update gave the automatic slot back");
+
+    // Park the answered host's update at its first action, so the slot's
+    // count is read while that update is still running.
+    fixture.backend.block_first.store(true, Ordering::SeqCst);
+    fixture.update_build_on_restart(fixture.host);
+    fixture
+        .reply(
+            &question,
+            serde_json::json!({"action":"send","answer":"fixture-code"}),
+        )
+        .await;
+    assert_eq!(
+        fixture.completion(&question.attempt).await,
+        SshSignInOutcome::Ready
+    );
+    tokio::time::timeout(Duration::from_secs(5), fixture.backend.entered.notified())
+        .await
+        .expect("the answered host's update reached its first action");
+    assert_eq!(
+        fixture.service.view(fixture.host).await.unwrap().status,
+        RunStatus::Running,
+        "premise: the answered host's update is the run parked at its first action"
+    );
+    assert_eq!(
+        fixture.service.automatic_run_slots.available_permits(),
+        0,
+        "the answered update holds the free automatic slot"
+    );
+
+    fixture.backend.release.notify_one();
+    assert_eq!(
+        wait_finished(&fixture.service, fixture.host).await.status,
+        RunStatus::Completed
+    );
+    assert_eq!(fixture.launches(), 1);
+}
+
 /// A prepared update can outlive the host's eligibility while the connection token stays the same.
 /// Admission must check the latest host state before it claims a run.
 #[farhelm_testtrace::test]
@@ -507,6 +654,7 @@ async fn automatic_admission_declines_when_skew_gives_way_to_sign_in_needed() {
             ProvisionRequest {
                 probe_id: plan.probe_id,
             },
+            AutomaticAdmission::Scan,
         )
         .await
         .unwrap();

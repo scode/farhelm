@@ -912,7 +912,7 @@ impl ProvisioningService {
     }
 
     /// Register before any billed work, claim progress, and run on an owned
-    /// task under the normal host lock and fleet-wide run limit.
+    /// task under the normal host lock and the interactive run limit (R-WWEPC).
     ///
     /// A setup run again on an existing sandbox (`plan.host`) takes that
     /// host's provisioning lock without waiting, before it claims the host's
@@ -1009,7 +1009,7 @@ impl ProvisioningService {
                 .runs
                 .insert(host, progress(host, run_id.clone(), &plan.steps));
         }
-        // A fleet-wide run slot can stay queued for minutes. Stop dialing
+        // An interactive run slot (R-WWEPC) can stay queued for minutes. Stop dialing
         // now, before that wait, so a copied supervisor cannot be claimed
         // while this add is still waiting to check its state.
         self.manager

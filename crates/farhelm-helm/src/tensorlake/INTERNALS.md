@@ -95,7 +95,8 @@ their own records.
 **Sandbox sessions**
 
 - R-4GSEC: A sandbox launch composes the prepared-snapshot, Tensorlake add-run and session-create facilities under the
-  existing progress and run limits, with no new launch machinery.
+  existing progress and interactive run limits (separate from background automatic updates), with no new launch
+  machinery.
 - R-41SEQ: Session sandboxes are created with `timeout_secs: 1800` and `auto_resume: false`; credentials and tunnels
   keep the ordinary Add warning semantics.
 

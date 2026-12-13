@@ -614,6 +614,27 @@ retired: R-976QA
   the updates themselves ran one host at a time, and the new wording restores the 2026-09-07 confirmed decision's "plan
   and start"; source: the maintainer's planning answers of 2026-12-13 for the `spec-text-accuracy` plan (triage outcome
   `trailing-spec-text-product-parts.md`).
+- 2026-12-13 (R-WWEPC, R-AHFM9, R-N7GHQ, R-R4XDT, R-5PK8W): the maintainer approved the helm's fleet-wide provisioning
+  concurrency limits as the one exception to "other hosts never wait": up to four interactive runs (setup, manual
+  Update, uninstall, Tensorlake setup, new environment launches), up to four probes or planning checks, and automatic
+  updates one host at a time in a slot of their own. Admitted automatic updates therefore no longer overlap each other
+  (apart from the exception below), which narrows the R-R4XDT entry just above; R-R4XDT's new wording follows from this
+  approval, not a separate one. Before this, automatic updates took the same four run slots as interactive work, so a
+  few slow background updates could stall every setup and new environment launch in the fleet; source: plan
+  `host-provisioning-and-creds-ui`, "Must change" items 5 to 7, approved on its planning questions page (triage outcome
+  `trailing-provisioning-run-cap-blocks-other-hosts.md`). One exception was decided during execution: an update whose
+  SSH sign-in the user has just answered starts at once beside the automatic update holding the slot, still without an
+  interactive slot, so automatic updates can overlap by one per sign-in answered meanwhile. Waiting for the slot would
+  let the answered sign-in lapse (it stays usable for about a minute) and ask the user again, once per host ahead of it,
+  and keeping it alive would have needed connection-keeping code and a waiting order this plan did not set out to build;
+  R-8R68W keeps its promise that answering lets the update run, with no repeat-sign-in caveat; source: the landing
+  monitor's answer of 2026-12-13, on the maintainer's behalf, to the plan's blocked question (the plan's "Decisions").
+  On 2026-12-14 the exception's wording in R-R4XDT, R-WWEPC and R-5PK8W was widened to match the code: any sign-in check
+  that succeeds for a host waiting on an automatic update starts that update early, including one where nobody was asked
+  because the host's key became usable meanwhile, so automatic updates can overlap by one per such check. Telling an
+  answered check from an unanswered one would have needed new code for a rare case whose overlap is the same kind
+  answered sign-ins already cause; source: the landing monitor's answer of 2026-12-14, on the maintainer's behalf, to
+  the plan's second blocked question (the plan's "Decisions").
 - 2026-12-13 (R-H5QV0, R-V1F7P, R-4S0RT): the maintainer approved three sandbox-session rules matching what Farhelm
   does. Only the user's launcher paths skip the sandbox question through "Create Tensorlake sandboxes without asking",
   while an agent's new-environment launch confirms through its approval card (R-VC2HW). A bulk Delete row whose reply

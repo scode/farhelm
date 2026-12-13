@@ -178,7 +178,7 @@ bound, counted from the handler's start.
 - R-BQNDA: The `tensorlake-provisionable` reply carries the confirmation and the step descriptions later used for
   progress.
 - R-DMA03: Confirming writes the host row before any billed work, then uses the host provisioning lock and the
-  fleet-wide run limit.
+  interactive provisioning run limit (kept separate from background automatic updates).
 - R-0YV8G: A rerun's confirmation takes the host lock without waiting and is refused at once, with no busy marker, while
   another operation holds it.
 - R-BKJ85: Ordinary Tensorlake setup recovery is an explicit exception to the frozen-inner-plan rule: the inner plan is

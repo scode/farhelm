@@ -90,9 +90,9 @@ sandboxes add their own setup in part `tensorlake-hosts`.
   opened only for them; shared sign-ins and accepted runs continue.
 - R-E14TW: With a locally staged host build directory, automatic updates skip all hosts; Update and Update all started
   by the user still use that directory.
-- R-R4XDT: The helm may plan and start background automatic updates one host at a time with bounded waits, while
-  accepted update runs may overlap up to the fleet-wide concurrency limit, as long as the other hosts keep their
-  interactive service.
+- R-R4XDT: The helm plans, starts and runs background automatic updates one host at a time with bounded waits, in a slot
+  of their own (R-WWEPC), as long as the other hosts keep their interactive service; an update whose sign-in check has
+  just succeeded (normally on the user's answer) may run beside it (in detail).
 
 **The tmux copy earlier releases installed**
 
@@ -372,13 +372,23 @@ test:crates/farhelm-helm/src/provisioning.rs::automatic_admission_rechecks_commi
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::staged_payloads_require_manual_updates
 
-### R-R4XDT: Automatic updates plan and start one host at a time
+### R-R4XDT: Automatic updates run one host at a time
 
-Planning and admission serialize one host at a time with bounded waits; once admitted, update runs may overlap up to the
-helm's fleet-wide limit of four concurrent provisioning runs while other hosts keep their interactive service.
+Planning and admission serialize one host at a time with bounded waits, and an admitted automatic update holds the
+helm's single automatic-update slot (R-WWEPC) until it ends, so the fleet scan starts at most one at a time. It never
+takes an interactive provisioning slot, so other hosts keep their interactive service while it runs.
+
+The exception is an update whose SSH sign-in check has just succeeded, normally because the user answered its sign-in
+question (R-8R68W): it starts at once, beside the update holding the slot, instead of waiting for that update to end
+while the answered sign-in lapses. A check that succeeds without asking anyone (the host's key became usable while the
+check waited, say) is admitted the same way. Such an update takes no interactive slot either, so work the user starts is
+no more delayed than with strictly one update at a time. Automatic updates can therefore overlap, by at most one for
+each sign-in check that succeeds while another host's update runs.
 
 enforced_by:
-test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::waiting_for_setup_sign_in_does_not_stall_other_hosts_and_ready_runs_update
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::waiting_for_setup_sign_in_does_not_stall_other_hosts_and_ready_runs_update,
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::an_answered_sign_in_updates_beside_a_running_automatic_update_without_a_shared_slot,
+test:crates/farhelm-helm/src/provisioning.rs::automatic_updates_run_one_at_a_time_without_taking_an_interactive_slot
 
 ### R-5E7BP: No tmux
 

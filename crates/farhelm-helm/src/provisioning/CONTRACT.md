@@ -288,6 +288,11 @@ rule here that starts "Beyond R-..." adds to that product rule.
   confirmed run's preflight; the panel offers neither then.
 - R-WP8W5: Setup and Update refuse a deleting environment before using their own connection, including when rechecking a
   plan made before the seal.
+- R-5PK8W: Provisioning bounds concurrent runs and planning probes across the fleet with background automatic updates
+  kept in a separate 1-host-at-a-time budget (R-R4XDT) so automatic updates cannot starve interactive setups, manual
+  updates, uninstalls, probes or environment session launches; a scan's admission takes the automatic slot or declines
+  like a busy host, consuming no attempt, while an update whose sign-in check has just succeeded (normally on the user's
+  answer) starts beside a taken slot (in detail).
 
 **Adding and re-registering hosts**
 
@@ -635,6 +640,25 @@ test:/crates/gui/farhelm-gui/src/hosts/offers/tests.rs::a_suspended_host_is_not_
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning.rs::a_deleting_environment_refuses_update_and_setup_before_dialing
+
+### R-5PK8W: Automatic updates have a budget of their own
+
+Beyond R-WWEPC: an automatic update takes only the automatic slot, never one of the interactive slots that setups,
+manual updates, uninstalls, Tensorlake setups and environment session launches share, and it takes that slot at
+admission. While another host's automatic update holds it, the scan's admission declines the way it declines a busy
+host, consuming no attempt, so a host never waits for the slot claimed and locked: its own Update, edits, removal and
+environment actions stay available. The automatic scan plans no host while the slot is taken; the slot's release wakes
+the scan, which plans the host again. An update whose SSH sign-in check has just succeeded (R-ZEAR5), normally on the
+user's answer and also when the check succeeded without asking anyone, is R-R4XDT's exception: it is planned and
+admitted at once, taking the slot when it is free and otherwise running beside the update that holds it, with no slot at
+all, so an answered sign-in is never held open behind other hosts' updates or asked again. Interactive runs are
+confirmed first and then wait for their shared slot on their own task, holding only their own host busy and locked.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::automatic_updates_run_one_at_a_time_without_taking_an_interactive_slot,
+test:/crates/farhelm-helm/src/provisioning.rs::an_automatic_run_slot_is_free_by_the_time_its_drop_wakes_the_fleet,
+test:/crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::an_answered_sign_in_updates_beside_a_running_automatic_update_without_a_shared_slot,
+test:/crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::an_answered_sign_in_takes_a_free_automatic_slot
 
 ### R-9W7KC: The new-entry marker
 
