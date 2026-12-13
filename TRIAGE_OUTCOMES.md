@@ -568,7 +568,7 @@
     exceeds this gate, block and return the item to the user. If execution reveals significant complexity the plan
     didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
     Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-supervisor-lifecycle.md`.
 
 ## trailing-direct-agent-restart-swallows-confirm-db-error.md
 
@@ -612,7 +612,7 @@
   `TRIAGE_OUTCOMES.md`, queue removal, and changelog fragment); if execution exceeds this gate, block and return the
   item to the user. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-supervisor-lifecycle.md`.
 
 ## trailing-direct-agent-restart-unwind-order-wrong.md
 
@@ -664,7 +664,7 @@
   block and return the item to the user. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-supervisor-lifecycle.md`.
 
 ## trailing-direct-agent-inert-surface-leaks-focus-and-links.md
 
@@ -703,7 +703,7 @@
   fragment) exceeds about 100 lines. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
 ## trailing-direct-agent-composer-sync-paste-breaks-files.md
 
@@ -740,7 +740,7 @@
   maintainer if the diff (code, tests, and docs, excluding TRIAGE_OUTCOMES.md, queue removal, and changelog fragment)
   exceeds about 100 lines. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on
   that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
 ## trailing-startup-screen-reader.md
 
@@ -772,7 +772,7 @@
   tests, and docs, excluding TRIAGE_OUTCOMES.md, queue removal, and changelog fragment) exceeds about 100 lines. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
 ## trailing-marked-menu-metadata-steals-terminal-focus.md
 
@@ -818,7 +818,7 @@
   return to the maintainer if exceeded. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/terminal-tabs-menus-and-streams.md`.
 
 ## trailing-quiet-hours-search-result-lands-at-top.md
 
@@ -850,7 +850,7 @@
   tests, and docs, excluding TRIAGE_OUTCOMES.md, queue removal, and changelog fragment) exceeds about 100 lines. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
 
 ## trailing-tab-close-reads-live-state.md
 
@@ -894,7 +894,7 @@
   return to the maintainer if exceeded. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/terminal-tabs-menus-and-streams.md`.
 
 ## trailing-sign-in-refusal-overwrites-retarget.md
 
@@ -943,7 +943,7 @@
   `TRIAGE_OUTCOMES.md`, queue removal, and changelog fragment). If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/host-provisioning-and-creds-ui.md`.
 
 ## trailing-tailscale-hold-clears-sign-in-freeze.md
 
@@ -990,7 +990,7 @@
   tests, and docs, excluding `TRIAGE_OUTCOMES.md`, queue removal, and changelog fragment). If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/host-provisioning-and-creds-ui.md`.
 
 ## trailing-ssh-creds-replacement-stale-host-alias.md
 
@@ -1034,7 +1034,7 @@
   `TRIAGE_OUTCOMES.md`, queue removal, and changelog fragment). If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/host-provisioning-and-creds-ui.md`.
 
 ## trailing-experimental-recents-direction.md
 
@@ -1073,7 +1073,7 @@
   lines, block execution and return to the maintainer. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/experimental-agent-labels.md`.
 
 ## trailing-slash-layout-test.md
 
@@ -1104,7 +1104,7 @@
   excluding TRIAGE_OUTCOMES.md, queue removal, and changelog fragment). If execution reveals significant complexity the
   plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
 ## trailing-ready-unread-count.md
 
@@ -1146,7 +1146,7 @@
   queue removal, and changelog fragment). If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
 ## trailing-restart-link-recheck.md
 
@@ -1196,7 +1196,7 @@
   exceeds about 100 lines (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`, queue removal, and changelog
   fragment). If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-supervisor-lifecycle.md`.
 
 ## trailing-slash-empty-accessibility.md
 
@@ -1230,7 +1230,7 @@
   about 100 lines (code, tests, and docs, excluding TRIAGE_OUTCOMES.md, queue removal, and changelog fragment). If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
 ## trailing-tunnel-stale-alias.md
 
@@ -1268,7 +1268,7 @@
   changelog fragment), block execution and bring the item back to the maintainer. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/tunnels-and-transcript-links.md`.
 
 ## trailing-startup-empty-history.md
 
@@ -1304,7 +1304,7 @@
   excluding TRIAGE_OUTCOMES.md, queue removal, and changelog fragment). If execution reveals significant complexity the
   plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
 ## trailing-hidden-slash-dismissal.md
 
@@ -1345,7 +1345,7 @@
   queue removal, and changelog fragment). If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
 ## trailing-recent-setup-wrapper-prefix-elided.md
 
@@ -1374,7 +1374,7 @@
   setups with long wrapper prefixes. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/launcher-and-template-fixes.md`.
 
 ## trailing-custom-agent-footer-press-across-pages.md
 
@@ -1402,7 +1402,7 @@
   custom agent footers, and add a regression test mirroring a_press_held_across_a_page_change_saves_nothing across two
   custom agent pages. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
 
 ## trailing-activity-hold-marks-watched-unseen.md
 
@@ -1431,7 +1431,7 @@
   away after watching output finish, manual Mark read on a working session, and mute expiry while held activity is
   pending. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/notifications-and-activity-status.md`.
 
 ## trailing-close-wait-reason-scrolled-off.md
 
@@ -1467,7 +1467,7 @@
   report out of view. Add short-window (e.g. 720x560) regression tests asserting shows_whole for each route. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
 
 ## trailing-uninstall-stop-kills-hosts-summary-says-never.md
 
@@ -1486,7 +1486,7 @@
   "never" with the Linux uninstall exception (pointing to R-69HF6 / R-VFTYR, where removing the unit file and reloading
   systemd before stopping intentionally ends terminal and agent hosts). Run `python3 -B scripts/spec-for check`. Remove
   the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/spec-text-accuracy.md`.
 
 ## trailing-provisioning-run-cap-blocks-other-hosts.md
 
@@ -1518,7 +1518,7 @@
   `review_feedback_queue/trailing-provisioning-run-cap-blocks-other-hosts.md` and its index entry. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/host-provisioning-and-creds-ui.md`.
 
 ## trailing-direct-agent-unbounded-error-breaks-listing.md
 
@@ -1551,7 +1551,7 @@
   `session/new` errors and restored `Phase::Failed` details are clipped. If execution reveals significant complexity the
   plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-runtime-stability.md`.
 
 ## trailing-direct-agent-turn-end-strands-pending-ask.md
 
@@ -1596,7 +1596,7 @@
   permission is pending with no turn open. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-runtime-stability.md`.
 
 ## trailing-direct-agent-connects-before-journal-replay.md
 
@@ -1645,7 +1645,7 @@
   conflicts, and zero-output exited children on adoption. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-runtime-stability.md`.
 
 ## trailing-direct-agent-gap-before-begin-fails-startup.md
 
@@ -1683,7 +1683,7 @@
   still completes the `initialize` handshake normally. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-runtime-stability.md`.
 
 ## trailing-direct-agent-restart-carries-earlier-run-state.md
 
@@ -1720,7 +1720,7 @@
   checkpoints under R-AE47K). Add regression tests for restarting a run with an open tool call. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-startup-and-replay.md`.
 
 ## trailing-direct-agent-unavailable-link-serves-stale-state.md
 
@@ -1767,7 +1767,7 @@
   `listed_status()` transitions, and `attach()` / viewer detachment after `Ended::Unusable`. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-runtime-stability.md`.
 
 ## trailing-direct-agent-gone-host-leaves-viewers-stuck.md
 
@@ -1802,7 +1802,7 @@
   asserting the viewer's receiver observes `RecvError::Closed` and subsequent `handle.attach()` calls fail. If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-runtime-stability.md`.
 
 ## trailing-direct-agent-unbounded-live-events-detach-viewers.md
 
@@ -1854,7 +1854,7 @@
   lists, and `fit_event` outputs encoding cleanly under `DirectAgentOutput::encode()`. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-runtime-stability.md`.
 
 ## trailing-direct-agent-delete-cannot-signal-stopped-host.md
 
@@ -1901,7 +1901,7 @@
   exit confirmation for agent hosts, and add regression tests for a stopped (`SIGSTOP`) or lingering agent host on
   unconditional Delete. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on
   that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-supervisor-lifecycle.md`.
 
 ## trailing-direct-agent-reconnect-flushes-queued-prompt-out-of-order.md
 
@@ -1932,7 +1932,7 @@
   predecessor, and add regression tests covering reconnect with a missing in-flight prompt plus queued follow-ups. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/acp-supervisor-prompt-queue.md`.
 
 ## trailing-clear-unwritten-gap.md
 
@@ -1962,7 +1962,7 @@
   with a pre-existing journal gap while keeping ambiguous live writes and post-Info gaps giving up as before. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
 
 ## trailing-clear-oversize-reply.md
 
@@ -1989,7 +1989,7 @@
   Phase::Clearing. Add regression tests for an oversized session/new and clear-setup reply. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
 
 ## trailing-clear-stale-click.md
 
@@ -2018,7 +2018,7 @@
   attachment, while an ordinary click on the same attachment still works. If execution reveals significant complexity
   the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
   gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
 
 ## trailing-slash-default-live.md
 
@@ -2050,7 +2050,7 @@
   reordering/replacing index 0 between presentation and Enter. If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
 ## trailing-slash-reappearing-pick.md
 
@@ -2079,7 +2079,7 @@
   SessionMetaUpdated and Enter before frame presentation. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
 ## trailing-slash-hover-target.md
 
@@ -2106,7 +2106,7 @@
   movement moves the single highlight Enter acts on) from field-driven suggestion lists and the direct-agent
   slash-command picker (where pointer hover shades rows for clicking without moving the keyboard highlight). Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
 ## trailing-startup-write-discarded.md
 
@@ -2140,7 +2140,7 @@
   initialization while stdout stays open. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-runtime-stability.md`.
 
 ## trailing-custom-agents-same-name-recents-indistinguishable.md
 
@@ -2165,7 +2165,7 @@
   are visually distinguishable in the empty-field recent column and search results. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/launcher-and-template-fixes.md`.
 
 ## trailing-withdrawn-start-row-enter-silent.md
 
@@ -2198,7 +2198,7 @@
   after the first Enter (and ensure Restart with gets the same behavior if combined with visible-control-actions PR 03).
   If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the
   cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/launcher-and-template-fixes.md`.
 
 ## trailing-permanent-yolo-saved-setting-unreported-after-close.md
 
@@ -2230,7 +2230,7 @@
   launcher stays open), then settle the write and assert the saved-setting notice appears. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/launcher-and-template-fixes.md`.
 
 ## trailing-stale-yolo-answer-freezes-template-refusal.md
 
@@ -2258,7 +2258,7 @@
   and assert launcher-refusal disappears. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/launcher-and-template-fixes.md`.
 
 ## trailing-settings-search-selection-reset-on-registration-push.md
 
@@ -2282,7 +2282,7 @@
   regression test verifying an unrelated custom-agent update preserves the highlighted search result. If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
 
 ## trailing-close-question-discard-silent-noop.md
 
@@ -2308,7 +2308,7 @@
   the still-live async routes (e.g. a custom agent deleted externally while the close question is open). If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
 
 ## trailing-close-save-closes-over-inline-delete-question.md
 
@@ -2337,7 +2337,7 @@
   and add a regression test. If execution reveals significant complexity the plan didn’t anticipate, use `queue block`
   on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index
   entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
 
 ## trailing-agent-docs-trust-scope-installed-hosts.md
 
@@ -2359,7 +2359,7 @@
   Add host, or linking clearly to the Workspace trust scope definition). If execution reveals significant complexity the
   plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/docs-and-comment-cleanup.md`.
 
 ## trailing-antigravity-initial-prompt-after-custom-double-dash.md
 
@@ -2384,7 +2384,7 @@
   case on a non-first-class harness (and Antigravity (ACP) does not have this problem). Unless you expect users to rely
   on that combination, discarding saves cross-layer plumbing.) on the 2026-12-12 triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-hook-log-parser-drops-identity-pair.md
 
@@ -2413,7 +2413,7 @@
   the reported identity on the `sess-blocked` `write-failed` line. If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/core-regression-tests.md`.
 
 ## trailing-screen-fixture-publication-unrecoverable-after-upgrade.md
 
@@ -2439,7 +2439,7 @@
   (and the panic message in crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs if appropriate). If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
 ## trailing-pinned-uninstall-test-cannot-tell-pins.md
 
@@ -2465,7 +2465,7 @@
   (`confirmed_access.control_socket(root.path(), SharedConnection::Provisioning)`), distinguishing the confirmation pin
   from `original`. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/core-regression-tests.md`.
 
 ## trailing-recipe-launch-combined-budget-checked-after-billing.md
 
@@ -2496,7 +2496,7 @@
   and remove `review_feedback_queue/trailing-recipe-launch-combined-budget-checked-after-billing.md` and its index
   entry. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain
   the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/host-provisioning-and-creds-ui.md`.
 
 ## trailing-agent-clone-log-comment-cites-removed-note.md
 
@@ -2514,7 +2514,7 @@
   comment issue; if you prefer to stop future reviewers from tripping on the broken reference, a tiny comment-only or
   consistency fix is also straightforward.) on the 2026-12-12 triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-permanent-yolo-answer-suspended-host-silent-close.md
 
@@ -2547,7 +2547,7 @@
   changed"). Add a GUI test alongside wake_tests.rs::answer_yolo_during_suspension covering the permanent answer while
   suspended. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/launcher-and-template-fixes.md`.
 
 ## trailing-quick-switcher-hint-strip-screen-reader-fragments.md
 
@@ -2571,7 +2571,7 @@
   quick-switcher-footer-keys. If execution reveals significant complexity the plan didn’t anticipate, use `queue block`
   on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index
   entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
 
 ## trailing-rename-dialog-no-escaped-title-view.md
 
@@ -2597,7 +2597,7 @@
   containing U+200B / U+202E. If execution reveals significant complexity the plan didn’t anticipate, use `queue block`
   on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index
   entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
 
 ## trailing-welcome-dialog-advertises-inert-cmd-n.md
 
@@ -2620,7 +2620,7 @@
   add a test verifying the Welcome dialog does not show the inactive shortcut chip. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
 
 ## trailing-stop-and-suspend-promises-closing-absent-tabs.md
 
@@ -2645,7 +2645,7 @@
   coverage for a running environment session with no tabs. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/terminal-tabs-menus-and-streams.md`.
 
 ## trailing-template-editor-controls-edit-live-editor.md
 
@@ -2674,7 +2674,7 @@
   field control (add/remove/radio) to verify the newly opened template's draft is unchanged. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/launcher-and-template-fixes.md`.
 
 ## trailing-records-tool-git-version-floor.md
 
@@ -2701,7 +2701,7 @@
   add unit tests for version parsing and refusal. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/records-tool-fixes.md`.
 
 ## trailing-records-tool-honors-ssh-askpass.md
 
@@ -2729,7 +2729,7 @@
   test_attended_clone_command_configures_a_working_helper). If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/records-tool-fixes.md`.
 
 ## trailing-records-backup-false-rewritten-history-alarm.md
 
@@ -2757,7 +2757,7 @@
   failure alongside the existing rewritten-history test. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/records-tool-fixes.md`.
 
 ## trailing-records-sync-kill-hides-recreated-log.md
 
@@ -2780,7 +2780,7 @@
   a few-millisecond window in internal tooling — likely not worth extra crash-recovery code, though a small fix is
   straightforward if you want the clone's recovery story to be airtight.) on the 2026-12-12 triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-records-config-parse-error-bypasses-redaction.md
 
@@ -2810,7 +2810,7 @@
   remote URL or account ID does not echo either string in the failure message. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/records-tool-fixes.md`.
 
 ## trailing-records-path-follows-symlinked-record-dir.md
 
@@ -2839,7 +2839,7 @@
   record directory is refused. If execution reveals significant complexity the plan didn’t anticipate, use `queue block`
   on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index
   entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/records-tool-fixes.md`.
 
 ## trailing-records-pattern-name-test-blind-to-sibling.md
 
@@ -2865,7 +2865,7 @@
   `only_own_changes`, and remove or clarify the inaccurate leading-colon `:x.md` claim since record paths always start
   with `farhelm/`. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/records-tool-fixes.md`.
 
 ## trailing-wayland-submit-overtakes-field-paste.md
 
@@ -2888,7 +2888,7 @@
   submitting a form while a Wayland text-field paste is still being fetched can overtake the paste and submit the prior
   text (dropping the late paste if the field becomes read-only or closes), matching the existing accepted key-ordering
   tradeoff for Wayland responsiveness (R-4YZ96). Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
 
 ## trailing-kept-failed-close-tab-listed-live.md
 
@@ -2919,7 +2919,7 @@
   existing comment. Add focused unit or e2e test coverage for a signal-ended tab whose AfterEnd sweep fails. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/terminal-tabs-menus-and-streams.md`.
 
 ## trailing-pointer-menu-does-not-follow-row.md
 
@@ -2943,7 +2943,7 @@
   crates/gui/farhelm-gui/src/layers/CONTRACT.md R-MRDFC if needed) to state that a context menu opened at the pointer
   stays at its opening coordinates while the list shifts, closing if its row disappears, whereas menus opened from the
   row's ⋯ button move with the row. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/terminal-tabs-menus-and-streams.md`.
 
 ## trailing-marked-menu-close-test-no-stays-open-control.md
 
@@ -2967,7 +2967,7 @@
   push, and assert that the marked menu remains drawn. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/core-regression-tests.md`.
 
 ## trailing-shift-f10-marked-row-opens-combined-menu.md
 
@@ -2990,7 +2990,7 @@
   crates/gui/farhelm-gui/src/session_list/menu.rs:16-25) to state explicitly that Shift+F10 on a marked row with two or
   more marked rows displayed opens the combined marked menu beside the row, matching a right press for keyboard users
   (while the row's ⋯ button continues to open that row's own menu). Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/terminal-tabs-menus-and-streams.md`.
 
 ## trailing-copy-download-status-line-overwrite.md
 
@@ -3015,7 +3015,7 @@
   download finishing, and copy success finishing while a download is still running. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/terminal-tabs-menus-and-streams.md`.
 
 ## trailing-skip-confirmations-help-omits-open-tabs.md
 
@@ -3037,7 +3037,7 @@
   any matching GUI text assertions. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/docs-and-comment-cleanup.md`.
 
 ## trailing-tailscale-approved-path-untested.md
 
@@ -3060,7 +3060,7 @@
   `AgentReply::HostAddAccepted { tailscale: true, .. }`. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/core-regression-tests.md`.
 
 ## trailing-claude-refused-start-command-restart-untested.md
 
@@ -3082,7 +3082,7 @@
   dangling-symlink transcript case to pin symlink non-following under R-K0Y45. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/core-regression-tests.md`.
 
 ## trailing-blocked-alert-master-switch-untested.md
 
@@ -3107,7 +3107,7 @@
   Optionally also exercise master-off in the helm sender tests in crates/farhelm-helm/src/ntfy_tests.rs. If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/core-regression-tests.md`.
 
 ## trailing-ntfy-criteria-refusal-test-unchecked.md
 
@@ -3128,7 +3128,7 @@
   still `Some("the build is red")` (and the switches are unchanged) before proceeding to the whitespace reset save. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/core-regression-tests.md`.
 
 ## trailing-restart-extra-instructions-untested.md
 
@@ -3150,7 +3150,7 @@
   carries `--extra-instructions` with that text (and prints it after the pointer if tested end to end). If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/core-regression-tests.md`.
 
 ## trailing-paste-upload-docs-linux-file-copy.md
 
@@ -3177,7 +3177,7 @@
   (optionally noting that a file manager offering only a plain-text path uploads that text). If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/docs-and-comment-cleanup.md`.
 
 ## trailing-restart-always-resumes-text-stale.md
 
@@ -3200,7 +3200,7 @@
   Update any CLI test matching that refusal string and run `python3 -B scripts/spec-for check`. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/spec-text-accuracy.md`.
 
 ## trailing-drift-runner-budget-too-short.md
 
@@ -3229,7 +3229,7 @@
   docs/harness-drift-tests.md aligned, and update tests for scripts/run-harness-drift.py if applicable. If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
 ## trailing-credential-delete-refusal-close-untested.md
 
@@ -3253,7 +3253,7 @@
   credential editor is still drawn with `credential-error` showing the helm's reason, and no close prompt appears. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/core-regression-tests.md`.
 
 ## trailing-notify-reason-limit-messages-disagree.md
 
@@ -3278,7 +3278,7 @@
   note the raw 2000-byte pre-cleaning relay bound beside `R-7CNC8` / `R-ZZ53A`. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/notifications-and-activity-status.md`.
 
 ## trailing-notify-accepts-invalid-asking-id.md
 
@@ -3302,7 +3302,7 @@
   a unit test verifying the refusal stores no mark and queues no alert. If execution reveals significant complexity the
   plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/notifications-and-activity-status.md`.
 
 ## trailing-custom-agent-delete-close-untested.md
 
@@ -3331,7 +3331,7 @@
   nav item) in a Delete flow that keeps Settings open; and (4) update the stale comment at line 633. If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/core-regression-tests.md`.
 
 ## trailing-tensorlake-key-clear-close-untested.md
 
@@ -3353,7 +3353,7 @@
   a close waiting, an error reply keeps Settings open on the key form's page showing the failure outcome without
   prompting. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/core-regression-tests.md`.
 
 ## trailing-two-tensorlake-keys-close-save-replaces.md
 
@@ -3377,7 +3377,7 @@
   click Save or Discard. Keeping the behavior simple avoids extra cross-wait state for an unlikely edge case.) on the
   2026-12-12 triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-spec-impl-codex-clear-test-claim-stale.md
 
@@ -3403,7 +3403,7 @@
   path is covered by deterministic fixtures), and run `python3 -B scripts/spec-for check`; or (b) add a real-agent
   callback-time transcript check in the drift suite if live vendor pinning is wanted. Remove the feedback file and its
   index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/spec-text-accuracy.md`.
 
 ## trailing-rotation-driver-echo-matches-menu-row.md
 
@@ -3429,7 +3429,7 @@
   pre_prompt_checks_agree_with_the_declared_capture_timing) to render realistic menu rows that include the command name.
   If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the
   cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
 ## trailing-brick-override-launch-after-quit-fatal.md
 
@@ -3451,7 +3451,7 @@
   reopen/p2-announcements), and add a unit test in releasing/mac-vm-test/. If execution reveals significant complexity
   the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
   gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
 ## trailing-brick-managed-envelope-feedback-guard.md
 
@@ -3473,7 +3473,7 @@
   match scope, and extend test_guest_workflow.py to pin the managed envelope too. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
 ## trailing-brick-addendum-checks-after-window-drag.md
 
@@ -3493,7 +3493,7 @@
   dispatch), and add a unit test verifying window-drag remains last after add-check. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
 ## trailing-cmd-w-double-tap-test-overstates.md
 
@@ -3522,7 +3522,7 @@
   guard after a Cmd+W tab close even once the main terminal is shown. If execution reveals significant complexity the
   plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/core-regression-tests.md`.
 
 ## trailing-second-close-inherits-first-refusal.md
 
@@ -3544,7 +3544,7 @@
   the current behavior fails safe by never hiding a failure, and fixing it without breaking double-Escape adds extra
   input-tracking state for a minor one-extra-click annoyance.) on the 2026-12-12 triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-docs-shots-marks-left-after-failure.md
 
@@ -3566,7 +3566,7 @@
   try/except that clears any applied marks before re-raising (matching terminal_tab_close), or clear marks in reset() in
   scripts/docs_shots.py. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on
   that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
 ## trailing-blocked-mark-click-needs-mouse-reporting.md
 
@@ -3591,7 +3591,7 @@
   it with `R-X79PX` and `R-7MAKJ`. If `fix spec+code`: distinguish deliberate pointer clicks in an active session pane
   from wheel scrolling so clicks clear the blocked mark even with mouse reporting off, and align `R-KAMR0`, `R-X79PX`,
   `R-7MAKJ`, and `R-0Y33Y`. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/notifications-and-activity-status.md`.
 
 ## trailing-notify-abort-stores-mark-without-wake.md
 
@@ -3621,7 +3621,7 @@
   during `mark_blocked` still bumps events, processes evictions, and enqueues the alert. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/notifications-and-activity-status.md`.
 
 ## trailing-switch-before-row-update-sends-no-attention.md
 
@@ -3647,7 +3647,7 @@
   marks. If `fix spec+code`: remove the `reads_waiting` gate in `selection::switch_to` so every user switch in an active
   window sends `SessionAttention::Switch`, update `R-B7W3Y` accordingly, and add a test covering a switch before the row
   reads waiting. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/notifications-and-activity-status.md`.
 
 ## trailing-waiting-alert-attention-counted-from-listing.md
 
@@ -3672,7 +3672,7 @@
   `crates/farhelm-helm/src/manager.rs` and `crates/farhelm-helm/src/ntfy.rs` (keeping the 3-second settling check
   accurate) and state the remaining host-to-helm observation gap in `R-Q43TG`. Remove the feedback file and its index
   entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/notifications-and-activity-status.md`.
 
 ## trailing-copy-skipped-claims-newer-copy-that-failed.md
 
@@ -3697,7 +3697,7 @@
   incrementing the clipboard write counter until a copy actually writes to the clipboard. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/terminal-tabs-menus-and-streams.md`.
 
 ## trailing-grid-decode-error-reconnects-forever.md
 
@@ -3733,7 +3733,7 @@
   both pre-attach and post-attach repeated decode errors on terminal and direct-agent streams. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/terminal-tabs-menus-and-streams.md`.
 
 ## trailing-user-visible-text-errors.md
 
@@ -3760,7 +3760,7 @@
   symbol commentary into `//` comments so `--help` stays clean. If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/docs-and-comment-cleanup.md`.
 
 ## trailing-drift-codex-server-outlives-killed-case.md
 
@@ -3783,7 +3783,7 @@
   tighter bound) to describe the actual per-scope 720-second bound accurately. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
 ## trailing-spec-for-tooling-gaps.md
 
@@ -3816,7 +3816,7 @@
   add Check 8 byte-budget tests for a split module summing over budget across parts, root INTERNALS.md, and a non-global
   product part. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/spec-manifest-routing.md`.
 
 ## trailing-boat-harness-comment-and-test-overclaims.md
 
@@ -3840,7 +3840,7 @@
   helper and cover it in the test, or narrow the test docstring at line 1013 so it no longer claims to pin the pre-pack
   ordering. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
 ## trailing-focus-return-change-loose-ends.md
 
@@ -3921,7 +3921,7 @@
   focus/prompt/templates tests for any code or test edits. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
 
 ## trailing-stale-open-question-comments.md
 
@@ -3962,7 +3962,7 @@
   remove review_feedback_queue/trailing-stale-open-question-comments.md and its INDEX.md entry. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/docs-and-comment-cleanup.md`.
 
 ## trailing-citation-rewrite-misattributions.md
 
@@ -4035,7 +4035,7 @@
   `python3 -B scripts/spec-for check` and remove the feedback item and its INDEX.md entry in the same change. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/docs-and-comment-cleanup.md`.
 
 ## trailing-module-manifests-under-declare.md
 
@@ -4129,7 +4129,7 @@
   `scripts/spec-for` routes the newly linked sensitive paths (`host_launch.rs`, `environment`, `tensorlake`,
   `direct_agents.rs`, `approvals`, `layers`, `website/CONTRACT.md`), and verify must-read bundle sizes do not regress
   past sharding limits unexpectedly. No product code changes. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/spec-manifest-routing.md`.
 
 ## trailing-startup-sweep-approval-list-incomplete.md
 
@@ -4157,7 +4157,7 @@
   rule and pointing to pre-existing mechanisms), link R-CH45P and R-7NVTN if helpful, and reconcile R-AVBFC's "this one
   start-up cleanup for terminal hosts" wording in crates/farhelm-supervisor/src/service/core/host_handover/INTERNALS.md
   with R-SC37A. Run `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/spec-text-accuracy.md`.
 
 ## trailing-subscription-removal-docs-stale.md
 
@@ -4180,7 +4180,7 @@
   credential" from the module doc comment in crates/gui/farhelm-gui/src/components/text_input.rs. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/docs-and-comment-cleanup.md`.
 
 ## trailing-no-subscription-rule-unreconciled.md
 
@@ -4206,7 +4206,7 @@
   outside R-RCF9H (or instead must be stripped), and (b) user-pasted arbitrary tokens in the API endpoint token field
   are outside R-RCF9H's "on the user's behalf" rule with no heuristic token-format blocking. Run
   `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/spec-text-accuracy.md`.
 
 ## trailing-additive-protocol-rule-false-for-launch-types.md
 
@@ -4230,7 +4230,7 @@
   launch structures under SessionLaunch/LaunchRequest, which refuse unknown fields) are never additive and always
   require a protocol version bump. Optionally add a unit test pinning which types reachable from ControlMsg/SessionInfo
   are strict vs. tolerant. Run `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/spec-text-accuracy.md`.
 
 ## trailing-spec-text-product-parts.md
 
@@ -4342,7 +4342,7 @@
   `CONTRACT/sessions-restart.md` (`R-75ND8`): add `R-WB6GW` to the summary and detail lists of accepted tracking gaps.
   20. `CONTRACT/sessions-delete.md` (`R-0H21T`): update detail so it matches summary and `R-74JV4` (folder may already
   be at its journaled archive destination after a failed move). Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/spec-text-accuracy.md`.
 
 ## trailing-spec-text-supervisor-modules.md
 
@@ -4434,7 +4434,7 @@
   `crates/farhelm-supervisor/src/service/status/CONTRACT.md` (R-E9Y4G, R-5TQY9): narrow R-E9Y4G to work-start bursts and
   clarify in R-5TQY9 that a new session's initial key is a whole-second creation timestamp that raises the allocator
   floor rather than reserving monotonically. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/spec-text-accuracy.md`.
 
 ## trailing-spec-text-helm-modules.md
 
@@ -4476,7 +4476,7 @@
   transaction; (6) generalize R-SQ5AE and the preamble in store/INTERNALS.md to cover both Tensorlake and Podman rows
   with `environment::Destroyed`; (7) qualify R-KKKEH's `enforced_by` test paths with the crate prefix in
   provisioning/CONTRACT.md. Run `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/spec-text-accuracy.md`.
 
 ## trailing-spec-text-gui-modules.md
 
@@ -4527,7 +4527,7 @@
   describe reading pushed templates from the store (or retire it with a history note); (8) R-AH1B8 in
   crates/gui/farhelm-gui/src/templates/CONTRACT.md to retire or rewrite to match GPUI behavior and R-B403W. Run
   `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/spec-text-accuracy.md`.
 
 ## trailing-spec-text-protocol-and-cli.md
 
@@ -4571,7 +4571,7 @@
   the shared reserved placeholder list; (6) R-GC02T in crates/farhelm-proto/CONTRACT.md to cover all retained text
   fields of the hello and their caps rather than counting two. Run `python3 -B scripts/spec-for check`. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/spec-text-accuracy.md`.
 
 ## trailing-boat-pool-and-lease-bugs.md
 
@@ -4607,7 +4607,7 @@
   create() so emitted IDs are recorded and stderr is surfaced. If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
 ## trailing-drift-and-screen-test-gaps.md
 
@@ -4636,7 +4636,7 @@
   crates/farhelm/tests/e2e/real_agent_capture/drift/screen_status.rs. If execution reveals significant complexity the
   plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
 ## trailing-agent-host-accounting-and-test-gaps.md
 
@@ -4690,7 +4690,7 @@
   while the other pipe keeps streaming and the child stays alive, and cite it in `crates/agent-host/CONTRACT.md`
   `R-W8GJX`. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-test-gaps.md`.
 
 ## trailing-direct-agent-test-and-helper-gaps.md
 
@@ -4734,7 +4734,7 @@
   Codec::encode in FakeStream::act (crates/farhelm-helm-client/src/fake/terminal.rs) with parity test coverage. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-test-gaps.md`.
 
 ## trailing-direct-agent-spec-summary-mismatches.md
 
@@ -4794,7 +4794,7 @@
   choice (aligning with R-BWGME); (7) R-A6JEC summary in crates/farhelm-supervisor/src/direct_agent/CONTRACT.md to note
   that checkout-preparation notices stay ahead of a load's replay. Run `python3 -B scripts/spec-for check`. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/spec-text-accuracy.md`.
 
 ## trailing-ssh-creds-ui-draft-and-save-glitches.md
 
@@ -4844,7 +4844,7 @@
   `review_feedback_queue/trailing-ssh-creds-ui-draft-and-save-glitches.md` and its index entry. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/host-provisioning-and-creds-ui.md`.
 
 ## trailing-ssh-creds-warning-masks-attention-and-update.md
 
@@ -4887,7 +4887,7 @@
   `review_feedback_queue/trailing-ssh-creds-warning-masks-attention-and-update.md` and its index entry. If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/host-provisioning-and-creds-ui.md`.
 
 ## trailing-acp-command-template-allows-direct-agent.md
 
@@ -4924,7 +4924,7 @@
   maintainer chooses fix spec+code. Add unit/editor/helm tests covering GUI tab switch, PUT /api/templates, and agent
   template create/edit. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on
   that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/launcher-and-template-fixes.md`.
 
 ## trailing-acp-tooltip-empty-flags-line.md
 
@@ -4946,7 +4946,7 @@
   confirming Antigravity (ACP) Guarded help omits "Flags:" while flag-based harnesses still include it. If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/launcher-and-template-fixes.md`.
 
 ## trailing-direct-agent-acp-protocol-parsing-and-limits.md
 
@@ -4990,7 +4990,7 @@
   with !error.is_null(). Add unit tests in acp/tests.rs and checkpoint/tests.rs. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-runtime-stability.md`.
 
 ## trailing-direct-agent-core-edge-cases.md
 
@@ -5033,7 +5033,7 @@
   transcript event and last_activity_ms stops advancing; add unit tests for all three including reattach after post-exit
   descendant output. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-runtime-stability.md`.
 
 ## trailing-direct-agent-mac-keep-version-inherits-pipes.md
 
@@ -5065,7 +5065,7 @@
   that `keep-version` started behind `farhelm internal agent-stdio` does not inherit the parked protocol descriptors. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-supervisor-lifecycle.md`.
 
 ## trailing-direct-agent-startup-reclaim-and-record-handling.md
 
@@ -5106,7 +5106,7 @@
   (corrupted or newer-version header) per R-RZ3CE and R-BQ832. Add regression tests for each case. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-supervisor-lifecycle.md`.
 
 ## trailing-direct-agent-host-connection-and-shutdown-bugs.md
 
@@ -5149,7 +5149,7 @@
   (hosts/lifecycle.rs) instead of terminal_host::protocol::PROTOCOL_VERSION. If execution reveals significant complexity
   the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
   gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-supervisor-lifecycle.md`.
 
 ## trailing-direct-agent-supervisor-status-and-exit-bugs.md
 
@@ -5204,7 +5204,7 @@
   in service/sweep.rs::stop_live_agent and service/handlers.rs:1056,1097. Add focused regression tests for each of the
   five fixes. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-supervisor-lifecycle.md`.
 
 ## trailing-direct-agent-supervisor-tab-restart-lock-bugs.md
 
@@ -5256,7 +5256,7 @@
   tests for all three guards. If execution reveals significant complexity the plan didn’t anticipate, use `queue block`
   on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index
   entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-supervisor-lifecycle.md`.
 
 ## trailing-direct-agent-link-detection-and-disclosure-bugs.md
 
@@ -5312,7 +5312,7 @@
   scrolled-past rows (with regression test). If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/tunnels-and-transcript-links.md`.
 
 ## trailing-direct-agent-ime-and-escape-focus-bugs.md
 
@@ -5350,7 +5350,7 @@
   letting idle Escape dismiss tooltips and focus help (R-MJM9P, R-X7RG1). Add regression tests for all 4 cases. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
 ## trailing-direct-agent-composer-attachments-and-refusals.md
 
@@ -5389,7 +5389,7 @@
   if it has already separated refusal and recovery notices beside the editor). Add regression tests for each case. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
 ## trailing-direct-agent-transcript-memory-and-drawer-bugs.md
 
@@ -5432,7 +5432,7 @@
   tests for each of the four fixes. (Sub-item 4 on `Transcript::rebuild` plan/meta overwrite is already fixed in
   `9b2ddc5f8`.). If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
 ## trailing-experimental-label-rule.md
 
@@ -5457,7 +5457,7 @@
   lines 72-74 so it no longer claims the chip badge and callout are always simultaneously on screen beside the pinned
   footer (refer instead to marking the choice in the same form). Run python3 -B scripts/spec-for check. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/experimental-agent-labels.md`.
 
 ## trailing-experimental-selected-color.md
 
@@ -5481,7 +5481,7 @@
   accent-filled selected chips or highlighted rows use inverse contrast styling instead of amber, and run python3 -B
   scripts/spec-for check; or (if fix code) give warn_badge an opaque amber/warning fill with contrasting ink on selected
   surfaces in both light and dark themes and refresh affected GUI goldens. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/experimental-agent-labels.md`.
 
 ## trailing-experimental-template-layout.md
 
@@ -5502,7 +5502,7 @@
   across optional badges, icons, and shortcut chips adds fragility for an unproven benefit.) on the 2026-12-12 triage
   page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-experimental-results-clipped.md
 
@@ -5529,7 +5529,7 @@
   real-text-layout test (per R-VE9DD) at minimum window width covering two long shared-prefix experimental names. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/experimental-agent-labels.md`.
 
 ## trailing-claude-wait-prefix.md
 
@@ -5548,7 +5548,7 @@
   fallthrough fix is also tiny if you want the code and rule to match literally.) on the 2026-12-12 triage page
   (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-codex-reviewer-drift-control.md
 
@@ -5587,7 +5587,7 @@
   `docs/harness-drift-tests.md`, and remove `review_feedback_queue/trailing-codex-reviewer-drift-control.md` and its
   `INDEX.md` entry. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
 ## trailing-cursor-command-resume-rule.md
 
@@ -5609,7 +5609,7 @@
   declaring Cursor may still retain a user-written resume command that stays editable in Clone and Replace with and is
   never run because Restart and Restart with stay refused under R-HPYP7. Run `python3 -B scripts/spec-for check`. Remove
   the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/retired-cursor-polish.md`.
 
 ## trailing-spawn-relay-budget.md
 
@@ -5634,7 +5634,7 @@
   bounding intent_key separately, and checking spawn inheritance) and clarify that the 64 KiB create-field cap sums the
   launch flags' JSON plus any spawn --parent length. Run `python3 -B scripts/spec-for check`. Remove the feedback file
   and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/spec-text-accuracy.md`.
 
 ## trailing-cursor-clone-template-approvals.md
 
@@ -5657,7 +5657,7 @@
   visible in the checklist before saving, and this only affects cloning pre-retirement sessions into agent-less
   templates.) on the 2026-12-12 triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-cursor-recovery-rule.md
 
@@ -5682,7 +5682,7 @@
   legacy session—whether or not it can also offer Restart—substitutes Replace with for plain Replace on the interrupted
   card, matching R-2RVX3, R-EY4Z6, and card_tests.rs, while retaining R-C6P0Z's narrower guarantee for non-resumable
   legacy sessions. Run `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/retired-cursor-polish.md`.
 
 ## trailing-cursor-adoption-tests.md
 
@@ -5705,7 +5705,7 @@
   already exercises live adoption and terminal attachment on the same shared terminal machinery.) on the 2026-12-12
   triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-cursor-test-real-program.md
 
@@ -5733,7 +5733,7 @@
   (matching `FakeHarness::grok_environment()`), while preserving the plain-command basename and argv assertions. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/core-regression-tests.md`.
 
 ## trailing-clear-stale-viewer.md
 
@@ -5757,7 +5757,7 @@
   change you can switch back, whereas selectively gating inputs by attachment generation adds edge cases around prompts
   sent right after /clear.) on the 2026-12-12 triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-clear-setting-reply-lost.md
 
@@ -5784,7 +5784,7 @@
   a unit test verifying /clear succeeds after a gap consumes a setting reply. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
 
 ## trailing-clear-settings-display.md
 
@@ -5811,7 +5811,7 @@
   stream and checkpoint format changes out of proportion to the cosmetic impact.) on the 2026-12-12 triage page
   (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-clear-setting-assumption.md
 
@@ -5833,7 +5833,7 @@
   the option pickable would require wire/checkpoint changes (though simply ignoring options without an active value is a
   tiny fix if you prefer strict parsing).) on the 2026-12-12 triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-clear-overlong-line.md
 
@@ -5858,7 +5858,7 @@
   live code clean without touching checkpoints, an in-memory-only fix is tiny.)) on the 2026-12-12 triage page
   (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-clear-stale-capture.md
 
@@ -5889,7 +5889,7 @@
   publication cannot regress a newer conversation ID. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
 
 ## trailing-clear-checkpoint-tests.md
 
@@ -5925,7 +5925,7 @@
   completes in s1 so setup completion is proven. If execution reveals significant complexity the plan didn’t anticipate,
   use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file
   and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-test-gaps.md`.
 
 ## trailing-clear-fake-resume.md
 
@@ -5946,7 +5946,7 @@
   coverage in crates/farhelm/tests/e2e/direct_agents.rs for Restart followed by /clear. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-test-gaps.md`.
 
 ## trailing-clear-choice-comment.md
 
@@ -5965,7 +5965,7 @@
   documents exact-ID carried choices only and find_choice carries its matching-by-ID-or-label documentation per R-A6JEC.
   If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the
   cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/docs-and-comment-cleanup.md`.
 
 ## trailing-clear-warning-count.md
 
@@ -5985,7 +5985,7 @@
   crates/farhelm-supervisor/src/direct_agent/CONTRACT.md R-BWGME detail) to state explicitly that the host reports
   discard counts only when it actually discarded waiting prompts (and an empty blocked clear is an ordinary refusal),
   while the desktop app reports its local count on dispatch. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/acp-supervisor-prompt-queue.md`.
 
 ## trailing-cancelled-command-status.md
 
@@ -6004,7 +6004,7 @@
   extraordinarily unlikely in real sessions, so it is not worth code complexity or spec churn.) on the 2026-12-12 triage
   page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-legacy-mid-turn-wait.md
 
@@ -6023,7 +6023,7 @@
   is experimental, the compatibility behavior is already intentional and tested, and adding a temporary upgrade-boundary
   caveat to user-facing docs adds clutter for minimal lasting value.) on the 2026-12-12 triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-checkpoint-inconsistent-turn.md
 
@@ -6052,7 +6052,7 @@
   and subsequent stdout replies. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
 
 ## trailing-cancelled-command-fixture.md
 
@@ -6073,7 +6073,7 @@
   fallback) rather than completed. Add an end-to-end test exercising cancellation of carried commands. If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-test-gaps.md`.
 
 ## trailing-startup-prompt-order.md
 
@@ -6104,7 +6104,7 @@
   regression test exercising simultaneous buffered `UserPrompt`/`TurnStarted` and a pending refusal. Preserve `R-6A50T`
   and `R-1RGP7`. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/acp-viewer-step-order.md`.
 
 ## trailing-prompt-echo-acknowledgment.md
 
@@ -6135,7 +6135,7 @@
   so `R-6A50T` holds on the wire. Add a supervisor unit test verifying a ready-phase `user_message_chunk` produces no
   `UserPrompt`. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-startup-and-replay.md`.
 
 ## trailing-launch-prompt-same-text.md
 
@@ -6163,7 +6163,7 @@
   supervisor-held prompt settles the held entry early in the viewer, while every prompt still delivers once in order),
   or if `fix code` is chosen instead, distinguish launch-prompt delivery from held-prompt settlement and compare
   attachments. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-startup-and-replay.md`.
 
 ## trailing-blank-send-notes.md
 
@@ -6201,7 +6201,7 @@
   leading-blank-line prompts on both startup failure and `/clear` reattach. If execution reveals significant complexity
   the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
   gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
 ## trailing-ready-order-comment.md
 
@@ -6226,7 +6226,7 @@
   agents (citing `R-89Q4W` and `R-S4ME6`) rather than stating the between-turn desktop gate unconditionally. No behavior
   change. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/docs-and-comment-cleanup.md`.
 
 ## trailing-clear-stale-restored-note.md
 
@@ -6249,7 +6249,7 @@
   independently. Add a GUI regression test covering reconnect restoration followed by clearing the draft and dispatching
   /clear. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
 ## trailing-slash-setting-identity.md
 
@@ -6286,7 +6286,7 @@
   discarding avoids disproportionate complexity, with fixing only the tiny desktop identity/ranking bugs as a light
   alternative.) on the 2026-12-12 triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-slash-unseen-file.md
 
@@ -6307,7 +6307,7 @@
   frame presentation would add extra state tracking for a rare sub-frame race with minimal user impact.) on the
   2026-12-12 triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-slash-editor-focus.md
 
@@ -6333,7 +6333,7 @@
   click `/model`, and verify the editor has focus so arrows/typing/Enter drive the choice list. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
 ## trailing-slash-long-options.md
 
@@ -6360,7 +6360,7 @@
   layout test (R-VE9DD) verifying that long same-prefix choices keep `· current` visible and expose full details in
   hover help. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
 ## trailing-tunnel-failure-unmounted.md
 
@@ -6392,7 +6392,7 @@
   session is selected and appearing when returning to the original session. If execution reveals significant complexity
   the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
   gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/tunnels-and-transcript-links.md`.
 
 ## trailing-tunnel-approval-failure.md
 
@@ -6420,7 +6420,7 @@
   transcript), noting that an approval card's Tunnel and open reports post-approval tunnel or browser opener failures
   back to the requesting `open-url` caller per R-WD0ER. Run `python3 -B scripts/spec-for check`. Remove the feedback
   file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/tunnels-and-transcript-links.md`.
 
 ## trailing-tunnel-gesture-summary.md
 
@@ -6454,7 +6454,7 @@
   `CONTRACT/open-url-and-tunnels.md`, qualify R-6D18Q and R-EAST9 (summaries and details) to note that terminal web
   clicks follow the terminal link-handling choice (R-VSRPH), while direct-agent transcripts always handle clicks
   directly (R-Z6HX9, R-99F5K). 3. Run `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/tunnels-and-transcript-links.md`.
 
 ## trailing-tunnel-overlay.md
 
@@ -6486,7 +6486,7 @@
   regression coverage for a sequence pill overlapping a remote loopback disclosure in a direct-agent transcript. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/tunnels-and-transcript-links.md`.
 
 ## trailing-clear-mode-test.md
 
@@ -6510,7 +6510,7 @@
   assert that the mode reply appends a new ClearSetup intent carrying the expected session/set_config_option model
   payload. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-test-gaps.md`.
 
 ## trailing-clear-discarded-wait.md
 
@@ -6538,7 +6538,7 @@
   a live clear write is discarded. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/acp-supervisor-prompt-queue.md`.
 
 ## trailing-clear-reconnected-warning.md
 
@@ -6562,7 +6562,7 @@
   during initial catch-up followed by a Ready snapshot. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
 
 ## trailing-clear-checkpoint-incomplete.md
 
@@ -6592,7 +6592,7 @@
   invariant checks is low value unless you want strict defensive validation for hand-crafted checkpoints.) on the
   2026-12-12 triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-checkpoint-reserve-test.md
 
@@ -6619,7 +6619,7 @@
   in addition to checkpoint decodability. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-test-gaps.md`.
 
 ## trailing-template-switch-custom-flags.md
 
@@ -6651,7 +6651,7 @@
   Custom and its flags (or require re-selection/edit before Save) when changing agent type in the Templates editor, with
   regression tests covering a Custom-to-Custom agent switch (including retired Cursor/old Grok repair). Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/launcher-and-template-fixes.md`.
 
 ## trailing-cursor-custom-edit-rule.md
 
@@ -6671,7 +6671,7 @@
   editing promise for retired agents: their saved Custom words are shown read-only in the saved-launch summary and
   cleared when switching to an offered agent, keeping the launch refusal and cross-agent clearing unchanged. Run
   `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/retired-cursor-polish.md`.
 
 ## trailing-experimental-show-all-index.md
 
@@ -6700,7 +6700,7 @@
   before the catalog reply arrives followed by catalog arrival and Enter. If execution reveals significant complexity
   the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
   gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/experimental-agent-labels.md`.
 
 ## trailing-clear-setting-list.md
 
@@ -6729,7 +6729,7 @@
   status line still shows). Discarding avoids spending a PR on speculative agent schemas, though fixing the
   repeated-category inconsistency alone is tiny if you prefer tidiness.) on the 2026-12-12 triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-gap-final-message.md
 
@@ -6754,7 +6754,7 @@
   output gap, making this very unlikely to matter in practice—though fixing it is also tiny (~5 lines) if you want the
   two paths to stay consistent.) on the 2026-12-12 triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-slash-stale-withdrawal.md
 
@@ -6784,7 +6784,7 @@
   refusal on `/`, clicking an unavailable `/model` or `/effort` clears the withdrawn-pick warning and does not highlight
   `/clear`. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
 ## trailing-mac-tunnel-click-test.md
 
@@ -6812,7 +6812,7 @@
   primary click" in `direct_agent/CONTRACT.md` R-99F5K if chosen. If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/core-regression-tests.md`.
 
 ## trailing-experimental-model-accessibility.md
 
@@ -6841,7 +6841,7 @@
   python3 -B scripts/spec-for check. If fix code: patch vendored GPUI (with its patch file per vendor/README.md) and the
   layer/OptionRow plumbing so a focused field can designate an active descendant in its floating popover, and verify the
   resulting accessibility tree on arrow navigation. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/experimental-agent-labels.md`.
 
 ## trailing-launch-settings-description.md
 
@@ -6871,7 +6871,7 @@
   agent's protocol") rather than promising they were applied, and update the associated unit tests. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
 ## trailing-slash-completion-undo.md
 
@@ -6897,7 +6897,7 @@
   expands a prefix) while keeping R-51AQN's rule that completion never reopens a dismissed menu as a user edit. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
 ## trailing-replay-startup-notices.md
 
@@ -6935,7 +6935,7 @@
   that `snapshot()` retains current-run startup notices after a >1 MiB `session/load` replay and a subsequent Guarded
   setup failure. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-startup-and-replay.md`.
 
 ## trailing-experimental-slot-tooltip.md
 
@@ -6972,7 +6972,7 @@
   tooltip) and a template removal between press and release (never applying the replacement). If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/experimental-agent-labels.md`.
 
 ## trailing-clear-setting-fallback.md
 
@@ -7009,7 +7009,7 @@
   setting mismatch (plus a superseded-request test so an earlier superseded change does not falsely warn). If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
 
 ## trailing-interrupt-wait-contract.md
 
@@ -7036,7 +7036,7 @@
   waits until that cancelled turn finishes, matching R-S4ME6 and the already-cited test
   `prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent`. Run `python3 -B scripts/spec-for check`. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/spec-text-accuracy.md`.
 
 ## trailing-checkout-hook-output.md
 
@@ -7067,7 +7067,7 @@
   startup/post-clone output. If execution reveals significant complexity the plan didn’t anticipate, use `queue block`
   on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index
   entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-startup-and-replay.md`.
 
 ## trailing-ready-scroll-position.md
 
@@ -7096,7 +7096,7 @@
   gap for a same-frame `session/load` + `Ready` scroll jump also notes a newly appended read finishing and folding in
   that frame (or, if `fix code` is chosen, preserve `since_draw` in `transcript.rs:577` when `folded != 0` happens on an
   item appended after `mark_drawn` and add a regression test). Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-startup-and-replay.md`.
 
 ## trailing-cursor-clone-replacement.md
 
@@ -7122,7 +7122,7 @@
   crates/farhelm/tests/e2e/agent_listing_real_stack.rs. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/retired-cursor-polish.md`.
 
 ## trailing-cursor-repair-permissions.md
 
@@ -7152,7 +7152,7 @@
   `python3 -B scripts/spec-for check`. If fixing code instead: in crates/gui/farhelm-gui/src/templates/editor/rows.rs,
   clear or reset an explicit permission equal to the previous harness's default when switching agents in the Templates
   editor, and add a regression test. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/retired-cursor-polish.md`.
 
 ## trailing-slash-empty-settings.md
 
@@ -7180,7 +7180,7 @@
   choices for both bare/menu selection and typed-value submission. If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
 ## trailing-cursor-standalone-repair.md
 
@@ -7204,7 +7204,7 @@
   `{farhelm_args}` and any resume command (preserving partial templates meant for stacking). Update any affected
   refusal-text tests. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/retired-cursor-polish.md`.
 
 ## trailing-close-busy.md
 
@@ -7233,7 +7233,7 @@
   dismissed or a newer tunnel action starts. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/tunnels-and-transcript-links.md`.
 
 ## trailing-approval-replay-caption.md
 
@@ -7263,7 +7263,7 @@
   current-run PermissionRequest("p0") with different title/option labels. If execution reveals significant complexity
   the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
   gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-startup-and-replay.md`.
 
 ## trailing-clear-discard-covered.md
 
@@ -7303,7 +7303,7 @@
   persistent upload failure verifying their bounds do not overlap. If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
 ## trailing-clear-gap-test.md
 
@@ -7329,7 +7329,7 @@
   fragment was dropped before reaching the driver. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-test-gaps.md`.
 
 ## trailing-clear-unlisted-effort.md
 
@@ -7366,7 +7366,7 @@
   `session/new` omits `configOptions` and verify `session/set_config_option` is sent with no false warning. If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
 
 ## trailing-conflicting-guarded-mode.md
 
@@ -7404,7 +7404,7 @@
   with a conflicting mode ID/name. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
 
 ## trailing-replay-marker-comment.md
 
@@ -7428,7 +7428,7 @@
   updating the comment is also trivial if you want the protocol docs strictly accurate for future readers.) on the
   2026-12-12 triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-slash-label-handling.md
 
@@ -7456,7 +7456,7 @@
   projection alongside existing escaping tests. If execution reveals significant complexity the plan didn’t anticipate,
   use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file
   and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
 ## trailing-repeated-hover.md
 
@@ -7486,7 +7486,7 @@
   dismissal. Add regression tests for moving directly between adjacent identical remote loopback links both with and
   without prior dismissal. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on
   that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/tunnels-and-transcript-links.md`.
 
 ## trailing-slash-key-hints.md
 
@@ -7516,7 +7516,7 @@
   active turns with empty advertised metadata while the menu is open and after it closes. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
 ## trailing-startup-completed-upload.md
 
@@ -7545,7 +7545,7 @@
   failure and upload completion afterward. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
 ## trailing-cursor-bulk-refusal.md
 
@@ -7572,7 +7572,7 @@
   covering a Cursor row in a suspended environment marked alongside an eligible row. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/retired-cursor-polish.md`.
 
 ## trailing-thought-after-restart.md
 
@@ -7602,7 +7602,7 @@
   suffix snapshot after a Restart with repeated turn numbers. If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-startup-and-replay.md`.
 
 ## trailing-ready-after-closure.md
 
@@ -7630,7 +7630,7 @@
   response at Stdout StreamClosed while the process stays alive through the grace period, verifying no Ready phase
   change is published. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-startup-and-replay.md`.
 
 ## trailing-cursor-hidden-template-prompt.md
 
@@ -7665,7 +7665,7 @@
   Cursor/old-Grok Clone draft alongside a template that both replaces the retired agent and supplies a prompt. If
   execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/retired-cursor-polish.md`.
 
 ## trailing-clear-mode-comment.md
 
@@ -7685,7 +7685,7 @@
   two-line stale internal comment with no runtime bug and the module spec is already accurate; discarding avoids
   spending a PR on a trivial comment edit, though fixing it is also tiny.) on the 2026-12-12 triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-tunnel-consent-save.md
 
@@ -7723,7 +7723,7 @@
   caller surfaces a failed consent save. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/tunnels-and-transcript-links.md`.
 
 ## trailing-slash-empty-name.md
 
@@ -7751,7 +7751,7 @@
   when the active model or effort choice has a short ID and an empty or space-only name. If execution reveals
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
 ## trailing-slash-caret-scroll.md
 
@@ -7777,7 +7777,7 @@
   lives inside an unvendored third-party text input library whose deferred scroll field is private, and the very next
   keystroke reveals the caret anyway.) on the 2026-12-12 triage page (submission 1).
 - Completion criteria: Remove the feedback file and its index entry without changing code or specification.
-- Execution: pending.
+- Execution: planned in `plans/queue/discard-triaged-review-items.md`.
 
 ## trailing-slash-tab-setting.md
 
@@ -7813,7 +7813,7 @@
   Tab+Enter against clicking a multiword agent command colliding with /model <choice> or /effort <choice> under
   unchanged metadata. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
 ## trailing-slash-old-setting-note.md
 
@@ -7844,7 +7844,7 @@
   at the bottom, without clearing other warnings. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
 ## trailing-clear-identical-agent-row.md
 
@@ -7880,4 +7880,4 @@
   identical spoofed descriptions, 460 px truncation, accessible labels, and deterministic `/clear` + Enter precedence.
   If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the
   cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: pending.
+- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.

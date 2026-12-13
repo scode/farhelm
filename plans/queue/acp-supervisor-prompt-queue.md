@@ -273,6 +273,13 @@ removal**
      restarts, disconnects, and supervisor restarts)
 3. Add a changelog fragment under `releasing/changelog.d/` (`AGENTS.md`, "Changelog fragments") and remove the `TODO.md`
    entry ("Reconsider where ACP prompts queue.").
+4. Retire the three triaged review-feedback items superseded by moving ACP prompt queueing into one supervisor queue
+   (per maintainer confirmation on 2026-12-13): delete
+   `review_feedback_queue/trailing-direct-agent-reconnect-flushes-queued-prompt-out-of-order.md`,
+   `review_feedback_queue/trailing-clear-warning-count.md`, and
+   `review_feedback_queue/trailing-clear-discarded-wait.md`, remove their lines from `review_feedback_queue/INDEX.md`,
+   and graduate their matching entries from `TRIAGE_OUTCOMES.md` to the end of `TRIAGE_OUTCOMES_ARCHIVE.md` recording
+   this PR's change ID, bookmark, and URL (noting they were superseded by the single supervisor prompt queue).
 
 ## Scope reassessment
 
