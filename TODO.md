@@ -31,6 +31,18 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Plan decisions to revisit
 
+- **Revisit shipping R-7NVTN's approved wording with its inexact policy date.** On 2026-12-13 the landing monitor
+  answered the `spec-text-accuracy` plan's block on your behalf. R-7NVTN (no new start-up sweeps or cross-process locks
+  without your approval for the case) now ships the wording you approved at planning: older mechanisms listed as
+  existing before the 2026-10-20 policy, later ones as approved since. Execution found three mechanisms on the wrong
+  side of that date (the installer's cleanup of a killed run, R-1172X, approved nine days before; spare-claim and
+  build-artifact cleanup and archived-checkout trash recovery, which came after it with no case approval), and older
+  module-owned cleanups and locks the "pre-existing" list does not name. The monitor kept the approved text because
+  rewording this rule needs your own decision; nothing it allows changed. The alternatives were the executor's
+  recommendation, rewording without dates ("start-up cleanups and inter-process locks that module contracts already
+  specify, such as ..." and "approved case by case"), or moving the three mechanisms across the date, which means giving
+  those case approvals after the fact. Plan: `plans/queue/spec-text-accuracy.md`.
+
 - **Revisit limiting Antigravity conversation IDs to 128 bytes.** On 2026-12-12 the landing monitor answered the
   `agent-launch-and-mode` plan's block on your behalf. Farhelm repeats an Antigravity (ACP) session's conversation ID in
   every prompt, so a very long ID (which the agent may return at startup or Restart, though none has been seen in
