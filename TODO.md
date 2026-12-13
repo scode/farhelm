@@ -244,17 +244,19 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   can slip between `UserPrompt` and `TurnStarted`, which makes the desktop app discard an early startup Escape/Ctrl+C
   and can leave a held startup prompt stuck showing as waiting. Bundle each synchronous step's events (or each
   `UserPrompt` + `TurnStarted` pair) so the forwarder sends them together before polling refusals. Also tracked in
-  `review_feedback_queue/trailing-startup-prompt-order.md` (remove that queue item in the same change).
+  `review_feedback_queue/trailing-startup-prompt-order.md` (remove that queue item in the same change). Plan:
+  `plans/queue/acp-viewer-step-order.md`.
 
 - **Unclickable file path in an agent reply.** Fix whatever is causing a file path like
-  `~/.local/share/videos/projects/demo/revisions/004/demo.mp4` on a line of its own to not be clickable.
+  `~/.local/share/videos/projects/demo/revisions/004/demo.mp4` on a line of its own to not be clickable. Plan:
+  `plans/queue/reply-file-path-links.md`.
 
 - **Move Codex launches off the deprecated `-c` flag.** Use `--approve-for-me` for Guarded on start and resume. Move
   Farhelm's other overrides (reasoning effort, workspace trust, hooks and custom endpoints) to a separate profile per
   session. Codex takes a name with `--profile` and reads `$CODEX_HOME/<name>.config.toml`. Leave the user's own files
   alone. Preserve the settings the user chose in Farhelm even in a trusted project. In Codex 0.177.1 the project's
   `medium` effort beat the profile's `high`, while `-c` won. The project could also override automatic review in the
-  profile, but `--approve-for-me` kept it on.
+  profile, but `--approve-for-me` kept it on. Plan: `plans/queue/codex-profile-launches.md`.
 
 - **Reconsider where ACP prompts queue.** I want a single queue in the helm and nothing else, unless there's an actual
   user experience reason we can't do that. Having separate queues in the desktop app and the supervisor makes things
@@ -266,7 +268,8 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   editor instantly retracting the newest locally queued prompt back into the draft (it never retracts from the
   supervisor today), whether queued prompts should survive a helm restart or wait while the helm is disconnected from
   the supervisor (unlike the supervisor's queue, which currently releases held startup prompts across a helm
-  disconnect), and how initial launch prompts interact with the queue.
+  disconnect), and how initial launch prompts interact with the queue. Plan:
+  `plans/queue/acp-supervisor-prompt-queue.md`.
 
 ## Plan follow-ups
 
@@ -278,19 +281,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   (three seconds). If the first refresh fails before the delete reply arrives, Trash may show the read failure without
   showing the accepted removal.
 
-- **Decide how a follow-up prompt reaches a working Claude.** The dormant feature that lets one agent send a follow-up
-  prompt into another running session (switched off at the helm) types the prompt as a bracketed paste and then Enter on
-  Claude. The `prompt_delivery` drift case `drift_claude` found that Claude Code 2.1.341 shows such a prompt as "Queued"
-  while a turn runs, but as soon as the turn's running tool step finishes it hands the prompt to the model inside that
-  same turn, before the turn's own reply. The model then answered only the new prompt, and the reply the running turn
-  was about to give never appeared (drift runs 8c1c23ad-7f3b-4399-bb72-0e3f053ecac4,
-  18233749-9f17-4b9a-8ad7-2b3bb2606fdd, 732ad3cd-91d5-4f61-876e-8e1673775b89 and 6e121565-cdf0-45a2-8fe3-a648ff3205e1).
-  Codex, which Farhelm submits to with Tab, waits for the running turn to end. Settle this before the feature is
-  switched on: either find a Claude submit route that waits for the turn to end, which changes R-D8ZF7, or accept
-  Claude's behavior and document it, which changes the case's busy check. Until then that case is expected to fail its
-  busy check (`docs/harness-drift-tests.md`, the known-failure paragraph after the `prompt_delivery` category's
-  description).
-
 - **Let a stopped, failed Antigravity (ACP) session stop blocking Uninstall.** A failed Antigravity (ACP) session keeps
   showing Error after its agent exits, and the session listing carries nothing that shows the exit, so since the
   `directly-integrated-harnesses-acp` plan a host's Uninstall counts such a session as possibly running even after the
@@ -300,13 +290,14 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   add the case and its gap to R-SJSYW with R-K8PV2 citing it. Also correct R-K8PV2 and the comment on
   `require_no_running_sessions`, which say a Replace clears the session "once stopped": Replace deletes the source, so
   it clears at once. Found by the landing's spec review (2026-12-10); left as a follow-up on the maintainer's
-  instruction.
+  instruction. Plan: `plans/queue/acp-failed-session-uninstall.md`.
 
 - **Declare the parts `farhelm-proto` now decides.** `SessionInfo::agent_known_ended`, added by the
   `directly-integrated-harnesses-acp` plan, is the one answer the desktop app's Stop, Delete and Replace consent, the
   agent CLI's Delete guard and the uninstall check rest on, so a change to it alone can break R-SJSYW
   (`hosts-provisioning`). Add that part to `crates/farhelm-proto/CONTRACT.md`'s `implements` so such a change routes the
   rule to its review; `destructive-consent` is already declared there. Found by the landing's spec review (2026-12-10).
+  Plan: `plans/queue/acp-failed-session-uninstall.md`.
 
 - **Show an Antigravity (ACP) turn held only by background commands as idle.** Once the
   `antigravity-acp-mid-turn-prompts` plan lands, prompts reach Antigravity while a background command holds its turn
