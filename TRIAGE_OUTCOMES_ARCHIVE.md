@@ -51943,3 +51943,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qqqrltvllqmnroyzsqrplpkrzsruqzsm`, bookmark
   `plan/spec-text-accuracy/05-no-subscription-rule-unreconciled`,
   [#5373](https://github.com/scode/farhelm/pull/5373/changes).
+
+## trailing-additive-protocol-rule-false-for-launch-types.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed on main (04a8d5a6). crates/farhelm-proto/CONTRACT.md:100-106 and 301-331 (R-GHG95, R-62WE3)
+  state without exception that a new optional field with a decode default whose omission a receiver can ignore
+  harmlessly is additive within a shipped protocol version because an older same-version build ignores unknown fields.
+  In code, `SessionLaunch`, `CommandLaunch`, `LaunchRequest` (crates/farhelm-proto/src/session_launch.rs:86, 133, 158)
+  and `NamedConversationStart`, `LaunchSelection`, `ContainerConfigWire` (crates/farhelm-proto/src/launch.rs:22, 1027,
+  1097) all carry `#[serde(deny_unknown_fields)]`. crates/farhelm-proto/src/lib.rs:1338-1340 explicitly notes: "The one
+  strict member is `launch` ([`SessionLaunch`] refuses unknown fields), so a new launch field is never additive: it
+  needs a protocol bump." Because `ControlMsg::SessionList` carries `Vec<SessionInfo>` (each holding `launch`), an
+  unbumped new launch field would cause an older same-version helm to fail decoding the entire session list and drop the
+  host connection on every reconnect.
+- Decision: Accepted Q5 per-item recommendation (`fix spec`: A small spec correction prevents a developer or agent
+  following the new additive-field rule from shipping an unbumped launch field that would break mixed same-version host
+  connections.) on the 2026-12-12 triage page (submission 1). Planning priority (maintainer): queue this plan at the
+  head of the queue as much as possible so spec reviewers for remaining work see these fixes first.
+- Completion criteria: Update R-GHG95 (summary and detail) and R-62WE3 in crates/farhelm-proto/CONTRACT.md to state
+  explicitly that the additive-field rule applies only to tolerantly decoded types, and that strictly decoded types (the
+  launch structures under SessionLaunch/LaunchRequest, which refuse unknown fields) are never additive and always
+  require a protocol version bump. Optionally add a unit test pinning which types reachable from ControlMsg/SessionInfo
+  are strict vs. tolerant. Run `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `omowkwluxzmrvwmkzootowrxmukxwywr`, bookmark
+  `plan/spec-text-accuracy/06-additive-protocol-rule-false`,
+  [#5375](https://github.com/scode/farhelm/pull/5375/changes).

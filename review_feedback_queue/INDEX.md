@@ -515,10 +515,6 @@ consequences.
   checklist and the text input's module docs still describe the removed agent-login editor and Subscription mode, and
   cite deleted tests.
 
-- [`trailing-additive-protocol-rule-false-for-launch-types.md`](trailing-additive-protocol-rule-false-for-launch-types.md)
-  — R-GHG95/R-62WE3 let a new optional field join an already released protocol version because older same-version builds
-  ignore it, but the launch types decode strictly, so an older build would refuse it.
-
 - [`trailing-spec-text-product-parts.md`](trailing-spec-text-product-parts.md) — Root and product-part rules that
   contradict the code or each other: summaries narrower or wider than their details, stale known gaps, missing
   exceptions and wrong cross-references (20 items).
