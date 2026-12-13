@@ -53109,3 +53109,34 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   feedback file and its index entry.
 - Execution: Fixed as decided. Change `nksrxrvyuloxqzlwporyvmpplpqrkzpm`, bookmark
   `plan/records-tool-fixes/03-records-backup-false-rewritten`, [#5412](https://github.com/scode/farhelm/pull/5412/changes).
+
+## trailing-records-config-parse-error-bypasses-redaction.md
+
+- Outcome: `fix code`.
+- Assessment: Verified on main (04a8d5a68) via source inspection of xtask/src/records/ and cached
+  toml-1.2.3+spec-1.1.0/src/de/error.rs. xtask/src/records/mod.rs:61-63 promises "Failure messages never quote the
+  configured remote ... or the Cloudflare account id" (rationale in error.rs:33-35: messages end up in logs/reports that
+  may be published). Two unredacted routes confirmed: (1) xtask/src/records/config.rs:115-116 maps
+  ``toml::from_str(text)`` errors via ``e.to_string()``. In xtask/Cargo.lock:268 (``toml`` 1.2.3+spec-1.1.0),
+  ``Display for toml::de::Error`` (src/de/error.rs:116-140) prints the offending raw source line
+  (``{line_num} | {content}``). Because RawConfig and RawArtifacts use ``#[serde(deny_unknown_fields)]``, a typo,
+  duplicate key, or syntax error on the ``remote`` or ``account_id`` line quotes the raw URL or account ID.
+  ``toml::de::Error`` exposes ``message()`` (line 64) and ``span()`` (line 69) so line/column can be reported without
+  echoing the line. (2) xtask/src/records/config.rs:168-181 echoes ``{value}`` directly in
+  ``[artifacts] {key} \``{value}\` must be
+  ...``, printing a mistyped ``account_id``. All three commands (mod.rs:159, mod.rs:188, backup.rs:66) return ``config::load(...)``errors before any``redact_remote`
+  / account-id replacement (and unparsed values would not be known to the redactor anyway). Checked specs:
+  xtask/CONTRACT.md and xtask/INTERNALS.md have no rules yet; CONTRACT/global.md R-BN9KY covers Farhelm's product trust
+  boundary rather than xtask.
+- Decision: Accepted Q6 per-item recommendation (`fix code`: The config parser already exposes the error message and
+  position separately from the raw source line, so fixing both leaks takes about twenty lines and keeps the tool's
+  redaction guarantee consistent.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: In xtask/src/records/config.rs, format TOML parse errors using `e.message()` and line/column
+  derived from `e.span()` without echoing the raw config source line, and omit the rejected value when reporting invalid
+  `[artifacts]` fields (name the key only). Add unit tests verifying that a malformed config line containing a fake
+  remote URL or account ID does not echo either string in the failure message. If execution reveals significant
+  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
+  line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `wqyzqlxlkqzqqokyomnpqowktlxoolkz`, bookmark
+  `plan/records-tool-fixes/04-records-config-parse-error`, [#5413](https://github.com/scode/farhelm/pull/5413/changes).

@@ -311,10 +311,6 @@ consequences.
   the Templates dialog, a click on the old editor's controls just after another template was opened applies to the newly
   opened template; 446755516c fixed only Save and Duplicate.
 
-- [`trailing-records-config-parse-error-bypasses-redaction.md`](trailing-records-config-parse-error-bypasses-redaction.md)
-  — A small mistake in the records config makes the tool's error quote the offending line, including the repository URL
-  or Cloudflare account id it promises never to print into agent logs.
-
 - [`trailing-records-path-follows-symlinked-record-dir.md`](trailing-records-path-follows-symlinked-record-dir.md) — If
   a writer of the shared records repository replaces a record directory with a symlink, every other host that opens that
   record is told to write its log wherever the link points.
