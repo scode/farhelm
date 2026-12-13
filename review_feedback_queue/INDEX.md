@@ -515,10 +515,6 @@ consequences.
   checklist and the text input's module docs still describe the removed agent-login editor and Subscription mode, and
   cite deleted tests.
 
-- [`trailing-spec-text-protocol-and-cli.md`](trailing-spec-text-protocol-and-cli.md) — Protocol and CLI rules that
-  misstate the code: R-FTXSA says every spawn waits for the user, R-DT3KE omits the release mark's second job, and stale
-  counts and pointers (about 6 items).
-
 - [`trailing-sign-in-refusal-overwrites-retarget.md`](trailing-sign-in-refusal-overwrites-retarget.md) — `set_refusal`
   uses `PublishGuard::Always` without checking for a pending nudge, so a restored or live sign-in refusal can overwrite
   a concurrent retarget's `Connecting` state, and on the `OwnedElsewhere` path leaves the old ownership refusal stuck on

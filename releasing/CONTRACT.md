@@ -1,6 +1,6 @@
 +++
 summary = "The release pipeline and procedure: targets, workflow generation, artifact validation before signing, version sentinel, changelog."
-depends = ["crates/farhelm-helm","packaging"]
+depends = ["crates/farhelm","crates/farhelm-helm","packaging"]
 implements = ["app-updates","install-local","durability-and-upgrades"]
 
 [[owns]]
@@ -64,6 +64,9 @@ drives a release is `releasing/AGENTS.md`.
 - R-46SJX: Beside the four release archives, release validation requires dist-manifest.json and the four per-archive
   checksums, allows `sha256.sum`, and fails on any other asset on the GitHub release, `SHA256SUMS` and its signature
   included.
+- R-Q0D7T: Before `SHA256SUMS` is signed, release validation runs the published Linux x86_64 `farhelm` and requires its
+  `--version` to be exactly `farhelm <version>` and its `farhelm internal build-info` output (R-AT403) to be, byte for
+  byte, the tag's version as a release build.
 
 **Releases and untagged builds**
 
@@ -98,6 +101,17 @@ Why: the manifest and per-archive checksums are stable machine-readable metadata
 and its signature belong only on get.farhelm.io.
 
 enforced_by: lint:.github/workflows/sign-sums.yml::SHA256SUMS and its signature belong on get.farhelm.io, review
+
+### R-Q0D7T: The published binary proves it is a release build
+
+Before signing `SHA256SUMS`, release validation (`.github/workflows/sign-sums.yml`) executes the published Linux x86_64
+`farhelm` artifact and requires `--version` to match `farhelm <version>` and `farhelm internal build-info` to print the
+exact bytes `version=<version>\nrelease-build=yes\n`.
+
+Why: a build job that lost the release mark (R-DT3KE) still produces a valid static executable whose helm has no host
+payloads by default; running the artifact is the only check that tells the two apart.
+
+enforced_by: lint:.github/workflows/sign-sums.yml::Prove the published farhelm is release-shaped, review
 
 ### R-X8329: The version sentinel
 
