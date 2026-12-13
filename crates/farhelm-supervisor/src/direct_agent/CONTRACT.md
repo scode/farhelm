@@ -252,7 +252,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   once a reconnect can recover it even if the host's journal lost the agent's answer; after that, prompts and Restart
   never revert to the prior conversation, except a Restart that chose its conversation before it (R-BPTZ2). While the
   clear's setup holds prompts for the new conversation and the agent runs, Restart and Restart with refuse before
-  detaching viewers, to retry after delivery (in-flight prompts and permission requests in detail).
+  detaching viewers, to retry after delivery. The fresh snapshot also reports each input lost during recovery (R-650Q4)
+  (in-flight prompts and permission requests in detail).
 
 **Viewers and other agents**
 
@@ -463,7 +464,9 @@ has not yet written is waited on, not sent again, unless the agent's stdin has c
 orderly supervisor stop leaves the host running with its unwritten input (R-4TAK1); a host's own shutdown, at Delete or
 Restart, drops it. A runtime replaced after a lost connection is rebuilt from the stored checkpoint, so what the user
 did that no accepted checkpoint holds yet (a message, or a prompt queued behind a turn) may be gone: each lost message
-or queued prompt gets a warning.
+or queued prompt gets a warning, one each. If a conversation clear was in flight at the rebuild, the new conversation's
+transcript carries those warnings too (R-BWGME). Like any notice, they are lost if the connection is lost again, or the
+supervisor restarts, before a checkpoint holding them is accepted.
 
 A queue discard can also be undone before the checkpoint is accepted. A warning about a lost clear must not advise
 repeating it without checking what is now queued. On replacement of a live core whose discard may be unsaved, warn that
@@ -479,6 +482,7 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::reconciliat
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_learns_what_no_accepted_checkpoint_holds,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_warns_about_an_unrecorded_discard,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replayed_opening_keeps_the_lost_discard_warning,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replayed_opening_keeps_each_lost_prompt_warning,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_agent_ending_while_clearing_is_an_ordinary_exit,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_the_host_discards_ends_in_the_old_conversation
@@ -751,9 +755,13 @@ and Restart with refuse, before detaching any viewer and whatever consent they c
 prompt and the agent runs: the user retries once it has gone through, or stops the agent to give it up (`INTERNALS.md`,
 R-BQ832).
 
-Once the agent names the new conversation, the transcript starts with no old conversation events or omission marker,
-retaining only discard counts from this opening in this runtime (including a further discard during opening). The plan,
-open tool calls and advertised commands are dropped, every viewer is detached to attach again (R-ZE9PQ), and the new
+Once the agent names the new conversation, the transcript starts with no old conversation events or omission marker.
+Keep discard counts from this opening in this runtime, including a further discard during opening, and report each input
+missing on recovery (R-650Q4) as a separate warning in the fresh snapshot. A runtime rebuilt after a lost connection
+writes those warnings into the transcript it restored. A clear that was in flight then, whose answer the rebuilt runtime
+replays or still awaits, would otherwise start the new conversation without them, and no viewer would learn that a
+message, a queued prompt or a discard may have been lost. Nothing lost is sent again on their account. The plan, open
+tool calls and advertised commands are dropped, every viewer is detached to attach again (R-ZE9PQ), and the new
 conversation is the run's: the one prompts go to and the one reported for capture (R-A6JEC). A Guarded launch's asking
 mode, then the model and effort, are applied to it (R-A6JEC); Guarded failing fails the run (R-3CZP5), and a model or
 effort the new conversation does not offer is a warning, leaving the agent's own. The YOLO latch stays as it was
@@ -797,6 +805,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_discards_o
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_busy_clear_discards_without_ending_the_turn,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_transcript_keeps_only_the_openings_discard_counts,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replayed_opening_keeps_each_lost_prompt_warning,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_opens_a_fresh_conversation_without_a_second_startup,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_reports_the_prompts_it_holds_until_they_go_out,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_while_a_clear_holds_prompts_and_keeps_the_viewer,

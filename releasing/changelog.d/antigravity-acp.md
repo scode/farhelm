@@ -358,3 +358,9 @@ still opening the new conversation waits for it, and since the session reads idl
 then dropped that prompt without a notice when it stopped the old agent. Now Restart and Restart with refuse while such
 a prompt waits, even with consent to stop the agent, and the session keeps running with its viewers attached; try again
 once the prompt has gone through, or stop the agent to give it up.
+
+The same plan also keeps a warning that could vanish (context for curation, probably too small to list): if the
+connection to the agent's host dropped while `/clear` was opening the new conversation, a prompt sent during that opening
+could be lost, and Farhelm's warning that it may not have been delivered disappeared when the new conversation started, so
+nothing said the prompt was gone. The new conversation now shows that warning, one per lost prompt or message. Farhelm
+still does not send the prompt again on its own; send it again if the agent did not act on it.

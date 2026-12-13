@@ -2192,6 +2192,110 @@ fn a_replayed_opening_keeps_the_lost_discard_warning() {
     }
 }
 
+/// Why: a prompt sent while a `/clear` is opening waits at the agent, and a
+/// viewer was shown it there. If the connection to the host drops before a
+/// checkpoint holding it sticks, the core rebuilt from the stored one never
+/// had it, and the replacement warns that it may not have been delivered
+/// (R-650Q4). That warning goes into the restored transcript, so when the
+/// clear's answer then replays and the transcript starts over for the new
+/// conversation, it used to vanish before any viewer saw it: the prompt was
+/// lost with no word (a trailing review found this; only the separate
+/// discard warning was carried over). The fresh transcript must carry it
+/// too (R-BWGME), and nothing lost may be sent again on its own.
+///
+/// Specified: an idle session's clear has its `session/new` recorded and
+/// written; the stored checkpoint is taken then; a prompt is sent and the
+/// clear holds it. A core rebuilt from that checkpoint, replacing the live
+/// one, gets the clear's answer, either replayed from the host's journal or
+/// arriving live once nothing is left to replay. When the answer opens `s2`,
+/// the new conversation's snapshot carries exactly one warning that a
+/// queued prompt may not have been delivered; when the agent refuses, the
+/// old transcript keeps exactly one. Either way the prompt is not queued,
+/// not shown as sent, and no prompt message waits to go to the agent.
+#[test]
+fn a_replayed_opening_keeps_each_lost_prompt_warning() {
+    for (opens, replayed) in [(true, true), (false, true), (true, false), (false, false)] {
+        let mut core = idle_with_history();
+        core.on_input(DirectAgentInput::NewConversation, 5)
+            .expect("open");
+        core.assign(1_000);
+        let (start, bytes) = core.next_unsent().expect("session/new");
+        core.recorded_through(core.input_mark());
+        core.mark_sent(start);
+        core.acknowledged(
+            start + bytes.len() as u64,
+            agent_host::protocol::InputOutcome::Written,
+        );
+        // The last checkpoint the host accepted: it holds the clear, not
+        // the prompt sent next.
+        let mut restored = from_checkpoint(core.checkpoint_body(), core.offset());
+        core.on_input(
+            DirectAgentInput::SendPrompt {
+                text: "later".into(),
+                attachments: vec![],
+            },
+            6,
+        )
+        .expect("held by the clear");
+        assert!(
+            core.clear_holds_prompts(),
+            "premise: the clear holds the prompt"
+        );
+        assert!(
+            snapshot_queue(&restored).is_empty(),
+            "premise: the stored checkpoint missed the prompt"
+        );
+        assert!(
+            core.unrecorded_user_messages().is_empty(),
+            "premise: the only loss is the queued prompt"
+        );
+
+        let answer = first_clear_answer(opens);
+        if replayed {
+            restored.replay_until(restored.offset() + answer.len() as u64);
+        }
+        restored.warn_about_lost_input(&core);
+        assert_eq!(
+            restored.replaying(),
+            replayed,
+            "premise: where the answer comes from"
+        );
+        stdout(&mut restored, answer, 7);
+        assert!(!restored.replaying());
+        let target = if opens { "s2" } else { "s1" };
+        assert_eq!(saved_conversation(&mut restored).as_deref(), Some(target));
+
+        let transcript = transcript_of(&restored.snapshot());
+        let lost = warnings(&transcript)
+            .into_iter()
+            .filter(|notice| notice.contains("A queued prompt may not have been delivered"))
+            .count();
+        assert_eq!(
+            lost,
+            1,
+            "opens {opens}, replayed {replayed}: {:?}",
+            warnings(&transcript)
+        );
+        assert!(
+            snapshot_queue(&restored).is_empty(),
+            "nothing is queued again"
+        );
+        assert!(
+            !transcript.iter().any(|event| matches!(
+                event, DirectAgentOutput::UserPrompt { text, .. } if text == "later"
+            )),
+            "the lost prompt is not shown as sent"
+        );
+        assert!(
+            !restored
+                .intents
+                .iter()
+                .any(|intent| intent.kind == OutboundKind::Prompt),
+            "no prompt is sent again"
+        );
+    }
+}
+
 /// Why: R-05KGH's mid-run clear: the old conversation's transcript is no
 /// longer what the agent has, and no live event can take it back from a
 /// viewer. With nothing discarded, viewers reattach to an empty one. A clear is

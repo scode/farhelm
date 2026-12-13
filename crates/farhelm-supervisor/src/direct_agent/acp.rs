@@ -1954,8 +1954,10 @@ impl AcpDriver {
     /// the session ID (so the conversation reported for capture, and with
     /// it Restart, follows: R-K32D7), the plan, the open tool calls and the
     /// advertised commands, and through [`Effects::fresh_transcript`] the
-    /// runtime's transcript and viewers. Only discard counts for this
-    /// opening carry over into the new transcript (R-BWGME).
+    /// runtime's transcript and viewers. Of what this driver said, only
+    /// discard counts for this opening carry over into the new transcript;
+    /// the runtime adds its own recovery warnings from a reconnect there
+    /// (R-BWGME, R-650Q4).
     ///
     /// The modes and configuration options come from the agent's answer.
     /// Ones it leaves out are kept, but
