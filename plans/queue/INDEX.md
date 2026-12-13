@@ -2,7 +2,7 @@
 
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
-- [complete] `spec-manifest-routing.md` — Fix spec-for manifest routing and checker gaps
+- [landing b411d9] `spec-manifest-routing.md` — Fix spec-for manifest routing and checker gaps
 - [in-flight 4099dd] `spec-text-accuracy.md` — Fix product and module specification inaccuracies
 - [pending] `docs-and-comment-cleanup.md` — Fix user-facing docs, CLI help text, and stale spec citations (after `spec-text-accuracy.md`)
 - [in-flight e84bed] `agent-run-cleanup.md` — Find and stop the right agent processes
