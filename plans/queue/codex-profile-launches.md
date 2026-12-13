@@ -374,121 +374,176 @@ deprecated `-c`, Farhelm now uses temporary per-session `--profile` files instea
 `--profile` in Custom permission flags, and any existing Codex session with those flags saved will fail on Restart or
 Replace until you remove the flag with "Replace with…".
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-13 (claim d01f52).
+### 2026-12-13: answer to a blocked question
 
-### What this plan is
+The question, as the executor put it:
 
-Codex has deprecated its `-c` command-line overrides, and Farhelm used `-c` for every Codex session it started or
-resumed: for Guarded sessions' approval settings, for the reasoning effort and workspace trust chosen in the launcher,
-for the conversation hooks that let Farhelm track and resume conversations, and for a recipe's or host's custom API
-endpoint. During planning you decided Farhelm should stop using `-c` entirely: Guarded sessions get Codex's own
-`--approve-for-me`, and everything else goes into a temporary profile file Farhelm writes for each session into Codex's
-configuration folder (`$CODEX_HOME`, normally `~/.codex`) and names with `--profile`. Your own `config.toml` stays
-untouched, and Farhelm removes the profile file on Restart, Delete and failed launches.
+> Blocked on 2026-12-13 (claim d01f52).
+>
+> ### What this plan is
+>
+> Codex has deprecated its `-c` command-line overrides, and Farhelm used `-c` for every Codex session it started or
+> resumed: for Guarded sessions' approval settings, for the reasoning effort and workspace trust chosen in the launcher,
+> for the conversation hooks that let Farhelm track and resume conversations, and for a recipe's or host's custom API
+> endpoint. During planning you decided Farhelm should stop using `-c` entirely: Guarded sessions get Codex's own
+> `--approve-for-me`, and everything else goes into a temporary profile file Farhelm writes for each session into
+> Codex's configuration folder (`$CODEX_HOME`, normally `~/.codex`) and names with `--profile`. Your own `config.toml`
+> stays untouched, and Farhelm removes the profile file on Restart, Delete and failed launches.
+>
+> All three PRs are built and pushed as drafts (#5402 for the supervisor's profile, #5406 for the launcher's switch, and
+> #5411 for the tests and docs). Three things came up while building them that change a promise you approved, so they
+> need your call before this lands. The spec-compliance review of the whole stack raised these three and nothing else
+> that needs you; the wording fixes it asked for are already in the stack.
+>
+> ### Question 1: a wrapper that sets `CODEX_HOME` silently loses Farhelm's settings
+>
+> An agent wrapper is a command prefix the user configures to run in front of the agent (for example
+> `env CODEX_HOME=~/work-codex`). Farhelm writes the profile into the Codex folder the login shell sees, before the
+> wrapper runs. If the wrapper then points Codex at a different folder, Codex does not find the profile, and Codex
+> ignores a profile name it finds no file for instead of failing (seen on 0.177.1 and again on 0.177.4). The session
+> starts normally but without Farhelm's settings: no conversation hooks (so Farhelm cannot follow the conversation or
+> resume it on Restart), no workspace trust, not the reasoning effort the user chose, and not the recipe's or host's
+> custom API endpoint (Codex then talks to its default provider with whatever login that folder holds). Today, with
+> `-c`, such a wrapper gets all of these settings, so this change silently breaks setups that work now.
+>
+> The rule text you approved at planning listed "a wrapper overriding `CODEX_HOME`" as one of the ways a Codex launch
+> fails visibly. It does not fail; it runs quietly without the settings. (Another rule you approved in the same round
+> said a wrapper's `CODEX_HOME` "can take precedence over" the profile, so the two approved texts already pulled in
+> different directions.) The specs in the stack currently say what actually happens (a silent run without the profile)
+> and the docs tell users to set `CODEX_HOME` in their login shell rather than in a wrapper.
+>
+> Making it fail visibly in general is not available: Farhelm writes the profile before the wrapper runs and never sees
+> the folder Codex ends up reading, and Codex itself does not complain. There is no data on how many users set
+> `CODEX_HOME` in a wrapper rather than in their login shell.
+>
+> Options:
+>
+> - **Accept it and document it (recommended).** Keep the stack as built. Users who need a different Codex folder set
+>   `CODEX_HOME` in the login shell, which Farhelm follows. Recommended because every alternative below handles only
+>   some ways of setting the variable and still leaves the rest silent, while the login shell already gives users a
+>   supported way to choose the folder. No further work. Cost: a wrapper that sets `CODEX_HOME` keeps working but loses
+>   tracking, trust, effort and the endpoint without any sign, which is worst for the endpoint case.
+> - **Warn when a Codex wrapper mentions `CODEX_HOME`.** Farhelm would show a warning where such a wrapper is
+>   configured, pointing at the login shell instead. Cost: a small change, but a text match that misses wrappers setting
+>   it inside a script or shell function, and it warns rather than fixes.
+> - **Recognize `CODEX_HOME=` in the wrapper.** Farhelm would read a leading `CODEX_HOME=…` (or `env CODEX_HOME=…`) from
+>   the wrapper prefix and write the profile there. Cost: Farhelm starts parsing wrapper prefixes, which it does not do
+>   today, and it still misses wrappers that set the variable some other way (a script, a shell function).
+> - **Keep hooks on `-c` when a wrapper is present.** Conversation tracking would survive a wrapper. Cost: brings back
+>   the deprecated flag you decided to drop, and effort, trust and the endpoint are still lost.
+>
+> ### Question 2: `--approve-for-me` may cover only the first conversation of a Guarded session
+>
+> Guarded is the permission mode in which Codex keeps its workspace sandbox and asks Codex's own automatic reviewer to
+> approve eligible actions, rather than asking the user for each one or skipping approvals (YOLO). You approved
+> switching Guarded Codex launches from the old flags
+> (`-a on-request -s workspace-write -c approvals_reviewer="auto_review"`) to `--approve-for-me`. Codex's help (0.177.1,
+> and still 0.177.4) says `--approve-for-me` "applies to the initial conversation only". Its source shows it sets
+> automatic review, on-request approvals and the workspace sandbox for the conversation the launch opens or resumes. The
+> old flags applied to the whole Codex process.
+>
+> So if a user starts a new conversation inside a running Guarded Codex session (`/new` or `/clear`), that conversation
+> may fall back to the user's own Codex approval and sandbox settings, while Farhelm still shows the session as Guarded.
+> This was not tested against a live Codex; confirming it takes one Guarded Codex session with a real `/new` turn, which
+> spends vendor turns. In the other direction, a test recorded on the TODO entry this plan came from showed
+> `--approve-for-me` kept automatic review on even when a trusted project's settings tried to turn it off, which the old
+> flags did not guarantee. Because Guarded is an approval and sandbox promise, a weaker guarantee here is a security
+> rule change that only you can accept.
+>
+> Options:
+>
+> - **Also put Guarded's settings in the profile (recommended).** For Guarded launches, the per-session profile would
+>   also carry automatic review, on-request approvals and the workspace sandbox, so they apply to every conversation in
+>   the Codex process, while `--approve-for-me` still pins the first one. This keeps the Guarded promise for `/new` and
+>   `/clear` conversations, except where a trusted project's own Codex settings override the profile, which is the same
+>   exception the conversation hooks already have and that you accepted at planning. Cost: three more settings in a file
+>   you approved for effort, trust, hooks and the endpoint only, one more PR of work, and the profile's effect on later
+>   conversations is no better tested than the gap itself.
+> - **Ship as built and record the gap.** Add a known-gap rule: "`--approve-for-me` applies to the conversation a launch
+>   opens or resumes; a later `/new` or `/clear` conversation may follow the user's own Codex approval and sandbox
+>   settings, and the session still counts as Guarded." Docs say the same. Cost: after `/new` or `/clear`, a session
+>   shown as Guarded may run with whatever approval settings the user's own Codex configuration has, possibly none.
+> - **Drop `--approve-for-me` and go back to `-a on-request -s workspace-write`.** These are ordinary flags, not the
+>   deprecated `-c`, but Codex refuses either of them together with `--approve-for-me` (checked on 0.177.4), so this
+>   replaces it rather than adding to it. Cost: without the dropped `-c approvals_reviewer`, nothing turns on Codex's
+>   automatic reviewer, so every Guarded Codex session would ask the user for each approval instead, which is not what
+>   Guarded means for the other agents.
+>
+> The recommendation does not depend on that live test: if a `/new` conversation turns out to keep Guarded's settings
+> anyway, the extra profile settings are redundant but harmless. The stack currently describes Guarded Codex sessions as
+> using `--approve-for-me` and does not mention this gap yet; whichever option you choose, its specs, docs and the
+> launcher's wording about Guarded Codex sessions are updated to match.
+>
+> ### Question 3: saved Codex sessions whose Custom flags name their own profile now fail at Restart
+>
+> A Custom permission lets the user type extra Codex flags into the launcher. New launches now refuse `-p` and
+> `--profile` there, as you approved, because Farhelm passes its own `--profile` and Codex refuses a second one.
+> Sessions saved before this change keep their old flags, so a saved Codex session whose Custom flags include `-p` or
+> `--profile` now fails to start at its next Restart or plain Replace: Codex prints its error in the terminal and exits.
+> The user has to use "Replace with…" and take the flag out. The rule text you approved named this visible failure only
+> for command launches (where the user writes the whole command); the stack applies the same rule to these saved
+> launcher sessions. Such sessions should be rare, since it takes a Custom permission with a Codex profile flag typed in
+> by hand.
+>
+> Options:
+>
+> - **Accept the visible failure (recommended).** The user sees why it failed and fixes it once. Cost: a session that
+>   worked before the update fails until the user edits it.
+> - **Leave Farhelm's profile off for those sessions.** The supervisor would notice the stored flag and not pass its own
+>   `--profile`, so the session starts with the user's profile. Cost: it then runs without Farhelm's settings (no
+>   conversation tracking or resume, not the chosen effort or trust, no custom endpoint), with no sign of it, the same
+>   silent loss as Question 1.
+> - **Refuse it with Farhelm's own message.** The supervisor would notice the stored flag and fail the Restart with a
+>   message naming the flag and "Replace with…", instead of leaving Codex's error in the terminal. Cost: more code for a
+>   rare case whose outcome is the same as the first option.
 
-All three PRs are built and pushed as drafts (#5402 for the supervisor's profile, #5406 for the launcher's switch, and
-#5411 for the tests and docs). Three things came up while building them that change a promise you approved, so they need
-your call before this lands. The spec-compliance review of the whole stack raised these three and nothing else that
-needs you; the wording fixes it asked for are already in the stack.
+The maintainer's answer:
 
-### Question 1: a wrapper that sets `CODEX_HOME` silently loses Farhelm's settings
+Maintainer answers (2026-12-13):
 
-An agent wrapper is a command prefix the user configures to run in front of the agent (for example
-`env CODEX_HOME=~/work-codex`). Farhelm writes the profile into the Codex folder the login shell sees, before the
-wrapper runs. If the wrapper then points Codex at a different folder, Codex does not find the profile, and Codex ignores
-a profile name it finds no file for instead of failing (seen on 0.177.1 and again on 0.177.4). The session starts
-normally but without Farhelm's settings: no conversation hooks (so Farhelm cannot follow the conversation or resume it
-on Restart), no workspace trust, not the reasoning effort the user chose, and not the recipe's or host's custom API
-endpoint (Codex then talks to its default provider with whatever login that folder holds). Today, with `-c`, such a
-wrapper gets all of these settings, so this change silently breaks setups that work now.
+- Question 1 (wrapper / custom `codex` binary overriding `CODEX_HOME`): "Let's move ahead and unblock with the app
+  server probing strategy, with a requirement that it must be clear in code comments why we are doing this."
+- Question 2 (`--approve-for-me` and Guarded settings in later conversations): "I'm fine with number 2. I think it's
+  cleaner to put this in the profile anyway." (Confirmed: keep both `--approve-for-me` and Guarded settings in the
+  per-session profile: "Yes, that looks good, and yes, we're keeping both of it in the same profile. Now that we have
+  the actual mechanism, let's just use it.")
+- Question 3 (saved Codex sessions with `-p` / `--profile` in Custom flags failing at Restart): "For number 3, let's
+  just document it in release notes and accept it." "This should already also be a highlighted release note item."
 
-The rule text you approved at planning listed "a wrapper overriding `CODEX_HOME`" as one of the ways a Codex launch
-fails visibly. It does not fail; it runs quietly without the settings. (Another rule you approved in the same round said
-a wrapper's `CODEX_HOME` "can take precedence over" the profile, so the two approved texts already pulled in different
-directions.) The specs in the stack currently say what actually happens (a silent run without the profile) and the docs
-tell users to set `CODEX_HOME` in their login shell rather than in a wrapper.
+Agreed implementation details for the executor:
 
-Making it fail visibly in general is not available: Farhelm writes the profile before the wrapper runs and never sees
-the folder Codex ends up reading, and Codex itself does not complain. There is no data on how many users set
-`CODEX_HOME` in a wrapper rather than in their login shell.
+1. **Probe effective `CODEX_HOME` via `codex app-server --listen stdio://`:**
+   - Whenever a Codex launch needs a non-empty per-session profile (never when no profile is being written), probe the
+     effective `CODEX_HOME` by invoking the launch's actual command prefix and executable (so both Farhelm wrapper
+     prefixes and `codex` wrapper scripts/binaries on `PATH` are covered) with `app-server --listen stdio://`, sending
+     one JSON-RPC `initialize` request on stdin, reading the first response line's `result.codexHome`, and closing stdin
+     so the ephemeral probe exits cleanly (with a bounded timeout and bounded read).
+   - Write the per-session profile file into the probed `codexHome` (keeping the existing UTF-8, `0600`, atomic,
+     symlink-safe write and `.codex-profile` cleanup recording). If the probe fails, times out, or returns no usable
+     `codexHome` (for example, a wrapper that does not forward subcommands), fall back to the login shell's
+     `$CODEX_HOME` (`$HOME/.codex` when unset or empty) and log a warning.
+   - Add clear, didactic code comments explaining _why_ this probe exists: Codex rejects absolute paths in `--profile`
+     and silently ignores missing profiles; either a Farhelm wrapper prefix or a `codex` wrapper binary on `PATH` may
+     override `CODEX_HOME` after the login shell; `codex app-server --listen stdio://` runs an ephemeral, offline,
+     zero-inference instance that does not conflict with a running background app-server daemon and returns the exact
+     resolved `codexHome` in its `initialize` reply (at the cost of initializing Codex's state files in that folder and
+     running any wrapper twice); and a future direct Codex integration over `app-server` will eliminate per-session
+     profile files altogether.
+   - Keep `LaunchSpec` / launch-shim plumbing generic over the optional profile/probe capability per the exhaustive
+     per-harness rule (`R-48XTJ`). Update specs, docs, and unit/E2E tests to cover the probe (including a wrapper
+     overriding `CODEX_HOME` and fallback on probe failure).
 
-Options:
+2. **Put Guarded's settings in the per-session profile as well:**
+   - Keep `--approve-for-me` on Guarded Codex launches (so the initial conversation is pinned even against
+     trusted-project overrides) and also write Guarded's settings (automatic review, on-request approvals,
+     workspace-write sandbox — verify the exact Codex TOML keys against installed Codex 0.177.x) into the per-session
+     profile so `/new` and `/clear` conversations stay Guarded too (with the same trusted-project precedence caveat
+     already accepted for profile settings). Update specs, docs, launcher/settings wording, and tests to match.
 
-- **Accept it and document it (recommended).** Keep the stack as built. Users who need a different Codex folder set
-  `CODEX_HOME` in the login shell, which Farhelm follows. Recommended because every alternative below handles only some
-  ways of setting the variable and still leaves the rest silent, while the login shell already gives users a supported
-  way to choose the folder. No further work. Cost: a wrapper that sets `CODEX_HOME` keeps working but loses tracking,
-  trust, effort and the endpoint without any sign, which is worst for the endpoint case.
-- **Warn when a Codex wrapper mentions `CODEX_HOME`.** Farhelm would show a warning where such a wrapper is configured,
-  pointing at the login shell instead. Cost: a small change, but a text match that misses wrappers setting it inside a
-  script or shell function, and it warns rather than fixes.
-- **Recognize `CODEX_HOME=` in the wrapper.** Farhelm would read a leading `CODEX_HOME=…` (or `env CODEX_HOME=…`) from
-  the wrapper prefix and write the profile there. Cost: Farhelm starts parsing wrapper prefixes, which it does not do
-  today, and it still misses wrappers that set the variable some other way (a script, a shell function).
-- **Keep hooks on `-c` when a wrapper is present.** Conversation tracking would survive a wrapper. Cost: brings back the
-  deprecated flag you decided to drop, and effort, trust and the endpoint are still lost.
-
-### Question 2: `--approve-for-me` may cover only the first conversation of a Guarded session
-
-Guarded is the permission mode in which Codex keeps its workspace sandbox and asks Codex's own automatic reviewer to
-approve eligible actions, rather than asking the user for each one or skipping approvals (YOLO). You approved switching
-Guarded Codex launches from the old flags (`-a on-request -s workspace-write -c approvals_reviewer="auto_review"`) to
-`--approve-for-me`. Codex's help (0.177.1, and still 0.177.4) says `--approve-for-me` "applies to the initial
-conversation only". Its source shows it sets automatic review, on-request approvals and the workspace sandbox for the
-conversation the launch opens or resumes. The old flags applied to the whole Codex process.
-
-So if a user starts a new conversation inside a running Guarded Codex session (`/new` or `/clear`), that conversation
-may fall back to the user's own Codex approval and sandbox settings, while Farhelm still shows the session as Guarded.
-This was not tested against a live Codex; confirming it takes one Guarded Codex session with a real `/new` turn, which
-spends vendor turns. In the other direction, a test recorded on the TODO entry this plan came from showed
-`--approve-for-me` kept automatic review on even when a trusted project's settings tried to turn it off, which the old
-flags did not guarantee. Because Guarded is an approval and sandbox promise, a weaker guarantee here is a security rule
-change that only you can accept.
-
-Options:
-
-- **Also put Guarded's settings in the profile (recommended).** For Guarded launches, the per-session profile would also
-  carry automatic review, on-request approvals and the workspace sandbox, so they apply to every conversation in the
-  Codex process, while `--approve-for-me` still pins the first one. This keeps the Guarded promise for `/new` and
-  `/clear` conversations, except where a trusted project's own Codex settings override the profile, which is the same
-  exception the conversation hooks already have and that you accepted at planning. Cost: three more settings in a file
-  you approved for effort, trust, hooks and the endpoint only, one more PR of work, and the profile's effect on later
-  conversations is no better tested than the gap itself.
-- **Ship as built and record the gap.** Add a known-gap rule: "`--approve-for-me` applies to the conversation a launch
-  opens or resumes; a later `/new` or `/clear` conversation may follow the user's own Codex approval and sandbox
-  settings, and the session still counts as Guarded." Docs say the same. Cost: after `/new` or `/clear`, a session shown
-  as Guarded may run with whatever approval settings the user's own Codex configuration has, possibly none.
-- **Drop `--approve-for-me` and go back to `-a on-request -s workspace-write`.** These are ordinary flags, not the
-  deprecated `-c`, but Codex refuses either of them together with `--approve-for-me` (checked on 0.177.4), so this
-  replaces it rather than adding to it. Cost: without the dropped `-c approvals_reviewer`, nothing turns on Codex's
-  automatic reviewer, so every Guarded Codex session would ask the user for each approval instead, which is not what
-  Guarded means for the other agents.
-
-The recommendation does not depend on that live test: if a `/new` conversation turns out to keep Guarded's settings
-anyway, the extra profile settings are redundant but harmless. The stack currently describes Guarded Codex sessions as
-using `--approve-for-me` and does not mention this gap yet; whichever option you choose, its specs, docs and the
-launcher's wording about Guarded Codex sessions are updated to match.
-
-### Question 3: saved Codex sessions whose Custom flags name their own profile now fail at Restart
-
-A Custom permission lets the user type extra Codex flags into the launcher. New launches now refuse `-p` and `--profile`
-there, as you approved, because Farhelm passes its own `--profile` and Codex refuses a second one. Sessions saved before
-this change keep their old flags, so a saved Codex session whose Custom flags include `-p` or `--profile` now fails to
-start at its next Restart or plain Replace: Codex prints its error in the terminal and exits. The user has to use
-"Replace with…" and take the flag out. The rule text you approved named this visible failure only for command launches
-(where the user writes the whole command); the stack applies the same rule to these saved launcher sessions. Such
-sessions should be rare, since it takes a Custom permission with a Codex profile flag typed in by hand.
-
-Options:
-
-- **Accept the visible failure (recommended).** The user sees why it failed and fixes it once. Cost: a session that
-  worked before the update fails until the user edits it.
-- **Leave Farhelm's profile off for those sessions.** The supervisor would notice the stored flag and not pass its own
-  `--profile`, so the session starts with the user's profile. Cost: it then runs without Farhelm's settings (no
-  conversation tracking or resume, not the chosen effort or trust, no custom endpoint), with no sign of it, the same
-  silent loss as Question 1.
-- **Refuse it with Farhelm's own message.** The supervisor would notice the stored flag and fail the Restart with a
-  message naming the flag and "Replace with…", instead of leaving Codex's error in the terminal. Cost: more code for a
-  rare case whose outcome is the same as the first option.
+3. **Accept and highlight old Custom `-p` / `--profile` failures in release notes:**
+   - Accept the visible failure on Restart / plain Replace for pre-existing saved Codex sessions whose Custom permission
+     flags contain `-p` or `--profile`.
+   - The plan's `## Release note` section has been updated to the maintainer's approved highlighted Breaking entry; keep
+     the PR's changelog fragment (`releasing/changelog.d/`) consistent with it.
