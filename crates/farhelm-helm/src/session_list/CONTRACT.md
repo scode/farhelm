@@ -1,6 +1,7 @@
 +++
 summary = "The merged multi-host session list and helm-local viewer marks: whole-list serving with per-host truncation, the session cache, sort vocabulary and counts; seen stamps, timed mutes, blocked marks and their clearing, pins and manual order, session groups, read marks on session notifications (never sent to supervisors)."
-depends = ["crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api"]
+depends = ["crates/farhelm-helm/src/store","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/manager","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api"]
+wire_depends = ["crates/farhelm-supervisor/src/service/status"]
 implements = ["session-list","session-status-row","destructive-consent","notifications-notices","hosts-ui","session-identity","host-operation-waits","environments-containers","hosts-connection","notifications-alerts"]
 
 [[owns]]
@@ -131,6 +132,8 @@ to a supervisor.
   served as `not_captured`; the stored row is unchanged.
 - R-66338: Listing and detail rows carry `blocked: bool`, read with the other viewer state; the mark never changes
   `status`.
+- R-8XAHJ: Listing and detail rows carry optional `seen_marked_at` (helm Unix seconds, omitted when absent) beside
+  `seen_activity_at`; `SessionRow::seen_activity_at` keeps the host activity stamp.
 - R-F0H4X: The helm's Activity grouping, work-start key and `?status=` filter read status through
   `SessionStatus::effectively_waiting`: waiting, or blocked and not ended.
 - R-YQS9C: The mute sort reads stored values without writing to the database; list and detail replies carry the active
@@ -150,7 +153,8 @@ to a supervisor.
   unreachable host can still be marked.
 - R-A8882: The seen route's only refusal of a listed session is a retired containerized session, refused as an invalid
   request before owner checks or table writes.
-- R-WYVYZ: A seen write bumps the fleet-events revision only when the stored value actually changed.
+- R-WYVYZ: A seen write bumps the fleet-events revision only when the stored activity stamp changed or the record was
+  created or removed; a write that only advances the mark time does not.
 - R-MCBY4: `PUT /api/sessions/{id}/mute` takes an explicit mute or unmute action, resolves ownership without contacting
   the host, and muting an already-muted session keeps its deadline.
 - R-7MAKJ: `POST /api/sessions/{id}/attention` takes kind `switch` or `interaction` and an optional `age_ms` of at most
@@ -398,6 +402,15 @@ enforced_by:
 test:crates/farhelm-helm/src/store/session_blocked.rs::a_mark_is_set_once_read_back_cleared_once_and_survives_reopening,
 review
 
+### R-8XAHJ: The seen mark time
+
+Beyond R-S6QD9 (the seen record is an activity stamp plus the helm time it was marked): the mark time is served as its
+own field so `seen_activity_at` keeps meaning the host activity stamp the mark was given. Rows never marked, and rows
+whose marks all predate the field or were taken while their host was not connected (R-E3168), omit it.
+
+enforced_by: test:crates/farhelm-helm/src/http_contract_tests.rs::session_list_body_serializes_to_the_shared_fixture,
+review
+
 ### R-F0H4X: Blocked reads as waiting in the helm's list
 
 Beyond R-3N5WK: these three read status and the blocked mark together, through the one predicate.
@@ -457,12 +470,15 @@ enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::retired_container_h
 
 ### R-WYVYZ: Seen writes wake others only on a change
 
-A client re-marking the stamp it already recorded (a session reopened with no new activity, or a retried PUT whose
-response was missed) must not wake every other connected client.
+A client re-marking the stamp it already recorded (a session reopened with no new activity, a retried PUT whose response
+was missed, or the app leaving a running session) must not wake every other connected client. Such a write still
+advances `seen_marked_at` while the session's host is connected (R-E3168); when held activity later arrives from the
+supervisor, that refresh bumps the feed and serves the updated mark time with it.
 
 Why: re-marking the same stamp must not make every other client redraw a dot that has not moved.
 
-enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::mark_seen_route_bumps_on_change_and_not_on_a_repeat
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::mark_seen_route_bumps_on_change_and_not_on_a_repeat,
+test:crates/farhelm-helm/src/sessions_tests.rs::mark_read_of_a_working_session_covers_activity_held_back_before_it
 
 ### R-MCBY4: The mute route
 

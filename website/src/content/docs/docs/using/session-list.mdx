@@ -357,8 +357,10 @@ its red waiting dot, with a small bell after its title, and the
 [waiting and approval sounds](#sounds-when-an-agent-needs-you) and [ntfy alerts](#ntfy-alerts) work as usual.
 
 A muted session's menu has **Unmute** in place of **Mute**, and no **Mark read** or **Mark unread**. When a mute ends,
-early or on time, the session counts as seen up to that moment. Restart keeps a mute, Replace and Replace with carry it
-over, and Delete removes it.
+early or on time, the session counts as seen up to that moment. The exception is a mute that ends while Farhelm cannot
+reach the session's host, or just after the host reconnects: Farhelm cannot tell what it missed, so output from before
+the mute ended can still turn the session unread once Farhelm catches up. Restart keeps a mute, Replace and Replace with
+carry it over, and Delete removes it.
 
 ## When a row shows a bell
 

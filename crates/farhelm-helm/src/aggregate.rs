@@ -192,7 +192,7 @@ pub(crate) use farhelm_proto::ui_channel::SessionList as SessionListBody;
 /// session with another session's viewer state.
 #[derive(Clone, Copy, Default)]
 struct ViewerState {
-    seen_activity_at: Option<i64>,
+    seen: Option<store::SeenRecord>,
     placement: store::SessionPlacement,
     marks: NotificationMarks,
     mute: Option<store::MuteEntry>,
@@ -229,7 +229,8 @@ fn row_of(
             host.destination.as_deref(),
             host.alias.as_deref(),
         ),
-        seen_activity_at: viewer.seen_activity_at,
+        seen_activity_at: viewer.seen.map(|seen| seen.activity_at),
+        seen_marked_at: viewer.seen.and_then(|seen| seen.marked_at),
         pinned: viewer.placement.pin_position.is_some(),
         pin_position: viewer.placement.pin_position,
         group: viewer.placement.group,
@@ -496,7 +497,7 @@ async fn session_list_staged(
     // Unmuting and marking seen commit together. Read the mute first so a
     // just-unmuted row cannot pick up a stale pre-unmute seen stamp.
     let mutes = store.session_mutes(&seen_ids).await?;
-    let seen_activity = store.seen_activity(&seen_ids).await?;
+    let seen = store.seen_records(&seen_ids).await?;
     let groups = store.session_group_projection(&seen_ids).await?;
     // The notification marks, joined the same way and for the same reason.
     let notification_marks = store.notification_marks(&seen_ids).await?;
@@ -504,7 +505,7 @@ async fn session_list_staged(
     // gate, so the listing shows exactly what is stored.
     let blocked = store.blocked_sessions(&seen_ids).await?;
     let viewer_state = |key: &store::SessionKey| ViewerState {
-        seen_activity_at: seen_activity.get(key).copied(),
+        seen: seen.get(key).copied(),
         placement: groups.placements.get(key).copied().unwrap_or_default(),
         marks: notification_marks.get(key).copied().unwrap_or_default(),
         mute: mutes.get(key).copied(),
@@ -606,6 +607,7 @@ mod tests {
             host_identity: None,
             host_name: "this machine".to_string(),
             seen_activity_at: None,
+            seen_marked_at: None,
             pinned: false,
             pin_position: None,
             group: None,

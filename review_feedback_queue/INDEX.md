@@ -68,10 +68,6 @@ consequences.
   Settings, a press on one custom agent's Save or Discard, released after the keyboard switched to another agent's page,
   saves or discards that other agent's draft.
 
-- [`trailing-activity-hold-marks-watched-unseen.md`](trailing-activity-hold-marks-watched-unseen.md) — Watching a
-  working agent finish and switching away before it is recognized idle now leaves its row with the blue new-output dot,
-  although the user saw every line.
-
 - [`trailing-close-wait-reason-scrolled-off.md`](trailing-close-wait-reason-scrolled-off.md) — When Settings stays open
   because a close met a refused save or missed hosts, the page it shows can scroll to the top or bottom, leaving the
   reason off-screen, so Close seems to do nothing.

@@ -35,6 +35,8 @@ nothing here is a current rule.
   NULL signed `position` since schema 74; source: I0564.1
 - undated (R-9J9CJ): helm schema 87 added session groups; source: I0565.1
 - undated (R-M52H9): helm schema 105 added `session_blocked`; source: I0563.1
+- 2026-12-13 (R-E3168, R-8XAHJ): helm schema 110 added the nullable `session_seen.seen_marked_at`; rows marked before it
+  keep a null mark time until their next mark; source: the `notifications-and-activity-status` plan
 
 ## Decisions
 
@@ -52,3 +54,16 @@ nothing here is a current rule.
   conversation, the `/clear` command) counts as the user's own input beside a sent prompt, a permission answer and a
   cancelled turn, and a mode or setting change still does not; source: maintainer decision at planning of the
   `acp-slash-commands` plan
+- 2026-12-13 (R-E3168, R-WYVYZ, R-5PHKR, R-8XAHJ): reconciled the module's seen rules with the maintainer's approval of
+  the same day's R-S6QD9 and R-ZYMSN change (root history): the seen record gained the helm's wall-clock mark time,
+  which every mark and unmute taken while the host is connected advances and only moves forward, while a write that
+  moves only that time wakes no client; source: the maintainer's planning answers of 2026-12-13 for the
+  `notifications-and-activity-status` plan
+- 2026-12-13 (R-E3168, R-5PHKR): a seen mark records or advances its mark time only while the session's host is
+  connected and its latest refresh succeeded, so activity the helm had not fetched cannot read as seen; source: the
+  landing monitor's answer on the maintainer's behalf 2026-12-13 to the block of the `notifications-and-activity-status`
+  plan, which accepted R-ZYMSN's unreachable-host gap (root history)
+- 2026-12-13 (R-5PHKR): a timed unmute dates its mark time by the mute's deadline, not by when the timer ran, which
+  after a suspend or a helm restart can be hours later, so output after the mute ended that reaches the helm only after
+  the expiry still reads unseen (R-QCJP5); rejected: dating it by the timer's run; source: the
+  `notifications-and-activity-status` plan's execution (not a maintainer decision)

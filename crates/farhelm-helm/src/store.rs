@@ -372,7 +372,7 @@ pub struct FolderHistoryEntry {
 /// history and the ladder future migrations extend. Crate-visible so tests
 /// that migrate an older database can assert it lands on the current version
 /// without pinning a number every later schema change would break.
-pub(crate) const SCHEMA_VERSION: i64 = 109;
+pub(crate) const SCHEMA_VERSION: i64 = 110;
 
 /// The host row owns its pending destruction record, so forgetting the host also clears the seal.
 const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sealed_at INTEGER;";
@@ -416,6 +416,34 @@ const HOST_CREDENTIALS_COLUMN: (&str, &str) = (
      AND tensorlake_sandbox IS NULL AND environment_provider IS NULL \
      AND json_valid(credentials_json)))",
 );
+
+/// Schema 110: `session_seen.seen_marked_at`, the helm's own wall-clock time
+/// (Unix seconds) of the latest seen mark, beside the host activity stamp the
+/// mark recorded. A supervisor holds back a working session's minor activity
+/// updates and publishes them later, dated by when it sampled them, so a
+/// stamp that predates the user's mark can arrive after it. Comparing a
+/// session's activity against the mark's own time keeps that late stamp from
+/// reading as new output (R-ZYMSN, R-E3168). Nullable, so it appends to a
+/// populated table without a rebuild: rows marked before the upgrade read as
+/// marked at no particular time and compare on their activity stamp alone.
+///
+/// One function serves the fresh schema and the 109 → 110 migration, so a
+/// fresh database and a migrated one carry the same stored DDL (SQLite
+/// appends an added column; `a_migrated_database_matches_a_freshly_created_one`
+/// compares the text). It tolerates the column already being present, like
+/// schema 106's and 108's steps: version-only rewinds in historical fixtures
+/// replay it over a fresh table.
+fn add_seen_marked_at(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
+    let exists: bool = tx.query_row(
+        "SELECT count(*) != 0 FROM pragma_table_info('session_seen') WHERE name = 'seen_marked_at'",
+        [],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        tx.execute_batch("ALTER TABLE session_seen ADD COLUMN seen_marked_at INTEGER;")?;
+    }
+    Ok(())
+}
 
 /// Some historical fixtures start with newer columns already present.
 fn add_missing_host_columns(
@@ -842,19 +870,74 @@ pub struct SessionKey {
     pub session_id: String,
 }
 
-/// The monotone seen write shared by Mark read and the transaction that
-/// ends a mute. A later stamp already recorded by another window wins.
-fn write_seen_stamp(conn: &Connection, key: &SessionKey, activity_at: i64) -> anyhow::Result<bool> {
-    let changed = conn
-        .execute(
-            "INSERT INTO session_seen (host_id, session_id, seen_activity_at) \
-             VALUES (?1, ?2, ?3) ON CONFLICT (host_id, session_id) DO UPDATE \
-             SET seen_activity_at = excluded.seen_activity_at \
-             WHERE session_seen.seen_activity_at < excluded.seen_activity_at",
-            rusqlite::params![key.host, key.session_id, activity_at],
+/// A session's seen record (R-S6QD9): the host activity stamp current when
+/// it was last marked seen, and the helm's wall-clock time of that mark.
+///
+/// The two are on different clocks (the host's and the helm's, R-N0SK6) and
+/// are never compared with each other here: the helm serves both on the row
+/// (`SessionRow::seen_activity_at` and `SessionRow::seen_marked_at`), and the
+/// client compares the session's latest activity against each (R-ZYMSN).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeenRecord {
+    /// The host activity stamp the mark recorded (`seen_activity_at`).
+    pub activity_at: i64,
+    /// The helm's Unix-seconds time of the latest mark (`seen_marked_at`),
+    /// or `None` for a row last marked before schema 110 recorded it.
+    pub marked_at: Option<i64>,
+}
+
+/// The helm's wall clock in Unix seconds, the unit `session_seen.seen_marked_at`
+/// stores. A clock before 1970 reads as 0, as [`crate::session_mute::now_ms`]
+/// does for the mute deadlines.
+pub(crate) fn helm_now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|time| i64::try_from(time.as_secs()).ok())
+        .unwrap_or(0)
+}
+
+/// The monotone seen write shared by Mark read, the automatic marks and the
+/// transaction that ends a mute: both stamps only ever move forward, so a
+/// later stamp or mark already recorded by another window wins.
+///
+/// `marked_at` is `None` when the mark must not vouch for anything by the
+/// helm's clock (the owning host is not connected, see
+/// `session_mute::seen_mark_time`); the stored mark time is then kept as it is,
+/// and a new row starts without one.
+///
+/// Returns whether the activity stamp changed or the row was created, which
+/// is what R-WYVYZ bumps the fleet feed for. A write that only advances
+/// `marked_at` almost always changes nothing a client draws: the activity it
+/// newly covers reaches clients through a host refresh, which bumps the feed
+/// itself and serves the new mark time with it. Waking every client for it
+/// would cost a list read per mark. The exception is a narrow race: a window
+/// that re-read the list after that refresh's bump but before this write keeps
+/// drawing the row unseen until the next unrelated bump.
+fn write_seen_stamp(
+    conn: &Connection,
+    key: &SessionKey,
+    activity_at: i64,
+    marked_at: Option<i64>,
+) -> anyhow::Result<bool> {
+    let stored: Option<i64> = conn
+        .query_row(
+            "SELECT seen_activity_at FROM session_seen WHERE host_id = ?1 AND session_id = ?2",
+            rusqlite::params![key.host, key.session_id],
+            |row| row.get(0),
         )
-        .context("writing the seen stamp")?;
-    Ok(changed > 0)
+        .optional()
+        .context("reading the seen stamp")?;
+    conn.execute(
+        "INSERT INTO session_seen (host_id, session_id, seen_activity_at, seen_marked_at) \
+         VALUES (?1, ?2, ?3, ?4) ON CONFLICT (host_id, session_id) DO UPDATE SET \
+             seen_activity_at = max(session_seen.seen_activity_at, excluded.seen_activity_at), \
+             seen_marked_at = max(coalesce(session_seen.seen_marked_at, excluded.seen_marked_at), \
+                                  coalesce(excluded.seen_marked_at, session_seen.seen_marked_at))",
+        rusqlite::params![key.host, key.session_id, activity_at, marked_at],
+    )
+    .context("writing the seen stamp")?;
+    Ok(stored.is_none_or(|stored| stored < activity_at))
 }
 
 /// A host can be offline through an upgrade. Its last Grok Resume offer
@@ -3174,6 +3257,8 @@ pub struct HelmStore {
 /// - 108: `hosts.credentials_json`, an ordinary SSH host's own credential choices, appended with nothing selected for
 ///   every existing host. See [`HOST_CREDENTIALS_COLUMN`].
 /// - 109: invalidate the Claude launch stamp on recipe hosts so delivery also clears unrecorded subscriptions.
+/// - 110: `session_seen.seen_marked_at`, the helm's wall-clock time of the latest seen mark, NULL for rows marked
+///   before the upgrade. See [`add_seen_marked_at`].
 fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -3527,7 +3612,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
               -- Must equal SCHEMA_VERSION exactly — see the Rust comment
               -- above this whole `execute_batch` call for what goes wrong
               -- when the two drift.
-              PRAGMA user_version = 109;",
+              PRAGMA user_version = 110;",
             announcement_schema = crate::announcements::SCHEMA,
             notice_schema = crate::notices::SCHEMA,
             custom_agents_schema = crate::custom_agents::SCHEMA,
@@ -3548,6 +3633,8 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         // After the sign-in freeze, matching schema 108's migration order.
         add_missing_host_columns(&tx, &[HOST_CREDENTIALS_COLUMN])
             .context("adding ordinary SSH host credential choices")?;
+        // Appended to the historical table DDL, matching schema 110's migration.
+        add_seen_marked_at(&tx).context("adding the seen mark's helm time")?;
         tx.execute_batch(repository_history::SCHEMA)
             .context("creating global repository history")?;
         tx.execute(
@@ -5651,6 +5738,12 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         .context("migrating helm.db to schema version 109")?;
         version = 109;
     }
+    if version == 109 {
+        add_seen_marked_at(&tx).context("adding the seen mark's helm time")?;
+        tx.execute_batch("PRAGMA user_version = 110;")
+            .context("migrating helm.db to schema version 110")?;
+        version = 110;
+    }
     if version == SCHEMA_VERSION {
         // Nothing to change; commit the otherwise-empty transaction to
         // release the write lock cleanly rather than leaving it to an
@@ -6901,26 +6994,26 @@ impl HelmStore {
 
     // ---- Per-session "seen" state ---------------------------------------
 
-    /// The recorded `seen_activity_at` stamp for every key in `ids` that has
-    /// one. An id with no row — never seen, or unknown to this table
-    /// entirely — is simply absent from the map rather than present with a
-    /// placeholder, the same "absence carries meaning" shape
-    /// `SessionRow::seen_activity_at` serializes onto the wire.
+    /// The recorded seen record for every key in `ids` that has one. An id
+    /// with no row — never seen, or unknown to this table entirely — is
+    /// simply absent from the map rather than present with a placeholder,
+    /// the same "absence carries meaning" shape `SessionRow::seen_activity_at`
+    /// serializes onto the wire.
     ///
     /// Read only the caller's paired keys, in SQL batches small enough for
     /// SQLite's variable limit. Listing and detail callers already know the
     /// sessions they will serve; no read needs unrelated viewer metadata.
-    pub async fn seen_activity(
+    pub async fn seen_records(
         &self,
         ids: &[SessionKey],
-    ) -> anyhow::Result<std::collections::HashMap<SessionKey, i64>> {
+    ) -> anyhow::Result<std::collections::HashMap<SessionKey, SeenRecord>> {
         if ids.is_empty() {
             return Ok(std::collections::HashMap::new());
         }
         let conn = self.conn.clone();
         let ids = ids.to_vec();
         tokio::task::spawn_blocking(
-            move || -> anyhow::Result<std::collections::HashMap<SessionKey, i64>> {
+            move || -> anyhow::Result<std::collections::HashMap<SessionKey, SeenRecord>> {
                 let conn = conn.lock();
                 let mut result = std::collections::HashMap::new();
                 for batch in ids.chunks(SESSION_KEY_BATCH) {
@@ -6930,8 +7023,8 @@ impl HelmStore {
                         .join(", ");
                     let mut stmt = conn
                         .prepare(&format!(
-                            "SELECT host_id, session_id, seen_activity_at FROM session_seen \
-                         WHERE (host_id, session_id) IN (VALUES {placeholders})"
+                            "SELECT host_id, session_id, seen_activity_at, seen_marked_at \
+                             FROM session_seen WHERE (host_id, session_id) IN (VALUES {placeholders})"
                         ))
                         .context("preparing the seen-activity query")?;
                     let values = batch.iter().flat_map(|key| {
@@ -6940,11 +7033,14 @@ impl HelmStore {
                             rusqlite::types::Value::Text(key.session_id.clone()),
                         ]
                     });
-                    let rows: Vec<(SessionKey, i64)> = stmt
+                    let rows: Vec<(SessionKey, SeenRecord)> = stmt
                         .query_map(rusqlite::params_from_iter(values), |r| {
                             Ok((
                                 SessionKey::new(r.get(0)?, r.get::<_, String>(1)?),
-                                r.get(2)?,
+                                SeenRecord {
+                                    activity_at: r.get(2)?,
+                                    marked_at: r.get(3)?,
+                                },
                             ))
                         })
                         .context("querying seen-activity rows")?
@@ -6959,35 +7055,68 @@ impl HelmStore {
         .context("seen-activity read task panicked")?
     }
 
-    /// Monotonically upsert `key`'s seen stamp to `activity_at` (a
-    /// manual "mark read", or the automatic mark the session view issues on
-    /// open and on every activity advance), returning whether the stored value
-    /// actually changed. Only [`Self::clear_seen`] moves a stamp downward.
-    ///
-    /// The `WHERE` clause on the `DO UPDATE` is what makes the return value
-    /// meaningful: SQLite only counts a row as touched by
-    /// `Connection::execute` when the update clause's `WHERE` matched, so
-    /// re-marking the SAME stamp that is already stored reports zero rows
-    /// changed rather than one. That is exactly the signal the
-    /// `PUT /api/sessions/{id}/seen` handler needs to honor R-WYVYZ ("A
-    /// seen write bumps the fleet-events revision only when the stored
-    /// value actually changed") — without it, reopening an already-seen
-    /// session with no new activity behind it, or a client retrying a PUT
-    /// whose response it missed, would re-bump the revision for nothing,
-    /// waking every other connected client to redraw a dot that never moved.
+    /// The activity half of [`Self::seen_records`], for tests that pin only
+    /// the recorded stamp.
+    #[cfg(test)]
+    pub async fn seen_activity(
+        &self,
+        ids: &[SessionKey],
+    ) -> anyhow::Result<std::collections::HashMap<SessionKey, i64>> {
+        Ok(self
+            .seen_records(ids)
+            .await?
+            .into_iter()
+            .map(|(key, record)| (key, record.activity_at))
+            .collect())
+    }
+
+    /// Mark `key` seen through `activity_at` now, by the helm's wall clock
+    /// ([`Self::mark_seen_at`]), as a mark on a connected host's session does.
+    /// The route itself goes through [`Self::mark_seen_at`] so a mark on a host
+    /// that is not connected can leave the mark time alone.
+    #[cfg(test)]
     pub async fn mark_seen(&self, key: &SessionKey, activity_at: i64) -> anyhow::Result<bool> {
+        self.mark_seen_at(key, activity_at, Some(helm_now_secs()))
+            .await
+    }
+
+    /// Monotonically upsert `key`'s seen record to `activity_at`, marked at
+    /// `marked_at` (helm Unix seconds, or `None` to keep the stored mark
+    /// time), returning whether the activity stamp changed or the row was
+    /// created. Only [`Self::clear_seen`] moves a record backward.
+    ///
+    /// This serves a manual "mark read" and the automatic marks the desktop
+    /// app sends on opening a session, on its activity advancing while open,
+    /// and on leaving an open running one (R-G6GBH).
+    ///
+    /// The return value is what the `PUT /api/sessions/{id}/seen` handler
+    /// needs to honor R-WYVYZ: reopening an already-seen session with no new
+    /// activity behind it, leaving it, or a client retrying a PUT whose
+    /// response it missed, reports no change, so none of them re-bumps the
+    /// revision and wakes every other connected client to redraw a dot that
+    /// never moved. The mark time still advances on such a write;
+    /// `write_seen_stamp` says why that alone is no reason to wake anyone.
+    pub async fn mark_seen_at(
+        &self,
+        key: &SessionKey,
+        activity_at: i64,
+        marked_at: Option<i64>,
+    ) -> anyhow::Result<bool> {
         let key = key.clone();
         self.conn
             .call(
                 "seen-stamp write task panicked",
                 move |conn: &mut Connection| -> anyhow::Result<bool> {
-                    write_seen_stamp(conn, &key, activity_at)
+                    let tx = conn.transaction()?;
+                    let changed = write_seen_stamp(&tx, &key, activity_at, marked_at)?;
+                    tx.commit()?;
+                    Ok(changed)
                 },
             )
             .await
     }
 
-    /// Delete `key`'s seen stamp — a manual "mark unread", which
+    /// Delete `key`'s seen record, its mark time with it — a manual "mark unread", which
     /// [`SessionInfo::effective_activity`] then reads as unseen because any
     /// recorded activity is newer than no stamp at all. Returns whether a
     /// row actually existed to delete, the clear-direction twin of
@@ -16067,18 +16196,25 @@ mod tests {
         info.last_activity_at = 180;
         assert!(
             !store
-                .unmute_session(&key, Some(150_000), Some((&info).into()))
+                .unmute_session(&key, Some(150_000), Some((&info).into()), Some(190))
                 .await
                 .unwrap()
         );
         assert!(store.seen_activity(&keys).await.unwrap().is_empty());
         assert!(
             store
-                .unmute_session(&key, Some(200_000), Some((&info).into()))
+                .unmute_session(&key, Some(200_000), Some((&info).into()), Some(250))
                 .await
                 .unwrap()
         );
-        assert_eq!(store.seen_activity(&keys).await.unwrap()[&key], 180);
+        assert_eq!(
+            store.seen_records(&keys).await.unwrap()[&key],
+            SeenRecord {
+                activity_at: 180,
+                marked_at: Some(250)
+            },
+            "ending the mute records the helm's time of the end beside the observed stamp"
+        );
         let ended = store.session_mutes(&keys).await.unwrap()[&key];
         assert!(ended.active().is_none());
         assert_eq!(ended.order_hold(170_000), Some(150_000));
@@ -16252,6 +16388,82 @@ mod tests {
                 .unwrap()[&viewer_key(&store, "s-1")],
             300
         );
+    }
+
+    /// Why: the mark time is what keeps activity a supervisor held back and
+    /// published late from reading as new output (R-ZYMSN), so it must only
+    /// move forward whichever window writes last; and a write that moves only
+    /// the mark time must not wake every client (R-WYVYZ), since the app
+    /// leaves a running session with exactly such a write.
+    ///
+    /// Specified: the first mark records the stamp and the mark time and
+    /// reports a change; a repeat of the stamp later advances the mark time
+    /// and reports no change; an earlier mark time or an older stamp moves
+    /// neither backward; a Mark unread removes both, after which an earlier
+    /// mark time is recorded as given. A mark with no mark time (its host was
+    /// not connected) keeps the stored one, and a record it creates has none
+    /// until a later mark supplies it.
+    #[farhelm_testtrace::test]
+    async fn the_seen_mark_time_only_moves_forward_and_alone_is_no_change() {
+        let (_dir, store) = fresh_store().await;
+        let key = viewer_key(&store, "s-1");
+        let record = |activity_at, marked_at| SeenRecord {
+            activity_at,
+            marked_at: Some(marked_at),
+        };
+        let stored = || async {
+            store
+                .seen_records(std::slice::from_ref(&key))
+                .await
+                .unwrap()
+                .get(&key)
+                .copied()
+        };
+
+        assert!(store.mark_seen_at(&key, 100, Some(1_000)).await.unwrap());
+        assert_eq!(stored().await, Some(record(100, 1_000)));
+        assert!(
+            !store.mark_seen_at(&key, 100, Some(1_060)).await.unwrap(),
+            "only the mark time moved: no change to report"
+        );
+        assert_eq!(stored().await, Some(record(100, 1_060)));
+        assert!(!store.mark_seen_at(&key, 100, Some(1_030)).await.unwrap());
+        assert_eq!(
+            stored().await,
+            Some(record(100, 1_060)),
+            "an earlier mark time leaves the later one"
+        );
+        assert!(!store.mark_seen_at(&key, 90, Some(1_100)).await.unwrap());
+        assert_eq!(
+            stored().await,
+            Some(record(100, 1_100)),
+            "an older stamp still advances the mark time"
+        );
+
+        assert!(store.clear_seen(&key).await.unwrap());
+        assert_eq!(
+            stored().await,
+            None,
+            "Mark unread removes the mark time too"
+        );
+        assert!(store.mark_seen_at(&key, 100, Some(500)).await.unwrap());
+        assert_eq!(stored().await, Some(record(100, 500)));
+
+        // A mark on a host that is not connected keeps the stored mark time,
+        // and a record it creates starts without one.
+        assert!(store.mark_seen_at(&key, 110, None).await.unwrap());
+        assert_eq!(stored().await, Some(record(110, 500)));
+        assert!(store.clear_seen(&key).await.unwrap());
+        assert!(store.mark_seen_at(&key, 120, None).await.unwrap());
+        assert_eq!(
+            stored().await,
+            Some(SeenRecord {
+                activity_at: 120,
+                marked_at: None
+            })
+        );
+        assert!(!store.mark_seen_at(&key, 120, Some(600)).await.unwrap());
+        assert_eq!(stored().await, Some(record(120, 600)));
     }
 
     /// The notification marks are shared by every client of the helm, so a
@@ -17758,7 +17970,7 @@ mod tests {
             let tx = conn.transaction().unwrap();
             for key in &keys {
                 tx.execute(
-                    "INSERT INTO session_seen VALUES (?1, ?2, 42)",
+                    "INSERT INTO session_seen (host_id, session_id, seen_activity_at) VALUES (?1, ?2, 42)",
                     rusqlite::params![key.host, key.session_id],
                 )
                 .unwrap();
@@ -18903,6 +19115,76 @@ mod tests {
         drop(store);
         let store = HelmStore::open(&path).await.unwrap();
         assert_eq!(record(&store, container), settled);
+    }
+
+    /// Why: an upgrade must keep every session's seen state (a lost record
+    /// would turn the whole fleet unseen at once) and must not invent a mark
+    /// time it never recorded, which could hide output as seen.
+    ///
+    /// Specified: a database at 109 gains `session_seen.seen_marked_at` with
+    /// every existing record kept and its mark time unset; the result matches
+    /// a fresh database's schema; the next mark fills the time in without
+    /// counting as a change; and replaying the step keeps the stored time.
+    #[farhelm_testtrace::test]
+    async fn schema_110_adds_the_seen_mark_time_to_existing_records_unset() {
+        let (dir, store) = fresh_store().await;
+        let key = viewer_key(&store, "kept");
+        assert!(store.mark_seen_at(&key, 123, Some(1_000)).await.unwrap());
+        let fresh_schema = schema_objects(&store.conn.lock());
+        store
+            .conn
+            .lock()
+            .execute_batch(
+                "ALTER TABLE session_seen DROP COLUMN seen_marked_at; PRAGMA user_version = 109;",
+            )
+            .unwrap();
+        assert!(
+            store
+                .conn
+                .lock()
+                .prepare("SELECT seen_marked_at FROM session_seen")
+                .is_err(),
+            "premise: the rewound table has no mark time column"
+        );
+        drop(store);
+
+        let path = dir.path().join("helm.db");
+        let store = HelmStore::open(&path).await.unwrap();
+        assert_eq!(store.schema_version, SCHEMA_VERSION);
+        assert_eq!(schema_objects(&store.conn.lock()), fresh_schema);
+        let stored = |store: &HelmStore| {
+            store
+                .conn
+                .lock()
+                .query_row(
+                    "SELECT seen_activity_at, seen_marked_at FROM session_seen \
+                     WHERE host_id = ?1 AND session_id = ?2",
+                    rusqlite::params![key.host, key.session_id],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?)),
+                )
+                .unwrap()
+        };
+        assert_eq!(stored(&store), (123, None));
+        assert!(
+            !store.mark_seen_at(&key, 123, Some(2_000)).await.unwrap(),
+            "filling in the mark time is no change a client draws"
+        );
+        assert_eq!(stored(&store), (123, Some(2_000)));
+
+        store
+            .conn
+            .lock()
+            .execute_batch("PRAGMA user_version = 109;")
+            .unwrap();
+        drop(store);
+        let store = HelmStore::open(&path).await.unwrap();
+        assert_eq!(store.schema_version, SCHEMA_VERSION);
+        assert_eq!(
+            stored(&store),
+            (123, Some(2_000)),
+            "replaying the step keeps the record"
+        );
+        assert_eq!(schema_objects(&store.conn.lock()), fresh_schema);
     }
 
     /// A late save must leave adoption's reset intact. Even a save from

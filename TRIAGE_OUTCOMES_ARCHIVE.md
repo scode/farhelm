@@ -53801,3 +53801,34 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: change `nntmtvtzoxvu` on `plan/permission-request-integrity/09-keep-old-commands-out`,
   [#5426](https://github.com/scode/farhelm/pull/5426/changes).
+
+## trailing-activity-hold-marks-watched-unseen.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in current code on main (04a8d5a6). In
+  `crates/farhelm-supervisor/src/service/ticker.rs:1587-1593, 1744-1793`, working-session activity crossings past the
+  one-minute quantum are stored in `held_activity_at` and not written to `last_activity_at` until either a hinting
+  transition (such as working -> idle via `publish_held_activity`), session exit (`publish_held_for_ended`), or the
+  once-per-quantum fleet flush (`flush_held_activity`). Meanwhile, all three seen-marking paths record the currently
+  published `last_activity_at`: automatic open-session marking
+  (`crates/gui/farhelm-gui/src/session_list/selection.rs:279-300`), manual Mark read
+  (`crates/gui/farhelm-gui/src/session_list/seen.rs:101-110`), and mute expiry/unmute
+  (`crates/farhelm-helm/src/session_mute.rs:29-55`). When a session has worked past a quantum without flushing, any seen
+  mark taken before the idle sample or flush records the older published stamp P; once idle or the flush publishes the
+  held stamp F > P, `R-ZYMSN` turns the row unseen (blue) for output that predates the mark. This contradicts `R-QCJP5`
+  ("only subsequent activity can make it unseen again") and is not covered by `R-88N50`'s accepted gap (which only
+  accepts working-row age lag and states the unseen dot is not delayed). Real-world hit frequency depends on fleet size
+  and timing (unverified).
+- Decision: Accepted Q1 per-item recommendation (`fix code`: False unread dots directly undermine the signal users rely
+  on to spot sessions needing attention and clearly break the unmute rule, so fixing the behavior while keeping
+  fleet-wide batching intact is worthwhile; the choice of mechanism needs maintainer sign-off.) on the 2026-12-12 triage
+  page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Prevent held activity timestamps from turning an already-watched, manually marked-read, or newly
+  unmuted session back into unseen (blue) when published later, while preserving the once-per-minute fleet-wide batching
+  for steady working drift (`R-3YG7J`) and respecting `R-ZYMSN` and `R-QCJP5`. Add regression tests covering switching
+  away after watching output finish, manual Mark read on a working session, and mute expiry while held activity is
+  pending. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
+  explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `xtzqkqonlyvkkroymtprltoywvmmoyzz`, bookmark
+  `plan/notifications-and-activity-status/01-activity-hold-marks-watched`,
+  [#5427](https://github.com/scode/farhelm/pull/5427/changes).

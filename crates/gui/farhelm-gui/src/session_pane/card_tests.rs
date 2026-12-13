@@ -316,7 +316,8 @@ fn a_direct_agents_recovery_card_points_to_restart_with_before_replace(cx: &mut 
 /// leaving it changes nothing; the card's other tests drain what opening sends without looking at it. Specified: with
 /// an interrupted a open at startup, the window has sent no Restart, Replace, Stop or Delete; opening b and then a
 /// again each send exactly what any open of a seen session sends, its `last_selected` preference and the session query
-/// naming it, and nothing else; b's one stream opens and none for a, and a is on its card again.
+/// naming it, and nothing else, besides the seen mark for leaving the running b on the way back (R-G6GBH's on-leave
+/// refresh; leaving the interrupted a sends none); b's one stream opens and none for a, and a is on its card again.
 #[gpui::test]
 fn opening_and_leaving_an_interrupted_session_asks_the_helm_for_nothing(cx: &mut TestAppContext) {
     /// Every command the window sent since the last call, as (method, path, body), each answered with success so
@@ -353,25 +354,34 @@ fn opening_and_leaving_an_interrupted_session_asks_the_helm_for_nothing(cx: &mut
         .collect();
     assert_eq!(changes, Vec::<String>::new(), "opening a at startup");
 
-    for (row, opened) in [("session-row-b", "b"), ("session-row-a", "a")] {
+    for (row, opened, left) in [
+        ("session-row-b", "b", None),
+        ("session-row-a", "a", Some("b")),
+    ] {
         test_support::click(main.cx, row);
         assert_eq!(selected(main.cx).as_deref(), Some(opened), "the premise");
         let sent: Vec<(String, Value)> = everything(&mut main.helm)
             .into_iter()
             .map(|(_, path, body)| (path, body))
             .collect();
+        let mut expected = vec![
+            (
+                "/api/preferences".to_owned(),
+                json!({ "last_selected": opened }),
+            ),
+            (
+                farhelm_proto::ui_channel::SESSION_QUERY_PATH.to_owned(),
+                json!({ "selected": opened }),
+            ),
+        ];
+        expected.extend(left.map(|left| {
+            (
+                format!("/api/sessions/{left}/seen"),
+                json!({ "seen_activity_at": 100 }),
+            )
+        }));
         assert_eq!(
-            sent,
-            [
-                (
-                    "/api/preferences".to_owned(),
-                    json!({ "last_selected": opened })
-                ),
-                (
-                    farhelm_proto::ui_channel::SESSION_QUERY_PATH.to_owned(),
-                    json!({ "selected": opened })
-                ),
-            ],
+            sent, expected,
             "opening {opened} sends only the open itself"
         );
     }

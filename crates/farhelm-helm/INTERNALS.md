@@ -34,7 +34,8 @@ path.
 
 - R-VZZNA: When a shared `do_*` handler function changes behavior, check the supervisor relay path that also calls it.
 - R-3FF5Q: Every mutation of a pushed collection bumps the fleet feed at its shared mutation boundary, including
-  agent-relay writes and supervisor updates.
+  agent-relay writes and supervisor updates; the one exception is a seen write that only advances the mark time
+  (R-WYVYZ).
 - R-JDYE1: Changes to GUI reset and retry handling keep the helm's idempotency that the command line or agents use (for
   example the launch idempotency keys).
 
@@ -101,6 +102,9 @@ enforced_by: review
 
 The bump happens at the mutation's shared boundary, so the UI channel's projection runs whoever made the change: a REST
 route, an agent-relay write or a supervisor update.
+
+Exception: a seen write that only advances `seen_marked_at` changes a served row field without a bump (R-WYVYZ says
+why). The next bump for any other reason serves it, and the UI channel re-diffs before each reply.
 
 enforced_by: test:crates/farhelm-helm/src/feed.rs::registry_shape_changes_invalidate_and_no_op_reconciles_do_not,
 test:crates/farhelm-helm/src/feed.rs::a_status_flip_on_a_host_bumps_the_revision,

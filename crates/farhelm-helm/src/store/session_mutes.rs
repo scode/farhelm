@@ -147,16 +147,22 @@ impl HelmStore {
             .await
     }
 
-    /// End one mute and advance the seen stamp in the same transaction.
-    /// A timed end must match the deadline it sampled, so an intervening
-    /// unmute followed by another mute keeps the newer choice. Without a
-    /// readable observation (e.g. an identity-less host went away), the
-    /// saved order key is the last evidence available and the seen stamp stays.
+    /// End one mute and advance the seen record in the same transaction:
+    /// its activity stamp to the observation's and its mark time to
+    /// `marked_at` (the helm's Unix seconds when the mute ended, R-5PHKR; `None`
+    /// keeps the stored mark time, for a host that is not connected), so
+    /// held activity from before the unmute published later still reads as
+    /// seen (R-QCJP5). A timed end must match the deadline it sampled, so an
+    /// intervening unmute followed by another mute keeps the newer choice.
+    /// Without a readable observation (e.g. an identity-less host went away),
+    /// the saved order key is the last evidence available and the seen
+    /// record stays.
     pub(crate) async fn unmute_session(
         &self,
         key: &SessionKey,
         deadline: Option<i64>,
         live: Option<MuteObservation>,
+        marked_at: Option<i64>,
     ) -> anyhow::Result<bool> {
         let key = key.clone();
         self.conn
@@ -178,7 +184,7 @@ impl HelmStore {
                         ],
                     )? != 0;
                     if changed && let Some(observation) = observation {
-                        write_seen_stamp(&tx, &key, observation.activity)?;
+                        write_seen_stamp(&tx, &key, observation.activity, marked_at)?;
                     }
                     tx.commit()?;
                     Ok(changed)

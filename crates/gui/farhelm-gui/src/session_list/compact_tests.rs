@@ -263,7 +263,8 @@ fn each_ended_status_draws_its_own_mark_named_and_helped_by_its_full_wording(
 /// R-EFWC2: "Ended-state icons do not have the live dot's mark-read action." The ended mark sits where the live dot
 /// sits, so a dot's toggle carried over to it would mark the session read or unread behind the user's back. Specified,
 /// in compact mode, over an exited row already seen (so opening it is due no seen mark): its ended mark takes no click
-/// of its own, and a click on it opens the session, as a click anywhere else on the row does, and sends no seen request.
+/// of its own, and a click on it opens the session, as a click anywhere else on the row does, and sends no seen request
+/// for it. (Leaving the running row `a` sends `a`'s own on-leave mark, which this test does not judge.)
 #[gpui::test]
 fn a_click_on_an_ended_mark_opens_the_session_and_marks_nothing(cx: &mut TestAppContext) {
     let rows = [quiet("a"), quiet("exit").status(exited(json!(17)))];
@@ -278,9 +279,9 @@ fn a_click_on_an_ended_mark_opens_the_session_and_marks_nothing(cx: &mut TestApp
     assert_eq!(selected(cx).as_deref(), Some("exit"));
     let seen: Vec<_> = sent(&mut fake)
         .into_iter()
-        .filter(|(path, _)| path.ends_with("/seen"))
+        .filter(|(path, _)| path == "/api/sessions/exit/seen")
         .collect();
-    assert_eq!(seen, [], "no seen request");
+    assert_eq!(seen, [], "no seen request for the ended session");
 }
 
 // ---- The stale clock and the row's own words ------------------------------------------------------------------------

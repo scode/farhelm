@@ -404,6 +404,63 @@ fn a_manual_unread_of_the_open_session_sticks_until_the_user_returns_or_output_a
     );
 }
 
+/// R-91S3P meets R-G6GBH's on-leave refresh: until the helm answers a Mark unread, the row still shows the session as
+/// seen, so leaving the running session at that moment would send a leave mark that the helm could apply after the
+/// clear, silently undoing the user's Mark unread. Specified, with running a open and seen: Mark unread from a's menu
+/// sends `null`; switching to b while that request is still unanswered sends b's visit and the query naming it, and no
+/// seen mark for a.
+#[gpui::test]
+fn leaving_a_running_session_while_its_mark_unread_is_in_flight_sends_no_leave_mark(
+    cx: &mut TestAppContext,
+) {
+    let rows = [(session("a"), 0), (idle("b"), 0)];
+    let (mut fake, cx) = open_main(cx, snapshot(&rows, false));
+    assert_eq!(selected(cx).as_deref(), Some("a"), "the premise: a is open");
+    answered(&mut fake);
+
+    // Nothing is answered until the end: the fake helm answers ordered writes only in the order they were sent, and
+    // a's Mark unread must stay unanswered while the user switches away.
+    let unanswered = |fake: &mut FakeHelm| {
+        fake.commands()
+            .into_iter()
+            .map(|command| {
+                let sent = (
+                    command.method,
+                    command.path.clone(),
+                    command.body.clone().unwrap_or_default(),
+                );
+                (command.id, sent)
+            })
+            .collect::<Vec<_>>()
+    };
+    toggle_from_menu(cx, "session-menu-a");
+    let unread = unanswered(&mut fake);
+    assert_eq!(
+        unread
+            .iter()
+            .map(|(_, sent)| sent.clone())
+            .collect::<Vec<_>>(),
+        [seen_put("a", Value::Null)],
+        "the premise: a's Mark unread is sent and left unanswered"
+    );
+
+    test_support::click(cx, "session-row-b");
+    assert_eq!(selected(cx).as_deref(), Some("b"));
+    let opening = unanswered(&mut fake);
+    assert_eq!(
+        opening
+            .iter()
+            .map(|(_, sent)| sent.clone())
+            .collect::<Vec<_>>(),
+        [remembered("b"), named("b")],
+        "no leave mark for a while its Mark unread is in flight"
+    );
+    for (id, _) in unread.into_iter().chain(opening) {
+        fake.reply(id, 200, Some(json!({})));
+    }
+    test_support::settle(cx);
+}
+
 /// The M1 follow-up: a listing that hides the open session (the helm's cap cut it) must not make the seen memory
 /// forget it, or its return to the list reads as a new opening and marks it seen, undoing a manual Mark unread of a
 /// session the user never left. The memory must still notice output that arrived while it was hidden. The cut listing
