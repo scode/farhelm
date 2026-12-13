@@ -2,5 +2,4 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`records-tool-fixes`](reports/records-tool-fixes.report.md) landed 2026-12-13 in #5409, #5410, #5412, #5413, #5415, #5416: Harden the agent records tool (Git floor, askpass, redaction, symlinks)
 - [`agent-run-cleanup`](reports/agent-run-cleanup.report.md) landed 2026-12-13 in #5355, #5362, #5374, #5388, #5391, #5401, #5407: Find and stop the right agent processes
