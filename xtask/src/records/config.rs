@@ -113,7 +113,7 @@ pub fn load(path: &Path, home: Option<&Path>) -> Result<Config, Failure> {
 /// Parses and validates config text; `home` is what `~` expands to.
 pub fn parse(text: &str, home: Option<&Path>) -> Result<Config, Failure> {
     let raw: RawConfig =
-        toml::from_str(text).map_err(|e| Failure::failed(e.to_string().trim_end().to_string()))?;
+        toml::from_str(text).map_err(|e| Failure::failed(toml_error_message(text, &e)))?;
     if raw.remote.trim().is_empty() {
         return Err(Failure::failed("`remote` is empty"));
     }
@@ -162,8 +162,54 @@ pub fn parse(text: &str, home: Option<&Path>) -> Result<Config, Failure> {
     })
 }
 
+/// A TOML error as the parser's own message plus a 1-based line and column, without the source line.
+///
+/// The parser's `Display` quotes the offending line of the config, and that line can be the `remote` URL or the
+/// `account_id`, which no failure message may carry (module docs of `records`): such messages end up in logs and
+/// reports. The position is enough to find the mistake in a file the operator has open anyway. The parser's message
+/// quotes no source text except in serde's type and value errors (`invalid type: integer `9876543`, expected a
+/// string`, `invalid type: string "...", expected a sequence`), so `without_unexpected_value` drops the value from
+/// those. Key names do stay in an unknown-field message: that is what makes a typo findable, and a key is not one of
+/// the configured values.
+fn toml_error_message(text: &str, error: &toml::de::Error) -> String {
+    let message = without_unexpected_value(error.message().trim_end());
+    match error.span() {
+        Some(span) => {
+            // A span from the parser lands on a character boundary; the search only guards against a panic if not.
+            let start = (0..=span.start.min(text.len()))
+                .rev()
+                .find(|&i| text.is_char_boundary(i))
+                .unwrap_or(0);
+            let before = &text[..start];
+            let line = before.matches('\n').count() + 1;
+            let column = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+            format!("line {line}, column {column}: {message}")
+        }
+        None => message.to_string(),
+    }
+}
+
+/// A serde `invalid type: <kind> <value>, expected <what>` (or `invalid value: ...`) as `<kind>, expected <what>`.
+///
+/// serde shows the value it got after its kind, in backticks for most kinds and in double quotes for a string, and that
+/// value is config text. The expected part comes from the config's own types, so it is safe; it is found from the end,
+/// because a string value may itself contain ", expected ". Any other message is returned unchanged.
+fn without_unexpected_value(message: &str) -> String {
+    for prefix in ["invalid type: ", "invalid value: "] {
+        if let Some(rest) = message.strip_prefix(prefix) {
+            let Some((unexpected, expected)) = rest.rsplit_once(", expected ") else {
+                return prefix.trim_end().to_string();
+            };
+            let kind = unexpected.split(['`', '"']).next().unwrap_or("").trim();
+            return format!("{prefix}{kind}, expected {expected}");
+        }
+    }
+    message.to_string()
+}
+
 /// Validates `[artifacts]`. The three names go into a URL path, so they are restricted to characters that need no
-/// escaping there.
+/// escaping there. A rejected value is named by its key only: `account_id` is one of the values failure messages never
+/// quote.
 fn artifacts(raw: RawArtifacts, home: Option<&Path>) -> Result<Artifacts, Failure> {
     for (key, value) in [
         ("account_id", &raw.account_id),
@@ -176,7 +222,7 @@ fn artifacts(raw: RawArtifacts, home: Option<&Path>) -> Result<Artifacts, Failur
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
         if !ok || value.starts_with('.') {
             return Err(Failure::failed(format!(
-                "[artifacts] {key} `{value}` must be letters, digits, `-`, `_` or `.`"
+                "[artifacts] {key} must be letters, digits, `-`, `_` or `.` (and not start with `.`)"
             )));
         }
     }
@@ -219,9 +265,13 @@ fn expand(value: &str, home: Option<&Path>, key: &str) -> Result<PathBuf, Failur
 }
 
 /// `remote` may be a URL or a local path; only a local path starting with `~` is expanded.
+///
+/// `expand`'s refusals quote the value they refuse, which here is the remote itself, so they are redacted like every
+/// other failure that could name it.
 fn expand_remote(value: &str, home: Option<&Path>) -> Result<String, Failure> {
     if value.starts_with('~') {
-        Ok(expand(value, home, "remote")?
+        Ok(expand(value, home, "remote")
+            .map_err(|f| f.redact_remote(value))?
             .to_string_lossy()
             .into_owned())
     } else {
@@ -435,6 +485,93 @@ mod tests {
         for (text, expected) in cases {
             let message = parse_err(&text);
             assert!(message.contains(expected), "{text:?}: {message}");
+        }
+    }
+
+    /// A config the parser rejects is reported by line, column and the parser's own message, never by quoting the line:
+    /// the remote URL and the Cloudflare account id are exactly what a mistyped line holds, and failure messages end up
+    /// in logs and reports. Covers a syntax error on the `remote` line, an unknown key beside the account id, a
+    /// duplicated `account_id`, values of the wrong type (which serde would otherwise quote, in backticks or in double
+    /// quotes; one case per kind of scalar a mistyped id could be), an `account_id` the validation refuses, and a
+    /// remote starting with `~` that the path expansion refuses.
+    #[test]
+    fn config_errors_never_quote_the_remote_or_the_account_id() {
+        let remote = "https://acct5ec2e7.artifacts.example.invalid/git/records/agent-records.git";
+        let account = "acct5ec2e7";
+        let numeric_account = "9876";
+        let artifacts = |body: &str| {
+            format!(
+                "remote = \"/r.git\"\n[artifacts]\n{body}namespace = \"n\"\nrepo = \"r\"\napi_token_file = \"/t\"\n"
+            )
+        };
+        let cases = [
+            (format!("remote = \"{remote}\n"), "line 1, column"),
+            (format!("remote = \"{remote}\" junk\n"), "line 1, column"),
+            (
+                artifacts(&format!("account_idd = \"{account}\"\n")),
+                "unknown field",
+            ),
+            (
+                artifacts(&format!(
+                    "account_id = \"{account}\"\naccount_id = \"{account}\"\n"
+                )),
+                "line 4, column",
+            ),
+            (
+                artifacts(&format!("account_id = [\"{account}\"]\n")),
+                "line 3, column",
+            ),
+            (
+                artifacts(&format!("account_id = \"{account}/x\"\n")),
+                "[artifacts] account_id must be",
+            ),
+            (
+                artifacts("account_id = 9876543\n"),
+                "line 3, column 14: invalid type: integer, expected a string",
+            ),
+            (
+                artifacts("account_id = true\n"),
+                "line 3, column 14: invalid type: boolean, expected a string",
+            ),
+            (
+                artifacts("account_id = 9876.543\n"),
+                "line 3, column 14: invalid type: floating point, expected a string",
+            ),
+            (
+                format!("remote = \"~{account}/records.git\"\n"),
+                "`remote`: only ~ and ~/... are understood, not `<records remote>`",
+            ),
+            (
+                format!("remote = \"/r.git\"\nslot = \"{account}, expected x\"\n"),
+                "line 2, column 8: invalid type: string, expected a sequence",
+            ),
+            (
+                format!("remote = \"/r.git\"\nartifacts = \"{remote}\"\n"),
+                "line 2, column 13: invalid type: string, expected struct RawArtifacts",
+            ),
+        ];
+        for (text, expected) in cases {
+            // Premise: where the parser itself rejects the text, its own `Display` does quote one of the values, so a
+            // pass below shows the redaction and not a case that never leaked.
+            if let Err(raw) = toml::from_str::<RawConfig>(&text) {
+                let raw = raw.to_string();
+                assert!(
+                    [account, numeric_account, "true", "artifacts.example"]
+                        .iter()
+                        .any(|value| raw.contains(value)),
+                    "{text:?} would not leak anyway: {raw}"
+                );
+            }
+            let message = parse_err(&text);
+            assert!(message.contains(expected), "{text:?}: {message}");
+            assert!(
+                !message.contains(account) && !message.contains(numeric_account),
+                "{text:?} quoted the account id: {message}"
+            );
+            assert!(
+                !message.contains("artifacts.example"),
+                "{text:?} quoted the remote: {message}"
+            );
         }
     }
 
