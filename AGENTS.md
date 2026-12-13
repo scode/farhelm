@@ -255,9 +255,9 @@ widen only when the narrow run will not reproduce; read `.agents/narrow-tests.md
 The CI workflow runs ONLY on demand: it has no push or pull-request trigger (removed 2026-09-12), so neither a PR, a
 `gh pr ready`, nor a merge to main starts a run. PRs are still opened as drafts and marked ready when the user asks to
 publish them, or as part of landing them, never on the agent's own initiative. Landing is authorized where a flow's own
-file says so: plan landing, approved planning PRs, abandoned-plan source updates, release fix forward, the stable
-release's changelog and finalization PRs, its screenshot PR after the maintainer confirms the release is good and going
-out, a stable re-cut's changelog PR, an RC's announcements PR, run-all-tests fixes, the todo flow.
+file says so: plan landing, approved planning PRs, plan-review follow-ups and abandoned-plan source updates, release fix
+forward, stable changelog/finalization PRs, its screenshot PR once the maintainer confirms release, stable re-cut
+changelog PRs, RC announcements PRs, run-all-tests fixes, the todo flow.
 
 - Before choosing validation, running any runtime test (Rust, JS, installer, provisioning), creating or updating a PR,
   merging one, or reporting a change to the repository's files as done, read `.agents/validation.md` and
