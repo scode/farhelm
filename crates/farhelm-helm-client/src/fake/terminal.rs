@@ -1064,6 +1064,7 @@ mod tests {
         let (mut fake, handle, mut events) = FakeDirectAgent::open(&attach);
         let snapshot = DirectAgentOutput::Snapshot(DirectAgentSnapshot {
             phase: DirectAgentPhase::Ready,
+            run: farhelm_proto::FailedRun::Unknown,
             meta: Default::default(),
             plan: Vec::new(),
             turn: None,

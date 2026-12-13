@@ -28,6 +28,7 @@ fn agent_attach(session: &str) -> DirectAgentAttach {
 fn snapshot(reply: &str) -> DirectAgentOutput {
     DirectAgentOutput::Snapshot(DirectAgentSnapshot {
         phase: DirectAgentPhase::Ready,
+        run: farhelm_proto::FailedRun::Unknown,
         meta: SessionMeta::default(),
         plan: Vec::new(),
         turn: None,

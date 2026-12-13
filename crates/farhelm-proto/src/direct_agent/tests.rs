@@ -162,6 +162,7 @@ fn live_only_events() -> Vec<DirectAgentOutput> {
 fn snapshot() -> DirectAgentOutput {
     DirectAgentOutput::Snapshot(DirectAgentSnapshot {
         phase: DirectAgentPhase::Ready,
+        run: FailedRun::Id([0x5a; 16]),
         meta: meta(),
         plan: vec![PlanEntry {
             content: "Fix the build".into(),
@@ -427,6 +428,7 @@ fn the_phase_is_pinned_and_required() {
     }
     let snapshot = DirectAgentOutput::Snapshot(DirectAgentSnapshot {
         phase: DirectAgentPhase::Starting,
+        run: FailedRun::Unknown,
         meta: SessionMeta::default(),
         plan: vec![],
         turn: None,
@@ -437,9 +439,49 @@ fn the_phase_is_pinned_and_required() {
     });
     assert_eq!(
         String::from_utf8(snapshot.encode().unwrap()).unwrap(),
-        r#"{"t":"snapshot","phase":"starting","meta":{}}"#
+        r#"{"t":"snapshot","phase":"starting","run":"unknown","meta":{}}"#
     );
-    assert!(DirectAgentOutput::decode(br#"{"t":"snapshot","meta":{}}"#).is_err());
+    assert!(DirectAgentOutput::decode(br#"{"t":"snapshot","run":"unknown","meta":{}}"#).is_err());
+}
+
+/// The run a snapshot shows is pinned on the wire and required.
+///
+/// Why: a viewer sends the prompts waiting in it only to the run they were typed for (R-6A50T, R-A70GF), and the run
+/// is the one thing that tells a reattachment from a replacement once the transcript no longer shows a Restart
+/// separator. A snapshot that decoded without one would leave the viewer to guess, and the guess that keeps the queue
+/// is the one that sends it to the wrong run. The run joined the stream with protocol 105.
+///
+/// Specified: the run encodes as a `run` field holding the same scalar a direct Error carries (32 lowercase hex digits,
+/// or `unknown`) and decodes back to the same value; a snapshot without the field, or with any other string, is
+/// refused at decode.
+#[test]
+fn the_snapshot_run_is_pinned_and_required() {
+    let run = FailedRun::Id(std::array::from_fn(|i| i as u8));
+    let snapshot = DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        phase: DirectAgentPhase::Ready,
+        run,
+        meta: SessionMeta::default(),
+        plan: vec![],
+        turn: None,
+        pending_permissions: vec![],
+        queued_prompts: vec![],
+        transcript: vec![],
+        earlier_omitted: false,
+    });
+    let wire =
+        r#"{"t":"snapshot","phase":"ready","run":"000102030405060708090a0b0c0d0e0f","meta":{}}"#;
+    assert_eq!(String::from_utf8(snapshot.encode().unwrap()).unwrap(), wire);
+    assert_eq!(
+        DirectAgentOutput::decode(wire.as_bytes()).unwrap(),
+        snapshot
+    );
+    assert!(DirectAgentOutput::decode(br#"{"t":"snapshot","phase":"ready","meta":{}}"#).is_err());
+    assert!(
+        DirectAgentOutput::decode(
+            br#"{"t":"snapshot","phase":"ready","run":"restart-2","meta":{}}"#
+        )
+        .is_err()
+    );
 }
 
 /// An unknown field is tolerated, as the grid stream tolerates one.

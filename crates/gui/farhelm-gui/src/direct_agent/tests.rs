@@ -22,6 +22,7 @@ use farhelm_helm_client::fake::terminal::{FakeDirectAgent, FakeDirectAgentReques
 use farhelm_helm_client::fake::transfers::{FakeAnswer, FakeTransfer, FakeTransfers};
 use farhelm_helm_client::terminal::AttachmentLease;
 use farhelm_helm_client::{TransferError, UploadSource};
+use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
     ActiveTurn, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DirectAgentInput,
     DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, ModeInfo, NoticeKind,
@@ -40,7 +41,7 @@ use super::view::{
     ASK_BAR_ID, ASK_DETAILS_ID, ASK_GUARD, ATTACHMENT_NOTE_ID, CLEAR_REFUSAL_ID,
     CLOSED_UNSENT_TEXT, COMPOSER_ID, DISCARD_ID, ENDED_ID, EXP_ID, FAILED_TEXT, HEADER_CONNECTING,
     HEADER_FAILED, HEADER_LOST, HEADER_READY, HEADER_STARTING, LOST_TEXT, NOT_READY_TEXT, NOTE_ID,
-    READY_TEXT, UNCERTAIN_ID, UNSENT_TEXT, VIEW_ID, elapsed,
+    READY_TEXT, REPLACED_UNSENT_TEXT, UNCERTAIN_ID, UNSENT_TEXT, VIEW_ID, elapsed,
 };
 use super::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
 use crate::session::Connection;
@@ -187,6 +188,10 @@ fn harness(cx: &mut TestAppContext) -> Harness<'_> {
     }
 }
 
+/// The run every fixture snapshot names unless a test replaces it ([`of_run`]): one run throughout, so each reattach
+/// is an ordinary one to the same run.
+const RUN: FailedRun = FailedRun::Id([7; 16]);
+
 /// A snapshot holding `transcript`, with `turn` running and `asks` waiting.
 fn snapshot(
     transcript: Vec<DirectAgentOutput>,
@@ -195,6 +200,7 @@ fn snapshot(
 ) -> DirectAgentOutput {
     DirectAgentOutput::Snapshot(DirectAgentSnapshot {
         phase: DirectAgentPhase::Ready,
+        run: RUN,
         meta: SessionMeta::default(),
         plan: Vec::new(),
         turn,
@@ -6685,6 +6691,15 @@ fn a_hidden_agent_clear_never_runs_the_builtin() {
 
 // ---- Startup, the ready cue and a closed agent ---------------------------------------------------------------------
 
+/// `snapshot` naming `run` as the run it shows, as a replacement's snapshot (or one that cannot name its run) does.
+fn of_run(run: FailedRun, snapshot: DirectAgentOutput) -> DirectAgentOutput {
+    let DirectAgentOutput::Snapshot(mut snapshot) = snapshot else {
+        panic!("of_run() takes a snapshot");
+    };
+    snapshot.run = run;
+    DirectAgentOutput::Snapshot(snapshot)
+}
+
 /// `snapshot` with the agent in `phase`, as a snapshot taken while it starts, failed or lost its stream says.
 fn in_phase(phase: DirectAgentPhase, snapshot: DirectAgentOutput) -> DirectAgentOutput {
     let DirectAgentOutput::Snapshot(mut snapshot) = snapshot else {
@@ -7083,6 +7098,283 @@ fn a_lost_connection_drops_a_prompt_on_its_way_instead_of_handing_it_back(cx: &m
         "not put back"
     );
     assert!(h.sent().is_empty(), "nothing is resent");
+}
+
+// ---- The run the queue belongs to ----------------------------------------------------------------------------------
+
+/// Why: R-ATSYP and R-A70GF. Prompts and attachments waiting in the app were typed for one run of the agent. A
+/// Restart (or a Restart with another conversation, possibly under other permissions) replaces that run while the
+/// view reattaches, and the replacement's snapshot need not show a Restart separator: a carried transcript, a load's
+/// replay or a trim can each hide it. Sending the queue there would hand instructions and file paths to a run the user
+/// never addressed. The run the snapshot names is the evidence; the transcript is not.
+///
+/// Spec: with the agent starting, `first` and `second` queued and `keep me` typed in the editor, the link drops and
+/// the reattach's ready snapshot names another run and holds no Restart separator. Nothing is sent, now or after a
+/// further frame; the queue is empty; the note names `first` after the replacement's words; the draft stays.
+#[gpui::test]
+fn a_replacement_run_drops_the_waiting_queue_with_a_note_even_without_a_separator(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    h.submit("first");
+    h.submit("second");
+    h.cx.simulate_input("keep me");
+    settle(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.queued()),
+        ["first", "second"],
+        "the premise: both prompts wait for the agent to be ready"
+    );
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(of_run(
+        FailedRun::Id([8; 16]),
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    assert!(
+        h.read(|view, _| view.is_live()),
+        "the premise: the reattach went live"
+    );
+    assert!(h.sent().is_empty(), "nothing goes to the replacement");
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == &format!("{REPLACED_UNSENT_TEXT}first")),
+        "{labels:?}"
+    );
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("keep me".into()));
+    test_support::redraw(h.cx);
+    assert!(h.sent().is_empty(), "nor after a further frame");
+}
+
+/// Why: R-A70GF. A prompt on its way when the link dropped is normally settled against the next snapshot and, when
+/// neither delivered nor held, put back in the editor with a note saying the connection dropped. When the next
+/// snapshot is another run's, that note would invite the user to send it again without saying it would reach a
+/// different run; and the note naming the queue behind it would be replaced by the put-back one.
+///
+/// Spec: with a ready agent, `deploy it` sent and `then test` queued behind a running turn, the link drops; the
+/// reattach's snapshot names another run and holds neither prompt. Nothing is sent, the editor stays empty, the queue
+/// is empty, and the note names `deploy it` after the replacement's words, with no put-back note.
+#[gpui::test]
+fn a_replacement_run_drops_a_cut_off_prompt_rather_than_putting_it_back(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("deploy it");
+    h.submit("then test");
+    assert_eq!(h.sent(), [send_prompt("deploy it")]);
+    assert_eq!(h.read(|view, _| view.queued()), ["then test"]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(of_run(
+        FailedRun::Id([8; 16]),
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+    ));
+    assert!(
+        h.read(|view, _| view.is_live()),
+        "the premise: the reattach went live"
+    );
+    assert!(h.sent().is_empty(), "nothing goes to the replacement");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == &format!("{REPLACED_UNSENT_TEXT}deploy it")),
+        "{labels:?}"
+    );
+    assert!(
+        !labels.iter().any(|label| label == UNSENT_TEXT),
+        "{labels:?}"
+    );
+}
+
+/// Why: R-A70GF. A prompt an ordinary reattach settled as unknown waits for the next draw to be put back in the
+/// editor, and no draw comes while the pane is not shown. A replacement in that window must not let the put-back
+/// note, which invites sending it again, stand in for the note that the agent restarted.
+///
+/// Spec: with a ready agent and the pane not shown, `deploy it` is sent and the link drops; a reattach to the same run
+/// lacks it (so it waits to be put back), the link drops again, and the next reattach names another run. Shown again:
+/// the editor is empty, nothing was sent, and the note names `deploy it` after the replacement's words, with no
+/// put-back note.
+#[gpui::test]
+fn a_replacement_run_drops_a_prompt_still_waiting_to_be_put_back(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("deploy it");
+    assert_eq!(h.sent(), [send_prompt("deploy it")]);
+    h.show(false);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.fake().attach();
+    h.fake().output(snapshot(Vec::new(), None, Vec::new()));
+    h.fake().replay_complete();
+    settle(h.cx);
+    assert!(
+        h.read(|view, _| view.is_live()),
+        "the premise: the same-run reattach went live"
+    );
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).unwrap_or_default(),
+        "",
+        "the premise: no draw has put the prompt back yet"
+    );
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.fake().attach();
+    h.fake().output(of_run(
+        FailedRun::Id([8; 16]),
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.fake().replay_complete();
+    settle(h.cx);
+    h.show(true);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).unwrap_or_default(),
+        "",
+        "nothing put back"
+    );
+    assert!(h.sent().is_empty(), "nothing goes to the replacement");
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == &format!("{REPLACED_UNSENT_TEXT}deploy it")),
+        "{labels:?}"
+    );
+    assert!(
+        !labels.iter().any(|label| label == UNSENT_TEXT),
+        "{labels:?}"
+    );
+}
+
+/// Why: R-A70GF. A replacement that has already lost its session takes no prompt either, and the closed run's own
+/// note would say the agent "cannot take prompts", hiding that the prompts were typed for the run before it. The
+/// replacement is what lost them.
+///
+/// Spec: with the agent starting and `first` queued, the link drops and the reattach's snapshot names another run whose
+/// session was lost. Nothing is sent, the queue is empty and the note names `first` after the replacement's words.
+#[gpui::test]
+fn a_closed_replacement_names_the_queue_as_left_by_the_restart(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    h.submit("first");
+    assert_eq!(
+        h.read(|view, _| view.queued()),
+        ["first"],
+        "the premise: the prompt waits for the agent to be ready"
+    );
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(of_run(
+        FailedRun::Id([8; 16]),
+        in_phase(
+            DirectAgentPhase::SessionLost,
+            snapshot(Vec::new(), None, Vec::new()),
+        ),
+    ));
+    assert!(
+        h.read(|view, _| view.is_live()),
+        "the premise: the reattach went live"
+    );
+    assert!(h.sent().is_empty());
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == &format!("{REPLACED_UNSENT_TEXT}first")),
+        "{labels:?}"
+    );
+}
+
+/// Why: R-A70GF. Only a positive match shows the queue would reach the run it was typed for. A snapshot that cannot
+/// name its run gives no such evidence, so it must not count as the same run.
+///
+/// Spec: with the agent starting and `first` queued, the link drops and the reattach's ready snapshot names its run as
+/// unknown. Nothing is sent, the queue is empty and the note names `first`.
+#[gpui::test]
+fn an_unknown_run_is_never_taken_for_the_queues_run(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    h.submit("first");
+    assert_eq!(
+        h.read(|view, _| view.queued()),
+        ["first"],
+        "the premise: the prompt waits for the agent to be ready"
+    );
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(of_run(
+        FailedRun::Unknown,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    assert!(
+        h.read(|view, _| view.is_live()),
+        "the premise: the reattach went live"
+    );
+    assert!(h.sent().is_empty());
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == &format!("{REPLACED_UNSENT_TEXT}first")),
+        "{labels:?}"
+    );
+}
+
+/// Why: R-ATSYP. Binding the queue to its run must not cost an ordinary reconnect anything: the link drops for many
+/// reasons (a network blip, a supervisor or helm restart) while the run goes on, and the user expects what they queued
+/// to be sent once the agent is ready.
+///
+/// Spec: with the agent starting and `first` and `second` queued, the link drops and the reattach's ready snapshot
+/// names the same run. `first` is sent, once; `second` waits behind it; no note shows.
+#[gpui::test]
+fn a_reattach_to_the_same_run_keeps_and_sends_the_queue(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    h.submit("first");
+    h.submit("second");
+    assert_eq!(
+        h.read(|view, _| view.queued()),
+        ["first", "second"],
+        "the premise: both prompts wait for the agent to be ready"
+    );
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(of_run(RUN, snapshot(Vec::new(), None, Vec::new())));
+    assert!(
+        h.read(|view, _| view.is_live()),
+        "the premise: the reattach went live"
+    );
+    assert_eq!(h.sent(), [send_prompt("first")]);
+    assert_eq!(h.read(|view, _| view.queued()), ["second"]);
+    assert!(!h.has_element(NOTE_ID));
+    test_support::redraw(h.cx);
+    assert!(h.sent().is_empty(), "sent once");
 }
 
 /// Why: R-A70GF. A reattach that finds the agent ready settles a prompt cut off on its way as unknown, and the next

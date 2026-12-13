@@ -457,6 +457,7 @@ mod tests {
     fn snapshot_state() -> DirectAgentSnapshot {
         DirectAgentSnapshot {
             phase: DirectAgentPhase::Ready,
+            run: farhelm_proto::FailedRun::Id([0xff; 16]),
             meta: SessionMeta::default(),
             plan: Vec::new(),
             turn: None,
@@ -702,6 +703,7 @@ mod tests {
 
         let state = DirectAgentSnapshot {
             phase: DirectAgentPhase::Ready,
+            run: farhelm_proto::FailedRun::Id([0xff; 16]),
             meta: SessionMeta {
                 modes,
                 current_mode: Some(current_mode.clone()),

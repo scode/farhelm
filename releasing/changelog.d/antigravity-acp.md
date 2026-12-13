@@ -156,5 +156,12 @@ The later plan `acp-viewer-step-order` amends this entry: a warning about someth
 right after a prompt, say) no longer lands between a prompt and the turn it starts. Such a warning could make the app
 drop an early Ctrl+C or Escape, or leave a prompt sent while the agent started showing as waiting until you reconnected.
 
+Prompts queued in the app, with their attachments, go only to the run of the agent they were typed for. A reconnect to
+the same run still sends them. If the session comes back with another run (a Restart made while the agent was still
+starting, say), they are dropped with a note that the agent restarted, naming the first one, rather than sent into the
+new run; a prompt that was on its way and that the new run never got goes with them instead of coming back into the
+editor. The draft and its chips stay. This also comes from the plan `queued-prompt-delivery`, and bumps the protocol to
+105: the direct-agent snapshot now names its run.
+
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.

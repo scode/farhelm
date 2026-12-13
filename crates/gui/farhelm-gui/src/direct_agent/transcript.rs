@@ -1558,6 +1558,7 @@ mod tests {
     fn snapshot(transcript: Vec<DirectAgentOutput>) -> DirectAgentOutput {
         DirectAgentOutput::Snapshot(DirectAgentSnapshot {
             phase: farhelm_proto::direct_agent::DirectAgentPhase::Ready,
+            run: farhelm_proto::FailedRun::Unknown,
             meta: SessionMeta::default(),
             plan: Vec::new(),
             turn: None,
@@ -1997,6 +1998,7 @@ mod tests {
         let mut transcript = Transcript::default();
         transcript.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
             phase: DirectAgentPhase::Starting,
+            run: farhelm_proto::FailedRun::Unknown,
             queued_prompts: ["a", "b"]
                 .map(|text| QueuedPrompt {
                     text: text.into(),
