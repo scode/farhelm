@@ -316,11 +316,6 @@ consequences.
   tooling: a failed bulk Restart/Replace release-notes shot leaves sessions marked, so later shots can be captured with
   a stray marked bar.
 
-- [`trailing-waiting-alert-attention-counted-from-listing.md`](trailing-waiting-alert-attention-counted-from-listing.md)
-  — R-Q43TG says attention counts from the moment the wait began, but the helm counts it only from when it processed the
-  first listing that showed the wait, up to about 30 s later on a busy host, so earlier input does not withdraw the
-  alert.
-
 - [`trailing-quiet-hours-search-result-lands-at-top.md`](trailing-quiet-hours-search-result-lands-at-top.md) — Opening a
   Settings search result for the quiet-hours Start or End select shows Notifications scrolled to the top instead of at
   the selects.

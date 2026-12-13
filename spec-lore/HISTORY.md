@@ -1057,6 +1057,13 @@ retired: R-M5WZD
   gap at the cost of a request per ordinary switch; source: the maintainer's triage decision (`fix spec`) of 2026-12-12
   on `trailing-switch-before-row-update-sends-no-attention.md` chose the gap, and the maintainer's planning answers of
   2026-12-13 for the `notifications-and-activity-status` plan approved the wording
+- 2026-12-13 (R-Q43TG): the maintainer approved, word for word, dating a waiting alert's attention window from the
+  helm's first Waiting observation of the spell rather than from when the agent began waiting, matching R-5M4P1 and
+  R-441ZS, with an accepted gap for attention between the remote wait's start and the helm's processing of the first
+  listing that sees it; rejected: passing the listing's start time into the alert, which would narrow the gap but could
+  not close it, since the helm cannot know on its own clock when a remote wait began; source: the maintainer's triage
+  decision (`fix spec`) of 2026-12-12 on `trailing-waiting-alert-attention-counted-from-listing.md` chose the gap, and
+  the maintainer's planning answers of 2026-12-13 for the `notifications-and-activity-status` plan approved the wording
 
 ## Harnesses and agent integration
 

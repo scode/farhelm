@@ -55,8 +55,8 @@ agent-integration part; the notice bell is in the notifications-notices part.
 - R-8XZ82: Every alert waits a grace period (default 10 s, Off sends at once, at most 10 min) and is not sent if the
   user attends to that session meanwhile (a directly integrated agent's surface included; evidence and accepted gaps in
   detail).
-- R-Q43TG: Attention counts from the moment the wait or report began, the 3-second settling time included; earlier
-  attention does not.
+- R-Q43TG: Attention counts from when the helm first observes the session waiting (the 3-second settling time included)
+  or receives a blocked report before recording the mark; earlier attention does not.
 - R-JGNN8: An alert is withdrawn when what it reports ends first: wait ends or host disconnects (waiting), mark clears
   (blocked), host removed (both); a blocked alert survives a disconnect.
 - R-46MDH: Only R-8XZ82's evidence about that one session counts as attention; window focus, having it open, and
@@ -269,6 +269,12 @@ test:crates/gui/farhelm-gui/src/session_pane/interaction_tests.rs::acting_inside
 test:crates/farhelm-helm/src/attention.rs::only_acting_on_the_agent_counts_as_direct_attention
 
 ### R-Q43TG: When attention counts
+
+For a waiting alert, the start is the helm's first Waiting observation of that spell (matching R-5M4P1's
+observation-based settling clock and R-441ZS); for a blocked alert, it is when the helm receives the agent's report
+before writing the blocked mark. Accepted gap: user attention that arrives after a remote agent begins waiting but
+before the helm finishes processing the first listing that observes it does not withdraw the alert if the session stays
+waiting.
 
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::attention_since_an_alert_began_withdraws_it,
 test:crates/farhelm-helm/src/ntfy_tests.rs::attention_before_an_alert_began_does_not_withdraw_it

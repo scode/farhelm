@@ -2720,31 +2720,6 @@
   that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
-## trailing-waiting-alert-attention-counted-from-listing.md
-
-- Outcome: `fix spec`.
-- Assessment: Confirmed in current code on main (04a8d5a6). In `crates/farhelm-helm/src/manager.rs:5924, 6016-6020`,
-  `alert_policy.observe` receives `tokio::time::Instant::now()` taken after `refresh_once` and `publish_refresh` finish,
-  rather than `refresh_started` (line 5924) or the remote wait start. `Policy::observe`
-  (`crates/farhelm-helm/src/ntfy.rs:249-270`) records that instant as `Spell::Pending(now)` -> `Alert::started_at`, and
-  `Attention::withdrawn_since_start` (`ntfy.rs:591-602`) withdraws an alert only when `last_aware >= alert.started_at`.
-  Terminal input arriving before that post-refresh instant is dated earlier (`attention.rs:148`) and fails to withdraw
-  the alert (though input that answers the prompt usually ends the waiting spell before settling + grace expires).
-  `CONTRACT/notifications-alerts.md` `R-Q43TG` states attention counts "from the moment the wait or report began, the
-  3-second settling time included", whereas `R-5M4P1` accepts late helm observation only for alert delay and `R-441ZS`
-  (`crates/farhelm-helm/src/notices/INTERNALS.md:79`) uses "the spell's first Waiting reading". How often users act in
-  this window without ending the wait is unverified.
-- Decision: Accepted Q3 per-item recommendation (`fix spec`: Because the helm cannot reliably know the exact remote wait
-  start on its own clock anyway, aligning the product wording with the existing observation-based alert rules is the
-  cleanest and most accurate resolution.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: If `fix spec`: clarify `R-Q43TG` (`CONTRACT/notifications-alerts.md`) to state that for a
-  detected wait, attention counts from when the helm first observes the session as waiting (aligning with `R-5M4P1` and
-  `R-441ZS`). If `fix spec+code`: also pass `refresh_started` into the spell's attention-start timestamp in
-  `crates/farhelm-helm/src/manager.rs` and `crates/farhelm-helm/src/ntfy.rs` (keeping the 3-second settling check
-  accurate) and state the remaining host-to-helm observation gap in `R-Q43TG`. Remove the feedback file and its index
-  entry.
-- Execution: planned in `plans/queue/notifications-and-activity-status.md`.
-
 ## trailing-copy-skipped-claims-newer-copy-that-failed.md
 
 - Outcome: `fix spec+code`.
