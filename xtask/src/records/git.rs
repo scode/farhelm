@@ -18,7 +18,12 @@
 //!   including its `?expires=` suffix (Cloudflare's recommended form for git over HTTPS). Passing it in the child's
 //!   environment keeps it off every command line (visible to other users in `ps`), out of the clone's config, and out
 //!   of output; git redacts the header in its own traces.
-//! - `GIT_TERMINAL_PROMPT=0` and a null stdin: nothing may ever wait for a password.
+//! - `GIT_TERMINAL_PROMPT=0`, an empty `GIT_ASKPASS`, no `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE=never` and a null stdin:
+//!   nothing may ever wait for a password. `GIT_TERMINAL_PROMPT` only stops prompts on the terminal; git still asks a
+//!   password program first (`GIT_ASKPASS`, then `core.askPass`, then `SSH_ASKPASS`), and on a desktop session that
+//!   program opens a dialog nobody answers while the push holds the clone's lock. An empty `GIT_ASKPASS` makes git
+//!   skip all three. ssh, for an ssh remote, has a password program of its own that it falls back to when
+//!   `SSH_ASKPASS` is unset; `SSH_ASKPASS_REQUIRE=never` turns that off.
 //! - `LC_ALL=C`, because the push rejection reasons are matched as text.
 //!
 //! # Minimum git version
@@ -109,7 +114,7 @@ const FIXED_CONFIG: &[(&str, &str)] = &[
     ("http.lowSpeedTime", "60"),
 ];
 
-/// The environment variables a git child gets on top of the inherited ones (minus inherited `GIT_*`).
+/// The environment variables a git child gets on top of the inherited ones (minus inherited `GIT_*` and `SSH_ASKPASS`).
 ///
 /// This is the only place the token goes, and it goes into a value, never a key or an argument.
 pub fn child_env(token: Option<&str>) -> Vec<(String, String)> {
@@ -127,6 +132,9 @@ pub fn child_env(token: Option<&str>) -> Vec<(String, String)> {
         ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
         ("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()),
         ("GIT_TERMINAL_PROMPT".to_string(), "0".to_string()),
+        // Set and empty, which git reads as "ask no password program", ahead of core.askPass and SSH_ASKPASS.
+        ("GIT_ASKPASS".to_string(), String::new()),
+        ("SSH_ASKPASS_REQUIRE".to_string(), "never".to_string()),
         // Record names and directories are plain path components, but a pathspec should never be a pattern.
         ("GIT_LITERAL_PATHSPECS".to_string(), "1".to_string()),
         ("LC_ALL".to_string(), "C".to_string()),
@@ -172,6 +180,8 @@ impl Git {
                 command.env_remove(key);
             }
         }
+        // Not a `GIT_*` variable, so the loop above keeps it; git reads it after `GIT_ASKPASS` (module docs).
+        command.env_remove("SSH_ASKPASS");
         for (key, value) in child_env(self.token.as_deref()) {
             command.env(key, value);
         }
@@ -381,6 +391,25 @@ mod tests {
                 .any(|(k, v)| k == "GIT_LITERAL_PATHSPECS" && v == "1")
         );
         assert!(env.iter().any(|(_, v)| v == "core.hooksPath"));
+        // Set and empty, not absent: absent would let git fall through to core.askPass and SSH_ASKPASS.
+        assert!(env.iter().any(|(k, v)| k == "GIT_ASKPASS" && v.is_empty()));
+        assert!(
+            env.iter()
+                .any(|(k, v)| k == "SSH_ASKPASS_REQUIRE" && v == "never")
+        );
+    }
+
+    /// Every git child loses `SSH_ASKPASS` whatever the caller's environment holds, so git cannot fall back to it and
+    /// open a password dialog on a desktop session while the tool holds the clone's lock. Checked on the built command
+    /// rather than by setting the variable, since a test must not change its own process's environment.
+    #[test]
+    fn ssh_askpass_is_removed_from_every_child() {
+        let call = Git::new(None).call();
+        let removed = call
+            .command
+            .get_envs()
+            .any(|(key, value)| key == "SSH_ASKPASS" && value.is_none());
+        assert!(removed);
     }
 
     /// `git --version` is read as `major.minor` from every shape git prints (plain, Apple's suffix, Git for Windows'

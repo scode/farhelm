@@ -2542,34 +2542,6 @@
   drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/launcher-and-template-fixes.md`.
 
-## trailing-records-tool-honors-ssh-askpass.md
-
-- Outcome: `fix code`.
-- Assessment: Verified on main (04a8d5a68) via source inspection and installed gitcredentials(7) / git(1); 2 of 2 merged
-  sub-items confirmed for code and Git prompt order, host env and Cloudflare 401-vs-403 unverified. Per
-  gitcredentials(7) "REQUESTING CREDENTIALS", without a helper Git tries GIT_ASKPASS, then core.askPass, then
-  SSH_ASKPASS, then the terminal; git(1) confirms GIT_TERMINAL_PROMPT=0 only disables terminal prompting. (1)
-  xtask/src/records/git.rs:45-93 (`child_env`, `Git::at`) strips `GIT_*` and sets `GIT_TERMINAL_PROMPT=0` and
-  `credential.helper=`, leaving `SSH_ASKPASS` intact and setting neither `GIT_ASKPASS` nor `core.askPass` (despite
-  git.rs:21 "nothing may ever wait for a password"); SlotClone::open holds `.git/records.lock` (clone.rs:137-150) for
-  the full run. Unverified for (1): whether Cloudflare Artifacts returns HTTP 401 (triggering credential prompt) vs 403
-  on a rejected Bearer token, and whether executor hosts set SSH_ASKPASS + display. (2)
-  scripts/test-records-git-credential.py:96-121 strips `GIT_*` and sets `GIT_CONFIG_NOSYSTEM=1`,
-  `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_TERMINAL_PROMPT=0`, leaving `SSH_ASKPASS` intact while calling
-  `git credential fill` for `github.com` expecting non-zero exit (no Cloudflare premise needed; only requires running
-  the test in a desktop session with SSH_ASKPASS set). Checked specs: xtask/CONTRACT.md, xtask/INTERNALS.md,
-  scripts/CONTRACT.md have no rules yet; scripts/INTERNALS.md has no records-tool rules.
-- Decision: Accepted Q6 per-item recommendation (`fix code`: The fix is only a few lines across two files and directly
-  delivers the non-interactive guarantee both files already promise, preventing surprise hangs on Linux desktops.) on
-  the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Prevent Git from invoking SSH_ASKPASS in both xtask/src/records/git.rs (remove SSH_ASKPASS and
-  set GIT_ASKPASS="" or core.askPass="", and assert this in isolation_settings_are_always_present) and
-  scripts/test-records-git-credential.py (remove SSH_ASKPASS and disable GIT_ASKPASS in
-  test_attended_clone_command_configures_a_working_helper). If execution reveals significant complexity the plan didn’t
-  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
-  feedback file and its index entry.
-- Execution: planned in `plans/queue/records-tool-fixes.md`.
-
 ## trailing-records-backup-false-rewritten-history-alarm.md
 
 - Outcome: `fix code`.

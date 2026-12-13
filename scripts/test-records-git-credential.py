@@ -92,9 +92,12 @@ class CredentialHelperTest(unittest.TestCase):
         """The documented attended clone command (`git clone -c credential.helper= -c 'credential.helper=<script>
         <token file>' <remote> <dir>`, here against a local bare repo) leaves the clone with exactly those two helper
         entries, and that clone's git then gets the stripped token for an Artifacts host and nothing for a foreign
-        one. The isolated git config keeps the user's own helpers out of the answer."""
-        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_TERMINAL_PROMPT="0")
+        one. The isolated git config keeps the user's own helpers out of the answer, and the password programs are
+        switched off (an empty `GIT_ASKPASS`, no `SSH_ASKPASS`) so that on a desktop session the foreign host's failed
+        fill cannot open a dialog and wait for someone to dismiss it."""
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith("GIT_") and key != "SSH_ASKPASS"}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="")
 
         def git(*args, stdin=None, cwd=None):
             return subprocess.run(["git", *args], input=stdin, capture_output=True, text=True, env=env,
