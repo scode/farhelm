@@ -1,7 +1,7 @@
 +++
 summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity (ACP)), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host"]
-implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts","destructive-consent","host-operation-waits","hosts-provisioning"]
+implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts","destructive-consent","host-operation-waits","hosts-provisioning","session-view"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/direct_agent.rs"
@@ -248,8 +248,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-3CZP5: Switching to an unrestricted mode latches YOLO for the run (kept across `/clear`); a Guarded launch that
   cannot be guarded fails before the first turn or cleared conversation's first (detail).
 - R-BWGME: `/clear` on a ready run always discards held prompts with counts, and opens a fresh conversation (resetting
-  transcript and refreshing viewers) only when idle, never resending the initial prompt (in-flight prompts and
-  permission requests in detail).
+  transcript and refreshing viewers) only when idle, never resending the initial prompt. The switch is published only
+  once a reconnect can recover it even if the host's journal lost the agent's answer; after that, prompts and Restart
+  never revert to the prior conversation (in-flight prompts and permission requests in detail).
 
 **Viewers and other agents**
 
@@ -771,6 +772,18 @@ the prompts held for it, each with a warning.
 The request is written ahead like a prompt (R-650Q4), and a clear in progress is saved in the checkpoint (formats 2 and
 3, R-AE47K), so a supervisor that adopts the host mid-clear finishes it.
 
+The switch to the new conversation is published only once the host has accepted a checkpoint holding it, which the step
+naming it asks for at once. Before that, a runtime rebuilt from the older checkpoint needs the agent's answer from the
+host's journal, which may have trimmed it (agent host R-G7KCV), and would then end the clear in the old conversation as
+lost output does. So until then the viewers keep the old conversation and stay attached, a new attach is refused to
+retry (R-ZE9PQ), nothing is reported for capture (R-K32D7), and an unnamed Restart is refused as one whose agent moved
+to a conversation Farhelm has not recorded yet, to try again shortly (R-BQ832). A rebuild that ends the clear in the old
+conversation in that window warns that the conversation was not cleared, as above, and nobody was shown otherwise. A
+host that ends in that window takes the clear with it, with no runtime left to warn: Restart then goes on from the
+recorded conversation with no transcript carried, as for a runtime still replaying when its host went (R-BQ832), and an
+attach is told why the host cannot be served rather than to retry. Once the checkpoint is accepted, a rebuilt runtime
+starts in the new conversation, so later prompts go to it and Restart continues it.
+
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_is_refused_unless_the_session_is_idle_and_ready,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_discards_only_prompts_waiting_at_each_request,
@@ -784,6 +797,9 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::output_lost_while_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_agent_ending_while_clearing_is_an_ordinary_end,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_clear_finishes_where_the_saved_one_stood,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_published_clear_survives_a_reconnect_whose_journal_lost_the_answer,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_attach_waits_for_the_cleared_conversation_to_be_saved,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_cleared_conversation_lost_with_its_host_lets_restart_go_on,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_that_does_not_happen_keeps_the_transcript_and_its_viewers,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_the_host_discards_ends_in_the_old_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_before_the_clear_reaches_the_agent_keeps_the_clear,

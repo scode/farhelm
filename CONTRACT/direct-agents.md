@@ -300,6 +300,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_withdrawn_agent_clear_n
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_busy_clear_discards_without_ending_the_turn,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_transcript_keeps_only_the_openings_discard_counts,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_published_clear_survives_a_reconnect_whose_journal_lost_the_answer,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_warns_about_an_unrecorded_discard,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::model_and_effort_drill_down_in_place_and_set_the_advertised_option,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_value_command_the_agent_does_not_offer_is_refused_with_a_note,

@@ -89,6 +89,11 @@ conversation fails. The app discards its queue when it sends `/clear`. The host 
 the command. If the connection drops, prompts on the host may still go through. Uploaded files stay on the host
 and attachments in the editor stay there.
 
+The app shows the new conversation only once Farhelm has saved it on the agent's host, so a dropped connection can no
+longer bring back the conversation you cleared after the app showed the new one, with later prompts and Restart going
+to the old conversation. If the connection drops before that save, the clear can still fail with a warning that the
+conversation was not cleared. (Added by the plan `clear-and-restart`.)
+
 `/clear`, `/model` and `/effort` are not queued like prompts: while the session is reconnecting, one is refused with a
 note and stays in the editor; the agent's own commands queue as prompts do. There is no `/mode` command yet. A model
 or effort picked with `/model` or `/effort` lasts until the agent stops: `/clear` keeps it, but Restart starts again from

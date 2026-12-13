@@ -1,19 +1,5 @@
 # Triage outcomes
 
-## trailing-clear-reconnect-reverts.md
-
-- Outcome: `fix code`.
-- Assessment: After a direct agent shows a fresh conversation, later prompts and Restart can use the old one
-  indefinitely. Confirmed if the link breaks before the next save and subsequent output pushes the answer out of the
-  host journal. Replay then treats the clear as unfinished and republishes the old ID. R-BWGME covers a missing answer.
-  R-BPTZ2 covers a brief overlap.
-- Decision: Make sure Farhelm can recover the new conversation before showing that clearing succeeded. The maintainer
-  requires “a gate on actual complexity”.
-- Completion criteria: Make the new ID recoverable before showing success or prevent rollback to the older ID. Test
-  journal eviction and subsequent prompts and Restart under R-QHC43. If execution reveals significant complexity the
-  plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/clear-and-restart.md`.
-
 ## trailing-clear-during-restart.md
 
 - Outcome: `fix spec`.

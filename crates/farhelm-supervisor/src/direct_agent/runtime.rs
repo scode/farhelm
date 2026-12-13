@@ -59,6 +59,37 @@
 //! cannot read leaves the host unavailable and intact (R-HADPJ): the task
 //! never sends it anything that changes it, and never stops it.
 //!
+//! ## Publishing a cleared conversation (R-BWGME)
+//!
+//! A `/clear` ends when the agent names the new conversation, and the core
+//! switches to it in that step. A rebuilt core is only as new as the stored
+//! checkpoint, though. If the connection is lost before a checkpoint
+//! holding that step is accepted, and the host's journal trims the agent's
+//! answer while nobody reads it (agent host R-G7KCV), the core rebuilt at
+//! the reconnect meets a gap instead of the answer and ends the clear in
+//! the old conversation. If the switch had already been published by then,
+//! viewers would have been shown a fresh conversation, the session could
+//! have captured it, and later prompts and Restart would quietly go back to
+//! the one the user cleared.
+//!
+//! So the switch stays inside the core until the host accepts a checkpoint
+//! holding it (`Core::opening_unsaved`), and the step asks for that
+//! checkpoint at once. Until then viewers keep the old conversation and
+//! their receivers, and a new attach is refused, to try again
+//! (`sync_viewers`, `DirectAgentHandle::attach`). The status reports no
+//! conversation, so nothing is captured, and Restart reads the run as in a
+//! conversation not yet recorded, which it refuses to try again shortly
+//! (`Core::carried_run`). Once the checkpoint is accepted, a rebuilt core
+//! starts in the new conversation, whatever the journal lost after it. A
+//! reconnect before then can still end the clear in the old conversation,
+//! with the warning that it was not cleared, but nobody was shown otherwise.
+//! A host that ends before then takes the clear with it, with no core left
+//! to warn: Restart then goes on from the recorded conversation, carrying
+//! no transcript (`DirectAgentHandle::carried_run`), and an attach is told
+//! why the host cannot be served rather than to try again. Writing the
+//! checkpoint sooner without the wait would not do: the connection can be
+//! lost before any checkpoint is accepted.
+//!
 //! ## Deferring the agent's output (R-PS4ZX)
 //!
 //! A checkpoint holds every unwritten message, and one holding more than
@@ -425,8 +456,9 @@ pub(crate) struct Core {
     /// viewers last caught up. Either needs a new snapshot (`sync_viewers`).
     reset_viewers: bool,
     /// Local order for checkpoint acceptance ([`Self::recorded_through`]).
-    /// A discard shares this order with intents but takes no position in
-    /// the host's input stream.
+    /// A discard or a clear's opening ([`Self::unsaved_opening`]) shares
+    /// this order with intents but takes no position in the host's input
+    /// stream.
     next_input_seq: u64,
     /// Sequence of the latest discard still awaiting checkpoint acceptance.
     /// Its checkpoint covers all earlier ones too. After a restart the
@@ -436,6 +468,16 @@ pub(crate) struct Core {
     /// issue the recovery warning there too. Its answer can be in the
     /// journal or still to come. A new opening here ends that possibility.
     repeat_discard_warning: bool,
+    /// Sequence, in the order [`Self::recorded_through`] reads, of the
+    /// latest step in which the agent named the new conversation a `/clear`
+    /// asked for, while no checkpoint the host accepted holds that step
+    /// (module docs, "Publishing a cleared conversation"). Until then the
+    /// switch is withheld from viewers, capture and Restart: a reconnect
+    /// would rebuild the core from the stored checkpoint, and if the host's
+    /// journal trimmed the agent's answer meanwhile, the rebuilt core ends
+    /// the clear in the old conversation (R-BWGME). Not checkpointed: a
+    /// core rebuilt from a checkpoint holding the step has it saved.
+    unsaved_opening: Option<u64>,
     /// The agent's output is deferred at `offset` (module docs, "Deferring
     /// the agent's output"): the host's output, gap, exit and stream-closed
     /// records are ignored until [`Self::resume_output`], and viewers'
@@ -515,6 +557,7 @@ impl Core {
             next_input_seq: 0,
             unrecorded_discard: None,
             repeat_discard_warning: false,
+            unsaved_opening: None,
             deferred: false,
         };
         core.told_phase = core.direct_agent_phase();
@@ -581,6 +624,7 @@ impl Core {
             next_input_seq,
             unrecorded_discard: None,
             repeat_discard_warning: false,
+            unsaved_opening: None,
             deferred: false,
         };
         let mut out = Effects::default();
@@ -1042,6 +1086,14 @@ impl Core {
         std::mem::take(&mut self.urgent)
     }
 
+    /// Whether a checkpoint must go out now, leaving the request for
+    /// [`Self::take_urgent`]. Output read inside a host request can make one
+    /// urgent (a clear's answer, [`Self::opening_unsaved`]), and `serve`
+    /// goes round at once for it rather than waiting for the next event.
+    pub(crate) fn wants_checkpoint_now(&self) -> bool {
+        self.urgent
+    }
+
     /// Outbound messages accepted from the user that no accepted checkpoint
     /// holds: lost if this core is replaced now, since its replacement is
     /// rebuilt from the stored checkpoint, so the replacement says so. One
@@ -1131,6 +1183,16 @@ impl Core {
         if self.unrecorded_discard.is_some_and(|seq| seq < mark) {
             self.unrecorded_discard = None;
         }
+        if self.unsaved_opening.is_some_and(|seq| seq < mark) {
+            self.unsaved_opening = None;
+        }
+    }
+
+    /// Whether the agent named a cleared conversation that no checkpoint the
+    /// host accepted holds yet ([`Self::unsaved_opening`]): the switch is
+    /// the driver's, but not yet the session's to show or act on.
+    pub(crate) fn opening_unsaved(&self) -> bool {
+        self.unsaved_opening.is_some()
     }
 
     /// The first sequence number outside a checkpoint taken now. Take it
@@ -1212,10 +1274,18 @@ impl Core {
         // the new conversation's first. What viewers hold is the old
         // conversation, which no live event can take back, so they attach
         // again (R-05KGH), getting a snapshot of the new one alone.
+        //
+        // That attach, and every other sign of the switch, waits for the host
+        // to accept a checkpoint holding this step (module docs, "Publishing
+        // a cleared conversation"), so the step asks for one at once rather
+        // than at the next due checkpoint.
         if fresh_transcript {
             self.transcript = Transcript::default();
             self.set_aside = None;
             self.reset_viewers = true;
+            self.unsaved_opening = Some(self.next_input_seq);
+            self.next_input_seq += 1;
+            self.urgent = true;
             if std::mem::take(&mut self.repeat_discard_warning) {
                 self.warn_about_discard();
             }
@@ -1559,7 +1629,12 @@ impl Core {
             last_activity_ms: self.last_activity_ms,
             // Withheld while replaying (`replaying`): the stored
             // checkpoint's conversation can be one the run already left.
-            conversation: view.conversation.filter(|_| !self.replaying()),
+            // Withheld too while a cleared conversation is unsaved
+            // (`opening_unsaved`): a capture of it could be undone by a
+            // reconnect that rebuilds the core in the old one.
+            conversation: view
+                .conversation
+                .filter(|_| !self.replaying() && !self.opening_unsaved()),
             yolo_latched: view.yolo_latched,
             ended_before_opening: self.error.as_deref() == Some(ENDED_BEFORE_OPENING),
         }
@@ -1621,6 +1696,30 @@ impl Core {
     /// run's initial checkpoint.
     pub(crate) fn transcript_events(&self) -> Vec<DirectAgentOutput> {
         self.transcript.events().cloned().collect()
+    }
+
+    /// What a Restart would carry from this core
+    /// ([`DirectAgentHandle::carried_run`]): the transcript, the
+    /// conversation it belongs to, and whether the core is still replaying.
+    ///
+    /// The conversation is the driver's, withheld only while replaying, and
+    /// not [`CoreStatus::conversation`], which also withholds a cleared
+    /// conversation not yet saved. The transcript is already the cleared
+    /// one's then, so naming no conversation here would let Restart carry
+    /// it under the conversation the store still holds. Naming the cleared
+    /// one instead makes an unnamed Restart refuse it as a conversation
+    /// Farhelm has not recorded yet, to try again shortly
+    /// (`service::core::direct_agents::restart_carry`).
+    pub(crate) fn carried_run(&self) -> CarriedRun {
+        CarriedRun {
+            transcript: self.transcript_events(),
+            conversation: self
+                .driver
+                .view()
+                .conversation
+                .filter(|_| !self.replaying()),
+            replaying: self.replaying(),
+        }
     }
 
     /// Whether a checkpoint would carry something new.
@@ -2186,15 +2285,24 @@ impl DirectAgentHandle {
         // the snapshot already: hand them to the viewers attached so far
         // first, so the new viewer neither misses nor repeats them.
         sync_viewers(state);
+        let link = self.shared.status.borrow().link.clone();
         match &state.core {
-            Some(core) => Ok((core.snapshot(), state.viewers.subscribe())),
-            None => Err(NotServing(match &self.shared.status.borrow().link {
-                Link::Unavailable { reason, .. } => {
-                    format!("the agent's host cannot be read ({reason})")
+            // The core already holds the cleared conversation, which a
+            // reconnect could still take back: no snapshot of it goes out
+            // until a checkpoint holding it is accepted (`sync_viewers`).
+            // Usually that is one round trip to the host away, so "shortly"
+            // is honest only while the host is still being talked to. A
+            // runtime that lost its host or stopped trying it will never
+            // take that checkpoint, and the link's own reason says why.
+            Some(core) if core.opening_unsaved() => Err(NotServing(match link {
+                Link::Connecting | Link::Connected => {
+                    "the agent's new conversation is not saved yet; attach again shortly"
+                        .to_string()
                 }
-                Link::Gone => "the agent's host is gone".to_string(),
-                _ => "the agent's host is still being adopted; attach again shortly".to_string(),
+                Link::Unavailable { .. } | Link::Gone | Link::Closed => unserved_link(&link),
             })),
+            Some(core) => Ok((core.snapshot(), state.viewers.subscribe())),
+            None => Err(NotServing(unserved_link(&link))),
         }
     }
 
@@ -2349,23 +2457,49 @@ impl DirectAgentHandle {
 
     /// What a Restart carries from this run, read together under the
     /// state lock so the transcript is the conversation's it names: the
-    /// transcript (empty with no core), the conversation the core reports
-    /// (R-K32D7), and whether the core is still replaying, when what it
-    /// holds can be older than what the session already acted on
-    /// ([`Core::replaying`]).
+    /// transcript (empty with no core), the conversation the core is in
+    /// (R-K32D7; a cleared one not yet saved included, [`Core::carried_run`]),
+    /// and whether the core is still replaying, when what it holds can be
+    /// older than what the session already acted on ([`Core::replaying`]).
+    ///
+    /// A cleared conversation not yet saved whose host is gone is carried
+    /// as nothing: no transcript and no conversation. Nothing will ever
+    /// checkpoint that core again, so naming the conversation would refuse
+    /// every unnamed Restart (and a bulk replace) with "try again shortly"
+    /// for good. The clear ended with the host, as one a reconnect rebuilds
+    /// in the old conversation does (R-BWGME), and the session goes on
+    /// from the conversation it recorded. That is the way out a core still
+    /// replaying when its host went gets too
+    /// (`service::core::direct_agents::restart_carry`).
     pub(crate) fn carried_run(&self) -> CarriedRun {
         let state = self.shared.state.lock().expect("direct agent state lock");
+        let nothing = CarriedRun {
+            transcript: Vec::new(),
+            conversation: None,
+            replaying: false,
+        };
         match state.core.as_ref() {
-            Some(core) => CarriedRun {
-                transcript: core.transcript_events(),
-                conversation: core.status().conversation,
-                replaying: core.replaying(),
+            Some(core) if core.opening_unsaved() => match self.shared.status.borrow().link {
+                Link::Gone => nothing,
+                Link::Connecting | Link::Connected | Link::Unavailable { .. } | Link::Closed => {
+                    core.carried_run()
+                }
             },
-            None => CarriedRun {
-                transcript: Vec::new(),
-                conversation: None,
-                replaying: false,
-            },
+            Some(core) => core.carried_run(),
+            None => nothing,
+        }
+    }
+}
+
+/// Why an attach finds nothing to serve, read from the runtime's link: a
+/// host that cannot be read, one that is gone, or one still being adopted
+/// (the only case worth attaching again for).
+fn unserved_link(link: &Link) -> String {
+    match link {
+        Link::Unavailable { reason, .. } => format!("the agent's host cannot be read ({reason})"),
+        Link::Gone => "the agent's host is gone".to_string(),
+        Link::Connecting | Link::Connected | Link::Closed => {
+            "the agent's host is still being adopted; attach again shortly".to_string()
         }
     }
 }
@@ -2392,10 +2526,20 @@ fn publish(core: &mut Core, viewers: &broadcast::Sender<DirectEventBatch>) {
 /// End the old receivers so each viewer attaches again. Taking the
 /// snapshot under this same lock keeps a new viewer from subscribing
 /// to the channel that served the old state (R-05KGH).
+///
+/// While a cleared conversation is unsaved ([`Core::opening_unsaved`]),
+/// nothing goes out: the viewers keep the old conversation and its
+/// receivers, and the switch's events wait with every later step's, until
+/// the host accepts a checkpoint holding it. Then the pending reset ends
+/// the receivers as above, and the snapshot they attach again with carries
+/// what the waiting events said.
 fn sync_viewers(state: &mut SharedState) {
     let Some(core) = state.core.as_mut() else {
         return;
     };
+    if core.opening_unsaved() {
+        return;
+    }
     if core.take_reset_viewers() {
         core.take_fresh();
         let (viewers, _) = broadcast::channel(VIEWER_BACKLOG);
@@ -2924,9 +3068,16 @@ async fn serve(
         let send_now = flushed != Flushed::Refused
             && connection.may_send_input()
             && with_core(shared, |core| core.waits_to_send()) == Some(true);
+        // The same goes for a checkpoint that output read during a request
+        // above made urgent: a clear's answer is held back from viewers,
+        // attaches and Restart until a checkpoint holding it is accepted
+        // (R-BWGME), and nothing else may come to wake the loop for up to a
+        // checkpoint interval. `flush` takes the request on the next round,
+        // so this goes round once per request, not forever.
+        let checkpoint_now = with_core(shared, |core| core.wants_checkpoint_now()) == Some(true);
         refresh(shared);
         tokio::select! {
-            () = std::future::ready(()), if send_now => {}
+            () = std::future::ready(()), if send_now || checkpoint_now => {}
             event = connection.next_event() => {
                 let event = match event {
                     Ok(event) => event,
