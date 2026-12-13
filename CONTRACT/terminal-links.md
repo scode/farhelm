@@ -47,8 +47,8 @@ open-url-and-tunnels part.
 
 - R-VSRPH: The **Terminal** settings choose whether PTY terminals' web links open in Farhelm without passing the click
   on (the default), open and pass it on, or only pass it on; the helm's choice applies live.
-- R-MMYJW: Terminal web links open their http(s) target on click with no confirmation, unless the link choice passes the
-  click on only.
+- R-MMYJW: Terminal http(s) links open on click with no confirmation unless set to pass clicks on only (Mac loopback:
+  R-47Y29).
 - R-8W33D: Beyond R-VSRPH, opening and passing the click on lets the program open the link again, and passing it on only
   opens nothing without mouse reporting.
 - R-TDWGH: By default a primary press on a web link Farhelm would open is withheld, with its release and drag, from a
@@ -224,7 +224,7 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::an_unset_or_unknown_link_choi
 
 ### R-MMYJW: Web links open on click
 
-There is no confirmation or prompt of any kind.
+No confirmation or prompt.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_printed_web_address_hovers_and_opens_on_a_click,

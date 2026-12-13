@@ -47,13 +47,17 @@ terminal is in the terminal-links part.
 - R-CQK03: With the matching permission on, the link opens at once without a card.
 - R-3WMPV: Dismiss on a link card refuses the request.
 - R-6D18Q: Link approval cards and tunneled loopback clicks never open a link from the window; the embedded helm opens
-  it through the desktop's native opener (plain clicks on links in a terminal or transcript open directly from the app).
+  it through the desktop's native opener (plain clicks on links in a terminal or transcript open directly from the app,
+  subject to R-47Y29 for Mac loopback links).
 
 **Tunnels: the offer and consent**
 
 - R-EAST9: In the Mac app, a loopback link in a remote session's terminal or directly integrated agent's transcript
   offers Cmd-click to tunnel and open it; the hover names host and port, says a plain click opens on the Mac, and keeps
   any mismatch warning.
+- R-47Y29: In the Mac app, until Farhelm knows whether a session runs on this Mac, a click or Cmd-click on a loopback
+  link (R-RN9SB) in its terminal or directly integrated agent's transcript is refused with an explanation; in a remote
+  session either click also needs the host-and-port hover on screen at mouse down.
 - R-RN9SB: The tunnel offer covers `localhost` and its subdomains, `127.0.0.0/8`, `::1`, `0.0.0.0` and `::`, not LAN
   addresses or other single-label names; sessions on the local host get no offer.
 - R-34JY5: In the Mac app, a link card for a remote session's loopback URL offers Tunnel and open first, naming host and
@@ -242,6 +246,24 @@ test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_loopback_address_i
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_lookalike_loopback_hyperlink_keeps_its_warning_and_adds_the_hint,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm
+
+### R-47Y29: Loopback clicks require a known destination
+
+A loopback URL (`localhost`, `127.0.0.1`, and the rest of R-RN9SB's set) printed inside a session is local only when the
+session itself runs on this Mac, not merely because the URL is a loopback address from a remote host's perspective. In
+the Mac app, until Farhelm knows whether a session runs on this Mac, both plain clicks and Cmd-clicks on eligible
+loopback links in a terminal or directly integrated agent's transcript are refused with an explanation, and an answer
+that arrives after mouse down cannot authorize that press. In a remote session, either click also requires the
+host-and-port hover (R-EAST9) to be visible on screen at mouse down and unchanged at release (module mechanics in
+R-SZ05K).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_loopback_click_needs_a_successful_tunnel_read,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_loopback_click_needs_a_successful_tunnel_read,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_tunnel_offer_arriving_mid_click_does_not_turn_it_into_a_tunnel,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_tunnel_reply_after_a_transcript_press_cannot_authorize_the_click,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_tunnel_offer_needs_its_hint_in_the_painted_osc_panel,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_changed_tunnel_hint_invalidates_a_transcript_press
 
 ### R-RN9SB: Which addresses get the offer
 
