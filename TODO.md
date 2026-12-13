@@ -31,6 +31,15 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Plan decisions to revisit
 
+- **Revisit letting an automatic update whose sign-in you just answered run beside another host's automatic update.** On
+  2026-12-13 the landing monitor answered the `host-provisioning-and-creds-ui` plan's block on your behalf. Automatic
+  updates now run one host at a time in a slot of their own, so a host whose sign-in (password or second factor) you
+  answer while another host updates could wait until its answer lapsed and ask you again. The monitor chose to start
+  that host's update right away, beside the running one and still outside the four slots shared with work you start,
+  which adds an exception to the one-at-a-time rule (R-R4XDT). The alternatives were keeping strictly one at a time and
+  accepting a repeat sign-in, or holding the signed-in connection open until the slot frees. Plan:
+  `plans/queue/host-provisioning-and-creds-ui.md`.
+
 - **Revisit accepting that an Antigravity drawer's fold choice can reset or move to another call after lost output.** On
   2026-12-13 the landing monitor answered the `permission-request-integrity` plan's landing block on your behalf. A tool
   call's drawer you folded or opened can go back to its default, or pass its state to another call, when the process
