@@ -2528,31 +2528,6 @@
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/core-regression-tests.md`.
 
-## trailing-notify-reason-limit-messages-disagree.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed in current code on main (04a8d5a6). `validate_agent_verb`
-  (`crates/farhelm-supervisor/src/service/handlers.rs:3820-3830`) rejects `AgentVerb::Notify` when
-  `reason.len() > AGENT_NOTIFY_REASON_CAP * 4` (2000 bytes) with
-  `"the reason is {len} bytes, more than the 2000 a notification may carry; keep it to one short sentence"`. Meanwhile
-  `notify_reason` (`crates/farhelm-helm/src/agent_requests.rs:1304-1324`) strips presentation-unsafe characters and
-  collapses whitespace before enforcing `AGENT_NOTIFY_REASON_CAP` (500 characters) with
-  `"more than the 500 a notification may carry"`. Thus an agent gets two conflicting "a notification may carry" limits
-  (2000 bytes vs 500 characters), and a raw string over 2000 bytes whose cleaned form would be <= 500 characters is
-  refused at the supervisor even though `R-7CNC8` (`CONTRACT/agent-cli-core.md:119`) says only an empty reason or one
-  over 500 characters is refused (`R-ZZ53A` and `R-AW5H3` only say the supervisor bounds bytes without specifying the
-  2000-byte pre-cleaning cutoff).
-- Decision: Accepted Q3 per-item recommendation (`fix code`: Rewording the supervisor's refusal is a tiny, clean fix
-  that stops agents from getting contradictory size instructions when shortening an oversized reason.) on the 2026-12-12
-  triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Reword the supervisor's byte-cap refusal in `validate_agent_verb`
-  (`crates/farhelm-supervisor/src/service/handlers.rs`) so it does not claim a notification may carry 2000 bytes
-  (instead citing the 500-character notification limit), and update its unit test. If `fix spec+code` is chosen, also
-  note the raw 2000-byte pre-cleaning relay bound beside `R-7CNC8` / `R-ZZ53A`. If execution reveals significant
-  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
-  line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/notifications-and-activity-status.md`.
-
 ## trailing-notify-accepts-invalid-asking-id.md
 
 - Outcome: `fix code`.
