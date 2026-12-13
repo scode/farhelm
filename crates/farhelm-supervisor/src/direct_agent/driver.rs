@@ -357,6 +357,19 @@ pub(crate) trait DirectAgentDriver: Send {
     /// this list with the restored driver's to warn about queued additions
     /// the stored checkpoint missed.
     fn queued_prompts(&self) -> Vec<QueuedPrompt>;
+    /// Whether a conversation clear (`/clear`) is still setting up the
+    /// conversation it opens while prompts wait to go to it (`CONTRACT.md`,
+    /// R-BWGME). The session reads Idle meanwhile, and viewers were shown
+    /// those prompts as waiting at the agent. A Restart carries only the
+    /// transcript, so it refuses such a run until they have gone through
+    /// (`INTERNALS.md`, R-BQ832) rather than lose them without a word.
+    ///
+    /// Only a clear's hold counts. Prompts held for another reason (behind
+    /// a turn's permission request or a cancel, `CONTRACT.md`, R-S4ME6) are
+    /// left out on purpose: Restart treats their run by its status alone,
+    /// which stops a Waiting agent unasked (`CONTRACT/sessions-restart.md`,
+    /// R-ZHVGQ), so this does not protect them.
+    fn clear_holds_prompts(&self) -> bool;
     fn view(&self) -> DriverView;
     /// This driver was just restored, by the runtime of a supervisor that
     /// started since the checkpoint was written, from a checkpoint an

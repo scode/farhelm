@@ -1245,6 +1245,13 @@ impl Core {
         self.driver.view().continues_no_conversation
     }
 
+    /// Whether a `/clear` still holds prompts for the conversation it is
+    /// setting up ([`super::driver::DirectAgentDriver::clear_holds_prompts`]),
+    /// which a Restart must not drop (R-BQ832).
+    pub(crate) fn clear_holds_prompts(&self) -> bool {
+        self.driver.clear_holds_prompts()
+    }
+
     /// Whether viewers must attach again (`reset_viewers`), clearing it.
     fn take_reset_viewers(&mut self) -> bool {
         std::mem::take(&mut self.reset_viewers)
@@ -1860,6 +1867,10 @@ pub(crate) struct CarriedRun {
 pub(crate) struct ClosingReading {
     pub(crate) status: DirectStatus,
     pub(crate) replaying: bool,
+    /// Whether a `/clear` still held prompts for its new conversation at
+    /// that moment ([`Core::clear_holds_prompts`]). Read under the same lock
+    /// as the close, so a prompt sent just before it is in the reading.
+    pub(crate) clear_holds_prompts: bool,
 }
 
 /// A direct agent's status, as the session list and its alerts read it.
@@ -2372,7 +2383,10 @@ impl DirectAgentHandle {
     /// agent's last reply under this lock, so it is either in the reading
     /// or released into a closed runtime whose task sends nothing more
     /// (`serve` returns at its next turn, and a released prompt is not
-    /// given a position before then). A runtime someone else already closed
+    /// given a position before then). A prompt the clear still holds at the
+    /// close is in the reading too (`ClosingReading::clear_holds_prompts`),
+    /// and a Restart refuses a running agent's hold rather than close over
+    /// it (`INTERNALS.md`, R-BQ832). A runtime someone else already closed
     /// reads as `Link::Closed`, whatever its task has published yet.
     ///
     /// The lock is held only while the core's status is computed and
@@ -2397,6 +2411,7 @@ impl DirectAgentHandle {
                 core: state.core.as_ref().map(Core::status),
             },
             replaying: state.core.as_ref().is_some_and(Core::replaying),
+            clear_holds_prompts: state.core.as_ref().is_some_and(Core::clear_holds_prompts),
         };
         if !may_close(&reading) {
             return Err(Box::new(reading));
@@ -2453,6 +2468,22 @@ impl DirectAgentHandle {
             .core
             .as_ref()
             .is_some_and(Core::continues_no_conversation)
+    }
+
+    /// Whether a `/clear` still holds prompts for the conversation it is
+    /// setting up ([`Core::clear_holds_prompts`]; `false` with no core), as
+    /// Restart's decision-time check reads it. The check that counts is
+    /// [`Self::close_if`]'s ([`ClosingReading::clear_holds_prompts`]): a
+    /// prompt sent after this read, while Restart settles earlier launches,
+    /// can start such a hold.
+    pub(crate) fn clear_holds_prompts(&self) -> bool {
+        self.shared
+            .state
+            .lock()
+            .expect("direct agent state lock")
+            .core
+            .as_ref()
+            .is_some_and(Core::clear_holds_prompts)
     }
 
     /// What a Restart carries from this run, read together under the

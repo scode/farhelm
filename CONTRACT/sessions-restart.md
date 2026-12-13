@@ -335,10 +335,12 @@ conversation Farhelm has not recorded yet, that is a mismatch, and an unnamed Re
 (the supervisor's direct-agent rules). A clear that completes later, while Restart settles the session's earlier
 launches or as it closes and stops the old run, does not undo the decision: an unnamed Restart resumes the conversation
 it selected with that conversation's own transcript, a consistent pair, never one conversation under another's
-transcript. The checks Restart makes after the decision still apply: a prompt the clear held that sets the agent working
-before the old run closes needs consent to stop it (R-2AHS7), and if the switch was recorded for the session before
-Restart relaunches, Restart's last comparison with the recorded conversation stops the relaunch, after the old agent has
-been stopped; otherwise the brief window above applies.
+transcript. The checks Restart makes after the decision still apply: while the agent runs and the clear still holds a
+prompt for its new conversation as the old run closes, Restart refuses, to try again once it has been sent (the
+supervisor's direct-agent rules); a prompt the clear held that sets the agent working before the old run closes needs
+consent to stop it (R-2AHS7); and if the switch was recorded for the session before Restart relaunches, Restart's last
+comparison with the recorded conversation stops the relaunch, after the old agent has been stopped; otherwise the brief
+window above applies.
 
 enforced_by: review
 

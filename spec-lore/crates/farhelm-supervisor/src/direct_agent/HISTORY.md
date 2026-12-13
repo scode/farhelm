@@ -186,3 +186,8 @@ cited rule; nothing here is a current rule.
   R-BWGME's promise that Restart does not revert after a published switch excepts such a Restart. The code already
   behaved this way; the wording records the cutoff the maintainer approved (`CONTRACT/sessions-restart.md`, R-BPTZ2);
   source: triage of `trailing-clear-during-restart`, plan clear-and-restart, PR 02.
+- 2026-12-13 (R-BQ832, R-BWGME): Restart and Restart with now refuse, with or without consent and before detaching any
+  viewer, while a conversation clear holds prompts for the conversation it is setting up. Before, the session read Idle
+  through the clear, so Restart asked no consent, and the prompts viewers had been shown as waiting at the agent were
+  dropped when the old agent stopped, without a notice; source: triage of `trailing-clear-restart-held-prompts`, plan
+  clear-and-restart, PR 03.

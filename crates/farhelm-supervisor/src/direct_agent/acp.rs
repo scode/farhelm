@@ -3621,6 +3621,14 @@ impl DirectAgentDriver for AcpDriver {
             .collect()
     }
 
+    /// A clear holds the queue for the whole of `Clearing`: from
+    /// `session/new` going out until the new conversation's last setup step
+    /// is answered (or the clear ends otherwise), so a prompt sent meanwhile
+    /// never reaches it before Guarded's mode applies.
+    fn clear_holds_prompts(&self) -> bool {
+        self.state.phase == Phase::Clearing && !self.state.queued.is_empty()
+    }
+
     fn view(&self) -> DriverView {
         DriverView {
             phase: self.phase(),

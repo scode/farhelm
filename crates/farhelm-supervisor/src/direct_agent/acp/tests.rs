@@ -3505,6 +3505,78 @@ fn a_clear_keeps_prompts_going_mid_turn_in_the_new_conversation() {
     );
 }
 
+/// Why: a Restart refuses a run whose `/clear` still holds prompts, since
+/// the session reads Idle through the clear and the Restart carries only
+/// the transcript, so those prompts would be lost unannounced (R-BWGME,
+/// R-BQ832). The driver has to report that hold for the whole of the
+/// clear's setup, the steps after the agent names the new conversation
+/// included (where the reviewed loss happened: a Restart before the mode
+/// reply), and stop reporting it once the prompts went out, or the retry
+/// the refusal promises would be refused too.
+///
+/// Specified: a Guarded run reports no hold while idle, nor while its clear
+/// waits for `session/new` with nothing queued. A prompt sent then is a
+/// hold, and still one once the agent names `s2` while Guarded's mode is
+/// being applied, with the session reading Ready (Idle). Once the setup is
+/// answered and the prompt has gone to `s2`, there is no hold.
+#[test]
+fn a_clear_reports_the_prompts_it_holds_until_they_go_out() {
+    let mut agent = idle(LaunchPlan {
+        guarded: true,
+        ..plan()
+    });
+    assert!(!agent.driver.clear_holds_prompts(), "an idle run");
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    assert!(
+        !agent.driver.clear_holds_prompts(),
+        "a clear with nothing waiting holds nothing"
+    );
+    agent.input(prompt("after the clear")).expect("held");
+    assert!(
+        agent.driver.clear_holds_prompts(),
+        "held while session/new is out"
+    );
+
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+    );
+    assert_eq!(
+        agent.sent.last().expect("set_mode")["method"],
+        "session/set_mode",
+        "premise: Guarded's mode is still to be applied"
+    );
+    assert_eq!(agent.driver.view().phase, DriverPhase::Ready, "Idle");
+    assert!(
+        agent.driver.clear_holds_prompts(),
+        "held through the new conversation's setup"
+    );
+
+    // Answer the rest of the setup, however many steps the carried
+    // settings take, until the held prompt goes out.
+    for _ in 0..4 {
+        let method = agent.sent.last().expect("a request")["method"]
+            .as_str()
+            .expect("a method")
+            .to_string();
+        if method == "session/prompt" {
+            break;
+        }
+        agent.answer(&method, json!({}));
+    }
+    assert_eq!(
+        conversation_prompts(&agent).last(),
+        Some(&("s2".to_string(), "after the clear".to_string())),
+        "premise: the held prompt went to the new conversation"
+    );
+    assert!(
+        !agent.driver.clear_holds_prompts(),
+        "nothing is held once it went out"
+    );
+}
+
 /// Why: the plan's error-preservation rule: a clear the agent does not
 /// complete must cost the user nothing. The current conversation still
 /// serves the agent, so the run must neither fail (R-N0Z5E) nor lose the

@@ -844,8 +844,9 @@ fn still_being_read_refusal() -> super::RequestError {
 /// the close (R-2AHS7, R-BB0YW): a runtime that cannot tell whether its
 /// agent runs ([`DirectStatus::agent_running`]; [`direct_restart_may_stop`] words
 /// the refusal), a core still replaying while its host can catch up (as
-/// [`restart_carry`] refuses it), and a working agent the request has no
-/// consent to stop (`refuse_unconsented_stop`'s rule) all keep the run.
+/// [`restart_carry`] refuses it), a running agent whose `/clear` holds
+/// prompts ([`clear_holds_restart`]), and a working agent the request has
+/// no consent to stop (`refuse_unconsented_stop`'s rule) all keep the run.
 /// Called under the runtime's state lock, so it reads nothing beyond
 /// `reading`; [`restart_close_refusal`] words the refusal afterwards.
 pub(super) fn restart_may_close(reading: &ClosingReading, stop_if_running: bool) -> bool {
@@ -855,9 +856,48 @@ pub(super) fn restart_may_close(reading: &ClosingReading, stop_if_running: bool)
     match reading.status.agent_running() {
         None => false,
         Some(running) => {
-            !super::stop_needs_consent(running, stop_if_running, &reading.status.session_status())
+            !clear_holds_restart(reading.clear_holds_prompts, running)
+                && !super::stop_needs_consent(
+                    running,
+                    stop_if_running,
+                    &reading.status.session_status(),
+                )
         }
     }
+}
+
+/// Whether prompts a `/clear` holds for the conversation it is setting up
+/// (`holds`, `DirectAgentHandle::clear_holds_prompts` or the close's
+/// reading) refuse a Restart of a run whose agent is `running` (R-BQ832,
+/// R-BWGME).
+///
+/// The session reads Idle through the clear, so no stop consent guards
+/// those prompts, and the Restart carries only the transcript: they would
+/// be lost unannounced, after the viewer was shown them waiting at the
+/// agent. Consent does not change that, so a Restart with
+/// `stop_if_running` refuses too. Only a running agent's hold counts. An
+/// agent that ended has already dropped what its clear held, each with a
+/// warning (R-D4659), so its hold reads false anyway; the case this exception
+/// actually decides is a host that is gone (`Link::Gone`), whose held
+/// prompts nothing can deliver and nobody was warned about. They are lost
+/// with the run (R-BWGME: "or the run fails"), and refusing would block
+/// every Restart of the session for good.
+fn clear_holds_restart(holds: bool, running: bool) -> bool {
+    holds && running
+}
+
+/// The refusal of a Restart while a `/clear` holds prompts
+/// ([`clear_holds_restart`]). It names the retry the decision promises and
+/// Stop as the way out of a clear whose setup never finishes: a stopped
+/// agent's held prompts are each warned about as lost, and a Restart after
+/// that goes ahead.
+fn clear_holds_refusal() -> super::RequestError {
+    super::RequestError::new(
+        super::ErrorKind::Conflict,
+        "this session's agent is still setting up the conversation a clear started, and \
+         prompts are waiting to go to it, so nothing was restarted; try again once they have \
+         been sent, or stop the agent to give them up",
+    )
 }
 
 /// The refusal for a run [`restart_may_close`] kept, from the same
@@ -876,6 +916,9 @@ pub(super) fn restart_close_refusal(
     };
     if reading.replaying && reading.status.link != Link::Gone {
         return still_being_read_refusal();
+    }
+    if clear_holds_restart(reading.clear_holds_prompts, running) {
+        return clear_holds_refusal();
     }
     match super::refuse_unconsented_stop_reading(
         running,
@@ -2780,17 +2823,19 @@ impl Supervisor {
     /// requires it), so the agent runs that either way; the conversation
     /// reaches it only over its protocol. Refusals come before anything
     /// stops: among them a runtime that cannot tell whether its agent runs
-    /// ([`direct_restart_may_stop`]), and an agent host the session's launch
-    /// records name, other than the one the runtime holds, that may still
-    /// run ([`Self::settle_earlier_agent_hosts`]; with no runtime, the row's
-    /// own launch's included). The settle runs while the old runtime still
-    /// takes input and its viewer stays attached, so the last of these
-    /// refusals is made where the old runtime closes, under the lock its
-    /// input takes ([`restart_may_close`]): an agent that started working
-    /// during the settle, or a runtime that lost its link or began
-    /// replaying, refuses the Restart then, with the runtime and its viewer
-    /// left as they were (R-2AHS7, R-BB0YW). Shell tabs are left as they
-    /// are.
+    /// ([`direct_restart_may_stop`]), a running agent whose `/clear` still
+    /// holds prompts for its new conversation ([`clear_holds_restart`]),
+    /// and an agent host the session's launch records name, other than the
+    /// one the runtime holds, that may still run
+    /// ([`Self::settle_earlier_agent_hosts`]; with no runtime, the row's own
+    /// launch's included). The settle runs while the old runtime still takes
+    /// input and its viewer stays attached, so the last of these refusals is
+    /// made where the old runtime closes, under the lock its input takes
+    /// ([`restart_may_close`]): an agent that started working during the
+    /// settle, a `/clear` that began holding prompts, or a runtime that lost
+    /// its link or began replaying, refuses the Restart then, with the
+    /// runtime and its viewer left as they were (R-2AHS7, R-BB0YW). Shell
+    /// tabs are left as they are.
     ///
     /// The reply describes the published entry as a listing would, read once
     /// the old host was dealt with: its open shell tabs, the new run's status,
@@ -2855,6 +2900,16 @@ impl Supervisor {
                 .zip(old.as_ref().map(DirectAgentHandle::socket)),
         )?;
         super::refuse_unconsented_stop(running, stop_if_running, entry)?;
+        // Prompts a `/clear` holds would be lost with the run, consent or
+        // not ([`clear_holds_restart`]). Refused here, before anything is
+        // touched, and again at the close, where a prompt sent during the
+        // settle can have started such a hold.
+        if old
+            .as_ref()
+            .is_some_and(|old| clear_holds_restart(old.clear_holds_prompts(), running))
+        {
+            return Err(clear_holds_refusal().into());
+        }
         super::ensure_cwd_usable(&entry.info.cwd).await?;
         let launch_cwd =
             super::ensure_cwd_identity(&entry.info.cwd, snapshot.canonical_cwd.as_deref())
@@ -2952,11 +3007,11 @@ impl Supervisor {
         // run and closes it in one hold of its lock, which input takes too,
         // so nothing can start working between the reading and the close.
         // It also refuses a runtime that lost its host or reconnected while
-        // the settle ran (R-BQ832), with the same refusals as the first
-        // check. A refused Restart leaves the runtime open and its viewers
-        // attached, with the settled hosts and their records as they were;
-        // only a fresh attempt, with the consent the refusal asks for, goes
-        // further.
+        // the settle ran, and one whose `/clear` began holding prompts then
+        // (R-BQ832), with the same refusals as the first check. A refused
+        // Restart leaves the runtime open and its viewers attached, with the
+        // settled hosts and their records as they were; only a fresh
+        // attempt, with the consent the refusal asks for, goes further.
         //
         // The viewer is taken in that same hold of the attachments lock:
         // closing ends its stream, and a natural detach with that stream's
