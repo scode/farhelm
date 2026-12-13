@@ -47,3 +47,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   child. Restart's ends of agent hosts gained a pin in the same change, and routing this retry through one would leave a
   host whose running child cannot be read running, and the obligation retried, at every start; source: review of PR 04
   of plan agent-run-cleanup.
+- until 2026-12-13 (R-RZ3CE): the summary said Restart settles the records newer than its held host, all of them when it
+  holds none. A directly integrated agent's Restart settled every record but its runtime's host's, and with no runtime
+  still set the current launch's record aside, contrary to the rule. It now settles that record too, and the summary and
+  detail name the direct agent's scope and the current launch's record when no host is held; source: triage of
+  `trailing-direct-agent-restart-skips-current-gen-settle`, plan agent-run-cleanup, PR 05.
+- until 2026-12-13 (R-R68CG): the rule said without qualification that Restart's settle leaves the records at or before
+  the held host's generation. A directly integrated agent's Restart never did: it settles every record but its runtime's
+  host's (R-BQ832). The summary and detail now scope the rule to a terminal host's Restart and point the direct agent's
+  case at R-BQ832; wording only, no change in what either requires. Source: review of plan agent-run-cleanup, PR 05.

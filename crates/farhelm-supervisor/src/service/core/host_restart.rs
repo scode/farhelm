@@ -1814,7 +1814,7 @@ mod tests {
         );
 
         let mut earlier = sup
-            .settle_earlier_agent_hosts(&id, 2, Some(running))
+            .settle_earlier_agent_hosts(&id, Some(running))
             .await
             .expect("the failed launch's host is this session's");
         assert_eq!(

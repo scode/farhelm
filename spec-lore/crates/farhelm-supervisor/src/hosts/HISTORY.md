@@ -55,3 +55,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the pid kept its pinned start identity. The first condition is dropped, so a child that outlived a host killed
   outright is rooted too (R-KQHJK): the pinned identity alone decides; source: review of PR 04 of plan agent-run-cleanup
   (triage of `trailing-direct-agent-missing-child-sweep-root`).
+- 2026-12-13 (R-KQHJK): a Restart's pin over a verified connection was said to cover the earlier launches it settles.
+  With no runtime it now settles the current launch's host too (R-BQ832), so the detail names the launches it settles,
+  every one but the runtime's; source: triage of `trailing-direct-agent-restart-skips-current-gen-settle`, plan
+  agent-run-cleanup, PR 05.

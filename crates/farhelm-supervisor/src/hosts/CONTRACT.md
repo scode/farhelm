@@ -929,11 +929,11 @@ against the process table, whether the agent runs or only that child outlived it
 the runtime holds (R-K6QFQ). A runtime reopened on its host after a Restart that did not complete or a failed Delete
 keeps the closed runtime's pin until it adopts the host again, so a host that died meanwhile still leaves a root. The
 recorded agent hosts no runtime holds have their children pinned the same way over a connection whose tag reads as this
-session's: Delete's over the one its preflight verified, right after the check; Restart's, for the earlier launches it
-settles, over the one its tag was read on, kept while the sweep runs and the host is shut down over afterwards; and a
-failed Restart's new host over the one it is then ended over. A runtime that has never adopted its host (still
-connecting, or unable to read it) and carries no earlier pin gives no root, and so does a host that stopped answering
-before its child was read.
+session's: Delete's over the one its preflight verified, right after the check; Restart's, for the launches it settles
+(every one but the runtime's, so with no runtime the current launch's too), over the one its tag was read on, kept while
+the sweep runs and the host is shut down over afterwards; and a failed Restart's new host over the one it is then ended
+over. A runtime that has never adopted its host (still connecting, or unable to read it) and carries no earlier pin
+gives no root, and so does a host that stopped answering before its child was read.
 
 Why: an agent host starts its child with no session marker, which the launch shim adds only later, and the agent or a
 wrapper may scrub its environment or have it withheld; on a launch with no confirmed scope only a root reaches that

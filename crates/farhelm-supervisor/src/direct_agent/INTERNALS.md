@@ -40,11 +40,12 @@ reclaim do with agent hosts.
   R-HQJ57. Confirm the verified run and resume its runtime without repeating input. A witnessed exit settles that
   launch's hold. After a permanent refusal it cannot establish current liveness for Stop, Restart or a Delete requiring
   an ended agent (detail).
-- R-BQ832: Restart is refused while the run cannot be carried safely (an earlier launch's host that may still run, a
-  runtime unsure whether its agent runs, still connecting or replaying, or done retrying its host, an unnamed Restart
-  whose run is in another conversation; detail); else it checks earlier launches' agent hosts, stops the old agent's
-  process tree with theirs, ends those hosts, starts a fresh agent host whose initial checkpoint carries the old
-  transcript and the conversation to continue, publishes it, and ends the old host; shell tabs stay.
+- R-BQ832: Restart is refused while the run cannot be carried safely (a recorded launch's host other than the runtime's
+  that may still run, a runtime unsure whether its agent runs, still connecting or replaying, or done retrying its host,
+  an unnamed Restart whose run is in another conversation; detail); else it checks the agent hosts of every recorded
+  launch but the one its runtime holds (with no runtime, the current launch's too), stops the old agent's process tree
+  with theirs, ends those hosts, starts a fresh agent host whose initial checkpoint carries the old transcript and the
+  conversation to continue, publishes it, and ends the old host; shell tabs stay.
 - R-BYFGV: Stop ends the agent's process tree and keeps its host, so the final transcript stays viewable. Delete checks
   every recorded run before teardown without displacing the active runtime. It sweeps the processes and ends the runtime
   and the verified agent hosts, retaining checked connections through shutdown. Stop's sweep roots at the runtime's
@@ -210,7 +211,14 @@ agent host: a host with any other tag, one that does not answer usefully, or one
 child cannot be read refuses the Restart, saying to try again, with every host and record as it was. The refusal names
 Delete only when the host blocking it carries this session's tag for another launch or a tab, which Delete ends and the
 settle leaves alone. The running launch is the one whose recorded socket the replaced runtime reads, since its
-generation need not be the row's.
+generation need not be the row's, and it is the only launch left out. With no runtime, no launch is: the current
+launch's own record is settled too (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-RZ3CE),
+since a launch never confirmed that the reload or a retried create could not adopt (R-1PMHJ) may still be starting its
+agent, or run one in a host nothing reads, which would resume the conversation beside the new one. Such a Restart has no
+run to carry a transcript from, so settling that host takes nothing it would keep, and no status that reads as working,
+so it asks no consent to stop that agent (`CONTRACT/sessions-restart.md`, R-ZHVGQ: an unknown one is stopped unasked).
+Its refusals call the host in the way "an agent host" rather than "an earlier" one, since it may be the current
+launch's.
 
 The settled launches' scopes are then swept with the old agent's, while their hosts still run. That sweep roots at the
 agent's child as the replaced runtime pinned it, read once the runtime is closed and before any earlier host is settled,
@@ -249,6 +257,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_reaps_the_unmarked_trees_of_the_current_and_earlier_runs,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refused_by_an_earlier_host_reopens_its_runtime_and_stops_nothing,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refused_by_an_earlier_host_of_this_session_names_delete,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_with_no_runtime_settles_the_rows_own_launch_first,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_with_no_runtime_refused_by_its_own_launchs_record_says_so,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_whose_earlier_launch_host_does_not_confirm_its_end_names_no_delete,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refused_by_one_earlier_host_leaves_those_checked_before_it_running,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refusal_offers_delete_exactly_where_delete_ends_the_host,

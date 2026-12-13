@@ -226,3 +226,15 @@ still runs, Stop, Restart and Delete are refused and nothing is stopped; trying 
 curation: one rare Restart refusal now comes after the agent's processes were stopped rather than before: when an agent
 host left by an earlier failed Restart of the session does not confirm its shutdown. The refusal says the agent's
 processes were stopped, and trying again usually settles that host.)
+
+The same plan's PR 05 amends this entry too (context for curation, probably too small to list): restarting an
+Antigravity (ACP) session whose agent Farhelm could not reconnect to (one whose launch was never confirmed, and that the
+supervisor's start or a retried create could not take back, say) no longer leaves that launch running beside the new
+agent. The Restart first waits for that launch's start to finish or ends it, then stops its agent and the programs the
+agent started, and ends its background process, before the new agent starts; such a Restart carries no earlier
+transcript, as before. Caveat: Farhelm cannot see whether that agent is working, so the Restart does not check before
+stopping it, as a Restart of such a session never did; the app may still show the session's last known status, and asks
+first if that was working. If Farhelm cannot tell whether that launch still runs, the Restart is refused with nothing
+stopped and says an agent host this session recorded may still be running; trying again usually goes through. Before,
+the Restart started the new agent without looking, so two agents could resume the same conversation in the same folder,
+and the old one kept running until the session was deleted.

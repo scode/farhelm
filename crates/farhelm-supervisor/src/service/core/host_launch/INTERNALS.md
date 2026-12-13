@@ -40,8 +40,9 @@ CONTRACT.
 
 **Restart's sequence**
 
-- R-R68CG: Restart's settle leaves launch records of generations at or before the held host's: earlier ones are left to
-  a later start and to Delete, so a wedged one never holds a Restart up, and the held host's own is R-5S878's.
+- R-R68CG: A terminal host's Restart leaves launch records of generations at or before the held host's alone in its
+  settle: earlier ones are left to a later start and to Delete, so a wedged one never holds a Restart up, and the held
+  host's own is R-5S878's (a directly integrated agent's settle is R-BQ832's).
 - R-9QPBX: Restart never settles a tab's launch record, and its sweep spares tab-marked processes.
 - R-E956A: After the stop and before the generation claim, a terminal Restart reads the old host's history once its
   runtime caught up and processed the exit (or after at most 5 s what it had processed), encoded on the blocking pool by
@@ -223,9 +224,12 @@ test:crates/farhelm/tests/e2e/host_tabs.rs::an_exited_host_tab_is_reaped_on_its_
 ### R-R68CG: Earlier records are not Restart's
 
 Records of generations earlier than the held host's belong to hosts a confirmed later launch replaced, whose programs
-the Restart that replaced them already stopped. The settle (R-RZ3CE) takes only records after the held host's
-generation; the held host's own record is removed with that host once this Restart's replacement is published and its
-end confirmed (R-5S878).
+the Restart that replaced them already stopped. A terminal host's settle (R-RZ3CE) takes only records after the held
+host's generation; the held host's own record is removed with that host once this Restart's replacement is published and
+its end confirmed (R-5S878).
+
+A directly integrated agent's Restart is not bound by this: it settles every record but its runtime's host's, earlier
+ones included (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832; R-RZ3CE).
 
 enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_wedged_replaced_host_does_not_hold_up_a_restart
 
