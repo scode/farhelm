@@ -129,3 +129,75 @@ that overstated what the selection does) and nits, all fixed; the second look fo
 spec-compliance review ran on each PR before its first push and again after each round of fixes, and on the whole
 rebased stack before delivery, which found nothing needing a change or a decision from you. Its informational items are
 the R-XH6XQ wording and the cut-path rule gap, both in the open questions.
+
+### Landing
+
+#### What landed with it
+
+This plan was the only one in its round. Since the stack was based, main had gained the spec-text-accuracy plan, which
+corrects spec rule text and code comments and rewords one command-line refusal, plus queue bookkeeping. A separate
+reviewer and I each read both changes against each other and found no interaction:
+
+- spec-text-accuracy changed no file-link, terminal, agent-reply or path-joining code or rule. None of the rules this
+  plan edits or cites was changed, renamed or retired.
+- Both edit the "Work in a session" docs page, in different sections: this plan the file-download paragraph,
+  spec-text-accuracy the `/model` and `/effort` bullet. Both also add entries to the spec history, in different
+  sections. Neither contradicts the other.
+
+The stack rebased without conflicts.
+
+#### Fixes made at landing
+
+None.
+
+#### Review
+
+Two spec-compliance reviewers split the rules between them, and both found everything compliant. Every rule wording you
+approved went in as approved. The executor's added "or `:line` location" in the cut-path rule states the plan's own
+acceptance criterion, and the spec history says so. The two edits outside the plan's list are harmless: the clipped-card
+copy rule (R-NY7J3), whose summary now matches its own detail, and two small file-size allowances in the terminal
+module's spec, as the report says. The reviewers also checked the new card's premise against the host: a file is
+reported as too large only once the host has opened it for reading and found a regular file. So the card never shows for
+a file the session's account cannot read.
+
+On the report's open question about the trust rule for clicking a disclosed terminal file path (R-XH6XQ), the lead
+reviewer judged that it needs no rewording: the exception is stated where it applies, in the hover rule R-F53V8, and the
+general rule about reading rules as describing ordinary operation covers the rest. Rewording it remains your call.
+
+#### Possible follow-ups
+
+The report's open questions stand, except the last: the `spec-for check` error it describes cleared when the
+spec-text-accuracy plan landed, and the check now reports no errors. The reviewers add these. None of them blocks
+anything:
+
+- The terminal color rule's summary (R-QYD9H) still says exact byte thresholds set the size color. Its detail now says
+  the red tier comes from the host's too-large answer. The result is the same, since the host answers too large exactly
+  above 100,000,000 bytes, so this is wording only.
+- A host-side test could pin that an unreadable file over 100 MB is reported as not readable rather than too large.
+  Today only the order of the host's checks guarantees that.
+
+#### Checks
+
+The checks ran at the rebased tip (`02e4fe60`), and main matches that tip outside `plans/`.
+
+Run locally:
+
+- `python3 -B scripts/spec-for check`: 0 errors and 238 warnings, the same warning count as main has without this plan.
+- `cargo fmt --all -- --check`, `dprint check` on every changed Markdown, MDX and TOML file,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/check-test-sleeps.py` and
+  `python3 scripts/check-agents-md.py`: all passed. The instructions check reported only the warnings main already has.
+- The desktop app's screenshot goldens (`python3 scripts/check-gui-goldens.py --jobs 2`, through the recorder): run
+  `1d82fd4b-967d-41fc-b43e-b8ddab8ebf10`, passed, so no existing picture changed. No golden shows the new red card, as
+  the plan decided.
+- The docs website build (`bun run build` in `website/`): passed.
+
+Run on the SSH test worker (aarch64 Linux), the last two through the recorder:
+
+- `cargo clippy --all-targets`: exit 0, with only the helm warning main already has.
+- `cargo nextest run -p farhelm-grid-model`: run `0c83068c-c60d-4d38-a2bc-3c2ca7da851c`, 127 of 127 passed.
+- `cargo nextest run -p farhelm-gui --lib -E 'test(/terminal::/) | test(/direct_agent::/)'`: run
+  `7522e254-3b28-4069-a202-0b1b3c0c8a2f`, 611 of 611 passed.
+
+Skipped: the rest of the workspace's Rust tests, and the desktop end-to-end smoke. The stack changes only the grid
+model's path joining and the desktop app's file-link handling, which the runs above cover. What main gained since the
+stack's base is spec text, comments and one command-line message. Hosted CI runs only on demand.
