@@ -301,10 +301,6 @@ consequences.
   and a file save's status lines replace each other, so a copy failure can vanish when an earlier save finishes and a
   running save can lose its Downloading line.
 
-- [`trailing-skip-confirmations-help-omits-open-tabs.md`](trailing-skip-confirmations-help-omits-open-tabs.md) — The
-  Skip session confirmations switch's help still promises Delete on the first click, though a session with open shell
-  tabs is now always asked about.
-
 - [`trailing-tailscale-approved-path-untested.md`](trailing-tailscale-approved-path-untested.md) — Test gap: no helm
   test covers an agent's approved Tailscale host add being reported back to the agent as Tailscale.
 

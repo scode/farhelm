@@ -2519,28 +2519,6 @@
   line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/terminal-tabs-menus-and-streams.md`.
 
-## trailing-skip-confirmations-help-omits-open-tabs.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6). crates/gui/farhelm-gui/src/settings/choices.rs:305-307 (tooltip) reads
-  "Stop, delete, replace, restart and close terminal tabs on the first click" and lines 357-360 (help) read "Stop,
-  delete, replace, restart and close terminal tabs on the first click. YOLO, host and trash confirmations still follow
-  their own rules." Both omit the single-session open-tabs Delete exception (CONTRACT/sessions-delete.md R-PAD9D;
-  CONTRACT/destructive-consent.md R-CR7XB) and the environment (sandbox/container) Delete exception (R-KZ5JW). The
-  omission was noted as known curation context in releasing/changelog.d/terminal-tab-shortcuts.md:15-16. No spec rule
-  prescribes the exact Settings help text string.
-- Decision: Accepted Q5 per-item recommendation (`fix code`: A small, low-risk copy fix that makes the Settings switch
-  match what Farhelm actually does and removes a minor source of user confusion.) on the 2026-12-12 triage page
-  (submission 1). The maintainer requires an actual-complexity gate. Planning priority (maintainer): queue this plan at
-  the head of the queue as much as possible so spec reviewers for remaining work see these fixes first.
-- Completion criteria: Update the SkipSessionConfirmations help text (and tooltip if needed) in
-  crates/gui/farhelm-gui/src/settings/choices.rs so it notes that deleting a single session with open terminal tabs and
-  deleting a sandbox or container session still ask for confirmation (matching R-PAD9D, R-CR7XB, and R-KZ5JW). Update
-  any matching GUI text assertions. If execution reveals significant complexity the plan didn’t anticipate, use
-  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
-  its index entry.
-- Execution: planned in `plans/queue/docs-and-comment-cleanup.md`.
-
 ## trailing-tailscale-approved-path-untested.md
 
 - Outcome: `fix code`.

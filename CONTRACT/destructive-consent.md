@@ -214,7 +214,8 @@ enforced_by: review
 ### R-0CP42: Where the switch lives
 
 Beyond R-CR7XB (what the switch skips): the switch is in Settings' Sessions section, off by default. Its help names
-Stop, Delete, Replace, Restart and tab Close and excludes YOLO, host and trash questions.
+Stop, Delete, Replace, Restart and tab Close and notes the exclusions: YOLO, host and trash questions, deleting a single
+session with open terminal tabs (R-PAD9D), and deleting a sandbox or container session (R-KZ5JW).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::each_switch_saves_its_own_preference_field_under_the_preferences_key,

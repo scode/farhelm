@@ -303,7 +303,7 @@ impl Choice {
                 "Check for announcements from Farhelm at startup and every 12 hours"
             }
             Choice::SkipSessionConfirmations => {
-                "Stop, delete, replace, restart and close terminal tabs on the first click"
+                "Stop, delete, replace, restart and close terminal tabs on the first click, with a few exceptions"
             }
             Choice::NameSessionsOnQuickLaunch => {
                 "Offer to name a quick-launched session while its agent starts"
@@ -354,9 +354,10 @@ impl Choice {
                 "Skip upgrade highlights. All windows on this helm use this choice."
             }
             Choice::CheckAnnouncements => self.tooltip(),
+            // R-0CP42: the help names both Deletes that always ask beside the YOLO, host and trash exclusions. One of
+            // them names every disposable-environment provider, so the sentence comes from the provider UI module.
             Choice::SkipSessionConfirmations => {
-                "Stop, delete, replace, restart and close terminal tabs on the first click. YOLO, host and trash \
-                 confirmations still follow their own rules."
+                crate::environment_ui::skip_session_confirmations_help()
             }
             Choice::NameSessionsOnQuickLaunch => {
                 "Offer to name a quick-launched session while its agent starts. Enter keeps its default name."
