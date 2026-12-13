@@ -1,9 +1,28 @@
+### Since the last review
+
+This plan came back after the landing review blocked it. The executor had written three new accepted gaps into the spec
+(known limitations recorded as accepted), and neither the plan nor any decision of yours covered them. The landing
+monitor answered the block on your behalf on 2026-12-13 with option 1: accept all three, and fix one rule summary. This
+round did only that. No code changed, and no PR was added or dropped.
+
+- PR #5382 changed: one spec summary was corrected, with no change of behavior. The desktop holds back a key that could
+  start a two-key shortcut, and replays it once no shortcut follows. The new rule about telling a fresh press from a
+  held key's repeat has one exception for such a replayed key: the check reads the key press before it rather than its
+  own. The rule's full text and the code already worked this way; only the one-line summary left the exception out
+  (R-7H6BW).
+- PR #5426 changed: the spec history now records each of the three gaps as accepted, naming the landing monitor's answer
+  on your behalf as the decision. The gaps themselves are under "Things you should know". In this repository a history
+  entry like these is what marks a rule as confirmed, and each entry says plainly who decided.
+- All nine PRs were rebased onto the current `main`, which had gained only documentation, plan and changelog changes
+  since the stack's earlier base. The only conflicts were in the triage records, the review feedback index, spec history
+  files and one test file where both sides added entries at the end. Each was resolved by keeping both sides.
+
 ### What this was about
 
-A direct agent (today only Antigravity, over ACP) asks permission before it runs a command or edits a file, and the
-desktop shows the question in a bar under the editor with Deny, Allow once and Allow always. The trailing review found
-nine ways the answer could approve something other than what the user saw, or something the user never saw at all. You
-decided to fix all nine in triage. Each one is its own PR:
+A direct agent (today only Antigravity, over ACP) asks permission before it runs a command or edits a file. The desktop
+shows the question in a bar under the editor, with Deny, Allow once and Allow always. The trailing review found nine
+ways the answer could approve something other than what the user saw, or something the user never saw at all. You
+decided in triage to fix all nine, and each fix is its own PR:
 
 - Two commands with the same agent-side ID could swap details. An agent may reuse a tool-call ID once the call ends, and
   a restarted agent may number its calls the way the earlier run did. Because the supervisor used that ID as the call's
@@ -15,100 +34,118 @@ decided to fix all nine in triage. Each one is its own PR:
 - A key still held from filtering the /model menu could answer on its next auto-repeat after a click emptied the editor.
   A held "a" picked Allow always.
 - After a recovery, the supervisor could re-send a request under an ID the bar had already shown, with its answers
-  reordered or a different request in its place. The bar kept the old shortcuts and an already-expired 400 ms safety
-  delay, so a rejection key could approve.
+  reordered or a different request in its place. The bar kept the old shortcuts and a 400 ms safety delay that had
+  already expired, so a rejection key could approve.
 - The question and the drawer showed only a command's first line, so the later lines of a multi-line command were never
   on screen before Allow.
-- Long output could trim the transcript rows the question read its details from while the question was still waiting.
+- Long output could trim away the transcript rows the question read its details from while the question was still
+  waiting.
 - After a supervisor restart, a large tool event could vanish or revert to an earlier version. A request saved by an
   older build offered only refusals and said nothing about why.
-- When Restart continued a conversation by replaying it, a call the earlier run was stopped in the middle of stayed
+- When Restart continued a conversation by replaying it, a call the earlier run had been stopped in the middle of stayed
   "running" in the new run. A new request that reused its ID then showed the old run's command.
 
-All nine are fixed as specified. Every request now carries its own exact action, shown whole. The keys and clicks act
-only on the request exactly as it is on screen, and only on a fresh press. When the action cannot be shown whole, the
-request is turned down with a warning instead of shown in part.
+All nine are fixed as specified. Every request now carries its own exact action, shown whole. Keys and clicks act only
+on the request exactly as it is on screen, and only on a fresh press. When the action cannot be shown whole, the request
+is turned down with a warning instead of shown in part.
 
 ### Things you should know
 
+- Three accepted gaps are now decided, by the landing monitor's answer on your behalf of 2026-12-13. Each is also in
+  TODO.md under "Plan decisions to revisit". Revisiting any of them is a follow-up and does not stop this plan. None of
+  them changes what an approval approves:
+  - A drawer you folded or opened can go back to its default, or pass its state to another call. This takes the process
+    that keeps the agent running while the supervisor is down to discard output (more arrived than it buffers while
+    nothing was attached), and then the supervisor to stop twice within about two seconds of picking the run back up.
+    Closing this would mean numbering calls by their position in the agent's output.
+  - Rows can jump once under a reader who has scrolled up. This happens when Restart, or starting a saved conversation
+    by name, replays a conversation that ends with a read, search, fetch or thinking step the earlier run left running.
+    Farhelm reports that call cancelled and folds its drawer in the same step that makes the agent ready, so the rows
+    below move up by the drawer's height. The same jump already happens when a replayed update lands on a call that is
+    not the newest. Closing it would mean making the transcript keep a scrolled-up reader in place across that fold, or
+    reporting the cancellation as a separate update.
+  - Calls in a session saved by an older build can lose their link to the agent's later messages after an update. Older
+    builds sometimes gave a call a made-up ID of Farhelm's own (`id-` followed by 24 hex digits). After an update,
+    Farhelm cannot tell such an ID from a real agent ID of the same form. So a call still running at the update whose
+    real ID happens to have exactly that form loses its link. A permission request about that call is turned down with a
+    warning rather than shown without its command. A call that had already ended in that saved session keeps its final
+    state and ignores late messages about it. Closing it would need a different matching rule for sessions saved by
+    older builds, for a one-time case after an update that already fails toward turning a request down.
 - Some requests can now only be refused, or are cancelled outright with a warning in the transcript. This happens when
-  the action is too large to hold whole, when it holds content Farhelm cannot show, or when it is about a call the
-  supervisor kept no details for. A call left running across an update is the usual case of the last one. A request
-  saved by a build from before this work also falls here after an update: it stays visible but offers only refusals, and
-  it now says why once. Before this work these requests were approvable with partial details.
+  the action is too large to hold whole, when it holds content Farhelm cannot show, or when the request is about a call
+  the supervisor kept no details for, usually a call left running across an update. A request saved by a build from
+  before this work also falls here after an update: it stays visible but offers only refusals, and it now says why once.
+  Before this work these requests could be approved with partial details.
 - The supervisor's saved state for a direct agent moves to a new checkpoint format (format 3). Formats 1 and 2 are still
-  read, so an update mid-turn keeps working. This collides with the queued direct-agent-runtime-stability plan, which
-  also assumes format 3 is free and also asks the restore to validate tool-call IDs. That validation is done here.
-  Whichever of the two plans lands second has to take the next format number and drop the duplicate validation step (see
-  the follow-ups).
+  read, so an update in the middle of a turn keeps working. This collides with the queued direct-agent-runtime-stability
+  plan, which also assumes format 3 is free and also asks the restore to validate tool-call IDs. This work already does
+  that validation. That plan has not started, so it will have to take the next format number and drop its duplicate
+  validation step (see the follow-ups).
 - Linux input-method users get a change of behavior. A plain letter committed by an input method (IBus, fcitx5) carries
   no native key identity, so the desktop cannot tell a fresh press from a repeat. Such a letter now types into the
   editor instead of answering. Those users answer with Alt+digit, the arrows plus Enter, or a click. Your approved
-  wording in the direct-agents spec says both "single keys answer only while the editor is empty" and "holding a key
-  never selects an answer"; where the two cannot both hold, I chose the second. I have not verified this on a real IBus
-  or fcitx5 desktop, and the key hint still lists y/a/n to those users. Plain keys sent through the GUI automation
-  bridge cannot answer either.
+  wording says both "single keys answer only while the editor is empty" and "holding a key never selects an answer";
+  where the two cannot both hold, the executor chose the second. This has not been checked on a real IBus or fcitx5
+  desktop, and the key hint still lists y/a/n to those users. For the same reason, the desktop's test automation (which
+  drives the app in end-to-end tests and screenshots, and is not in release builds) cannot answer with plain keys
+  either.
 - For every user, holding an arrow key no longer walks the highlighted answer, since the next Enter would send whatever
   the repeat landed on.
 - An attachment that is still uploading does not count as a draft, so Enter and the shortcut letters still answer while
-  a file is uploading. Only finished attachments count, as the attachments spec defines the draft. Escape and Ctrl+C
-  also still treat an editor holding only attachment chips as empty.
-- When an answer ID is shared by two waiting requests, or by two choices of one request, the supervisor takes the first
-  match. The bar therefore makes such a choice do nothing, but it still looks clickable.
-- A request asked while a conversation is being replayed (Restart or a named start of an Antigravity conversation that
-  cannot simply be resumed) is turned down with a warning. Before the replay starts, any request still held from a
-  resume attempt that failed is withdrawn, also with a warning. In both cases there is no way to tell the request apart
-  from one about a replayed call. A checkpoint an older build wrote in the middle of a replay keeps its waiting request
-  after an update, but that request has no saved action, so it can only be refused.
-- Large tool events are now fitted to their size bound as a whole, including their paths. When a call's output has more
-  than 64 sections, the drawer ends with a marker such as "… [12 paths and 3 parts not shown]". Two other kinds of event
-  are still not fitted: the session description and the agent's plan can still pass the bound, and after a supervisor
-  restart they become the "unreadable" notice. I left them to direct-agent-runtime-stability, which owns that area; its
-  plan already includes fitting both.
-- I accepted one gap from the first PR rather than fix it; this was my call, not an earlier decision of yours. A fold
-  choice (a drawer you collapsed or expanded) can reset, or carry to another call. That takes the agent host dropping
-  buffered output because more arrived than it keeps while nobody was attached, and then the supervisor stopping twice
-  within about two seconds of picking the run back up. Approvals are not affected: within any one transcript the IDs
-  stay unique, and the question always names a call of the current run.
-- `main` is at wire protocol 105, which has not shipped. This stack makes no protocol bump. The second PR does add a
+  a file is uploading. Only finished attachments count, as the attachments spec defines a draft. Escape and Ctrl+C also
+  still treat an editor holding only attachment chips as empty.
+- When two waiting requests share an answer ID, or two choices of one request do, the supervisor takes the first match.
+  The bar therefore makes such a choice do nothing, but it still looks clickable.
+- A request that arrives while a conversation is being replayed is turned down with a warning. Replays happen on
+  Restart, or on starting by name an Antigravity conversation that cannot simply be resumed. Before a replay starts, any
+  request still held from a failed resume attempt is withdrawn, also with a warning. In both cases there is no way to
+  tell the request apart from one about a replayed call. A checkpoint an older build wrote in the middle of a replay
+  keeps its waiting request after an update, but that request has no saved action, so it can only be refused.
+- Every message the supervisor sends a viewer has a size limit. A large tool call is now shortened to fit that limit as
+  a whole, its list of touched files included, instead of being dropped or reverting to an earlier version. When a
+  call's output has more than 64 separate pieces (files and output parts), the drawer ends with a marker such as "… [12
+  paths and 3 parts not shown]". Two other kinds of event are still not fitted: the session description and the agent's
+  plan can still exceed the bound, and after a supervisor restart they become the "unreadable" notice. Those were left
+  to direct-agent-runtime-stability, which owns that area and already plans to fit both.
+- `main` is at wire protocol 105, which has not shipped. This stack makes no protocol bump. The second PR adds a
   protocol rule under 105: both ends must shorten a long diff the same way, dropping only unchanged lines the viewer
-  would not draw. If 105 has shipped by the time this lands, the landing's rebase moves that entry to the next version.
-- The changelog entry is an amendment of the unreleased Antigravity (ACP) fragment, since the whole ask bar has shipped
-  only in release candidates.
+  would not draw. If 105 ships before this lands, the rule moves to the next protocol version and the version is bumped.
+- The changelog entry amends the unreleased Antigravity (ACP) fragment, since the whole ask bar has shipped only in
+  release candidates.
 
 ### Open questions and possible follow-ups
 
-- If direct-agent-runtime-stability has not landed yet, record a decision on it to use the next checkpoint format after
-  3 and to drop its tool-call ID validation step, which this work already does. I recommend doing so before it runs. If
-  it landed first, this plan's landing rebase already had to do the renumbering.
-
-- Should an attachment that is still uploading count as a draft? If it does, Enter during an upload would no longer
-  answer the request (it would wait for the upload, or send once it finishes); if not, an Enter meant to send a file can
+- Record a decision on direct-agent-runtime-stability, before it runs, to use the next checkpoint format after 3 and to
+  drop its tool-call ID validation step, which this work already does. I recommend doing so.
+- Should an attachment that is still uploading count as a draft? If it does, Enter during an upload no longer answers
+  the request: it waits for the upload, or sends once the upload finishes. If not, an Enter meant to send a file can
   still approve. I recommend counting it, since the user meant to send. It needs your call because the spec's definition
   of an empty editor is your approved wording.
 - Is the input-method behavior what you want? The alternative, letting a committed letter answer when it is not a
   repeat, needs a way to tell the two apart that Wayland input methods do not give today. I recommend keeping the
-  fail-closed behavior, and a follow-up to check it on a real IBus or fcitx5 desktop and to stop listing y/a/n in the
+  fail-closed behavior, plus a follow-up to check it on a real IBus or fcitx5 desktop and to stop listing y/a/n in the
   hint there.
-- Should the 400 ms safety delay restart when you return to a session's surface the desktop kept parked (a behavior
-  `main` gained separately, not from this plan), when a dimming overlay lifts, or when the tab is shown again? Today a
-  key pressed in the first 400 ms after any of those can answer a question that was on screen before you left.
-  Restarting closes that window; leaving it keeps your approved rule that an unchanged redraw leaves the delay alone. I
-  recommend restarting it, which needs your approval because it changes that rule.
+- Should the 400 ms safety delay restart when you return to a session whose view the desktop kept alive in the
+  background (a behavior `main` gained separately, not from this plan), when a dimming overlay lifts, or when the tab is
+  shown again? Today a key pressed in the first 400 ms after any of those can answer a question that was on screen
+  before you left. Restarting the delay closes that window. Leaving it as is keeps your approved rule that an unchanged
+  redraw leaves the delay alone. I recommend restarting it, which needs your approval because it changes that rule.
 - Antigravity can also describe a call in a second, unstructured field of its request (ACP's "raw input"). Farhelm does
   not show that field. If Antigravity ever puts a command only there and titles the request with a summary, the question
-  would show the summary alone and could be approved. I do not know whether Antigravity does this. I recommend a
+  would show the summary alone and could be approved. It is unknown whether Antigravity does this. I recommend a
   follow-up to capture real Antigravity permission requests and check.
-- The desktop draws a change that touches only whitespace as nothing, so such an edit can be approved without anything
-  visible changing. This predates the plan. I recommend a TODO entry.
+- The desktop draws a change that touches only whitespace (tabs against spaces, or line endings) as no change, so such
+  an edit can be approved with nothing visibly changing. This predates the plan. I recommend a TODO entry.
 - A choice that does nothing because its ID is ambiguous still looks clickable. I recommend a small TODO entry to draw
   it disabled.
-- Smaller items I recommend leaving unless they come up in use. When a request ends, the transcript keeps a record of it
-  to name the answer chosen, and that record can drop choices with very long IDs without saying so; the live question is
-  unaffected. When several older-build requests wait at once, they all get the same warning text. If the replay that
-  follows a failed resume then also fails, the restored transcript lacks the withdrawal's warning, though nothing waits
-  on that request any more. And the fold gap I accepted above would close only by numbering calls by their position in
-  the agent's output, a larger redesign for a cosmetic effect; overrule me if you want it closed.
+- Smaller items I recommend leaving unless they come up in use:
+  - When a request ends, the transcript keeps a record of it to name the answer chosen, and that record can silently
+    drop choices with very long IDs. The live question is unaffected.
+  - When several older-build requests wait at once, they all get the same warning text.
+  - If a replay that follows a failed resume also fails, the restored transcript lacks the withdrawal's warning, though
+    nothing waits on that request any more.
+- Two documentation pages about direct agents (working in a session, and the Antigravity page) could mention that a
+  request too large to show whole is turned down with a warning. Optional.
 
 ### The PRs
 
@@ -127,71 +164,60 @@ request is turned down with a warning instead of shown in part.
 - [#5403](https://github.com/scode/farhelm/pull/5403/changes): the question keeps its details past transcript trims, and
   a resolution releases every copy (outcome: trim evicts the pending ask's tool).
 - [#5418](https://github.com/scode/farhelm/pull/5418/changes): large tool events survive restarts as shown, and
-  older-build requests say why they are refusal-only (outcome: checkpoint permission details).
+  older-build requests say why they can only be refused (outcome: checkpoint permission details).
 - [#5426](https://github.com/scode/farhelm/pull/5426/changes): a replayed run's calls are forgotten after the replay
   (outcome: approval shows the previous run's details).
 
 ### Checks
 
-Every runtime test run went through the test recorder with the pinned nextest; the commands below are what it ran, with
-its own configuration flags left out. Run IDs are the recorder's.
+Every runtime test run went through the test recorder with the pinned nextest. The commands below are what it ran,
+without its own configuration flags, and the run IDs are the recorder's.
 
-Run at the final stack tip (the commit PR #5426 now points at):
+Run now, at the rebased stack's tip (the commit PR #5426 points at):
 
-- The supervisor's direct-agent and direct-agent service tests,
-  `cargo nextest run --locked -p farhelm-supervisor -E 'test(/^direct_agent::/) | test(/service::core::tests::direct_agents::/)'`
-  (run 533efecc, 201 passed).
-- `cargo fmt --all --check`; `cargo clippy --locked -p farhelm-supervisor --all-targets -- -D warnings` and
-  `cargo clippy --locked -p farhelm-gui -p farhelm-proto --all-targets -- -D warnings`, the three crates the stack
-  changes; and `python3 -B scripts/spec-for check` (no errors).
-
-Run for the fix the whole-stack spec review asked for, in PR #5395: the same supervisor command at that PR (run
-03e3357d, 193 passed). The new test, run alone with
-`cargo nextest run --locked -p farhelm-supervisor -E 'test(/a_request_about_an_adopted_call_under_a_digest_shaped_id_is_cancelled/)'`,
-was first shown to fail without the fix (run 8c2a7d6d), and again with the "still running" guard removed (run 67af89df).
-An earlier probe run (34283bf3) failed on a mistake in the test itself and is not evidence. The test-sleep check passed.
-
-Reused:
-
+- The supervisor's direct-agent and direct-agent service tests together with the protocol crate's library tests,
+  `cargo nextest run -p farhelm-supervisor -p farhelm-proto --lib -E 'package(farhelm-proto) | test(/^direct_agent::/) | test(/service::core::tests::direct_agents::/)'`
+  (run 73471d34, 597 passed).
 - The desktop's direct-agent, focus and actions tests,
-  `cargo nextest run --locked -p farhelm-gui --lib -E 'test(/^direct_agent::/) | test(/^focus/) | test(/^actions/)'`
-  (run 6e019d3e, 309 passed), ran at the stack's tip before the whole-stack review's fixes. The only desktop change
-  since is one sentence in a spec file, so the run still covers the desktop code.
-- The protocol crate's library tests, `cargo nextest run --locked -p farhelm-proto --lib` (run 3e56537e, 362 passed),
-  and the desktop's terminal key tests, `cargo nextest run --locked -p farhelm-gui --lib -E 'test(/^terminal::set::/)'`
-  (run 8eb668fd, 112 passed), ran at the tip of PR #5403 after the last rebase. The PRs above it change no protocol code
-  (PR #5426 edits one protocol spec file) and nothing those terminal tests cover.
-- For each PR at its final code: `cargo fmt --check`, `cargo clippy` on the crates it changes with `-- -D warnings`, the
-  test-sleep check, `spec-for check`, `check-agents-md`, the changelog format check, and dprint. dprint passed on every
-  changed file except the triage archive, where it flags older frozen records and fails the same way on `main`.
-- Every regression test in the stack was first shown to fail without its fix (the probe runs are in the
-  `plan/permission-request-integrity` record).
+  `cargo nextest run -p farhelm-gui --lib -E 'test(/^direct_agent::/) | test(/^focus::/) | test(/^actions/)'` (run
+  72c47124, 241 passed).
+- `cargo fmt --all -- --check`;
+  `cargo clippy -p farhelm-supervisor -p farhelm-gui -p farhelm-proto --all-targets -- -D warnings`, covering the three
+  crates the stack changes; `python3 -B scripts/spec-for check` (no errors); the changelog format check; and dprint on
+  the changed spec and history files.
+
+Reused, from the earlier round (each PR at its final code there, up to the earlier tip 49ca5bfa), for the PRs below the
+tip: per PR, `cargo fmt --check`, `cargo clippy` with `-- -D warnings` on the crates the PR changes, the test-sleep
+check, `spec-for check`, `check-agents-md`, the changelog format check and dprint. The rebase changed no PR's code. Each
+PR differs from its earlier version only in the bookkeeping and history files that conflicted, in tests `main` had added
+at the end of one shared test file, and in the two spec edits above. The test runs at the tip cover that test file.
+Every regression test in the stack was shown in the earlier round to fail without its fix.
 
 Skipped:
 
-- The full test battery: no change outside the direct-agent, focus and checkpoint code warrants it.
-- The installer, provisioning and desktop end-to-end tests: nothing they cover changed.
-- The GUI golden screenshots: none has a direct-agent scene.
+- The test-sleep check now: no test changed in this round apart from the merge of `main`'s own tests, which `main`
+  already checked.
+- The end-to-end direct-agent tests: the stack changes nothing in the command-line or helm crates they drive, and the
+  supervisor code under them is covered by the runs above.
+- The full test battery, the installer, provisioning and desktop end-to-end tests, and the GUI golden screenshots:
+  nothing they cover changed beyond what the targeted runs cover, and no golden scene shows a direct agent.
 - CI: it runs only on demand, and nobody asked for it.
 
 ### Review gate
 
-Every PR had an independent Opus high-effort code review and, where it edited a spec, a spec-compliance review before
-its first push. Each was repeated until nothing material remained.
+In the earlier round, every PR had an independent code review and, where it edited a spec, a spec-compliance review
+before its first push. The whole stack then had a spec-compliance review that led to one behavior fix (re-reviewed
+clean) and two summary corrections, which were checked against the rules' full text and the code and run through the
+spec checker, without another review.
 
-The whole-stack spec-compliance review ran from the stack's base to its tip, split between two reviewers, with coverage
-complete. Nothing needed you. It found three things to fix in this work:
+This round's history entries record the confirmation of rules, so the whole stack was reviewed again for spec compliance
+from its new base to its tip, by two fresh reviewers splitting the rules between them, with coverage complete. Both came
+back clean: reviewed clean at this revision, with no fixes after it. Record-only notes worth knowing:
 
-- A behavior gap, fixed in PR #5395 and then reviewed again: the spec review of the supervisor's rules came back clean,
-  and the code review found the fix correct and asked for one more test, now added. When an agent's own ID for a call
-  could not be sent to viewers as it was, older builds used a substitute ID of Farhelm's own, `id-` and 24 hex digits. A
-  call left running by an older build, whose agent ID happened to have that same shape, could not be matched to the
-  agent's later messages after an update (a known, accepted gap). A permission request about such a call then showed
-  only its own short title and could be approved while the command stayed hidden. It is now turned down like any request
-  about a call whose details were not kept.
-- Two rule summaries that left out cases their details state: the input-method cases for the answer keys (PR #5387) and
-  the "no refusing option" case for requests from older builds (PR #5418). These were corrected in those PRs and
-  verified with the spec checker, without another review, per the repository's rule for wording fixes.
-
-So the stack was reviewed, then corrected for those two summaries without a further review; the behavior fix itself was
-re-reviewed clean at the final code. Two optional wording suggestions were skipped.
+- The protocol 105 allowance above holds only while 105 is unreleased.
+- One paragraph of the Antigravity changelog fragment runs past the wrap width. The release curation rewrites fragments
+  anyway.
+- Two comments in the desktop's transcript code say the supervisor answers the first request with a shared ID, which no
+  rule states. The bar's refusal of shared IDs does not rely on it. Left as is.
+- A pre-existing rule elsewhere in the supervisor's direct-agent contract cites its test with a stray leading `/`. This
+  stack did not introduce it.
