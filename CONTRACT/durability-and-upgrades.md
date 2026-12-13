@@ -76,9 +76,6 @@ container and sandbox specifics are in the environments parts.
   the refusing greeting.
 - R-5V0X2: Code and tests do not decode, exercise or shim another protocol version's messages, and reviews push back on
   additions that do.
-- R-CVE73: An older helm or UI shows resolved notifications as ordinary unresolved ones (known gap).
-- R-QQQV3: A newer helm connected to an older supervisor receives no notification resolutions; the rest of notification
-  behavior works without a protocol change (known gap).
 
 **Stored data across versions**
 
@@ -392,16 +389,6 @@ test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_peer_one_protocol_version_
 
 Because builds on different protocol versions never talk past the greeting (R-JS9B1), code and tests do not decode,
 exercise or shim another protocol version's messages, and reviews should push back on additions that do.
-
-enforced_by: review
-
-### R-CVE73: Older helms and UIs show resolved notifications as unresolved
-
-An older helm or UI is one that predates notification resolution.
-
-enforced_by: review
-
-### R-QQQV3: An older supervisor sends no resolutions
 
 enforced_by: review
 

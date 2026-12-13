@@ -39,7 +39,7 @@ terminal-core part.
 - R-Y78T9: With only the launcher open, the chord applies the template to its draft and leaves Launch to the user;
   presses apply in order (refusals and busy states in detail).
 - R-ESBSE: Applying by shortcut to the open launcher leaves focus and search text alone while the focused control
-  survives; when the edits remove it, focus returns to the launcher's search.
+  survives; when the edits remove it, focus returns to the launcher's search unless the user moved on (R-8E0C9).
 
 **What a quick launch does**
 

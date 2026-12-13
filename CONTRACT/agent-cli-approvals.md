@@ -196,8 +196,9 @@ inside a sandbox or container in agent-cli-environments.
 
 ### R-RS4TZ: Acting verbs ask first
 
-The acting verbs are `farhelm spawn` in every form, `farhelm agent create`, `clone`, `rename`, `stop`, `restart`,
-`delete`, `prompt` and `open-url`, and the template writes. Each goes through the helm and waits for the user's
+The acting verbs are `farhelm spawn` in every form, `farhelm agent create` (including `--recipe` new-environment
+launches, R-4DZPF), `clone`, `rename`, `stop`, `restart`, `delete`, `prompt` and `open-url`, the template writes, and
+`farhelm agent host add`, `edit` and `remove` (R-P0GA9, R-M5KBT). Each goes through the helm and waits for the user's
 approval.
 
 Exceptions:
@@ -205,6 +206,8 @@ Exceptions:
 - a host whose "Run farhelm commands from this host without asking" setting is on is not asked about for commands
   (R-M77NW);
 - "Manage sessions on this host without asking" waives same-host session actions (R-050NV);
+- an approved managed-checkout create's keyed retry completes or returns its recorded result without asking again while
+  its session exists (R-EQS6E, R-CZKAR, R-HNG9K);
 - with the matching link permission on, a link opens without a card (R-CQK03); link and command permissions stay
   separate (R-1CB8C);
 - `prompt` is refused without asking while it is turned off (R-JWP00).

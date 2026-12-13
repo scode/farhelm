@@ -117,9 +117,7 @@
 //! - **A 504 stops the environment's queue.** The helm's 504 at its bound settles that row quietly, its Delete still
 //!   running, and every row still queued for that host is not sent but left [`AFTER_CARRIES_ON`]'s line, so nothing
 //!   goes into an environment whose Farhelm is still busy (decided by the GPUI migration's orchestrator on 2026-11-16;
-//!   the old app waited up to nine minutes for each reply instead). This departs from R-V1F7P ("A refusal or missing
-//!   answer partway through a bulk Delete leaves that row with its reason"): the row that met the 504 shows no reason,
-//!   and R-V1F7P does not yet say that the rest are not sent. Its wording is to be revised to match the decision.
+//!   the old app waited up to nine minutes for each reply instead). R-V1F7P states this outcome.
 //! - **Being deleted.** A session whose environment is being deleted is left out of the question and the batch, with
 //!   the reason on its row ([`not_started`]), and the bar's Stop and Delete are drawn unavailable while every mark each
 //!   would act on is such a session ([`DrawnAction::all_being_deleted`]).

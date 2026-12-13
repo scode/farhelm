@@ -15,7 +15,8 @@ consent for permanent deletion is in the destructive-consent part.
 **Directory identity**
 
 - R-W0T59: Farhelm identifies directories it created by inode plus creation time, using the device number only where no
-  creation time was recorded (R-WW17C, R-FE45V); no check compares device numbers otherwise.
+  creation time was recorded (R-WW17C, R-FE45V); no check against a recorded directory identity compares device numbers
+  otherwise (mount-boundary checks, such as R-RXSFZ, are separate).
 - R-WW17C: A checkout recorded and still observed without a creation time is unconfirmed: Delete releases it unarchived
   with a notice, the trash never deletes it, and its agent trust is the user's choice.
 - R-FE45V: A checkout recorded before creation times were kept keeps the inode-and-device comparison, even if its

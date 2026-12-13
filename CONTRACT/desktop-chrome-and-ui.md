@@ -127,8 +127,9 @@ keyboard-focus part; the session list's own rows and filters are in the session-
   remembered permission defaults.
 - R-3MAZA: A leading `tl:` (case-insensitive) replaces sessions and the New row with matching templates via the
   launcher's template search; `tl:` alone lists all.
-- R-5Q8F9: Picking a template in the switcher opens New with its edits applied (query not used as the name), behind a
-  cancellable loading state until inputs are ready.
+- R-5Q8F9: Picking a template in the switcher opens New immediately on its default prefill and applies the template once
+  the launcher's catalog finishes loading, without using the switcher query as the session name (known gap: no loading
+  state blocks edits or Launch during that brief read).
 - R-C13SA: Neither a name pick nor a template pick in the quick switcher launches a session; Launch remains the user's
   action.
 - R-DMFYA: With no query, a final "Quick launch: <template>" row uses the direct quick-launch path (or opens Templates
@@ -569,7 +570,12 @@ test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_template
 
 ### R-5Q8F9: Picking a template
 
-New allows draft edits only once the template inputs are ready.
+Picking a template in the quick switcher opens New on its ordinary prefill right away and applies the template's edits
+as soon as the launcher's local catalog read finishes; the switcher query is not used as the session name.
+
+Accepted gap: there is no loading state holding edits back during that brief local read. Typing in that frame or two can
+be overwritten when the template applies, and pressing Launch before it finishes starts the plain prefill and drops the
+pending template.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::enter_on_a_template_opens_new_with_it_applied_and_closing_returns_focus,

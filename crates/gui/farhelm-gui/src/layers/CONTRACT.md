@@ -499,9 +499,8 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_on_the_pill_reaches_wha
 
 The pill sits centered over an anchor element or centered across that element's bottom edge, and goes when its feature
 hides it, on a reset (`layers::close_all`), and when the element is no longer drawn. So the feature anchors it to the
-element the product names for the current state (the terminal area, or the main area with no session open), best one
-element drawn under the same key in both states, and otherwise shows the pill again on the new anchor when a session
-opens or closes.
+main area in every connected state (R-CST41, R-SG8P5), one element drawn under the same key whether or not a session is
+open, so a session opening or closing does not take the pill down.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::the_pill_sits_centered_over_its_anchor_or_on_its_bottom_edge,

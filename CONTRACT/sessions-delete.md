@@ -141,8 +141,8 @@ enforced_by: review
 
 When the checkout cannot be archived safely, for any reason (its folder or root not matching what was recorded, the move
 failing, or the outcome of an earlier move attempt being impossible to establish), Delete still removes the session,
-releases the checkout from Farhelm's management, and leaves the folder where it is. R-74JV4 says how the user learns of
-it.
+releases the checkout from Farhelm's management, and leaves the folder behind (after a failed move, possibly at its
+journaled archive destination). R-74JV4 says how the user learns of it.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/teardown.rs::a_refused_archive_rename_leaves_the_checkout_with_a_notice,

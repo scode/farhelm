@@ -353,8 +353,8 @@ enforced_by: review
 
 ### R-NZY6Z: A host name that changes machine
 
-Hosts may be renamed or reassigned. The retry is then a new create on that machine, with every check a fresh create
-gets.
+Accepted gap: hosts may be renamed or reassigned between an attempt and its retry; the retry is then a new create on the
+machine the name now reaches, with every check a fresh create gets.
 
 enforced_by: review
 
@@ -368,8 +368,8 @@ test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::retired_cursor_sessio
 
 ### R-FE9CH: Clone does not translate between hosts
 
-A command written for one machine may name a binary that is absent, a different build, or one that takes different flags
-on another.
+Accepted: clone copies the launch without cross-host translation, so a command written for one machine may name a binary
+that is absent, a different build, or one that takes different flags on another.
 
 enforced_by: review
 

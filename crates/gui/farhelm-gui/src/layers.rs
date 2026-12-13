@@ -2093,10 +2093,9 @@ struct ShownPill {
 /// not a layer and takes nothing from the user, and its feature shows it from the keystroke that arms the sequence.
 ///
 /// It goes when its feature hides it, on a reset ([`close_all`]), and when its anchor element is no longer drawn, with
-/// no word to the feature. So the feature anchors it to the element R-CST41 names for the current state: centered over
-/// the terminal area, or the main area with no session open. Best is one element drawn under the same key in both
-/// states (the terminal area's box while a session is open, the main area's otherwise), whose anchor then survives a
-/// session opening or closing and re-centers the pill in that frame. If they are different elements, the feature shows
+/// no word to the feature. So the feature anchors it to an element drawn for as long as the pill should show: the
+/// sequence pill uses the main area in every connected state (R-JF74J), one element under the same key whether or not
+/// a session is open, so a session opening or closing keeps its anchor. A feature whose anchor changes element shows
 /// the pill again on the new anchor when a session opens or closes (from an observer of the selected session, which
 /// [`crate::local_state`] notifies), or the pill is gone until then. [`pill_shown`] is there for a feature that must
 /// check.

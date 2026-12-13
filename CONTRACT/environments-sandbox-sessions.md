@@ -41,8 +41,9 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   nothing.
 - R-NHF77: If the size changed since the question, the helm refuses before registering or creating; the launcher keeps
   the draft and re-asks.
-- R-H5QV0: Only "Create Tensorlake sandboxes without asking" skips the sandbox question; templates, quick launches and
-  Clone use the same path.
+- R-H5QV0: On user launcher paths, only "Create Tensorlake sandboxes without asking" skips the sandbox question
+  (templates, quick launches and GUI Clone use the same path); agent new-environment launches use their approval card
+  instead (R-VC2HW).
 - R-708AY: Before any billed launch work (preparing a fresh snapshot or creating the sandbox) the helm records the
   session-owned host and a name starting `farhelm-sess-<helm tag>-`.
 - R-KGN2Y: The helm creates the sandbox from a fresh prepared snapshot with a 30-minute idle timeout and automatic
@@ -122,8 +123,8 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   lost Delete reply.
 - R-TDR5H: The helm saves the seal before its first destruction attempt and, after a restart, tries once to finish each
   remembered deletion.
-- R-4S0RT: During deletion Hosts and the sidebar show the sandbox and its sessions as being deleted; a failure shows the
-  reason and waits for Retry.
+- R-4S0RT: During deletion Hosts and the sidebar show the sandbox and its sessions as being deleted; on failure Hosts
+  shows the reason with Retry, and the sidebar attention area shows the reason and opens Hosts (**Details**) for retry.
 - R-DVKFK: Deleting the last two sessions at once can briefly show "the sandbox stays" for one Delete before the other
   seals; the list then corrects it (known gap).
 
@@ -161,8 +162,9 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   one at a time and the last one seals if nothing else remains.
 - R-F6ZZ7: Marked sessions of a sandbox the helm could not ask when the bulk modal opened get the whole-sandbox Delete
   once per sandbox, and the modal says which rows are which.
-- R-V1F7P: A refusal or missing answer partway through a bulk Delete leaves that row with its reason and never becomes a
-  whole-sandbox Delete without the warned confirmation.
+- R-V1F7P: Partway through a bulk Delete, a refusal leaves that row with its reason, while a 20-second bound reply
+  settles that row quietly and holds back later rows for that environment with a carries-on notice; neither ever becomes
+  a whole-sandbox Delete without the warned confirmation.
 - R-0KDNY: Whole-sandbox deletion moves nothing to the checkout trash and shows no archive cue or not-archived notice;
   checkout tooltip and Delete text explain sandbox destruction.
 
@@ -296,7 +298,10 @@ test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::create_and_launc
 
 ### R-H5QV0: Only one setting skips the question
 
-Recipe templates, their quick launches and Clone use the same launch and confirmation path.
+For user-initiated launches — the launcher, recipe templates, their quick launches and GUI Clone — only "Create
+Tensorlake sandboxes without asking" skips the sandbox creation question. Agent-requested new-environment launches
+(`create --recipe`, recipe templates, and agent Clone of a sandbox session) instead use the new-environment Allow/Deny
+approval card as the creation confirmation (R-4DZPF, R-VC2HW).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::only_a_sandbox_asks_before_creating_unless_its_setting_skips_it,
@@ -605,8 +610,8 @@ test:crates/farhelm-helm/src/store.rs::schema_89_remembers_only_the_first_seal_a
 ### R-4S0RT: Showing a deletion
 
 While deletion runs, Hosts and the sidebar attention area show the sandbox as being deleted, and its sessions show as
-being deleted with their actions unavailable. If deletion fails, Hosts and the sidebar show the reason and wait for
-**Retry**.
+being deleted with their actions unavailable. If deletion fails, Hosts shows the reason and waits for **Retry**, while
+the sidebar attention area shows the reason and offers **Details** to open Hosts for retry.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::a_listed_seal_is_finished_by_the_helm_and_a_failure_waits_for_retry,
@@ -721,6 +726,11 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::an_unconnected_environments_marked_sessions_share_one_whole_delete
 
 ### R-V1F7P: A bulk Delete never escalates by itself
+
+A refusal leaves the refused row with its reason. When a per-session Delete reaches the 20-second reply bound without an
+answer, that row settles quietly as carrying on and any remaining marked rows for that same environment are held back
+with a notice that the earlier Delete carries on. Neither outcome ever escalates to a whole-sandbox Delete without the
+warned confirmation.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_504_settles_its_row_quietly_and_stops_its_environments_queue,

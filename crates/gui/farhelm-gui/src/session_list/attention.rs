@@ -77,11 +77,8 @@
 //! These rows offer Details like every problem row, and nothing else: the old list never had an inline Retry or Resume.
 //! Hosts offers Retry for a failed deletion, in the host's menu (`hosts/remedies.rs`).
 //!
-//! NOTE: R-4S0RT has the attention area show a failed deletion "with the reason and **Retry**".
-//! That sentence was already there at the old app's reference commit, whose row offered only Details, so the old app
-//! is its reference reading (decided by the GPUI migration's orchestrator on 2026-11-16): the row shows the failure and
-//! leads to Hosts, which shows the reason and Retry, with no Retry in the row. R-4S0RT's wording is to be revised to
-//! say so.
+//! R-4S0RT has the attention row show a failed deletion's reason and lead to Hosts (**Details**), where Hosts offers
+//! Retry; the row itself has no Retry, as the old app's had none.
 //!
 //! Details on a "Resume failed" or "Stopped" row takes the user to Hosts, whose menu offers Resume when the host's
 //! phase permits it. The open session's status card can offer Resume too.

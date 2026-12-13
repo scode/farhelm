@@ -90,8 +90,9 @@ sandboxes add their own setup in part `tensorlake-hosts`.
   opened only for them; shared sign-ins and accepted runs continue.
 - R-E14TW: With a locally staged host build directory, automatic updates skip all hosts; Update and Update all started
   by the user still use that directory.
-- R-R4XDT: The helm may run background automatic updates one host at a time with bounded waits, as long as the other
-  hosts keep their interactive service.
+- R-R4XDT: The helm may plan and start background automatic updates one host at a time with bounded waits, while
+  accepted update runs may overlap up to the fleet-wide concurrency limit, as long as the other hosts keep their
+  interactive service.
 
 **The tmux copy earlier releases installed**
 
@@ -371,7 +372,10 @@ test:crates/farhelm-helm/src/provisioning.rs::automatic_admission_rechecks_commi
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::staged_payloads_require_manual_updates
 
-### R-R4XDT: Automatic updates one host at a time
+### R-R4XDT: Automatic updates plan and start one host at a time
+
+Planning and admission serialize one host at a time with bounded waits; once admitted, update runs may overlap up to the
+helm's fleet-wide limit of four concurrent provisioning runs while other hosts keep their interactive service.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::waiting_for_setup_sign_in_does_not_stall_other_hosts_and_ready_runs_update

@@ -187,10 +187,11 @@ The spec also calls an agent type a harness, after the vendor program behind it.
   if it started then ended; a directly integrated agent whose protocol session cannot be opened or kept shows Error,
   also after its process ends (detail).
 - R-0WZW2: A missing bare program makes the session Error naming the program; a wrapper that exits 127 makes it Exited.
-- R-Q8HQG: In the session launcher, every refused launch shows a bordered warning alert beside the action, starting "Not
-  launched." (or "Restart error." in Restart mode).
-- R-EZ7S8: A quick launch that could not be prepared and opened New says why on one plain warning-colored line, as do
-  errors that are not a refused launch.
+- R-Q8HQG: In the session launcher, every refused draft, helm or wake-preparation launch shows a bordered warning alert
+  beside the action, starting "Not launched." (or "Restart error." in Restart mode); template-refused quick launches
+  follow R-EZ7S8.
+- R-EZ7S8: A quick launch that could not be prepared or was refused while applying a template and opened New says why on
+  one plain warning-colored line, as do errors that are not a refused launch.
 - R-6F1W6: A folder refusal also marks the folder field and says so under it, naming the host, for as long as the form
   names that host, connection and folder.
 
@@ -728,17 +729,19 @@ review
 
 ### R-Q8HQG: The refused-launch alert
 
-This covers New, Clone, Replace with and quick launch. The alert has a warning icon, sits beside Launch (or Restart),
-puts its prefix before the refusal's own words, and is announced to assistive technology.
+This covers New, Clone, Replace with and quick-launch refusals from draft validation, the helm or wake preparation; a
+quick launch refused while applying a template shows on the plain warning line instead (R-EZ7S8, R-XENXN). The alert has
+a warning icon, sits beside Launch (or Restart), puts its prefix before the refusal's own words, and is announced to
+assistive technology.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_refusal_beside_launch_is_an_alert,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::restart_with_starts_on_cancel_and_says_restart_error
 
 ### R-EZ7S8: The plain warning line
 
-A quick launch could not be prepared when its templates or the host's recent setups could not be read. The line sits
-below the command field. An error that is not a refused launch, such as "Save as template" refusing a wrapper, also
-keeps the plain line.
+This covers a quick launch whose templates or recent setups could not be read, and a quick launch refused while applying
+a template (such as an invalid, retired or unavailable template target; R-XENXN). The line sits below the command field.
+An error that is not a refused launch, such as "Save as template" refusing a wrapper, also keeps the plain line.
 
 enforced_by: review
 
