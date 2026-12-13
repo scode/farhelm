@@ -17,12 +17,17 @@
 //!    conversation, `session/resume` when the agent advertises it,
 //!    `session/load` when it advertises that instead or the resume fails
 //!    (its history replay is the transcript, so the runtime sets a carried
-//!    transcript aside for it). When the conversation cannot be continued
-//!    (neither is advertised, or the one tried fails), the run opens
-//!    nothing and fails: neither a named start (R-JE2Q9) nor a Restart
-//!    (R-75ND8) ever starts a new conversation in place of the one it
-//!    names (`AcpDriver::cannot_continue`). The adapter's `_meta` rides on
-//!    whichever call is made.
+//!    transcript aside for it). The replay is the earlier run's: requests
+//!    held when the load is sent (made while a failed resume was out) and
+//!    any made while it runs are answered cancelled, and the tool calls it
+//!    showed are forgotten once it finishes, those left running reported
+//!    cancelled, so none lends its command, paths or diff to this run's
+//!    requests ([`AcpDriver::forget_replayed_calls`]). When the
+//!    conversation cannot be continued (neither is advertised, or the one
+//!    tried fails), the run opens nothing and fails: neither a named start
+//!    (R-JE2Q9) nor a Restart (R-75ND8) ever starts a new conversation in
+//!    place of the one it names (`AcpDriver::cannot_continue`). The
+//!    adapter's `_meta` rides on whichever call is made.
 //! 3. **Configure**: Guarded's mode, the launch's model and effort, then
 //!    the initial prompt, one step at a time, each waiting for the previous
 //!    answer. A Guarded conversation must be in an asking mode before
@@ -407,7 +412,11 @@ pub(crate) struct AcpState {
     /// running ones, for routing updates and for `end_turn` to report
     /// cancelled, and the most recently ended ones, so a late update to a
     /// call reported done still reaches it. Bounded by [`MAX_OPEN_TOOLS`]
-    /// ([`AcpDriver::remember_call`]).
+    /// ([`AcpDriver::remember_call`]). A `session/load` that finishes
+    /// forgets the earlier run's calls its replay showed
+    /// ([`AcpDriver::forget_replayed_calls`]), so only this run's own calls
+    /// are remembered after that. A state saved during the replay holds
+    /// the replayed calls, and the restored driver forgets them the same way.
     #[serde(default)]
     calls: VecDeque<CallRef>,
 }
@@ -466,8 +475,9 @@ struct CallRef {
 /// could predict: one whose own running call was named
 /// `c0000000000000000-0` at the upgrade would share its ID with the first
 /// call minted after it. That costs only the agent's own two calls: they
-/// share a drawer, its fold and the ask bar's lookup, as calls under one
-/// agent ID did before format 3.
+/// share a drawer and its fold, as calls under one agent ID did before
+/// format 3. A permission request about either still shows only its own
+/// action, which it carries itself.
 fn mint_call_id(run_tag: u64, number: u64) -> String {
     format!("c{run_tag:016x}-{number}")
 }
@@ -1194,14 +1204,18 @@ impl AcpDriver {
     /// (`CONTRACT.md`, R-A6JEC). The runtime applies this before the
     /// effects' events, so whatever is said next lands after that history.
     fn abandon_load(&self, out: &mut Effects) {
-        if self
-            .state
+        if self.loading() {
+            out.rehydrate = Some(Rehydrate::Failed);
+        }
+    }
+
+    /// A `session/load` is out: the agent is replaying the conversation's
+    /// history, the earlier run's calls among it.
+    fn loading(&self) -> bool {
+        self.state
             .requests
             .iter()
             .any(|request| matches!(request.call, Call::LoadSession { .. }))
-        {
-            out.rehydrate = Some(Rehydrate::Failed);
-        }
     }
 
     /// Whether the agent advertised a way to continue a conversation
@@ -1349,6 +1363,7 @@ impl AcpDriver {
             params["_meta"] = meta;
         }
         if matches!(call, Call::LoadSession { .. }) {
+            self.withdraw_before_load(out);
             out.rehydrate = Some(Rehydrate::Begin);
         }
         // A clear's request is the user's own message, written ahead and
@@ -1363,6 +1378,45 @@ impl AcpDriver {
             kind,
             &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
         );
+    }
+
+    /// Answer cancelled, each with a warning, the permission requests held
+    /// when a `session/load` is about to be sent, and forget the calls
+    /// remembered then: in practice what the agent reported while a
+    /// `session/resume` was out that then failed (R-A6JEC). The agent could
+    /// not resume the conversation those requests were asked in, and the
+    /// load's replay can report a call of the earlier run under the same
+    /// agent ID. Kept, a request's call would take that replayed call as
+    /// itself, showing that run's command in its drawer or ending it under
+    /// a question still waiting, so what the request asks about cannot be
+    /// established and it is not left for the user to approve. Forgotten,
+    /// the calls leave the replay to mint its own IDs, so every call the
+    /// load's end forgets is a replayed one
+    /// ([`AcpDriver::forget_replayed_calls`]). Their drawers need no ending:
+    /// they are in the transcript the load sets aside, which comes back only
+    /// for a run that failed.
+    ///
+    /// The answers go to the agent before the load, as real protocol
+    /// answers; viewers get each resolution and warning after the carried
+    /// transcript is set aside, so they land ahead of the replay. A load
+    /// that fails puts that transcript back as it was when the load went
+    /// out, so the resolutions and warnings are gone from it and the request
+    /// shows there unanswered; nothing waits on it, though, since the
+    /// pending requests viewers attach with no longer hold it.
+    fn withdraw_before_load(&mut self, out: &mut Effects) {
+        for wait in &self.state.permissions {
+            out.notice(
+                NoticeKind::Warning,
+                format!(
+                    "the agent asked for permission ({}) before the conversation could be resumed; \
+                     the request was cancelled, since what it asked about cannot be established \
+                     once the conversation is loaded instead",
+                    clamp_label(&wait.title)
+                ),
+            );
+        }
+        self.withdraw_permissions(true, out);
+        self.state.calls.clear();
     }
 
     /// The session is open: record what it advertises, then queue the
@@ -2308,7 +2362,17 @@ impl AcpDriver {
             ),
             (Call::LoadSession { .. }, Ok(result)) => {
                 out.rehydrate = Some(Rehydrate::Done);
+                let ended = self.forget_replayed_calls();
+                let at = out.events.len();
                 self.opened(parse(result), plan, now_ms, out);
+                // The replayed calls end in the replay they belong to, ahead
+                // of what the opening says. A start that fails here instead
+                // (`opened` refuses the conversation's ID) puts the carried
+                // transcript back, which holds none of those calls, so their
+                // endings are not reported at all.
+                if out.rehydrate == Some(Rehydrate::Done) {
+                    out.events.splice(at..at, ended);
+                }
             }
             (Call::LoadSession { after_resume }, Err(message)) => {
                 // The carried transcript goes back before anything else is
@@ -2492,6 +2556,14 @@ impl AcpDriver {
             Some("after its session failed to start")
         } else if self.state.phase == Phase::Clearing {
             Some("while the conversation was being cleared")
+        } else if self.loading() {
+            // The replay is the earlier run's history (R-A6JEC): a request
+            // under the agent ID of a call it shows running could be about
+            // that call or a new one, and only the one would show the
+            // earlier run's command. Neither can be told from the other, so
+            // nothing is asked until the replay is over
+            // ([`AcpDriver::forget_replayed_calls`]).
+            Some("while the conversation was being loaded")
         } else if other_conversation {
             Some("for a conversation that is no longer the session's")
         } else if self.state.permissions.len() >= MAX_PENDING_PERMISSIONS {
@@ -2518,7 +2590,10 @@ impl AcpDriver {
         // or else a new call, whose start (from the request's content or
         // paths, or the agent's own `tool_call` after it) takes the ID named
         // here. A call under that ID that ended, or one from an earlier run,
-        // is never named, so its command cannot stand in for this one.
+        // is never named, so its command cannot stand in for this one: a
+        // Restart's driver starts remembering no calls, and the calls a
+        // `session/load` replays are forgotten once it finishes
+        // ([`AcpDriver::forget_replayed_calls`]).
         let key = params.tool_call.tool_call_id.as_deref().map(tool_wire_id);
         let running = key
             .as_deref()
@@ -2979,9 +3054,11 @@ impl AcpDriver {
     /// Apply a `tool_call_update` to the newest call under its ID, running or
     /// ended: an ending stops it running; anything else changes what it
     /// shows. An update for a call this run does not remember (forgotten
-    /// past [`MAX_OPEN_TOOLS`], or ended before a format 1 or 2 checkpoint
-    /// was adopted) goes nowhere: no drawer is known to be its call, and
-    /// sending it under another call's ID is what R-5B6V2 rules out.
+    /// past [`MAX_OPEN_TOOLS`], ended before a format 1 or 2 checkpoint
+    /// was adopted, or replayed by a `session/load` that has finished,
+    /// [`AcpDriver::forget_replayed_calls`]) goes nowhere: no drawer is
+    /// known to be its call, and sending it under another call's ID is
+    /// what R-5B6V2 rules out.
     ///
     /// The call's kept action takes what the update gives in place of what
     /// it had, field by field, as a later permission request about the call
@@ -3073,6 +3150,48 @@ impl AcpDriver {
                 && others.saturating_add(action.bytes) <= MAX_RETAINED_ACTION_BYTES
         });
         call.unshowable = unshowable && call.running && call.action.is_none();
+    }
+
+    /// Forget every call a finished `session/load` replayed, so that
+    /// nothing of the earlier run's calls reaches this run's requests,
+    /// starts or updates (R-A6JEC, R-2G0T3, R-5B6V2); returns the endings
+    /// to report for the ones the replay left running.
+    ///
+    /// The replay is the conversation's history as the earlier run left
+    /// it, and that run's process is gone: a call it shows without an
+    /// ending (one the earlier run was stopped in the middle of, say) runs
+    /// nowhere. The agent may number this run's calls as it numbered the
+    /// earlier run's, so a replayed call kept as running would be this
+    /// run's call under its agent ID: a permission request reusing the ID
+    /// before this run's `tool_call` would take the replayed call's
+    /// command, paths and diff in place of those it left out and show them
+    /// for the user to allow, and a start under it would join the replayed
+    /// call's drawer. Forgotten, the ID names a new call, whose action is
+    /// only what this run's agent says of it. A replayed call that ended is
+    /// forgotten too, so a later update under its ID goes nowhere rather
+    /// than rewriting the earlier run's drawer. The ones left running are
+    /// reported cancelled, as a turn's end reports its running calls, so no
+    /// drawer stays drawn running. The count of minted IDs is untouched, so
+    /// no ID is minted twice.
+    ///
+    /// Every call remembered when the load is answered is a replayed one:
+    /// no turn runs before the session opens, the calls and requests held
+    /// when the load was sent were dropped then
+    /// ([`AcpDriver::withdraw_before_load`]), and a request asked during the
+    /// replay is refused ([`AcpDriver::on_request`]).
+    /// The exception is a state an older supervisor saved during the replay,
+    /// which can hold a request asked then: it keeps the action it was asked
+    /// with, while its call is forgotten like the rest.
+    fn forget_replayed_calls(&mut self) -> Vec<DirectAgentOutput> {
+        std::mem::take(&mut self.state.calls)
+            .into_iter()
+            .filter(|call| call.running)
+            .map(|call| DirectAgentOutput::ToolCallFinished {
+                id: call.id,
+                outcome: ToolOutcome::Cancelled,
+                body: None,
+            })
+            .collect()
     }
 }
 

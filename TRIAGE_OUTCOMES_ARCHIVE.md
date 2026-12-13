@@ -53787,3 +53787,17 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   line-count gate.
 - Execution: change `zsrquooouplm` on `plan/permission-request-integrity/08-restore-permission-details`,
   [#5418](https://github.com/scode/farhelm/pull/5418/changes).
+
+## trailing-approval-previous-run.md
+
+- Outcome: `fix code`.
+- Assessment: When Restart resumes a conversation, a new approval can show an old command or path if the agent reuses a
+  tool ID before announcing the new call. Confirmed. R-TK73X keeps history. The desktop recognizes the separator but
+  searches both runs. A request containing paths alone creates no new tool row. Actual vendor reuse is unknown.
+- Decision: Use only details from the new run. Keep the old conversation readable. The maintainer requires “a gate on
+  actual complexity”.
+- Completion criteria: Use only current-run details and preserve paths supplied without content. Keep prior rows
+  readable but withhold approval when the current action is ambiguous. If execution reveals significant complexity the
+  plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: change `nntmtvtzoxvu` on `plan/permission-request-integrity/09-keep-old-commands-out`,
+  [#5426](https://github.com/scode/farhelm/pull/5426/changes).

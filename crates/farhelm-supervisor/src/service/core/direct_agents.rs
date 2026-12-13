@@ -1243,9 +1243,9 @@ pub(super) struct DirectStart {
 /// ([`crate::direct_agent::fresh_run_tag`]). A Restart's new agent may
 /// number its calls as the earlier run's did, and the earlier run's calls
 /// stay on screen above the separator, so a tag shared with that run would
-/// hand their IDs to new calls, and with them a fold the user set or the
-/// ask bar's lookup (R-5B6V2). Every host spawn goes through here, so the
-/// service tests can pin that each run's tag is fresh.
+/// hand their IDs to new calls, and with them a fold the user set
+/// (R-5B6V2). Every host spawn goes through here, so the service tests can
+/// pin that each run's tag is fresh.
 pub(super) fn run_initial_checkpoint(
     kind: AgentKind,
     plan: LaunchPlan,

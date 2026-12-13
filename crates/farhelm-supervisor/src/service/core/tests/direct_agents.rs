@@ -6416,7 +6416,7 @@ async fn a_restart_with_no_runtime_refused_by_its_own_launchs_record_says_so() {
 /// its calls as the earlier one did. Only the run's tag keeps the new
 /// calls' stream IDs off the carried ones, so a host spawn that reused a
 /// tag (a constant, or the earlier run's) would hand a carried call's ID,
-/// with the user's fold for it and the ask bar's lookup, to a new call.
+/// with the user's fold for it, to a new call.
 /// The runtime and driver tests pin the tag, so this is the test that sees
 /// the spawn path's own choice; it calls the helper every host spawn goes
 /// through, not a whole create or Restart, so a spawn path that bypassed

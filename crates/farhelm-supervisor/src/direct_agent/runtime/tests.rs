@@ -1543,6 +1543,116 @@ fn a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready
     assert_eq!(ready, after.len() - 1, "ready comes last: {after:?}");
 }
 
+/// Why: a Restart that resumes its conversation carries the earlier run's
+/// transcript above the separator (R-TK73X), and the new run's agent may
+/// number its tool calls as the earlier run did. The ask bar once took a
+/// request's details from the transcript's newest drawer under the
+/// request's tool ID, searching both runs, so a new request that reused an
+/// earlier call's ID before the new call's start showed the earlier run's
+/// command or diff, and a request giving paths alone could show the
+/// earlier run's paths in place of its own: the trailing review's
+/// previous-run case. A request now carries its own action, and every run
+/// mints its own stream IDs; this pins both at the snapshot a viewer
+/// attaching after the Restart gets.
+///
+/// Specified: a Restart's core carries a transcript holding the earlier
+/// run's call `t1` (an edit of `a.rs` with its diff, still running) and the
+/// separator; its agent resumes the conversation and, before any
+/// `tool_call`, asks about `t1` with a title and the path `b.rs` alone. The
+/// snapshot's one pending request names a call other than the carried one,
+/// holds `b.rs` and no body, and that call's drawer starts under its ID with
+/// `b.rs`; the carried events lead the transcript unchanged.
+#[test]
+fn a_resumed_runs_request_under_an_earlier_tool_id_shows_only_its_own_action() {
+    use farhelm_proto::direct_agent::{ToolBody, ToolKind, ToolLocation};
+    let carried = vec![
+        DirectAgentOutput::ToolCallStarted {
+            id: "t1".to_string(),
+            kind: ToolKind::Edit,
+            title: "Edit a.rs".to_string(),
+            locations: vec![ToolLocation {
+                path: "/work/a.rs".to_string(),
+                line: None,
+            }],
+            body: vec![ToolBody::Diff {
+                path: "/work/a.rs".to_string(),
+                old_text: Some("old\n".to_string()),
+                new_text: "earlier run\n".to_string(),
+            }],
+        },
+        DirectAgentOutput::Notice {
+            kind: NoticeKind::Info,
+            text: RESTART_SEPARATOR.to_string(),
+        },
+    ];
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let mut core = Core::fresh(
+        LaunchPlan {
+            initial_prompt: None,
+            model: None,
+            effort: None,
+            guarded: false,
+            conversation: Some("c-1".to_string()),
+            restart: true,
+            ..fixture_plan()
+        },
+        protocol,
+        driver,
+        carried.clone(),
+    );
+    core.begin(1);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{\"sessionCapabilities\":{\"resume\":{}}}}}\n",
+        2,
+    );
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n",
+        3,
+    );
+    assert_eq!(
+        core.status().phase,
+        DriverPhase::Ready,
+        "premise: the resume opened the conversation"
+    );
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":\"ask-1\",\"method\":\"session/request_permission\",\"params\":{\"sessionId\":\"c-1\",\"toolCall\":{\"toolCallId\":\"t1\",\"title\":\"Edit b.rs\",\"kind\":\"edit\",\"locations\":[{\"path\":\"/work/b.rs\"}]},\"options\":[{\"optionId\":\"allow\",\"name\":\"Allow\",\"kind\":\"allow_once\"}]}}\n",
+        4,
+    );
+    let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+        panic!("snapshot() makes a snapshot");
+    };
+    let [request] = snapshot.pending_permissions.as_slice() else {
+        panic!("one pending request: {:?}", snapshot.pending_permissions);
+    };
+    let paths = vec![ToolLocation {
+        path: "/work/b.rs".to_string(),
+        line: None,
+    }];
+    let call = request.tool_call.clone().expect("about a call");
+    assert_ne!(call, "t1", "not the earlier run's call");
+    assert_eq!(request.title, "Edit b.rs");
+    assert_eq!(request.locations, paths);
+    assert!(request.body.is_empty(), "{:?}", request.body);
+    assert_eq!(
+        snapshot.transcript[..carried.len()],
+        carried[..],
+        "the earlier run's rows stay as they were"
+    );
+    assert!(
+        snapshot.transcript[carried.len()..]
+            .iter()
+            .any(|event| matches!(event,
+            DirectAgentOutput::ToolCallStarted { id, locations, .. }
+                if *id == call && *locations == paths)),
+        "{:?}",
+        snapshot.transcript
+    );
+}
+
 /// Why: the session list's badge for a direct agent comes from here
 /// (R-N0Z5E); each state must read as the status the plan specifies.
 ///

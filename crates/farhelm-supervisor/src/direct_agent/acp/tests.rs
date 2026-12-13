@@ -2149,9 +2149,9 @@ fn tool_events(events: &[DirectAgentOutput]) -> Vec<(&'static str, String)> {
 
 /// Why: an agent's tool call ID is a label it may give a later call once
 /// the earlier one ended, while it reports a running call's start again
-/// under the same ID. A viewer keys a drawer's fold, and the ask bar the
-/// details it shows, by the stream ID alone (R-5B6V2), so the driver must
-/// tell the two apart: one stream ID per call instance, never reused.
+/// under the same ID. A viewer keys a drawer, its fold and its updates by
+/// the stream ID alone (R-5B6V2), so the driver must tell the two apart:
+/// one stream ID per call instance, never reused.
 ///
 /// Specified: a start under `t1` gets the run's first stream ID; the same
 /// start reported again while it runs, and its update, keep that ID; its
@@ -5594,6 +5594,282 @@ fn a_new_calls_request_with_paths_alone_starts_its_drawer() {
     assert!(events.iter().any(|event| matches!(event,
         DirectAgentOutput::ToolCallStarted { id, locations, .. }
             if *id == call(0) && *locations == paths)));
+}
+
+/// Why: a Restart (or a named start) that continues its conversation by
+/// `session/load` gets the earlier run's history replayed, tool calls
+/// included, and a call the earlier run was stopped in the middle of
+/// replays with no ending. The driver used to keep such a call as running
+/// in the new run, so when the new run's agent, numbering its calls as the
+/// earlier run did, asked about that agent ID before announcing its own
+/// call, the request took the replayed call's command and diff in place of
+/// those it left out: the ask bar showed the earlier run's edit, and Allow
+/// approved the new one (R-N40W8, R-2G0T3; the trailing review's
+/// previous-run case). A request asked while the replay still runs cannot
+/// be told apart from one about the replayed call, so it must not be held.
+///
+/// Specified: a load replays `t1` running, with a path and a diff, and the
+/// driver answers a request that comes during the replay as cancelled,
+/// showing none and warning that the conversation was being loaded. When
+/// the load is answered, the replayed call is reported cancelled. A
+/// request about `t1` in the new run that gives a title and a path alone
+/// names a new call, holds that path and no body (none of the replayed
+/// title, path or diff), and starts the new call's drawer, not an update of
+/// the replayed one; an update under `t1` before that reaches no drawer. A
+/// save and restore during the replay changes none of this. The
+/// neighbouring valid case: a call the new run starts with a diff lends
+/// that diff to a request about it that leaves the diff out.
+#[test]
+fn a_loaded_conversations_calls_lend_nothing_to_the_new_runs_requests() {
+    let mut agent = Agent::new(continuing(true));
+    agent.begin();
+    agent.answer(
+        "initialize",
+        json!({ "agentCapabilities": { "loadSession": true } }),
+    );
+    let load = agent.expect_request("session/load");
+    // The conversation is the launch's, so the agent's messages name it.
+    let said = |update: Value| {
+        json!({ "jsonrpc": "2.0", "method": "session/update",
+                "params": { "sessionId": "c-42", "update": update } })
+    };
+    let asked = |id: &str, tool_call: Value| {
+        let mut request = ask(id, tool_call);
+        request["params"]["sessionId"] = json!("c-42");
+        request
+    };
+    agent.line(said(
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
+        "title": "Edit a.rs", "kind": "edit", "status": "in_progress",
+        "locations": [ { "path": "/work/a.rs" } ],
+        "content": [ { "type": "diff", "path": "/work/a.rs",
+                       "oldText": "old\n", "newText": "earlier run\n" } ] }),
+    ));
+    let replayed = call(0);
+    assert_eq!(
+        tool_events(&agent.events),
+        [("start", replayed.clone())],
+        "premise: the replay shows the call running"
+    );
+    agent.line(asked(
+        "ask-0",
+        json!({ "toolCallId": "t1", "title": "Edit" }),
+    ));
+    assert!(
+        answered_cancelled(&agent, "ask-0"),
+        "asked during the replay"
+    );
+    assert!(
+        warnings(&agent)
+            .iter()
+            .any(|text| text.contains("while the conversation was being loaded")),
+        "cancelled for the replay, not another refusal: {:?}",
+        warnings(&agent)
+    );
+    assert!(requests_shown(&agent.events).is_empty());
+    // A supervisor restart in the middle of the replay keeps its calls, and
+    // the restored driver forgets them as this one would have.
+    agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
+
+    let from = agent.events.len();
+    // Answered by its ID: the cancel went out after the load's request.
+    agent.line(json!({ "jsonrpc": "2.0", "id": load, "result": {} }));
+    assert!(
+        events_since(&agent, from).contains(&DirectAgentOutput::ToolCallFinished {
+            id: replayed.clone(),
+            outcome: ToolOutcome::Cancelled,
+            body: None,
+        }),
+        "the replayed call is over"
+    );
+    assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
+    agent.input(prompt("go on")).expect("prompt");
+
+    let from = agent.events.len();
+    agent.line(said(
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+                            "content": [ { "type": "diff", "path": "/work/a.rs",
+                                           "oldText": "old\n", "newText": "rewritten\n" } ] }),
+    ));
+    assert_eq!(
+        tool_events(&events_since(&agent, from)),
+        [],
+        "an update under a replayed call's ID reaches no drawer"
+    );
+    agent.line(asked(
+        "ask-1",
+        json!({ "toolCallId": "t1", "title": "Edit b.rs", "kind": "edit",
+                "locations": [ { "path": "/work/b.rs" } ] }),
+    ));
+    let pending = agent.driver.view().pending_permissions;
+    assert_eq!(pending.len(), 1, "held");
+    let request = &pending[0];
+    assert_eq!(request.tool_call, Some(call(1)), "a new call");
+    assert_eq!(request.title, "Edit b.rs");
+    assert_eq!(
+        request.locations,
+        [ToolLocation {
+            path: "/work/b.rs".to_string(),
+            line: None,
+        }]
+    );
+    assert!(
+        request.body.is_empty(),
+        "nothing of the replayed call: {:?}",
+        request.body
+    );
+    assert_eq!(
+        tool_events(&events_since(&agent, from)),
+        [("start", call(1))]
+    );
+
+    agent.line(said(
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t2",
+        "title": "Edit c.rs", "kind": "edit", "status": "pending",
+        "content": [ { "type": "diff", "path": "/work/c.rs",
+                       "oldText": "old\n", "newText": "this run\n" } ] }),
+    ));
+    agent.line(asked(
+        "ask-2",
+        json!({ "toolCallId": "t2", "title": "Edit c.rs" }),
+    ));
+    let pending = agent.driver.view().pending_permissions;
+    assert_eq!(pending.len(), 2, "held");
+    assert_eq!(pending[1].tool_call, Some(call(2)));
+    assert_eq!(
+        pending[1].body,
+        [ToolBody::Diff {
+            path: "/work/c.rs".to_string(),
+            old_text: Some("old\n".to_string()),
+            new_text: "this run\n".to_string(),
+        }],
+        "this run's call lends its own diff"
+    );
+}
+
+/// Why: a permission request the agent makes while a `session/resume` is
+/// out belongs to the conversation the resume asked for. When the resume
+/// fails and the driver loads the conversation instead, the load's replay
+/// can report an earlier run's call under the same agent ID, which would
+/// join the call such a request named and show that run's command in its
+/// drawer, or end it under a question still waiting. What the request asks
+/// about can no longer be established, so it must not stay for the user to
+/// allow (R-A6JEC, R-N40W8). And a start that fails right after its load
+/// (an over-long conversation ID) puts the carried transcript back, where
+/// an ending for a replayed call would name a call that transcript does
+/// not hold.
+///
+/// Specified: a request about `t1` held while the resume is out is answered
+/// cancelled to the agent, resolved as cancelled for viewers and named in a
+/// warning when the resume fails, before the fallback `session/load` goes
+/// out; nothing is pending after that. The load's replay of `t1` starts a
+/// call under an ID of its own, never the withdrawn request's, which ends
+/// cancelled when the load finishes, and a request about `t1` after that
+/// names a new call with nothing of the replay's. A load that replays a
+/// running call and then answers with a conversation ID past the bound
+/// fails the start, gives the carried transcript back and reports no ending
+/// for the call.
+#[test]
+fn a_failed_resumes_requests_are_withdrawn_at_its_load_and_a_failed_start_reports_no_endings() {
+    let said = |update: Value| {
+        json!({ "jsonrpc": "2.0", "method": "session/update",
+                "params": { "sessionId": "c-42", "update": update } })
+    };
+    let asked = |id: &str, tool_call: Value| {
+        let mut request = ask(id, tool_call);
+        request["params"]["sessionId"] = json!("c-42");
+        request
+    };
+    let replayed = json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Edit a.rs",
+                           "kind": "edit", "status": "in_progress",
+                           "content": [ { "type": "diff", "path": "/work/a.rs",
+                                          "oldText": "old\n", "newText": "earlier run\n" } ] });
+
+    let mut agent = Agent::new(continuing(true));
+    agent.begin();
+    agent.answer(
+        "initialize",
+        json!({ "agentCapabilities": { "loadSession": true, "sessionCapabilities": { "resume": {} } } }),
+    );
+    agent.expect_request("session/resume");
+    agent.line(asked(
+        "ask-1",
+        json!({ "toolCallId": "t1", "title": "Edit b.rs",
+                "locations": [ { "path": "/work/b.rs" } ] }),
+    ));
+    let held = agent.driver.view().pending_permissions;
+    assert_eq!(held.len(), 1, "premise: held while the resume is out");
+    assert_eq!(held[0].tool_call, Some(call(0)));
+    assert!(!answered_cancelled(&agent, "ask-1"), "premise");
+    let from = agent.events.len();
+    agent.fail("session/resume", "gone");
+    let load = agent.expect_request("session/load");
+    let answer = agent
+        .sent
+        .iter()
+        .position(|sent| {
+            *sent
+                == json!({ "jsonrpc": "2.0", "id": "ask-1",
+                             "result": { "outcome": { "outcome": "cancelled" } } })
+        })
+        .expect("the agent is answered cancelled");
+    assert_eq!(
+        answer,
+        agent.sent.len() - 2,
+        "answered before the load goes out"
+    );
+    assert!(agent.driver.view().pending_permissions.is_empty());
+    assert!(
+        events_since(&agent, from).contains(&DirectAgentOutput::PermissionResolved {
+            request_id: held[0].request_id.clone(),
+            outcome: PermissionOutcome::Cancelled,
+        })
+    );
+    assert!(
+        warnings(&agent)
+            .iter()
+            .any(|text| text.contains("Edit b.rs")
+                && text.contains("before the conversation could be resumed")),
+        "{:?}",
+        warnings(&agent)
+    );
+    let from = agent.events.len();
+    agent.line(said(replayed.clone()));
+    assert_eq!(
+        tool_events(&events_since(&agent, from)),
+        [("start", call(1))],
+        "the replay never joins the withdrawn request's call"
+    );
+    let from = agent.events.len();
+    agent.line(json!({ "jsonrpc": "2.0", "id": load, "result": {} }));
+    assert_eq!(
+        tool_events(&events_since(&agent, from)),
+        [("finish", call(1))],
+        "the replay's own call, under an ID of its own, ends with the load"
+    );
+    agent.line(asked(
+        "ask-2",
+        json!({ "toolCallId": "t1", "title": "Edit c.rs" }),
+    ));
+    let pending = agent.driver.view().pending_permissions;
+    assert_eq!(pending.len(), 1, "held");
+    assert_eq!(pending[0].tool_call, Some(call(2)), "a new call");
+    assert!(pending[0].body.is_empty(), "{:?}", pending[0].body);
+
+    let mut agent = Agent::new(continuing(true));
+    agent.begin();
+    agent.answer(
+        "initialize",
+        json!({ "agentCapabilities": { "loadSession": true } }),
+    );
+    let load = agent.expect_request("session/load");
+    agent.line(said(replayed));
+    let from = agent.events.len();
+    let long = "c".repeat(MAX_SENT_CONVERSATION_ID + 1);
+    agent.line(json!({ "jsonrpc": "2.0", "id": load, "result": { "sessionId": long } }));
+    assert!(matches!(agent.driver.view().phase, DriverPhase::Failed(_)));
+    assert_eq!(agent.rehydrate, vec![Rehydrate::Begin, Rehydrate::Failed]);
+    assert_eq!(tool_events(&events_since(&agent, from)), []);
 }
 
 /// The removed and added lines a viewer draws of a diff: its changed

@@ -92,6 +92,11 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   empty and default when absent, and 105 had not shipped, so R-62WE3's in-flight allowance covers it without a bump.
   Beside a development build of 105 from before this change, such a viewer shows a request's title alone; source: PR 2
   of the `permission-request-integrity` plan
+- 2026-12-13 (R-5B6V2): accepted the cases in which output the agent host's journal dropped can give a tool call a new
+  `id`, or give a call the `id` a viewer saw on another, as R-5B6V2 states them, so a viewer's fold choice for that `id`
+  resets or lands on the other call; closing them would mean numbering calls by their position in the agent's output.
+  The cases came with PR 1 of the `permission-request-integrity` plan; decided by the landing monitor's answer of
+  2026-12-13, on the maintainer's behalf, to that plan's question at landing (option 1)
 
 ## Recipe schema changes
 
