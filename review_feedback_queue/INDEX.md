@@ -317,10 +317,6 @@ consequences.
 - [`trailing-restart-extra-instructions-untested.md`](trailing-restart-extra-instructions-untested.md) — Test gap: no
   supervisor test pins that a Restart's blocked-agent instruction reaches the relaunched agent.
 
-- [`trailing-paste-upload-docs-linux-file-copy.md`](trailing-paste-upload-docs-linux-file-copy.md) — The Work in a
-  session docs say a Linux file-manager copy pasted with Paste via file upload uploads its path as text; on Wayland it
-  now uploads the file itself.
-
 - [`trailing-drift-runner-budget-too-short.md`](trailing-drift-runner-budget-too-short.md) — Maintainer tooling: the
   drift runner's fixed 720 s per case can kill a slow conversation-rotation or Codex base case before the test reports
   which step stalled.
