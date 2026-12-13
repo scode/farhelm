@@ -136,3 +136,58 @@ decision?" is a qualified yes rather than no. Refusing linked record folders is 
 password programs narrows a credential flow. Both only tighten maintainer tooling that no rule covers, so there is
 nothing for you to approve. The review also noted that R-JZ3D1's list of development tooling leaves out the records and
 plans tooling, which is the first follow-up above.
+
+### Landing
+
+#### What landed with it
+
+This plan was the only one in its round. Since the stack was based, main gained an instruction change that leaves
+rebasing onto main to the landing monitor instead of executors (#5414), a "Plan decisions to revisit" entry in TODO.md
+about the template editor, and plan bookkeeping. None of it touches the records tool, so nothing interacted. The stack
+rebased without conflicts, and all six PRs merged.
+
+#### Fixes made at landing
+
+Two of the triage outcome entries this plan moved to the archive (those for #5412 and #5415) had their Execution line
+wrapped past dprint's width. The landing rewrapped both lines in the top PR, #5416, rather than in the PRs that added
+them, because the next PR's appended entry sits right after each and would have conflicted. This only changes line
+breaks. The report says the archive's `dprint check` was skipped because older entries already fail it; that held, but
+it also hid these two lines, which the landing found by checking only the appended region.
+
+#### Review
+
+The spec-compliance reviewer found the stack compliant, with nothing to fix. The stack edits no spec file, and the
+records tool has no rules of its own, so no product promise or module rule covers what it changes. The four rules the
+plan had to honor hold, and each PR's triage bookkeeping moved exactly its own outcome. The new text in the records
+guide and the validation inventory is true of the code. The reviewer agreed with the report's revised concern answer:
+refusing linked record folders and switching off password programs only tighten maintainer tooling, so nothing needs
+your approval.
+
+#### Possible follow-ups
+
+The report's two follow-ups stand: adding the records and plans tooling to R-JZ3D1's list of development tooling (your
+call, since it widens the rule), and stating the records tool's promises in its own contract file. The reviewer also
+noted that #5410 changed the credential helper's test without touching its line in the validation inventory; that line
+only names what the test covers and is still accurate, so this needs no action.
+
+#### Checks
+
+The checks ran at the rebased tip (`e531612a`, a pre-merge commit) before the landing fix, which changes only two lines
+of the triage outcomes archive. After the fix, `dprint check` and `spec-for check` ran again at the new tip (`ce3c9881`,
+also pre-merge), and the merged commits differ from that tip only in `plans/`.
+
+- The records tool's test suite (`cargo test --manifest-path xtask/Cargo.toml --target-dir target/xtask`, through the
+  recorder): run `352eaaaf-65c5-4ec8-8556-3cc833970e2c`, 41 unit and 43 integration tests passed.
+- `cargo fmt --manifest-path xtask/Cargo.toml -- --check` and
+  `cargo clippy --manifest-path xtask/Cargo.toml --target-dir target/xtask --all-targets -- -D warnings`: clean.
+- `python3 -B scripts/test-records-git-credential.py`: 8 tests passed.
+- `python3 -B scripts/spec-for check`: 0 errors and 238 warnings, the same warning count as main has without this plan.
+- `python3 scripts/check-agents-md.py`: 0 errors, with only the 6 warnings main already has.
+- `python3 -B scripts/check-test-sleeps.py`: no unannotated delay. As the report says, it reads only Rust tests under
+  `crates/`, so it says nothing about the records tool's tests.
+- `dprint check` on the changed Markdown: clean, except that the triage outcomes archive still fails on older entries
+  that were already unformatted on main. The entries this plan appended pass after the landing fix.
+
+Skipped: every other Rust, JavaScript, desktop, installer and provisioning test, since nothing outside the records tool,
+its credential helper's test, two instruction files and the review-queue bookkeeping changed. Hosted CI runs only on
+demand and was not run.
