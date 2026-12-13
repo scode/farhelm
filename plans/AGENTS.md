@@ -187,9 +187,11 @@ The spec-compliance review (`.agents/spec-compliance-review.md`) is required at 
 as a fresh-context, read-only sub-agent on the calling session's own model (one per shard when the routing splits the
 rules into shards, that file's "Fan-out over shards"), exempt and not routed through galaxy-brain like the checks above:
 the planner runs it on every drafted plan (`plans/.agents/planning.md`, "The spec-compliance review at planning"), the
-executor on any PR that edits a spec file and on the whole stack before delivery (`plans/.agents/executing.md`,
-"Executing one plan", steps 8 and 11), and the monitor on each plan after its careful rebase
-(`plans/.agents/landing.md`, "A landing round", step 2). A plan's goal file cannot waive it.
+executor on qualifying PRs and on the whole stack before delivery (`plans/.agents/executing.md`, "Executing one plan",
+steps 8 and 11), and the monitor on each plan after its careful rebase (`plans/.agents/landing.md`, "A landing round",
+step 2). `.agents/spec-compliance-review.md`, "Repeating a review", defines when each pass is finished and when a repeat
+is required, including for older goal files that say "repeat as required". A plan's goal file cannot waive the review or
+override that repeat rule.
 
 ## Flows and reading lists
 
@@ -207,8 +209,8 @@ Before the clean-main boundary's starting check, read these in full:
 - `plans/.agents/queue.md`
 - `plans/.agents/outside-files.md`
 - `plans/.agents/executing.md` (the goal file must match how an executor sets up, blocks and closes)
-- `.agents/spec-compliance-review.md` (the mandatory review of every drafted plan, and what the goal file records from
-  it)
+- `.agents/spec-compliance-review.md` (the mandatory review of every drafted plan, its "Repeating a review" rule, and
+  what the goal file records from it)
 - `releasing/.agents/changelog.md`, "Format" and "Plans' release notes", and `releasing/EDITORIAL_GUIDANCE.md` (every
   plan's release note question)
 - `AGENTS.md`, "Talking to the user", "Agent scratch space", "TODO.md and FLAKES.md" and "Tests and validation" (root)
@@ -252,8 +254,8 @@ Before step 1 of `plans/.agents/executing.md`, "Executing one plan" (reading the
   or before delivery)
 - `.agents/validation.md`
 - `.agents/test-evidence.md`
-- `.agents/spec-compliance-review.md` (the review steps 8 and 11 run, and what a finding that needs the maintainer
-  means)
+- `.agents/spec-compliance-review.md` (the review steps 8 and 11 run, its "Repeating a review" rule, and what a finding
+  that needs the maintainer means)
 - the `scode-build-goal` skill's "Placing the files" section, which `plans/.agents/outside-files.md` derives the
   watchdog status file's directory from
 
@@ -294,7 +296,8 @@ Before reading the monitor log, read these in full:
 - `.agents/careful-rebase.md`
 - `.agents/validation.md`
 - `.agents/test-evidence.md`
-- `.agents/spec-compliance-review.md` (the review each plan gets after its careful rebase)
+- `.agents/spec-compliance-review.md` (the review each plan gets after its careful rebase, and its "Repeating a review"
+  rule)
 - the `jjstack` skill
 
 Re-read this list at every round boundary; every other instruction file read during the previous round counts as unread
