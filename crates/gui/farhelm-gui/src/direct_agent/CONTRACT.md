@@ -17,7 +17,7 @@ reason = "Nine rules cover the set, stream, escaping, queue, transcript defaults
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "Nine summaries come to about 3.9 KB. R-F20D9 needs the transcript defaults, when `● ready` and the ready row show, which run's checkout notices hide and how to explain a closed surface (R-0HQSX). R-A70GF and R-P8XKC need the exceptions for a send outstanding at /clear and a menu choice the user can no longer see, and R-A70GF also which run waiting prompts belong to and what counts as its replacement."
+reason = "Nine summaries come to about 4.2 KB. R-CZFGC needs when a surface out of view is kept and when it goes. R-F20D9 needs the transcript defaults, when `● ready` and the ready row show, which run's checkout notices hide and how to explain a closed surface (R-0HQSX). R-A70GF and R-P8XKC need the exceptions for a send outstanding at /clear and a menu choice the user can no longer see, and R-A70GF also which run waiting prompts belong to and what counts as its replacement."
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -40,7 +40,9 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 
 - R-CZFGC: The surface opens its own direct-agent stream at creation through the opener the set hands it, and the set
   treats it as it treats an attached terminal: home focus, held notices, the inert veil, Reconnect now, pane measurement
-  and the session's tunnels.
+  and the session's tunnels. While it holds submitted work, selecting another session keeps its whole set attached out
+  of view and reopening the session reuses it, until that work settles and no note names a prompt it dropped or could
+  not vouch for, the store shows the session gone, retired or in its recovery card, or its UI session ends.
 - R-A70GF: No prompt is ever resent. One cut off by a reattach is settled against the next snapshot and handed back in
   an empty editor or named in a note beside a draft when that shows it neither sent nor held, except that a send
   outstanding at `/clear` dispatch is always named as uncertain in that case, and one a replacement run's snapshot shows
@@ -86,13 +88,36 @@ Beyond R-GB343 (a directly integrated session's main surface is this surface, ne
 `crates/gui/farhelm-gui/src/terminal/set.rs` exactly as it drives a main terminal: the view's focus handle is the
 session's home for the focus coordinator, it holds back its own notices as the session view asks (`hold_notices`), draws
 dimmed and sends nothing while inert, skips a reconnect wait on Reconnect now, reports its pane's size after each frame
-so hidden shell tabs fit, and shares the session's tunnels with the tabs. The view opens its stream at once and closes
-it when the session retires; nothing else opens a stream for it.
+so hidden shell tabs fit, and shares the session's tunnels with the tabs.
+
+The surface uses one stream, opened at once; nothing else opens a stream for it. Changing selection keeps its owner
+available to deliver and settle submitted work for that session and run even after the pane unmounts it: the session
+pane parks the set, attached and not inert, while the surface holds prompts still queued, on their way or waiting to be
+put back, and drops it once they settle and no note names a prompt it dropped or could not vouch for (R-A70GF)
+(`session_pane.rs`, "Except while a directly integrated agent holds submitted work"). Reopening reuses that owner, on
+the same attachment. A UI-session reset or displacement still retires it, as does the store showing the session gone,
+retired or in its recovery card (nothing attaches behind that card, R-S4T8H). A surface held out of view takes no keys
+and marks nothing read; a queued prompt it sends counts as the user's own, as it would in view (R-KAMR0). The pane holds
+the whole set, so whatever else the user started in it carries on out of view as it would on screen: its shell tabs stay
+attached, and a download, a Cmd-click save that then opens the file, or a contents copy that then writes the clipboard
+finishes rather than being cut off by the switch.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agents_main_surface_is_its_transcript_and_its_tabs_stay_terminals,
 test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
-test:tests.rs::a_cmd_press_pending_when_the_view_goes_inert_opens_nothing, review
+test:tests.rs::a_cmd_press_pending_when_the_view_goes_inert_opens_nothing,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_prompt_queued_while_starting_goes_once_ready_while_another_session_is_open,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::returning_before_the_agent_is_ready_reuses_the_surface_and_its_stream,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_switch_with_nothing_submitted_lets_the_stream_go,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::switching_back_during_a_send_settles_it_without_resending,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_delivers_after_a_reconnect_to_the_same_run,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reset_retires_a_parked_surface_and_its_queue,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_waits_behind_the_unavailable_card_and_returns_when_the_host_answers,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_goes_when_its_session_does,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_note_naming_a_dropped_prompt_keeps_the_parked_surface_until_the_user_returns,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_uncertain_send_before_clear_keeps_the_parked_surface,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_goes_when_its_session_shows_the_recovery_card,
+review
 
 ### R-A70GF: A prompt is never resent
 

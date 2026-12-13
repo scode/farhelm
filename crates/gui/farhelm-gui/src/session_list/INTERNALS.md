@@ -8,9 +8,8 @@ pins and drags under the display hold, the attention list, and the quick switche
 
 **Following the store**
 
-- R-RXT95: The session list and the session pane follow the current store and connection through
-  `session::observe_current` and `PerSession`; the open session's recovery card and its host's reachability decide
-  whether the pane mounts terminals.
+- R-RXT95: The session list follows the current store through `session::observe_current` and keeps its per-session state
+  in `PerSession`; what the session pane follows to decide what it mounts is R-75PZX in the pane's INTERNALS.
 
 **Rows**
 
@@ -80,18 +79,12 @@ pins and drags under the display hold, the attention list, and the quick switche
 ### R-RXT95: Who follows the current store
 
 The session list follows the store through `session::observe_current` and keeps the rest of its per-session state in
-`PerSession`. The session pane follows the connection, keyed on the session through `PerSession`, and follows the store
-for the open session's recovery card (Interrupted or `terminal_missing`) and its host's reachability. These decide
-whether the pane mounts terminals, including the separate shell tabs and a directly integrated agent's surface in the
-agent terminal's place, and whether they are inert under the unavailable card. The rule binds the session pane
-(`crates/gui/farhelm-gui/src/session_pane.rs`) as much as the list; the pane's INTERNALS points here.
+`PerSession`. The session pane's half of this rule, which store and connection state decide whether it mounts terminals,
+is R-75PZX in `crates/gui/farhelm-gui/src/session_pane/INTERNALS.md`, beside the pane it binds.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_tests.rs::per_session_state_reads_back_only_under_the_ui_session_it_was_written_in,
-test:crates/gui/farhelm-gui/src/session_tests.rs::per_session_state_reads_nothing_while_the_window_is_inert,
-test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::interruption_drops_the_terminal_and_recovery_mounts_a_new_one,
-test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::an_interrupted_session_whose_host_drops_away_mounts_no_terminal,
-review
+test:crates/gui/farhelm-gui/src/session_tests.rs::per_session_state_reads_nothing_while_the_window_is_inert, review
 
 ### R-WA74T: Only the rows near the view are built
 

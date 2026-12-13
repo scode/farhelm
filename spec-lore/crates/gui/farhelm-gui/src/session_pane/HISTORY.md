@@ -8,3 +8,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   Restart asks only about a working agent, settling the open question between P0432.6 (the agent restarts only when the
   user chooses and confirms) and I0431.2 (the card's Restart starts without confirmation); source: resolved on the
   maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+
+## Rule moves
+
+- 2026-12-12 (R-RXT95, R-75PZX): R-RXT95 bound both the session list and the session pane; its pane half, which store
+  and connection state decide what the pane mounts, moved to R-75PZX in the pane's INTERNALS, so a change to the pane is
+  routed to it. It also gained whether the session is retired, which the pane already followed, and the parked set a
+  directly integrated agent's submitted work keeps (R-CZFGC): mounted once terminals are allowed, kept behind the
+  unavailable card, dropped by the recovery card (R-S4T8H); source: plan `queued-prompt-delivery`, PR 03's
+  spec-compliance review

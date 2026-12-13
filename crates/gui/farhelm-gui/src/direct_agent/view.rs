@@ -937,6 +937,30 @@ impl DirectAgentView {
         self.live && self.fault.is_none() && !self.retired
     }
 
+    /// Whether the user handed this surface prompts it has not settled yet: one waits in the local queue, one went out
+    /// and its echo has not come back, or one a reattach cut off waits to be put back in the editor.
+    ///
+    /// The session pane asks when the user selects another session. While this holds, it keeps the surface, its set
+    /// and their attachment instead of dropping them with the pane, so prompts submitted while the agent started still
+    /// go in order once it is ready, or settle, while the user looks elsewhere (R-CZFGC, R-89Q4W). A draft does not
+    /// count: it outlives the surface on its own (R-F8PMQ).
+    pub(crate) fn holds_submitted_work(&self) -> bool {
+        !self.queued.is_empty() || self.sending.is_some() || self.restore.is_some()
+    }
+
+    /// Whether a note beside the editor names a prompt the surface could not see through: one it dropped instead of
+    /// sending, because a replacement run took over or the agent ended, failed to set up or lost its protocol session,
+    /// or one a reattach cut off before a `/clear` whose delivery it cannot vouch for (R-A70GF).
+    ///
+    /// The session pane keeps a surface it holds out of view while this is true, so such a prompt is named to the user
+    /// when they come back rather than vanishing with the surface. A put-back prompt's note is not counted: the surface
+    /// puts a prompt back only when it draws its editor, so it never does while held out of view, and the prompt
+    /// waiting to be put back already counts as submitted work.
+    pub(crate) fn names_unsent_work(&self) -> bool {
+        matches!(self.unsent, Some(Unsent::Replaced(_) | Unsent::Dropped(..)))
+            || self.uncertain_before_clear.is_some()
+    }
+
     /// What the red band says now, if anything: the shared band's words ([`chrome::status_line`]).
     pub fn status_line(&self) -> Option<StatusLine> {
         if self.retired {

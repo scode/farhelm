@@ -16,6 +16,21 @@
 //!   one, which attached again), not the GPUI prototype's deck of terminals kept attached across selections, which the
 //!   old app never had. A terminal is made for whichever session is selected, listed or not, because a selection the
 //!   list cannot show (past a cut listing, say) is still the open session.
+//! - **Except while a directly integrated agent holds submitted work.** Its prompts wait in its surface until the agent
+//!   is ready or its turn ends (R-ATSYP), and only the surface holds them: dropping the set would lose every prompt
+//!   the user submitted while the agent started. So when the selection moves on while the surface holds submitted work
+//!   (`DirectAgentView::holds_submitted_work`), the pane parks the set instead, attached, under its own lease, and
+//!   not inert, so the queue still goes out in order while another session shows (R-CZFGC). Selecting the session
+//!   again mounts that very set, on the same attachment, rather than a new one. A parked set is dropped, its streams
+//!   with it, once its work settles and no note names a prompt it dropped or could not vouch for
+//!   (`DirectAgentView::names_unsent_work`), once the store proves its session gone or retired or shows its recovery
+//!   card (R-S4T8H: nothing attaches behind that card), or with its UI session (a reset or a displacement, through
+//!   [`PerSession`]). A parked session is not shown: nothing draws it, so it takes no keys (focus on an undrawn handle
+//!   takes none, `crate::focus`), and neither the automatic seen mark, which follows the open session
+//!   (`session_list::selection`), nor the pane's interaction watch, which reports attention only for the open session,
+//!   sees it. A queued prompt it sends still counts at the helm as the user's own (R-KAMR0), as it would in view. The
+//!   rest of the set carries on too: its shell tabs stay attached, and a transfer started in it finishes rather than
+//!   being cut off by the switch (R-CZFGC).
 //! - **One UI session.** The terminal is made with the current UI session's opener and retires with that session. The
 //!   pane keeps it in [`PerSession`], which compares the current UI session with the one it was made under each time
 //!   the pane reaches it, drawing included, so a terminal made for an earlier connection is never drawn or focused. The
@@ -79,17 +94,18 @@
 //!   top row and the details bar, with the card as home. That is the one thing the pane learns from the store rather
 //!   than from the selection and the connection: when the open session goes into its card the pane drops its
 //!   terminals (their streams with them), and when it comes out (restarted, from here or anywhere) it mounts new ones
-//!   under a new lease, as a fresh view would ([`card::Follow`] tells it when).
+//!   under a new lease, as a fresh view would ([`card::Follow`] tells it when), unless it parked a set for the session
+//!   while another one showed, which it mounts instead.
 //! - **The unavailable card.** A session whose host the helm cannot reach shows the unavailable card ([`unavailable`])
 //!   over the area the terminals take, with its last-known status and age in a band above that area. Stale beats
 //!   interrupted, so such a session never shows the interrupted card. The terminals the pane already shows stay, inert
 //!   beneath the card with their notices held back, and come back to life when the host answers; a session opened while
-//!   its host is away gets none until then. While the card shows it is home, and an inert terminal holds no focus, so
-//!   focus one of the session's terminals held goes home to the card through the focus coordinator. For a suspended or
-//!   stopped host the card offers Resume, and a session's own suspended environment reads "Session suspended" in its
-//!   provider's words (`unavailable.rs`, "A suspended or stopped host offers Resume"). When the host answers, retained
-//!   terminals skip what is left of their reconnect wait (up to 30 seconds), as the old app's did when the session's
-//!   `unavailable` flag cleared (`terminal.js` `sync`).
+//!   its host is away gets none until then, its parked set included. While the card shows it is home, and an inert
+//!   terminal holds no focus, so focus one of the session's terminals held goes home to the card through the focus
+//!   coordinator. For a suspended or stopped host the card offers Resume, and a session's own suspended environment
+//!   reads "Session suspended" in its provider's words (`unavailable.rs`, "A suspended or stopped host offers Resume").
+//!   When the host answers, retained terminals skip what is left of their reconnect wait (up to 30 seconds), as the
+//!   old app's did when the session's `unavailable` flag cleared (`terminal.js` `sync`).
 //! - **The retired card.** A retired containerized session supports Delete only and has no terminal to attach to, so
 //!   the pane mounts none for it, ever, and draws the retired card ([`retired`]) where the terminals would be, with the
 //!   card as home, while its host is reachable; the unavailable card stands there alone while it is not. A set made
@@ -262,6 +278,11 @@ pub struct SessionPane {
     /// The selected session's terminal under the current UI session, `None` with no session open (or while the window is
     /// inert). Reached only through [`PerSession::current`], so a reset drops it.
     mounted: PerSession<Option<Mounted>>,
+    /// The terminal sets of sessions the user moved away from while their directly integrated agent held submitted
+    /// work, by session key, under the current UI session (the module docs, "Except while a directly integrated agent
+    /// holds submitted work"). At most one per session, and never one the pane shows: a session behind its
+    /// unavailable card keeps its parked set here while mounted without one.
+    parked: PerSession<HashMap<String, Parked>>,
     /// The serial of the last choice acted on ([`Chosen`]).
     handled: u64,
     /// The pane's spinner, held exactly while the scrim, the Stop button's "Stopping…", a long Restart's or Replace's
@@ -335,20 +356,29 @@ struct Mounted {
     stale: bool,
 }
 
+/// A set the pane holds out of view so its direct agent's submitted work can still go out or settle, and the watch that
+/// drops it once that work has settled.
+struct Parked {
+    set: Entity<TerminalSet>,
+    /// Observes the set's direct-agent surface; dropping it with the entry ends the watch.
+    _settled: Subscription,
+}
+
 impl Mounted {
-    /// What the pane keeps for the session filed under `key` under `session`, with its terminals when `terminal` says
-    /// so ([`terminals`]). `None` when it wants terminals and they cannot be made: the pane then stays blank, and the
-    /// next change it observes tries again.
+    /// What the pane keeps for the session filed under `key` under `session`: `parked` when the pane held that
+    /// session's set out of view, else its terminals when `terminal` says so ([`terminals`]). `None` when it wants new
+    /// terminals and they cannot be made: the pane then stays blank, and the next change it observes tries again.
     fn new(
         session: &Entity<UiSession>,
         key: String,
+        parked: Option<Entity<TerminalSet>>,
         terminal: bool,
         cx: &mut Context<SessionPane>,
     ) -> Option<Self> {
-        let set = if terminal {
-            Some(terminals(session, &key, cx)?)
-        } else {
-            None
+        let set = match parked {
+            Some(set) => Some(set),
+            None if terminal => Some(terminals(session, &key, cx)?),
+            None => None,
         };
         Some(Mounted {
             key,
@@ -471,6 +501,7 @@ impl SessionPane {
         cx.defer_in(window, Self::sync);
         SessionPane {
             mounted: PerSession::default(),
+            parked: PerSession::default(),
             handled: cx.try_global::<Chosen>().map_or(0, |chosen| chosen.serial),
             spinner: None,
             header: header::Header::default(),
@@ -503,16 +534,31 @@ impl SessionPane {
         // A retired session never gets terminals, stale or not; its card shows only while its host is reachable.
         let retired = wanted.as_deref().is_some_and(|key| retired::is(key, cx));
         let retired_card = wanted.as_deref().is_some_and(|key| retired::shows(key, cx));
+        self.prune_parked(cx);
         let mounted = self.mounted.current(cx);
         if mounted.as_ref().map(|mounted| &mounted.key) != wanted.as_ref() {
-            // The old terminals go with this assignment, and their streams with them. A session opened on a host the
-            // helm cannot reach gets none, whatever its last status says (stale beats interrupted): there is nothing
-            // live to attach to, and the branch below mounts them once the host answers. The old card's question goes
+            // The old terminals go with this assignment, and their streams with them, unless a directly integrated
+            // agent among them holds submitted work, which parks them (`park`). A session opened on a host the helm
+            // cannot reach gets no new terminals, whatever its last status says (stale beats interrupted): there is
+            // nothing live to attach to, and the branch below mounts them once the host answers. A set parked for it
+            // waits for that too (R-WHJ9X: a session opened while its host is away has no terminal until it answers),
+            // and the branch below then mounts the parked set rather than new terminals. The old card's question goes
             // too: the session now open may show a card of its own, which the drop below leaves alone, and the
             // question would otherwise go on refusing the actions of the session it was about.
             card::drop_question(cx);
+            if let Some(previous) = mounted.take() {
+                Self::park(&mut self.parked, previous, cx);
+            }
+            // A session behind its unavailable card keeps its parked set parked: the card mounts nothing here, and the
+            // set comes back once its host answers (the branch below). One in its recovery card has none left
+            // (`prune_parked`).
+            let parked = wanted
+                .as_deref()
+                .filter(|_| !card && !unavailable && !retired)
+                .and_then(|key| self.parked.current(cx).remove(key))
+                .map(|parked| parked.set);
             *mounted = session.zip(wanted).and_then(|(session, key)| {
-                Mounted::new(&session, key, !card && !unavailable && !retired, cx)
+                Mounted::new(&session, key, parked, !card && !unavailable && !retired, cx)
             });
             cx.notify();
         } else if let (Some(mounted), Some(session)) = (mounted.as_mut(), session.as_ref())
@@ -520,14 +566,18 @@ impl SessionPane {
                 || (mounted.set.is_none() && !card && !retired && reachable))
         {
             // The open session went into its card (its terminals go, streams and all) or came out of it (new ones,
-            // under a new lease for the replacement terminal). Out of it means on a host the helm reaches:
+            // under a new lease for the replacement terminal, or the set the pane parked for it). Out of it means on a
+            // host the helm reaches:
             // a card whose host drops away mounts nothing, since the terminal is gone there too. The card's question
             // goes either way. A retired session's row arriving after its terminals were made drops them the same way,
             // and nothing ever mounts new ones for it.
             mounted.set = if card || retired {
                 None
             } else {
-                terminals(session, &mounted.key, cx)
+                match self.parked.current(cx).remove(&mounted.key) {
+                    Some(parked) => Some(parked.set),
+                    None => terminals(session, &mounted.key, cx),
+                }
             };
             mounted._home = None;
             cx.notify();
@@ -595,6 +645,82 @@ impl SessionPane {
         focus::set_home(home.as_ref(), window, cx);
         self.act_on_choice(window, cx);
         self.report_unmounted_uploads(true, cx);
+    }
+
+    /// Hold `previous`'s terminals out of view if its directly integrated agent holds submitted work (the module docs,
+    /// "Except while a directly integrated agent holds submitted work"), else let them go with it.
+    ///
+    /// A parked set is made live (not inert) even if the unavailable card had it inert: nothing draws it, and an inert
+    /// surface sends nothing, so it would otherwise hold its queue until the user came back. Its stream still sends
+    /// only on a live attachment. The watch drops the set when its surface settles: no submitted work left and no
+    /// note naming a prompt it dropped or could not vouch for, which waits for the user to come back and read it.
+    ///
+    /// A session the store already proves gone or shows retired is never parked: the selection moved on because it
+    /// went (a Delete, say), nothing can select it again, and the prune that would drop its set runs only on the next
+    /// sync, which a deleted session's ended agent, keeping its note up, could otherwise leave holding the lease.
+    fn park(
+        parked: &mut PerSession<HashMap<String, Parked>>,
+        previous: Mounted,
+        cx: &mut Context<Self>,
+    ) {
+        let Mounted { key, set, .. } = previous;
+        let Some(set) = set else {
+            return;
+        };
+        if retired::is(&key, cx)
+            || session::current_store(cx).is_some_and(|store| {
+                session::listing_proves_gone(store.read(cx).collections(), &key)
+            })
+        {
+            return;
+        }
+        let Some(view) = set.read(cx).main().direct_agent().cloned() else {
+            return;
+        };
+        if !view.read(cx).holds_submitted_work() {
+            return;
+        }
+        set.update(cx, |set, cx| set.set_inert(false, cx));
+        let watched = key.clone();
+        let settled = cx.observe(&view, move |pane, view, cx| {
+            let view = view.read(cx);
+            if view.holds_submitted_work() || view.names_unsent_work() {
+                return;
+            }
+            pane.parked.current(cx).remove(&watched);
+        });
+        parked.current(cx).insert(
+            key,
+            Parked {
+                set,
+                _settled: settled,
+            },
+        );
+    }
+
+    /// Drop the parked sets of sessions the store proves gone or shows retired, or that show their recovery card:
+    /// nothing can select a gone session again to read what its surface still says, a retired session never has
+    /// terminals, and nothing attaches behind the recovery card (R-S4T8H), where a parked stream would go on retrying
+    /// a terminal that is gone and meet a Restart's new run only on its next retry. Prompts the set still held for the
+    /// run that ended go with it, as they do when the open session goes into its card. A dropped set's cut-off uploads
+    /// go to the window's notices as any closed terminal's do (R-DYVZK).
+    ///
+    /// Reaching the map at all is what drops every parked set after a reset or while the window is inert
+    /// ([`PerSession::current`] starts over then), so it comes before anything that could return early.
+    fn prune_parked(&mut self, cx: &mut Context<Self>) {
+        let parked = self.parked.current(cx);
+        if parked.is_empty() {
+            return;
+        }
+        let Some(store) = session::current_store(cx) else {
+            return;
+        };
+        let collections = store.read(cx).collections();
+        parked.retain(|key, _| {
+            !retired::is(key, cx)
+                && !session::listing_proves_gone(collections, key)
+                && !card::shows(key, cx)
+        });
     }
 
     /// Promote interruptions if this connected pane settled without a terminal. Only sync may interpret an absent

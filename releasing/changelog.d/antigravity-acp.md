@@ -163,5 +163,9 @@ new run; a prompt that was on its way and that the new run never got goes with t
 editor. The draft and its chips stay. This also comes from the plan `queued-prompt-delivery`, and bumps the protocol to
 105: the direct-agent snapshot now names its run.
 
+Prompts queued in the app keep going out while you look at another session: switching sessions no longer drops
+them, and coming back shows the same queue. A reconnect of the whole app still drops them. This also comes from the plan
+`queued-prompt-delivery`.
+
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.
