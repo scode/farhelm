@@ -40,17 +40,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   docs page's sentence about mutes gets the caveat. The alternative was always recording the mark time, which can leave
   hours of output the user never saw marked as seen. Plan: `plans/queue/notifications-and-activity-status.md`.
 
-- **Revisit escaping custom permission flags in the template editor without refusing them at save.** On 2026-12-13 the
-  landing monitor answered the `docs-and-comment-cleanup` plan's second block on your behalf, replacing its first
-  answer: an agent can store custom flags through a template create or edit request, so the flags box showing them
-  unescaped conflicts with security rule R-07RYQ. The monitor chose to close the gap inside this documentation plan: the
-  Custom approvals flags box now shows stored hidden characters escaped and read-only like the other editor fields, and
-  R-FFS9P covers every editor field as you approved at planning, with R-07RYQ unchanged. It left out refusing new flags
-  that hold such characters at save (as R-MHSFN does for commands and session names), since that is a new refusal agents
-  and people could hit. The alternatives were writing the gap into R-07RYQ as an exception until a follow-up (a security
-  rule change, which needs you), or leaving R-FFS9P's escaping wording out of the plan. Plan:
-  `plans/queue/docs-and-comment-cleanup.md`.
-
 - **Revisit limiting Antigravity conversation IDs to 128 bytes.** On 2026-12-12 the landing monitor answered the
   `agent-launch-and-mode` plan's block on your behalf. Farhelm repeats an Antigravity (ACP) session's conversation ID in
   every prompt, so a very long ID (which the agent may return at startup or Restart, though none has been seen in
