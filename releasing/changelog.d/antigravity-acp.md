@@ -249,3 +249,13 @@ goes through. (For curation: when such a Restart was refused for another reason 
 the session had restarted and had to attach again; they now stay attached. Unchanged and not fixed here: a prompt queued
 behind a `/clear` whose reply has not arrived by the time the Restart stops the old agent is still dropped without a
 notice, as before; the session reads idle then, so the Restart asks no consent.)
+
+The same plan's PR 07 amends this entry too (context for curation, probably too small to list): right after you restart
+an Antigravity (ACP) session that has shell tabs open, the app no longer forgets those tabs until its next refresh of
+the session list. In that moment the tabs disappeared from the session's tab strip, and a Delete then either did not ask
+first with Skip session confirmations on (a single Delete of a session with an open tab asks even then) or asked without
+naming the running shells, and ended them. The Restart's answer now carries the session's open tabs, the restarted
+agent's status, the session's recent activity and notifications, and whether the new agent's background process is still
+there, as the session list does. If the Restart succeeds but Farhelm cannot then read the session's checkout details,
+the error now says the Restart succeeded and that restarting again would stop the agent it started, as for a terminal
+agent.

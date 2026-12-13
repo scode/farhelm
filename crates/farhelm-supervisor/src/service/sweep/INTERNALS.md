@@ -95,7 +95,8 @@ the environment Delete's lock order, and what is left of the retired supervisor-
 
 The agent's runtime gives its child as pinned at adoption, checked against the process table whatever the host now says.
 A recorded host no runtime holds gives its child as pinned over the connection Delete verified it on, checked the same
-way. This deliberately departs from "a root only while the host reports the child alive".
+way. Neither needs the host to still report the child alive (`crates/farhelm-supervisor/src/hosts/INTERNALS.md`,
+R-4TBST).
 
 Why: the pid and start identity together are the child, which an unreadable or stopped host does not change.
 

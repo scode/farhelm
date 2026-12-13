@@ -2808,6 +2808,13 @@ impl Supervisor {
     /// left as they were (R-2AHS7, R-BB0YW). Shell tabs are left as they
     /// are.
     ///
+    /// The reply describes the published entry as a listing would, read once
+    /// the old host was dealt with: its open shell tabs, the new run's status,
+    /// the session's activity and notifications, and whether the new agent
+    /// host is still there. A failure to describe the session's checkout
+    /// after that says the Restart succeeded, as a terminal Restart's does
+    /// (`Supervisor::restart_reply`).
+    ///
     /// The captured conversation is kept, as a terminal agent's is when its
     /// harness always reports a named start's conversation
     /// (`NamedConversationCapture::Always`): the new runtime reports the
@@ -3290,6 +3297,11 @@ impl Supervisor {
                 capture.committed_ownership_version().unwrap_or(0),
             )
         };
+        // The new entry's stored metadata: the launch this generation runs
+        // and nothing about how the previous run went. It is not the reply:
+        // the live fields (status, tabs, activity, notifications, host
+        // availability) are projected from the published entry once the old
+        // host is dealt with, below.
         let mut info = entry.info.clone();
         info.invocation = launch.display_command();
         info.agent_kind = launch.agent_kind();
@@ -3298,26 +3310,20 @@ impl Supervisor {
         info.annotation = None;
         info.restart_offer = restart_offer;
         info.terminal_missing = false;
-        {
+        let published = {
             let mut sessions = self.sessions.lock().await;
             let direct = self
                 .publishable_direct(Some(host.clone()))
                 .map(|host| host.handle);
             let published = super::relaunched_entry_with(
-                entry,
-                info.clone(),
-                None,
-                direct,
-                generation,
-                scope,
-                outcome,
-                false,
+                entry, info, None, direct, generation, scope, outcome, false,
             );
-            sessions.insert(id.clone(), published);
+            sessions.insert(id.clone(), Arc::clone(&published));
             // The shell tabs ride in the session cells the new entry shares;
             // after an orderly stop began they stop with it.
             self.fence_republished_tabs(&entry.session.host_tabs);
-        }
+            published
+        };
         drop(spawning);
         self.hint_sessions_changed();
         info!(session = %id, socket = %host.socket.display(),
@@ -3341,7 +3347,22 @@ impl Supervisor {
                      or Delete ends it"),
             }
         }
-        self.with_checkout_metadata(info).await
+        // The reply is the published entry as the listing projects it
+        // (`status::entry_info`), read after the old host was dealt with: the
+        // shell tabs still open (they live in the session cells the new entry
+        // shares, so a reply built from the entry's stored metadata would
+        // report none, and a client judging Delete's open-tab question from
+        // it would skip it, R-PAD9D), the new runtime's status, and the
+        // session's activity and notifications as they are now. The helm
+        // records this reply over its row (R-86HKJ), so a field left stale
+        // here stays stale there until its next refresh.
+        //
+        // Finished by `restart_reply`, as a terminal Restart's is: a failure
+        // to describe the checkout says the Restart itself succeeded, and the
+        // host's availability is sampled again from the map (R-NMG3V).
+        self.restart_reply(crate::service::status::entry_info(&published))
+            .await
+            .map_err(|failure| failure.error)
     }
 
     /// Put session `entry` back as it was before a direct agent's Restart

@@ -14156,7 +14156,15 @@ impl Supervisor {
     }
 
     /// Finish a successful relaunch's reply by projecting its checkout
-    /// metadata as the registry stands now.
+    /// metadata as the registry stands now, and sampling again whether the
+    /// session's agent host is still there.
+    ///
+    /// Shared by both kinds of Restart: a terminal agent's
+    /// ([`Supervisor::publish_relaunched`] builds its `info`) and a directly
+    /// integrated agent's (`Supervisor::restart_direct_session`, whose `info`
+    /// is the published entry's listing projection). The direct caller
+    /// returns only the error: its Restart has no recovery that a
+    /// `Published` disposition would have to skip.
     ///
     /// Separate from [`Supervisor::publish_relaunched`] because publication
     /// must not be able to fail: the new entry is already on the map and the
@@ -14187,14 +14195,16 @@ impl Supervisor {
                 session_id = truncate_for_error(&session_id)
             )))
         })?;
-        // Old-host cleanup and checkout metadata can wait. Re-sample the new terminal
-        // so a reply cannot mask the recovery card if that host went away in the meantime.
+        // Old-host cleanup and checkout metadata can wait. Re-sample the new
+        // host (a terminal, or a directly integrated agent's agent host) so a
+        // reply cannot mask the recovery card if that host went away in the
+        // meantime (R-NMG3V).
         info.terminal_missing = self
             .sessions
             .lock()
             .await
             .get(&session_id)
-            .is_none_or(|entry| super::status::agent_terminal_missing(entry.terminal.as_ref()));
+            .is_none_or(|entry| super::status::entry_terminal_missing(entry));
         Ok(info)
     }
 

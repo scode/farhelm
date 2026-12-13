@@ -18,10 +18,6 @@ consequences.
   paths carried on the permission request (and snapshots can trim referenced tool calls), hiding part of what the user
   approves. A mid-turn send can leave an earlier diff on screen when approving changed work.
 
-- [`trailing-direct-agent-restart-reply-drops-open-tabs.md`](trailing-direct-agent-restart-reply-drops-open-tabs.md) —
-  Direct-agent Restart returns stale session info with an empty tab list, hiding live open shell tabs until the next
-  full list refresh and letting an immediate Delete close them without open-tab confirmation.
-
 - [`trailing-direct-agent-attachment-enter-approves-ask.md`](trailing-direct-agent-attachment-enter-approves-ask.md) —
   With a direct-agent permission request open, pressing Enter (or single-key ask shortcuts) when the prompt editor holds
   only attached files answers the permission request instead of sending the attachment (borderline `highest`/`high`).
