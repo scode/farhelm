@@ -185,7 +185,11 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_held_key_never_answers_
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_input_method_commit_types_rather_than_answering,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_reconnect_that_reorders_a_requests_answers_restarts_the_guard_and_keys_follow,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_changed_request_restarts_the_guard_and_an_unchanged_redraw_does_not,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ambiguous_requests_and_answers_send_nothing, review
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ambiguous_requests_and_answers_send_nothing,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_waiting_request_keeps_its_whole_action_past_the_item_bound,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_waiting_request_keeps_its_whole_action_past_the_byte_bound,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_request_resolved_and_asked_again_in_one_delivery_is_a_new_request,
+review
 
 ### R-ATSYP: The local prompt queue
 
