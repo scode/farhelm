@@ -178,6 +178,8 @@ fn path_with(
     let git = Git::new(config.read_token()?);
     let clone = clone::SlotClone::open(&git, &config.clones_dir, &slot.name, &config.remote)?;
     clone.sync(&[])?;
+    // Before creating anything: create_dir_all would happily create through a link to a directory elsewhere.
+    clone.check_record_dir(&directory)?;
     let absolute = clone.root().join(&directory);
     fs::create_dir_all(&absolute)
         .map_err(|e| Failure::failed(format!("cannot create {}: {e}", absolute.display())))?;

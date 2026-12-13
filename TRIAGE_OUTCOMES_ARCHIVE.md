@@ -53140,3 +53140,33 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   line-count gate. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `wqyzqlxlkqzqqokyomnpqowktlxoolkz`, bookmark
   `plan/records-tool-fixes/04-records-config-parse-error`, [#5413](https://github.com/scode/farhelm/pull/5413/changes).
+
+## trailing-records-path-follows-symlinked-record-dir.md
+
+- Outcome: `fix code`.
+- Assessment: Verified on main (04a8d5a68) via source inspection. xtask/src/records/mod.rs:174-177 (`path_with`) builds
+  `clone.root().join(&directory)`, runs `fs::create_dir_all(&absolute)`, and prints it without checking whether the
+  record directory or any parent component (`farhelm/`, `farhelm/plans/`, etc.) is a symlink; `create_dir_all` succeeds
+  through a symlink to a directory. xtask/src/records/git.rs:32-40 (`FIXED_CONFIG`) does not set `core.symlinks=false`,
+  so a Git mode `120000` tree entry in the remote repo is checked out as a real symlink during `sync`. Two routes into
+  the remote exist: (a) via the tool itself — `snapshot_tree` (clone.rs:474-484) uses
+  `ls-files -z --others --exclude-standard -- <directories>` + `update-index --add --remove`, and `matches`
+  (clone.rs:672-684) handles symlinks as `120000` entries; (b) via plain git by any write-token holder. On another host,
+  `path` returns the symlinked path inside the clone, so the next holder writes `log.md`/`notes/` into the symlink
+  target outside the clone, and `push` snapshots only the symlink itself (reporting `nothing to push` or pushing the
+  unchanged link) so the log never reaches the remote. Unverified: route (a) was confirmed by code inspection and
+  standard Git behavior, not executed live. Checked specs: xtask/CONTRACT.md and xtask/INTERNALS.md have no rules yet;
+  INTERNALS.md R-JZ3D1 covers hostile local accounts rather than cross-host repo contents.
+- Decision: Accepted Q6 per-item recommendation (`fix code`: Agent records are strictly plain text logs and notes, so
+  refusing symlinked record folders (and disabling symlink checkout in slot clones) is a small, clean safeguard against
+  both stray writes outside the clone and silent log loss on push.) on the 2026-12-12 triage page (submission 1). The
+  maintainer requires an actual-complexity gate.
+- Completion criteria: In xtask/src/records/mod.rs and xtask/src/records/clone.rs (and/or git.rs), reject symlinks along
+  a record directory's path components from the clone root (checking with `symlink_metadata`) before `path`
+  creates/prints it and before `push` snapshots it, and consider setting `core.symlinks=false` in `FIXED_CONFIG` for
+  slot clones since agent records never need symlinks. Add integration tests verifying a remote or local symlinked
+  record directory is refused. If execution reveals significant complexity the plan didn’t anticipate, use `queue block`
+  on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index
+  entry.
+- Execution: Fixed as decided. Change `ppolnxwxouwvosnlsxtxstqsutnysyxq`, bookmark
+  `plan/records-tool-fixes/05-records-path-follows-symlinked`, [#5415](https://github.com/scode/farhelm/pull/5415/changes).

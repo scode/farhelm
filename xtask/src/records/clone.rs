@@ -53,6 +53,16 @@
 //! crash after a push moved `HEAD` but before it installed the new index leaves the pushed files looking staged
 //! against `HEAD` while their content already matches it; that is harmless, and the next push carrying those
 //! records installs a fresh index.
+//!
+//! # Plain directories
+//!
+//! A record's directory, and every directory above it inside the clone, must be a real directory (or not exist yet).
+//! A symbolic link anywhere on that path would make `path` hand the agent a directory outside the clone, whose log and
+//! notes then never reach a push, while `push` would commit only the link itself. Agent records are plain text, so
+//! [`SlotClone::check_record_dir`] refuses such a path, after the clone is brought up to date, in both `path` and
+//! `push`. A link can arrive two ways: from the remote, where any write-token holder could commit one, and from
+//! something on this host replacing a directory. Slot clones check out with `core.symlinks=false` (`git` module), so a
+//! link from the remote arrives as a plain file and is refused as one; a link made locally is refused as a link.
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -156,6 +166,46 @@ impl<'g> SlotClone<'g> {
     /// The clone's working tree root.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Refuses `relative` (a record's directory) unless every component of it below the clone's root is a real
+    /// directory or does not exist yet ("Plain directories" in the module docs).
+    ///
+    /// Only components below the root are checked: the clones directory itself comes from the host's config and may
+    /// legitimately sit behind a link. A missing component ends the walk, since nothing below it can exist.
+    pub fn check_record_dir(&self, relative: &str) -> Result<(), Failure> {
+        let mut path = self.root.clone();
+        for component in Path::new(relative).components() {
+            path.push(component);
+            let refuse = |what: &str, hint: &str| {
+                Err(Failure::failed(format!(
+                    "{} is {what}, not a directory; record directories must be plain directories inside the clone, \
+                     so the record directory {relative} cannot be used{hint}",
+                    path.display()
+                )))
+            };
+            match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return refuse("a symbolic link", " until the link is removed");
+                }
+                Ok(meta) if !meta.is_dir() => {
+                    return refuse(
+                        "a file",
+                        "; a file there is usually a symbolic link someone committed to the records repo (slot \
+                         clones check links out as plain files), which has to be removed in the records repo",
+                    );
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => {
+                    return Err(Failure::failed(format!(
+                        "cannot inspect {}: {e}",
+                        path.display()
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Refuses a clone that fetches from another remote or has another branch checked out.
@@ -262,8 +312,11 @@ impl<'g> SlotClone<'g> {
         if !stale.is_empty() {
             self.set_aside(&stale, old.as_deref())?;
         }
-        if !already_remote.is_empty() {
-            self.stage_working_tree(&already_remote)?;
+        // The working tree already holds the remote's version of these, so staging the remote's entry stages exactly
+        // what is there, and with the remote's mode: a link checked out as a plain file (`core.symlinks=false`) would
+        // otherwise be staged as a regular file and the merge would refuse to overwrite it.
+        for path in &already_remote {
+            self.stage_remote_entry(&new, path)?;
         }
         // An own path the new tree lacks but the working tree has (the agent re-created a file its own accepted push
         // deleted) would look untracked to the merge, which refuses to remove it. It is held under .git while the
@@ -395,6 +448,10 @@ impl<'g> SlotClone<'g> {
                 std::thread::sleep(backoff(attempt));
             }
             self.sync(directories)?;
+            // After every sync, since a sync is what can bring a remote link (as a plain file) into the tree.
+            for directory in directories {
+                self.check_record_dir(directory)?;
+            }
             let base = self.resolve(MAIN)?;
             remove_if_present(&index)?;
             let tree = self.snapshot_tree(base.as_deref(), directories, &index);
@@ -668,7 +725,13 @@ impl<'g> SlotClone<'g> {
             }
             Ok(meta) if meta.is_file() => {
                 use std::os::unix::fs::PermissionsExt;
-                let mode = if meta.permissions().mode() & 0o111 != 0 {
+                // With `core.symlinks=false` (`git` module), git checks a link out as a plain file holding the link's
+                // target and treats that file as the link, so where the remote has a link, a plain file is compared as
+                // one. Without this, a link entry left half-synced by a crash would never heal (rule 2, first case).
+                let remote_is_link = remote.as_ref().is_some_and(|(mode, _)| mode == "120000");
+                let mode = if remote_is_link {
+                    "120000"
+                } else if meta.permissions().mode() & 0o111 != 0 {
                     "100755"
                 } else {
                     "100644"
@@ -704,8 +767,8 @@ impl<'g> SlotClone<'g> {
     }
 
     /// Puts `commit`'s entry for `path` (or its absence) into the index without touching the working tree, so the
-    /// two-tree merge in `sync` accepts the path as already moved and the local file stays a local edit on top.
-    /// Returns whether `commit` lacks the path.
+    /// two-tree merge in `sync` accepts the path as already moved: an own path's local file stays a local edit on top,
+    /// and a path whose working tree already matches `commit` ends up clean. Returns whether `commit` lacks the path.
     fn stage_remote_entry(&self, commit: &str, path: &str) -> Result<bool, Failure> {
         let listing = self
             .git
@@ -726,29 +789,6 @@ impl<'g> SlotClone<'g> {
             None => call.args(["--force-remove", "--", path]).run()?,
         };
         Ok(absent)
-    }
-
-    /// Stages the working tree's state of `paths` (present files added, absent ones removed) so the index already
-    /// holds the remote's entries, which the two-tree merge in `sync` then accepts without touching those files.
-    fn stage_working_tree(&self, paths: &[String]) -> Result<(), Failure> {
-        let (present, absent): (Vec<&String>, Vec<&String>) = paths
-            .iter()
-            .partition(|p| fs::symlink_metadata(self.root.join(p)).is_ok());
-        for (flag, list) in [("--add", present), ("--force-remove", absent)] {
-            if list.is_empty() {
-                continue;
-            }
-            let input: Vec<u8> = list
-                .iter()
-                .flat_map(|p| p.as_bytes().iter().copied().chain([0]))
-                .collect();
-            self.git
-                .at(&self.root)
-                .args(["update-index", flag, "-z", "--stdin"])
-                .stdin(input)
-                .run()?;
-        }
-        Ok(())
     }
 
     /// Copies each of `paths` (local edits that lose to a remote change) into a fresh timestamped directory under

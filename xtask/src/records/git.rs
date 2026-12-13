@@ -12,8 +12,10 @@
 //!   path, signing setup, credential helpers (including the macOS keychain), excludes file or `url.insteadOf` must not
 //!   change what a records push does. Only the clone's own config applies.
 //! - Settings the tool depends on are passed as `GIT_CONFIG_KEY_<i>`/`GIT_CONFIG_VALUE_<i>` pairs: no hooks, no
-//!   signing, no credential helper, no excludes file, and a low-speed abort so a stalled transfer fails instead of
-//!   holding the clone's lock forever.
+//!   signing, no credential helper, no excludes file, a low-speed abort so a stalled transfer fails instead of holding
+//!   the clone's lock forever, and `core.symlinks=false`, so a symbolic link someone committed to the records repo is
+//!   checked out as a plain file holding the link's target rather than as a link (records are plain files, and a
+//!   link would let a record's directory point outside the clone; `clone` module docs, "Plain directories").
 //! - With a token, the pairs also carry `http.extraHeader = Authorization: Bearer <token>`, the whole token string
 //!   including its `?expires=` suffix (Cloudflare's recommended form for git over HTTPS). Passing it in the child's
 //!   environment keeps it off every command line (visible to other users in `ps`), out of the clone's config, and out
@@ -112,6 +114,7 @@ const FIXED_CONFIG: &[(&str, &str)] = &[
     // Abort an HTTP transfer that stays below 1 KB/s for a minute.
     ("http.lowSpeedLimit", "1000"),
     ("http.lowSpeedTime", "60"),
+    ("core.symlinks", "false"),
 ];
 
 /// The environment variables a git child gets on top of the inherited ones (minus inherited `GIT_*` and `SSH_ASKPASS`).
@@ -414,6 +417,13 @@ mod tests {
                 .any(|(k, v)| k == "GIT_LITERAL_PATHSPECS" && v == "1")
         );
         assert!(env.iter().any(|(_, v)| v == "core.hooksPath"));
+        // The key and its value travel in two variables with the same index.
+        let symlinks = env
+            .iter()
+            .find(|(_, v)| v == "core.symlinks")
+            .map(|(k, _)| k.replace("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
+            .expect("core.symlinks is set");
+        assert!(env.iter().any(|(k, v)| *k == symlinks && v == "false"));
         // Set and empty, not absent: absent would let git fall through to core.askPass and SSH_ASKPASS.
         assert!(env.iter().any(|(k, v)| k == "GIT_ASKPASS" && v.is_empty()));
         assert!(

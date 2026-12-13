@@ -92,6 +92,10 @@ landing monitor's checkout while that stack is being landed.
 The tool needs git 2.32 or newer, and `backup` needs git 2.41 or newer. Each command checks the host's git before it
 reads a token or touches a clone, and refuses an older git with a message naming the version it found.
 
+Records are plain files in plain directories. `path` and `push` refuse a record whose directory, or a directory above it
+in the clone, is a symbolic link or a file, and slot clones check symbolic links out as plain files, so a link someone
+commits to the repository is never followed out of the clone.
+
 Every commit the tool writes ends with a `Slot: <slot>` trailer, and with a `Host: <login>@<tailnet DNS name>` trailer
 right after it (say, `Host: agent@host-a.example.ts.net`). `Host:` is how you find where a slot runs: the newest commit
 by a slot names the machine it runs on now, which is where status tooling goes over ssh to read that agent's session.

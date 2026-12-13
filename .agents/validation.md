@@ -1256,10 +1256,10 @@ systemd or SSH substrate ran.
   without force, same-slot serialization held by the clone's lock, remote changes merged around local edits, stale edits
   from an ended claim set aside, an accepted push the client saw fail healing on the next call, overlaps in a pushed
   record refused, late edits staying local, errors naming no remote URL, an older git refused before any token or clone,
-  the token only in the child environment and on the wire as a Bearer header, and `backup` against a fake HTTP server
-  refusing a rewritten history and reporting a local ref lock failure as a failed fetch). Run it from the checkout root
-  when anything under `xtask/` or `.cargo/config.toml` changes, with
-  `cargo fmt --manifest-path xtask/Cargo.toml -- --check` and
+  symbolically linked record directories (from the remote and made locally) refused, the token only in the child
+  environment and on the wire as a Bearer header, and `backup` against a fake HTTP server refusing a rewritten history
+  and reporting a local ref lock failure as a failed fetch). Run it from the checkout root when anything under `xtask/`
+  or `.cargo/config.toml` changes, with `cargo fmt --manifest-path xtask/Cargo.toml -- --check` and
   `cargo clippy --manifest-path xtask/Cargo.toml --target-dir target/xtask --all-targets -- -D warnings` (the root
   workspace's fmt and clippy runs do not reach `xtask/`); about a second after a 30-second first build, no credentials,
   no network beyond 127.0.0.1. Artifacts itself (its `stale ref` and busy answers to concurrent pushes, and that a write
