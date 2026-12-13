@@ -16,7 +16,11 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
 - R-ZT4FW: Paste or drop into any session terminal is classified by flavor: file references first, then image data, then
   plain text; path-like text is still text.
 - R-PGWZB: Pasted or dropped files and images are uploaded to the session's host and their host-side path is inserted at
-  the cursor, or in a directly integrated agent's session attached to the next prompt as a removable chip.
+  the cursor, or in a directly integrated agent's session attached to the next prompt as a removable chip (up to 32 per
+  prompt, R-PRYFD).
+- R-PRYFD: A directly integrated agent's prompt accepts at most 32 attachments, counting existing chips and in-flight
+  uploads; a drop or paste that exceeds the remaining slots is refused whole before uploading any file, with a visible
+  warning.
 - R-DMFXM: Pasted plain text passes through as ordinary terminal input, or into a directly integrated agent's prompt
   editor (Paste via file upload intercepts it: R-E2PP7).
 - R-9A5T9: Dropped directories are rejected with a visible error in v1.
@@ -105,6 +109,19 @@ test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_pasted_file_is_
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_dropped_file_rides_the_next_prompt_as_a_removable_chip,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_pasted_image_is_uploaded_under_a_generated_name,
 test:crates/farhelm/tests/e2e/attachment_uploads.rs::an_upload_lands_in_the_sessions_attachments_directory_at_the_reported_path,
+review
+
+### R-PRYFD: Attachment limit in directly integrated agent sessions
+
+In a directly integrated agent's session, each prompt carries at most 32 attachment paths, matching the direct-agent
+protocol bound (R-MQ6EB). Existing chips and outstanding uploads (including items being checked or queued) each occupy a
+slot until the upload fails or its chip is removed. When a drop or paste exceeds the remaining slots, Farhelm refuses
+the entire batch before uploading any file and shows how many files were refused and how many slots were free, so the
+user is never left guessing which subset uploaded (desktop admission and layout details are in R-1S9PD).
+
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_file_past_the_bound_is_refused_by_the_count,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drop_must_fit_beside_chips_and_outstanding_uploads,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::paste_shares_the_attachment_limit_and_removing_a_chip_frees_a_slot,
 review
 
 ### R-DMFXM: Plain text passes through
