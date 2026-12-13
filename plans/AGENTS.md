@@ -248,7 +248,8 @@ Before step 1 of `plans/.agents/executing.md`, "Executing one plan" (reading the
 - `plans/.agents/close-reset.md`
 - `plans/.agents/maintainer-writing.md`
 - `AGENTS.md`, "Unattended runs", "Talking to the user", "Agent scratch space" and "Tests and validation" (root)
-- `.agents/careful-rebase.md`
+- `.agents/careful-rebase.md` (used only at step 6 when resuming a plan with open PRs; executors do not rebase mid-stack
+  or before delivery)
 - `.agents/validation.md`
 - `.agents/test-evidence.md`
 - `.agents/spec-compliance-review.md` (the review steps 8 and 11 run, and what a finding that needs the maintainer
@@ -260,7 +261,8 @@ Phase files: at step 5, the plan file itself, read from the freshly fetched `mai
 every file it names as binding; it is the goal that step 8 runs.
 
 Fence: before every push of a plan bookmark, run `queue status` and confirm the line still carries your claim id (step
-9); an executor never marks a PR ready and never merges.
+9); stay on the step-6 base without rebasing onto `main@origin` mid-stack or before delivery (steps 6, 8 and 11); an
+executor never marks a PR ready and never merges.
 
 ### Drainer ("drain the plans", "drain the plans and keep monitoring")
 

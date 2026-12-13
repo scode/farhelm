@@ -119,7 +119,8 @@ that changes GitHub. A failed `path` or `push` stops the flow before that step, 
    listed under `plans/.agents/executing.md`, "Picking: "pick a plan to execute", "execute the next plan"" are
    mechanical: keep both sides. A conflict that needs a design decision is a block (step 10). A plan PR the maintainer
    closed without merging is the maintainer rejecting it, unless a Decisions entry says otherwise: block with that as
-   the question rather than rebuilding it or carrying on above it.
+   the question rather than rebuilding it or carrying on above it. Once this base is set up, stay on it for the rest of
+   the run: do not rebase onto `main@origin` again between PRs or before delivery.
 7. Resume check, whenever the plan has a working log or open PRs. Read the whole working log, the open PRs, and the
    Decisions, then write a "where this stands" entry in the working log: what is built and pushed, what is half done,
    what the latest decision asks for, and what comes next. GitHub is authoritative for what was pushed: the log was last
@@ -132,18 +133,24 @@ that changes GitHub. A failed `path` or `push` stops the flow before that step, 
 8. Run the plan file as the goal. For a single plan, set the harness's goal to it if the harness lets the model set its
    own goal; otherwise, and always within a drain, behave exactly as if it were the harness-provided goal under the
    outer request. A drain does not register each plan as a harness goal, because a plan that blocks could not be cleared
-   to make room for the next one. A plan's `## Release note` section is the maintainer's entry for the release, not part
-   of the goal: each PR still leaves the changelog fragment `AGENTS.md`, "Changelog fragments", asks for, describing
-   what that PR built. Where what got built departs from the plan's entry (a renamed control, a part left out, a
-   limitation the entry does not mention), the fragment's context paragraphs say how, so the release agent can flag the
-   entry (`releasing/.agents/changelog.md`, "Plans' release notes"). Never edit the section itself. Every PR that edits
-   a spec file (a module's CONTRACT or INTERNALS, a product part, a `SHARED/` contract, a manifest) gets the
-   spec-compliance review (`.agents/spec-compliance-review.md`, one per shard when the routing is split, each told
-   whether it is the lead, as its "Fan-out over shards" says) before the push that first carries the edit, given the
-   diff inputs that file's "Inputs" section names: the PR's base and head as git commit ids, the goal file with its
-   `## Decisions`, and its `## Spec compliance` section. That holds for every plan, including one whose goal file
-   predates the review or does not mention it. An incomplete outcome is not a pass: supply or fix what it names and run
-   the review again before that push, or block (step 10) when that cannot be done within the plan.
+   to make room for the next one. Do not rebase the stack onto `main@origin` mid-run — not between PRs, not because
+   `main` moved underneath (protocol or schema bumps, bookkeeping updates, or overlapping files), and not to avoid later
+   conflicts. Rebasing mid-stack duplicates work across concurrent executors and compounds cost on long stacks; the
+   landing monitor owns the single serialized careful rebase onto `main@origin` when the plan lands
+   (`plans/.agents/landing.md`, "A landing round", step 2). If you or a reviewer notices `main` has moved in a way that
+   affects the stack, note it for the report and keep building on the step-6 base. A plan's `## Release note` section is
+   the maintainer's entry for the release, not part of the goal: each PR still leaves the changelog fragment
+   `AGENTS.md`, "Changelog fragments", asks for, describing what that PR built. Where what got built departs from the
+   plan's entry (a renamed control, a part left out, a limitation the entry does not mention), the fragment's context
+   paragraphs say how, so the release agent can flag the entry (`releasing/.agents/changelog.md`, "Plans' release
+   notes"). Never edit the section itself. Every PR that edits a spec file (a module's CONTRACT or INTERNALS, a product
+   part, a `SHARED/` contract, a manifest) gets the spec-compliance review (`.agents/spec-compliance-review.md`, one per
+   shard when the routing is split, each told whether it is the lead, as its "Fan-out over shards" says) before the push
+   that first carries the edit, given the diff inputs that file's "Inputs" section names: the PR's base and head as git
+   commit ids, the goal file with its `## Decisions`, and its `## Spec compliance` section. That holds for every plan,
+   including one whose goal file predates the review or does not mention it. An incomplete outcome is not a pass: supply
+   or fix what it names and run the review again before that push, or block (step 10) when that cannot be done within
+   the plan.
 9. Before every push of a plan bookmark, run `queue status` and confirm the line still carries your claim id. If it does
    not, stop pushing and treat the claim as released (step 1). Then push the records
    (`cargo xtask records push plan/<slug> executor -m 'push <bookmark>'`), then the bookmark. After each push, record
@@ -159,19 +166,20 @@ that changes GitHub. A failed `path` or `push` stops the flow before that step, 
     `## Spec compliance` section and Decisions do not approve is such a decision, whether you or the review found it:
     block with the rule's ID and current text and the proposed new text, rather than editing the rule or building around
     it.
-11. Finishing: when the done criterion holds, rebase the stack onto `main@origin` as a careful rebase if main has moved
-    in a way that touches it, so the report describes what would actually land. Then have the spec-compliance review run
-    (one per shard when the routing is split, each told whether it is the lead, as its "Fan-out over shards" says) on
-    the whole stack, from its base on `main@origin` to its tip, with the inputs step 8 names. Fix every finding tagged
-    "fix in this work" in the stack, restructuring rather than correcting on top, and run the review again; a finding
-    tagged as needing the maintainer is a block (step 10). An incomplete outcome is never delivered on: supply or fix
-    what it names and run the review again, or block (step 10) when that cannot be done within the plan. Then write the
-    report (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer"), saying what the review concluded and
-    any record-only finding the maintainer should see, and have a sub-agent cold-read it, asking whether the maintainer
-    could approve or ask for a follow-up from it alone and whether it breaks public-repo hygiene. Revise until it
-    passes, write `delivering` to the executor log, push `plan/<slug>` and `executor`, and run
-    `queue deliver <slug> --claim <id> --report <file>`. The plan is now `[complete]`, and the monitor lands it from
-    there.
+11. Finishing: when the done criterion holds, do not rebase the stack onto `main@origin`. Leave the careful rebase onto
+    `main@origin` to the landing monitor (`plans/.agents/landing.md`, "A landing round", step 2), so every finished plan
+    goes through one serialized rebase at landing. Have the spec-compliance review run (one per shard when the routing
+    is split, each told whether it is the lead, as its "Fan-out over shards" says) on the whole stack, from the stack's
+    base commit (the parent of its bottom PR from step 6, not a freshly fetched `main@origin`) to its tip, with the
+    inputs step 8 names. Fix every finding tagged "fix in this work" in the stack, restructuring rather than correcting
+    on top, and run the review again; a finding tagged as needing the maintainer is a block (step 10). An incomplete
+    outcome is never delivered on: supply or fix what it names and run the review again, or block (step 10) when that
+    cannot be done within the plan. Then write the report (`plans/.agents/maintainer-writing.md`, "Writing for the
+    maintainer"), saying what the review concluded and any record-only finding the maintainer should see, and have a
+    sub-agent cold-read it, asking whether the maintainer could approve or ask for a follow-up from it alone and whether
+    it breaks public-repo hygiene. Revise until it passes, write `delivering` to the executor log, push `plan/<slug>`
+    and `executor`, and run `queue deliver <slug> --claim <id> --report <file>`. The plan is now `[complete]`, and the
+    monitor lands it from there.
 12. Close: return to clean `main` with the reset under `plans/.agents/close-reset.md`, "Clean-main boundary", prune
     build leftovers (`plans/.agents/close-reset.md`, "Pruning build leftovers"), stop its resource watchdog, write a
     closing entry for the plan in the executor log that names any paths the reset discarded and roughly what the prune
