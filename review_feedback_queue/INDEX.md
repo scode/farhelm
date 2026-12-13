@@ -46,6 +46,82 @@ consequences.
 - [`trailing-startup-history-upload.md`](trailing-startup-history-upload.md) — A file finishing its upload after setup
   fails can overwrite your unsent draft with an older prompt from history.
 
+- [`trailing-claude-legacy-cleanup-skips-agent-credentials.md`](trailing-claude-legacy-cleanup-skips-agent-credentials.md)
+  — Failed legacy settings cleanup on a recipe host skips clearing Farhelm's own `agent-credentials` file after schema
+  107/109 (when Codex matches) or after Take over (when both cleanups fail), leaving retired or previous-helm launch
+  credentials active (borderline `highest`/`high`).
+
+- [`trailing-settings-consent-switches-unpresented.md`](trailing-settings-consent-switches-unpresented.md) — Four
+  Settings switch paths (Tensorlake auto-create, Skip confirmations / host-setup / host-remove / auto-update choices,
+  Checkouts spare switch, and Allow tunnels) wire `Checkbox::on_toggle` without an `ActionFrame` guard, so Space before
+  presentation can invert the visible switch state.
+
+- [`trailing-refused-fallible-prompt-rearms-unpresented.md`](trailing-refused-fallible-prompt-rearms-unpresented.md) —
+  `Prompt::settle` clears `in_flight` on failure without bumping `wording`, so Enter or Space before the next presented
+  frame can fire a re-armed consequential answer (such as "Remove, don't ask again" or permanent YOLO) while the prompt
+  still looks busy (borderline `highest`/`high`).
+
+- [`trailing-restart-with-skips-presentation-guards.md`](trailing-restart-with-skips-presentation-guards.md) —
+  `Launcher::apply_now`, `Launcher::render`, and `Launcher::shown_consent` gate `replace_available` and
+  `template_revision` checks on `source.delete.is_some()`, skipping them for `Restart with`
+  (`stop_working: true, delete: None`) and letting unseen template changes or availability flips stop a working agent.
+
+- [`trailing-plain-replace-yolo-missing-presentation-wait.md`](trailing-plain-replace-yolo-missing-presentation-wait.md)
+  — `yolo_question::question` omits `.wait_until_shown()`, so plain Replace's asynchronous inline YOLO confirmation
+  (`ask_yolo_for_replace`, which does not call `refresh_value`) accepts Tab + Enter/Space before its first frame is
+  presented.
+
+- [`trailing-bulk-replace-direct-agent-split-lock.md`](trailing-bulk-replace-direct-agent-split-lock.md) —
+  `check_bulk_replace` reads `direct.carried_run()`, `direct.status()`, and `entry_info(entry)` across separate locks,
+  so host adoption or a live conversation update arriving between reads can let bulk Replace delete a resumable
+  direct-agent session.
+
+- [`trailing-readoption-placeholder-drops-adopted-process.md`](trailing-readoption-placeholder-drops-adopted-process.md)
+  — `HostTerminal::unavailable_again` and `HostTerminal::gone` unconditionally set `placeholder: true`, causing
+  `SessionHosts::end` to discard `adopted_process` and signal or settle whatever now occupies the socket path instead of
+  the adopted host (violating `R-FYA95`).
+
+- [`trailing-sentinel-error-misclassifies-retained-failure.md`](trailing-sentinel-error-misclassifies-retained-failure.md)
+  — `direct_agents::retained_failure` treats any `AgentHost` `Error` row with an empty `terminal_address` as hostless
+  without checking on-disk `AgentLaunchRecord` files, and `SentinelError` still omits `entry.direct`'s socket (while
+  `publish_retained_launch` already dropped `entry.direct`), letting reload drop host tracking and mint a
+  `failed-before-host` Delete token.
+
+- [`trailing-replace-with-silently-rebinds-failed-run.md`](trailing-replace-with-silently-rebinds-failed-run.md) —
+  `Launcher::render` recomputes `source_consent` every frame and calls `source_frame.capture` and
+  `Inline::refresh_value` on YOLO/hook questions while `replace::launcher_warning` stays byte-for-byte identical,
+  silently switching `failed_run` to a newer failed direct-agent run after one frame (borderline with
+  `R-2PHC8`/`R-6DWQA`).
+
+- [`trailing-bulk-modal-silently-switches-failed-run.md`](trailing-bulk-modal-silently-switches-failed-run.md) —
+  `SessionList::reconcile_bulk_question` handles a changed `failed_run` by calling `Prompt::reword`, which re-arms
+  Confirm with the new `failed_run` after one ~16 ms frame even when the modal's pixels are identical (borderline with
+  `R-5939G`/`R-45WFZ`).
+
+- [`trailing-terminal-tab-switch-preserves-link-press.md`](trailing-terminal-tab-switch-preserves-link-press.md) —
+  `TerminalSet::show_tab` calls `tab_hidden` only on `DirectAgentView`, leaving an `AttachedTerminal`'s `link_press`
+  active while hidden so a later release after switching back can open a tunnel or OSC 8 link without a visible preview.
+
+- [`trailing-terminal-ignores-non-left-release-and-outside-press.md`](trailing-terminal-ignores-non-left-release-and-outside-press.md)
+  — `AttachedTerminal` lacks the window-level capture `MouseDown` and non-Left `MouseUp` cancellation added to
+  `TranscriptLinks::press_follower`, leaving `link_press` stranded while suppressing hover disclosures so a later left
+  release can open a tunnel or OSC 8 link without a preview (borderline `highest`/`high`).
+
+- [`trailing-tunnel-hint-presentation-clears-while-covered.md`](trailing-tunnel-hint-presentation-clears-while-covered.md)
+  — `disclosure::witnessed` schedules `prompt::when_shown` once on the first paint and clears `awaiting_presentation`
+  even when that frame was clipped or covered, allowing a later uncovered dirty draw to accept a click before
+  presentation.
+
+- [`trailing-osc8-and-file-disclosure-skip-presentation-wait.md`](trailing-osc8-and-file-disclosure-skip-presentation-wait.md)
+  — `disclosure::witnessed` gates `awaiting_presentation` behind `tunnel_hint` (`self.hint.is_some()` in
+  `disclosure.rs:419` and `false` in `files.rs:517`), letting unpresented dirty draws admit clicks on spoofed OSC 8
+  hyperlinks and file-link disclosures.
+
+- [`trailing-non-strict-loopback-uri-bypasses-mac-refusal.md`](trailing-non-strict-loopback-uri-bypasses-mac-refusal.md)
+  — `Tunnels::destination` classifies loopback links only via strict `tunnel_port` (<=4096 bytes, `plain == true`),
+  while OSC 8 disclosure/opening uses lenient `web_target(_, false)` and printed links allow >4096-byte URLs that
+  normalize shorter, letting remote loopback links bypass Mac locality refusal and open locally even on Cmd-click.
+
 ## High priority: material UX degradation
 
 - [`trailing-recent-setup-wrapper-prefix-elided.md`](trailing-recent-setup-wrapper-prefix-elided.md) — Two Recent setups
@@ -154,6 +230,26 @@ consequences.
 
 - [`trailing-startup-screen-reader.md`](trailing-startup-screen-reader.md) — Screen readers miss the startup status and
   why the prompt editor disappeared.
+
+- [`trailing-grok-enrichment-overwrites-resumable.md`](trailing-grok-enrichment-overwrites-resumable.md) —
+  `evidence::at_admission` collapses `ConcurrentChange` and transient `io::Error` into `resumable = false` with
+  `Ok(Accepted)`, durably withdrawing verified Grok Build 2.x Resume readiness and deleting waiting `enrichment.json`
+  reports instead of returning `ErrorKind::Internal` for retry.
+
+- [`trailing-retired-grok-launcher-search-hides-grok-build.md`](trailing-retired-grok-launcher-search-hides-grok-build.md)
+  — `launcher/search.rs:608` keeps a retired `inputs.harness` active for search scoping on the Agent tab, so typing
+  `grok` while replacing or cloning an old Grok session enters `Scope::Model`, hides Grok Build 2.x, and shows "No model
+  matches" (borderline `high`/`other`).
+
+- [`trailing-readoption-retry-locks-out-notabs-delete.md`](trailing-readoption-retry-locks-out-notabs-delete.md) — When
+  background re-adoption fails after 1 second, `install_readopted` replaces the adopted main terminal with
+  `unavailable_again` (`placeholder: true`), causing `DeleteGuard::NoTabs` (the only guard the desktop app sends for a
+  0-tab session) to refuse indefinitely.
+
+- [`trailing-direct-agent-top-link-overlay-collision.md`](trailing-direct-agent-top-link-overlay-collision.md) — In
+  `DirectAgentView::render`, `body` has no `.overflow_hidden()` and paints `link_message`/`tunnel_notice` before `pill`
+  and `strip` while `ask_bar` has no opaque background, causing downward overflow behind permission text and
+  pointer/visual collision over Dismiss at 44 px height (borderline `high`/`other`).
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
@@ -643,3 +739,65 @@ consequences.
 
 - [`trailing-slash-old-setting-note.md`](trailing-slash-old-setting-note.md) — After the agent adds a setting, the
   editor can still say it is unavailable alongside its current value.
+
+- [`trailing-r-pryfd-summary-omits-warning-fields.md`](trailing-r-pryfd-summary-omits-warning-fields.md) — Spec text:
+  `CONTRACT/attachments.md` `R-PRYFD` summary omits the required refused-count and free-slot warning fields from its
+  detail and narrows outstanding uploads (queued/checking/uploading) to "in-flight".
+
+- [`trailing-direct-agent-clear-notes-scales-over-status.md`](trailing-direct-agent-clear-notes-scales-over-status.md) —
+  `DirectAgentView::clear_notes()` omits fixed `TEXT_MD` typography (scaling up to 28 pt against `R-7V91N`) and is
+  unbudgeted in `fit_composer`, pushing the composer across `status_line` and off-pane at narrow width with a pending
+  ask bar.
+
+- [`trailing-direct-agent-multiline-strip-overflows-body.md`](trailing-direct-agent-multiline-strip-overflows-body.md) —
+  Bottom-pinned multi-line `attachments::strip` grows upward past `body`'s 44 px floor over `turn_header` when a
+  permission prompt is open (and fixing `link-tunnel/f8` with `overflow_hidden` alone would clip upload failure lines,
+  violating `R-EDBS2`).
+
+- [`trailing-mac-loopback-spec-summary-and-r-99f5k-drift.md`](trailing-mac-loopback-spec-summary-and-r-99f5k-drift.md) —
+  Spec text: `R-47Y29` and `R-SZ05K` summaries omit detail obligations (unchanged-at-release refusal and required remote
+  host-and-port display), and `direct_agent/CONTRACT.md` `R-99F5K` still contradicts `R-47Y29`, `R-SZ05K`, and
+  `R-NFHM0`.
+
+- [`trailing-grok-drift-wrapper-bypasses-version-gate.md`](trailing-grok-drift-wrapper-bypasses-version-gate.md) — Test
+  gap: `drift/mod.rs:1634` wraps every Grok Build 2.x drift case in `selection.wrapper_prefix = [env, GROK_HOME=...]`,
+  making `requires_grok_build` false so neither `shim_grok_version_ok` nor `grok_restart_version_ok` ever runs against
+  the real `grok` binary.
+
+- [`trailing-grok-drift-omits-delimited-custom.md`](trailing-grok-drift-omits-delimited-custom.md) — Test gap:
+  `drift/permission_modes.rs:195` puts `GrokBuild` in the `None` arm of `delimited_custom` without exercising or
+  documenting `--` handling added by `R-EC7RJ`/`R-72T7N` (`likely`; live `grok` bare trailing `--` acceptance
+  unverified).
+
+- [`trailing-grok-require-offered-leaks-cli-flag.md`](trailing-grok-require-offered-leaks-cli-flag.md) —
+  `LaunchHarness::require_offered` hardcodes "For Grok Build 2.x use --agent grok-build." and is rendered verbatim
+  across seven desktop GUI launcher and template error/tooltip surfaces.
+
+- [`trailing-grok-build-ended-never-captured-wording.md`](trailing-grok-build-ended-never-captured-wording.md) — Ended
+  Grok Build 2.x sessions with `NotCaptured` say Farhelm "never captured" the conversation in both
+  `session_list/restart.rs:279` (disagreeing with `launcher/entry.rs:477`) and `RestartOffer::unavailable_reason`
+  (`proto/src/lib.rs:1761-1765`; `R-1DHJ0`/`R-C34JG` also omit an ended Grok Build carve-out).
+
+- [`trailing-grok-restart-version-4k-rc-stdout-cap.md`](trailing-grok-restart-version-4k-rc-stdout-cap.md) —
+  `grok_restart_version_ok` runs `-l -i -c` through `grok_version_output`'s 4096-byte stdout cap, so interactive rc
+  banners over 4 KiB trip `OutputOverCap` and refuse Restart on hosts where Create succeeded.
+
+- [`trailing-templates-bolt-missing-action-frame.md`](trailing-templates-bolt-missing-action-frame.md) —
+  `TemplatesDialog::row` (`templates/dialog.rs:885`) captures `marked` directly in `IconButton::on_click` without an
+  `ActionFrame` guard, so Space or Enter before presentation can invert a concurrent agent/CLI `quick_launch_template`
+  update against `R-EJJ1R`.
+
+- [`trailing-bulk-queued-and-hidden-row-env-checks.md`](trailing-bulk-queued-and-hidden-row-env-checks.md) —
+  `Queued::changed_since_press` and `advance` in `session_list/bulk.rs` omit `start_refusal` / `environment.frozen()`
+  checks for queued targets, and `bulk_start` resolves environments via `environment::of_key` instead of `target.host`,
+  missing hidden rows.
+
+- [`trailing-entry-info-launch-error-drops-failed-run.md`](trailing-entry-info-launch-error-drops-failed-run.md) —
+  `entry_info` (`service/status.rs:609-617`) computes `failed_run` for uncommitted `entry.run.launch_error` only from
+  `direct.status().run_id()`, omitting the `ended_direct_attempt(entry)` fallback used by `session_status` when
+  `Link::Gone` has `core: None`.
+
+- [`trailing-manifests-omit-grok-and-delete-consent.md`](trailing-manifests-omit-grok-and-delete-consent.md) — Spec
+  routing: `session_list/CONTRACT.md` omits `harness-grok`, `sessions-restart`, and `crates/farhelm-proto/src/launch`
+  after adding `R-BW23J`, and `hosts/CONTRACT.md` (plus `hosts/terminal/CONTRACT.md`) and `host_handover/CONTRACT.md`
+  omit `destructive-consent` and `sessions-delete` after adding no-tabs Delete rules.
