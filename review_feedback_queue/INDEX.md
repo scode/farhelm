@@ -142,10 +142,6 @@ consequences.
   because a close met a refused save or missed hosts, the page it shows can scroll to the top or bottom, leaving the
   reason off-screen, so Close seems to do nothing.
 
-- [`trailing-uninstall-stop-kills-hosts-summary-says-never.md`](trailing-uninstall-stop-kills-hosts-summary-says-never.md)
-  — R-VN3V4's summary says restarting or stopping the supervisor never kills terminal hosts and their sessions, but
-  uninstall's own stop kills them by design (R-69HF6, R-VFTYR, R-W9YGA); only the detail says so.
-
 - [`trailing-provisioning-run-cap-blocks-other-hosts.md`](trailing-provisioning-run-cap-blocks-other-hosts.md) — The
   helm admits at most four provisioning runs fleet-wide (Setup, Update, Uninstall and new environment session launches),
   so with four hosts updating, another host's Update or a new sandbox or container session waits, against R-AHFM9.

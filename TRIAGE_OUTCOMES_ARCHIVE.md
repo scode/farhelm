@@ -51815,3 +51815,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `tnrmqwvontutrmvklqqnzpvrsszsorzx`, bookmark
   `plan/spec-manifest-routing/02-module-manifests-under-declare`,
   [#5366](https://github.com/scode/farhelm/pull/5366/changes).
+
+## trailing-uninstall-stop-kills-hosts-summary-says-never.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed on main (04a8d5a6). crates/farhelm-helm/src/provisioning/CONTRACT.md:347 (R-VN3V4 summary)
+  states "The unit uses `KillMode=process`, so restarting or stopping the supervisor never kills terminal hosts, agent
+  hosts and their sessions." Its own detail (lines 838-839) notes "or Farhelm is uninstalled from the host, which ends
+  them on purpose," and R-69HF6 (CONTRACT.md:380-381) plus R-VFTYR (INTERNALS.md:60, 291-295) document that Linux
+  uninstall removes the unit file and runs daemon-reload before stopping, causing systemd to forget `KillMode=process`
+  and kill everything in the cgroup. Implementation matches detail (units.rs:633 renders `KillMode=process`; plan.rs:930
+  relies on the reload). Only the summary wording is overstated.
+- Decision: Accepted Q1 per-item recommendation (`fix spec`: It is a one-line spec fix that keeps the summary accurate
+  and prevents a future contributor from assuming any systemd stop of the supervisor unit preserves sessions even after
+  a unit-file reload.) on the 2026-12-12 triage page (submission 1).
+- Completion criteria: Reword R-VN3V4's summary line in crates/farhelm-helm/src/provisioning/CONTRACT.md to qualify
+  "never" with the Linux uninstall exception (pointing to R-69HF6 / R-VFTYR, where removing the unit file and reloading
+  systemd before stopping intentionally ends terminal and agent hosts). Run `python3 -B scripts/spec-for check`. Remove
+  the feedback file and its index entry.
+- Execution: Fixed as decided. Change `okmwxwovpqxmoyyvopqzvmmxuyporkun`, bookmark
+  `plan/spec-text-accuracy/01-uninstall-stop-kills-hosts`, [#5368](https://github.com/scode/farhelm/pull/5368/changes).
