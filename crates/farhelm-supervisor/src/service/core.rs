@@ -56,10 +56,13 @@ pub use host_reclaim::ORPHAN_RECLAIM_BUDGET;
 /// runtime each running one holds, ending them, their Restart and the
 /// orphan reclaim of agent hosts (see its own docs).
 mod direct_agents;
-/// For Delete's tests (`service::teardown`), which plant an agent host's
-/// launch record beside a session to prove Delete settles it.
-#[cfg(test)]
-pub(crate) use direct_agents::AgentLaunchRecord;
+/// Delete's preflight (`service::session_hosts`) settles a direct agent's
+/// launch records through the same checked lookup a keyed retry uses, and
+/// Delete's tests plant such records beside a session.
+pub(crate) use direct_agents::{
+    AgentLaunchRecord, AtAgentRecord, agent_host_tag_refusal, fence_agent_record_start,
+    look_up_agent_record, read_agent_launch_record,
+};
 use direct_agents::{DirectStart, LaunchedHost};
 pub(crate) use direct_agents::{
     check_failed_run, direct_agent_running, is_agent_launch_record, runs_direct,
@@ -14488,7 +14491,21 @@ impl Supervisor {
     /// The listing alone misses recorded hosts no runtime holds. Delete
     /// ends those too, including an earlier generation's agent and a tab
     /// whose launch the supervisor never finished. Count each by its
-    /// role, and refuse if we can't settle a record.
+    /// role, and refuse if we can't settle a record. A direct agent's
+    /// launch records count the same way (`session_hosts`, "A directly
+    /// integrated agent's agent hosts"): an earlier run still alive in its
+    /// agent host refuses a Delete whose consent said the agent had ended,
+    /// or that covered only a failed run it is not, with or without tabs
+    /// (R-9BG71, R-PEZB3), while the host the session's runtime drives is
+    /// judged by the runtime's status, never by a second connection
+    /// (R-K6QFQ). That refusal is an `Err` carrying a whole
+    /// [`RequestError`], since it names its own way out.
+    ///
+    /// A direct agent's host whose runtime found its tag is not the
+    /// session's refuses every Delete, the unconditional one included,
+    /// before anything is settled: no Delete could end it, so going on
+    /// would only tear the rest of the session down first
+    /// ([`direct_agents::undeletable_direct_host`]).
     ///
     /// An Error drawn for a direct agent also binds consent to the
     /// particular failed run. Check that before settling anything,
@@ -14497,18 +14514,30 @@ impl Supervisor {
     /// so it keeps the very connections it checked. When no liveness
     /// check is needed, teardown settles the hosts itself.
     ///
-    /// `Err` is usually a failed check. One exception: a direct agent's
-    /// retrying runtime refuses with a [`RequestError`] whose message is
-    /// whole, way out included ([`direct_agents::retrying_host_refusal`]),
-    /// which the caller passes on rather than wording it as a reason.
+    /// `Err` is usually a failed check. The exceptions refuse with a
+    /// [`RequestError`] whose message is whole, way out included, which the
+    /// caller passes on rather than wording it as a reason: a direct agent's
+    /// retrying runtime ([`direct_agents::retrying_host_refusal`]), a host
+    /// its runtime found is not the session's
+    /// ([`direct_agents::undeletable_direct_host`]), and an earlier run still
+    /// alive (`SessionHosts::earlier_direct_run_alive`).
     pub(crate) async fn still_alive_for_delete(
         &self,
         entry: &SessionEntry,
         guard: farhelm_proto::DeleteGuard,
     ) -> anyhow::Result<(Option<String>, Option<GuardedDelete>)> {
         use farhelm_proto::DeleteGuard;
+        // A direct agent's host that its runtime found is not the session's
+        // is one no Delete ends, guarded or not: refuse while everything is
+        // still in place rather than after the teardown (R-NNGTQ, R-FYA95).
+        let undeletable = || direct_agents::undeletable_direct_host(entry).map(anyhow::Error::from);
         let (require_ended, require_no_tabs) = match guard {
-            DeleteGuard::Unconditional => return Ok((None, None)),
+            DeleteGuard::Unconditional => {
+                return match undeletable() {
+                    Some(refused) => Err(refused),
+                    None => Ok((None, None)),
+                };
+            }
             DeleteGuard::AgentEnded => (true, false),
             DeleteGuard::NoTabs => (false, true),
             DeleteGuard::NothingAlive => (true, true),
@@ -14519,17 +14548,51 @@ impl Supervisor {
                 if let Err(reason) = check_failed_run(entry, run) {
                     return Ok((Some(reason.to_owned()), None));
                 }
+                if let Some(refused) = undeletable() {
+                    return Err(refused);
+                }
                 // An attempt with no host authorizes no live agent.
                 // Otherwise, if the warning covered all tabs, matching
-                // the run satisfies the only condition. Keep ordinary
-                // Delete's recovery of unreadable tabs (R-JTD92).
+                // the run satisfies every condition on what the user saw,
+                // and an unreadable tab is recovered as an ordinary
+                // Delete recovers it (R-JTD92). Consent still covers only
+                // that run: another run of the agent still alive in a
+                // recorded host was never shown, and refuses (R-9BG71).
                 let require_ended = super::status::entry_terminal_missing(entry);
                 if !require_ended && !refuse_if_tabs_open {
-                    return Ok((None, None));
+                    let hosts = self
+                        .session_hosts(
+                            &entry.info.id,
+                            entry.terminal.as_ref(),
+                            entry.direct.as_ref(),
+                            host_tabs::host_tabs_of(&entry.session.host_tabs),
+                            self.timeouts.delete_host_end,
+                        )
+                        .await
+                        .context("settling this session's recorded hosts")?;
+                    if let Some(alive) = hosts.agent_alive() {
+                        return Ok((Some(alive), None));
+                    }
+                    if let Some(refused) = hosts
+                        .earlier_direct_run_alive(direct_agents::restart_ends_earlier_runs(entry))
+                    {
+                        return Err(RequestError::new(ErrorKind::Conflict, refused).into());
+                    }
+                    return Ok((
+                        None,
+                        Some(GuardedDelete {
+                            guard,
+                            hosts,
+                            recheck: false,
+                        }),
+                    ));
                 }
                 (require_ended, refuse_if_tabs_open)
             }
         };
+        if let Some(refused) = undeletable() {
+            return Err(refused);
+        }
         if require_ended && terminal_less_launch_may_be_live(entry) {
             return Ok((
                 Some(
@@ -14605,19 +14668,41 @@ impl Supervisor {
             .session_hosts(
                 &entry.info.id,
                 entry.terminal.as_ref(),
+                entry.direct.as_ref(),
                 host_tabs::host_tabs_of(&entry.session.host_tabs),
                 self.timeouts.delete_host_end,
             )
             .await
-            .context("settling this session's recorded terminal hosts")?;
+            .context("settling this session's recorded hosts")?;
         if let Some(untold) = hosts.untold() {
             return Ok((Some(untold), None));
         }
         if require_ended && let Some(alive) = hosts.agent_alive() {
             return Ok((Some(alive), None));
         }
+        // An earlier run in an agent host of its own was never on screen, so
+        // consent to stop the failed run shown does not reach it either:
+        // that guard refuses it as "the agent has ended" does, whether or
+        // not the warning covered tabs (R-9BG71). The refusal is whole, way
+        // out included, so it is the request's error, not a reason the
+        // caller words around.
+        let consent_spares_other_runs =
+            require_ended || matches!(guard, DeleteGuard::FailedRun { .. });
+        if consent_spares_other_runs
+            && let Some(refused) =
+                hosts.earlier_direct_run_alive(direct_agents::restart_ends_earlier_runs(entry))
+        {
+            return Err(RequestError::new(ErrorKind::Conflict, refused).into());
+        }
         if !require_no_tabs {
-            return Ok((None, Some(GuardedDelete { guard, hosts })));
+            return Ok((
+                None,
+                Some(GuardedDelete {
+                    guard,
+                    hosts,
+                    recheck: true,
+                }),
+            ));
         }
         if let Some(gate) = self.seams.faults.delete_tab_count_gate() {
             gate().await;
@@ -14630,7 +14715,14 @@ impl Supervisor {
             return Ok((Some(untold), None));
         }
         Ok(match live_tabs {
-            0 => (None, Some(GuardedDelete { guard, hosts })),
+            0 => (
+                None,
+                Some(GuardedDelete {
+                    guard,
+                    hosts,
+                    recheck: true,
+                }),
+            ),
             1 => (
                 Some("this session has 1 terminal tab open".to_string()),
                 None,

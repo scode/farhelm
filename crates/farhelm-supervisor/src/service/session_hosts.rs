@@ -1,7 +1,7 @@
-//! A session's terminal hosts as Delete sees them: which hosts are the
-//! session's, the roots their programs give the process sweep, what
-//! Delete's guard must count, and ending every one of them once the sweep
-//! is done.
+//! A session's hosts as Delete sees them: which terminal hosts and agent
+//! hosts are the session's, the roots their programs give the process
+//! sweep, what Delete's guard must count, and ending every one of them once
+//! the sweep is done.
 //!
 //! A host outlives its program (it keeps the final screen until it is shut
 //! down, the plan's D-17) and carries no session marker, so neither the
@@ -104,16 +104,58 @@
 //! and a startup placeholder no record names whose socket is served by
 //! anything but a host tagged as this session's.
 //!
+//! # A directly integrated agent's agent hosts
+//!
+//! A direct agent's launch records (`farhelm launch agent-host 1`,
+//! `service::core::direct_agents`) name agent hosts, which speak their own
+//! protocol in their own socket directory. They are settled with the
+//! terminal records, all at once and within the same budget, before
+//! anything is torn down, so that a refusal leaves the session whole (its
+//! uploads, container, processes and tabs included):
+//!
+//! - **the record naming the socket the session's runtime drives**: its
+//!   socket directory is checked and its first stage fenced, but the host
+//!   is not contacted, since a connection would take it over from the
+//!   runtime (R-K6QFQ). The runtime's status is the guard's evidence for
+//!   it (`Supervisor::still_alive_for_delete`), and it is ended over a new
+//!   connection once the runtime has closed, after the sweep;
+//! - **every other record**, through the checked lookup a keyed create
+//!   retry uses (`direct_agents::look_up_agent_record`): socket directory
+//!   check, first stage fenced, then one connection. Nothing serving the
+//!   socket is gone; a host whose tag names this session (of any launch
+//!   generation) is kept with that connection, refused while its child
+//!   runs by a Delete whose consent covered only an ended agent or the
+//!   failed run on screen (`SessionHosts::earlier_direct_run_alive`), and
+//!   shut down over the same connection after the sweep, so a host bound
+//!   at the socket since is never the one ended (one found gone after an
+//!   unconfirmed shutdown counts as ended);
+//! - **anything else** refuses, whatever the guard: a record that cannot
+//!   be read, a socket directory refused or unreadable (never taken for a
+//!   gone host, R-9K9QQ), a first stage that may still run, a socket
+//!   another session's runtime drives, a host that does not answer
+//!   usefully, and one whose tag is another session's or cannot be read.
+//!   An agent host has no adopted process for the verified signal, so
+//!   unlike a terminal host there is nothing an unconditional Delete could
+//!   do with it (R-JTD92, R-FYA95).
+//!
+//! The agent hosts are ended in their own phase ([`SessionAgentHosts`],
+//! split off by [`SessionHosts::take_agent_hosts`]), after the terminal
+//! hosts and the runtime's close, with a budget of their own (R-GPRZM).
+//!
 //! # What keeps the connections Delete holds
 //!
-//! Between settling a record and [`SessionHosts::end`], Delete holds the
-//! connection to each answering host of the session, which owns that host
-//! until it is dropped. Nothing else connects to a session's recorded hosts
-//! meanwhile: the session's lifecycle claim excludes its own create, Restart
-//! and tab operations, and re-adoption of a startup placeholder, which takes
-//! the same claim (`try_claim`) before it probes the placeholder's socket;
-//! and the only other code that settles a record (a retried create) settles
-//! its own session's.
+//! Between settling a record and [`SessionHosts::end`] (or
+//! [`SessionAgentHosts::end`]), Delete holds the connection to each
+//! answering host of the session, which owns that host until it is
+//! dropped. Nothing else connects to a session's recorded hosts meanwhile:
+//! the session's lifecycle claim excludes its own create, Restart and tab
+//! operations, re-adoption of a startup placeholder, which takes the same
+//! claim (`try_claim`) before it probes the placeholder's socket, and a
+//! keyed retry's recovery of an unconfirmed direct launch, which only tries
+//! the claim; and the only other code that settles a record (a retried
+//! create) settles its own session's. An agent host no runtime holds has no
+//! client of its own to displace, and the one a runtime holds is left to
+//! that runtime until it closes.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -124,7 +166,13 @@ use std::time::Duration;
 use anyhow::Context as _;
 use tracing::debug;
 
-use super::core::{AtRecordedSocket, HostTab, Supervisor, read_launch_record};
+use super::core::{
+    AgentLaunchRecord, AtAgentRecord, AtRecordedSocket, HostTab, Supervisor,
+    agent_host_tag_refusal, fence_agent_record_start, look_up_agent_record,
+    read_agent_launch_record, read_launch_record,
+};
+use crate::direct_agent::DirectAgentHandle;
+use crate::hosts::agent_client::AgentConnection;
 use crate::hosts::stop::{HostOutcome, StopLimits, shut_down, signal};
 use crate::hosts::terminal::{Child, ProcessRoot, pin_child};
 use crate::hosts::{
@@ -185,18 +233,59 @@ impl RecordedHost {
     }
 }
 
-/// The terminal hosts of one session that no runtime in this supervisor
-/// holds, as settling the session's launch records found them (module
-/// docs). The agent's runtime, when it has one, is not in here: the caller
-/// passes it to [`Self::end`].
+/// One agent host (a directly integrated agent's) that a launch record of
+/// the session names, as Delete's preflight found it (module docs, "A
+/// directly integrated agent's agent hosts"). Nothing that refuses is
+/// here: an unreadable record, a first stage that could not be fenced, a
+/// refused socket directory, a host that does not answer usefully and one
+/// whose tag is not the session's all fail the preflight instead.
+#[derive(Debug)]
+enum RecordedAgentHost {
+    /// The host the session's own runtime drives. Never contacted before
+    /// teardown, since a connection would take the host over from the
+    /// runtime (R-K6QFQ): the runtime's status is the preflight's evidence
+    /// for it, and it is ended over a new connection once the runtime has
+    /// closed.
+    Held { socket: PathBuf },
+    /// Nothing serves the socket; a file a killed host left may remain.
+    Gone { socket: PathBuf },
+    /// A host whose tag names this session, with the connection its tag
+    /// was read on, which owns the host until it is shut down over it or
+    /// dropped, and its `Info` from that connection.
+    Ours {
+        socket: PathBuf,
+        connection: Box<AgentConnection>,
+        info: agent_host::protocol::Info,
+    },
+}
+
+/// The agent hosts a Delete ends once its runtime is closed, split off
+/// [`SessionHosts`] by [`SessionHosts::take_agent_hosts`] so that ending
+/// them gets its own budget after the terminal hosts' (R-GPRZM). Dropping
+/// one leaves every host as it was.
+#[derive(Debug, Default)]
+pub(crate) struct SessionAgentHosts {
+    session_id: String,
+    hosts: Vec<RecordedAgentHost>,
+}
+
+/// The hosts of one session that no runtime in this supervisor holds, as
+/// settling the session's launch records found them (module docs), and the
+/// agent hosts its direct agent's launch records name. The agent terminal's
+/// runtime, when it has one, is not in here: the caller passes it to
+/// [`Self::end`].
 ///
 /// Holding one holds the connection to each answering host of the
 /// session, which owns that host until this is dropped (which leaves the
-/// hosts as they were) or [`Self::end`] consumes it.
+/// hosts as they were) or [`Self::end`] or [`SessionAgentHosts::end`]
+/// consumes it.
 #[derive(Debug)]
 pub(crate) struct SessionHosts {
     session_id: String,
     hosts: Vec<RecordedHost>,
+    /// The agent hosts the session's direct-agent launch records name,
+    /// every one checked before teardown (R-QNMRT).
+    agent_hosts: Vec<RecordedAgentHost>,
     /// The session's tab runtimes (not startup placeholders), whose records
     /// were left to them, as the agent's runtime's is.
     tabs: Vec<HostTab>,
@@ -222,17 +311,26 @@ impl Supervisor {
     /// session's agent terminal is a host runtime, nor one of `tabs`, the
     /// session's tabs in terminal hosts, whose runtimes the result holds.
     ///
+    /// A direct agent's launch records are settled here too, all at once
+    /// with the terminal ones and within the same budget (module docs, "A
+    /// directly integrated agent's agent hosts"), except the one naming the
+    /// socket `direct` (the session's runtime, when it has one) drives:
+    /// that one's first stage is fenced but its host is left to the runtime.
+    ///
     /// Called under the session's lifecycle claim and directory admission,
     /// so nothing starts a host for this session meanwhile. A session with
     /// no launch records costs one directory listing. An error is a refusal
     /// that changed nothing beyond fencing recorded first stages: a record
     /// that cannot be read or decoded, a first stage that could not be
     /// fenced, a socket serving another terminal's host, or one that does
-    /// not answer and whose process is not known.
+    /// not answer and whose process is not known; and for an agent record,
+    /// a socket directory refused or unreadable, a host that does not
+    /// answer usefully, or one whose tag is not this session's.
     pub(crate) async fn session_hosts(
         &self,
         session_id: &str,
         agent: Option<&HostTerminal>,
+        direct: Option<&DirectAgentHandle>,
         tabs: Vec<HostTab>,
         budget: Duration,
     ) -> anyhow::Result<SessionHosts> {
@@ -256,11 +354,16 @@ impl Supervisor {
             .filter_map(|tab| tab.host.socket().file_name())
             .collect();
         let mut records = Vec::new();
+        let mut agent_records = Vec::new();
         for path in self.launch_records_of(session_id).await? {
-            // A direct agent's record names an agent host, which Delete ends
-            // after the sweep by its own client
-            // (`Supervisor::end_recorded_agent_hosts`).
+            // A direct agent's record names an agent host, which speaks the
+            // agent host's protocol and lives in its own socket directory:
+            // settled below by the agent client, not as a terminal host.
             if super::core::is_agent_launch_record(&path).await {
+                let record = read_agent_launch_record(&path).await?.with_context(|| {
+                    format!("the agent launch record {} went away", path.display())
+                })?;
+                agent_records.push((path, record));
                 continue;
             }
             let record = read_launch_record(&path)
@@ -307,7 +410,48 @@ impl Supervisor {
                 socket.clone(),
             )));
         }
-        let mut settled = join_until(settlings, deadline).await.into_iter();
+        // The runtime's socket is told apart by name (its path is spelled
+        // from the absolute state directory, a record's may not be), and
+        // every other runtime's is off limits (R-K6QFQ). The session map is
+        // only read when there is an agent record to settle.
+        let runtime_socket = direct.and_then(|direct| agent_host_name(direct.socket()));
+        let held = if agent_records.is_empty() {
+            std::collections::HashSet::new()
+        } else {
+            let mut held = self.held_agent_sockets().await;
+            if let Some(runtime) = &runtime_socket {
+                held.remove(runtime);
+            }
+            held
+        };
+        type AgentSettling<'a> =
+            Pin<Box<dyn Future<Output = anyhow::Result<RecordedAgentHost>> + Send + 'a>>;
+        let agent_settlings: Vec<AgentSettling<'_>> = agent_records
+            .iter()
+            .map(|(path, record)| {
+                let held = &held;
+                let runtime = runtime_socket.as_ref();
+                Box::pin(async move {
+                    self.settle_agent_record(session_id, path, record, runtime, held)
+                        .await
+                }) as AgentSettling<'_>
+            })
+            .collect();
+        let (settled, agent_settled) = tokio::join!(
+            join_until(settlings, deadline),
+            join_until(agent_settlings, deadline)
+        );
+        let mut agent_hosts = Vec::new();
+        for ((path, _), settled) in agent_records.iter().zip(agent_settled) {
+            match settled {
+                Some(host) => agent_hosts.push(host?),
+                None => anyhow::bail!(
+                    "the agent host recorded in {} could not be checked within {budget:?}",
+                    path.display()
+                ),
+            }
+        }
+        let mut settled = settled.into_iter();
         let mut hosts = Vec::new();
         for ((path, _, _), settled) in records.iter().zip(settled.by_ref()) {
             match settled {
@@ -330,10 +474,79 @@ impl Supervisor {
         Ok(SessionHosts {
             session_id: session_id.to_owned(),
             hosts,
+            agent_hosts,
             tabs,
             placeholder_tabs,
             budget,
         })
+    }
+
+    /// Settle one of session `session_id`'s direct-agent launch records
+    /// (`record`, read from `path`) for Delete, before anything is torn
+    /// down (module docs, "A directly integrated agent's agent hosts").
+    ///
+    /// Every record's socket directory is checked and its first stage
+    /// fenced, the runtime's own included, so nothing can start a host
+    /// there once Delete has looked (R-MARCS, R-9K9QQ). The record naming
+    /// `runtime` (the socket the session's runtime drives) is
+    /// [`RecordedAgentHost::Held`] without contact. Any other is looked up
+    /// through the checked lookup a keyed retry uses
+    /// ([`look_up_agent_record`]), refusing a socket another runtime in
+    /// `held` drives, and its connection is kept when the host's tag names
+    /// this session, of whatever launch generation: Delete ends every run
+    /// of the session (R-PEZB3, R-BYFGV).
+    ///
+    /// `Err` is a refusal that touched nothing beyond the fence: the
+    /// directory refused or unreadable, a first stage that could not be
+    /// confirmed ended, a host that does not answer usefully, or one whose
+    /// tag is another session's or cannot be read (R-EEMBV, R-NNGTQ). An
+    /// agent host has no adopted process for a verified signal, so even
+    /// an unconditional Delete cannot end one it cannot read (R-JTD92).
+    async fn settle_agent_record(
+        &self,
+        session_id: &str,
+        path: &std::path::Path,
+        record: &AgentLaunchRecord,
+        runtime: Option<&HostName>,
+        held: &std::collections::HashSet<HostName>,
+    ) -> anyhow::Result<RecordedAgentHost> {
+        if runtime == Some(&record.socket) {
+            let socket =
+                fence_agent_record_start(&self.state_dir, path, record, &self.seams.faults).await?;
+            return Ok(RecordedAgentHost::Held { socket });
+        }
+        match look_up_agent_record(
+            &self.state_dir,
+            path,
+            record,
+            &self.seams.faults,
+            held,
+            true,
+        )
+        .await
+        {
+            AtAgentRecord::Gone { socket } => Ok(RecordedAgentHost::Gone { socket }),
+            AtAgentRecord::Answered {
+                socket,
+                connection,
+                info,
+            } => match agent_host_tag_refusal(&info.tag, session_id) {
+                None => Ok(RecordedAgentHost::Ours {
+                    socket,
+                    connection,
+                    info,
+                }),
+                Some(why) => Err(anyhow::anyhow!(
+                    "this session's launch record {} names the agent host at {}, which {why}; \
+                     nothing was touched",
+                    path.display(),
+                    socket.display()
+                )),
+            },
+            AtAgentRecord::Unresolved(error) => Err(error.context(
+                "a run of this session's agent could not be checked, so it may still be running",
+            )),
+        }
     }
 
     /// The socket a startup placeholder stands for, spelled the way a launch
@@ -645,6 +858,7 @@ impl SessionHosts {
     /// does: an agent host of the session, of any launch generation, whose
     /// program still runs as its `Info` said. Only hosts no runtime holds
     /// are here; the agent terminal's own runtime answers through its probe.
+    /// A direct agent's agent hosts are [`Self::earlier_direct_run_alive`]'s.
     pub(crate) fn agent_alive(&self) -> Option<String> {
         self.hosts
             .iter()
@@ -665,6 +879,57 @@ impl SessionHosts {
                 )
             })
             .then(|| "this session's agent is still running in a terminal host".to_string())
+    }
+
+    /// Delete's whole refusal, way out included, when an earlier run of the
+    /// session's direct agent still runs in an agent host one of its launch
+    /// records names (a Restart that could not end it leaves one, R-SQ6T4).
+    ///
+    /// The host the session's runtime drives is never counted here: it is
+    /// [`RecordedAgentHost::Held`], judged by the runtime's status, never by
+    /// a second connection (R-K6QFQ). So this is only ever a run the user
+    /// was not shown, which neither "the agent has ended" nor consent to
+    /// stop the failed run on screen covers (R-9BG71, R-PEZB3).
+    ///
+    /// The app's Delete follows the displayed run, so retrying it would be
+    /// refused again (R-0GZCQ). When `restart_helps` (a plain Restart of
+    /// the session would be accepted,
+    /// `direct_agents::restart_ends_earlier_runs`), the way out named is a
+    /// Restart, which settles every earlier launch's host before it starts
+    /// the agent again (R-BQ832), so a Delete of the session it leaves finds
+    /// no earlier run. Otherwise naming Restart would send the user to a
+    /// refusal, one of which names Delete back; the refusal then says what
+    /// does lift it, that earlier run's agent exiting, and nothing else.
+    pub(crate) fn earlier_direct_run_alive(&self, restart_helps: bool) -> Option<String> {
+        let way_out = if restart_helps {
+            "Restart the session, which ends that earlier run before it starts the agent again, \
+             then delete it"
+        } else {
+            "The session can be deleted once that agent has exited"
+        };
+        self.agent_hosts.iter().find_map(|host| match host {
+            RecordedAgentHost::Ours { socket, info, .. } if info.child_exit.is_none() => {
+                Some(format!(
+                    "an earlier run of this session's agent is still running in the agent host \
+                     at {}, so nothing was deleted. {way_out}",
+                    socket.display()
+                ))
+            }
+            RecordedAgentHost::Ours { .. }
+            | RecordedAgentHost::Held { .. }
+            | RecordedAgentHost::Gone { .. } => None,
+        })
+    }
+
+    /// Split off the agent hosts the session's direct-agent launch records
+    /// name, for Delete to end once the session's runtime has closed
+    /// ([`SessionAgentHosts::end`]), after [`Self::end`] has ended the
+    /// terminal hosts within their own budget.
+    pub(crate) fn take_agent_hosts(&mut self) -> SessionAgentHosts {
+        SessionAgentHosts {
+            session_id: self.session_id.clone(),
+            hosts: std::mem::take(&mut self.agent_hosts),
+        }
     }
 
     /// How many of the session's tab hosts still run their program, as
@@ -827,6 +1092,89 @@ impl SessionHosts {
     }
 }
 
+impl SessionAgentHosts {
+    /// End every agent host here at once, within `budget` counted from this
+    /// call (R-GPRZM), once the caller has closed the session's runtime:
+    /// the runtime's own host over a new connection
+    /// ([`Supervisor::end_agent_host`], which checks the tag again), every
+    /// other verified host over the connection the preflight checked it on
+    /// ([`Supervisor::shut_down_agent_host`]), and a gone host's leftover
+    /// socket file removed once judged gone again. A verified host whose
+    /// shutdown is not confirmed still counts as ended when a fresh look
+    /// then finds it gone ([`Supervisor::agent_host_confirmed_gone`]); one
+    /// that answers that look is never shut down over it.
+    ///
+    /// No agent host is ever signalled: it has no adopted process the
+    /// supervisor could verify (R-FYA95). `Err` lists every host not
+    /// confirmed ended, by then or at all; the caller keeps the session and
+    /// its launch records for a retry.
+    pub(crate) async fn end(self, sup: &Supervisor, budget: Duration) -> Result<(), String> {
+        let deadline = tokio::time::Instant::now() + budget;
+        let session_id = self.session_id.as_str();
+        type Ending<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
+        let mut sockets: Vec<PathBuf> = Vec::new();
+        let mut endings: Vec<Ending<'_>> = Vec::new();
+        for host in self.hosts {
+            match host {
+                RecordedAgentHost::Held { socket } => {
+                    sockets.push(socket.clone());
+                    endings.push(Box::pin(async move {
+                        sup.end_agent_host(&socket, session_id).await
+                    }));
+                }
+                RecordedAgentHost::Gone { socket } => {
+                    sockets.push(socket.clone());
+                    endings.push(Box::pin(async move {
+                        sup.agent_host_found_gone(&socket).await;
+                        Ok(())
+                    }));
+                }
+                RecordedAgentHost::Ours {
+                    socket, connection, ..
+                } => {
+                    sockets.push(socket.clone());
+                    endings.push(Box::pin(async move {
+                        // A kept connection that breaks (the host died after
+                        // the preflight, say) is not an unended host: a fresh
+                        // look that finds it gone counts as its end, rather
+                        // than failing a Delete whose teardown is done.
+                        match sup.shut_down_agent_host(&socket, *connection).await {
+                            Ok(()) => Ok(()),
+                            Err(_) if sup.agent_host_confirmed_gone(&socket).await => Ok(()),
+                            Err(why) => Err(why),
+                        }
+                    }));
+                }
+            }
+        }
+        let outcomes = join_until(endings, deadline).await;
+        let unconfirmed: Vec<String> = sockets
+            .iter()
+            .zip(outcomes)
+            .filter_map(|(socket, outcome)| match outcome {
+                Some(Ok(())) => None,
+                Some(Err(why)) => Some(why),
+                None => Some(format!(
+                    "the agent host at {} was not confirmed ended within {budget:?}",
+                    socket.display()
+                )),
+            })
+            .collect();
+        if unconfirmed.is_empty() {
+            Ok(())
+        } else {
+            Err(unconfirmed.join("; "))
+        }
+    }
+}
+
+/// The agent host name a socket path ends in. A runtime's socket is spelled
+/// from the absolute state directory and a record's path may not be, so
+/// hosts are compared by name, never by path.
+fn agent_host_name(socket: &std::path::Path) -> Option<HostName> {
+    HostName::parse(socket.file_name()?.to_str()?)
+}
+
 /// A host's end as confirmed or not, removing the socket file a confirmed
 /// end by signal leaves.
 async fn confirmed(
@@ -905,6 +1253,7 @@ mod tests {
                 let mut hosts = SessionHosts {
                     session_id: session.clone(),
                     hosts: Vec::new(),
+                    agent_hosts: Vec::new(),
                     tabs: Vec::new(),
                     placeholder_tabs: Vec::new(),
                     budget: Duration::from_secs(1),
@@ -930,6 +1279,7 @@ mod tests {
             hosts: vec![RecordedHost::Gone {
                 socket: PathBuf::from("unread-tag.sock"),
             }],
+            agent_hosts: Vec::new(),
             tabs: Vec::new(),
             placeholder_tabs: Vec::new(),
             budget: Duration::from_secs(1),

@@ -1,7 +1,7 @@
 +++
 summary = "Ending sessions: Delete's ordered teardown (every recorded host via records only, never a scan; 60 s budgets per step; viewer verdict ordering; residuals; DeleteSessionOrSeal admission) and process-tree cleanup (marker-union sweep with start-time validation, Stop guards, systemd scopes and their limits, Podman reaping, legacy container removal)."
-depends = ["crates/farhelm-proto","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/store"]
-implements = ["process-cleanup","sessions-delete","sessions-lifecycle","destructive-consent","terminal-tabs","environments-containers","environments-sandbox-sessions","attachments","harness-claude","sessions-restart","checkouts-trash","host-operation-waits","session-creation"]
+depends = ["crates/agent-host","crates/farhelm-proto","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/store"]
+implements = ["process-cleanup","sessions-delete","sessions-lifecycle","destructive-consent","terminal-tabs","environments-containers","environments-sandbox-sessions","attachments","harness-claude","sessions-restart","checkouts-trash","host-operation-waits","session-creation","direct-agents"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/container.rs"
@@ -73,7 +73,8 @@ behind these promises are in this module's INTERNALS.
 - R-DCQ1C: Delete ends every terminal host and agent host of the session, since a host outlives its program and carries
   no session marker.
 - R-QNMRT: Delete acts only on what the session records (agent runtime, tab runtimes, launch records), never on a scan
-  of the socket directory.
+  of the socket directory; it checks every direct-agent launch record before teardown, keeping the active runtime in
+  place and the other hosts' checked connections through cleanup.
 - R-FECXS: Delete treats a tab runtime like the agent's: pinned child as sweep root, tag's scope named, counted as open
   while its shell runs, "cannot tell" when unreadable.
 - R-CKFZJ: The startup sweep of the launch directory keeps every host record; a record goes only with its session's
@@ -86,13 +87,18 @@ behind these promises are in this module's INTERNALS.
   file after re-checking it is gone.
 - R-PEZB3: A recorded host whose tag names the session is counted by Delete's guard, its child pinned as sweep root, and
   ended over that same connection.
-- R-EEMBV: A recorded socket serving a host whose tag names anything else makes Delete refuse and touch nothing.
-- R-JTD92: A recorded socket that does not answer usefully: guarded Delete refuses; unconditional Delete signals its
-  known process without a sweep root; an unknown process refuses.
-- R-FYA95: After the sweep Delete ends every host at once: `Shutdown`, else the verified signal to the adopted process,
-  never whatever now serves the socket.
-- R-1THJK: A host with no adopted process is shut down over a new connection only when its tag names the session; then
-  the socket file a signal leaves is removed.
+- R-EEMBV: A recorded socket serving a host whose tag names anything else, or a direct runtime's host whose tag it found
+  foreign or cannot read, makes Delete refuse and touch nothing.
+- R-JTD92: If a recorded terminal host gives no usable answer, guarded Delete refuses. Unconditional Delete signals its
+  known process without a sweep root and refuses if the process is unknown. An unreadable recorded agent host no runtime
+  holds makes every Delete refuse; the runtime's own host is judged by its status (R-FYA95), except that a runtime held
+  back by a refused socket directory (R-9K9QQ) makes every Delete refuse too.
+- R-FYA95: After the sweep Delete ends terminal hosts together by `Shutdown` or a verified signal to the adopted
+  process. It shuts down verified direct-agent hosts over their checked connections without a signal fallback; a
+  recorded agent host no runtime holds that it cannot verify makes Delete refuse before teardown, and the runtime's own
+  host is judged by its status. It never targets a replacement at the socket.
+- R-1THJK: A terminal host with no adopted process is shut down over a new connection only when its tag names the
+  session; then the socket file a signal leaves is removed. Direct-agent hosts use R-FYA95.
 - R-DMQQK: For a startup-placeholder terminal Delete settles its launch record; a placeholder no record names is ended
   only if its socket answers with this session's tag, else never signalled.
 - R-GPRZM: Delete gets 60 s to settle records, another 60 s to end terminal hosts and another 60 s to end agent hosts;
@@ -100,8 +106,9 @@ behind these promises are in this module's INTERNALS.
   may run, and a directly integrated agent's runtime that a failed Delete closed is started again on its host.
 - R-6BWN3: While a Delete is in progress, a session's streams hold their natural verdicts; viewers hear "session
   deleted" or why Delete failed (exceptions in detail).
-- R-75GZX: Delete does not find a host whose record was deleted by hand; a recorded host that answers nothing gets no
-  sweep root; a stuck kernel read holds a thread (known gap).
+- R-75GZX: Delete does not find a host whose record was deleted by hand; a recorded terminal host that answers nothing
+  can get the verified signal but gives no sweep root (R-JTD92), and an unreadable recorded agent host no runtime holds
+  makes Delete refuse (R-FYA95); a stuck kernel read holds a thread (known gap).
 - R-1P2ZG: Some host states keep a session undeletable until a person deals with them (known gap; list in detail).
 
 **Process markers across versions**
@@ -163,12 +170,17 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::delete_ends_the_agent_host_and_r
 
 Delete acts on the agent's host when its runtime holds one, the session's tab runtimes, and the session's launch records
 (`<state>/launch/<id>.<generation>.host`, and a tab host's `<state>/launch/<id>.tab-<tab id>.host`), which are written
-before every host start and kept until that host is confirmed ended. A directly integrated agent's agent hosts are found
-only through its launch records: its runtime is closed first, and the agent socket directory is never scanned.
+before every host start and kept until that host is confirmed ended. Before teardown, Delete checks every direct-agent
+launch record. It keeps the active runtime in place during those checks and retains verified connections to the other
+hosts through cleanup. It never scans the agent socket directory.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_another_generations_recorded_host_and_no_other_sessions,
-test:crates/farhelm/tests/e2e/host_terminals.rs::delete_finds_the_host_of_a_session_without_a_terminal, review
+test:crates/farhelm/tests/e2e/host_terminals.rs::delete_finds_the_host_of_a_session_without_a_terminal,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_ended_agent_delete_refuses_an_earlier_run_still_alive_in_its_agent_host,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_refuses_an_unsafe_agent_launch_record_before_tearing_anything_down,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_refuses_an_earlier_run_still_alive_with_or_without_tabs,
+review
 
 ### R-FECXS: Tab runtimes are treated as the agent's
 
@@ -203,6 +215,7 @@ Why: the host it names may still run.
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/host_launch.rs::the_launch_record_round_trips_and_refuses_anything_else,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_launch_record_round_trips_and_refuses_other_formats,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_refuses_an_unsafe_agent_launch_record_before_tearing_anything_down,
 review
 
 ### R-MARCS: Settling unheld records
@@ -230,12 +243,16 @@ the host over that same connection.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_another_generations_recorded_host_and_no_other_sessions,
-test:crates/farhelm/tests/e2e/host_terminals.rs::delete_guards_roots_and_ends_a_host_agent
+test:crates/farhelm/tests/e2e/host_terminals.rs::delete_guards_roots_and_ends_a_host_agent,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_ended_agent_delete_refuses_an_earlier_run_still_alive_in_its_agent_host,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_refuses_an_earlier_run_still_alive_with_or_without_tabs
 
 ### R-EEMBV: Another terminal's host
 
 enforced_by:
-test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_record_naming_another_sessions_host_refuses_and_touches_nothing
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_record_naming_another_sessions_host_refuses_and_touches_nothing,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_refuses_an_unsafe_agent_launch_record_before_tearing_anything_down,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unconditional_delete_refuses_a_host_its_runtime_found_foreign_before_teardown
 
 ### R-JTD92: A recorded socket that does not answer usefully
 
@@ -246,8 +263,17 @@ runs cannot be told; an unconditional Delete ends that process with the verified
 connecting again, and gives the sweep no root, so the program is reached by the marker sweep, the scope kill and its
 hangup. One whose process is not known: Delete refuses.
 
+This applies to terminal hosts. A recorded agent host that no runtime holds and that does not answer usefully, or whose
+tag this build cannot read, makes every Delete refuse before teardown, the unconditional one included. The host the
+session's runtime drives is judged by the runtime's status instead (R-FYA95): one whose tag the runtime found foreign or
+cannot read (a newer Farhelm's) refuses every Delete before teardown, and one it is still retrying lets a Delete with
+consent to stop the agent go on, whose end of that host then keeps the session for a retry if it does not confirm. The
+exception is a runtime held back because its socket directory is refused (R-9K9QQ): the check of its launch record
+refuses that directory too, so every Delete refuses before teardown until the directory is private again.
+
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_recorded_host_that_cannot_be_read_is_guarded_and_signalled,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_refuses_an_unsafe_agent_launch_record_before_tearing_anything_down,
 test:crates/farhelm/tests/e2e/host_terminals.rs::a_stopped_recorded_host_is_guarded_and_then_signalled, review
 
 ### R-FYA95: How hosts are ended
@@ -258,21 +284,29 @@ earlier Delete had stopped it), the verified signal to the process the runtime a
 adoption whatever happens to it since. Never whatever now serves the socket: a process renamed over the socket is
 neither shut down nor signalled, and its socket file stays.
 
-A directly integrated agent's agent host has no adopted process to signal: Delete connects to it, checks that its tag
-names this session, and asks it to shut down over that connection, which hangs up the agent's process group. A host
-whose tag names another session or cannot be read is neither shut down nor signalled, and the session is kept for a
-retry.
+Delete verifies direct-agent hosts before teardown without displacing the active runtime. After the sweep it asks each
+verified host to shut down over the checked connection, which hangs up the agent's process group. One whose shutdown is
+not confirmed (the host died after the check, say) counts as ended only when a fresh look then finds it gone; one that
+answers that look is never shut down over it. There is no signal fallback for an agent host. The host the session's
+runtime drives is not contacted before teardown: the runtime's status speaks for it, and once the runtime has closed
+Delete connects to that host, checks that its tag names this session, and shuts it down over that connection. A host
+whose tag names another session or cannot be read is neither shut down nor signalled: found before teardown, it makes
+Delete refuse with the session whole; found by the runtime (which then stops trying it), it makes every Delete refuse
+before teardown; found only at that last connection, the session is kept for a retry.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_the_adopted_host_and_never_one_that_replaced_it,
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_a_stopped_host_agent_with_the_verified_signal,
-test:crates/farhelm/tests/e2e/host_creates.rs::delete_ends_an_encoding_runtimes_host_by_its_process_after_a_rename
+test:crates/farhelm/tests/e2e/host_creates.rs::delete_ends_an_encoding_runtimes_host_by_its_process_after_a_rename,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_refuses_an_unsafe_agent_launch_record_before_tearing_anything_down,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unconditional_delete_refuses_a_host_its_runtime_found_foreign_before_teardown,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_delete_counts_an_earlier_host_that_died_after_its_check_as_ended
 
 ### R-1THJK: Hosts with no adopted process
 
-A host the supervisor holds no adopted process for (a failed create's start, a platform that named no peer) is shut down
-over a new connection only when its tag names the session. The others are ended as R-FYA95 says, and then the socket
-file a signal leaves is removed.
+A terminal host the supervisor holds no adopted process for (a failed create's start, a platform that named no peer) is
+shut down over a new connection only when its tag names the session. The others are ended as R-FYA95 says, and then the
+socket file a signal leaves is removed. Direct-agent hosts use R-FYA95.
 
 enforced_by: review
 
@@ -323,9 +357,10 @@ test:crates/farhelm/tests/e2e/session_lifecycle.rs::delete_while_attached_detach
 
 ### R-75GZX: What Delete does not reach
 
-Known gap: a host the session does not record (a record deleted by hand) is not found by Delete; a recorded host that
-answers nothing gets the verified signal but gives no sweep root; and a read stuck in the kernel holds one thread until
-it returns.
+Known gap: a host the session does not record (a record deleted by hand) is not found by Delete; a recorded terminal
+host that answers nothing can get the verified signal but gives no sweep root (R-JTD92), and an unreadable recorded
+agent host no runtime holds makes Delete refuse (R-FYA95); and a read stuck in the kernel holds one thread until it
+returns.
 
 enforced_by: review
 
@@ -335,18 +370,29 @@ Known gap: these keep a session undeletable until a person deals with them: a re
 record whose socket serves another terminal's host; an unrecorded startup placeholder whose socket is served by an
 unexpected host (R-DMQQK); a recorded host whose process is not known, whose command line the verified signal rejects
 (it does not end with `--socket` and that socket's path), or that survives SIGKILL; a recorded host whose child runs but
-cannot be read to pin it; and a recorded agent host whose socket directory is refused (R-9K9QQ), until the directory is
-private again.
+cannot be read to pin it; a recorded agent host whose socket directory is refused (R-9K9QQ), until the directory is
+private again; a recorded agent host no runtime holds that does not answer usefully or whose tag is not the session's,
+and an agent host whose tag the session's runtime found foreign or cannot read (R-FYA95).
 
 Even where unconditional Delete could end a known process, the app's Delete or Replace showing no tabs can keep refusing
 while a recorded host is unreadable (R-JTD92, R-9BG71). This includes a main placeholder after a supervisor restart.
 Retrying with the same evidence still cannot rule out a tab. A direct agent's Error whose failed run cannot be
 identified also keeps the app's Delete and Replace refusing (R-JGQCF).
 
+An earlier run of a direct agent still alive in an agent host of its own keeps the app's Delete of a session outside a
+disposable environment refusing while the row shows an ended agent or a failed run, since that Delete follows the run on
+screen (R-9BG71, R-PEZB3); a Replace's deletion of the original is refused the same way. Where the session's Restart
+offer and its runtime would admit a plain Restart the refusal names it, since a Restart ends every earlier run before it
+starts the agent again (R-BQ832); otherwise it names no Restart, and the session stays undeletable from the app until
+that run's agent exits. A session in a sandbox or container is deleted with consent to stop its agent unless its row
+shows Error (R-KDK57), and one showing Error can still be removed with its environment (R-9953G, R-0RC7R).
+
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_record_naming_another_sessions_host_refuses_and_touches_nothing,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_roots_an_unreadable_hosts_child_and_keeps_the_session_if_the_host_may_run,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_session_behind_a_refused_socket_directory_is_kept_until_the_directory_passes,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_restart_an_earlier_runs_refusal_names_lets_the_delete_through,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_refuses_an_earlier_run_still_alive_with_or_without_tabs,
 review
 
 ### R-8R2J8: Markers are hints

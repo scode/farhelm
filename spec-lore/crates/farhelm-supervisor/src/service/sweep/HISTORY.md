@@ -21,3 +21,27 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-12 (R-1P2ZG): a recorded agent host whose socket directory is refused joined the list of host states that keep
   a session undeletable, since Delete no longer contacts such a host or takes the refusal for a gone host (R-9K9QQ); it
   lasts until the directory is private again; source: plan agent-run-cleanup, PR 01, and its review.
+
+## Direct agents in Delete's preflight
+
+- 2026-12-12 (R-QNMRT, R-FYA95, R-1THJK, R-JTD92, R-75GZX): Delete had read a direct agent's launch records only after
+  the sweep, so a guarded Delete never counted an earlier run still alive in a recorded agent host, and a record it had
+  to refuse (unreadable, a refused socket directory, a host of another session) was found only after uploads, processes,
+  tabs and the runtime were gone. Every direct-agent record is now checked before teardown with the terminal records,
+  the active runtime kept in place and its own host judged by its status; every other verified host is shut down over
+  the connection that checked it, and one found gone after that shutdown was not confirmed counts as ended. An earlier
+  run still alive refuses a Delete whose consent covered only an ended agent or the failed run on screen, with or
+  without tabs, and the refusal names a Restart as the way out where one would be accepted. The terminal-only rules (the
+  verified signal, a new connection for a host with no adopted process) now say so, and an unreadable recorded agent
+  host no runtime holds refuses every Delete; source: triage of `trailing-direct-agent-delete-skips-recorded-hosts`,
+  plan agent-run-cleanup, PR 03, and its review.
+- 2026-12-12 (R-1P2ZG): a recorded agent host no runtime holds that does not answer usefully or whose tag is not the
+  session's, and one whose tag the session's runtime found foreign or cannot read, joined the list of states that keep a
+  session undeletable. They already kept the session before, but only after teardown had run (the last session of a
+  disposable environment was instead sealed and destroyed with it). An earlier direct run still alive now keeps the
+  app's Delete of a session outside a disposable environment, and a Replace's deletion of the original, refusing while
+  the row shows an ended agent or a failed run, until a Restart ends it where one would be accepted, or that run's agent
+  exits; source: plan agent-run-cleanup, PR 03, and its review.
+- 2026-12-12 (R-EEMBV, R-JTD92): a direct runtime's host whose tag the runtime found foreign or cannot read (a newer
+  Farhelm's) refuses every Delete before teardown, and so does a runtime held back by a refused socket directory, rather
+  than a Delete with consent to stop the agent going on; source: plan agent-run-cleanup, PR 03, and its review.

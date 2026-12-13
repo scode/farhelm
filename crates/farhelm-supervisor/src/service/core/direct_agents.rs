@@ -312,59 +312,146 @@ pub(super) async fn find_recorded_launch_host(
         Ok(None) => return RecordedLaunchHost::NoRecord,
         Err(error) => return RecordedLaunchHost::Unresolved(error),
     };
-    if held.contains(&record.socket) {
-        return RecordedLaunchHost::Unresolved(anyhow::anyhow!(
-            "the agent host recorded in {} is held by a session's runtime",
-            path.display()
-        ));
-    }
-    let socket = match record.socket_in(state_dir) {
-        Ok(socket) => socket,
-        Err(error) => return RecordedLaunchHost::Unresolved(error),
-    };
-    let fenced = if end_starter {
-        super::host_launch::fence_starter(record.starter, &socket, faults).await
-    } else {
-        match record.starter.is_running() {
-            Ok(false) => Ok(()),
-            Ok(true) => Err("it is still running".to_string()),
-            Err(error) => Err(error),
-        }
-    };
-    if let Err(why) = fenced {
-        return RecordedLaunchHost::Unresolved(anyhow::anyhow!(
-            "the agent host start recorded in {} (process {}) could not be confirmed ended: {why}",
-            path.display(),
-            record.starter.pid
-        ));
-    }
-    let info = match AgentConnection::connect_with(&socket, ClientDeadlines::default()).await {
-        Err(ConnectError::Gone(_)) => return RecordedLaunchHost::Gone,
-        Err(error) => {
-            return RecordedLaunchHost::Unresolved(anyhow::Error::new(error).context(format!(
-                "the agent host recorded in {} cannot be read",
-                path.display()
-            )));
-        }
-        // Only the tag is wanted; the connection goes before anything
-        // adopts the host, so the two never overlap.
-        Ok((connection, info)) => {
-            drop(connection);
-            info
-        }
-    };
+    let name = record.socket.clone();
+    let (socket, info) =
+        match look_up_agent_record(state_dir, path, &record, faults, held, end_starter).await {
+            AtAgentRecord::Gone { .. } => return RecordedLaunchHost::Gone,
+            AtAgentRecord::Unresolved(error) => return RecordedLaunchHost::Unresolved(error),
+            // Only the tag is wanted; the connection goes before anything
+            // adopts the host, so the two never overlap.
+            AtAgentRecord::Answered {
+                socket,
+                connection,
+                info,
+            } => {
+                drop(connection);
+                (socket, info)
+            }
+        };
     match HostTag::decode(&info.tag) {
         Ok(tag) if tag.session_id == session_id && tag.role == (HostRole::Agent { generation }) => {
-            RecordedLaunchHost::Matched(RecordedHost {
-                name: record.socket,
-                socket,
-            })
+            RecordedLaunchHost::Matched(RecordedHost { name, socket })
         }
         Ok(_) | Err(_) => RecordedLaunchHost::Unresolved(anyhow::anyhow!(
             "the agent host socket recorded in {} is served by a host that is not this launch's",
             path.display()
         )),
     }
+}
+
+/// What the socket an agent launch record names holds, as
+/// [`look_up_agent_record`] found it. Unlike [`RecordedLaunchHost`] this
+/// judges no tag: each caller decides what tag it accepts.
+#[derive(Debug)]
+pub(crate) enum AtAgentRecord {
+    /// The first stage is gone and nothing serves the socket (the client's
+    /// verdict, which waits out any process still naming it, R-02JKD). A
+    /// socket file a killed host left may remain.
+    Gone { socket: PathBuf },
+    /// A host answered with its `Info`, over `connection`, which owns the
+    /// host until it is dropped (R-6JZWR). The caller checks the tag.
+    Answered {
+        socket: PathBuf,
+        connection: Box<AgentConnection>,
+        info: agent_host::protocol::Info,
+    },
+    /// Anything that cannot be settled: a socket a runtime holds, a socket
+    /// directory the check refuses or cannot read (R-9K9QQ), a first stage
+    /// that cannot be confirmed ended, or a host that does not answer
+    /// usefully. Never absence.
+    Unresolved(anyhow::Error),
+}
+
+/// Follow agent launch `record` (read from `path`, named in errors) to
+/// whatever serves its socket: the checked lookup every reader that
+/// contacts a recorded agent host shares, so the order R-RDTSP and R-9K9QQ
+/// ask for is written once. In order: a socket in `held` (a runtime drives
+/// it, R-K6QFQ) is unresolved without contact; the socket directory's check
+/// ([`AgentLaunchRecord::socket_in`]); the first stage, fenced with
+/// `end_starter` (waited for, then ended with the verified signal) or
+/// otherwise only required to be gone; and then one connection.
+///
+/// The connection, when a host answers, is handed back rather than closed:
+/// a keyed retry's lookup ([`find_recorded_launch_host`]) drops it once it
+/// has read the tag, and Delete keeps it until it shuts the host down, so
+/// it never acts on a replacement bound at the same socket in between
+/// (R-FYA95, R-BYFGV).
+pub(crate) async fn look_up_agent_record(
+    state_dir: &Path,
+    path: &Path,
+    record: &AgentLaunchRecord,
+    faults: &super::FaultHooks,
+    held: &std::collections::HashSet<HostName>,
+    end_starter: bool,
+) -> AtAgentRecord {
+    if held.contains(&record.socket) {
+        return AtAgentRecord::Unresolved(anyhow::anyhow!(
+            "the agent host recorded in {} is held by a session's runtime",
+            path.display()
+        ));
+    }
+    let socket = if end_starter {
+        match fence_agent_record_start(state_dir, path, record, faults).await {
+            Ok(socket) => socket,
+            Err(error) => return AtAgentRecord::Unresolved(error),
+        }
+    } else {
+        let socket = match record.socket_in(state_dir) {
+            Ok(socket) => socket,
+            Err(error) => return AtAgentRecord::Unresolved(error),
+        };
+        let ended = match record.starter.is_running() {
+            Ok(false) => Ok(()),
+            Ok(true) => Err("it is still running".to_string()),
+            Err(error) => Err(error),
+        };
+        if let Err(why) = ended {
+            return AtAgentRecord::Unresolved(starter_unconfirmed(path, record, &why));
+        }
+        socket
+    };
+    match AgentConnection::connect_with(&socket, ClientDeadlines::default()).await {
+        Err(ConnectError::Gone(_)) => AtAgentRecord::Gone { socket },
+        Err(error) => AtAgentRecord::Unresolved(anyhow::Error::new(error).context(format!(
+            "the agent host recorded in {} cannot be read",
+            path.display()
+        ))),
+        Ok((connection, info)) => AtAgentRecord::Answered {
+            socket,
+            connection: Box::new(connection),
+            info,
+        },
+    }
+}
+
+/// Fence agent launch `record`'s first stage (read from `path`) as a
+/// retried create fences one, once the socket directory has passed its
+/// check ([`AgentLaunchRecord::socket_in`]): waited for, then ended with
+/// the verified signal, so it can bind nothing after the caller looked.
+/// Returns the recorded socket's checked path; `Err` when the directory is
+/// refused or unreadable (never absence, R-9K9QQ) or the first stage may
+/// still run.
+pub(crate) async fn fence_agent_record_start(
+    state_dir: &Path,
+    path: &Path,
+    record: &AgentLaunchRecord,
+    faults: &super::FaultHooks,
+) -> anyhow::Result<PathBuf> {
+    let socket = record.socket_in(state_dir)?;
+    super::host_launch::fence_starter(record.starter, &socket, faults)
+        .await
+        .map_err(|why| starter_unconfirmed(path, record, &why))?;
+    Ok(socket)
+}
+
+/// The error for agent launch `record`'s first stage (read from `path`)
+/// not confirmed ended, for `why`.
+fn starter_unconfirmed(path: &Path, record: &AgentLaunchRecord, why: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "the agent host start recorded in {} (process {}) could not be confirmed ended: {why}",
+        path.display(),
+        record.starter.pid
+    )
 }
 
 /// The reload's recovery of `row`'s launch when it awaits confirmation
@@ -588,6 +675,63 @@ fn stopped_direct_refusal(
         ""
     };
     format!("{cause}, so nothing was {verb}; {way_out}{caveat}")
+}
+
+/// Delete's refusal, before anything is torn down, of a direct session
+/// whose runtime stopped trying its host for good because the host's tag
+/// cannot be attributed to the session ([`Stopped::delete_ends_host`] is
+/// false): `None` for every other session, whatever Delete's guard.
+///
+/// Delete ends a runtime's host only once its tag reads as the session's
+/// (`Supervisor::end_agent_host`), and the runtime has already found that
+/// it does not. Going ahead would sweep the session's processes, close its
+/// tabs and runtime, and only then refuse the host, leaving a half-deleted
+/// session behind a refusal that was certain from the start (R-NNGTQ,
+/// R-FYA95). The runtime's own evidence is used rather than a connection,
+/// which would take the host over from it (R-K6QFQ). The wording is the one
+/// Stop and Restart give the same host, so all three name the same way out.
+pub(crate) fn undeletable_direct_host(entry: &SessionEntry) -> Option<super::RequestError> {
+    let status = entry.direct.as_ref()?.status();
+    let (stopped, reason) = direct_host_stopped(&status)?;
+    (!stopped.delete_ends_host()).then(|| {
+        super::RequestError::new(
+            super::ErrorKind::Conflict,
+            stopped_direct_refusal(&status, stopped, reason, "deleted"),
+        )
+    })
+}
+
+/// Whether the session's Restart offer and its runtime would admit a plain
+/// Restart of direct session `entry`, so a refusal may send the user to it:
+/// the session's Restart offer is `Resume` (which already fails for a run known
+/// to continue no conversation, `status::continues_no_conversation`, and
+/// for a session with no conversation captured), and its runtime, if any,
+/// can tell whether its agent runs or is only retrying
+/// ([`direct_restart_may_stop`], whose refusal for a runtime that stopped
+/// trying its host would send the user back to Delete).
+///
+/// For Delete's refusal of an earlier run still alive
+/// (`SessionHosts::earlier_direct_run_alive`, R-0GZCQ): a Restart settles
+/// every earlier launch's host before it starts the agent again (R-BQ832),
+/// which is the way out the app's Delete, following the run on screen,
+/// cannot give. Restart's transient refusals (a runtime still connecting or
+/// replaying) say "try again shortly" themselves, so they do not withhold
+/// the advice; a Restart whose runtime's own conversation stands in for an
+/// uncommitted capture is not offered here, which only errs toward the
+/// other way out. Restart's refusals that do not come from the offer or the
+/// runtime (a working directory gone or moved, a sealed environment, a
+/// checkout still being prepared or archived) are not checked: the advice
+/// can then name a Restart that refuses for its own stated reason.
+pub(crate) fn restart_ends_earlier_runs(entry: &SessionEntry) -> bool {
+    if crate::service::status::session_restart_offer(entry) != farhelm_proto::RestartOffer::Resume {
+        return false;
+    }
+    let status = entry.direct.as_ref().map(DirectAgentHandle::status);
+    let socket = entry.direct.as_ref().map(DirectAgentHandle::socket);
+    match direct_restart_may_stop(status.as_ref().zip(socket)) {
+        Ok(_) => true,
+        Err(_) => status.as_ref().is_some_and(direct_runtime_retrying),
+    }
 }
 
 /// Why [`Supervisor::end_agent_host`] refuses to end an agent host whose
@@ -1506,7 +1650,7 @@ impl Supervisor {
     /// the host over from its runtime, R-K6QFQ). By name, not path: a
     /// runtime's socket is spelled from the absolute state directory, and
     /// two spellings of one socket must never pass for two sockets.
-    pub(super) async fn held_agent_sockets(&self) -> std::collections::HashSet<HostName> {
+    pub(crate) async fn held_agent_sockets(&self) -> std::collections::HashSet<HostName> {
         self.sessions
             .lock()
             .await
@@ -1728,9 +1872,9 @@ impl Supervisor {
     /// This is the terminal Restart's rule (R-9A5TQ), kept for a direct
     /// agent. A session that still exists keeps the failed generation's
     /// launch record, and its own next Restart or Delete settles that launch
-    /// and sweeps its scope ([`Self::settle_earlier_agent_hosts`],
-    /// [`Self::end_recorded_agent_hosts`] and Delete's sweep of every launch
-    /// scope). Only a deleted session has nothing left to do that, which is
+    /// and sweeps its scope ([`Self::settle_earlier_agent_hosts`], or
+    /// Delete's settling of every launch record (`Supervisor::session_hosts`)
+    /// and its sweep of every launch scope). Only a deleted session has nothing left to do that, which is
     /// the case the startup retry is approved for (R-7NVTN); recording it
     /// for a live session would add a start-up case nobody approved. A row
     /// that cannot be read is treated as still there, as the terminal
@@ -1840,8 +1984,9 @@ impl Supervisor {
     /// its root: Delete ends that host, so a refused Restart may name Delete
     /// for it. Every other `Err` leaves Delete no better placed: it fences
     /// the same start, refuses the same tags and ends this launch's own host
-    /// through the same [`Self::end_agent_host`] (`end_recorded_agent_hosts`),
-    /// so an end of that host that was not confirmed is a plain error.
+    /// by the same shutdown ([`Self::shut_down_agent_host`], from
+    /// `Supervisor::session_hosts`), so an end of that host that was not
+    /// confirmed is a plain error.
     async fn settle_recorded_agent_host(
         &self,
         session_id: &str,
@@ -2080,8 +2225,7 @@ impl Supervisor {
             match AgentConnection::connect_with(socket, ClientDeadlines::default()).await {
                 Ok(connected) => connected,
                 Err(ConnectError::Gone(_)) => {
-                    self.remove_ended_socket(socket).await;
-                    self.forget_driven_agent_host(socket);
+                    self.agent_host_found_gone(socket).await;
                     return Ok(());
                 }
                 Err(error) => {
@@ -2094,6 +2238,27 @@ impl Supervisor {
         if let Some(why) = agent_host_tag_refusal(&info.tag, session_id) {
             return Err(format!("the agent host at {} {why}", socket.display()));
         }
+        self.shut_down_agent_host(socket, connection).await
+    }
+
+    /// Ask the agent host behind `connection` (at `socket`) to shut down,
+    /// and remove the socket file it leaves once it has: the end of a host
+    /// whose tag the caller has already found to be the session's, over
+    /// the connection that tag was read on. Delete keeps that connection
+    /// from its preflight to here, so what it shuts down is the host it
+    /// checked and never a replacement bound at the same path since
+    /// (R-FYA95, R-BYFGV).
+    ///
+    /// Shutting down hangs up the child's process group
+    /// (`crates/agent-host/CONTRACT.md`, R-QKWRB). There is no signal fallback: an
+    /// agent host has no adopted process the supervisor could verify, so a
+    /// host that does not confirm is an `Err`, and the caller keeps what it
+    /// would otherwise remove.
+    pub(crate) async fn shut_down_agent_host(
+        &self,
+        socket: &Path,
+        connection: AgentConnection,
+    ) -> Result<(), String> {
         // A test's stand-in for a host that does not confirm its shutdown
         // (`agent_host_shutdown_fault`): the host is then not asked at all,
         // so it stays running, as an unconfirmed one may.
@@ -2112,8 +2277,7 @@ impl Supervisor {
         };
         match shut_down {
             Ok(()) => {
-                self.remove_ended_socket(socket).await;
-                self.forget_driven_agent_host(socket);
+                self.agent_host_found_gone(socket).await;
                 Ok(())
             }
             Err(error) => Err(format!(
@@ -2123,32 +2287,42 @@ impl Supervisor {
         }
     }
 
-    /// End every agent host session `session_id`'s launch records name, for
-    /// Delete, after its process sweep: each record's first stage is fenced
-    /// first, so nothing can start a host there afterwards, then the host is
-    /// ended ([`Self::end_agent_host`]). `Err` names the first host that may
-    /// still run, and the session (with its records) is kept for a retry.
-    pub(crate) async fn end_recorded_agent_hosts(&self, session_id: &str) -> anyhow::Result<()> {
-        for path in self.launch_records_of(session_id).await? {
-            let Some(record) = read_agent_launch_record(&path).await? else {
-                continue;
-            };
-            let socket = record.socket_in(&self.state_dir)?;
-            super::host_launch::fence_starter(record.starter, &socket, &self.seams.faults)
-                .await
-                .map_err(|why| {
-                    anyhow::anyhow!(
-                        "the agent host start recorded in {} (process {}) could not be confirmed \
-                         ended: {why}",
-                        path.display(),
-                        record.starter.pid
-                    )
-                })?;
-            self.end_agent_host(&socket, session_id)
-                .await
-                .map_err(|why| anyhow::anyhow!(why))?;
+    /// Whether the agent host at `socket`, whose shutdown over a kept
+    /// connection was not confirmed, has since been confirmed gone: for
+    /// Delete, whose preflight verified the host and whose end found the
+    /// connection broken, as when the host died in between. A confirmed-gone
+    /// host is accounted for ([`Self::agent_host_found_gone`]) and `true`.
+    ///
+    /// Gone is the client's own verdict (`ConnectError::Gone`: nothing
+    /// serves the socket and no live process names it), never "did not
+    /// answer" (R-ESHTV, R-HQRVS), and nothing is contacted while the
+    /// socket's directory fails its check (R-9K9QQ). A host that answers is
+    /// left as it is,
+    /// never shut down over this new connection: it may not be the host the
+    /// preflight verified (R-FYA95). Connecting takes it over, which
+    /// displaces no one: no runtime holds an earlier run's socket (the
+    /// preflight refused one that did) and the caller's lifecycle claim
+    /// keeps the session from starting another.
+    pub(crate) async fn agent_host_confirmed_gone(&self, socket: &Path) -> bool {
+        if crate::hosts::check_agent_socket(socket).is_err() {
+            return false;
         }
-        Ok(())
+        match AgentConnection::connect_with(socket, ClientDeadlines::default()).await {
+            Err(ConnectError::Gone(_)) => {
+                self.agent_host_found_gone(socket).await;
+                true
+            }
+            Ok(_) | Err(_) => false,
+        }
+    }
+
+    /// Account for the agent host at `socket` being ended: its leftover
+    /// socket file is removed once judged gone again
+    /// ([`Supervisor::remove_ended_socket`]), and it is no longer one this
+    /// supervisor's runtimes drove.
+    pub(crate) async fn agent_host_found_gone(&self, socket: &Path) {
+        self.remove_ended_socket(socket).await;
+        self.forget_driven_agent_host(socket);
     }
 
     /// Commit the conversation session `entry`'s direct agent last reported
@@ -2583,9 +2757,9 @@ impl Supervisor {
                 // its unconsumed spec goes, below, and only once no new host
                 // can remain), so the session's next Restart or its Delete
                 // settles that launch
-                // ([`Self::settle_earlier_agent_hosts`],
-                // [`Self::end_recorded_agent_hosts`]), sweeping a scope this
-                // sweep could not confirm empty.
+                // ([`Self::settle_earlier_agent_hosts`], or Delete's
+                // `Supervisor::session_hosts`), sweeping a scope this sweep
+                // could not confirm empty.
                 if let Err(why) = &swept {
                     warn!(session = %id, error = %format!("{why:#}"),
                         "could not confirm a failed restart's processes gone");

@@ -76,13 +76,16 @@ use tracing::{debug, error, warn};
 pub(crate) enum TeardownError {
     TabScopeEnumeration(anyhow::Error),
     Sweep(anyhow::Error),
-    /// The session's recorded terminal hosts could not be settled, or one's
-    /// program could not be rooted: a launch record that cannot be read or
-    /// decoded, a recorded first stage that could not be fenced, a socket
-    /// serving another terminal's host, a host that does not answer and
-    /// whose process is not known, or one that stopped answering before its
-    /// child was pinned. Nothing was killed yet (beyond fencing recorded
-    /// first stages).
+    /// The session's recorded hosts could not be settled, or one's program
+    /// could not be rooted: a launch record that cannot be read or decoded,
+    /// a recorded first stage that could not be fenced, a socket serving
+    /// another terminal's host, a host that does not answer and whose
+    /// process is not known, or one that stopped answering before its child
+    /// was pinned; for a direct agent's record, also a refused or unreadable
+    /// socket directory, an agent host that does not answer usefully, or one
+    /// whose tag is not this session's. Nothing was killed yet (beyond
+    /// fencing recorded first stages), and the session's runtime is still
+    /// open.
     HostDiscovery(anyhow::Error),
     /// A terminal host of the session could not be confirmed ended after
     /// the sweep, or not within the budget for ending them: it may still
@@ -118,6 +121,13 @@ pub(crate) enum CheckoutDisposition {
 pub(crate) struct GuardedDelete {
     pub(super) guard: farhelm_proto::DeleteGuard,
     pub(super) hosts: SessionHosts,
+    /// Whether the guard's liveness probes ran and passed, so teardown must
+    /// refuse a runtime that went silent since, on the snapshot it takes its
+    /// root from (R-NNGTQ). False for a failed-run Delete whose warning
+    /// covered every tab: its only liveness question was whether another
+    /// run of the agent lives, and it keeps the recovery of unreadable tabs
+    /// an unguarded Delete has (R-JTD92).
+    pub(super) recheck: bool,
 }
 
 /// A no-tabs Delete can defer to other evidence for the main terminal.
@@ -355,10 +365,11 @@ impl Supervisor {
         // trusts confirmed containment only; an incomplete tab inventory
         // below keeps the portable sweep even without a live root.
         //
-        // Only a guarded Delete brings settled hosts. Its probes may
-        // have passed just before the agent or a tab went silent. Check
-        // each runtime on the snapshot we take its root from (R-NNGTQ).
-        let guarded = found.is_some();
+        // Only a guarded Delete brings settled hosts. When its liveness
+        // probes ran (`GuardedDelete::recheck`), they may have passed just
+        // before the agent or a tab went silent. Check each runtime on the
+        // snapshot we take its root from (R-NNGTQ).
+        let guarded = found.as_ref().is_some_and(|checked| checked.recheck);
         let root_identity = match entry.terminal.as_ref() {
             // A host terminal's root is its child as the runtime pinned it at
             // adoption, so the sweep reaches the agent's whole tree even
@@ -368,6 +379,7 @@ impl Supervisor {
             Some(host) => {
                 let status = host.status();
                 if let Some(checked) = &found
+                    && checked.recheck
                     && !can_defer_main_probe(checked.guard, host)
                     && let crate::hosts::Liveness::Unavailable { reason, .. } = &status.liveness
                 {
@@ -395,12 +407,20 @@ impl Supervisor {
         // it), and of every tab runtime the session holds, which
         // `session_hosts` keeps with them. Nothing has been killed yet, so a
         // failure here is a refusal.
+        //
+        // A direct agent's launch records are settled here too, every one
+        // before anything below is torn down, so a record that cannot be
+        // read, a refused socket directory or a host that is not this
+        // session's refuses while the session is still whole. The runtime
+        // stays open through all of it: its own host is left to it until
+        // the sweep is over (`session_hosts`).
         let mut hosts = match found {
             Some(checked) => checked.hosts,
             None => self
                 .session_hosts(
                     session_id,
                     entry.terminal.as_ref(),
+                    entry.direct.as_ref(),
                     super::core::host_tabs_of(&entry.session.host_tabs),
                     self.timeouts.delete_host_end,
                 )
@@ -595,35 +615,29 @@ impl Supervisor {
         // launch record goes only with the row, below, so a retry still
         // finds it.
         let agent_host = entry.terminal.clone();
+        let mut hosts = hosts;
+        let agent_hosts = hosts.take_agent_hosts();
         hosts
             .end(self, agent_host)
             .await
             .map_err(TeardownError::HostShutdown)?;
-        // A direct agent's runtime lets go of its host first (a connection
-        // takes the host over), then every agent host the session's launch
-        // records name is ended the same way. They get a budget of their
-        // own, as long as the terminal hosts' (`delete_host_end`): a
-        // session has one or the other kind of agent host, so in practice
-        // only one of the two budgets is ever spent. A failure from here on
-        // starts the runtime again (`finish_teardown`).
+        // A direct agent's runtime lets go of its host first (ending it
+        // takes the host over through a new connection), then every agent
+        // host the session's launch records name is ended: the runtime's
+        // over that new connection, every other over the connection the
+        // preflight checked it on, so none is a replacement bound at its
+        // socket since. They get a budget of their own, as long as the
+        // terminal hosts' (`delete_host_end`): a session has one or the
+        // other kind of agent host, so in practice only one of the two
+        // budgets is ever spent. A failure from here on starts the runtime
+        // again (`finish_teardown`).
         if let Some(direct) = &entry.direct {
             direct.close();
         }
-        match tokio::time::timeout(
-            self.timeouts.delete_host_end,
-            self.end_recorded_agent_hosts(session_id),
-        )
-        .await
-        {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => return Err(TeardownError::HostShutdown(format!("{error:#}"))),
-            Err(_) => {
-                return Err(TeardownError::HostShutdown(format!(
-                    "this session's agent host could not be ended within {:?}",
-                    self.timeouts.delete_host_end
-                )));
-            }
-        }
+        agent_hosts
+            .end(self, self.timeouts.delete_host_end)
+            .await
+            .map_err(TeardownError::HostShutdown)?;
 
         // Everything from here to the row's removal is fast (joining the
         // session's output tasks, a few fail-closed removals, one sqlite

@@ -233,7 +233,9 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
 - R-JDZK3: Status reads a host as: running child = live, processed exit record = exit with its code, ended host = gone,
   unreadable host = unattributed.
 - R-NNGTQ: An unreadable host records nothing durable and leaves an unsettled session unknown. Stop, Restart, prompts
-  and guarded Delete refuse. A no-tabs Delete can use an adopted main host's pin or settle a main placeholder's socket.
+  and guarded Delete refuse; every Delete refuses, before teardown, a recorded agent host no runtime holds with a
+  foreign or unreadable tag, and one whose tag the session's runtime found foreign or cannot read. A no-tabs Delete can
+  use an adopted main host's pin or settle a main placeholder's socket.
 - R-ZF624: The ticker samples a host's screen and title only after the runtime has caught up with the host's journal;
   the shared notifier wakes the reap pass so exits are recorded promptly.
 - R-KQHJK: Stop and Delete take their kill root from the child as pinned at adoption, re-checked against the process
@@ -361,7 +363,10 @@ Each host has one owning connection inside the supervisor.
 
 Why: a second connection takes the host over from the first without notice.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_ended_agent_delete_refuses_an_earlier_run_still_alive_in_its_agent_host,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_refuses_an_earlier_run_still_alive_with_or_without_tabs,
+review
 
 ### R-ESHTV: Outcome classes at connect
 
@@ -875,7 +880,11 @@ While a session's host cannot be read (unattributed), nothing durable is recorde
 unsettled session is listed as unknown. Stop, Restart, prompt delivery and guarded Delete refuse, including when the
 host becomes unreadable between checking liveness and taking the kill root.
 
-An unconditional Delete can end an unreadable terminal host (R-JTD92).
+An unconditional Delete may end an unreadable terminal host under R-JTD92. A direct agent host with a foreign or
+unreadable tag stays untouched. Every Delete refuses before teardown when it is a recorded host no runtime holds, or the
+session's runtime found its tag foreign or cannot read it (a newer Farhelm's); the runtime's host is otherwise judged by
+the runtime's status, and a foreign tag found only at Delete's last connection to it keeps the session for a retry
+(R-FYA95).
 
 A Delete requiring only that no tabs be open has permission to stop the agent. It can end an unreadable main terminal if
 the supervisor still holds its runtime and the host process identity pinned at adoption. The supervisor must check the
@@ -890,6 +899,7 @@ still refuses (R-JTD92).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_host_records_nothing_and_its_verbs_refuse,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unconditional_delete_refuses_a_host_its_runtime_found_foreign_before_teardown,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::no_tabs_delete_checks_the_host_at_a_main_placeholders_socket,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_ended_agent_guard_refuses_a_host_lost_before_taking_its_root,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_refuses_a_tab_that_becomes_unreadable_between_its_checks,

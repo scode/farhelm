@@ -81,3 +81,11 @@ cited rule; nothing here is a current rule.
   (R-1PMHJ). That adoption is the starting supervisor's first adoption of the run, so it may clear the YOLO latch as the
   startup reload's would have; a host a runtime of this supervisor already drove keeps its latch. The rule's wording
   names both first adoptions; no change for any other runtime; source: plan agent-run-cleanup, PR 02, and its review.
+
+## Delete
+
+- 2026-12-12 (R-BYFGV): Delete closed the runtime, swept, and only then ended the agent hosts the launch records name,
+  so it neither counted an earlier run still alive for its guard nor refused a bad record before teardown. It now checks
+  every recorded run first, using the runtime's status for the host the runtime holds, and keeps each other verified
+  host's connection through shutdown, counting one found gone after an unconfirmed shutdown as ended; source: triage of
+  `trailing-direct-agent-delete-skips-recorded-hosts`, plan agent-run-cleanup, PR 03, and its review.
