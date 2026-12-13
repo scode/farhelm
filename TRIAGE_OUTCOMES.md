@@ -14,20 +14,6 @@
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: planned in `plans/queue/permission-request-integrity.md`.
 
-## trailing-direct-agent-unbounded-intents-brick-checkpoint.md
-
-- Outcome: `fix code`.
-- Assessment: A direct agent that falls behind on input can leave Farhelm unable to reconnect or restart the session.
-  Confirmed. The supervisor reserves 64 slots for automatic replies but only checks viewer input. It can save over 4,096
-  messages or exceed the byte limit. The reader refuses that sole checkpoint under R-HADPJ. A smaller save before
-  reconnect avoids this.
-- Decision: Slow down incoming work before the saved session gets too big. Preserve messages already accepted. The
-  maintainer requires “a gate on actual complexity”.
-- Completion criteria: Enforce R-PS4ZX across all producers. Keep accepted input and test recovery under both limits.
-  Bound outstanding replies while honoring R-GB1W8. If execution reveals significant complexity the plan didn’t
-  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/agent-launch-and-mode.md`.
-
 ## trailing-direct-agent-reload-skips-launch-records.md
 
 - Outcome: `fix spec+code`.
@@ -2059,41 +2045,6 @@
   attachment, while an ordinary click on the same attachment still works. If execution reveals significant complexity
   the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
   gate. Remove the feedback file and its index entry.
-- Execution: pending.
-
-## trailing-checkpoint-held-batch.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6) by source inspection, and only PARTIALLY overlapped by
-  plans/queue/agent-launch-and-mode.md PR 04 (trailing-direct-agent-unbounded-intents-brick-checkpoint.md). Two
-  interacting gaps exist: (1) AcpDriver::opened (acp.rs:893-898) stores result.session_id with no length check (up to
-  MAX_PARTIAL = 4 MiB), unlike new_conversation_opened (acp.rs:1379) which validates
-  self.adapter.accepts_conversation(&session_id); every outbound session/prompt, set_mode, set_config_option, and cancel
-  embeds self.session_id() (acp.rs:1592-1596). (2) send_queued (acp.rs:1640-1646) drains all held prompts (up to 16) in
-  one step for mid_turn_prompts agents, Core::on_input (runtime.rs:801-805) checks intent_bytes() only before driver
-  execution, Core::apply appends all generated intents unchecked, and flush() checkpoints the entire batch via
-  checkpoint::encode (12 MiB budget) before writing any intent; checkpoint::decode (checkpoint.rs:384,396-398) then
-  rejects any single intent > MAX_INPUT (1 MiB) or aggregate intent_bytes > MAX_INTENT_BYTES + MAX_INPUT (3 MiB) as
-  Unreadable::Bound, stranding the live host as Unknown on adoption (runtime.rs:2174-2179, R-HADPJ).
-  Plans/queue/agent-launch-and-mode.md PR 04 covers enforcing R-PS4ZX's count and byte bounds across all producers
-  including batches released from holds, which addresses gap (2), but does NOT mention bounding the opening session_id
-  in opened() — leaving gap (1) uncovered (an opening session_id > 1 MiB would break even a single intent against
-  MAX_INPUT, and a large ID inflates every request). Contradicts R-PS4ZX ("so no checkpoint records more than a later
-  runtime can read"). No evidence any real agent uses huge conversation IDs; ordinary desktop serializes one prompt in
-  flight unless an unsolicited user_message_chunk clears sending during cancel (view.rs:1126-1133). Runtime execution
-  not run.
-- Decision: Accepted Q1 per-item recommendation (`fix code`: Validating the conversation ID length when a session first
-  opens is a tiny defensive check (matching what /clear already does) and closes the one half of this issue that the
-  queued checkpoint-bounds plan does not cover.) on the 2026-12-12 triage page (submission 1). The maintainer requires
-  an actual-complexity gate.
-- Completion criteria: Bound the conversation ID accepted in AcpDriver::opened
-  (crates/farhelm-supervisor/src/direct_agent/acp.rs) so an unbounded opening sessionId cannot inflate outbound messages
-  past MAX_INPUT or break checkpoint decode bounds (keeping non-continuable runs working within a safe byte bound or
-  failing startup cleanly past it), and verify with a regression test alongside PR 04 of
-  plans/queue/agent-launch-and-mode.md that a batch of released held prompts with maximum-length conversation IDs always
-  produces a readable checkpoint under R-PS4ZX. If execution reveals significant complexity the plan didn’t anticipate,
-  use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file
-  and its index entry.
 - Execution: pending.
 
 ## trailing-slash-default-live.md

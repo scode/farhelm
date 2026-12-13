@@ -1,4 +1,4 @@
-# ACP driver has four wire-parsing, effort-ordering, session-ID, and restore-validation bugs
+# ACP driver has wire-parsing, effort-ordering, session-ID, and restore-validation bugs
 
 Reviewed commit: e527fe25521065371268a7bc79ed0d141f73fc15
 
@@ -6,7 +6,7 @@ Reviewed commit: e527fe25521065371268a7bc79ed0d141f73fc15
 
 In the supervisor's ACP driver: effort is resolved against pre-model config options instead of after setting the model;
 brittle `null` handling in JSON-RPC parsing can silently drop capabilities, session metadata, or responses; `sessionId`
-is left unbounded and accepts missing/empty values on `session/new`; and checkpoint restore misses overflow and ID
+accepts missing/empty values on `session/new` (its size is now bounded); and checkpoint restore misses overflow and ID
 validation on internal counters and open tool calls.
 
 ## Details
@@ -16,7 +16,15 @@ Bucket: `other`. From the trailing review of
 `ebd2ae9e-5860-45e6-ad25-7c84dc9f251c`, Antigravity CLI `agy -p`, `gemini-4-neon` at high reasoning effort under
 `persistent-review`). The reviewer records below are copied from the run's findings logs.
 
-### AcpDriver::opened and restore leave sessionId unbounded and accept missing/empty sessionId on session/new
+### AcpDriver::opened accepts a missing, empty or control-character sessionId on session/new
+
+Narrowed by `plans/queue/agent-launch-and-mode.md` PR 04 (bookmark `plan/agent-launch-and-mode/04-pending-limits`). The
+size half is fixed: an opening `sessionId` longer than 128 bytes now fails the start before anything is sent, and a run
+saved by an older build with a longer ID is restored as readable but takes no further prompt, cancel, mode or setting
+(R-A6JEC). Refusing such a saved ID at restore, as the reviewer's fix proposes, is ruled out by that plan's Decision of
+2026-12-12, which keeps old saved sessions readable. What remains is consequence 2 below (a missing or empty ID on
+`session/new` leaves the run Ready with `sessionId: null` or `""`) and control characters in an opening ID, which only
+`/clear`'s capture checks.
 
 Reviewer record `g13/f5` (finding); location: crates/farhelm-supervisor/src/direct_agent/acp.rs:719 (commit e527fe255).
 

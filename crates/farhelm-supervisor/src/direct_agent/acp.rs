@@ -79,6 +79,14 @@
 //! agent's process is left to the session's lifecycle verbs (Stop,
 //! Restart, Replace, Delete), as after any failed start.
 //!
+//! Everything one step sends is bounded ([`STEP_BOUND`]), since the
+//! runtime takes a step only while its record of unwritten messages has
+//! room for that much (`CONTRACT.md`, R-PS4ZX). The conversation ID, which
+//! every prompt, setting and cancel repeats, is part of that: it is held to
+//! [`MAX_SENT_CONVERSATION_ID`] bytes when the run opens or resumes a
+//! conversation, and a run restored with a longer one sends nothing that
+//! carries it ([`AcpDriver::conversation_fits`]).
+//!
 //! A checkpoint carries [`AcpState`] whole. That includes pending
 //! request IDs in both directions, the permission requests waiting
 //! for an answer (with the agent's own JSON-RPC IDs, so an
@@ -106,7 +114,7 @@ use serde_json::{Value, json};
 use super::antigravity::AcpAdapter;
 use super::driver::{
     DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OutboundKind, Rehydrate,
-    is_false,
+    StepBound, is_false,
 };
 use super::transcript::{MAX_KEPT_LIST, clamp_label, clamp_text, fit_body, fit_locations, wire_id};
 
@@ -171,6 +179,78 @@ const MAX_STARTUP_STEPS: usize = 8;
 /// not serve (file system and terminal requests among them, which its
 /// capabilities never offered).
 const METHOD_NOT_FOUND: i64 = -32601;
+
+/// The longest conversation ID this driver sends, in bytes: the size bound
+/// [`AcpAdapter::accepts_conversation`] holds a fresh conversation to after
+/// `/clear` (the capture's own bound, `MAX_CONVERSATION_ID_LEN`), applied
+/// to every conversation the run opens or resumes too (`CONTRACT.md`,
+/// R-A6JEC). Size only: the capture's character rules still decide only
+/// what a clear switches to.
+///
+/// The ID rides on every `session/prompt`, setting and cancel, so it is
+/// what keeps those messages, and with them [`STEP_BOUND`], bounded. A
+/// conversation the agent names past it fails the start rather than open
+/// a session whose every prompt would carry an unbounded copy; a saved run
+/// that already holds a longer one (from a build before this bound) takes
+/// no further work that would send it ([`AcpDriver::conversation_fits`]).
+pub(crate) const MAX_SENT_CONVERSATION_ID: usize =
+    farhelm_proto::conversation::MAX_CONVERSATION_ID_LEN;
+
+/// The most bytes one message of a step's own takes: the launch's opening
+/// (`session/new`, `session/resume` or `session/load`), the initial prompt,
+/// a viewer's prompt sent at once, a setting, or an answer to the agent.
+///
+/// The opening and the initial prompt carry the launch's own text, which a
+/// create holds to 64 KiB together (`CONTRACT/session-creation.md`,
+/// R-34SJ0), the instructions pointer beside it, and a conversation ID of
+/// at most [`MAX_SENT_CONVERSATION_ID`]; JSON escapes a byte to at most six
+/// (`\u0001`), so they stay under 400 KiB. A viewer's prompt is held to
+/// `DIRECT_AGENT_MAX_PROMPT_MESSAGE` as JSON, and its `session/prompt` is
+/// at most four times that ([`HELD_PROMPT_EXPANSION`]) plus
+/// [`PROMPT_OVERHEAD`]. Every other message is far smaller.
+const STEP_OWN_MESSAGE_BYTES: usize = 512 * 1024;
+
+/// The most bytes a short message takes: a cancel, or an answer to a
+/// permission request (an `id` and an `optionId` of at most
+/// `DIRECT_AGENT_MAX_ID_BYTES` each, which escaping can double, and the
+/// envelope).
+const SHORT_MESSAGE_BYTES: usize = 2 * 1024;
+
+/// How much larger a prompt's `session/prompt` can be than the prompt as a
+/// queue entry encodes it ([`QueuedPrompt::bytes`]): the text is escaped
+/// the same way in both, and an attachment's path, escaped once in the
+/// entry, goes out as a percent-encoded `file://` URI (three bytes for one
+/// at most) and an escaped name (at most the entry's own encoding).
+const HELD_PROMPT_EXPANSION: usize = 4;
+
+/// What one `session/prompt` adds beyond [`HELD_PROMPT_EXPANSION`] of its
+/// prompt: the JSON-RPC envelope, the conversation ID escaped (at most six
+/// times [`MAX_SENT_CONVERSATION_ID`]), and each attachment's
+/// `resource_link` wrapper (`DIRECT_AGENT_MAX_ATTACHMENTS` of them, about
+/// 60 bytes each).
+const PROMPT_OVERHEAD: usize = 4 * 1024;
+
+/// The most one step of this driver adds to the write-ahead record
+/// ([`DirectAgentDriver::step_bound`]), summed over everything any step can
+/// send, though no single step sends all of it: one message of its own
+/// ([`STEP_OWN_MESSAGE_BYTES`]), a cancel, an answer to every pending
+/// permission request (a cancel, an output gap or a failed start withdraws
+/// them all), and every held prompt let go at once (a permission answer, a
+/// cancel, a turn's end, a gap, a finished clear or the session opening
+/// releases the queue to an agent that takes prompts mid-turn). The held
+/// prompts are bounded by the queue's own byte budget
+/// ([`MAX_QUEUED_PROMPT_BYTES`]).
+///
+/// About 1.1 MiB, so the runtime admits a step only while the unwritten
+/// messages stay under about 0.9 MiB and 4070 messages: far more than an
+/// agent that reads its input ever leaves unwritten.
+const STEP_BOUND: StepBound = StepBound {
+    messages: 1 + 1 + MAX_PENDING_PERMISSIONS + MAX_QUEUED_PROMPTS,
+    bytes: STEP_OWN_MESSAGE_BYTES
+        + SHORT_MESSAGE_BYTES * (1 + MAX_PENDING_PERMISSIONS)
+        + HELD_PROMPT_EXPANSION * MAX_QUEUED_PROMPT_BYTES
+        + PROMPT_OVERHEAD * MAX_QUEUED_PROMPTS,
+};
 
 // ---- State --------------------------------------------------------------------
 
@@ -624,6 +704,11 @@ impl AcpDriver {
     /// the previous run back, where the latch must hold for the rest of the
     /// run (R-P951M). Only the runtime of a supervisor that just started may
     /// clear it, through [`DirectAgentDriver::after_supervisor_restart`].
+    ///
+    /// A conversation ID past [`MAX_SENT_CONVERSATION_ID`] is not refused:
+    /// earlier builds opened such conversations, and their sessions stay
+    /// readable, transcript and all. The run then sends nothing that
+    /// carries the ID ([`Self::conversation_fits`]).
     pub(crate) fn restore(adapter: &'static dyn AcpAdapter, saved: Value) -> Result<Self, String> {
         let mut state: AcpState =
             serde_json::from_value(saved).map_err(|error| error.to_string())?;
@@ -796,14 +881,48 @@ impl AcpDriver {
     }
 
     /// Drop every queued prompt, each with a warning saying `why` it was
-    /// not delivered: each was accepted (a viewer's, or another agent's
-    /// delivery that was told it succeeded), so none may vanish silently.
+    /// not delivered and which prompt it was: each was accepted (a
+    /// viewer's, or another agent's delivery that was told it succeeded),
+    /// so none may vanish silently, and the user must be able to tell which
+    /// ones to send again ([`held_prompt_label`]).
     fn drop_queued(&mut self, why: &str, out: &mut Effects) {
-        for _ in std::mem::take(&mut self.state.queued) {
+        for prompt in std::mem::take(&mut self.state.queued) {
             out.notice(
                 NoticeKind::Warning,
-                format!("A queued prompt was not delivered: {why}"),
+                format!(
+                    "A queued prompt was not delivered ({}): {why}",
+                    held_prompt_label(&prompt)
+                ),
             );
+        }
+    }
+
+    /// Whether the run's conversation ID is one this driver may send: none
+    /// yet, or one within [`MAX_SENT_CONVERSATION_ID`]. Only a state saved
+    /// by a build that opened conversations without that bound can hold a
+    /// longer one; such a run sends nothing that carries it (no prompt,
+    /// setting or cancel), and says so when asked
+    /// ([`overlong_conversation`]). A `/clear` still works, since its
+    /// `session/new` names no conversation, and the one it opens is held to
+    /// the bound.
+    fn conversation_fits(&self) -> bool {
+        self.state
+            .session_id
+            .as_ref()
+            .is_none_or(|id| id.len() <= MAX_SENT_CONVERSATION_ID)
+    }
+
+    /// Refuse input that would send the run's conversation ID when that ID
+    /// is too long to send ([`Self::conversation_fits`]).
+    fn refuse_overlong_conversation(&self) -> Result<(), String> {
+        if self.conversation_fits() {
+            Ok(())
+        } else {
+            Err(format!(
+                "{}; /clear starts a new conversation once the agent is idle, and Replace \
+                 starts the session over",
+                overlong_conversation()
+            ))
         }
     }
 
@@ -813,6 +932,21 @@ impl AcpDriver {
         self.state.phase = Phase::Opening;
         let call = match &plan.conversation {
             None => Call::NewSession,
+            // The capture and a named start's own check already hold the ID
+            // to this; a plan that does not (one saved by a build without
+            // those checks) would put an unbounded copy in every request.
+            Some(conversation) if conversation.len() > MAX_SENT_CONVERSATION_ID => {
+                self.cannot_continue(
+                    format!(
+                        "its ID is {} bytes, longer than the {MAX_SENT_CONVERSATION_ID} bytes \
+                         Farhelm sends to the agent",
+                        conversation.len()
+                    ),
+                    plan,
+                    out,
+                );
+                return;
+            }
             Some(_) if self.state.resume => Call::ResumeSession,
             Some(_) if self.state.load_session => Call::LoadSession { after_resume: None },
             Some(_) => {
@@ -901,12 +1035,45 @@ impl AcpDriver {
     /// The session is open: record what it advertises, then queue the
     /// launch's settings and initial prompt. `now_ms` dates the initial
     /// prompt's turn when nothing needs applying before it.
+    ///
+    /// A conversation whose ID is past [`MAX_SENT_CONVERSATION_ID`] fails
+    /// the start instead ([`Self::fail`]), before any setting or prompt
+    /// carries it, whether the agent named it in its answer to
+    /// `session/new`, `session/resume` or `session/load`: every later
+    /// request would echo it, unbounded, and Farhelm could not record it
+    /// for Restart either. Prompts held while the session started are
+    /// dropped, each named in a warning, and a load's replay gives the
+    /// carried transcript back, as for any failed load.
     fn opened(&mut self, result: SessionResult, plan: &LaunchPlan, now_ms: u64, out: &mut Effects) {
-        if let Some(id) = result.session_id {
-            self.state.session_id = Some(id);
-        } else if self.state.session_id.is_none() {
-            self.state.session_id = plan.conversation.clone();
+        let conversation = match result.session_id {
+            Some(id) => Some(id),
+            None => self
+                .state
+                .session_id
+                .clone()
+                .or_else(|| plan.conversation.clone()),
+        };
+        if let Some(id) = &conversation
+            && id.len() > MAX_SENT_CONVERSATION_ID
+        {
+            // The load arm marked its replay finished before calling here;
+            // a start that fails puts the carried transcript back instead,
+            // as `abandon_load` does for a load still out.
+            if out.rehydrate == Some(Rehydrate::Done) {
+                out.rehydrate = Some(Rehydrate::Failed);
+            }
+            self.fail(
+                format!(
+                    "The agent opened a conversation whose ID is {} bytes, longer than the \
+                     {MAX_SENT_CONVERSATION_ID} bytes Farhelm sends to the agent, so the session \
+                     did not start and no prompt was sent; Replace starts the session over",
+                    id.len()
+                ),
+                out,
+            );
+            return;
         }
+        self.state.session_id = conversation;
         self.opening_modes(result.modes);
         if let Some(options) = result.config_options {
             self.state.meta.config_options = config_options(&options);
@@ -1060,6 +1227,21 @@ impl AcpDriver {
     /// and no evidence that the agent still asks.
     fn next_startup_step(&mut self, plan: &LaunchPlan, now_ms: u64, out: &mut Effects) {
         if let Phase::Failed { .. } = self.state.phase {
+            return;
+        }
+        // Only a start saved by a build that opened conversations of any
+        // length gets here with one too long to send (`opened` refuses
+        // them now): every step left would carry it, so the start fails as
+        // a new one would.
+        if !self.conversation_fits() {
+            self.fail(
+                format!(
+                    "The session did not finish starting and no further prompt was sent: {}; \
+                     Replace starts the session over",
+                    overlong_conversation()
+                ),
+                out,
+            );
             return;
         }
         if plan.guarded
@@ -1666,7 +1848,17 @@ impl AcpDriver {
     /// Send the queued prompts the agent takes now, oldest first: one when
     /// it takes prompts only between turns (the rest go as each turn ends),
     /// every one when it takes them mid-turn, each ending the turn before.
+    ///
+    /// In a ready run whose conversation ID is too long to send
+    /// ([`Self::conversation_fits`]) none can ever go, so each is dropped
+    /// with a warning naming it instead of waiting in every snapshot for
+    /// good: prompts a restore finds held ([`DirectAgentDriver::on_restored`]),
+    /// and those held for a `/clear` that ends keeping that conversation.
     fn send_queued(&mut self, now_ms: u64, out: &mut Effects) {
+        if self.state.phase == Phase::Ready && !self.conversation_fits() {
+            self.drop_queued(&overlong_conversation(), out);
+            return;
+        }
         while self.takes_prompt_now()
             && let Some(prompt) = self.state.queued.pop_front()
         {
@@ -2285,6 +2477,7 @@ impl DirectAgentDriver for AcpDriver {
                 if let Phase::Failed { .. } = self.state.phase {
                     return Err("the agent's session is not open".to_string());
                 }
+                self.refuse_overlong_conversation()?;
                 // A prompt that waits goes behind the ones already waiting,
                 // so the agent gets them in the order they came.
                 if !self.takes_prompt_now() || !self.state.queued.is_empty() {
@@ -2314,6 +2507,11 @@ impl DirectAgentDriver for AcpDriver {
                 Ok(())
             }
             DirectAgentInput::CancelTurn => {
+                if self.state.turn.is_none() {
+                    return Ok(());
+                }
+                // `session/cancel` names the conversation.
+                self.refuse_overlong_conversation()?;
                 let Some(turn) = self.state.turn.as_mut() else {
                     return Ok(());
                 };
@@ -2376,6 +2574,7 @@ impl DirectAgentDriver for AcpDriver {
                 if self.state.phase != Phase::Ready {
                     return Err("the agent's session is not ready".to_string());
                 }
+                self.refuse_overlong_conversation()?;
                 let offered = self.state.meta.config_options.iter().any(|option| {
                     option.id == option_id && option.choices.iter().any(|choice| choice.id == value)
                 });
@@ -2392,6 +2591,7 @@ impl DirectAgentDriver for AcpDriver {
                 if self.state.phase != Phase::Ready {
                     return Err("the agent's session is not ready".to_string());
                 }
+                self.refuse_overlong_conversation()?;
                 if !self.state.meta.modes.iter().any(|mode| mode.id == mode_id) {
                     return Err("the agent does not offer that mode".to_string());
                 }
@@ -2512,6 +2712,24 @@ impl DirectAgentDriver for AcpDriver {
         }
     }
 
+    fn step_bound(&self) -> StepBound {
+        STEP_BOUND
+    }
+
+    /// A ready run restored with a conversation ID too long to send (saved
+    /// by a build that opened conversations of any length) can deliver
+    /// none of the prompts it holds, so each is dropped now with a warning
+    /// naming it ([`Self::send_queued`]); later input that would send the
+    /// ID is refused ([`Self::refuse_overlong_conversation`]). A restore of
+    /// the state this leaves finds nothing held and says nothing. A start
+    /// or a clear restored mid-way settles its own conversation at its next
+    /// step ([`Self::next_startup_step`], [`Self::new_conversation_opened`]).
+    fn on_restored(&mut self, out: &mut Effects) {
+        if self.state.phase == Phase::Ready && !self.conversation_fits() {
+            self.drop_queued(&overlong_conversation(), out);
+        }
+    }
+
     fn phase(&self) -> DriverPhase {
         match &self.state.phase {
             Phase::NotStarted => DriverPhase::NotStarted,
@@ -2586,6 +2804,43 @@ impl DirectAgentDriver for AcpDriver {
 }
 
 // ---- Mapping ACP onto the stream ------------------------------------------------------
+
+/// Why a run whose saved conversation ID is past [`MAX_SENT_CONVERSATION_ID`]
+/// takes no more work ([`AcpDriver::conversation_fits`]), as its refusals
+/// and its warnings about prompts it cannot send say it.
+fn overlong_conversation() -> String {
+    format!(
+        "this conversation's ID is longer than the {MAX_SENT_CONVERSATION_ID} bytes Farhelm \
+         sends to the agent"
+    )
+}
+
+/// The most characters of a prompt's text [`held_prompt_label`] quotes.
+const HELD_PROMPT_EXCERPT_CHARS: usize = 60;
+
+/// How a warning names a held prompt it says was not delivered: the start
+/// of its text, quoted and escaped (a newline shows as `\n`, a quote as
+/// `\"`), cut at [`HELD_PROMPT_EXCERPT_CHARS`] characters with `…`, and
+/// how many attachments it had. Escaped so that a prompt's own text can
+/// never pass for the rest of the notice; bounded (about ten bytes per
+/// character at worst) so a notice per prompt stays short whatever the
+/// prompts held.
+fn held_prompt_label(prompt: &QueuedPrompt) -> String {
+    let mut excerpt: String = prompt
+        .text
+        .chars()
+        .take(HELD_PROMPT_EXCERPT_CHARS)
+        .flat_map(char::escape_debug)
+        .collect();
+    if prompt.text.chars().nth(HELD_PROMPT_EXCERPT_CHARS).is_some() {
+        excerpt.push('…');
+    }
+    match prompt.attachments.len() {
+        0 => format!("\"{excerpt}\""),
+        1 => format!("\"{excerpt}\", 1 attachment"),
+        count => format!("\"{excerpt}\", {count} attachments"),
+    }
+}
 
 fn parse<T: DeserializeOwned + Default>(value: Value) -> T {
     serde_json::from_value(value).unwrap_or_default()
