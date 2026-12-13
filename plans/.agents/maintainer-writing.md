@@ -19,8 +19,11 @@ terms, per `AGENTS.md`, "Talking to the user", state:
 - what the plan did, and what execution found that the decision did not anticipate;
 - for a question: the question itself, the realistic options with their tradeoffs, and a recommendation.
 
-A PR number may follow as a pointer, never in place of that context. Use `###` or deeper headings in a Blocked question;
-the script refuses `#` and `##`, which would break the plan file's sections.
+A PR number may follow as a pointer, never in place of that context. Spec rule IDs (`R-XXXXX`) follow the same rule:
+they are opaque search handles, never meaningful prose to a human reader. Never open a sentence or bullet with a rule ID
+or phrase a question as if the maintainer knows what an ID stands for; state the product behavior, constraint or
+decision in plain words first, and include an ID only as a parenthetical searchable reference when useful. Use `###` or
+deeper headings in a Blocked question; the script refuses `#` and `##`, which would break the plan file's sections.
 
 Do not raise the mere fact that a database schema version was bumped; the maintainer finds it unimportant (2026-11-08).
 Possible loss of data or state is still worth saying.

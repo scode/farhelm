@@ -176,7 +176,8 @@ that changes GitHub. A failed `path` or `push` stops the flow before that step, 
     the block or notifies the maintainer about it (`plans/AGENTS.md`, "Notifications"). A rule change that needs the
     maintainer (`.agents/spec-compliance-review.md`, "Rules that need the maintainer") and that the plan's
     `## Spec compliance` section and Decisions do not approve is such a decision, whether you or the review found it:
-    block with the rule's ID and current text and the proposed new text, rather than editing the rule or building around
+    block explaining the product impact and the concrete decision needed in plain terms (with the rule's ID only as a
+    searchable reference, its current text, and the proposed new text), rather than editing the rule or building around
     it.
 11. Finishing: when the done criterion holds, do not rebase the stack onto `main@origin`. Leave the careful rebase onto
     `main@origin` to the landing monitor (`plans/.agents/landing.md`, "A landing round", step 2), so every finished plan
