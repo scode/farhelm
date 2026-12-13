@@ -8,7 +8,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 7c1e4d] `queued-prompt-delivery.md` — Deliver waiting prompts to the intended run (after `safe-session-replacement.md`)
 - [pending] `slash-command-selection.md` — Run only the command the user chose (after `permission-request-integrity.md`)
 - [pending] `prompt-history-drafts.md` — Restore commands, drafts and uploads correctly (after `slash-command-selection.md`)
-- [pending] `acp-viewer-step-order.md` — Keep ACP prompt echo and turn-start adjacent on the viewer stream
+- [in-flight 4f141d] `acp-viewer-step-order.md` — Keep ACP prompt echo and turn-start adjacent on the viewer stream
 - [pending] `reply-file-path-links.md` — Fix unclickable file paths and explain over-100 MB files on hover
 - [pending] `codex-profile-launches.md` — Move Codex launches off the deprecated `-c` flag
 - [pending] `acp-supervisor-prompt-queue.md` — Move ACP prompt queueing into a single supervisor queue (after `acp-viewer-step-order.md`, `queued-prompt-delivery.md`, `clear-and-restart.md`)
