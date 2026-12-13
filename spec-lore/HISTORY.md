@@ -366,6 +366,12 @@ retired: R-CVE73
   had named only the YOLO, host and trash exclusions; the environment Delete was never mentioned, and the open-tabs
   exception added a second gap; source: the maintainer's planning answers of 2026-12-13 for the
   `docs-and-comment-cleanup` plan (triage outcome `trailing-skip-confirmations-help-omits-open-tabs.md`).
+- 2026-12-13 (R-MSEN9, R-SBZ3E): aligned both rules with shipped behavior. R-MSEN9 now names hangup-ignoring survivors
+  after an ended session (`CONTRACT/process-cleanup.md`, R-M5PQW) alongside R-A4QZ1 as an exception, since both terminal
+  and direct-agent sessions read as ended while such a survivor runs and reap it on Stop or Delete. R-SBZ3E now notes
+  that Restart settles stray earlier launches before its final consent check (`R-BB0YW`), so a late consent refusal
+  leaves only what that settle did to earlier launches; source: maintainer review of the `agent-run-cleanup` plan,
+  2026-12-13.
 
 ## Keyboard focus rulebook
 
