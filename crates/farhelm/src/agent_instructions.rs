@@ -180,10 +180,13 @@ fn render(agent: &Command) -> String {
          commands without asking. A wrapper from a named template is already user-approved.\n\
          Do not put secrets in a wrapper: its words appear in process listings and templates.\n\
          Guarded permissions select the agent's automatic safety mode. It can still refuse an action or ask the user.\n\
-         New Guarded Codex launches request workspace-write, on-request approval and automatic\n\
-         review of eligible actions. This overrides a personal preference for manual review and\n\
-         can use extra model calls. Managed policy can restrict review. Plain restart reuses the\n\
-         saved command. For current flags, use create, or use spawn without --inherit-agent.\n\
+         New Guarded Codex launches use --approve-for-me: automatic review of approval requests\n\
+         in the workspace-write sandbox, for the conversation the launch opens. Farhelm puts the\n\
+         same settings in the session's Codex profile for later conversations, where a trusted\n\
+         project's own Codex settings can override them. Guarded overrides a personal preference\n\
+         for manual review and can use extra model calls. Managed policy can restrict review.\n\
+         Plain restart reuses the saved command. For current flags, use create, or use spawn\n\
+         without --inherit-agent.\n\
          Grok Build 2.x uses auto-review for Guarded and skips approval checks for YOLO.\n\
          Claude uses auto mode, Muse uses its auto-review profile,\n\
          Antigravity requests its auto mode (its default mode where auto mode is unavailable), and\n\

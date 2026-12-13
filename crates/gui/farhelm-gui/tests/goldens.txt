@@ -14,8 +14,8 @@ linux/approval-shell-template--dark.png e87bb2e40a19fab09c74fdb1bea82b8201bf2e4d
 linux/approval-shell-template--light.png 345b7882034e48cac47eaa20bd7c4372eb3fc32c
 linux/approval-template-unavailable-permission--dark.png 58635134d769d3a9a733bb81d3487d31ce0f03e7
 linux/approval-template-unavailable-permission--light.png 4e8cdaec8f39e82ec9736b38deebe446a4404a7d
-linux/approval-yolo-actions--dark.png ef1d7ea10dac4302d0fd4a16c903c3e84e0ee949
-linux/approval-yolo-actions--light.png 3e3f6268a02b58dfa826e1f0c556e20da0cf1cc7
+linux/approval-yolo-actions--dark.png 322af94b839269296cb8bc0bd713bac22268b5eb
+linux/approval-yolo-actions--light.png 0aba271900d93d76217af2ba6944baa092d0023c
 linux/attention-cue-flash--dark.png 2f4dc627b20f1f9378f6f55bc8ed3b216bb6c6d1
 linux/attention-cue-flash--light.png 535cf23653405c3303f423ef3d926779a52b75c0
 linux/attention-cue-flight--dark.png 60665294fa1a15be4aa4c921d4ab412f63d091dd
@@ -328,8 +328,8 @@ linux/session-details-copy-warning--dark.png 747274a067fb5632032cc0aa4b719c74029
 linux/session-details-copy-warning--light.png e3b6157e59bc6799ee2a0af27602023f73b38461
 linux/session-environment-unavailable--dark.png 138d37f146acad25d67be8304fb5ca3c32e2f18d
 linux/session-environment-unavailable--light.png 181290e2cadd797e36bf15f7aa9aaf0ddc066dc5
-linux/session-flag-agent-trust-hints--dark.png 536a781ac6c47f86ad17633d6df0407956392f89
-linux/session-flag-agent-trust-hints--light.png cdc8594ee44b4ffc577fa93e1c46b2d91ce8ef5c
+linux/session-flag-agent-trust-hints--dark.png 6d0b522410d39ddd79c7b880ac7c303f935f2963
+linux/session-flag-agent-trust-hints--light.png 97d187af7fdd3649072f35bc95855da30e228b94
 linux/session-hook-setup-hint--dark.png f84d39ba519ebb6fc0bb95d169fbf2b13e6d7b43
 linux/session-hook-setup-hint--light.png 22a5eeade8659a735cda2133f23ec0af678c8ed8
 linux/session-interrupted-card--dark.png c1b53c9a163ea77b59383e2e2440bf68eb544772
@@ -382,8 +382,8 @@ linux/settings-checkouts-edited--dark.png 087389c2ac67298477b8ed4294782157fb9e40
 linux/settings-checkouts-edited--light.png 33dd5ff74778c719057f8c97ff950ed7180c8661
 linux/settings-claude--dark.png 1c13f5c935ddca981006fe9eff1f130adbdaecd7
 linux/settings-claude--light.png dbd044d75b6f452cc5f63a030e361563721ee1f6
-linux/settings-codex--dark.png 5c9f88f42b0727191eef3406131c8485e8ad71c9
-linux/settings-codex--light.png e6212201d4247c0fa99cafa08afa8d78f09e2cf2
+linux/settings-codex--dark.png 76e4eafddd6403a72f066cbc0d901540b2ad54d0
+linux/settings-codex--light.png f722bf513721ea72139fa37657eedf152ccbd67e
 linux/settings-containers--dark.png 3c0e85cb1e08cf73e5158be65b67548cf732cff7
 linux/settings-containers--light.png 312d8106c710c7c53e286172f84f0033b69369ad
 linux/settings-containers-question--dark.png 1829560aa46b933395d57d9409e2cd370b0c2ef3

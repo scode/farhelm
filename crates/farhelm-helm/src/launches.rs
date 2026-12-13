@@ -548,10 +548,12 @@ pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, Strin
     }
     if let Some(effort) = &selection.effort {
         match selection.harness {
-            LaunchHarness::Codex => argv.extend([
-                "-c".to_string(),
-                format!("model_reasoning_effort={}", effort.as_cli_arg()),
-            ]),
+            // Codex has no effort flag, and the `-c model_reasoning_effort=`
+            // override earlier helms compiled here is deprecated. The effort
+            // stays in the selection, and the supervisor writes it into the
+            // launch's per-session profile (R-46AQ9), which needs a supervisor
+            // at protocol 106 or later (R-AM8G7).
+            LaunchHarness::Codex => {}
             LaunchHarness::Claude | LaunchHarness::Antigravity => {
                 argv.extend(["--effort".to_string(), effort.as_cli_arg().to_string()])
             }
@@ -728,8 +730,30 @@ fn validate_custom_options(harness: LaunchHarness, words: &[String]) -> Result<(
                 );
             }
         }
-        LaunchHarness::Codex
-        | LaunchHarness::Claude
+        LaunchHarness::Codex => {
+            // Farhelm names its own per-session profile with `--profile`
+            // (R-46AQ9). Codex 0.177.1 refuses a second `--profile` outright
+            // ("cannot be used multiple times"), so a user's would fail every
+            // launch that carries Farhelm's. Codex's parser accepts `-p NAME`,
+            // `-pNAME`, `-p=NAME`, `--profile NAME` and `--profile=NAME`;
+            // these two prefixes cover all of them. Words after `--` are
+            // operands, as for Grok Build above.
+            if words
+                .iter()
+                .take_while(|word| word.as_str() != "--")
+                .any(|word| {
+                    word.split('=').next() == Some("--profile")
+                        || (word.starts_with("-p") && !word.starts_with("--"))
+                })
+            {
+                return Err(
+                    "Remove any -p or --profile option from Custom permission flags. \
+                     Farhelm uses --profile itself to pass Codex its per-session settings."
+                        .into(),
+                );
+            }
+        }
+        LaunchHarness::Claude
         | LaunchHarness::Muse
         | LaunchHarness::Cursor
         | LaunchHarness::OpenCode
@@ -893,7 +917,8 @@ pub(crate) fn workspace_trust_pins_approval_cwd(harness: LaunchHarness) -> bool 
     }
 }
 
-/// Recognized Custom trust options suppress Farhelm's own trust argument.
+/// Recognized Custom trust options suppress Farhelm's own trust override
+/// (a flag, or for Codex the trust its per-session profile would carry).
 /// This best-effort check looks only at option words before a bare `--`.
 #[warn(clippy::wildcard_enum_match_arm)]
 pub(crate) fn workspace_trust_blocked_by_selection(selection: &LaunchSelection) -> bool {
@@ -938,12 +963,15 @@ pub(crate) fn workspace_trust_blocked_by_selection(selection: &LaunchSelection) 
 }
 
 /// Codex can set trust through a dotted key or a table assignment containing
-/// that key. Farhelm's own override replaces the whole projects table.
+/// that key. Such a Custom flag is the user's own trust choice, and Farhelm
+/// then adds no trust of its own (R-6CA7Y). (A user's `-c` word ranks above
+/// the per-session profile Farhelm's trust now travels in, so this is no
+/// longer about one setting replacing the other.)
 ///
 /// Any `projects.<key>` assigned an inline table counts as an override, whatever
 /// the key looks like: a project key is usually a quoted path, and a path such as
 /// `"/src/github.com/o/r"` holds dots of its own, so splitting the key at its last
-/// dot would miss the user's table and let Farhelm's trust replace it.
+/// dot would miss the user's table and add Farhelm's trust beside it.
 fn codex_project_trust_assignment(assignment: &str) -> bool {
     let Some((key, value)) = assignment.split_once('=') else {
         return false;
@@ -998,26 +1026,20 @@ fn custom_positional_tail_len(selection: &LaunchSelection) -> usize {
     }
 }
 
-/// Compiler-owned trust words, independent of tool permissions. Codex's
-/// directory marker waits for the supervisor to resolve the final cwd.
+/// Compiler-owned trust words, independent of tool permissions.
 /// False remains supported because stored launches must still recompose.
+///
+/// Codex has none: its trust stays in the selection, and the supervisor
+/// writes it into the launch's per-session profile for the directory it
+/// resolves on the target host (R-46AQ9). The words an earlier helm compiled
+/// for Codex are [`legacy_workspace_trust_arguments`].
 #[warn(clippy::wildcard_enum_match_arm)]
 fn workspace_trust_arguments(
     harness: LaunchHarness,
     trust: Option<bool>,
 ) -> &'static [&'static str] {
     match harness {
-        LaunchHarness::Codex => match trust {
-            Some(true) => &[
-                "-c",
-                farhelm_proto::session_launch::CODEX_TRUSTED_CWD_PLACEHOLDER,
-            ],
-            Some(false) => &[
-                "-c",
-                farhelm_proto::session_launch::CODEX_UNTRUSTED_CWD_PLACEHOLDER,
-            ],
-            None => &[],
-        },
+        LaunchHarness::Codex => &[],
         LaunchHarness::Muse => match trust {
             Some(true) => &["--trust-workspace"],
             Some(false) | None => &[],
@@ -1048,6 +1070,50 @@ fn workspace_trust_arguments(
     }
 }
 
+/// The trust words an earlier helm compiled that today's compiler no longer
+/// does, which a stored launch may still carry at its trust boundary, or
+/// `None` where nothing changed.
+///
+/// Codex launches composed before protocol 106 carry `-c` with a whole-word
+/// `{codex:trusted-cwd}` or `{codex:untrusted-cwd}` marker, which the
+/// supervisor still fills (R-B4ZCE). [`with_workspace_trust`] recognizes them
+/// only to remove them when a copy's trust changes: a `-c` override outranks
+/// the per-session profile, so a marker left in place would keep handing Codex
+/// the old answer over the new one. Nothing composes them anew.
+#[warn(clippy::wildcard_enum_match_arm)]
+fn legacy_workspace_trust_arguments(
+    harness: LaunchHarness,
+    trust: Option<bool>,
+) -> Option<&'static [&'static str]> {
+    match harness {
+        LaunchHarness::Codex => match trust {
+            Some(true) => Some(&[
+                "-c",
+                farhelm_proto::session_launch::CODEX_TRUSTED_CWD_PLACEHOLDER,
+            ]),
+            Some(false) => Some(&[
+                "-c",
+                farhelm_proto::session_launch::CODEX_UNTRUSTED_CWD_PLACEHOLDER,
+            ]),
+            None => None,
+        },
+        LaunchHarness::Claude
+        | LaunchHarness::AntigravityAcp
+        | LaunchHarness::Antigravity
+        | LaunchHarness::Cursor
+        | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
+        | LaunchHarness::Goose
+        | LaunchHarness::Muse
+        | LaunchHarness::OpenCode
+        | LaunchHarness::Omp
+        | LaunchHarness::Pi
+        | LaunchHarness::Bash
+        | LaunchHarness::Zsh
+        | LaunchHarness::Custom => None,
+    }
+}
+
 /// Replace only a stored agent launch's compiler-owned trust segment.
 ///
 /// Clones and inherited spawns keep the source's other words, including
@@ -1057,6 +1123,15 @@ fn workspace_trust_arguments(
 /// selector ahead of that tail, but its trust segment stays at the same
 /// index. Older saved launches can also have the selector after the tail.
 /// Checking the shared boundary keeps user-authored words out of the edit.
+///
+/// A Codex launch composed before protocol 106 still carries its trust as
+/// `-c {codex:trusted-cwd}` or `-c {codex:untrusted-cwd}` there. Changing its
+/// trust removes that segment and adds nothing, so the new choice reaches
+/// Codex only through the supervisor's per-session profile; left in place,
+/// the old `-c` marker would outrank the profile and keep the old answer. Its
+/// other `-c` words, such as a reasoning effort, stay: they repeat the value
+/// the selection still records, which the profile carries too.
+///
 /// Callers must check the original launch against the agent YOLO guard first:
 /// rewriting a copy must never erase the evidence that a source was forged.
 pub(crate) fn with_workspace_trust(
@@ -1085,15 +1160,34 @@ pub(crate) fn with_workspace_trust(
         .len()
         .checked_sub(custom_positional_tail_len(selection))
         .ok_or("the stored launch has no workspace-trust boundary")?;
-    let trust_start = trust_end
-        .checked_sub(old_words.len())
-        .filter(|&index| {
+    const MISMATCH: &str =
+        "the stored launch's workspace-trust segment does not match its selection";
+    // Where `words` would start if they end exactly at the trust boundary.
+    let segment_start = |words: &[&str]| {
+        trust_end.checked_sub(words.len()).filter(|&index| {
             old_prefix[index..trust_end]
                 .iter()
                 .map(String::as_str)
-                .eq(old_words.iter().copied())
+                .eq(words.iter().copied())
         })
-        .ok_or("the stored launch's workspace-trust segment does not match its selection")?;
+    };
+    // An earlier helm's words for the recorded choice are replaced like
+    // today's, which removes them for Codex (R-Q3STY). Its words for the
+    // other choice mean the command and the selection disagree; the empty
+    // segment today's Codex compiles would otherwise match and keep them.
+    let legacy = |trust| legacy_workspace_trust_arguments(selection.harness, trust);
+    let trust_start = match legacy(selection.workspace_trust).and_then(segment_start) {
+        Some(start) => start,
+        None if [Some(true), Some(false)]
+            .into_iter()
+            .filter(|&other| other != selection.workspace_trust)
+            .filter_map(legacy)
+            .any(|words| segment_start(words).is_some()) =>
+        {
+            return Err(MISMATCH.into());
+        }
+        None => segment_start(old_words).ok_or(MISMATCH)?,
+    };
     if let Some(resume) = resume {
         if !resume.starts_with(old_prefix) {
             // A new delimited resume inserts exactly its selector between the
@@ -2138,6 +2232,19 @@ mod tests {
         }
     }
 
+    /// The trust words a saved launch carries for `trust` when an earlier helm
+    /// composed it. Codex's are the `-c` markers helms before protocol 106
+    /// compiled, written out here because no production code composes them any
+    /// more; every other harness still composes the same words today.
+    fn historical_trust_words(harness: LaunchHarness, trust: Option<bool>) -> Vec<String> {
+        let words: &[&str] = match (harness, trust) {
+            (LaunchHarness::Codex, Some(true)) => &["-c", "{codex:trusted-cwd}"],
+            (LaunchHarness::Codex, Some(false)) => &["-c", "{codex:untrusted-cwd}"],
+            _ => super::workspace_trust_arguments(harness, trust),
+        };
+        words.iter().map(|word| (*word).to_string()).collect()
+    }
+
     /// A trust-looking operand, unrelated config assignment or inactive Custom
     /// field must still leave the destination's automatic trust policy in effect.
     #[test]
@@ -2375,7 +2482,7 @@ mod tests {
     fn request_defaults_compile_to_guarded_flags() {
         assert_eq!(
             compile(selection(LaunchHarness::Codex)).unwrap().invocation,
-            r#"codex -a on-request -s workspace-write -c 'approvals_reviewer="auto_review"'"#
+            "codex --approve-for-me"
         );
         assert_eq!(
             compile(selection(LaunchHarness::Claude))
@@ -2406,14 +2513,7 @@ mod tests {
             ),
             (
                 LaunchHarness::Codex,
-                vec![
-                    "-a",
-                    "on-request",
-                    "-s",
-                    "workspace-write",
-                    "-c",
-                    r#"approvals_reviewer="auto_review""#,
-                ],
+                vec!["--approve-for-me"],
                 Some("resume"),
             ),
             (
@@ -2482,17 +2582,14 @@ mod tests {
             container: None,
             workspace_trust: None,
         };
+        // Codex's effort stays in the selection for the supervisor's
+        // per-session profile; its command line carries no `-c`.
+        let compiled = compile(codex).unwrap();
         assert_eq!(
-            shell_words::split(&compile(codex).unwrap().invocation).unwrap(),
-            [
-                "codex",
-                "-m",
-                "gpt-6.2-sol",
-                "-c",
-                "model_reasoning_effort=high",
-                "--yolo"
-            ]
+            shell_words::split(&compiled.invocation).unwrap(),
+            ["codex", "-m", "gpt-6.2-sol", "--yolo"]
         );
+        assert_eq!(compiled.selection.effort, Some(LaunchEffort::High.into()));
 
         let claude = LaunchSelection {
             custom_agent: None,
@@ -3659,41 +3756,23 @@ mod tests {
             assert_eq!(compiled.selection.permissions, harness.omitted_permission());
         }
 
-        // Codex uses -c for effort, approval review and project trust. All
-        // three must reach the same process, including on resume.
-        for (trust, marker) in [
-            (
-                true,
-                farhelm_proto::session_launch::CODEX_TRUSTED_CWD_PLACEHOLDER,
-            ),
-            (
-                false,
-                farhelm_proto::session_launch::CODEX_UNTRUSTED_CWD_PLACEHOLDER,
-            ),
-        ] {
+        // Codex's effort and trust reach the process through the
+        // supervisor's per-session profile, which reads them from the
+        // selection; neither start nor resume carries a `-c` for them, so
+        // no command line names the same setting a second time.
+        for trust in [true, false] {
             let mut choice = selection(LaunchHarness::Codex);
             choice.effort = Some(LaunchEffort::High.into());
             choice.workspace_trust = Some(trust);
             let compiled = compile(choice).unwrap();
             let argv = shell_words::split(&compiled.invocation).unwrap();
             assert_eq!(compiled.selection.workspace_trust, Some(trust));
+            assert_eq!(compiled.selection.effort, Some(LaunchEffort::High.into()));
             assert_eq!(
                 compiled.selection.permissions,
                 Some(LaunchPermission::Guarded)
             );
-            let expected = [
-                "codex",
-                "-c",
-                "model_reasoning_effort=high",
-                "-a",
-                "on-request",
-                "-s",
-                "workspace-write",
-                "-c",
-                r#"approvals_reviewer="auto_review""#,
-                "-c",
-                marker,
-            ];
+            let expected = ["codex", "--approve-for-me"];
             assert_eq!(argv, expected);
             assert_eq!(
                 compiled.resume_template.unwrap(),
@@ -3757,11 +3836,7 @@ mod tests {
                 "old-value".into(),
             ];
             let nontrust_prefix = prefix.clone();
-            prefix.extend(
-                super::workspace_trust_arguments(harness, Some(true))
-                    .iter()
-                    .map(|word| (*word).to_string()),
-            );
+            prefix.extend(historical_trust_words(harness, Some(true)));
             let mut start = prefix.clone();
             start.push(FARHELM_ARGS_PLACEHOLDER.into());
             let suffix = vec![
@@ -3845,11 +3920,7 @@ mod tests {
             for previous in [None, Some(false), Some(true)] {
                 let mut original: Vec<String> =
                     base.iter().map(|word| (*word).to_string()).collect();
-                original.extend(
-                    super::workspace_trust_arguments(harness, previous)
-                        .iter()
-                        .map(|word| (*word).to_string()),
-                );
+                original.extend(historical_trust_words(harness, previous));
                 let mut old_resume = original.clone();
                 old_resume.extend(suffix.iter().map(|word| (*word).to_string()));
                 let selection = LaunchSelection {
@@ -3890,11 +3961,17 @@ mod tests {
                     assert_eq!(selection.workspace_trust, next);
                     let mut expected: Vec<String> =
                         base.iter().map(|word| (*word).to_string()).collect();
-                    expected.extend(
-                        super::workspace_trust_arguments(harness, next)
-                            .iter()
-                            .map(|word| (*word).to_string()),
-                    );
+                    // An unchanged choice leaves the saved words alone, an
+                    // earlier helm's Codex marker included.
+                    if next == previous {
+                        expected.extend(historical_trust_words(harness, previous));
+                    } else {
+                        expected.extend(
+                            super::workspace_trust_arguments(harness, next)
+                                .iter()
+                                .map(|word| (*word).to_string()),
+                        );
+                    }
                     let mut expected_resume = expected.clone();
                     expected.push(FARHELM_ARGS_PLACEHOLDER.into());
                     expected_resume.extend(suffix.iter().map(|word| (*word).to_string()));
@@ -3944,6 +4021,12 @@ mod tests {
     /// A source whose selected trust does not occupy the compiler boundary
     /// cannot be repaired by guessing. Rejecting the edit preserves the
     /// original-source YOLO proof instead of laundering arbitrary argv.
+    ///
+    /// Spec: the edit is refused when the start command lacks its final
+    /// Farhelm marker, when a flag-based harness's trust words are not at the
+    /// boundary, when a saved Codex command carries an earlier helm's marker
+    /// for a different choice than its selection records, and when the resume
+    /// command does not share the start command's boundary.
     #[test]
     fn stored_trust_replacement_refuses_unrecognized_boundaries() {
         let mut choice = selection(LaunchHarness::Codex);
@@ -3962,18 +4045,195 @@ mod tests {
         };
         start.pop();
         assert!(super::with_workspace_trust(missing_marker, None).is_err());
-        let mut wrong_trust = source.clone();
+
+        let mut muse = selection(LaunchHarness::Muse);
+        muse.workspace_trust = Some(true);
+        let mut wrong_trust = super::compile(muse).unwrap();
         let SessionLaunch::Agent { start, .. } = &mut wrong_trust else {
             panic!("agent")
         };
         let index = start.len() - 2;
+        assert_eq!(
+            start[index], "--trust-workspace",
+            "premise: Muse's trust flag"
+        );
         start[index] = "unrecognized-trust-word".into();
         assert!(super::with_workspace_trust(wrong_trust, None).is_err());
+
+        // Codex compiles no trust words today, so only an earlier helm's
+        // marker can sit at its boundary, and only for the recorded choice.
+        for (recorded, carried) in [
+            (Some(true), Some(false)),
+            (Some(false), Some(true)),
+            (None, Some(true)),
+        ] {
+            let mut choice = selection(LaunchHarness::Codex);
+            choice.workspace_trust = recorded;
+            let mut prefix = vec!["codex".to_string()];
+            prefix.extend(historical_trust_words(LaunchHarness::Codex, carried));
+            let mut start = prefix.clone();
+            start.push(FARHELM_ARGS_PLACEHOLDER.into());
+            let mut resume = prefix;
+            resume.extend(
+                ["resume", CONVERSATION_PLACEHOLDER, FARHELM_ARGS_PLACEHOLDER].map(str::to_string),
+            );
+            let mismatched = SessionLaunch::Agent {
+                custom_reporting: None,
+                selection: choice,
+                start,
+                resume: Some(resume),
+            };
+            for next in [None, Some(true), Some(false)] {
+                if next != recorded {
+                    assert!(
+                        super::with_workspace_trust(mismatched.clone(), next).is_err(),
+                        "{recorded:?} recorded, {carried:?} carried, to {next:?}"
+                    );
+                }
+            }
+        }
+
         let mut wrong_resume = source;
         let SessionLaunch::Agent { resume, .. } = &mut wrong_resume else {
             panic!("agent")
         };
         resume.as_mut().unwrap()[0] = "another-program".into();
         assert!(super::with_workspace_trust(wrong_resume, None).is_err());
+    }
+
+    /// Why: a Codex launch saved before protocol 106 carries its trust as
+    /// `-c {codex:trusted-cwd}` (or untrusted) and its effort as
+    /// `-c model_reasoning_effort=...`, beside the old Guarded flags. Codex
+    /// deprecated `-c`, and an agent's clone or inherited spawn of such a
+    /// launch re-resolves trust. The supervisor puts the new choice in the
+    /// launch's per-session profile, but a `-c` override outranks the profile,
+    /// so an old marker left in place would keep handing Codex the old answer.
+    ///
+    /// Spec: changing such a launch's trust removes the marker from both
+    /// commands, adds no trust words, records the new choice in the
+    /// selection, and keeps every other saved word (effort, the old Guarded
+    /// flags, the resume selector); an unchanged choice leaves the launch
+    /// exactly as saved.
+    #[test]
+    fn stored_trust_replacement_strips_an_earlier_helms_codex_markers() {
+        let nontrust: Vec<String> = [
+            "codex",
+            "-c",
+            "model_reasoning_effort=high",
+            "-a",
+            "on-request",
+            "-s",
+            "workspace-write",
+            "-c",
+            r#"approvals_reviewer="auto_review""#,
+        ]
+        .map(str::to_string)
+        .to_vec();
+        let resume_suffix =
+            ["resume", CONVERSATION_PLACEHOLDER, FARHELM_ARGS_PLACEHOLDER].map(str::to_string);
+        for previous in [Some(true), Some(false)] {
+            let mut choice = selection(LaunchHarness::Codex);
+            choice.permissions = Some(LaunchPermission::Guarded);
+            choice.effort = Some(LaunchEffort::High.into());
+            choice.workspace_trust = previous;
+            let mut prefix = nontrust.clone();
+            prefix.extend(historical_trust_words(LaunchHarness::Codex, previous));
+            let mut start = prefix.clone();
+            start.push(FARHELM_ARGS_PLACEHOLDER.into());
+            let mut resume = prefix;
+            resume.extend(resume_suffix.clone());
+            let saved = SessionLaunch::Agent {
+                custom_reporting: None,
+                selection: choice.clone(),
+                start,
+                resume: Some(resume),
+            };
+            assert_eq!(
+                super::with_workspace_trust(saved.clone(), previous).unwrap(),
+                saved,
+                "{previous:?} unchanged"
+            );
+            for next in [None, Some(true), Some(false)] {
+                if next == previous {
+                    continue;
+                }
+                let SessionLaunch::Agent {
+                    selection,
+                    start,
+                    resume,
+                    ..
+                } = super::with_workspace_trust(saved.clone(), next).unwrap()
+                else {
+                    panic!("agent")
+                };
+                assert_eq!(selection.workspace_trust, next);
+                assert_eq!(
+                    selection,
+                    LaunchSelection {
+                        workspace_trust: next,
+                        ..choice.clone()
+                    }
+                );
+                let mut expected_start = nontrust.clone();
+                expected_start.push(FARHELM_ARGS_PLACEHOLDER.into());
+                assert_eq!(start, expected_start, "{previous:?} to {next:?}");
+                let mut expected_resume = nontrust.clone();
+                expected_resume.extend(resume_suffix.clone());
+                assert_eq!(resume, Some(expected_resume), "{previous:?} to {next:?}");
+            }
+        }
+    }
+
+    /// Why: Farhelm passes Codex its per-session settings with
+    /// `--profile <name>` (R-46AQ9), and Codex 0.177.1 refuses a second
+    /// `--profile`, so a user's own profile option in Custom flags would make
+    /// every such launch fail at start, after the session was created.
+    ///
+    /// Spec (R-QTED7): Codex Custom flags holding `-p` or `--profile` in any
+    /// spelling the CLI accepts (separate value, `-pVALUE`, `-p=VALUE`,
+    /// `--profile=VALUE`) before a bare `--` are refused with a message that
+    /// says Farhelm uses `--profile` itself; the same words compile after
+    /// `--`, in a wrapper prefix, and on another harness.
+    #[test]
+    fn codex_custom_flags_refuse_a_profile_option_before_the_delimiter() {
+        let spellings: [&[&str]; 6] = [
+            &["-p", "mine"],
+            &["-pmine"],
+            &["-p=mine"],
+            &["--profile", "mine"],
+            &["--profile=mine"],
+            &["-s", "read-only", "--profile", "mine"],
+        ];
+        for words in spellings {
+            let words: Vec<String> = words.iter().map(|word| (*word).to_string()).collect();
+            let mut choice = selection(LaunchHarness::Codex);
+            choice.permissions = Some(LaunchPermission::Custom);
+            choice.permission_flags = Some(words.clone());
+            let error = super::compile(choice.clone()).unwrap_err();
+            assert!(
+                error.contains("Farhelm uses --profile itself"),
+                "{words:?}: {error}"
+            );
+
+            let mut other = choice.clone();
+            other.harness = LaunchHarness::Muse;
+            super::compile(other).expect("the profile option is reserved only on Codex");
+
+            let mut delimited = vec!["-s".to_string(), "read-only".into(), "--".into()];
+            delimited.extend(words.iter().cloned());
+            choice.permission_flags = Some(delimited.clone());
+            choice.wrapper_prefix = Some(words.clone());
+            // Only that these compile: where `{farhelm_args}` lands relative
+            // to a user's `--` is a separate, pre-existing question (Codex
+            // takes no positional tail here), which this test does not pin.
+            super::compile(choice).expect("operands and wrapper words are not scanned");
+        }
+        for harmless in [&["--sandbox", "read-only"][..], &["--search"][..]] {
+            let mut choice = selection(LaunchHarness::Codex);
+            choice.permissions = Some(LaunchPermission::Custom);
+            choice.permission_flags =
+                Some(harmless.iter().map(|word| (*word).to_string()).collect());
+            super::compile(choice).expect("other options are the user's");
+        }
     }
 }

@@ -47,11 +47,13 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   sandbox or asking); YOLO means no such check.
 - R-53A55: Guarded is the default permission for every agent type that supports it when none is chosen; this does not
   change when defaults apply or override a remembered choice.
-- R-ANTM3: Guarded compiles to a per-harness flag set or a protocol mode (list in detail), and every supported resume
-  keeps it.
+- R-ANTM3: Guarded compiles to a per-harness flag set or a protocol mode, plus for Codex Guarded's settings in its
+  per-session profile (list and Codex's exceptions in detail), and every supported resume keeps it.
 - R-BFYED: Pi, OpenCode and Goose default to YOLO.
 - R-QTED7: Custom (for Claude, Antigravity (TUI), Codex, Grok, Muse and OMP) takes user permission flags, split into
-  literal previewed words with no expansion. Empty lists and incomplete quotes are refused.
+  literal previewed words with no expansion. Empty lists and incomplete quotes are refused, and so are harness-reserved
+  option words before a bare `--` (`--leader`/`--no-leader` on Grok, `-p`/`--profile` in any spelling on Codex), with a
+  clear message.
 - R-RRFDG: Farhelm neither checks Custom flags' effect nor infers a safety mode; every Custom session counts as YOLO,
   and the user keeps the flags limited to permissions.
 - R-P2C21: Custom words persist in templates and recent setups, are editable in Clone/Replace with/Restart with (except
@@ -148,7 +150,7 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   Code, Codex, Muse, Pi or Antigravity (TUI) support it.
 - R-DAWVX: Local hosts, SSH hosts and persistent hosts created with Add host follow Settings for workspace trust.
 - R-6CA7Y: For launches with Custom permission flags, Farhelm best-effort detects trust overrides and then skips its own
-  trust argument (known gap in detail).
+  per-launch trust override (Antigravity (TUI)'s CLI flag, the per-session profile for Codex; known gap in detail).
 - R-JRBR8: Plain Restart and Replace answers that reuse the saved command keep the stored trust choice; Replace as
   guarded instead uses Replace with's policy.
 - R-Q301Y: An accepted fresh-checkout retry keeps its original trust choice; an ordinary keyed retry whose resolved
@@ -270,13 +272,25 @@ test:crates/farhelm-helm/src/launches.rs::request_defaults_compile_to_guarded_fl
 
 ### R-ANTM3: Guarded flags per harness
 
-Claude uses `--permission-mode auto`, Grok uses the unified CLI's Guarded flags (R-1HHAJ), Codex
-`-a on-request -s workspace-write -c approvals_reviewer="auto_review"`, Muse `--permission-profile :auto-review`,
-Antigravity (TUI) `--mode auto`, and OMP `--approval-mode write`. Antigravity (ACP)'s Guarded is a protocol mode the
-supervisor sets once the agent starts, with no flag (R-X38P6).
+Claude uses `--permission-mode auto`, Grok uses the unified CLI's Guarded flags (R-1HHAJ), Codex `--approve-for-me` plus
+Guarded's settings in its per-session profile (below), Muse `--permission-profile :auto-review`, Antigravity (TUI)
+`--mode auto`, and OMP `--approval-mode write`. Antigravity (ACP)'s Guarded is a protocol mode the supervisor sets once
+the agent starts, with no flag (R-X38P6).
+
+Codex's `--approve-for-me` applies only to the conversation the launch opens or resumes. A Guarded Codex launch's
+per-session profile (R-T7RS3) therefore also carries on-request approvals, the workspace-write sandbox and Codex's
+automatic reviewer, so a later conversation in the same Codex process (`/new`, `/clear`) stays Guarded too, except where
+a trusted project's own `<project>/.codex/config.toml` overrides the profile or Codex reads a home the profile did not
+go to (both in R-T7RS3). A launch saved before `--approve-for-me` keeps its old Guarded flags, which hold for the whole
+process: `-a on-request -s workspace-write`, which the newest of them follow with `-c approvals_reviewer="auto_review"`,
+the same settings as the profile. Where the reviewer flag is missing, the profile gives the launch Codex's automatic
+reviewer from its next Restart or Replace, so the reviewer approves eligible actions Codex would otherwise ask the user
+about (the maintainer's call, `spec-lore/HISTORY.md`).
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::request_defaults_compile_to_guarded_flags,
-test:crates/farhelm-helm/src/launches.rs::guarded_modes_pin_fresh_and_resume_argv
+test:crates/farhelm-helm/src/launches.rs::guarded_modes_pin_fresh_and_resume_argv,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_guarded_profile_carries_exactly_its_three_settings,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::only_a_guarded_codex_selection_carries_guarded_settings
 
 ### R-BFYED: The harnesses that default to YOLO
 
@@ -291,8 +305,14 @@ Custom is offered for Claude, Antigravity (TUI), Codex, Grok, Muse and OMP. The 
 of Farhelm's own. The launcher splits quotes and escapes into literal words and previews those words. It evaluates no
 expansions.
 
+A harness-reserved flag is one Farhelm passes that harness itself: Grok's `--leader` and `--no-leader` in any spelling,
+and Codex's `-p` and `--profile` with the value separate or joined (`-pVALUE`, `--profile=VALUE`). Only option words
+before a bare `--` count; the message says Farhelm supplies the flag.
+
 enforced_by: test:crates/farhelm-proto/src/launch.rs::custom_flags_preserve_literal_words_and_require_a_complete_choice,
 test:crates/farhelm-helm/src/launches.rs::custom_permission_words_replace_flags_on_every_supported_harness,
+test:crates/farhelm-helm/src/launches.rs::grok_build_reserves_backend_options_before_the_custom_delimiter,
+test:crates/farhelm-helm/src/launches.rs::codex_custom_flags_refuse_a_profile_option_before_the_delimiter,
 test:crates/gui/farhelm-gui/src/launcher/custom_flags_tests.rs::empty_flags_refuse_launch_and_say_why
 
 ### R-RRFDG: Custom counts as YOLO
@@ -607,8 +627,8 @@ review
 
 ### R-3WWNF: Where workspace trust comes from
 
-The switches add per-launch trust arguments. The old remembered trust value is neither read nor written. Claude's
-separate switch edits its own configuration (the harness-claude part).
+The switches add per-launch trust overrides (CLI flags for Muse/Pi, per-session profile for Codex). The old remembered
+trust value is neither read nor written. Claude's separate switch edits its own configuration (the harness-claude part).
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::workspace_trust_memory_is_inert_for_all_admitted_launches,
 test:crates/farhelm-helm/src/sessions.rs::settings_supply_workspace_trust_for_new_launches,
@@ -644,8 +664,8 @@ test:crates/farhelm-helm/src/sessions.rs::settings_supply_workspace_trust_for_ne
 
 ### R-6CA7Y: Custom flags and trust
 
-Known gap: the check is best effort, so an unrecognized override in Custom flags can coexist with Farhelm's trust
-argument.
+Known gap: the check is best effort, so an unrecognized override in Custom flags can coexist with Farhelm's per-launch
+trust override.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::custom_trust_detection_respects_option_boundaries,
 test:crates/farhelm-helm/src/workspace_trust.rs::codex_custom_trust_option_suppresses_automatic_trust

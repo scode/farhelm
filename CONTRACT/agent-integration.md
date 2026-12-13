@@ -50,9 +50,10 @@ conversations are captured and resumed is the sessions-restart part.
 
 - R-VPWKV: Farhelm-supplied integration must not make vendor configuration a condition of launching an agent, except
   that choosing an OpenCode model requires OPENCODE_CONFIG_CONTENT to be unset after any wrapper, and a Codex launch
-  carrying non-empty Farhelm profile overrides (effort, workspace trust, hooks, or custom API endpoint) requires Codex
-  to answer when the launch asks it for its home (a command launch asks plain `codex` on the session's PATH), and that
-  home to be writable. Leaving Model blank, or a plain Codex launch without those overrides, imposes no such condition.
+  carrying non-empty Farhelm profile overrides (effort, workspace trust, Guarded, hooks, or custom API endpoint)
+  requires Codex to answer when the launch asks it for its home (a command launch asks plain `codex` on the session's
+  PATH), and that home to be writable. Leaving Model blank, or a plain Codex launch without those overrides, imposes no
+  such condition.
 - R-KPPX6: Grok and Antigravity (TUI) hook setup is a helm-wide per-agent opt-in, off by default; when on, the
   supervisor installs or updates hooks before each start.
 - R-VH2PB: Installed hooks persist and run outside Farhelm, only answering the agent; turning setup off leaves them and

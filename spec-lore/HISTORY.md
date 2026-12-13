@@ -1691,6 +1691,36 @@ retired: R-0TFT7
   module's R-R2YMX and R-JNRYZ and the agent-kind module's R-3E2NR say the same. Source: the maintainer's answer of
   2026-12-13 ("Hard failure. This is obvious to me."), recorded in the fourth Decisions entry of the
   `codex-profile-launches` plan (dated 2026-12-14).
+- 2026-12-13 (R-ANTM3, R-QTED7, R-3WWNF, R-6CA7Y, R-T7RS3, R-VPWKV, R-46AQ9): with Codex's `-c` deprecated, the
+  maintainer approved Guarded Codex launches using `--approve-for-me` in place of
+  `-a on-request -s workspace-write -c approvals_reviewer="auto_review"`. Codex 0.177.1 documents the flag as routing
+  approval requests through automatic review in the workspace-write sandbox for the initial conversation only, where the
+  old flags applied to the whole Codex process, so a conversation started later in the session (`/new`, `/clear`) could
+  fall back to the user's own approval and sandbox settings. In the maintainer's answer of 2026-12-13 to the plan's
+  blocked question, the maintainer chose to keep `--approve-for-me`, which pins the conversation the launch opens even
+  against a trusted project's settings, and also to write Guarded's settings (`approval_policy = "on-request"`,
+  `sandbox_mode = "workspace-write"`, `approvals_reviewer = "auto_review"`, checked to load on Codex 0.177.4) into the
+  per-session profile, so later conversations stay Guarded with the same trusted-project precedence caveat every profile
+  setting has ("Now that we have the actual mechanism, let's just use it."). R-ANTM3's summary and detail, R-T7RS3,
+  R-VPWKV's condition and the agent-kind module's R-46AQ9 say so; a Guarded Codex launch with nothing else to carry now
+  writes a profile, and so needs a writable Codex home. Saved commands keep their old flags (but see the 2026-12-14
+  entry below for Guarded launches saved before 0.47.0-rc.6), and as with the 2026-12-11 change, on a host that asks
+  before YOLO launches an agent's clone or inherited spawn of an older Guarded Codex launch is refused because its
+  commands differ from what Farhelm now composes (R-6HYAQ). The maintainer also approved refusing `-p` and `--profile`
+  in Codex Custom flags, since Farhelm passes its own per-session profile that way and Codex refuses a second one;
+  R-QTED7's summary now also states Grok's existing `--leader`/`--no-leader` refusal. R-3WWNF and R-6CA7Y now say trust
+  overrides, because Codex's trust moved from a flag into the per-session profile. Source: PR 2 of the approved
+  `codex-profile-launches` plan.
+- 2026-12-14 (R-ANTM3, R-46AQ9, R-T7RS3): the maintainer accepted that a Guarded Codex session saved before 0.47.0-rc.6
+  (stable v0.46.0 and earlier, and the 0.47 candidates rc.1 to rc.5) gains Codex's automatic reviewer at its next
+  Restart or Replace. Its saved command holds `-a on-request -s workspace-write` with no reviewer flag, and the
+  supervisor writes Guarded's profile settings, the reviewer included, from the session's recorded permission choice
+  without reading the saved command, so from then on the reviewer approves eligible actions Codex used to ask the user
+  about, while the session looks as it did. This narrows, for those sessions only, the 2026-12-11 decision that running
+  sessions and saved commands keep their old flags. Keeping the old behavior would have needed a new stored marker or an
+  exception to never reading the saved command. Sessions saved by 0.47.0-rc.6 already carry the reviewer. R-ANTM3,
+  R-T7RS3 and the agent-kind module's R-46AQ9 now say so. Source: the maintainer's answer of 2026-12-14 ("Accept it and
+  document it.") to the landing block, recorded in the fifth Decisions entry of the `codex-profile-launches` plan.
 
 ## Agent CLI
 

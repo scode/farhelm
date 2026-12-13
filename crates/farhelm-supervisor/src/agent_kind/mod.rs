@@ -969,8 +969,9 @@ pub struct HookPolicy<'a> {
     /// write ([`FarhelmArgs::profile`]): a Restart's new file then never shares a path with the one its predecessor
     /// wrote, which the Restart unlinks.
     pub generation: i64,
-    /// The selection's settings this kind carries in its per-launch configuration rather than on its command line
-    /// ([`config_overrides`]). Empty for a command launch and for every kind without such a file.
+    /// The selection's settings this kind carries in its per-launch configuration ([`config_overrides`]): effort and
+    /// trust instead of on its command line, Guarded in addition to its flag. Empty for a command launch and for
+    /// every kind without such a file.
     pub overrides: &'a ConfigOverrides,
 }
 
@@ -978,9 +979,11 @@ pub struct HookPolicy<'a> {
 /// (today Codex's `--profile`), straight from the stored selection.
 ///
 /// A setting is absent only when the selection did not choose it. Nothing here looks at the command line: a launch an
-/// earlier helm stored may also carry a setting there as a `-c` override, which Codex ranks above the profile and
-/// which holds the same value, because the helm compiled both from one selection (`codex::config_overrides`). A
-/// command launch has no selection, so it gets none (R-V7NRR).
+/// earlier helm stored may also carry a setting there, as a `-c` override for effort or trust, or as the old Guarded
+/// flags (`-a on-request -s workspace-write`, plus `-c approvals_reviewer=…` from 0.47.0-rc.6). Codex ranks those
+/// command-line words above the profile, and they hold the same values, because the helm compiled both from one
+/// selection (`codex::config_overrides`). The one gap is the reviewer of a Guarded launch saved before 0.47.0-rc.6,
+/// which the profile then supplies (R-ANTM3). A command launch has no selection, so it gets none (R-V7NRR).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConfigOverrides {
     /// The reasoning effort, spelled as the selection stores it.
@@ -988,6 +991,10 @@ pub struct ConfigOverrides {
     /// The workspace trust choice (`true` trusted, `false` untrusted) and the working directory it applies to,
     /// resolved on the target host as Codex's trust markers are (R-B4ZCE).
     pub workspace_trust: Option<(bool, String)>,
+    /// Whether the selection chose Guarded, whose approval and sandbox settings the configuration carries for every
+    /// conversation in the agent's process. This is in addition to the Guarded flag on the command line, which for
+    /// Codex covers only the conversation the launch opens (R-ANTM3, `codex::GUARDED_LINES`).
+    pub guarded: bool,
 }
 
 impl ConfigOverrides {
@@ -996,6 +1003,7 @@ impl ConfigOverrides {
     pub const NONE: Self = Self {
         effort: None,
         workspace_trust: None,
+        guarded: false,
     };
 }
 
@@ -1010,10 +1018,12 @@ pub(crate) fn config_overrides(
     cwd: &str,
 ) -> ConfigOverrides {
     let Some(selection) = selection else {
-        return ConfigOverrides::default();
+        return ConfigOverrides::NONE;
     };
     match selection.harness {
         LaunchHarness::Codex => codex::config_overrides(selection, cwd),
+        // No other harness has a per-launch configuration file, so none carries effort, trust or Guarded settings in
+        // one. Their Guarded is a command-line flag set or a protocol mode alone (R-ANTM3).
         LaunchHarness::Antigravity
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Bash
@@ -1027,7 +1037,7 @@ pub(crate) fn config_overrides(
         | LaunchHarness::OpenCode
         | LaunchHarness::Pi
         | LaunchHarness::Zsh
-        | LaunchHarness::Custom => ConfigOverrides::default(),
+        | LaunchHarness::Custom => ConfigOverrides::NONE,
     }
 }
 
@@ -1857,8 +1867,9 @@ impl AgentIntegration for CodexIntegration {
     ///
     /// Codex 0.177 deprecated the `-c` overrides the legacy tail ([`Self::hook_argv`]) still uses, so a new launch's
     /// settings go into a per-launch profile the shim writes (`codex::profile`): the hook declarations, the
-    /// selection's effort and workspace trust ([`HookPolicy::overrides`]) and a recipe's custom endpoint. Only flags
-    /// Codex has no profile key for stay on argv. `--no-daemon` keeps commands in this session's process tree and
+    /// selection's effort, workspace trust and Guarded settings ([`HookPolicy::overrides`]) and a recipe's custom
+    /// endpoint. Only flags Codex has no profile key for stay on argv; Guarded's `--approve-for-me` is compiled into
+    /// the stored command by the helm, not added here. `--no-daemon` keeps commands in this session's process tree and
     /// environment even without hooks (R-ZW5KV). `--dangerously-bypass-hook-trust` is Codex's only per-launch way
     /// past its hook review dialog, and `--enable hooks` turns on the feature gate the whole hooks subsystem sits
     /// behind; see [`Self::hook_argv`] for what accepting the bypass costs.
@@ -3756,9 +3767,10 @@ mod tests {
     /// Spec: a Codex launch's profile carries the reasoning effort and the
     /// workspace trust exactly when the launch has them to add, as
     /// `model_reasoning_effort` and a `projects` entry for the resolved
-    /// directory, with the recipe for asking Codex its home beside it, and a
-    /// launch with nothing to carry (hooks off, no override, no endpoint)
-    /// names no profile and has no probe at all.
+    /// directory, with the recipe for asking Codex its home beside it; a
+    /// launch that is not Guarded carries none of Guarded's approval and
+    /// sandbox keys; and a launch with nothing to carry (hooks off, no
+    /// override, no endpoint) names no profile and has no probe at all.
     ///
     /// Why: these settings used to travel as `-c` overrides, which Codex
     /// 0.177 deprecated. A profile that dropped one would silently change how
@@ -3772,6 +3784,7 @@ mod tests {
                 let overrides = ConfigOverrides {
                     effort: effort.clone(),
                     workspace_trust: trust.map(|trusted| (trusted, directory.to_string())),
+                    guarded: false,
                 };
                 let expansion = codex_profile_of(&AgentHooks::None, &overrides, None);
                 if effort.is_none() && trust.is_none() {
@@ -3806,8 +3819,60 @@ mod tests {
                 );
                 assert!(doc.get("hooks").is_none(), "hooks are off");
                 assert!(doc.get("model_provider").is_none(), "no endpoint");
+                for key in ["approval_policy", "sandbox_mode", "approvals_reviewer"] {
+                    assert!(doc.get(key).is_none(), "not Guarded, yet {key} is set");
+                }
             }
         }
+    }
+
+    /// Spec: a Guarded Codex launch's profile carries exactly three settings
+    /// for it, `approval_policy = "on-request"`, `sandbox_mode =
+    /// "workspace-write"` and `approvals_reviewer = "auto_review"`, and a
+    /// Guarded launch with nothing else to carry (hooks off, no effort, no
+    /// trust, no endpoint) still gets a profile, its `--profile` argument and
+    /// the home probe.
+    ///
+    /// Why: `--approve-for-me` covers only the conversation a launch opens,
+    /// and these lines are what keep a later `/new` or `/clear` conversation
+    /// in the same Codex process Guarded (R-ANTM3, R-T7RS3). Codex ignores
+    /// an unknown key silently, so a misspelled key would quietly drop the
+    /// guarantee; the words are pinned here rather than read from the shared
+    /// constant. Without the second half, a Guarded session with hooks off
+    /// would name no profile, and its later conversations would run on the
+    /// user's own approval settings.
+    #[test]
+    fn codex_guarded_profile_carries_exactly_its_three_settings() {
+        let overrides = ConfigOverrides {
+            guarded: true,
+            ..ConfigOverrides::NONE
+        };
+        let expansion = codex_profile_of(&AgentHooks::None, &overrides, None);
+        assert_eq!(
+            expansion.args,
+            ["--no-daemon", "--profile", "farhelm-session-1-4"]
+        );
+        assert!(expansion.home_probe.is_some(), "a profile needs its probe");
+        let contents = expansion
+            .profile
+            .expect("Guarded alone needs a profile")
+            .contents;
+        let doc: toml::Value = toml::from_str(&contents).unwrap();
+        let mut keys = doc
+            .as_table()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["approval_policy", "approvals_reviewer", "sandbox_mode"],
+            "Guarded alone adds exactly its own keys: {contents}"
+        );
+        assert_eq!(doc["approval_policy"].as_str(), Some("on-request"));
+        assert_eq!(doc["sandbox_mode"].as_str(), Some("workspace-write"));
+        assert_eq!(doc["approvals_reviewer"].as_str(), Some("auto_review"));
     }
 
     /// Spec: with hooks on, the profile declares Farhelm's SessionStart and
@@ -3827,6 +3892,7 @@ mod tests {
         let overrides = ConfigOverrides {
             effort: Some("low".into()),
             workspace_trust: Some((true, "/work".into())),
+            guarded: true,
         };
         let expansion = codex_profile_of(&AgentHooks::All, &overrides, Some(&endpoint));
         assert!(expansion.hooked);
@@ -3848,6 +3914,7 @@ mod tests {
             Some("trusted")
         );
         assert_eq!(doc["model_provider"].as_str(), Some("farhelm"));
+        assert_eq!(doc["approvals_reviewer"].as_str(), Some("auto_review"));
     }
 
     /// Spec: a structured Codex launch's profile overrides are exactly its
@@ -3890,6 +3957,7 @@ mod tests {
             ConfigOverrides {
                 effort: Some("high".into()),
                 workspace_trust: Some((false, resolved.clone())),
+                guarded: false,
             }
         );
         selection.workspace_trust = Some(true);
@@ -3913,6 +3981,62 @@ mod tests {
             config_overrides(Some(&selection), cwd),
             ConfigOverrides::NONE
         );
+    }
+
+    /// Spec: a structured Codex launch carries Guarded's profile settings
+    /// exactly when its stored selection chose Guarded; YOLO, Custom and a
+    /// selection with no recorded mode (which counts as YOLO) carry none.
+    /// For every other harness, a Guarded selection adds nothing to any
+    /// per-launch configuration.
+    ///
+    /// Why: the profile's approval settings make a session's later
+    /// conversations Guarded (R-ANTM3), so writing them for YOLO or Custom
+    /// would quietly put approvals on a session the user chose to run
+    /// without them, or override the user's own Custom flags. The choice
+    /// comes from the stored selection, never the command (R-V7NRR). Only
+    /// Codex has a per-launch configuration file today; the per-harness
+    /// sweep makes a new harness's answer visible here.
+    #[test]
+    fn only_a_guarded_codex_selection_carries_guarded_settings() {
+        use farhelm_proto::LaunchPermission;
+        let cwd = "/";
+        let selection = |harness, permissions| farhelm_proto::LaunchSelection {
+            custom_agent: None,
+            harness,
+            model: None,
+            effort: None,
+            permissions,
+            permission_flags: None,
+            wrapper_prefix: None,
+            container: None,
+            workspace_trust: None,
+        };
+        for (permissions, guarded) in [
+            (Some(LaunchPermission::Guarded), true),
+            (Some(LaunchPermission::Yolo), false),
+            (Some(LaunchPermission::Custom), false),
+            (None, false),
+        ] {
+            assert_eq!(
+                config_overrides(Some(&selection(LaunchHarness::Codex, permissions)), cwd),
+                ConfigOverrides {
+                    guarded,
+                    ..ConfigOverrides::NONE
+                },
+                "{permissions:?}"
+            );
+        }
+        for &harness in LaunchHarness::ALL {
+            let overrides = config_overrides(
+                Some(&selection(harness, Some(LaunchPermission::Guarded))),
+                cwd,
+            );
+            assert_eq!(
+                overrides.guarded,
+                harness == LaunchHarness::Codex,
+                "{harness:?}"
+            );
+        }
     }
 
     /// Sessions created before launch kinds go through each kind's legacy injection on Restart, and must get the

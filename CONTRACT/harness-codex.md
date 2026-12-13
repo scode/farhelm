@@ -150,9 +150,12 @@ The profile's name is plain and Farhelm's own (`farhelm-<session>-<generation>`)
 name and a Restart's new file never shares a path with the one it replaces. The profile holds the settings Farhelm adds
 to a launch that Codex has no undeprecated command-line flag for: the hooks, the reasoning effort and workspace trust
 the launch's stored selection names, and the custom endpoint a recipe or ordinary SSH host selects (the provider names
-the environment variable holding the token, never the token). A launch stored by an earlier Farhelm may also carry
-effort or trust as `-c` arguments; Codex ranks those above the profile, and they hold the same value as the selection
-(R-AFG7P).
+the environment variable holding the token, never the token). When that selection is Guarded, it also holds Guarded's
+approval and sandbox settings, which `--approve-for-me` gives only the conversation the launch opens, so the
+conversations after it get them too (R-ANTM3). A launch stored by an earlier Farhelm may also carry effort or trust as
+`-c` arguments, or the Guarded flags from before `--approve-for-me`; Codex ranks those above the profile, and they hold
+the same values as the selection (R-AFG7P), except that old Guarded flags without the reviewer flag leave the profile's
+automatic reviewer in effect from the launch's next Restart or Replace (R-ANTM3).
 
 The home is the one Codex itself resolves, asked right before Codex starts: the launch runs its own program, behind its
 own wrapper prefix if it has one, as `app-server --listen stdio://`, sends one `initialize` request and reads
@@ -181,10 +184,11 @@ launch, a missing one is ignored) and accepts `--enable`, `--profile`, `--approv
 `--dangerously-bypass-hook-trust`.
 
 Codex 0.177.1 lets a trusted project's `<project>/.codex/config.toml` override settings the profile carries, including
-the reasoning effort, the hooks and the custom endpoint.
+the reasoning effort, the hooks, the custom endpoint and, for conversations after the first, Guarded's settings.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_profile_carries_each_override_only_when_present,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_guarded_profile_carries_exactly_its_three_settings,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_hooked_profile_composes_every_section_into_one_document,
 test:crates/farhelm-supervisor/src/launch.rs::publishing_a_profile_writes_only_its_own_regular_file,
 test:crates/farhelm-supervisor/src/launch.rs::the_shim_writes_the_profile_before_exec_and_refuses_an_unusable_home,

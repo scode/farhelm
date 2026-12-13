@@ -716,16 +716,15 @@ impl LaunchHarness {
                 &["--permission-mode", "auto"]
             }
             LaunchHarness::Antigravity => &["--mode", "auto"],
-            // The approval policy says when to ask. Without a separate reviewer
-            // choice, Codex can still send every request to the user.
-            LaunchHarness::Codex => &[
-                "-a",
-                "on-request",
-                "-s",
-                "workspace-write",
-                "-c",
-                r#"approvals_reviewer="auto_review""#,
-            ],
+            // One flag selects both halves Farhelm wants, automatic review of
+            // approval requests and the workspace-write sandbox, but only for
+            // the conversation the launch opens. The supervisor writes the
+            // same settings into the session's per-launch Codex profile, so a
+            // later conversation in that process (`/new`, `/clear`) keeps
+            // them (R-ANTM3). The flag replaced `-a on-request -s
+            // workspace-write -c approvals_reviewer=...` when Codex
+            // deprecated `-c`; saved launches keep the old words.
+            LaunchHarness::Codex => &["--approve-for-me"],
             LaunchHarness::Muse => &["--permission-profile", ":auto-review"],
             LaunchHarness::Omp => &["--approval-mode", "write"],
             LaunchHarness::Cursor

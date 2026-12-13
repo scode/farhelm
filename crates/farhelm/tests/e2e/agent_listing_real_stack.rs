@@ -2475,9 +2475,14 @@ async fn an_authenticated_agent_clone_starts_a_structured_successor() {
         argv.contains("gpt-6-astra"),
         "clone argv lost model: {argv}"
     );
-    assert!(
-        argv.contains("model_reasoning_effort=high"),
-        "clone argv lost effort: {argv}"
+    // Effort travels in the clone's per-session Codex profile, not on its
+    // command line (R-46AQ9): the command names the profile, and the file in
+    // the supervisor's private Codex home carries the selected effort.
+    assert_codex_effort_in_profile(
+        supervisor.state.path(),
+        &bare_session_id(&child_id),
+        0,
+        &argv,
     );
     assert!(
         argv.contains("--yolo"),
@@ -2513,10 +2518,14 @@ async fn an_authenticated_agent_clone_starts_a_structured_successor() {
     )
     .await;
     assert!(
-        replacement_argv.contains("gpt-6-astra")
-            && replacement_argv.contains("model_reasoning_effort=high")
-            && replacement_argv.contains("--yolo"),
+        replacement_argv.contains("gpt-6-astra") && replacement_argv.contains("--yolo"),
         "replacement argv lost structured choices: {replacement_argv}"
+    );
+    assert_codex_effort_in_profile(
+        supervisor.state.path(),
+        &bare_session_id(&replacement.id),
+        0,
+        &replacement_argv,
     );
     let live = get_json(
         &client,
@@ -2708,4 +2717,41 @@ async fn keyed_agent_create_and_clone_need_fresh_approval_after_delete() {
             deleted_id = Some(id);
         }
     }
+}
+
+/// Assert that a structured Codex launch with effort `high` carried it in its
+/// per-session profile rather than on its command line.
+///
+/// Why: since protocol 106 the helm no longer compiles `-c
+/// model_reasoning_effort=…` into a Codex command; the supervisor writes the
+/// selection's effort into `farhelm-<session>-<generation>.config.toml` in the
+/// launch's Codex home and passes `--profile` (R-46AQ9). A clone or
+/// Replace that dropped the selection would lose the effort from the profile,
+/// which the command line alone can no longer show. The supervisor process
+/// fixture gives its sessions the suite's private Codex home, so the file is
+/// read there while the session is still live (Delete would unlink it).
+/// `generation` is the session's own launch generation, which is 0 for the
+/// first start of a clone or a Replace's successor (each is a new session).
+fn assert_codex_effort_in_profile(
+    state: &std::path::Path,
+    session: &str,
+    generation: u32,
+    argv: &str,
+) {
+    let name = format!("farhelm-{session}-{generation}");
+    assert!(
+        !argv.contains("model_reasoning_effort"),
+        "effort must not ride on the command line: {argv}"
+    );
+    assert!(
+        argv.contains(&name),
+        "the command must name the per-session profile {name}: {argv}"
+    );
+    let path = private_codex_home(state).join(format!("{name}.config.toml"));
+    let profile = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("read the profile {}: {error}", path.display()));
+    assert!(
+        profile.contains("model_reasoning_effort = \"high\""),
+        "the profile lost the selected effort: {profile}"
+    );
 }

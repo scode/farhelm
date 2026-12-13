@@ -67,8 +67,9 @@ rule here names the shared type or function every side uses, so no side keeps it
   fingerprints keep their bytes (R-KXF2K).
 - R-JQWJZ: For an agent create from launch flags, the helm resolves launcher edits (R-H2DPE) into a `LaunchRequest`. The
   agent never supplies composed argv. For inheritance the supervisor supplies the stored launch (R-N7W3Q).
-- R-CDEEH: The structured launch snapshot is declarative provenance, never a client-owned compiler input; old sessions
-  without one stay without one.
+- R-CDEEH: No client supplies the structured launch snapshot as compiler input; the supervisor reads the stored
+  selection wherever its own work needs it (Codex's per-launch effort and trust among it), and old sessions without one
+  stay without one.
 - R-1JE66: A supervisor keeps the structured launch snapshot beside the resolved invocation, so an older peer that
   cannot decode a new enum value in it refuses the connection rather than silently losing the selection.
 - R-5XAQR: Stored `ContainerConfig`, including legacy `image_file`, stays decodable so sessions, templates, recent
@@ -113,9 +114,10 @@ rule here names the shared type or function every side uses, so no side keeps it
   digests are unchanged.
 - R-63DTB: Custom flag text is split by one shared `shell_words::split` in editors and the helm: quotes and backslashes
   group, a `#` starting a word begins a comment, nothing expands.
-- R-EC7RJ: The compiler refuses the reserved supervisor placeholders (`RESERVED_PLACEHOLDERS`) as whole custom words.
-  Custom option words go where YOLO flags go, before trust flags and the resume selector. For Antigravity (TUI) and Grok
-  Build 2.x, a bare `--` and any following words come after those options.
+- R-EC7RJ: The compiler refuses the reserved supervisor placeholders (`RESERVED_PLACEHOLDERS`) as whole custom words,
+  and the harness-reserved option words R-QTED7 names before a bare `--`. Custom option words go where YOLO flags go,
+  before any trust flags and the resume selector. For Antigravity (TUI) and Grok Build 2.x, a bare `--` and any
+  following words come after those options.
 - R-XTVNJ: Templates store custom words explicitly paired with Custom; editing the permission to anything else clears
   them.
 - R-JY8JV: Custom is never the remembered permission (read, write validation, create projection), while recent setups
@@ -341,11 +343,16 @@ enforced_by: test:crates/farhelm-proto/src/launch.rs::custom_flags_preserve_lite
 
 ### R-EC7RJ: Where custom words go
 
+Codex has no trust flags since protocol 106: its trust travels in the launch's per-session profile, so its custom words
+sit right before the resume selector. The compiler also refuses the harness-reserved options R-QTED7 names before a bare
+`--`.
+
 enforced_by:
 test:crates/farhelm-helm/src/launches.rs::custom_permissions_refuse_unsupported_modes_and_placeholder_words,
 test:crates/farhelm-helm/src/launches.rs::custom_permission_words_replace_flags_on_every_supported_harness,
 test:crates/farhelm-helm/src/launches.rs::antigravity_custom_delimiter_keeps_both_conversation_selectors_in_options,
-test:crates/farhelm-helm/src/launches.rs::grok_build_custom_delimiter_never_turns_the_selector_into_prompt_text
+test:crates/farhelm-helm/src/launches.rs::grok_build_custom_delimiter_never_turns_the_selector_into_prompt_text,
+test:crates/farhelm-helm/src/launches.rs::codex_custom_flags_refuse_a_profile_option_before_the_delimiter
 
 ### R-XTVNJ: Templates keep custom words with Custom
 

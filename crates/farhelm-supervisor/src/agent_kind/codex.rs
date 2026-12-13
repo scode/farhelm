@@ -341,8 +341,9 @@ fn codex_invocation_configures_hooks(argv: &[String]) -> bool {
 // profile instead (`--profile <name>`), which Codex layers from `$CODEX_HOME/<name>.config.toml` on top of the
 // user's own configuration. Farhelm writes that file per launch through the launch shim (`LaunchSpec::profile`), into
 // the home Codex reports when asked (`home_probe`), so the user's `config.toml` is never edited (the file's lifecycle
-// is R-T7RS3; the launch module unlinks it, R-1C96D). Only the settings Codex used to get through `-c` move into the
-// file; `--no-daemon` and the hook flags stay on argv.
+// is R-T7RS3; the launch module unlinks it, R-1C96D). The settings Codex used to get through `-c` move into the
+// file, and so do Guarded's approval and sandbox settings (`GUARDED_LINES`); `--no-daemon` and the hook flags stay
+// on argv.
 
 /// The environment variable naming Codex's configuration home, read from the session's login shell by the shim only
 /// for a profile that carries no probe (`home_probe`), which today means a launch spec written before the probe
@@ -491,7 +492,28 @@ pub(super) fn hook_lines(hook_exe: &str, policy: &super::HookPolicy<'_>) -> [Str
     ]
 }
 
-/// The profile lines for the selection's reasoning effort and workspace trust, each only when present.
+/// Guarded's approval and sandbox settings as profile lines: on-request approvals, the workspace-write sandbox, and
+/// Codex's automatic reviewer answering approval requests in place of the user.
+///
+/// Why the profile needs them when the Guarded command already carries `--approve-for-me`: Codex documents that flag
+/// as applying to the initial conversation only, so a conversation started later in the same Codex process (`/new`,
+/// `/clear`) would fall back to the user's own approval and sandbox settings while Farhelm still shows the session as
+/// Guarded. The profile applies to every conversation in the process, as the `-a`/`-s`/`-c approvals_reviewer` flags
+/// it replaced did. The flag stays because it pins the first conversation even where a trusted project's own
+/// `.codex/config.toml` sets these keys, which can override the profile (R-T7RS3); later conversations get only the
+/// profile's weaker precedence. R-ANTM3 states what Guarded promises here.
+///
+/// The keys are typed in Codex's configuration: verified on Codex 0.177.4, these values load, a misspelled value fails
+/// the launch's configuration load, and a misspelled key would be ignored silently, which is why the test pins them
+/// word for word.
+pub(super) const GUARDED_LINES: [&str; 3] = [
+    "approval_policy = \"on-request\"",
+    "sandbox_mode = \"workspace-write\"",
+    "approvals_reviewer = \"auto_review\"",
+];
+
+/// The profile lines for the selection's reasoning effort, workspace trust and Guarded settings, each only when
+/// present.
 ///
 /// Trust names the directory already resolved on this host (R-B4ZCE), as a quoted key so any directory name stays
 /// inside one `projects` entry.
@@ -509,6 +531,9 @@ pub(super) fn override_lines(overrides: &ConfigOverrides) -> Vec<String> {
             "projects = {{ {} = {{ trust_level = \"{level}\" }} }}",
             toml_basic_string(directory)
         ));
+    }
+    if overrides.guarded {
+        lines.extend(GUARDED_LINES.map(String::from));
     }
     lines
 }
@@ -537,14 +562,19 @@ pub(super) fn endpoint_lines(endpoint: &crate::recipe_credentials::CodexEndpoint
     ]
 }
 
-/// The effort and trust a structured Codex launch carries in its profile ([`super::config_overrides`]): exactly the
-/// stored selection's, whatever its stored command holds.
+/// The effort, trust and Guarded choice a structured Codex launch carries in its profile
+/// ([`super::config_overrides`]): exactly the stored selection's, whatever its stored command holds.
 ///
 /// The command is never read for them (R-V7NRR). A launch stored by an earlier helm can still carry
-/// `-c model_reasoning_effort=…` or a `{codex:trusted-cwd}`/`{codex:untrusted-cwd}` marker on its command line. Those
-/// `-c` words sit in Codex's session-flags layer, which outranks a profile, so they win over the profile's copy; the
-/// helm compiled the selection and those words together, so both carry the same value and the launch behaves as it
-/// did. A selection with no workspace trust (Custom flags that carry their own, R-6CA7Y) adds none.
+/// `-c model_reasoning_effort=…`, a `{codex:trusted-cwd}`/`{codex:untrusted-cwd}` marker, or the old Guarded flags
+/// (`-a on-request -s workspace-write`, plus `-c approvals_reviewer=…` from 0.47.0-rc.6) on its command line. Those
+/// words sit in Codex's session-flags layer, which outranks a profile, so they win over the profile's copy; the helm
+/// compiled the selection and those words together, so both carry the same values and the launch behaves as it did.
+/// The exception is a Guarded launch saved before 0.47.0-rc.6: its command has no reviewer word, so the profile's
+/// reviewer line takes effect and the session gains Codex's automatic reviewer at its next Restart or Replace, which
+/// the maintainer accepted (R-ANTM3). A selection with no
+/// workspace trust (Custom flags that carry their own, R-6CA7Y) adds none, and only Guarded adds [`GUARDED_LINES`]:
+/// YOLO and Custom leave approvals and the sandbox to the command line.
 pub(super) fn config_overrides(
     selection: &farhelm_proto::LaunchSelection,
     cwd: &str,
@@ -557,6 +587,10 @@ pub(super) fn config_overrides(
         workspace_trust: selection
             .workspace_trust
             .map(|trusted| (trusted, resolve_trust_directory(cwd))),
+        // Classified as everywhere else a stored launch's mode matters: a launch without a recorded mode counts as
+        // YOLO, never Guarded.
+        guarded: selection.harness.stored_permission(selection.permissions)
+            == Some(farhelm_proto::LaunchPermission::Guarded),
     }
 }
 

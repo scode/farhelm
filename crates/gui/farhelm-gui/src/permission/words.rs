@@ -132,10 +132,17 @@ const fn guarded_mode(harness: LaunchHarness) -> Option<&'static str> {
             "Guarded · Claude auto mode\nClaude's classifier approves or blocks actions instead of asking about every \
              action.",
         ),
-        // The heading alone also labels saved launches that predate the reviewer flag.
+        // The heading alone also labels saved launches that predate the reviewer flag, and those that predate
+        // `--approve-for-me`. The two sentences before the policy one are Codex 0.177.1's own scope for that flag
+        // ("Applies to the initial conversation only") and what carries Guarded past it: the supervisor writes the same
+        // settings into the session's per-launch Codex profile, which a trusted project's `.codex/config.toml` can
+        // override (R-ANTM3, R-T7RS3).
         LaunchHarness::Codex => Some(
-            "Guarded · Codex workspace sandbox\nOn new launches these flags ask Codex to review eligible actions for you, \
-             even if you chose manual review in Codex. Codex can still refuse or ask you. Managed policy can limit review.",
+            "Guarded · Codex workspace sandbox\nOn new launches this flag asks Codex to review approval requests for \
+             you in its workspace sandbox, even if you chose manual review in Codex. Codex can still refuse or ask \
+             you. The flag covers the conversation the launch opens. Farhelm also puts these settings in the \
+             session's Codex profile for later conversations, where a trusted project's own Codex settings can \
+             override them. Managed policy can limit review.",
         ),
         LaunchHarness::Grok => Some(
             "Guarded · Grok auto-review\nGrok's auto-review classifier approves or blocks actions instead of asking \

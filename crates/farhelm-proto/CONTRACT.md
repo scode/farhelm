@@ -90,6 +90,9 @@ on them.
   character class, and the unretained role is uncapped.
 - R-V2WEV: The hello rejects a supervisor older than protocol 84, which would accept the trust selection and start
   Claude without applying it.
+- R-AM8G7: The hello rejects a supervisor older than protocol 106, which would start a Codex launch without the
+  reasoning effort, workspace trust and Guarded settings for later conversations that the supervisor now carries in its
+  profile.
 - R-P57RP: The hello's optional `helm` object carries the helm's owner id and display tag on both host connection and
   provisioning probe; the id is a domain-separated SHA-256 of the registry namespace.
 - R-SJNQK: Only the host connection can claim ownership or answer agent requests; a provisioning probe only checks
@@ -280,6 +283,19 @@ test:crates/farhelm-proto/src/io.rs::handshake_accepts_ordinary_hello_field_leng
 
 Why: a supervisor before protocol 84 would accept the workspace-trust selection and start Claude without applying the
 choice.
+
+enforced_by: test:crates/farhelm-proto/src/io.rs::handshake_refuses_protocol_mismatch, review
+
+### R-AM8G7: The Codex profile floor
+
+Why: from protocol 106 the helm leaves a new Codex launch's reasoning effort and workspace trust out of its start and
+resume commands, and the supervisor writes them into the launch's per-session profile instead (R-46AQ9). For a Guarded
+launch the supervisor also writes there the approval and sandbox settings that keep later conversations Guarded
+(R-T7RS3), because the command's `--approve-for-me` covers only the conversation the launch opens. Supervisors released
+before 106 never write that profile, so they would start Codex without these settings and say nothing.
+
+The hello's exact-version check (R-AF6SM) is what enforces the floor: it refuses every other protocol version, older
+supervisors included, before any launch can reach them.
 
 enforced_by: test:crates/farhelm-proto/src/io.rs::handshake_refuses_protocol_mismatch, review
 
