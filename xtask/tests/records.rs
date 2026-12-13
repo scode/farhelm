@@ -1747,64 +1747,140 @@ fn a_stale_local_deletion_is_dropped_with_a_note() {
     assert!(world.clone_status("exec-1").is_empty());
 }
 
-/// File names that look like pathspec magic (`[`, `*`, `?`, a leading `:`) are only names: a set-aside of such a
-/// file must not also hit a sibling the pattern would match, and the own-change check must look at that file alone.
-/// Notes are free-form, so agents do write such names.
+/// File names that look like glob patterns (`[`, `*`, `?`) are only names: setting aside a stale note with such a name
+/// must not touch a sibling the pattern would match. Each sibling carries an unpushed local edit of its own, which has
+/// to survive as a plain local edit. The stale notes are new files exec-1 never pushed, colliding with notes another
+/// slot added: git matches a pathspec that names an index entry exactly as that entry alone even when patterns are on,
+/// so only a name missing from the index exposes a sibling, and there the set-aside's `git rm --cached`, read as a
+/// pattern, would drop the siblings from the index (the clone's status would then show them deleted and untracked).
+/// Notes are free-form, so agents do write such names. (A `:` is pathspec magic only at the start of a pathspec, and
+/// every path the tool itself writes starts with `farhelm/`, so it needs no case here.)
 #[test]
 fn pattern_like_file_names_are_literal() {
     let world = World::new(&["exec-1", "exec-2"]);
-    let odd = ["[a]*.md", "?.md", ":x.md"];
+    let note = |name: &str| format!("farhelm/plans/a/notes/{name}");
+    let odd = ["[a]*.md", "?.md"];
+    // What `[a]*.md` and `?.md` would match as globs.
+    let siblings = ["ab.md", "b.md"];
     world.path("exec-1", "plan/a");
-    for name in odd {
-        world.write("exec-1", &format!("farhelm/plans/a/notes/{name}"), "v1\n");
-    }
-    // Siblings each odd name would match as a glob or magic pathspec.
-    for sibling in ["ab.md", "b.md", "x.md"] {
-        world.write(
-            "exec-1",
-            &format!("farhelm/plans/a/notes/{sibling}"),
-            "keep\n",
-        );
+    for name in siblings {
+        world.write("exec-1", &note(name), "v1\n");
     }
     world.push("exec-1", &["plan/a"], "v1");
     for name in odd {
-        world.write(
-            "exec-1",
-            &format!("farhelm/plans/a/notes/{name}"),
-            "stale\n",
-        );
+        world.write("exec-1", &note(name), "stale\n");
+    }
+    for name in siblings {
+        world.write("exec-1", &note(name), "local edit\n");
     }
     world.path("exec-2", "plan/a");
     for name in odd {
-        world.write("exec-2", &format!("farhelm/plans/a/notes/{name}"), "v2\n");
+        world.write("exec-2", &note(name), "v2\n");
     }
     world.push("exec-2", &["plan/a"], "takeover");
+    // Premise: the odd notes are untracked in exec-1's clone and the siblings tracked and edited. Were the odd notes in
+    // the index, their exact names would protect the siblings even with patterns on, and this test could not fail.
+    let mut before: Vec<String> = siblings
+        .iter()
+        .map(|name| format!(" M {}", note(name)))
+        .chain(odd.iter().map(|name| format!("?? {}", note(name))))
+        .collect();
+    before.sort();
+    assert_eq!(world.clone_status("exec-1"), before, "premise");
 
     let output = world.run("exec-1", &["path", "plan/b"]);
     assert_success(&output);
-    assert_eq!(stderr(&output).lines().count(), 3, "{}", stderr(&output));
+    // One set-aside directory, holding exactly the two stale notes, each named by one stderr line.
+    let stamps: Vec<PathBuf> = fs::read_dir(set_aside_dir(&world, "exec-1"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(stamps.len(), 1, "{stamps:?}");
+    let mut expected: Vec<String> = odd
+        .iter()
+        .map(|name| {
+            format!(
+                "records: set aside local edits to {} (changed on the remote by another slot): {}",
+                note(name),
+                stamps[0].join(note(name)).display()
+            )
+        })
+        .collect();
+    expected.sort();
+    let mut lines: Vec<String> = stderr(&output).lines().map(str::to_string).collect();
+    lines.sort();
+    assert_eq!(lines, expected);
     for name in odd {
         assert_eq!(
-            world
-                .read("exec-1", &format!("farhelm/plans/a/notes/{name}"))
+            fs::read_to_string(stamps[0].join(note(name)))
+                .ok()
                 .as_deref(),
-            Some("v2\n"),
-            "{name}"
+            Some("stale\n"),
+            "{name} saved"
         );
-    }
-    for sibling in ["ab.md", "b.md", "x.md"] {
         assert_eq!(
-            world
-                .read("exec-1", &format!("farhelm/plans/a/notes/{sibling}"))
-                .as_deref(),
-            Some("keep\n"),
-            "{sibling}"
+            world.read("exec-1", &note(name)).as_deref(),
+            Some("v2\n"),
+            "{name} taken from the remote"
         );
     }
-    assert!(
-        world.clone_status("exec-1").is_empty(),
-        "{:?}",
-        world.clone_status("exec-1")
+    for name in siblings {
+        assert_eq!(
+            world.read("exec-1", &note(name)).as_deref(),
+            Some("local edit\n"),
+            "{name} kept"
+        );
+    }
+    assert_eq!(
+        world.clone_status("exec-1"),
+        vec![
+            format!(" M {}", note("ab.md")),
+            format!(" M {}", note("b.md"))
+        ],
+        "only the siblings' own edits remain"
+    );
+}
+
+/// The own-change check (rule 2 of the `clone` module docs: a path whose remote changes are all this slot's own keeps
+/// the local file) looks at a pattern-like name alone. Here `?.md` changed on the remote only through exec-1's own push,
+/// one the remote accepted while exec-1 saw it fail, and another slot changed `b.md`, which `?.md` matches as a glob.
+/// Read literally, the change to `?.md` is exec-1's own and the note exec-1 has appended to since is kept; read as a
+/// pattern, exec-2's commit would count against it and the live note would be set aside.
+#[test]
+fn own_change_check_reads_pattern_names_literally() {
+    let world = World::new(&["exec-1", "exec-2"]);
+    let odd = "farhelm/plans/a/notes/?.md";
+    let sibling = "farhelm/plans/a/notes/b.md";
+    accepted_but_reported_failed_push(&world, |w| w.write("exec-1", odd, "v2\n"));
+    world.path("exec-2", "plan/a");
+    world.write("exec-2", sibling, "from exec-2\n");
+    world.push("exec-2", &["plan/a"], "sibling");
+    assert_eq!(
+        world.remote_file(odd).as_deref(),
+        Some("v2\n"),
+        "premise: the remote's ?.md is exec-1's accepted version"
+    );
+    assert_eq!(
+        world.remote_file(sibling).as_deref(),
+        Some("from exec-2\n"),
+        "premise: another slot's commit touched b.md, which ?.md matches as a glob"
+    );
+    let appended = "v2\nmore\n";
+    world.write("exec-1", odd, appended);
+
+    let output = world.run("exec-1", &["path", "plan/a"]);
+    assert_success(&output);
+    assert_eq!(stderr(&output), "", "nothing set aside");
+    assert_eq!(world.read("exec-1", odd).as_deref(), Some(appended));
+    assert_eq!(
+        world.read("exec-1", sibling).as_deref(),
+        Some("from exec-2\n")
+    );
+    assert!(!set_aside_dir(&world, "exec-1").exists());
+    assert_eq!(
+        world.clone_status("exec-1"),
+        vec![format!(" M {odd}")],
+        "only the appended note is a local edit"
     );
 }
 

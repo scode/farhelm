@@ -2542,32 +2542,6 @@
   drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/launcher-and-template-fixes.md`.
 
-## trailing-records-pattern-name-test-blind-to-sibling.md
-
-- Outcome: `fix code`.
-- Assessment: Verified on main (04a8d5a68) via source inspection of xtask/tests/records.rs:1695-1750
-  (`pattern_like_file_names_are_literal`, shifted from reviewed line 1410) and xtask/src/records/clone.rs:641-845. The
-  test creates odd-named notes (`[a]*.md`, `?.md`, `:x.md`) and siblings (`ab.md`, `b.md`, `x.md` with `"keep\n"`),
-  pushes v1, modifies only the odd-named notes locally on exec-1 and remotely on exec-2, then runs `path plan/b` to
-  trigger `set_aside`. Because the siblings carry no local edits, if `GIT_LITERAL_PATHSPECS=1` were removed from
-  xtask/src/records/git.rs:61, `set_aside`'s `git rm --cached`, `ls-tree`, and `git checkout old` (clone.rs:806-843)
-  would glob-match `ab.md` and `b.md` and overwrite them with their own `"keep\n"` content from `old`, leaving them
-  unchanged and `clone_status` empty — every assertion in the test would still pass. Furthermore, `:x.md` is passed as
-  `farhelm/plans/a/notes/:x.md` so `:` is never leading (Git only interprets leading `:` as pathspec magic), and
-  `only_own_changes` (clone.rs:716) has no sibling commits in the range to expose glob matching. The behavior itself
-  remains guarded by the unit test `isolation_settings_are_always_present` in xtask/src/records/git.rs:295-298 asserting
-  `GIT_LITERAL_PATHSPECS=1`. Checked specs: xtask/CONTRACT.md and xtask/INTERNALS.md have no rules yet.
-- Decision: Accepted Q6 per-item recommendation (`fix code`: Strengthening the test takes only a handful of lines and
-  turns a currently ineffective end-to-end check into one that actually catches regressions in how Git handles wildcard
-  filenames.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: In xtask/tests/records.rs (`pattern_like_file_names_are_literal`), give each sibling file
-  (`ab.md`, `b.md`, etc.) an unpushed local edit on exec-1 before triggering set-aside and assert the local edit
-  survives intact (with exactly the expected set-aside stderr lines), optionally add a remote sibling commit to exercise
-  `only_own_changes`, and remove or clarify the inaccurate leading-colon `:x.md` claim since record paths always start
-  with `farhelm/`. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
-  plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/records-tool-fixes.md`.
-
 ## trailing-wayland-submit-overtakes-field-paste.md
 
 - Outcome: `fix spec`.
