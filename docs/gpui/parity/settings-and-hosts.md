@@ -411,29 +411,28 @@ the tint of an unavailable Save after a failed read, which no golden shows.
 
 ## `tests/credentials-settings.spec.ts` and `tests/credential-delivery.spec.ts`, replaced
 
-Settings → Credentials is ported: the three lists, the in-place editor with its write-only secret, the agent-login kinds
-with Codex's `auth.json` pasted or chosen through the platform's file dialog, the "Not encrypted on disk" warnings,
-delivery failures after a done replacement, and the Tensorlake API key form with Save, Test and Clear. Replacing tests,
-in `crates/gui/farhelm-gui/src/settings/credential_tests.rs` unless named otherwise:
+Settings → Credentials is ported: the two token lists, the in-place editor with its write-only secret, the "Not
+encrypted on disk" warnings, delivery failures after a done replacement, and the Tensorlake API key form with Save, Test
+and Clear. The agent-login kinds (Claude and Codex subscription logins, with Codex's `auth.json` pasted or chosen
+through a file dialog) were ported too and then retired under R-RCF9H (#5218); their cases below have no replacement.
+Replacing tests, in `crates/gui/farhelm-gui/src/settings/credential_tests.rs` unless named otherwise:
 
 - "credentials keep fixed names, replace write-only values and discard login drafts": the creation and the list read
   again, `a_new_credential_saves_its_name_kind_and_secret_and_the_list_reads_again`; the fixed name, the empty secret of
   a saved credential and the replacement of its value only,
   `a_replacement_sends_only_the_secret_and_shows_the_hosts_it_did_not_reach`; one warning per view, naming the
-  Tensorlake key only on the overview, `the_overview_and_the_editor_each_show_one_storage_warning`; the Codex caveat and
-  a chosen file kept off screen and sent only on Save, `a_chosen_codex_login_is_hidden_and_saved_only_on_submit`; a
-  closed editor's draft gone and nothing created, `back_and_cancel_discard_the_draft_without_asking`; Delete,
+  Tensorlake key only on the overview, `the_overview_and_the_editor_each_show_one_storage_warning`; a closed editor's
+  draft gone and nothing created, `back_and_cancel_discard_the_draft_without_asking`; Delete,
   `delete_is_unavailable_while_a_recipe_uses_the_credential`; the catalog's read, its lists and their times,
   `credentials_reads_its_catalog_whenever_shown_and_lists_each_entry_in_its_kinds_list`; the editor's own checks and a
   refusal kept for correction, `the_editor_checks_the_name_and_the_secret_before_sending` and
   `a_refused_save_keeps_the_draft_with_the_helms_words`; a failed read with Retry,
   `a_failed_catalog_read_shows_its_reason_and_retry_reads_again`; Back and Cancel waiting for a save or a Delete,
-  `back_and_cancel_wait_for_a_save_or_delete`; switching agents emptying the secret,
-  `switching_agents_empties_the_secret`; a cancelled file dialog freeing Choose file…,
-  `a_cancelled_file_dialog_frees_choose_file`. The look (the warning's danger edge and fill, the key form, the three
-  empty lists): the golden `settings-credentials`. The draft kept across a section switch is the dialog's rule, tested
-  for every section in `crates/gui/farhelm-gui/src/settings/tests.rs`. Not ported: the 390-pixel width (the window's
-  minimum is above it).
+  `back_and_cancel_wait_for_a_save_or_delete`. Retired with the agent-login kinds: the Codex caveat and the chosen file
+  kept off screen, switching agents emptying the secret, and a cancelled file dialog freeing Choose file…. The look (the
+  warning's danger edge and fill, the key form, the two empty lists): the golden `settings-credentials`. The draft kept
+  across a section switch is the dialog's rule, tested for every section in
+  `crates/gui/farhelm-gui/src/settings/tests.rs`. Not ported: the 390-pixel width (the window's minimum is above it).
 - "the two Tensorlake key forms share acknowledged metadata and separate drafts": its Credentials half, Save, Test and
   Clear with the write-only placeholders and the request bodies,
   `the_tensorlake_key_saves_tests_and_clears_with_write_only_metadata`, the controls locked until the account read
@@ -1263,8 +1262,8 @@ with unsaved changes. Replacing tests, in `crates/gui/farhelm-gui/src/settings/r
   `the_editor_says_where_credentials_are_added_and_that_it_keeps_names`; that no secret reaches the window is the
   catalog's write-only rule, which Credentials' tests pin (its section above); creation under the recipe's key with its
   row from the pushed catalog, `a_new_recipe_is_created_under_its_key_and_its_pushed_row_shows`; Edit with the name
-  fixed, `a_saved_recipes_name_is_fixed`; Edit then Save sending the recipe's endpoint, login and GitHub token names
-  back unchanged, `edit_then_save_sends_the_recipes_credential_choices_back_unchanged` and, without a window,
+  fixed, `a_saved_recipes_name_is_fixed`; Edit then Save sending the recipe's endpoint and GitHub token names back
+  unchanged, `edit_then_save_sends_the_recipes_credential_choices_back_unchanged` and, without a window,
   `an_unchanged_reopened_recipe_saves_back_unchanged` and
   `named_endpoint_selection_survives_origin_changes_and_can_be_removed`; choosing the GitHub token and the Claude Code
   endpoint in the form, `each_picker_offers_its_kind_and_save_sends_the_names_chosen`; Delete with its confirmation in
@@ -1283,15 +1282,16 @@ with unsaved changes. Replacing tests, in `crates/gui/farhelm-gui/src/settings/r
   question before leaving, from Back, Cancel, Escape and both close controls,
   `every_way_out_asks_first_and_keep_editing_stays`, with no question for an unchanged editor,
   `an_unchanged_editor_leaves_without_asking`.
-- "${agent} modes retain drafts and select only named ${agent} logins": the draft's rules,
-  `claude_modes_keep_drafts_and_submit_only_the_selected_credentials` and
-  `codex_modes_keep_drafts_and_submit_exclusive_selections`; the mode choice keeping each mode's fields, with a local
-  refusal for Subscription without a login, `switching_an_agents_mode_keeps_each_modes_draft`; each login picker
-  offering only its agent's logins, `switching_an_agents_mode_keeps_each_modes_draft` (Claude) and
-  `each_picker_offers_its_kind_and_save_sends_the_names_chosen` (Codex); the catalog read as the editor opens, with
-  Retry loading credentials, `the_catalog_is_read_as_the_editor_opens_and_retry_reads_it_again`. That a referenced login
-  cannot be deleted is the helm's, and the Credentials editor shows it
-  (`delete_is_unavailable_while_a_recipe_uses_the_credential`).
+- "${agent} modes retain drafts and select only named ${agent} logins": the Subscription mode and its login pickers were
+  retired under R-RCF9H (#5218), so what survives is None and API endpoint. The draft's rules,
+  `claude_modes_keep_the_endpoint_draft_and_submit_only_the_selected_choice` and
+  `codex_modes_keep_the_endpoint_draft_and_submit_only_the_selected_choice` in
+  `crates/gui/farhelm-gui/src/settings/recipes/draft_tests.rs`; the mode choice keeping the endpoint's fields,
+  `switching_an_agents_mode_keeps_the_endpoint_draft`; each picker offering only its kind,
+  `each_picker_offers_its_kind_and_save_sends_the_names_chosen`; the catalog read as the editor opens, with Retry
+  loading credentials, `the_catalog_is_read_as_the_editor_opens_and_retry_reads_it_again`; those three in
+  `crates/gui/farhelm-gui/src/settings/recipe_credential_tests.rs`. That a referenced credential cannot be deleted is
+  the helm's, and the Credentials editor shows it (`delete_is_unavailable_while_a_recipe_uses_the_credential`).
 - "closing Settings with an unsaved recipe asks first and finishes the close": the question on Escape and both close
   controls, `every_way_out_asks_first_and_keep_editing_stays`; Discard finishing the return or the close unsaved,
   `discard_finishes_the_leave_without_saving`; Save finishing it once the save is done, and a refused save keeping the

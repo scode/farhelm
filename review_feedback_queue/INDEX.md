@@ -412,10 +412,6 @@ consequences.
   question, the marked bar's bulk question, header-question Escape), comments and one test still assume the old
   return-to-opener behavior.
 
-- [`trailing-subscription-removal-docs-stale.md`](trailing-subscription-removal-docs-stale.md) — The GPUI parity
-  checklist and the text input's module docs still describe the removed agent-login editor and Subscription mode, and
-  cite deleted tests.
-
 - [`trailing-sign-in-refusal-overwrites-retarget.md`](trailing-sign-in-refusal-overwrites-retarget.md) — `set_refusal`
   uses `PublishGuard::Always` without checking for a pending nudge, so a restored or live sign-in refusal can overwrite
   a concurrent retarget's `Connecting` state, and on the `OwnedElsewhere` path leaves the old ownership refusal stuck on
