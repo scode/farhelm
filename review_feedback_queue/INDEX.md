@@ -511,11 +511,6 @@ consequences.
   b77af4809 left many comments citing a neighbouring rule that does not state the claim, or keeping the old root spec's
   wording in quotation marks under a rule ID that does not contain it; plus a few other wrong or false comments.
 
-- [`trailing-startup-sweep-approval-list-incomplete.md`](trailing-startup-sweep-approval-list-incomplete.md) — The root
-  rule R-7NVTN requires maintainer approval for start-up sweeps and inter-process locks and lists those approved so far,
-  but checkouts, trash and supervisor specs require more (reload's ending of superseded hosts among them) with no
-  recorded approval.
-
 - [`trailing-subscription-removal-docs-stale.md`](trailing-subscription-removal-docs-stale.md) — The GPUI parity
   checklist and the text input's module docs still describe the removed agent-login editor and Subscription mode, and
   cite deleted tests.

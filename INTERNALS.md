@@ -95,9 +95,9 @@ where the reason is known; dated decisions and retired designs are in `spec-lore
   is no reason to choose a start-up sweep.
 - R-NVVVC: When quitting leaves temporary files or other resources behind, the default fix is to clean them up on the
   quit path, even when the quit skips the code that normally cleans up.
-- R-7NVTN: In the user-facing product, no start-up sweep for leftovers, crash and force-quit leftovers included, and no
-  inter-process locking or ownership markers, without the maintainer's approval for the specific case (approved cases in
-  detail). It does not apply to maintainer tooling.
+- R-7NVTN: In the user-facing product, do not add a start-up sweep for leftovers (crash and force-quit leftovers
+  included) or inter-process locking or ownership markers without the maintainer's approval for the specific case
+  (pre-existing mechanisms and post-policy approvals in detail). It does not apply to maintainer tooling.
 
 **Concern triggers**
 
@@ -441,11 +441,16 @@ Do not add a sweep that reclaims leftovers at a future start-up, and do not add 
 advisory locks, ownership markers or anything else that coordinates between processes) or similar machinery to tell a
 live owner's resources from abandoned ones; either needs the maintainer's approval for the specific case first.
 Leftovers from crashes and force-quits, which cleanup on quit cannot reach, stay uncovered by default, and a sweep for
-them is such an addition. Approved so far, as start-up sweeps: the terminal-host startup reclaim (R-AVBFC), the startup
-retry of failed Restart cleanup after a session's deletion (R-TTSY5), the installer's clearing of a killed run's staging
-and trash folders at its next run (R-1172X), the startup sweep's removal of an unknown or superseded launch's hold marks
-(R-RNNTW), and the agent-host startup reclaim (R-45HRB), which mirrors the terminal-host one; as an ownership marker
-between processes: the desktop app's supervisor record (R-5CNBG).
+them is such an addition. Pre-existing start-up cleanups and inter-process locks already specified by module contracts
+before this policy was adopted (2026-10-20) — attachment reconciliation, repository-cache sweeps and flocks, spare-claim
+and leftover build-artifact cleanup, archived-checkout trash startup recovery, vanished-session launch-spec cleanup, and
+the supervisor state-directory and installation locks — remain in place and are not violations (see also R-CH45P).
+Approved since the policy, as start-up sweeps: the terminal-host startup reclaim (R-AVBFC), ending a superseded agent
+terminal host on reload once a later launch is confirmed (R-SC37A), the startup retry of failed Restart cleanup after a
+session's deletion (R-TTSY5), the installer's clearing of a killed run's staging and trash folders at its next run
+(R-1172X), the startup sweep's removal of an unknown or superseded launch's hold marks (R-RNNTW), and the agent-host
+startup reclaim (R-45HRB), which mirrors the terminal-host one; as an ownership marker between processes: the desktop
+app's supervisor record (R-5CNBG).
 
 The rule is meant only for the user-facing product. It does not apply to maintainer tooling.
 

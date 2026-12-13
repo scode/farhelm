@@ -74,7 +74,7 @@ orphaned hosts may and may not end, and what happens to sessions that ran in the
 
 **The startup reclaim of orphaned hosts**
 
-- R-ZS4XF: The startup reclaim of orphaned hosts is the maintainer-approved start-up cleanup and is built so that a
+- R-ZS4XF: The startup reclaim of orphaned hosts is a maintainer-approved start-up cleanup and is built so that a
   database that went backwards never costs a running terminal.
 - R-3PDFZ: A host the reclaim cannot read is never signalled and keeps its socket and record.
 - R-QGMNC: A live host of a session only its launch records know is left running, with a warning at every start (an
@@ -176,12 +176,12 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readopt
 
 ### R-ZS4XF: The reclaim never costs a running terminal
 
-The reclaim (`crates/farhelm-supervisor/src/service/core/host_reclaim.rs`) is the start-up cleanup the maintainer
-approved as an exception to R-7NVTN (R-AVBFC). Premise: Delete ends every host a session records before it removes the
-session's records and row, every host start writes its record first, and a tab's close ends its host before it removes
-the record, so a live host whose session nothing knows is a leftover made by hand. The likelier way a host's session
-goes missing is a database that went backwards (removed, replaced, or restored from an older copy, as the desktop app's
-identity-mismatch message tells people to do).
+The reclaim (`crates/farhelm-supervisor/src/service/core/host_reclaim.rs`) is a start-up cleanup the maintainer approved
+under R-7NVTN (R-AVBFC). Premise: Delete ends every host a session records before it removes the session's records and
+row, every host start writes its record first, and a tab's close ends its host before it removes the record, so a live
+host whose session nothing knows is a leftover made by hand. The likelier way a host's session goes missing is a
+database that went backwards (removed, replaced, or restored from an older copy, as the desktop app's identity-mismatch
+message tells people to do).
 
 Why: such a database is the likely cause of an unknown session, and its terminals must survive.
 

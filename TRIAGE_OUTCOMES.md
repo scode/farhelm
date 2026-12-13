@@ -3864,34 +3864,6 @@
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/docs-and-comment-cleanup.md`.
 
-## trailing-startup-sweep-approval-list-incomplete.md
-
-- Outcome: `fix spec`.
-- Assessment: Confirmed on main (04a8d5a6): all 3 bundled reviewer records (s01/f1, m10/f1, m12/f4) still hold.
-  INTERNALS.md:438-452 (R-7NVTN) forbids adding start-up leftover sweeps or inter-process locking without maintainer
-  approval and enumerates "Approved so far" as five start-up sweeps (R-AVBFC, R-TTSY5, R-1172X, R-RNNTW, and R-45HRB
-  added since the reviewed commit) and one ownership marker (R-5CNBG). Module specs and code still require unlisted
-  start-up sweeps and inter-process locks: attachment reconciliation (crates/farhelm-supervisor/src/attachments.rs:442
-  `reconcile_at_startup`), repo-cache sweep and permanent flocks (checkouts/INTERNALS.md R-47P4S, R-PVFKG, R-Y79FZ,
-  R-VSHMY/R-WJ7CX), spare-claim cleanup and leftover build artifacts (R-X4J3N, R-RAZEW, checkouts/CONTRACT.md R-M3R89),
-  trash startup recovery (checkouts/trash/INTERNALS.md R-NB8H4), launch-directory cleanup of vanished sessions' launch
-  specs (R-CKFZJ), superseded agent terminal-host ending on reload (host_launch/INTERNALS.md R-SC37A — which also
-  conflicts with host_handover/INTERNALS.md:319 R-AVBFC saying "this one start-up cleanup for terminal hosts"), and
-  inter-process flocks/locks (R-YHVRD/R-BDJA5, R-B7QRR, R-AGGYF, state-dir locks R-KRH2Q/R-TTSY5). Note: whether each
-  pre-existing sweep/lock predates the 2026-10-20 policy decision was not checked in full git history.
-- Decision: Accepted Q5 per-item recommendation (`fix spec`: Reconciling the list (or stating that it covers additions
-  since the policy was adopted plus naming the superseded-host cleanup) stops automated spec reviewers from flagging
-  existing required behavior as unapproved.) on the 2026-12-12 triage page (submission 1). Planning priority
-  (maintainer): queue this plan at the head of the queue as much as possible so spec reviewers for remaining work see
-  these fixes first.
-- Completion criteria: Update R-7NVTN in INTERNALS.md to clarify the status of pre-existing startup sweeps and
-  inter-process locks (either enumerating the existing checkouts, trash, attachment, launch-spec, superseded-host, and
-  installation locks/sweeps with their basis, or explicitly stating that the list records approvals since the 2026-10-20
-  rule and pointing to pre-existing mechanisms), link R-CH45P and R-7NVTN if helpful, and reconcile R-AVBFC's "this one
-  start-up cleanup for terminal hosts" wording in crates/farhelm-supervisor/src/service/core/host_handover/INTERNALS.md
-  with R-SC37A. Run `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/spec-text-accuracy.md`.
-
 ## trailing-subscription-removal-docs-stale.md
 
 - Outcome: `fix code`.
