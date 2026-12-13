@@ -545,9 +545,6 @@ consequences.
 - [`trailing-clear-fake-resume.md`](trailing-clear-fake-resume.md) — The fake agent can reuse the resumed conversation
   ID after a clear, masking a failure to change conversations.
 
-- [`trailing-clear-choice-comment.md`](trailing-clear-choice-comment.md) — A misplaced comment describes choosing by
-  label where clearing needs a stable ID.
-
 - [`trailing-clear-warning-count.md`](trailing-clear-warning-count.md) — The host omits a count when it discards
   nothing.
 
