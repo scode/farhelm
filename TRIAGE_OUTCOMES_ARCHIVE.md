@@ -53199,7 +53199,6 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `loxowrvytwlypnvspnrrnvwxuvxtvtkm`, bookmark
   `plan/records-tool-fixes/06-records-pattern-name-test`, [#5416](https://github.com/scode/farhelm/pull/5416/changes).
-
 ## trailing-direct-agent-reload-skips-agents-dir-check.md
 
 - Outcome: `fix code`.
@@ -53212,7 +53211,8 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   than 0700. Keep affected sessions unavailable and cleanup pending without blocking other sessions. If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate.
-- Execution: implemented in `lylsnvynonurupozprwywouqyssksruu` on `plan/agent-run-cleanup/01-agents-dir-check` ([#5355](https://github.com/scode/farhelm/pull/5355/changes)).
+- Execution: implemented in `lylsnvynonurupozprwywouqyssksruu` on `plan/agent-run-cleanup/01-agents-dir-check`
+  ([#5355](https://github.com/scode/farhelm/pull/5355/changes)).
 
 ## trailing-direct-agent-reload-skips-launch-records.md
 
@@ -53226,7 +53226,9 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Completion criteria: Align R-1PMHJ, R-HQJ57 and R-T7E3N with R-RRTQ6 and R-JBGB5. Recover and confirm matching
   recorded launches without repeating input or adopting stale runs. If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: implemented in `nrvltquoksrxkuqxzuyxtnsvxovuxrxx` on `plan/agent-run-cleanup/02-find-agent-after-interrupted-launch` ([#5362](https://github.com/scode/farhelm/pull/5362/changes)).
+- Execution: implemented in `nrvltquoksrxkuqxzuyxtnsvxovuxrxx` on
+  `plan/agent-run-cleanup/02-find-agent-after-interrupted-launch`
+  ([#5362](https://github.com/scode/farhelm/pull/5362/changes)).
 
 ## trailing-direct-agent-delete-skips-recorded-hosts.md
 
@@ -53241,7 +53243,9 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   uncertain agents. Keep verified connections through cleanup without displacing the active runtime. If execution
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate.
-- Execution: implemented in `pxlwtqvszuyxrpwrwtrvxprkxuykvxzq` on `plan/agent-run-cleanup/03-check-earlier-runs-before-delete` ([#5374](https://github.com/scode/farhelm/pull/5374/changes)).
+- Execution: implemented in `pxlwtqvszuyxrpwrwtrvxprkxuykvxzq` on
+  `plan/agent-run-cleanup/03-check-earlier-runs-before-delete`
+  ([#5374](https://github.com/scode/farhelm/pull/5374/changes)).
 
 ## trailing-direct-agent-missing-child-sweep-root.md
 
@@ -53255,7 +53259,9 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Completion criteria: Pin and recheck the child’s process ID and start time per R-KQHJK. Include recorded hosts and
   test unmarked foreground trees. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: implemented in `wzxuzmtmqvpoornwrspxzorswouvtqly` on `plan/agent-run-cleanup/04-stop-programs-the-agent-started` ([#5388](https://github.com/scode/farhelm/pull/5388/changes)).
+- Execution: implemented in `wzxuzmtmqvpoornwrspxzorswouvtqly` on
+  `plan/agent-run-cleanup/04-stop-programs-the-agent-started`
+  ([#5388](https://github.com/scode/farhelm/pull/5388/changes)).
 
 ## trailing-direct-agent-restart-skips-current-gen-settle.md
 
@@ -53269,7 +53275,9 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Completion criteria: Exempt only a host the runtime actually holds. Settle every other start before relaunch, refuse
   uncertainty and retain records until cleanup succeeds. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: implemented in `lzorvkonwyyomzovnpmqmkxntuxlouns` on `plan/agent-run-cleanup/05-settle-unheld-launch-before-restart` ([#5391](https://github.com/scode/farhelm/pull/5391/changes)).
+- Execution: implemented in `lzorvkonwyyomzovnpmqmkxntuxlouns` on
+  `plan/agent-run-cleanup/05-settle-unheld-launch-before-restart`
+  ([#5391](https://github.com/scode/farhelm/pull/5391/changes)).
 
 ## trailing-direct-agent-restart-drops-consent-recheck.md
 
@@ -53284,7 +53292,9 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   run stops accepting input. Test both races and keep viewers attached on refusal. If execution reveals significant
   complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
   line-count gate.
-- Execution: implemented in `oxnqtorpqmnkktpmlqktxmkvlkuzlxwk` on `plan/agent-run-cleanup/06-recheck-consent-at-restart-close` ([#5401](https://github.com/scode/farhelm/pull/5401/changes)).
+- Execution: implemented in `oxnqtorpqmnkktpmlqktxmkvlkuzlxwk` on
+  `plan/agent-run-cleanup/06-recheck-consent-at-restart-close`
+  ([#5401](https://github.com/scode/farhelm/pull/5401/changes)).
 
 ## trailing-restart-link-recheck.md
 
@@ -53334,4 +53344,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   exceeds about 100 lines (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`, queue removal, and changelog
   fragment). If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: implemented in `oxnqtorpqmnkktpmlqktxmkvlkuzlxwk` on `plan/agent-run-cleanup/06-recheck-consent-at-restart-close` ([#5401](https://github.com/scode/farhelm/pull/5401/changes)), whose last check before the old runtime closes also refuses a runtime that lost its host (plan agent-run-cleanup, PR 06).
+- Execution: implemented in `oxnqtorpqmnkktpmlqktxmkvlkuzlxwk` on
+  `plan/agent-run-cleanup/06-recheck-consent-at-restart-close`
+  ([#5401](https://github.com/scode/farhelm/pull/5401/changes)), whose last check before the old runtime closes also
+  refuses a runtime that lost its host (plan agent-run-cleanup, PR 06).
+
+## trailing-direct-agent-restart-reply-drops-open-tabs.md
+
+- Outcome: `fix code`.
+- Assessment: After a direct agent restarts, Delete can omit running shell tabs from its warning or skip the question
+  altogether. Confirmed. Restart copies the original empty tab list and assumes the host is present. The helm preserves
+  a known status but replaces tabs until its immediate refresh completes. The existing test checks only the later list.
+  Timing unmeasured.
+- Decision: Return the actual tabs and session status as soon as Restart finishes. Distinguish a later display problem
+  from a failed Restart. The maintainer requires “a gate on actual complexity”.
+- Completion criteria: Build the reply from the published session, including tabs, activity and notifications. Recheck
+  availability after cleanup under R-NMG3V. Distinguish checkout lookup failure from Restart failure. Test the reply
+  itself. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
+  explain the cause and continue the drain. No line-count gate.
+- Execution: implemented in `npssxslppvllxynosnvnkvqkmtlxtwqs` on
+  `plan/agent-run-cleanup/07-restart-reply-from-published-session`
+  ([#5407](https://github.com/scode/farhelm/pull/5407/changes)).

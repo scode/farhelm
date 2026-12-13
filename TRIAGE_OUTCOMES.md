@@ -14,21 +14,6 @@
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: planned in `plans/queue/permission-request-integrity.md`.
 
-## trailing-direct-agent-restart-reply-drops-open-tabs.md
-
-- Outcome: `fix code`.
-- Assessment: After a direct agent restarts, Delete can omit running shell tabs from its warning or skip the question
-  altogether. Confirmed. Restart copies the original empty tab list and assumes the host is present. The helm preserves
-  a known status but replaces tabs until its immediate refresh completes. The existing test checks only the later list.
-  Timing unmeasured.
-- Decision: Return the actual tabs and session status as soon as Restart finishes. Distinguish a later display problem
-  from a failed Restart. The maintainer requires “a gate on actual complexity”.
-- Completion criteria: Build the reply from the published session, including tabs, activity and notifications. Recheck
-  availability after cleanup under R-NMG3V. Distinguish checkout lookup failure from Restart failure. Test the reply
-  itself. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
-  explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/agent-run-cleanup.md`.
-
 ## trailing-direct-agent-attachment-enter-approves-ask.md
 
 - Outcome: `fix spec+code`.

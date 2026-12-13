@@ -454,6 +454,95 @@ async fn a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed() {
     )));
 }
 
+/// Why: a direct agent's Restart finishes its reply the way a terminal
+/// agent's does (`Supervisor::restart_reply`). A sample of availability
+/// that read only the entry's terminal, as one written for terminal agents
+/// would, finds none on a direct entry, so every direct reply would hide a
+/// running agent behind the "host missing" recovery card; one that took the
+/// flag as given would hide a host that went away after the reply's
+/// projection was read (R-NMG3V, R-KS6WW). And once a Restart has published
+/// its new run, a failure to describe the session's checkout is not a
+/// failed Restart: a caller told the Restart failed would try again and
+/// stop the agent the first attempt started.
+///
+/// Specified: for a direct session whose runtime reads its live host,
+/// `restart_reply` returns the listing's projection with `terminal_missing`
+/// clear; given that same projection after the host has ended and the
+/// runtime reads it gone, it sets `terminal_missing`; with the checkout
+/// registry unreadable it fails with an error saying the restart succeeded
+/// and that restarting again would kill the agent it started.
+///
+/// Called directly, not through a Restart: a unit-test supervisor cannot
+/// start a new agent host, and a full direct Restart could not reach the
+/// checkout failure anyway, since its preamble reads the same table. That
+/// `restart_direct_session` finishes its reply through `restart_reply` is
+/// checked by review, and its availability half by the e2e test
+/// `direct_agents::a_shell_tab_runs_beside_a_direct_agent_and_survives_its_restart`.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_direct_restarts_reply_follows_its_agent_host_and_a_failed_checkout_read_says_it_succeeded()
+ {
+    let (state, sup, handle, _host) = direct_fixture().await;
+    let entry = sup.sessions.lock().await["s1"].clone();
+    assert!(
+        !handle.status().host_missing(),
+        "premise: the runtime reads its live agent host"
+    );
+
+    let reply = sup
+        .restart_reply(crate::service::status::entry_info(&entry))
+        .await
+        .map_err(|failure| failure.error)
+        .expect("the reply is built");
+    assert!(!reply.terminal_missing, "{reply:?}");
+    assert_eq!(reply.status, SessionStatus::Idle, "{reply:?}");
+
+    // The host goes away after the reply's projection was read, as it can
+    // while a Restart ends the old host or reads the checkout. Ending it
+    // takes it over from the runtime, which then finds nothing serving.
+    let stale = crate::service::status::entry_info(&entry);
+    assert!(!stale.terminal_missing, "premise: projected while alive");
+    let ended = crate::hosts::agent_client::AgentConnection::connect_with(
+        handle.socket(),
+        crate::hosts::client::ClientDeadlines::default(),
+    )
+    .await
+    .expect("connect to the agent host")
+    .0
+    .shutdown()
+    .await
+    .expect("end the agent host");
+    assert!(ended, "the host acknowledged its shutdown");
+    until(&handle, "the runtime to read its host as gone", |s| {
+        s.host_missing()
+    })
+    .await;
+    let reply = sup
+        .restart_reply(stale)
+        .await
+        .map_err(|failure| failure.error)
+        .expect("the reply is built");
+    assert!(
+        reply.terminal_missing,
+        "a host lost after the projection reaches the reply: {reply:?}"
+    );
+
+    // The checkout registry is read only for the reply: hiding its table
+    // fails that read and nothing else this call does.
+    rusqlite::Connection::open(state.path().join("supervisor.db"))
+        .unwrap()
+        .execute_batch("ALTER TABLE working_copies RENAME TO hidden_working_copies")
+        .unwrap();
+    let failed = sup
+        .restart_reply(crate::service::status::entry_info(&entry))
+        .await
+        .map_err(|failure| format!("{:#}", failure.error))
+        .expect_err("describing the checkout fails");
+    assert!(
+        failed.contains("SUCCEEDED") && failed.contains("restarting again would kill"),
+        "{failed}"
+    );
+}
+
 // ---- The launch record and status evidence ---------------------------------------
 
 /// Why: a direct agent's launch record shares the terminal record's path
@@ -5157,9 +5246,17 @@ async fn the_restart_an_earlier_runs_refusal_names_lets_the_delete_through() {
 
     let entry = stored.sup.sessions.lock().await[&stored.id].clone();
     if let Some(reopened) = entry.direct.as_ref() {
-        until(reopened, "the runtime to settle again", |status| {
-            direct_agent_running(status).is_some()
-        })
+        // The failed Restart reopens the previous run's host with a fresh
+        // runtime, which reads as connected with a core (running) before it
+        // has replayed that run's exit. Waiting only for a known answer read
+        // the row in that window and showed it Running, a race it lost in
+        // four of five runs on an arm64 machine; the run settles once the
+        // exit is replayed.
+        until(
+            reopened,
+            "the reopened run to show its agent ended",
+            |status| direct_agent_running(status) == Some(false),
+        )
         .await;
     }
     let shown = entry_info(&stored.sup.sessions.lock().await[&stored.id]);

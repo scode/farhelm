@@ -2192,14 +2192,21 @@ async fn wait_for_status_with(client: &SupervisorClient, id: &str, status: Sessi
 
 // ---- Shell tabs ------------------------------------------------------------------
 
-/// Spec (R-RS0C3, R-HHQBD): a direct agent session's shell tab is an
-/// ordinary terminal in the session's directory, and Restart of the agent
-/// leaves it running: the same attachment keeps working after the agent's
-/// host was replaced.
+/// Spec (R-RS0C3, R-HHQBD, R-NMG3V): a direct agent session's shell tab is
+/// an ordinary terminal in the session's directory, and Restart of the
+/// agent leaves it running: the same attachment keeps working after the
+/// agent's host was replaced. Restart's reply itself lists that tab, marks
+/// the new agent host available, and reports a status of the new run, not
+/// an ended one; the later listing lists the tab too.
 ///
 /// Why: the plan keeps shell tabs exactly as they are beside the new
 /// surface; a Restart that replaced or detached them would lose the
-/// user's shell work for an agent operation.
+/// user's shell work for an agent operation. The reply matters on its own
+/// because the helm records it over the session's row: a reply listing no
+/// tabs (as one built from the session's creation-time metadata did) let a
+/// Delete in the moments after the Restart skip the open-tab question, or
+/// leave the running shell out of it, and end that shell unasked
+/// (R-PAD9D).
 #[farhelm_testtrace::test]
 async fn a_shell_tab_runs_beside_a_direct_agent_and_survives_its_restart() {
     let h = direct_harness().await;
@@ -2238,14 +2245,51 @@ async fn a_shell_tab_runs_beside_a_direct_agent_and_survives_its_restart() {
         .to_string_lossy()
         .into_owned();
     wait_for(&mut stream, &mut seen, &format!("tab-in-{basename}-42"), 20).await;
+    // The premise the reply is checked against: the session lists this one
+    // tab, open, before the Restart.
+    let before = h
+        .client
+        .list_sessions()
+        .await
+        .expect("list")
+        .sessions
+        .into_iter()
+        .find(|row| row.id == session.id)
+        .expect("the session")
+        .tabs;
+    assert_eq!(
+        before.iter().map(|tab| &tab.id).collect::<Vec<_>>(),
+        [&tab.id],
+        "premise: the shell tab is listed before the Restart"
+    );
 
     // No viewer attaches to the restarted agent here: an attach under
     // another lease takes the whole session over, tab included, which is
     // the ordinary one-client rule and not what this test is about.
-    h.client
+    let reply = h
+        .client
         .restart_session(&session.id, true)
         .await
         .expect("restart the direct agent");
+    assert_eq!(
+        reply.tabs.iter().map(|tab| &tab.id).collect::<Vec<_>>(),
+        [&tab.id],
+        "Restart's reply lists the shell tab it left running: {reply:?}"
+    );
+    assert!(
+        !reply.terminal_missing,
+        "Restart's reply marks the new agent host available: {reply:?}"
+    );
+    // Which of these the new run is in when the reply is built depends on
+    // how far its runtime got with the new host; none of them is an ended
+    // run's.
+    assert!(
+        matches!(
+            reply.status,
+            SessionStatus::Unknown | SessionStatus::Running | SessionStatus::Idle
+        ),
+        "Restart's reply reports the new run's status: {reply:?}"
+    );
     wait_for_status(&h, &session.id, SessionStatus::Idle).await;
     h.client
         .send_keys(channel, b"echo still-here-$((6*8))\r".to_vec())
