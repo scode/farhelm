@@ -245,7 +245,8 @@ enforced_by:
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_another_generations_recorded_host_and_no_other_sessions,
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_guards_roots_and_ends_a_host_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_ended_agent_delete_refuses_an_earlier_run_still_alive_in_its_agent_host,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_refuses_an_earlier_run_still_alive_with_or_without_tabs
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_refuses_an_earlier_run_still_alive_with_or_without_tabs,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_reaps_the_unmarked_trees_of_the_runtimes_and_recorded_hosts
 
 ### R-EEMBV: Another terminal's host
 

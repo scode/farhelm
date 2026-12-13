@@ -53242,3 +53242,17 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate.
 - Execution: implemented in `pxlwtqvszuyxrpwrwtrvxprkxuykvxzq` on `plan/agent-run-cleanup/03-check-earlier-runs-before-delete` ([#5374](https://github.com/scode/farhelm/pull/5374/changes)).
+
+## trailing-direct-agent-missing-child-sweep-root.md
+
+- Outcome: `fix code`.
+- Assessment: On macOS or Linux without a usable systemd user manager, an agent or wrapper with no readable session
+  marker can survive Stop, Restart or Delete. Confirmed. The direct runtime ignores the child process ID. All three
+  operations omit it from cleanup. A marked ancestor can still lead to an unmarked child. R-VWAAM excludes detached
+  survivors only.
+- Decision: Follow the programs back to the agent that started them and verify they still belong to it before stopping
+  them. The maintainer requires “a gate on actual complexity”.
+- Completion criteria: Pin and recheck the child’s process ID and start time per R-KQHJK. Include recorded hosts and
+  test unmarked foreground trees. If execution reveals significant complexity the plan didn’t anticipate, use
+  `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: implemented in `wzxuzmtmqvpoornwrspxzorswouvtqly` on `plan/agent-run-cleanup/04-stop-programs-the-agent-started` ([#5388](https://github.com/scode/farhelm/pull/5388/changes)).

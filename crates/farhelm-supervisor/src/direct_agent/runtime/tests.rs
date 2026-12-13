@@ -836,6 +836,7 @@ fn a_transcript_replay_ends_the_viewers_attached_before_it() {
         viewers,
         closed: false,
         checkpoint_stored: false,
+        child: None,
     };
     sync_viewers(&mut state);
     let mut before = state.viewers.subscribe();
@@ -1582,6 +1583,7 @@ fn shared_with_history() -> SharedState {
         viewers,
         closed: false,
         checkpoint_stored: false,
+        child: None,
     };
     sync_viewers(&mut state);
     state
@@ -2808,6 +2810,7 @@ pub(crate) async fn host(script: &str, checkpoint: Vec<u8>) -> Host {
             deadlines: ClientDeadlines::default(),
             after_supervisor_start: false,
             checkpoint_interval: CHECKPOINT_INTERVAL,
+            pinned_child: None,
         },
     }
 }
@@ -3890,4 +3893,209 @@ fn a_socket_directory_reason_tells_an_unreadable_directory_from_a_refused_one() 
             format!("its socket directory is refused: {finding}")
         );
     }
+}
+
+// ---- The pinned child --------------------------------------------------------------
+
+/// A runtime configuration for session-1's agent host of launch 1 at
+/// `socket`, carrying `pinned_child` over from an earlier runtime.
+fn config_at(socket: std::path::PathBuf, pinned_child: Option<ProcessRoot>) -> RuntimeConfig {
+    RuntimeConfig {
+        socket,
+        tag: HostTag {
+            session_id: "session-1".to_string(),
+            created_ns: crate::hosts::tag::creation_stamp(),
+            role: HostRole::Agent { generation: 1 },
+        },
+        kind: AgentKind::AntigravityAcp,
+        deadlines: ClientDeadlines::default(),
+        after_supervisor_start: false,
+        checkpoint_interval: CHECKPOINT_INTERVAL,
+        pinned_child,
+    }
+}
+
+/// Why: a runtime reopened on its host after a Restart that did not
+/// complete or a failed Delete replaces one whose host may have died while the agent, having ignored
+/// the hangup, runs on. Such a runtime never adopts its host again, so the
+/// pin it carries over is the only root a later Stop or Restart has for
+/// that agent (R-KQHJK, R-SB991); and a pin can name a pid the kernel has
+/// since given to another process, which must never pass for the child.
+///
+/// Specified: a runtime started on a socket nothing serves (its link reads
+/// `Gone`), carrying a pinned child, keeps that pin as it was; it roots at
+/// it while the process table shows that pid with the pinned start
+/// identity, and gives no root once the identity at that pid differs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_carried_pin_roots_a_runtime_whose_host_is_gone_until_the_identity_changes() {
+    let dir = farhelm_teststate::tempdir().expect("state directory");
+    let socket = crate::hosts::agents_dir(dir.path()).join(
+        crate::hosts::HostName::random()
+            .expect("a host name")
+            .to_string(),
+    );
+    // This test's own process stands in for the agent: it certainly runs,
+    // and only its start identity is varied.
+    let pid = std::process::id();
+    let (_, start, _) = crate::procs::read_process(pid)
+        .expect("the process table can be read")
+        .expect("this process runs");
+    let pinned = ProcessRoot { pid, start };
+    let reused = ProcessRoot {
+        pid,
+        start: start + 1,
+    };
+    for (carried, root) in [(pinned, Some(pinned)), (reused, None)] {
+        let handle = DirectAgentHandle::start(config_at(socket.clone(), Some(carried)));
+        until(&handle, "the runtime to read its host as gone", |status| {
+            status.link == Link::Gone
+        })
+        .await;
+        assert_eq!(handle.pinned_child(), Some(carried), "the pin is kept");
+        assert_eq!(
+            handle.pinned_child_root(),
+            Ok(root),
+            "the root for a pin of start {}",
+            carried.start
+        );
+    }
+}
+
+/// The next client frame on `stream`, with `buf` holding what was read past
+/// it, or `None` once the client has closed the connection (a runtime gives
+/// a refused connection up and makes a new one): for a stand-in agent host.
+async fn read_client_frame(
+    stream: &mut tokio::net::UnixStream,
+    buf: &mut Vec<u8>,
+) -> Option<agent_host::protocol::ClientMessage> {
+    use agent_host::protocol::{MAX_FRAME, decode_client, split_frame};
+    use tokio::io::AsyncReadExt as _;
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let Some(frame) = split_frame(buf, MAX_FRAME).expect("a well-formed frame") {
+                let consumed = frame.consumed;
+                let message = decode_client(frame, 1).expect("a well-formed message");
+                buf.drain(..consumed);
+                return Some(message);
+            }
+            if stream.read_buf(buf).await.unwrap_or(0) == 0 {
+                return None;
+            }
+        }
+    })
+    .await
+    .expect("a frame from the client in time")
+}
+
+/// A stand-in agent host at a socket, tagged with a given tag, that says
+/// its child is pid 1 and still runs: a child no supervisor can pin (pid 1
+/// is never a host's child), as when the child's identity cannot be read.
+/// A real host cannot be made to report that, which is why the stand-in
+/// exists: it is how tests reach every path a refused pin takes.
+pub(crate) struct UnpinnableAgentHost {
+    /// The accept loop; aborting it stops new connections being served.
+    pub(crate) task: tokio::task::JoinHandle<()>,
+    /// Set once a client asked the stand-in to shut down, which it confirms
+    /// with `Goodbye`: the evidence that a caller ended the host without
+    /// first needing its child pinned.
+    pub(crate) shut_down: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl UnpinnableAgentHost {
+    /// Bind `socket` and serve every connection on it: `Hello` and every
+    /// `Info` are answered (with `tag` and child pid 1), `Shutdown` is
+    /// confirmed and recorded, and anything else ends the connection.
+    /// Requires a Tokio runtime, and `socket`'s directory to exist.
+    pub(crate) fn serve(socket: &std::path::Path, tag: Vec<u8>) -> Self {
+        use agent_host::protocol::{ClientMessage, HostMessage, Info, StdinState, encode_host};
+        use tokio::io::AsyncWriteExt as _;
+
+        let listener = tokio::net::UnixListener::bind(socket).expect("bind the stand-in");
+        let shut_down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = Arc::clone(&shut_down);
+        let task = tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.expect("accept");
+                let tag = tag.clone();
+                let seen = Arc::clone(&seen);
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    loop {
+                        let reply = match read_client_frame(&mut stream, &mut buf).await {
+                            Some(ClientMessage::Hello { .. }) => {
+                                HostMessage::Welcome { version: 1 }
+                            }
+                            Some(ClientMessage::Info) => HostMessage::InfoReply(Info {
+                                host_pid: std::process::id(),
+                                child_pid: 1,
+                                child_exit: None,
+                                checkpoint_seq: 1,
+                                checkpoint_offset: 0,
+                                tail_start: 0,
+                                end: 0,
+                                input_accepted: 0,
+                                input_written: 0,
+                                stdin: StdinState::Open,
+                                tag: tag.clone(),
+                            }),
+                            Some(ClientMessage::Shutdown) => {
+                                seen.store(true, std::sync::atomic::Ordering::SeqCst);
+                                let _ = stream.write_all(&encode_host(&HostMessage::Goodbye)).await;
+                                return;
+                            }
+                            _ => return,
+                        };
+                        if stream.write_all(&encode_host(&reply)).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        Self { task, shut_down }
+    }
+}
+
+/// Why: a runtime that reported itself connected without a pinned child
+/// would leave Stop, Restart and Delete with no root, so on a launch with
+/// no scope they could report the agent's tree cleaned up while its
+/// unmarked processes run on (R-KQHJK, R-VWAAM). A host whose child it
+/// says runs but which cannot be read must therefore not be adopted, as a
+/// terminal host's adoption refuses one (`Unavailability::ChildUnpinned`).
+///
+/// Specified: against a stand-in agent host whose `Info` carries this
+/// session's tag and a checkpoint, and says its child (pid 1, which is
+/// never pinned) runs, the runtime's link becomes unavailable and still
+/// retrying, with a reason saying the child could not be read to pin it;
+/// it restores no core and holds no pinned child.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_whose_running_child_cannot_be_pinned_is_not_adopted() {
+    let dir = farhelm_teststate::tempdir().expect("state directory");
+    let agents = crate::hosts::ensure_agents_dir(dir.path()).expect("the agent socket directory");
+    let socket = agents.join(
+        crate::hosts::HostName::random()
+            .expect("a host name")
+            .to_string(),
+    );
+    let config = config_at(socket.clone(), None);
+    let stand_in = UnpinnableAgentHost::serve(&socket, config.tag.encode().expect("a tag"));
+
+    let handle = DirectAgentHandle::start(config);
+    until(
+        &handle,
+        "the runtime to refuse the unpinnable child",
+        |status| {
+            matches!(
+                &status.link,
+                Link::Unavailable { reason, stopped: None, .. }
+                    if reason.contains("could not be read to pin it")
+            )
+        },
+    )
+    .await;
+    let status = handle.status();
+    assert!(status.core.is_none(), "nothing was restored: {status:?}");
+    assert_eq!(handle.pinned_child_root(), Ok(None));
+    handle.close();
+    stand_in.task.abort();
 }

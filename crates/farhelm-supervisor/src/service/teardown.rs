@@ -427,10 +427,28 @@ impl Supervisor {
                 .await
                 .map_err(TeardownError::HostDiscovery)?,
         };
-        let host_roots = hosts
+        let mut host_roots = hosts
             .sweep_roots(guarded)
             .await
             .map_err(TeardownError::HostDiscovery)?;
+        // A directly integrated agent's root is its agent host's child as
+        // the runtime pinned it at adoption, rechecked against the process
+        // table (`DirectAgentHandle::pinned_child_root`, R-KQHJK): the
+        // runtime's own host is never contacted before teardown (R-K6QFQ),
+        // and ending it later only hangs up the child's process group, so
+        // without this root an unmarked tree, or an agent that ignored the
+        // hangup, would outlive a Delete of a launch with no confirmed scope
+        // (R-VWAAM, R-SB991). The recorded hosts no runtime holds were
+        // pinned over their checked connections in `sweep_roots` above.
+        if let Some(direct) = &entry.direct {
+            let root = direct.pinned_child_root().map_err(|why| {
+                TeardownError::Sweep(anyhow::anyhow!(
+                    "could not read whether the agent host's child still runs before deleting \
+                     ({why}); refusing to report its process tree cleaned up"
+                ))
+            })?;
+            host_roots.agents.extend(root);
+        }
         // Delete takes the agent and all tabs in one whole-session sweep.
         // Stop reaps the agent first and closes the tabs individually.
         // This sweep includes all the tab processes. It

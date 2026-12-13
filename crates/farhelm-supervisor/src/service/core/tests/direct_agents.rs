@@ -1047,6 +1047,57 @@ async fn stored_direct_session_prepared(
     faults: FaultHooks,
     before_reload: impl FnOnce(),
 ) -> StoredDirect {
+    stored_direct_session_shaped(
+        state,
+        script,
+        checkpoint,
+        captured,
+        faults,
+        true,
+        before_reload,
+    )
+    .await
+}
+
+/// [`stored_direct_session_running`] for a launch made with no scope, on a
+/// host whose systemd user manager is not usable (a fake scope manager that
+/// answers "absent" and records every operation): the shape of macOS and of
+/// Linux without a user manager, where the process sweep is the whole of
+/// cleanup and reaches only a marked process or the tree of a root it is
+/// given (R-VWAAM).
+#[cfg(target_os = "linux")]
+async fn stored_unscoped_direct_session(
+    state: &StateDir,
+    script: &str,
+    captured: Option<&str>,
+) -> StoredDirect {
+    stored_direct_session_shaped(
+        state,
+        script,
+        launch(None),
+        captured,
+        FaultHooks::default(),
+        false,
+        || {},
+    )
+    .await
+}
+
+/// The fixture behind [`stored_direct_session_prepared`] and
+/// [`stored_unscoped_direct_session`]: with `scoped`, the row records a
+/// scoped launch and the reloading supervisor's fake scope manager reports
+/// a signalled scope gone; without, the row records an unscoped launch and
+/// the fake reports no usable user manager.
+#[cfg(target_os = "linux")]
+async fn stored_direct_session_shaped(
+    state: &StateDir,
+    script: &str,
+    checkpoint: Vec<u8>,
+    captured: Option<&str>,
+    faults: FaultHooks,
+    scoped: bool,
+    before_reload: impl FnOnce(),
+) -> StoredDirect {
     use crate::direct_agent::runtime::tests::agent_host_in;
     let id = uuid::Uuid::new_v4().to_string();
     let socket = agent_host_in(state.path(), &id, 1, script, checkpoint).await;
@@ -1063,6 +1114,7 @@ async fn stored_direct_session_prepared(
         row.terminal_address = name;
         row.outcome = LastOutcome::Running;
         row.captured_conversation = captured.map(str::to_string);
+        row.launch_scoped = scoped;
         sup.store
             .insert_session(row, None)
             .await
@@ -1071,15 +1123,18 @@ async fn stored_direct_session_prepared(
     before_reload();
     let scope_ops = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = Arc::clone(&scope_ops);
+    let sink: crate::scope::ScopeOpSink = Arc::new(move |op| sink.lock().unwrap().push(op.clone()));
+    let scopes = if scoped {
+        crate::scope::ScopeManager::fake_vanishing_after_signal("SIGTERM", sink)
+    } else {
+        crate::scope::ScopeManager::fake(false, sink)
+    };
     let sup = Supervisor::new_with_seams(
         state.path(),
         dummy_exe(),
         SupervisorTimeouts::default(),
         SupervisorSeams {
-            scopes: Arc::new(crate::scope::ScopeManager::fake_vanishing_after_signal(
-                "SIGTERM",
-                Arc::new(move |op| sink.lock().unwrap().push(op.clone())),
-            )),
+            scopes: Arc::new(scopes),
             faults,
             ..SupervisorSeams::default()
         },
@@ -2470,8 +2525,9 @@ async fn a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_genera
 /// no host program fails while starting the new host (after its spec was
 /// prepared); the claimed generation's spec (`<id>.2.json`) is gone; the
 /// entry carries generation 2 and a runtime on the previous host's socket,
-/// which adopts it; once the previous agent ends, the observer reports no
-/// sentinel and proposes an observed exit, not a `SentinelError`.
+/// which adopts it; once the previous agent has ended (the Restart's sweep,
+/// rooted at its pinned child, ends it), the observer reports no sentinel
+/// and proposes an observed exit, not a `SentinelError`.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_definitive_failed_restart_removes_its_spec_and_records_the_previous_exit() {
@@ -2479,10 +2535,7 @@ async fn a_definitive_failed_restart_removes_its_spec_and_records_the_previous_e
     use crate::direct_agent::runtime::tests::launch;
 
     let state = StateDir::new();
-    let pidfile = state.path().join("agent.pid");
-    // `$$` is the shell running the agent: the process to end below.
-    let script = format!("echo $$ > '{}'\n{SH_AGENT}", pidfile.display());
-    let stored = stored_direct_session_running(&state, &script, launch(None), Some("s1")).await;
+    let stored = stored_direct_session(&state, launch(None), Some("s1")).await;
     let runtime = published_runtime(&stored.sup, &stored.id).await;
     until(&runtime, "the session to open", |status| {
         status.link == Link::Connected && status.session_status() == SessionStatus::Idle
@@ -2519,20 +2572,10 @@ async fn a_definitive_failed_restart_removes_its_spec_and_records_the_previous_e
     })
     .await;
 
-    // The Restart's sweep ends the previous agent for real; this test's
-    // scope manager signals no process, so the test ends it itself.
-    let pid: libc::pid_t = std::fs::read_to_string(&pidfile)
-        .expect("the agent wrote its pid")
-        .trim()
-        .parse()
-        .expect("a pid");
-    // SAFETY: `kill` takes no pointers; the pid is the agent this test
-    // started, which still runs (its host answers for it).
-    assert_eq!(
-        unsafe { libc::kill(pid, libc::SIGKILL) },
-        0,
-        "end the agent"
-    );
+    // This test's scope manager signals no process, but the Restart's
+    // sweep is rooted at the agent as the runtime pinned it (R-KQHJK), so
+    // it has ended the previous agent for real; the reopened runtime reads
+    // that exit from the host.
     until(&reopened, "the previous agent's exit", |status| {
         status.core.as_ref().is_some_and(|core| core.exit.is_some())
     })
@@ -2740,20 +2783,23 @@ async fn a_restart_refused_by_an_earlier_host_of_this_session_names_delete() {
         .expect("end the session's host");
 }
 
-/// Why: the settle ends an earlier launch's host that carries exactly that
-/// launch's tag, through the same `end_agent_host` Delete uses. When that
+/// Why: a Restart ends an earlier launch's host that carries exactly that
+/// launch's tag after its sweep, by the same shutdown Delete uses. When that
 /// end is not confirmed, Delete would try the same end and fail alike, so a
 /// refusal naming Delete would send the user to a second refusal (R-0GZCQ,
 /// R-BQ832). Only another launch's or a tab's host of this session, which
 /// the settle leaves alone and Delete ends, earns the Delete wording (the
-/// test above).
+/// test above). The end comes after the sweep, so the refusal must also say
+/// that the agent's processes were already stopped, and keep the record so the host
+/// that may still run is settled again.
 ///
 /// Specified: with an earlier launch's record whose socket is served by a
 /// host tagged for exactly that launch, and a shutdown of it that is not
-/// confirmed, Restart fails with a `Conflict` that names an earlier agent
-/// host and the unconfirmed shutdown, ends with "; try again" and does not
-/// name deleting the session; that host still answers; nothing was swept;
-/// the row keeps its generation; and the record is kept.
+/// confirmed, Restart fails with a `Conflict` that says the agent's
+/// processes were stopped, names an earlier agent host and the unconfirmed shutdown, ends
+/// with "; try again" and does not name deleting the session; that host
+/// still answers; the agent's tree was swept; the row keeps its
+/// generation; and the record is kept.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_restart_whose_earlier_launch_host_does_not_confirm_its_end_names_no_delete() {
@@ -2789,7 +2835,8 @@ async fn a_restart_whose_earlier_launch_host_does_not_confirm_its_end_names_no_d
     })
     .await;
     // Recorded as launch 0 and tagged as launch 0: the record's own host,
-    // which the settle ends rather than refuses.
+    // which the settle accepts rather than refuses, and which the Restart
+    // then tries to end after its sweep.
     let earlier = tagged_agent_host(state.path(), &stored.id, 0).await;
     let record = LaunchArtifacts::for_launch(state.path(), &stored.id, 0)
         .host()
@@ -2824,13 +2871,16 @@ async fn a_restart_whose_earlier_launch_host_does_not_confirm_its_end_names_no_d
         .downcast_ref::<RequestError>()
         .unwrap_or_else(|| panic!("a request error: {error:#}"));
     assert_eq!(refused.kind, ErrorKind::Conflict);
-    // The shutdown's own wording shows the settle reached this launch's
+    // The shutdown's own wording shows the Restart reached this launch's
     // host and tried to end it, rather than refusing its tag or failing to
     // read it, which are refused without Delete for other reasons.
     assert!(
-        refused.message.contains("an earlier agent host")
+        refused
+            .message
+            .contains("the agent's processes were stopped")
+            && refused.message.contains("an earlier agent host")
             && refused.message.contains("did not confirm its shutdown"),
-        "the settle's refusal, with its cause: {}",
+        "the post-sweep end's refusal, with its cause: {}",
         refused.message
     );
     assert!(
@@ -2847,7 +2897,10 @@ async fn a_restart_whose_earlier_launch_host_does_not_confirm_its_end_names_no_d
         agent_host_answers(&earlier).await,
         "the host whose end was not confirmed still runs"
     );
-    assert!(!any_kill(&stored.scope_ops), "nothing was swept");
+    assert!(
+        any_kill(&stored.scope_ops),
+        "the agent's tree was swept before the end was tried"
+    );
     let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
     assert_eq!(row.generation, 1, "no launch generation was claimed");
     assert!(record.exists(), "the record is kept for a later settle");
@@ -2859,6 +2912,90 @@ async fn a_restart_whose_earlier_launch_host_does_not_confirm_its_end_names_no_d
         .end_agent_host(&earlier, &stored.id)
         .await
         .expect("end the earlier launch's host");
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the session's host");
+}
+
+/// Why: a Restart settles every earlier launch's host before it stops
+/// anything, and a later record can still refuse it. Had the settle ended
+/// the hosts it checked first, that refusal would leave their agents'
+/// unmarked trees running with nothing pinned to reach them, and their
+/// records gone, so no later Restart or Delete would look for them again
+/// (R-BQ832, R-KQHJK). Settling must end no agent host; the hosts are ended only
+/// after a confirmed sweep.
+///
+/// Specified: with two earlier launches' records, the first (launch 0)
+/// served by a host tagged for exactly that launch and the second (launch
+/// 2) by a host tagged for another session, Restart fails with a
+/// `Conflict` naming the second; the first launch's host still answers and
+/// its record is kept; nothing was swept; and the row keeps its generation.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_refused_by_one_earlier_host_leaves_those_checked_before_it_running() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::{agent_host_answers, launch, tagged_agent_host};
+
+    let state = StateDir::new();
+    let stored = stored_direct_session(&state, launch(None), Some("s1")).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the session to open", |status| {
+        status.link == Link::Connected && status.session_status() == SessionStatus::Idle
+    })
+    .await;
+    // Records are settled in name order, so launch 0's host is checked
+    // (and, before the fix, ended) before launch 2's refuses.
+    let first = tagged_agent_host(state.path(), &stored.id, 0).await;
+    let first_record = write_agent_launch_record(&state, &stored.id, 0, &first);
+    let foreign = tagged_agent_host(state.path(), "another-session", 0).await;
+    let foreign_record = write_agent_launch_record(&state, &stored.id, 2, &foreign);
+    assert!(
+        agent_host_answers(&first).await,
+        "premise: the first earlier launch's host answers"
+    );
+
+    let error = stored
+        .sup
+        .restart_session(&stored.id, false, None, None)
+        .await
+        .expect_err("a later record's host that may still run refuses the restart");
+    let refused = error
+        .downcast_ref::<RequestError>()
+        .unwrap_or_else(|| panic!("a request error: {error:#}"));
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(
+        refused.message.contains("is served by another host")
+            && refused
+                .message
+                .contains(&foreign_record.display().to_string()),
+        "the second record's refusal: {}",
+        refused.message
+    );
+    assert!(
+        agent_host_answers(&first).await,
+        "the host settled before the refusal still runs"
+    );
+    assert!(
+        first_record.exists(),
+        "its record is kept for a later settle"
+    );
+    assert!(!any_kill(&stored.scope_ops), "nothing was swept");
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.generation, 1, "no launch generation was claimed");
+
+    published_runtime(&stored.sup, &stored.id).await.close();
+    stored
+        .sup
+        .end_agent_host(&first, &stored.id)
+        .await
+        .expect("end the first earlier launch's host");
+    stored
+        .sup
+        .end_agent_host(&foreign, "another-session")
+        .await
+        .expect("end the other session's host");
     stored
         .sup
         .end_agent_host(&stored.socket, &stored.id)
@@ -4834,4 +4971,397 @@ async fn an_unconditional_delete_refuses_a_host_its_runtime_found_foreign_before
             assert!(!record.exists(), "the record went");
         }
     }
+}
+
+// ---- Stop, Restart and Delete reap the agent's unmarked tree ----------------------
+
+/// The `sh -c` script of an agent host's child whose process tree only a
+/// sweep rooted at that child can reach: it ignores the hangup, starts
+/// `sleep 600` in the background (its own child, so still in its
+/// foreground tree, never detached), writes that pid and then its own to
+/// `child` and `agent` in `dir` (each renamed into place, so a reader never
+/// sees half a number), and becomes `sleep 600` itself, keeping its pid and
+/// start identity. The test host program gives the child an environment of
+/// `PATH` alone, so neither process carries a `FARHELM_*` marker; both ignore
+/// SIGHUP, so an agent host's shutdown, which hangs up its child's process
+/// group, leaves them running; and neither reads its stdin, so the runtime
+/// reads the agent as running from its adoption on.
+#[cfg(target_os = "linux")]
+fn unmarked_tree_script(dir: &Path) -> String {
+    let agent = dir.join("agent");
+    let child = dir.join("child");
+    format!(
+        "trap '' HUP\n\
+         sleep 600 &\n\
+         echo $! > {child}.tmp && mv {child}.tmp {child}\n\
+         echo $$ > {agent}.tmp && mv {agent}.tmp {agent}\n\
+         exec sleep 600\n",
+        agent = agent.display(),
+        child = child.display(),
+    )
+}
+
+/// The agent process an [`unmarked_tree_script`] host runs and the process
+/// it started, with the agent host's pid, each read once from the process
+/// table. Dropping it kills whichever of the two is still that very process,
+/// so a failing test leaves no `sleep 600` behind.
+#[cfg(target_os = "linux")]
+struct UnmarkedTree {
+    host: u32,
+    agent: crate::hosts::terminal::ProcessRoot,
+    child: crate::hosts::terminal::ProcessRoot,
+}
+
+#[cfg(target_os = "linux")]
+impl UnmarkedTree {
+    /// Wait for the tree an [`unmarked_tree_script`] writing to `dir` started
+    /// under the agent host at `socket`, and assert the premise the tests
+    /// rest on: both processes run, the started one is the agent's own
+    /// child, the agent is the child of the host serving `socket` (whose
+    /// command line names that socket), and neither carries a marker the
+    /// sweep could find it by.
+    async fn reported(dir: &Path, socket: &Path) -> UnmarkedTree {
+        let read_pid = |name: &str| -> Option<u32> {
+            std::fs::read_to_string(dir.join(name))
+                .ok()?
+                .trim()
+                .parse()
+                .ok()
+        };
+        super::host_terminals::poll_until("the agent to report its tree", || {
+            read_pid("agent").is_some() && read_pid("child").is_some()
+        })
+        .await;
+        let root = |pid: u32| {
+            let (parent, start, state) = crate::procs::read_process(pid)
+                .expect("the process table can be read")
+                .unwrap_or_else(|| panic!("premise: process {pid} runs"));
+            assert_eq!(
+                state,
+                crate::procs::ProcessState::Running,
+                "premise: process {pid} runs"
+            );
+            (crate::hosts::terminal::ProcessRoot { pid, start }, parent)
+        };
+        let (agent, host) = root(read_pid("agent").unwrap());
+        let (child, parent) = root(read_pid("child").unwrap());
+        assert_eq!(
+            parent, agent.pid,
+            "premise: the started process is the agent's own child"
+        );
+        let name = socket.file_name().unwrap().as_encoded_bytes();
+        let host_argv = crate::procs::read_process_argv(host).unwrap_or_default();
+        assert!(
+            host_argv.iter().any(|arg| arg.ends_with(name)),
+            "premise: the agent is the child of the agent host at {}: {host_argv:?}",
+            socket.display()
+        );
+        for process in [agent, child] {
+            let environ = std::fs::read(format!("/proc/{}/environ", process.pid))
+                .expect("the process's environment can be read");
+            assert!(
+                !environ
+                    .split(|&byte| byte == 0)
+                    .any(|entry| entry.starts_with(b"FARHELM_")),
+                "premise: process {} carries no Farhelm marker",
+                process.pid
+            );
+        }
+        UnmarkedTree { host, agent, child }
+    }
+
+    /// Assert the premise that `runtime` pinned this tree's agent, under its
+    /// start identity, as its host's child: the root the fix gives the sweep.
+    fn assert_pinned_by(&self, runtime: &DirectAgentHandle) {
+        assert_eq!(
+            runtime.pinned_child_root(),
+            Ok(Some(self.agent)),
+            "premise: the runtime pinned the agent as its host's child"
+        );
+    }
+
+    /// Assert the agent and its child have both ended: neither pid runs
+    /// under the start identity it had (a zombie has ended too).
+    fn assert_reaped(&self, what: &str) {
+        for (role, process) in [("agent", self.agent), ("agent's child", self.child)] {
+            assert_eq!(
+                process.recheck(),
+                Ok(None),
+                "{what}: the {role} (process {}) still runs",
+                process.pid
+            );
+        }
+    }
+
+    /// Assert the agent and its child both still run.
+    fn assert_running(&self, what: &str) {
+        for (role, process) in [("agent", self.agent), ("agent's child", self.child)] {
+            assert_eq!(
+                process.recheck(),
+                Ok(Some(process)),
+                "{what}: the {role} (process {}) runs",
+                process.pid
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for UnmarkedTree {
+    fn drop(&mut self) {
+        for process in [self.agent, self.child] {
+            if process.recheck() == Ok(Some(process)) {
+                // SAFETY: `kill` takes no pointers; the pid was just
+                // checked to be this test's own process under its start
+                // identity.
+                unsafe {
+                    libc::kill(process.pid as libc::pid_t, libc::SIGKILL);
+                }
+            }
+        }
+    }
+}
+
+/// A directory under `state` for one [`unmarked_tree_script`] to write to.
+#[cfg(target_os = "linux")]
+fn tree_dir(state: &StateDir, name: &str) -> PathBuf {
+    let dir = state.path().join(name);
+    std::fs::create_dir(&dir).expect("the tree's directory");
+    dir
+}
+
+/// Stored session `stored`'s runtime, once it has adopted its host, with the
+/// premise that the launch has no scope: the process sweep is then the whole
+/// of cleanup. The runtime pins the host's child before it reads the host as
+/// connected, so a connected link means the pin is in place. The agent of an
+/// [`unmarked_tree_script`] never speaks the protocol, so the run stays
+/// starting and a wait for it to catch up would never end.
+#[cfg(target_os = "linux")]
+async fn adopted_unscoped_runtime(stored: &StoredDirect) -> DirectAgentHandle {
+    use crate::direct_agent::runtime::Link;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the agent host's adoption", |status| {
+        status.link == Link::Connected && status.core.is_some()
+    })
+    .await;
+    assert!(
+        stored.sup.sessions.lock().await[&stored.id].scope.is_none(),
+        "premise: the launch has no scope"
+    );
+    runtime
+}
+
+/// Why: a directly integrated agent's agent host starts its child with no
+/// session marker (the launch shim adds it later), and a wrapper or a
+/// program the agent runs may scrub its environment or have it withheld.
+/// Stop used to sweep a direct agent with no root at all, so on macOS or a
+/// Linux host without a usable user manager it reported the session stopped
+/// while that whole foreground tree ran on (R-VWAAM, R-KQHJK). Its agent
+/// host stays (R-BYFGV), and a host killed outright leaves a child that
+/// ignored the hangup running with nothing else to reach it (R-SB991).
+///
+/// Specified: a reloaded unscoped direct session whose agent (unmarked,
+/// ignoring SIGHUP) runs an unmarked child in its foreground tree. Stop,
+/// with the agent running, replies `SessionStopped`, ends the agent and its
+/// child, and leaves the agent host answering. With the agent host killed
+/// first (the runtime then reads the host as gone, and the agent outlives
+/// it), Stop again replies `SessionStopped` and ends the agent and its
+/// child.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn stop_reaps_a_direct_agents_unmarked_tree_from_its_pinned_child() {
+    use super::host_terminals::control_reply;
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::agent_host_answers;
+
+    for host_killed in [false, true] {
+        let state = StateDir::new();
+        let dir = tree_dir(&state, "tree");
+        let stored =
+            stored_unscoped_direct_session(&state, &unmarked_tree_script(&dir), None).await;
+        let runtime = adopted_unscoped_runtime(&stored).await;
+        let tree = UnmarkedTree::reported(&dir, &stored.socket).await;
+        tree.assert_pinned_by(&runtime);
+        if host_killed {
+            // SAFETY: `kill` takes no pointers; the pid is the agent host
+            // this test started, read as the agent's parent just above.
+            unsafe {
+                libc::kill(tree.host as libc::pid_t, libc::SIGKILL);
+            }
+            until(&runtime, "the runtime to read its host as gone", |status| {
+                status.link == Link::Gone
+            })
+            .await;
+            tree.assert_running("premise: the agent outlived its host");
+        } else {
+            assert_eq!(
+                direct_agent_running(&runtime.status()),
+                Some(true),
+                "premise: the agent runs"
+            );
+        }
+
+        let reply = control_reply(
+            &stored.sup,
+            ControlMsg::StopSession {
+                req_id: 1,
+                session_id: stored.id.clone(),
+                failed_run: None,
+                refuse_if_tabs_open: false,
+                refuse_if_agent_running: false,
+            },
+        )
+        .await;
+        assert!(
+            matches!(reply, ControlMsg::SessionStopped { .. }),
+            "host killed: {host_killed}: {reply:?}"
+        );
+        tree.assert_reaped(&format!("Stop (host killed: {host_killed})"));
+        if !host_killed {
+            // This connection takes the host over from the session's runtime
+            // (R-6JZWR). That is harmless here: the Stop has already
+            // returned and been checked, and nothing after this reads the
+            // runtime.
+            assert!(
+                agent_host_answers(&stored.socket).await,
+                "Stop leaves the agent host running"
+            );
+        }
+    }
+}
+
+/// Why: Restart stops the old agent's whole tree before it starts the new
+/// agent on the same conversation (R-6EZDQ); one left running would work
+/// beside its replacement. A direct Restart swept with no root, so on a
+/// launch with no confirmed scope an unmarked agent and what it started ran
+/// on, and an earlier run's host the Restart ended (which only hangs up its
+/// child's process group) left a hangup-ignoring agent running too
+/// (R-KQHJK, R-SB991).
+///
+/// Specified: a reloaded unscoped direct session with a captured
+/// conversation whose current run (launch 1, the runtime's host) and an
+/// earlier run (launch 0, an agent host tagged for this session that only
+/// its launch record names) each run an unmarked agent ignoring SIGHUP with
+/// an unmarked child. A Restart allowed to stop a running agent ends the
+/// earlier run's host, and by the time it returns (its new host cannot
+/// start in a unit-test supervisor, which has no host program) both agents
+/// and both children have ended.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn restart_reaps_the_unmarked_trees_of_the_current_and_earlier_runs() {
+    use crate::direct_agent::runtime::tests::{agent_host_ended, agent_host_in};
+
+    let state = StateDir::new();
+    let current_dir = tree_dir(&state, "current");
+    let stored =
+        stored_unscoped_direct_session(&state, &unmarked_tree_script(&current_dir), Some("s1"))
+            .await;
+    let runtime = adopted_unscoped_runtime(&stored).await;
+    let current = UnmarkedTree::reported(&current_dir, &stored.socket).await;
+    current.assert_pinned_by(&runtime);
+    let earlier_dir = tree_dir(&state, "earlier");
+    let earlier_host = agent_host_in(
+        state.path(),
+        &stored.id,
+        0,
+        &unmarked_tree_script(&earlier_dir),
+        launch(None),
+    )
+    .await;
+    let earlier = UnmarkedTree::reported(&earlier_dir, &earlier_host).await;
+    write_agent_launch_record(&state, &stored.id, 1, &stored.socket);
+    write_agent_launch_record(&state, &stored.id, 0, &earlier_host);
+    assert_eq!(
+        direct_agent_running(&runtime.status()),
+        Some(true),
+        "premise: the current agent runs"
+    );
+
+    let restarted = stored
+        .sup
+        .restart_session(&stored.id, true, None, None)
+        .await;
+    assert!(
+        agent_host_ended(&earlier_host).await,
+        "the Restart ended the earlier run's host (it returned {restarted:?})"
+    );
+    current.assert_reaped(&format!("the current run (Restart returned {restarted:?})"));
+    earlier.assert_reaped(&format!("the earlier run (Restart returned {restarted:?})"));
+}
+
+/// Why: Delete ends a direct agent's hosts only after the sweep, and ending
+/// one only hangs up its child's process group. A direct Delete swept with
+/// no root from either the runtime's host or a recorded earlier run's, so on
+/// a launch with no confirmed scope it reported the session deleted while
+/// unmarked agents, hangup-ignoring ones included, and what they started ran
+/// on (R-KQHJK, R-PEZB3, R-SB991, R-VWAAM).
+///
+/// Specified: a reloaded unscoped direct session whose current run (launch
+/// 1, the runtime's host) and an earlier run (launch 0, an agent host tagged
+/// for this session that only its launch record names) each run an unmarked
+/// agent ignoring SIGHUP with an unmarked child. An unconditional Delete,
+/// and a guarded one with consent to stop the agent (no tabs open), each
+/// delete the session, end both agent hosts, and end both agents and both
+/// children.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn delete_reaps_the_unmarked_trees_of_the_runtimes_and_recorded_hosts() {
+    use farhelm_proto::DeleteGuard;
+
+    for guard in [DeleteGuard::Unconditional, DeleteGuard::NoTabs] {
+        delete_reaps_unmarked_trees_under(guard).await;
+    }
+}
+
+/// One case of [`delete_reaps_the_unmarked_trees_of_the_runtimes_and_recorded_hosts`]:
+/// a Delete under `guard`, which differ in whether the hosts' liveness is
+/// checked again before the sweep takes its roots (`SessionHosts::sweep_roots`).
+#[cfg(target_os = "linux")]
+async fn delete_reaps_unmarked_trees_under(guard: farhelm_proto::DeleteGuard) {
+    use crate::direct_agent::runtime::tests::{agent_host_ended, agent_host_in};
+
+    let state = StateDir::new();
+    let current_dir = tree_dir(&state, "current");
+    let stored =
+        stored_unscoped_direct_session(&state, &unmarked_tree_script(&current_dir), None).await;
+    let runtime = adopted_unscoped_runtime(&stored).await;
+    let current = UnmarkedTree::reported(&current_dir, &stored.socket).await;
+    current.assert_pinned_by(&runtime);
+    let earlier_dir = tree_dir(&state, "earlier");
+    let earlier_host = agent_host_in(
+        state.path(),
+        &stored.id,
+        0,
+        &unmarked_tree_script(&earlier_dir),
+        launch(None),
+    )
+    .await;
+    let earlier = UnmarkedTree::reported(&earlier_dir, &earlier_host).await;
+    write_agent_launch_record(&state, &stored.id, 1, &stored.socket);
+    write_agent_launch_record(&state, &stored.id, 0, &earlier_host);
+
+    let deleted = delete_reply(&stored.sup, &stored.id, guard).await;
+    assert!(
+        matches!(deleted, ControlMsg::SessionDeleted { .. }),
+        "{guard:?}: {deleted:?}"
+    );
+    assert!(
+        stored
+            .sup
+            .store
+            .session(&stored.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        agent_host_ended(&stored.socket).await,
+        "the current host ended"
+    );
+    assert!(
+        agent_host_ended(&earlier_host).await,
+        "the earlier host ended"
+    );
+    current.assert_reaped(&format!("{guard:?}: the current run"));
+    earlier.assert_reaped(&format!("{guard:?}: the earlier run"));
 }

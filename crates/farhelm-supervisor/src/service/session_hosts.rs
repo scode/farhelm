@@ -117,23 +117,30 @@
 //!   socket directory is checked and its first stage fenced, but the host
 //!   is not contacted, since a connection would take it over from the
 //!   runtime (R-K6QFQ). The runtime's status is the guard's evidence for
-//!   it (`Supervisor::still_alive_for_delete`), and it is ended over a new
-//!   connection once the runtime has closed, after the sweep;
+//!   it (`Supervisor::still_alive_for_delete`), the child the runtime
+//!   pinned at adoption is its sweep root
+//!   (`DirectAgentHandle::pinned_child_root`, taken by the caller), and it
+//!   is ended over a new connection once the runtime has closed, after the
+//!   sweep;
 //! - **every other record**, through the checked lookup a keyed create
 //!   retry uses (`direct_agents::look_up_agent_record`): socket directory
 //!   check, first stage fenced, then one connection. Nothing serving the
 //!   socket is gone; a host whose tag names this session (of any launch
 //!   generation) is kept with that connection, refused while its child
 //!   runs by a Delete whose consent covered only an ended agent or the
-//!   failed run on screen (`SessionHosts::earlier_direct_run_alive`), and
-//!   shut down over the same connection after the sweep, so a host bound
-//!   at the socket since is never the one ended (one found gone after an
+//!   failed run on screen (`SessionHosts::earlier_direct_run_alive`), its
+//!   child pinned over that connection right after the tag check, as a
+//!   sweep root ([`SessionHosts::sweep_roots`] rechecks it), and shut down
+//!   over the same connection after the sweep, so a host bound at the
+//!   socket since is never the one ended (one found gone after an
 //!   unconfirmed shutdown counts as ended);
 //! - **anything else** refuses, whatever the guard: a record that cannot
 //!   be read, a socket directory refused or unreadable (never taken for a
 //!   gone host, R-9K9QQ), a first stage that may still run, a socket
 //!   another session's runtime drives, a host that does not answer
-//!   usefully, and one whose tag is another session's or cannot be read.
+//!   usefully, one whose tag is another session's or cannot be read, and
+//!   one that stops answering, or says its child runs while the child
+//!   cannot be read, before that child is pinned.
 //!   An agent host has no adopted process for the verified signal, so
 //!   unlike a terminal host there is nothing an unconditional Delete could
 //!   do with it (R-JTD92, R-FYA95).
@@ -251,11 +258,21 @@ enum RecordedAgentHost {
     Gone { socket: PathBuf },
     /// A host whose tag names this session, with the connection its tag
     /// was read on, which owns the host until it is shut down over it or
-    /// dropped, and its `Info` from that connection.
+    /// dropped, its latest `Info` from that connection, and its child as
+    /// pinned over it right after the tag was checked (`None` once the
+    /// host had reaped it).
+    ///
+    /// The child is pinned in the preflight rather than when the sweep
+    /// takes its roots so that a host dying in between (whose ending
+    /// counts as done once a fresh look finds it gone) still leaves its
+    /// child's identity behind: a child that ignored the hangup is then
+    /// reaped from it, and the Delete is not failed by a connection that
+    /// broke after its check (R-PEZB3, R-KQHJK).
     Ours {
         socket: PathBuf,
         connection: Box<AgentConnection>,
         info: agent_host::protocol::Info,
+        child: Option<ProcessRoot>,
     },
 }
 
@@ -298,7 +315,10 @@ pub(crate) struct SessionHosts {
     budget: Duration,
 }
 
-/// All pinned host children seed Delete's process sweep. Tab children also get a shell hangup.
+/// All pinned host children seed Delete's process sweep: `agents` holds the
+/// agent programs (a terminal host's, a direct agent's agent host's, and
+/// the runtime's pinned child the caller adds), `tabs` the tab shells, which
+/// also get a shell hangup.
 #[derive(Default)]
 pub(super) struct HostSweepRoots {
     pub(super) agents: Vec<ProcessRoot>,
@@ -528,14 +548,38 @@ impl Supervisor {
             AtAgentRecord::Gone { socket } => Ok(RecordedAgentHost::Gone { socket }),
             AtAgentRecord::Answered {
                 socket,
-                connection,
+                mut connection,
                 info,
             } => match agent_host_tag_refusal(&info.tag, session_id) {
-                None => Ok(RecordedAgentHost::Ours {
-                    socket,
-                    connection,
-                    info,
-                }),
+                None => {
+                    // The connection started no stream and sent no input,
+                    // so no record can come before a reply.
+                    let (child, info) = pin_child(&mut *connection).await.with_context(|| {
+                        format!(
+                            "a run of this session's agent could not be checked, so it may \
+                             still be running: the agent host at {} stopped answering before \
+                             its child was read",
+                            socket.display()
+                        )
+                    })?;
+                    let child = match child {
+                        Child::Running(root) => Some(root),
+                        Child::Reaped => None,
+                        Child::Unpinned => anyhow::bail!(
+                            "the agent host at {} says its child {} runs, but the child could \
+                             not be read, so its process tree could not be confirmed cleaned \
+                             up; nothing was touched",
+                            socket.display(),
+                            info.child_pid
+                        ),
+                    };
+                    Ok(RecordedAgentHost::Ours {
+                        socket,
+                        connection,
+                        info,
+                        child,
+                    })
+                }
                 Some(why) => Err(anyhow::anyhow!(
                     "this session's launch record {} names the agent host at {}, which {why}; \
                      nothing was touched",
@@ -722,7 +766,11 @@ impl SessionHosts {
     /// session that still runs it, pinned to its start identity over the
     /// connection (two `Info`s around reading the process,
     /// `hosts::terminal::pin_child`), so the sweep reaches the program's
-    /// whole tree even where no process in it carries a marker. A host
+    /// whole tree even where no process in it carries a marker. The
+    /// verified agent hosts of a direct agent's earlier runs give the child
+    /// the preflight pinned over the same kind of connection, rechecked
+    /// against the process table here; the agent host the session's runtime
+    /// holds is rooted by the caller from the runtime's own pin. A host
     /// whose child has been reaped gives no root, never its old pid; an
     /// unreadable host gives none without a previously pinned root (module docs).
     ///
@@ -771,7 +819,7 @@ impl SessionHosts {
             else {
                 continue;
             };
-            let (child, info) = pin_child(connection).await.with_context(|| {
+            let (child, info) = pin_child(&mut **connection).await.with_context(|| {
                 format!(
                     "reading the terminal host at {} before deleting",
                     socket.display()
@@ -788,6 +836,35 @@ impl SessionHosts {
                      be read; refusing to sweep without it",
                     socket.display(),
                     info.child_pid
+                ),
+            }
+        }
+        // Each verified agent host no runtime holds (an earlier run of the
+        // session's direct agent) roots the sweep at its child as the
+        // preflight pinned it over the connection it checked the tag on
+        // ([`RecordedAgentHost::Ours`], R-PEZB3), rechecked against the
+        // process table now: ending the host after the sweep only hangs up
+        // its child's process group, so its unmarked tree, or a child that
+        // ignored the hangup, is reached only from this root. The host the
+        // session's runtime holds is not here: its root is the one the
+        // runtime pinned (the caller's), and connecting to it would take it
+        // over (R-K6QFQ).
+        for host in &self.agent_hosts {
+            let RecordedAgentHost::Ours {
+                socket,
+                child: Some(child),
+                ..
+            } = host
+            else {
+                continue;
+            };
+            match child.recheck() {
+                Ok(Some(root)) => roots.agents.push(root),
+                Ok(None) => {}
+                Err(why) => anyhow::bail!(
+                    "could not read the child of the agent host at {} before deleting ({why}); \
+                     refusing to report its process tree cleaned up",
+                    socket.display()
                 ),
             }
         }

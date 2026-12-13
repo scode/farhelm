@@ -914,8 +914,9 @@ async fn handle_stop_session(
         // runtime says whether the agent runs, and one that cannot tell
         // (still connecting, or a host it cannot read) refuses as an
         // unreadable terminal does. A running one is stopped like a live
-        // terminal agent, by the process sweep and its scope; its agent
-        // host stays, so the final transcript remains viewable (R-0HQSX).
+        // terminal agent, by the process sweep rooted at its pinned child
+        // (`direct_identity` below) and its scope; its agent host stays, so
+        // the final transcript remains viewable (R-0HQSX).
         // A runtime that stopped retrying its host will not recover by
         // waiting, so its refusal names the cause's way out instead of
         // "try again".
@@ -998,6 +999,34 @@ async fn handle_stop_session(
             },
             (Some(_), _) | (_, None) => None,
         };
+        // A directly integrated agent's root is its agent host's child as
+        // the runtime pinned it at adoption, checked against the process
+        // table again here (`DirectAgentHandle::pinned_child_root`, R-KQHJK),
+        // read right after the runtime's status decided which branch this
+        // stop takes. Both branches root at it: a running agent's tree is
+        // stopped from it, and with no running agent it is the leftover a
+        // host killed outright leaves when its child ignored the hangup
+        // (R-SB991). The child carries no session marker of its own until
+        // the launch shim runs, and what it starts may scrub or hide one, so
+        // on a launch with no confirmed scope nothing else reaches its
+        // foreground tree (R-VWAAM). Its agent host is never contacted for
+        // this, so nothing takes the host over from the runtime (R-K6QFQ).
+        let direct_identity = match entry
+            .direct
+            .as_ref()
+            .map(|direct| direct.pinned_child_root())
+        {
+            Some(Ok(root)) => root.map(|root| (root.pid, root.start)),
+            Some(Err(why)) => {
+                let message = format!(
+                    "nothing was stopped: could not read whether the agent host's child still \
+                     runs ({why}), so its process tree cannot be confirmed cleaned up; try again"
+                );
+                reply_error(&tx, req_id, ErrorKind::Internal, message).await;
+                return;
+            }
+            None => None,
+        };
 
         // What this stop records, and why the two branches differ.
         //
@@ -1034,10 +1063,15 @@ async fn handle_stop_session(
             // The original terminal stays viewable as long as its host
             // keeps it. A program killed in full-screen mode can leave
             // that frame showing there (R-7BF1B).
-            stop_live_agent(&sup, &session_id, &entry, alive_identity)
-                .await
-                .err()
-                .map(|failure| failure.message())
+            stop_live_agent(
+                &sup,
+                &session_id,
+                &entry,
+                alive_identity.into_iter().chain(direct_identity),
+            )
+            .await
+            .err()
+            .map(|failure| failure.message())
         } else {
             let current = entry
                 .run
@@ -1204,14 +1238,15 @@ async fn handle_stop_session(
             // it spawned does, which is the case at hand.
             //
             // A pinned child that outlived its host is rooted into the same
-            // sweep (`leftover_identity` above).
+            // sweep (`leftover_identity` above, or a direct agent's
+            // `direct_identity`).
             //
             // Agent cleanup stays separate from tab closes below. The live
             // agent helper is shared with Restart, which must keep tabs.
             let reaped = reap_process_tree(
                 &sup.seams.scopes,
                 ScopeUnits::recorded(entry.scope.clone()).with_main_launch(&entry.info.launch),
-                leftover_identity,
+                leftover_identity.into_iter().chain(direct_identity),
                 &session_id,
                 &SweepTarget::AgentOnly,
                 // Refuse, as the live-agent path does: survivors of an agent

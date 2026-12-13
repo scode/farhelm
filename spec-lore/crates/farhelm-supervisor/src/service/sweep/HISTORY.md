@@ -45,3 +45,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-12 (R-EEMBV, R-JTD92): a direct runtime's host whose tag the runtime found foreign or cannot read (a newer
   Farhelm's) refuses every Delete before teardown, and so does a runtime held back by a refused socket directory, rather
   than a Delete with consent to stop the agent going on; source: plan agent-run-cleanup, PR 03, and its review.
+- 2026-12-12 (R-PEZB3): Delete pinned a child as a sweep root only for terminal hosts; it now does so for each verified
+  agent host no runtime holds, over the connection its tag was read on, and refuses when such a host says its child runs
+  but the child cannot be read. The pin happens in the preflight, right after the tag check, so that a host dying before
+  the sweep (whose end then counts as done) still leaves its child's identity behind. Enforced by a test with unmarked
+  trees; source: triage of `trailing-direct-agent-missing-child-sweep-root`, plan agent-run-cleanup, PR 04.
+- 2026-12-12 (R-E9QT5): the rule named only the child a runtime pinned at adoption. Recorded agent hosts no runtime
+  holds are now pinned too, over the connection Delete verified them on, and the rule names both; source: review of PR
+  04 of plan agent-run-cleanup (triage of `trailing-direct-agent-missing-child-sweep-root`).

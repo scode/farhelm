@@ -40,8 +40,8 @@ directory has vanished (R-2S528).
 
 **Unscoped launches (macOS, or Linux with no usable user manager)**
 
-- R-VWAAM: Without a scope, cleanup covers only processes still descended from the session's terminal or whose
-  environment marker Farhelm can still read.
+- R-VWAAM: Without a scope, cleanup covers only processes still descended from the session's terminal (for a directly
+  integrated agent, its agent host's child) or whose environment marker Farhelm can still read.
 - R-EWWP0: On unscoped launches and tabs, a detached process that hides or overwrites its environment survives Stop and
   Delete (examples in detail).
 - R-3MGAF: Without a cgroup, a create retried after a supervisor crash that also lost the terminal may launch again
@@ -205,12 +205,16 @@ test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_scoped_stop_leaves_jobs_in
 Unscoped covers macOS and a Linux launch made while no usable systemd user manager answered. There is no cgroup to
 contain a detached descendant there. A server that stays in the foreground under the agent remains in the terminal's
 process tree and is still reaped. The same limit applies to a terminal tab's processes when the tab is closed, reaped or
-deleted.
+deleted. A directly integrated agent has no terminal; its agent host's child plays that part, and its tree is reached
+from that child as the supervisor pinned it (`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-KQHJK), with or
+without markers. A host never read to pin its child gives no root, so then only markers reach the tree.
 
 Accepted gap: detached descendants Farhelm cannot identify escape cleanup on unscoped launches and tabs.
 
 enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_kills_a_reparented_marked_daemon,
 test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_kills_a_reparented_daemon_with_no_live_pane_to_walk_from,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_reaps_a_direct_agents_unmarked_tree_from_its_pinned_child,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_reaps_the_unmarked_trees_of_the_runtimes_and_recorded_hosts,
 review
 
 ### R-EWWP0: Processes that hide or overwrite their environment
@@ -268,7 +272,11 @@ Accepted gap: when the agent died of the hangup and only a process it started ig
 within the containment limits (R-YQ043, R-VWAAM, R-EWWP0).
 
 enforced_by: test:crates/farhelm/tests/e2e/host_terminals.rs::stop_reaps_a_child_that_outlived_its_killed_host,
-test:crates/farhelm/tests/e2e/host_terminals.rs::restart_reaps_a_child_that_outlived_its_killed_host, review
+test:crates/farhelm/tests/e2e/host_terminals.rs::restart_reaps_a_child_that_outlived_its_killed_host,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_reaps_a_direct_agents_unmarked_tree_from_its_pinned_child,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_reaps_the_unmarked_trees_of_the_current_and_earlier_runs,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_reaps_the_unmarked_trees_of_the_runtimes_and_recorded_hosts,
+review
 
 ### R-M5PQW: A session with a hangup survivor reads as ended
 

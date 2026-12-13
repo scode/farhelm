@@ -41,3 +41,17 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   unreadable terminal host is unchanged; source: plan agent-run-cleanup, PR 03, and its review.
 - 2026-12-12 (R-K6QFQ): enforced by tests that a refused Delete never takes the session runtime's host over, watching
   the runtime's link rather than connecting; source: plan agent-run-cleanup, PR 03 review.
+- 2026-12-12 (R-KQHJK): the rule covered terminal hosts only, so Stop, Restart and Delete of a directly integrated agent
+  swept with no root and, on a launch with no scope, missed the agent's unmarked foreground tree; its detail's first
+  paragraph also named only Stop and Delete for the pinned root and Stop and Restart for a leftover child, and now names
+  all three for both. An agent host's child is now pinned the same way: by the runtime at each adoption before it
+  reports itself connected; over the verified connection for a recorded host no runtime holds (Delete's, and a Restart's
+  earlier launches, whose connection is kept while the sweep runs and the host shut down over it afterwards); and over
+  the connection a failed Restart's new host is ended over. A runtime reopened on its host after a Restart that did not
+  complete or a failed Delete keeps the closed runtime's pin until it adopts again; a runtime that never adopted its
+  host, or a host that stops answering before its child is read, gives no root; source: triage of
+  `trailing-direct-agent-missing-child-sweep-root`, plan agent-run-cleanup, PR 04, and its review.
+- 2026-12-12 (R-4TBST): the child's pid was a kill root only while the host reported the child alive, as well as while
+  the pid kept its pinned start identity. The first condition is dropped, so a child that outlived a host killed
+  outright is rooted too (R-KQHJK): the pinned identity alone decides; source: review of PR 04 of plan agent-run-cleanup
+  (triage of `trailing-direct-agent-missing-child-sweep-root`).

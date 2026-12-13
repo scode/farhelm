@@ -696,6 +696,32 @@ impl AgentConnection {
     }
 }
 
+/// An agent host reports its one child in `Info` as a terminal host does,
+/// so [`super::terminal::pin_child`] pins it by the same rule (R-KQHJK).
+///
+/// The `Info` requests hand any stream record that arrives before their
+/// reply to a sink that drops it. Every pin happens before the connection's
+/// stream starts or any input is sent (a runtime's adoption before `Read`,
+/// a Delete's or Restart's connection to a recorded host), where no record
+/// can precede a reply; one there would be malformed and end the
+/// connection, as at the connect's own `Info`. Pinning over a connection
+/// whose stream runs would need its owner's event path instead.
+impl super::terminal::ReportsChild for AgentConnection {
+    type Info = Info;
+
+    async fn ask_info(&mut self) -> Result<Info, ClientError> {
+        debug_assert!(
+            !self.reading,
+            "a child is pinned only before the connection's stream starts"
+        );
+        self.info(&mut |_| {}).await
+    }
+
+    fn child_of(info: &Info) -> (u32, bool) {
+        (info.child_pid, info.child_exit.is_some())
+    }
+}
+
 /// What decoding one host message did: an event (or nothing the owner
 /// sees), or the reply a request waits for, at which decoding pauses.
 enum Handled {

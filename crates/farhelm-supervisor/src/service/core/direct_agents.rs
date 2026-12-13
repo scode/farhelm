@@ -79,6 +79,7 @@ use crate::direct_agent::driver::LaunchPlan;
 use crate::direct_agent::runtime::{CarriedRun, Link, RuntimeConfig, Stopped};
 use crate::direct_agent::{DirectAgentHandle, DirectStatus};
 use crate::hosts::agent_client::AgentConnection;
+use crate::hosts::terminal::{Child, ProcessRoot, pin_child};
 use crate::hosts::{
     AgentChildSpec, ClientDeadlines, ConnectError, DEFAULT_AGENT_JOURNAL_CAP, HostName,
     HostProcess, HostRole, HostTag, SpawnError,
@@ -975,10 +976,52 @@ pub(crate) struct EarlierLaunches {
     /// replaced runtime reads, when one names it: the record the Restart
     /// removes once it has ended that host.
     pub(crate) running: Option<i64>,
+    /// The children of the settled launches' hosts that still run, each
+    /// pinned over its host's kept connection (`hosts`): roots for the
+    /// Restart's sweep, which a child that ignored its host's hangup is
+    /// reaped from with what it started (R-KQHJK, R-SB991).
+    pub(crate) roots: Vec<ProcessRoot>,
+    /// The settled launches' hosts that still answered, each with the
+    /// connection its tag was checked and its child pinned on, still
+    /// running: the Restart sweeps first and only then shuts each down over
+    /// that connection ([`Supervisor::end_earlier_agent_hosts`]), as Delete
+    /// ends the hosts its preflight verified. No host is ended while any
+    /// launch may still refuse, so a refused settle or sweep leaves every
+    /// host and record as it was, for the next Restart or Delete to pin
+    /// again; dropping these connections leaves the hosts running.
+    pub(crate) hosts: Vec<EarlierHost>,
+}
+
+/// One of [`EarlierLaunches::hosts`]: a settled launch's agent host, tagged
+/// for exactly that launch of the session, and the connection that tag was
+/// read on, which owns the host until it is shut down over it or dropped.
+///
+/// Nothing else may connect to the host while this is held: an agent host
+/// serves one client, and a newcomer takes it over (`take_over`), which
+/// closes this connection and makes the shutdown over it fail, leaving the
+/// host running and the Restart refused.
+pub(crate) struct EarlierHost {
+    generation: i64,
+    socket: PathBuf,
+    connection: AgentConnection,
+}
+
+/// What a Restart's or the startup retry's check of one recorded launch
+/// found at its socket ([`Supervisor::check_recorded_agent_host`]).
+enum CheckedLaunchHost {
+    /// Nothing serves it; the socket file was removed.
+    Gone,
+    /// A host tagged for exactly that launch of the session, with the
+    /// connection its tag was read on, untouched otherwise (boxed: a
+    /// connection is far larger than `Gone`).
+    Ours {
+        socket: PathBuf,
+        connection: Box<AgentConnection>,
+    },
 }
 
 /// A recorded agent host that the settle refused to touch although its tag
-/// reads as this session's ([`Supervisor::settle_recorded_agent_host`]):
+/// reads as this session's ([`Supervisor::check_recorded_agent_host`]):
 /// one tagged for another of the session's launches, or for one of its
 /// tabs, answering at the recorded launch's socket.
 ///
@@ -1070,6 +1113,7 @@ fn runtime_config(
         deadlines: ClientDeadlines::default(),
         after_supervisor_start,
         checkpoint_interval: crate::direct_agent::runtime::CHECKPOINT_INTERVAL,
+        pinned_child: None,
     }
 }
 
@@ -1485,7 +1529,7 @@ impl Supervisor {
         kind: AgentKind,
         socket: &Path,
     ) -> DirectAgentHandle {
-        self.start_direct_runtime_as(id, generation, kind, socket, false)
+        self.start_direct_runtime_as(id, generation, kind, socket, false, None)
     }
 
     /// [`Self::start_direct_runtime`] with the YOLO latch's rule chosen by
@@ -1494,7 +1538,9 @@ impl Supervisor {
     /// create's recovery can be (R-P951M, R-3CZP5). Either way the host
     /// counts as driven here from now on
     /// ([`Supervisor::agent_hosts_driven_here`]), so a later adoption of it
-    /// by this process is a reconnect.
+    /// by this process is a reconnect. `pinned_child` is the child a
+    /// runtime this one replaces on the same host had pinned
+    /// ([`RuntimeConfig::pinned_child`]); `None` for a fresh runtime.
     fn start_direct_runtime_as(
         &self,
         id: &str,
@@ -1502,14 +1548,12 @@ impl Supervisor {
         kind: AgentKind,
         socket: &Path,
         after_supervisor_start: bool,
+        pinned_child: Option<ProcessRoot>,
     ) -> DirectAgentHandle {
-        let handle = DirectAgentHandle::start(runtime_config(
-            id,
-            generation,
-            kind,
-            socket,
-            after_supervisor_start,
-        ));
+        let handle = DirectAgentHandle::start(RuntimeConfig {
+            pinned_child,
+            ..runtime_config(id, generation, kind, socket, after_supervisor_start)
+        });
         if let Some(name) = socket_name(socket) {
             self.agent_hosts_driven_here
                 .lock()
@@ -1834,6 +1878,7 @@ impl Supervisor {
             entry.snapshot.kind,
             &host.socket,
             after_supervisor_start,
+            None,
         );
         let direct = self
             .publishable_direct(Some(DirectHost {
@@ -1902,9 +1947,13 @@ impl Supervisor {
 
     /// Settle every agent host session `id`'s launch records name except the
     /// running launch's, for a Restart, before it stops anything: each is
-    /// settled by [`Self::settle_recorded_agent_host`]. Returns the settled
-    /// launches, whose scopes the caller sweeps and whose records it then
-    /// removes, and the running launch's generation.
+    /// checked by [`Self::check_recorded_agent_host`], and one that still
+    /// answers has its child pinned over the checked connection, which is
+    /// kept ([`EarlierLaunches::hosts`]). No agent host is ended here: the caller
+    /// sweeps with every root while the hosts still run, then ends them
+    /// ([`Self::end_earlier_agent_hosts`]), which also removes the settled
+    /// records. Returns the settled launches, their hosts and roots, and the
+    /// running launch's generation.
     ///
     /// The running launch is the one whose recorded socket is `running`, the
     /// host the runtime the Restart replaces reads. That host's tag may name
@@ -1919,8 +1968,10 @@ impl Supervisor {
     /// failed earlier Restart's (R-SQ6T4), whose row went back to the
     /// previous run, and after an ambiguous failed Restart, which left the
     /// row on the new launch, the previous run's host. `Err` names the
-    /// first host that may still run, and the Restart is refused before
-    /// anything starts, as Delete keeps the session.
+    /// first host that may still run (or whose running child cannot be
+    /// read), and the Restart is refused before anything stops or starts,
+    /// as Delete keeps the session; the hosts checked before it are left
+    /// running with their records, since none was ended.
     pub(super) async fn settle_earlier_agent_hosts(
         &self,
         id: &str,
@@ -1954,10 +2005,43 @@ impl Supervisor {
                 earlier.running = Some(generation);
                 continue;
             }
-            self.settle_recorded_agent_host(id, generation, &path, &record)
-                .await?;
+            match self
+                .check_recorded_agent_host(id, generation, &path, &record)
+                .await?
+            {
+                CheckedLaunchHost::Gone => {}
+                CheckedLaunchHost::Ours {
+                    socket,
+                    mut connection,
+                } => {
+                    // The connection started no stream and sent no input,
+                    // so no record can come before an `Info` reply.
+                    let (child, info) = pin_child(&mut *connection).await.with_context(|| {
+                        format!(
+                            "the agent host recorded in {} stopped answering before its child \
+                             was read",
+                            path.display()
+                        )
+                    })?;
+                    match child {
+                        Child::Running(root) => earlier.roots.push(root),
+                        Child::Reaped => {}
+                        Child::Unpinned => anyhow::bail!(
+                            "the agent host recorded in {} says its child {} runs, but the child \
+                             could not be read, so its process tree could not be confirmed ended",
+                            path.display(),
+                            info.child_pid
+                        ),
+                    }
+                    earlier.hosts.push(EarlierHost {
+                        generation,
+                        socket,
+                        connection: *connection,
+                    });
+                }
+            }
             info!(session = %id, generation, socket = %socket.display(),
-                "settled an earlier launch's agent host before a restart");
+                "checked an earlier launch's agent host before a restart");
             earlier.settled.push((
                 generation,
                 LaunchArtifacts::for_launch(&self.state_dir, id, generation),
@@ -1966,13 +2050,19 @@ impl Supervisor {
         Ok(earlier)
     }
 
-    /// Make sure no agent host can run for launch `generation` of session
-    /// `session_id`, whose record at `path` is `record`: `Ok` once none can,
-    /// `Err` (with why) when one may.
+    /// Find what serves launch `generation` of session `session_id`, whose
+    /// record at `path` is `record`, without ending anything: `Gone` when
+    /// nothing can run there, the host and its kept connection when one
+    /// tagged for exactly this launch answers, `Err` (with why) otherwise.
     ///
     /// The record's first stage is fenced, and the recorded socket decides.
-    /// Nothing serving it is absence (its socket file is removed). A host
-    /// tagged for exactly this launch is ended ([`Self::end_agent_host`]).
+    /// Nothing serving it is absence (its socket file is removed). The
+    /// caller decides how a host of this launch ends: a Restart pins its
+    /// child and shuts it down after its sweep
+    /// ([`Self::settle_earlier_agent_hosts`]), the startup retry shuts it
+    /// down at once ([`Self::settle_failed_direct_restart_host`]); either
+    /// way over this connection, so what is ended is the host checked here,
+    /// never one bound at the socket since.
     /// A host with any other tag, or one that cannot be read, is left alone
     /// and refused: the socket name is this launch's, so another launch of
     /// the same session serving it would be a bug, and ending it would end
@@ -1987,13 +2077,13 @@ impl Supervisor {
     /// by the same shutdown ([`Self::shut_down_agent_host`], from
     /// `Supervisor::session_hosts`), so an end of that host that was not
     /// confirmed is a plain error.
-    async fn settle_recorded_agent_host(
+    async fn check_recorded_agent_host(
         &self,
         session_id: &str,
         generation: i64,
         path: &Path,
         record: &AgentLaunchRecord,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<CheckedLaunchHost> {
         let socket = record.socket_in(&self.state_dir)?;
         let held = self.sessions.lock().await.values().any(|entry| {
             entry
@@ -2017,37 +2107,34 @@ impl Supervisor {
                     record.starter.pid
                 )
             })?;
-        let info = match AgentConnection::connect_with(&socket, ClientDeadlines::default()).await {
-            Err(ConnectError::Gone(_)) => {
-                self.remove_ended_socket(&socket).await;
-                return Ok(());
-            }
-            Err(error) => {
-                return Err(anyhow::Error::new(error).context(format!(
-                    "the agent host recorded in {} cannot be read",
-                    path.display()
-                )));
-            }
-            // The tag is all this connection is for: it is closed before
-            // `end_agent_host` opens its own, so the two never overlap.
-            Ok((connection, info)) => {
-                drop(connection);
-                info
-            }
-        };
+        let (connection, info) =
+            match AgentConnection::connect_with(&socket, ClientDeadlines::default()).await {
+                Err(ConnectError::Gone(_)) => {
+                    self.remove_ended_socket(&socket).await;
+                    return Ok(CheckedLaunchHost::Gone);
+                }
+                Err(error) => {
+                    return Err(anyhow::Error::new(error).context(format!(
+                        "the agent host recorded in {} cannot be read",
+                        path.display()
+                    )));
+                }
+                Ok(connected) => connected,
+            };
         // A refusal whose host Delete would end where the settle does not
         // (another launch's or a tab's host of this session) is marked as
         // such, so the Restart's refusal may name Delete there and nowhere
         // else (`SessionHostUnsettled`). This launch's own host is ended
-        // here exactly as Delete would end it, so an end that fails here
-        // would fail there too, and its error stays unmarked.
+        // by the caller exactly as Delete would end it, so an end that fails
+        // there would fail for Delete too, and its error stays unmarked.
         match HostTag::decode(&info.tag) {
             Ok(tag)
                 if tag.session_id == session_id && tag.role == (HostRole::Agent { generation }) =>
             {
-                self.end_agent_host(&socket, session_id)
-                    .await
-                    .map_err(anyhow::Error::msg)
+                Ok(CheckedLaunchHost::Ours {
+                    socket,
+                    connection: Box::new(connection),
+                })
             }
             Ok(tag) if tag.session_id == session_id => Err(SessionHostUnsettled(format!(
                 "the agent host socket recorded in {} is served by another of this session's \
@@ -2066,23 +2153,37 @@ impl Supervisor {
     /// new host: the recorded scope (and the main launch's derived unit), the
     /// running launch's derived unit when it is not the row's generation's,
     /// and the scope of every launch
-    /// [`Self::settle_earlier_agent_hosts`] settled, are swept together; once
-    /// that is confirmed, the settled launches' records are removed, since
-    /// nothing is left for them to fence. A sweep that cannot be confirmed
-    /// keeps the records, so the next Restart or Delete settles those
-    /// launches again.
+    /// [`Self::settle_earlier_agent_hosts`] settled, are swept together,
+    /// while the settled launches' hosts still run; the caller ends them
+    /// only once this is confirmed ([`Self::end_earlier_agent_hosts`]). A
+    /// sweep that cannot be confirmed leaves those hosts and their records
+    /// as they were, so the next Restart or Delete settles those launches
+    /// again and pins their children anew.
     ///
     /// The settled scopes belong here because a failed Restart's sweep of
-    /// its new scope is what left them (R-SQ6T4): their hosts are ended by
-    /// now, but an agent the failed launch forked may still run there. The
+    /// its new scope is what left them (R-SQ6T4): an agent the failed
+    /// launch forked may still run there. The
     /// running launch's unit is named too because it need not be the row's:
     /// after a definitively failed Restart and a supervisor restart, the
     /// reloaded entry's scope follows the generation the row claimed, while
     /// the agent still runs in its own launch's unit.
+    ///
+    /// The sweep is rooted, as a terminal Restart's is (R-KQHJK, R-6EZDQ),
+    /// at `running`, the running agent's process as the replaced runtime
+    /// pinned it, which the caller read and checked
+    /// (`DirectAgentHandle::pinned_child_root`) before it settled any
+    /// earlier host, and at the settled launches' children
+    /// ([`EarlierLaunches::roots`]). The sweep's own root validation
+    /// rechecks each against the process table at use. Without them a
+    /// launch with no confirmed scope would reach only processes whose
+    /// marker can still be read, and the agent's unmarked foreground tree
+    /// would run on beside the new agent resuming the same conversation
+    /// (R-VWAAM).
     pub(super) async fn sweep_before_direct_restart(
         &self,
         entry: &SessionEntry,
         earlier: &EarlierLaunches,
+        running: Option<ProcessRoot>,
     ) -> anyhow::Result<()> {
         let id = &entry.info.id;
         let mut units =
@@ -2103,16 +2204,59 @@ impl Supervisor {
         super::reap_process_tree(
             &self.seams.scopes,
             units,
-            None,
+            running
+                .into_iter()
+                .chain(earlier.roots.iter().copied())
+                .map(|root| (root.pid, root.start)),
             id,
             &super::SweepTarget::AgentOnly,
             super::ScopeKillFailure::Refuse,
         )
         .await?;
-        for (_, artifacts) in &earlier.settled {
-            artifacts.remove_host_record_best_effort().await;
-        }
         Ok(())
+    }
+
+    /// End the settled launches' hosts a Restart kept running through its
+    /// sweep ([`EarlierLaunches::hosts`]), each over the connection its tag
+    /// was checked on, and remove the settled records whose launch has
+    /// nothing left running: the gone ones and those whose host is now
+    /// ended. Called only once [`Self::sweep_before_direct_restart`] is
+    /// confirmed, so every child was reaped from its pinned root while its
+    /// host still ran.
+    ///
+    /// As Delete counts them (R-BYFGV), a host whose shutdown over its
+    /// connection is not confirmed counts as ended once a fresh look finds
+    /// it gone. `Err` names a host that may still run: its record is kept,
+    /// for the next Restart or Delete to settle, and the Restart is refused.
+    pub(super) async fn end_earlier_agent_hosts(
+        &self,
+        id: &str,
+        earlier: &mut EarlierLaunches,
+    ) -> anyhow::Result<()> {
+        let mut unended: Vec<(i64, String)> = Vec::new();
+        for host in std::mem::take(&mut earlier.hosts) {
+            match self
+                .shut_down_agent_host(&host.socket, host.connection)
+                .await
+            {
+                Ok(()) => {}
+                Err(_) if self.agent_host_confirmed_gone(&host.socket).await => {}
+                Err(why) => unended.push((host.generation, why)),
+            }
+        }
+        for (generation, artifacts) in &earlier.settled {
+            if !unended.iter().any(|(unended, _)| unended == generation) {
+                artifacts.remove_host_record_best_effort().await;
+            }
+        }
+        match unended.into_iter().next() {
+            None => Ok(()),
+            Some((generation, why)) => {
+                warn!(session = %id, generation, %why,
+                    "an earlier launch's agent host may still run after a restart's sweep");
+                anyhow::bail!("{why}")
+            }
+        }
     }
 
     /// Settle the agent host a failed Restart's launch `generation` of
@@ -2125,14 +2269,21 @@ impl Supervisor {
     ///
     /// The terminal path's settle cannot read an agent record (its header
     /// is refused there by design) and speaks the terminal protocol, so a
-    /// direct agent's record is settled here instead, by the rule a
+    /// direct agent's record is settled here instead, by the check a
     /// Restart's settling of earlier launches uses
-    /// ([`Self::settle_recorded_agent_host`]). A host tagged for exactly
+    /// ([`Self::check_recorded_agent_host`]). A host tagged for exactly
     /// this launch is the replacement the obligation was left for; it has
-    /// already started its agent, so it is ended now, before the caller's
-    /// sweep rather than after it as a terminal replacement is. The order
-    /// does not matter for what is retired: the obligation still goes only
-    /// once both the host's end and the sweep are confirmed.
+    /// already started its agent, so it is shut down now over the checked
+    /// connection, before the caller's sweep rather than after it as a
+    /// terminal replacement is. The order does not matter for what is
+    /// retired: the obligation still goes only once both the host's end and
+    /// the sweep are confirmed.
+    ///
+    /// Its child is not pinned: this sweep takes no roots
+    /// (`retry_pending_scope_cleanups`), for a terminal host's record as
+    /// for this one, and a pin that refused (a child that cannot be read)
+    /// would keep a deleted session's replacement running, and the
+    /// obligation retried, at every start.
     pub(super) async fn settle_failed_direct_restart_host(
         &self,
         session_id: &str,
@@ -2145,8 +2296,16 @@ impl Supervisor {
                 artifacts.host().display()
             );
         };
-        self.settle_recorded_agent_host(session_id, generation, artifacts.host(), &record)
-            .await?;
+        match self
+            .check_recorded_agent_host(session_id, generation, artifacts.host(), &record)
+            .await?
+        {
+            CheckedLaunchHost::Gone => {}
+            CheckedLaunchHost::Ours { socket, connection } => self
+                .shut_down_agent_host(&socket, *connection)
+                .await
+                .map_err(anyhow::Error::msg)?,
+        }
         info!(session = %session_id, generation, "settled a failed restart's agent host");
         Ok(())
     }
@@ -2215,6 +2374,23 @@ impl Supervisor {
         socket: &Path,
         session_id: &str,
     ) -> Result<(), String> {
+        match self.session_agent_host(socket, session_id).await? {
+            Some(connection) => self.shut_down_agent_host(socket, connection).await,
+            None => Ok(()),
+        }
+    }
+
+    /// The connection [`Self::end_agent_host`] and
+    /// [`Self::end_agent_host_rooted`] end the host at `socket` over, once
+    /// it is checked to be session `session_id`'s: `None` when nothing
+    /// serves the socket (recorded as ended, its file removed), `Err` when
+    /// the socket directory is refused, the host does not answer usefully,
+    /// or its tag is not the session's, each leaving it alone.
+    async fn session_agent_host(
+        &self,
+        socket: &Path,
+        session_id: &str,
+    ) -> Result<Option<AgentConnection>, String> {
         if let Err(refused) = crate::hosts::check_agent_socket(socket) {
             return Err(format!(
                 "the agent host at {} was left alone: {refused}",
@@ -2226,7 +2402,7 @@ impl Supervisor {
                 Ok(connected) => connected,
                 Err(ConnectError::Gone(_)) => {
                     self.agent_host_found_gone(socket).await;
-                    return Ok(());
+                    return Ok(None);
                 }
                 Err(error) => {
                     return Err(format!(
@@ -2238,7 +2414,58 @@ impl Supervisor {
         if let Some(why) = agent_host_tag_refusal(&info.tag, session_id) {
             return Err(format!("the agent host at {} {why}", socket.display()));
         }
-        self.shut_down_agent_host(socket, connection).await
+        Ok(Some(connection))
+    }
+
+    /// [`Self::end_agent_host`] that first pins the host's child over the
+    /// connection it ends the host over (`hosts::terminal::pin_child`), and
+    /// returns that child while it runs: for a caller whose sweep comes
+    /// after the end (a failed Restart's new host). Ending the host only
+    /// hangs up its child's process group, so a child that ignored the
+    /// hangup, or kept no marker, is reached only from this root (R-KQHJK,
+    /// R-SB991).
+    ///
+    /// A child the host says runs but that cannot be read is an `Err` and
+    /// the host is left running, as an unconfirmed end is: without its root
+    /// the caller's sweep could not confirm the tree ended (R-TMNM3). A host
+    /// that stops answering while its child is read counts as ended once a
+    /// fresh look finds it gone, with no root, since its child's identity
+    /// was never read.
+    pub(crate) async fn end_agent_host_rooted(
+        &self,
+        socket: &Path,
+        session_id: &str,
+    ) -> Result<Option<ProcessRoot>, String> {
+        let Some(mut connection) = self.session_agent_host(socket, session_id).await? else {
+            return Ok(None);
+        };
+        // This connection started no stream and sent no input, so no
+        // record can come before an `Info` reply.
+        let root = match pin_child(&mut connection).await {
+            Ok((Child::Running(root), _)) => Some(root),
+            Ok((Child::Reaped, _)) => None,
+            Ok((Child::Unpinned, info)) => {
+                return Err(format!(
+                    "the agent host at {} says its child {} runs, but the child could not be \
+                     read, so its process tree could not be confirmed ended; the host was left \
+                     running",
+                    socket.display(),
+                    info.child_pid
+                ));
+            }
+            Err(error) => {
+                drop(connection);
+                if self.agent_host_confirmed_gone(socket).await {
+                    return Ok(None);
+                }
+                return Err(format!(
+                    "the agent host at {} stopped answering before its child was read: {error}",
+                    socket.display()
+                ));
+            }
+        };
+        self.shut_down_agent_host(socket, connection).await?;
+        Ok(root)
     }
 
     /// Ask the agent host behind `connection` (at `socket`) to shut down,
@@ -2584,6 +2811,29 @@ impl Supervisor {
         if let Some(old) = &old {
             old.close();
         }
+        // The running agent's root, read once the runtime is closed and
+        // before any earlier host is settled, so that a refusal here leaves
+        // everything as it was. Closing only marks the runtime closed: an
+        // adoption already in flight may still write its pin afterwards,
+        // which is harmless, since an agent host has one child for life and
+        // a later pin can only name that same child or none. It is also why
+        // a first pin cannot be missed here: `direct_restart_may_stop`
+        // already refused a runtime that has not adopted its host, unless
+        // its agent is known to have exited (whose child then pins as
+        // reaped). A change to that check must keep this, or a pin written
+        // after this read would leave the agent's tree without its root.
+        let running = match old.as_ref().map(DirectAgentHandle::pinned_child_root) {
+            Some(Ok(root)) => root,
+            Some(Err(why)) => {
+                self.reopen_previous_runtime(entry, None).await;
+                return Err(anyhow::anyhow!(
+                    "could not read whether the agent host's child still runs ({why}), so its \
+                     process tree could not be confirmed stopped and nothing was restarted; try \
+                     again"
+                ));
+            }
+            None => None,
+        };
         // The separator between the previous run's transcript and the new
         // one's (R-TK73X). A `session/load` replaces the whole carried
         // transcript with the agent's own replay, separator included.
@@ -2599,19 +2849,21 @@ impl Supervisor {
         //
         // Every other agent host the session's launch records name (an
         // earlier Restart's that failed, R-SQ6T4) is settled first: its start
-        // fenced and its host ended, as Delete ends them all. Nothing else
-        // would ever end it while the session lives, and an agent left in it
-        // would resume the conversation beside the new one. One that may
-        // still run refuses the Restart, and both refusals say to try again,
-        // since the usual causes (a start not yet confirmed ended, a host
-        // slow to answer) are often transient.
+        // fenced, its tag checked and its child pinned, over a connection
+        // kept until the host is ended after the sweep, as Delete ends them
+        // all. Nothing else would ever end it while the session lives, and an
+        // agent left in it would resume the conversation beside the new one.
+        // Settling ends no agent host, so a host that may still run, or whose
+        // running child cannot be read, refuses the Restart with every host
+        // and record as it was. Both refusals say to try again, since the
+        // usual causes (a start not yet confirmed ended, a host slow to
+        // answer) are often transient.
         // Delete is named only when the blocking host is another launch's
         // or a tab's of this session (`SessionHostUnsettled`), which Delete
-        // ends and the settle does not touch. Every other cause stops Delete
-        // alike (this launch's own host whose end was not confirmed
-        // included: Delete ends it through the same `end_agent_host`), so
-        // there the refusal states the cause and "try again" alone.
-        let earlier = match self
+        // ends and the settle does not touch. Every other cause (a fenced
+        // start, a foreign tag, an unreadable host or child) stops Delete
+        // alike, so there the refusal states the cause and "try again" alone.
+        let mut earlier = match self
             .settle_earlier_agent_hosts(
                 &id,
                 entry.generation,
@@ -2642,10 +2894,33 @@ impl Supervisor {
         // The old agent's whole tree goes first, as a terminal Restart's
         // does: two agents resuming one conversation at once is the
         // "alongside" R-6EZDQ forbids. Its host stays, showing the end of
-        // the transcript, until the new one is published.
-        if let Err(error) = self.sweep_before_direct_restart(entry, &earlier).await {
+        // the transcript, until the new one is published. The settled hosts
+        // still run during this sweep, so a refused sweep leaves them, and
+        // their children's identities, for the next attempt to pin again.
+        if let Err(error) = self
+            .sweep_before_direct_restart(entry, &earlier, running)
+            .await
+        {
             self.reopen_previous_runtime(entry, None).await;
             return Err(error.context("stopping the agent's process tree before restarting it"));
+        }
+        // Only now are the settled hosts ended, each over its kept
+        // connection. One whose end is not confirmed may still run (its
+        // child, though, was reaped by the sweep above), so the Restart is
+        // refused with that host's record kept, for the next Restart or
+        // Delete to settle. The old agent is already stopped by then, which
+        // the refusal says. Delete is not named: it would end this host by
+        // the same shutdown and fail alike.
+        if let Err(error) = self.end_earlier_agent_hosts(&id, &mut earlier).await {
+            self.reopen_previous_runtime(entry, None).await;
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                format!(
+                    "the agent's processes were stopped, but an earlier agent host this session \
+                     recorded could not be confirmed ended ({error:#}), so nothing was restarted; try again"
+                ),
+            )
+            .into());
         }
 
         let replacement = (launch != entry.info.launch).then_some(&launch);
@@ -2743,11 +3018,35 @@ impl Supervisor {
                     #[cfg(any(test, feature = "test-seams"))]
                     HostSpawnFailure::Interrupted(error) => return Err(error),
                 };
+                // A host the start may have left is ended first, its child
+                // pinned over the connection it is ended over
+                // (`end_agent_host_rooted`): the agent may already run in
+                // it, and ending the host only hangs up the agent's process
+                // group, so on a launch with no confirmed scope an agent
+                // that ignored the hangup, or its unmarked tree, is reached
+                // only from that root (R-KQHJK, R-SB991). A host that could
+                // not be ended (or whose running child could not be read)
+                // may still run the agent, so the session stays on the new
+                // generation as `Launching`, read through that host, as a
+                // terminal Restart's ambiguous failure does.
+                let (remaining, root) = match left {
+                    HostLeft::Nothing => (None, None),
+                    HostLeft::MayRemain { socket } => {
+                        match self.end_agent_host_rooted(&socket, &id).await {
+                            Ok(root) => (None, root),
+                            Err(why) => {
+                                warn!(session = %id, %why,
+                                    "a failed restart's agent host may still be running");
+                                (Some(socket), None)
+                            }
+                        }
+                    }
+                };
                 // The child may have run for a moment in the new scope.
                 let swept = super::reap_process_tree(
                     &self.seams.scopes,
                     super::ScopeUnits::recorded(scope.clone()),
-                    None,
+                    root.map(|root| (root.pid, root.start)),
                     &id,
                     &super::SweepTarget::AgentOnly,
                     super::ScopeKillFailure::Refuse,
@@ -2768,23 +3067,7 @@ impl Supervisor {
                             .await;
                     }
                 }
-                // Definitive when no new host can remain; a host this
-                // restart could not end may be running the agent, so the
-                // session stays on the new generation as `Launching`, read
-                // through that host, as a terminal Restart's ambiguous
-                // failure does.
-                let remaining = match left {
-                    HostLeft::Nothing => None,
-                    HostLeft::MayRemain { socket } => match self.end_agent_host(&socket, &id).await
-                    {
-                        Ok(()) => None,
-                        Err(why) => {
-                            warn!(session = %id, %why,
-                                "a failed restart's agent host may still be running");
-                            Some(socket)
-                        }
-                    },
-                };
+                // Definitive when no new host can remain.
                 let error = match remaining {
                     None => {
                         // Definitive: the failed launch's unconsumed spec
@@ -2987,7 +3270,18 @@ impl Supervisor {
             .as_ref()
             .filter(|_| !self.hosts_stopping())
             .map(|old| {
-                self.start_direct_runtime(id, generation, entry.snapshot.kind, old.socket())
+                self.start_direct_runtime_as(
+                    id,
+                    generation,
+                    entry.snapshot.kind,
+                    old.socket(),
+                    false,
+                    // The closed runtime's pin goes with it: a host that has
+                    // died is never adopted again, so the new runtime would
+                    // otherwise have nothing to root a later Stop or Restart
+                    // at (`RuntimeConfig::pinned_child`).
+                    old.pinned_child(),
+                )
             });
         let (outcome, launch_boot_ended) = match aborted {
             Some((_, prior)) => (prior.outcome.clone(), prior.launch_boot_ended),

@@ -89,3 +89,21 @@ cited rule; nothing here is a current rule.
   every recorded run first, using the runtime's status for the host the runtime holds, and keeps each other verified
   host's connection through shutdown, counting one found gone after an unconfirmed shutdown as ended; source: triage of
   `trailing-direct-agent-delete-skips-recorded-hosts`, plan agent-run-cleanup, PR 03, and its review.
+- 2026-12-12 (R-BYFGV): Stop's and Delete's sweeps had no root for a direct agent, so an unmarked tree under its agent
+  host survived them on a launch with no scope. Stop's sweep now roots at the runtime's pinned child, Delete's also at
+  each verified agent host's, and both refuse before signalling when whether the runtime's pinned child still runs
+  cannot be read; source: triage of `trailing-direct-agent-missing-child-sweep-root`, plan agent-run-cleanup, PR 04, and
+  its review.
+- 2026-12-12 (R-KMFRF): adoption had no pin step. It now pins the host's child between two `Info`s before the runtime
+  reports itself connected, and a host whose running child cannot be read is not adopted; source: triage of
+  `trailing-direct-agent-missing-child-sweep-root`, plan agent-run-cleanup, PR 04, and its review.
+- 2026-12-12 (R-BQ832): Restart ended each earlier launch's agent host as it settled it, before the sweep, and swept
+  with no root at any agent host's child; a settled launch's record was removed once the sweep was confirmed. Settling
+  now ends no agent host: each one's child is pinned over the connection its tag was checked on, which is kept; the
+  sweep roots at those children and at the replaced runtime's pin, read before any earlier host is settled, and is
+  refused, reopening the previous runtime, when either cannot be read; and the hosts are shut down over their kept
+  connections only once the sweep is confirmed, so a refusal before that leaves every host and record for the next
+  attempt to pin again. A host whose end is then not confirmed refuses the Restart after the agent's processes were
+  stopped, with its record kept. A failed start's new host is ended with its child pinned, and the failed launch's sweep
+  roots at that child; source: triage of `trailing-direct-agent-missing-child-sweep-root`, plan agent-run-cleanup, PR
+  04, and its review.

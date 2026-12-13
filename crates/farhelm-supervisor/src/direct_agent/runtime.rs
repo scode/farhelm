@@ -123,6 +123,7 @@ use super::transcript::{Transcript, clamp_text, fit_event, snapshot};
 use crate::hosts::agent_client::{AgentConnection, AgentEvent, CheckpointReply};
 use crate::hosts::client::{ClientDeadlines, ClientError, ConnectError};
 use crate::hosts::tag::{HostRole, HostTag, TAG_VERSION, UnreadableTag};
+use crate::hosts::terminal::{Child, ProcessRoot, pin_child};
 
 /// The most stderr lines shown as notices while the agent starts (before
 /// it answers the handshake): what a managed checkout or a login shell
@@ -1833,6 +1834,17 @@ struct SharedState {
     /// then the stored checkpoint is still the earlier supervisor's, and a
     /// reconnect that restores it must clear again (`serve`).
     checkpoint_stored: bool,
+    /// The agent host's child as this runtime last pinned it, at its latest
+    /// adoption of the host (`serve`): its pid with its start identity, read
+    /// between two `Info`s that both said it runs (`hosts::terminal::
+    /// pin_child`). `None` before the first adoption and once an adoption
+    /// found the child reaped. Kept through a lost connection, a host that
+    /// ended and the runtime's close, since the child can outlive its host
+    /// (one that ignored the hangup) and a closed runtime's host is still
+    /// ended after it (Restart, Delete); every use rechecks it against the
+    /// process table ([`DirectAgentHandle::pinned_child_root`]), so a pid
+    /// reused since never passes for the child.
+    child: Option<ProcessRoot>,
 }
 
 /// Everything a runtime needs to find and drive its host.
@@ -1872,6 +1884,18 @@ pub(crate) struct RuntimeConfig {
     /// put that checkpoint out of reach, instead of racing a fixed
     /// two seconds on a loaded machine.
     pub(crate) checkpoint_interval: Duration,
+    /// The host's child as an earlier runtime on the same host last pinned
+    /// it, which this runtime holds as its own pin until its first adoption
+    /// pins again: what a runtime reopened on its host after a Restart that
+    /// did not complete or a failed Delete carries over from the one it
+    /// replaces. Without it a reopened runtime whose host has died (so it
+    /// never adopts, and never pins) would give no root for an agent that
+    /// ignored the host's hangup and still runs, and the next Restart or
+    /// Stop would leave that agent running (R-KQHJK, R-SB991). Carrying it is safe because every use
+    /// rechecks it against the process table
+    /// ([`DirectAgentHandle::pinned_child_root`]). `None` for every other
+    /// runtime.
+    pub(crate) pinned_child: Option<ProcessRoot>,
 }
 
 /// A running direct agent's runtime, cheap to clone. Equal only to its
@@ -1935,6 +1959,7 @@ impl DirectAgentHandle {
                 viewers,
                 closed: false,
                 checkpoint_stored: false,
+                child: config.pinned_child,
             }),
             status,
             unwritten: watch::channel(0).0,
@@ -1962,6 +1987,7 @@ impl DirectAgentHandle {
                 viewers,
                 closed: false,
                 checkpoint_stored: false,
+                child: None,
             }),
             status: watch::channel(status).0,
             unwritten: watch::channel(0).0,
@@ -2010,6 +2036,53 @@ impl DirectAgentHandle {
     /// The agent host's socket this runtime drives.
     pub(crate) fn socket(&self) -> &std::path::Path {
         &self.shared.socket
+    }
+
+    /// The root Stop, Restart and Delete sweep this agent's process tree
+    /// from (R-KQHJK): the agent host's child as this runtime pinned it at
+    /// adoption, if the process table still shows that very process running
+    /// ([`ProcessRoot::recheck`]), whatever the runtime's link now says.
+    ///
+    /// The agent host's child carries no session marker until the launch
+    /// shim gives it one, and a wrapper or a program the agent started may
+    /// scrub it or have its environment withheld, so on a launch without a
+    /// confirmed scope this root is what reaches the agent's foreground tree
+    /// (R-VWAAM). Like a terminal host's `HostStatus::pinned_child_root`, a
+    /// host that went away does not stop it: a child that ignored the hangup
+    /// of a host killed outright still runs under its pinned identity, and is
+    /// reaped from here (R-SB991). The runtime never connects again to answer
+    /// this: it reads what its last adoption pinned, so no caller opens a
+    /// second connection to the host the runtime holds (R-K6QFQ).
+    ///
+    /// `Ok(None)` when there is nothing to root at: no adoption has pinned a
+    /// child yet (a runtime still connecting, or never able to read its
+    /// host), the last adoption found the child reaped, or the pinned process
+    /// has ended. `Err` when the process table cannot be read; the caller
+    /// refuses rather than sweep without a root that may still run (R-TMNM3).
+    pub(crate) fn pinned_child_root(&self) -> Result<Option<ProcessRoot>, String> {
+        let pinned = self
+            .shared
+            .state
+            .lock()
+            .expect("direct agent state lock")
+            .child;
+        match pinned {
+            Some(root) => root.recheck(),
+            None => Ok(None),
+        }
+    }
+
+    /// The child this runtime last pinned (or carried over from the runtime
+    /// it replaced, [`RuntimeConfig::pinned_child`]) as it was pinned, not
+    /// rechecked: for handing on to a runtime reopened on the same host,
+    /// whose every use rechecks it. Anything that roots a sweep uses
+    /// [`Self::pinned_child_root`] instead.
+    pub(crate) fn pinned_child(&self) -> Option<ProcessRoot> {
+        self.shared
+            .state
+            .lock()
+            .expect("direct agent state lock")
+            .child
     }
 
     /// The runtime's status now, and a watch of it.
@@ -2493,6 +2566,41 @@ async fn serve(
             run_id: None,
         };
     }
+    // Pin the agent's process, the host's child, before anything else
+    // happens on this connection, so that by the time this adoption reports
+    // the runtime connected the root Stop, Restart and Delete sweep from is
+    // this host's child (`DirectAgentHandle::pinned_child_root`, R-KQHJK).
+    // Before `Read` no stream record can precede a reply and this connection
+    // has sent no input, so the `Info`s go through the connection's own
+    // request path with nothing to hand on (one record there would be
+    // malformed and end the connection, as at the connect's own `Info`).
+    // A host that says its child runs while the child cannot be read is
+    // not adopted: without a root, a Stop on a launch with no scope could
+    // report the agent stopped while its unmarked tree runs on, so this
+    // connection is given up and the next one tries again, the link
+    // unavailable meanwhile, as a terminal host's adoption does
+    // (`Unavailability::ChildUnpinned`).
+    let child = match pin_child(&mut connection).await {
+        Ok((Child::Running(root), _)) => Some(root),
+        Ok((Child::Reaped, _)) => None,
+        Ok((Child::Unpinned, info)) => {
+            return Ended::Lost(format!(
+                "the host says its child {} runs, but the child could not be read to pin it",
+                info.child_pid
+            ));
+        }
+        Err(error) => return Ended::Lost(error.to_string()),
+    };
+    // This write may land after `close()`, which only marks the runtime
+    // closed: a caller that read the pin after closing (Restart) can miss
+    // it. That is harmless, because an agent host has one child for life, so
+    // a later pin names the same child or, once it was reaped, none. And
+    // Restart never reads a pin this first write could still be missing
+    // from: it reads the pin only after `direct_restart_may_stop` (in
+    // `service::core::direct_agents`) has refused a runtime that has not
+    // adopted its host, unless its agent is known to have exited. A change
+    // to that check must keep this.
+    shared.state.lock().expect("direct agent state lock").child = child;
     if let Err(error) = connection.start_read(info.checkpoint_offset).await {
         return Ended::Lost(error.to_string());
     }

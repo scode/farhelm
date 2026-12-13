@@ -238,8 +238,9 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
   use an adopted main host's pin or settle a main placeholder's socket.
 - R-ZF624: The ticker samples a host's screen and title only after the runtime has caught up with the host's journal;
   the shared notifier wakes the reap pass so exits are recorded promptly.
-- R-KQHJK: Stop and Delete take their kill root from the child as pinned at adoption, re-checked against the process
-  table; Stop and Restart do too when only that pinned child still runs.
+- R-KQHJK: Stop, Restart and Delete take their kill root from the host's child (a terminal host's, or a directly
+  integrated agent's agent host's) as pinned at adoption or over a recorded host's verified connection, re-checked
+  against the process table, also when only that child still runs; a host never read to pin it gives no root (R-JTD92).
 - R-EXVER: The host carries no session marker and is outside the launch's scope, so Stop leaves the host running and
   showing the final screen.
 - R-2SM19: A launch that never started is classified, and quoted from the emulator's screen (a directly integrated
@@ -917,14 +918,36 @@ review
 
 ### R-KQHJK: Kill roots for Stop, Restart and Delete
 
-Stop and Delete take the root of their process sweep from the host's child as pinned at adoption (pid plus start
-identity), re-checked against the process table. Stop and Restart do the same when they find no live agent but that
-pinned child still runs: the case of a host killed outright whose child ignored the hangup
-(`HostTerminal::leftover_child_root`).
+Stop, Restart and Delete take the root of their process sweep from the host's child as pinned at adoption (pid plus
+start identity), re-checked against the process table, also when they find no live agent but that pinned child still
+runs: the case of a host killed outright whose child ignored the hangup (`HostTerminal::leftover_child_root`).
+
+A directly integrated agent's agent host is held to the same rule. Its runtime pins the host's child at every adoption,
+reading the process between two `Info`s that both say it runs, before it reports itself connected; a child the host says
+runs but that cannot be read is not adopted. Stop, Restart and Delete root their sweep at that pinned child, re-checked
+against the process table, whether the agent runs or only that child outlived its host, without connecting to the host
+the runtime holds (R-K6QFQ). A runtime reopened on its host after a Restart that did not complete or a failed Delete
+keeps the closed runtime's pin until it adopts the host again, so a host that died meanwhile still leaves a root. The
+recorded agent hosts no runtime holds have their children pinned the same way over a connection whose tag reads as this
+session's: Delete's over the one its preflight verified, right after the check; Restart's, for the earlier launches it
+settles, over the one its tag was read on, kept while the sweep runs and the host is shut down over afterwards; and a
+failed Restart's new host over the one it is then ended over. A runtime that has never adopted its host (still
+connecting, or unable to read it) and carries no earlier pin gives no root, and so does a host that stopped answering
+before its child was read.
+
+Why: an agent host starts its child with no session marker, which the launch shim adds only later, and the agent or a
+wrapper may scrub its environment or have it withheld; on a launch with no confirmed scope only a root reaches that
+foreground tree (`CONTRACT/process-cleanup.md`, R-VWAAM, R-SB991).
 
 enforced_by: test:crates/farhelm/tests/e2e/host_terminals.rs::stop_reaps_a_child_that_outlived_its_killed_host,
 test:crates/farhelm/tests/e2e/host_terminals.rs::restart_reaps_a_child_that_outlived_its_killed_host,
-test:crates/farhelm/tests/e2e/host_terminals.rs::delete_guards_roots_and_ends_a_host_agent, review
+test:crates/farhelm/tests/e2e/host_terminals.rs::delete_guards_roots_and_ends_a_host_agent,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_reaps_a_direct_agents_unmarked_tree_from_its_pinned_child,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_reaps_the_unmarked_trees_of_the_current_and_earlier_runs,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_reaps_the_unmarked_trees_of_the_runtimes_and_recorded_hosts,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_carried_pin_roots_a_runtime_whose_host_is_gone_until_the_identity_changes,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_whose_running_child_cannot_be_pinned_is_not_adopted,
+review
 
 ### R-EXVER: Stop leaves the host
 

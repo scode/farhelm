@@ -43,3 +43,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - until 2026-12-12 (R-SQ6T4): a failed direct Restart's launch record was said to be ended by the session's next Restart
   or its Delete, any Delete. A Delete whose consent covers only an ended agent or the failed run on screen now refuses
   while that launch's agent still runs, so the rule says so; source: plan agent-run-cleanup, PR 03 review.
+- 2026-12-12 (R-SQ6T4): the startup retry's shutdown of a deleted session's failed Restart host now says it pins no
+  child. Restart's ends of agent hosts gained a pin in the same change, and routing this retry through one would leave a
+  host whose running child cannot be read running, and the obligation retried, at every start; source: review of PR 04
+  of plan agent-run-cleanup.
