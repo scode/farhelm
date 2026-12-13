@@ -8,7 +8,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight e84bed] `agent-run-cleanup.md` — Find and stop the right agent processes
 - [in-flight 2aa1d7] `permission-request-integrity.md` — Keep permission requests complete and answers deliberate
 - [pending] `clear-and-restart.md` — Keep the right conversation through clear and Restart (after `agent-run-cleanup.md`)
-- [complete] `queued-prompt-delivery.md` — Deliver waiting prompts to the intended run (after `safe-session-replacement.md`)
+- [landing 0694de] `queued-prompt-delivery.md` — Deliver waiting prompts to the intended run (after `safe-session-replacement.md`)
 - [pending] `slash-command-selection.md` — Run only the command the user chose (after `permission-request-integrity.md`)
 - [pending] `prompt-history-drafts.md` — Restore commands, drafts and uploads correctly (after `slash-command-selection.md`)
 - [pending] `reply-file-path-links.md` — Fix unclickable file paths and explain over-100 MB files on hover
