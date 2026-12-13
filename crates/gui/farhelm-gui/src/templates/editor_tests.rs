@@ -877,10 +877,10 @@ fn a_literal_effort_can_be_saved_without_an_agent_or_cleared_on_a_built_in(
     );
 }
 
-/// A name holding invisible formatting is host text the editor cannot show raw (R-FFS9P: "Invisible formatting is
-/// shown escaped and read-only, retaining its raw value through unrelated saves"). Specified: the field shows the
-/// escapes with the old hint, and an unrelated save writes under the raw name. Replacing the name is
-/// `replace_name_clears_the_name_and_focuses_it`'s.
+/// A name holding invisible formatting is host text the editor cannot show raw (R-FFS9P: in every template editor text
+/// field, "invisible formatting is shown escaped and read-only, retaining its raw value through unrelated saves").
+/// Specified: the field shows the escapes with the old hint, and an unrelated save writes under the raw name. Replacing
+/// the name is `replace_name_clears_the_name_and_focuses_it`'s.
 #[gpui::test]
 fn an_escaped_name_saves_raw_until_replaced(cx: &mut TestAppContext) {
     let sneaky = vec![template(
@@ -1487,13 +1487,14 @@ fn the_busy_editor_scrolls_back_to_its_name_by_keyboard(cx: &mut TestAppContext)
 
 // ---- More fields ----------------------------------------------------------------------------------------------------
 
-/// R-FFS9P: "Invisible formatting is shown escaped and read-only, retaining its raw value through unrelated saves", for
-/// every text field, not only the name: the old "older template command stays read-only without bypassing save
-/// refusal" and "unsafe template model and folder stay raw until explicitly replaced" cases. Specified: typing into an
-/// escaped command changes nothing, and an unrelated edit (an added YOLO answer) still cannot save it, since the helm's
-/// shape rule refuses the command itself, so nothing is sent; on another template an unrelated save (an added effort
-/// reset) sends the escaped model's raw bytes, and a model suggestion then replaces it, after which the escape hint is
-/// gone.
+/// R-FFS9P: "In every template editor text field", "invisible formatting is shown escaped and read-only, retaining its
+/// raw value through unrelated saves", not only in the name: the old "older template command stays read-only without
+/// bypassing save refusal" and "unsafe template model and folder stay raw until explicitly replaced" cases. Specified:
+/// typing into an escaped command changes nothing, and an unrelated edit (an added YOLO answer) still cannot save it,
+/// since the helm's shape rule refuses the command itself, so nothing is sent; on another template an unrelated save
+/// (an added effort reset) sends the escaped model's raw bytes, and a model suggestion then replaces it, after which
+/// the escape hint is gone. The Custom approvals' words are
+/// `escaped_custom_words_keep_their_raw_value_until_replaced`'s.
 #[gpui::test]
 fn an_escaped_field_keeps_its_raw_value_until_replaced(cx: &mut TestAppContext) {
     let list = vec![
@@ -1571,7 +1572,7 @@ fn an_escaped_field_keeps_its_raw_value_until_replaced(cx: &mut TestAppContext) 
     );
 }
 
-/// R-FFS9P: the initial prompt "uses a multiline box that grows with its text", and "Newline and tab remain editable".
+/// R-FFS9P: the initial prompt is "a growing multiline box", and "Newline and tab remain editable".
 /// Specified: Enter in the prompt types a line break rather than saving, and the template is saved with the prompt's
 /// lines as typed.
 #[gpui::test]
@@ -1742,6 +1743,107 @@ fn custom_approvals_carry_their_words(cx: &mut TestAppContext) {
         "the words went with Custom"
     );
     assert!(!drawn(cx, "templates-flags"), "and so did their field");
+}
+
+/// R-FFS9P for the Custom approvals' words box: in every template editor text field, invisible formatting "is shown
+/// escaped and read-only, retaining its raw value through unrelated saves". The box drew stored words as typed until
+/// 2026-12-13, though an agent can write a template's words and R-07RYQ wants host text escaped wherever it appears.
+/// Specified, for a template whose words hold a zero-width space: the box shows the escapes with the Approvals field's
+/// escape hint, and the parsed words under it are the stored ones, not the escapes' spelling; typing into the box
+/// changes nothing, and neither does choosing Custom again; an unrelated save (an added session name) sends the raw
+/// words; removing Approvals and adding them back drops the words and the hint, and Custom then takes typed words.
+#[gpui::test]
+fn escaped_custom_words_keep_their_raw_value_until_replaced(cx: &mut TestAppContext) {
+    let raw = vec!["--mode".to_owned(), "ask\u{200B}me".to_owned()];
+    let hidden = template(
+        "hidden-flags",
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            permissions: Some(Some(farhelm_proto::LaunchPermission::Custom)),
+            permission_flags: Some(raw.clone()),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = open_header(cx, &[hidden], None);
+    // The hint, the words and the added session name run the editor past the dialog's height; a taller window keeps
+    // Save in view, where a click reaches it.
+    cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1600.)));
+    settle(cx);
+    open_editor(&mut helm, "template-open-hidden-flags", cx);
+    assert!(
+        drawn(cx, "templates-permissions-escaped"),
+        "the premise: the words are escaped"
+    );
+    let escaped = farhelm_proto::text::escaped(&spelled(&["--mode", "ask\u{200B}me"]));
+    assert!(
+        escaped.contains("<U+200B>"),
+        "the premise: escaping shows the character"
+    );
+    assert_eq!(flags_text(cx), escaped);
+    let words_label = frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some("templates-flag-words"))
+        .and_then(|node| node.label);
+    assert_eq!(
+        words_label.as_deref(),
+        Some("Permission arguments: --mode, ask<U+200B>me"),
+        "the words are the stored ones, each escaped once"
+    );
+
+    click(cx, "templates-flags");
+    settle(cx);
+    cx.simulate_input("x");
+    settle(cx);
+    assert_eq!(draft(cx).fields.permission_flags, Some(raw.clone()));
+    assert_eq!(flags_text(cx), escaped, "the box takes no typing");
+    // Typing that landed in the template's name instead would leave the box alone too; the name shows it did not.
+    assert_eq!(
+        draft(cx).name,
+        "hidden-flags",
+        "the typing reached no other field"
+    );
+    // No agent type: the reset and all six approvals, so a select; Custom is its fourth option.
+    click(cx, "templates-permissions");
+    click(cx, "templates-permissions-option-3");
+    assert_eq!(
+        draft(cx).fields.permission_flags,
+        Some(raw.clone()),
+        "choosing Custom again keeps the stored words"
+    );
+
+    click(cx, "templates-add");
+    click(cx, "templates-add-name");
+    click(cx, "templates-session-name");
+    settle(cx);
+    cx.simulate_input("review");
+    settle(cx);
+    click(cx, "templates-save");
+    let (id, body) = one(&mut helm, Method::Put, "/api/templates/hidden-flags");
+    assert_eq!(body["permission_flags"], json!(["--mode", "ask\u{200B}me"]));
+    helm.reply(id, 200, None);
+    settle(cx);
+
+    click(cx, "templates-remove-permissions");
+    click(cx, "templates-add");
+    click(cx, "templates-add-permissions");
+    assert_eq!(draft(cx).fields.permissions, Some(None));
+    assert_eq!(
+        draft(cx).fields.permission_flags,
+        None,
+        "the words went with the field"
+    );
+    assert!(!drawn(cx, "templates-permissions-escaped"));
+    click(cx, "templates-permissions");
+    click(cx, "templates-permissions-option-3");
+    click(cx, "templates-flags");
+    settle(cx);
+    cx.simulate_input("--safe");
+    settle(cx);
+    assert_eq!(
+        draft(cx).fields.permission_flags,
+        Some(vec!["--safe".to_owned()]),
+        "the new box takes typed words"
+    );
 }
 
 /// Two Claude templates with Custom approvals and their words: `one` with `--mode`, `ask me` and `$HOME`, `other` with

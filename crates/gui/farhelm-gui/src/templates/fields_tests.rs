@@ -580,6 +580,44 @@ fn single_line_fields_share_the_read_only_boundary() {
     }
 }
 
+/// Custom approvals' words share that boundary through the Approvals field, whose Custom box shows them: before
+/// 2026-12-13 the box drew stored words as typed, so a hidden character an agent wrote into a template's flags stayed
+/// hidden in the one place a person reviews them (R-FFS9P, R-07RYQ). Specified: a word holding invisible formatting, a
+/// direction override or a line break makes Approvals read-only while Custom is chosen; the same words beside another
+/// choice, which no box shows, leave it editable, as do ordinary words, the literal escape text and no words.
+#[test]
+fn custom_words_with_hidden_characters_make_approvals_read_only() {
+    let with = |permission: LaunchPermission, words: &[&str]| TemplateFields {
+        permissions: Some(Some(permission)),
+        permission_flags: Some(words.iter().map(|word| (*word).to_owned()).collect()),
+        ..agent_fields(None)
+    };
+    for raw in ["ask\u{200b}me", "\u{202e}--yolo", "a\nb"] {
+        assert!(
+            Field::Permissions.read_only(&with(LaunchPermission::Custom, &["--mode", raw])),
+            "Custom with {raw:?}"
+        );
+        assert!(
+            !Field::Permissions.read_only(&with(LaunchPermission::Guarded, &["--mode", raw])),
+            "Guarded beside {raw:?}"
+        );
+    }
+    for raw in ["ask me", "literal<U+200B>", "项目"] {
+        assert!(
+            !Field::Permissions.read_only(&with(LaunchPermission::Custom, &["--mode", raw])),
+            "Custom with {raw:?}"
+        );
+    }
+    let no_words = TemplateFields {
+        permission_flags: None,
+        ..with(LaunchPermission::Custom, &[])
+    };
+    assert!(
+        !Field::Permissions.read_only(&no_words),
+        "Custom without words"
+    );
+}
+
 /// The Host field covers an older environment placement too, so a template carrying only a recipe shows a Host field
 /// the user can remove, and removing it takes the recipe and target with it rather than leaving a placement the editor
 /// no longer shows.

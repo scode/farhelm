@@ -20,11 +20,13 @@
 //!   are plain inputs over the draft, as the launcher's are; the drafts foundation's bound field
 //!   ([`crate::drafts::DraftInput`]) follows a push only when its editor hands it one, and a whole-template save is not
 //!   its one-field save, so nothing here would make it follow.
-//! - **Text fields.** One input per text field the draft sets, made when the field appears and dropped when it goes,
-//!   so removing a field and adding it again starts from its starting value (R-FFS9P: "removing and adding the field
-//!   replaces it"). A field whose stored text holds characters an input cannot show or keep ([`Field::read_only`]) is
-//!   shown escaped and read-only, and the raw value goes on being saved untouched; the escaped form never reaches the
-//!   draft.
+//! - **Text fields.** One input per text field the draft sets, made when the field appears and dropped when it goes, so
+//!   removing a field and adding it again starts from its starting value (R-FFS9P: removing and adding a field
+//!   "replaces it with a fresh value"). A field whose stored text holds characters an input cannot show or keep
+//!   ([`Field::read_only`]) is shown escaped and read-only, and the raw value goes on being saved untouched; the
+//!   escaped form never reaches the draft. The Custom approvals' words box is the Approvals field's text: it is escaped
+//!   by that field's rule and replaced by removing and adding Approvals, and the parsed words drawn under it come from
+//!   the stored words, never from the escapes it shows.
 //! - **Saving.** Save is the one write: `PUT /api/templates/{name}` with the whole template, as work on the template's
 //!   key in the operation store. It refuses first, in the old order: a new or changed name with whitespace, the helm's
 //!   own shape check, the draft's own reason ([`Draft::refusal`]), then a name another template has
@@ -531,20 +533,28 @@ impl Editor {
     /// chosen), the words the draft still holds: a stored template that fails today's save rules can keep words beside
     /// another choice, and the old editor's seeded words brought them back on Custom. Any other choice drops them, as
     /// the old editor's `permission_words` did, so a template never stores words its choice does not use.
+    ///
+    /// Words the box shows escaped are kept raw when Custom is chosen again: the box then holds their escaped spelling,
+    /// and parsing that would store the escapes in place of the stored words.
     fn choose_permissions(
         &mut self,
         permission: Option<LaunchPermission>,
         window: &mut Window,
         cx: &mut Context<TemplatesDialog>,
     ) {
-        let typed = match self.inputs.get(&Text::Flags) {
-            Some(input) => input.state.text(cx).to_string(),
-            None => self.shown(Text::Flags),
+        let words = if self.read_only(Text::Flags) {
+            self.draft.fields.permission_flags.clone()
+        } else {
+            let typed = match self.inputs.get(&Text::Flags) {
+                Some(input) => input.state.text(cx).to_string(),
+                None => self.shown(Text::Flags),
+            };
+            farhelm_proto::split_permission_flags(&typed).ok()
         };
         self.edit(window, cx, |editor| {
             editor.draft.fields.permissions = Some(permission);
             editor.draft.fields.permission_flags = (permission == Some(LaunchPermission::Custom))
-                .then(|| farhelm_proto::split_permission_flags(&typed).ok())
+                .then_some(words)
                 .flatten();
         });
     }
@@ -604,7 +614,7 @@ impl Editor {
     // ---- Inputs -----------------------------------------------------------------------------------------------------
 
     /// Whether the input `which` shows its value escaped and read-only ([`Field::read_only`]; the template's name by
-    /// the same rule).
+    /// the same rule, and the Custom words box by its Approvals field's).
     fn read_only(&self, which: Text) -> bool {
         match which {
             Text::TemplateName => self
@@ -613,8 +623,20 @@ impl Editor {
                 .chars()
                 .any(farhelm_proto::text::is_presentation_unsafe),
             Text::Field(field) => field.read_only(&self.draft.fields),
-            Text::Flags => false,
+            Text::Flags => Field::Permissions.read_only(&self.draft.fields),
         }
+    }
+
+    /// The draft's stored Custom words joined the way the flags box spells them, before any escaping. Both the box
+    /// ([`Self::shown`]) and the parsed words drawn under it while it is read-only start from this one spelling, so the
+    /// two cannot drift apart.
+    fn stored_flags_text(&self) -> String {
+        self.draft
+            .fields
+            .permission_flags
+            .as_deref()
+            .map(farhelm_proto::join_permission_flags)
+            .unwrap_or_default()
     }
 
     /// What the input `which` shows for the draft: the value as typed, or escaped when it is read-only.
@@ -622,13 +644,7 @@ impl Editor {
         let fields = &self.draft.fields;
         let value = match which {
             Text::TemplateName => self.draft.name.clone(),
-            Text::Flags => {
-                return fields
-                    .permission_flags
-                    .as_deref()
-                    .map(farhelm_proto::join_permission_flags)
-                    .unwrap_or_default();
-            }
+            Text::Flags => self.stored_flags_text(),
             Text::Field(Field::Command) => fields.command.clone().unwrap_or_default(),
             Text::Field(Field::Model) => fields.model.clone().flatten().unwrap_or_default(),
             Text::Field(Field::Effort) => fields
@@ -1037,7 +1053,14 @@ impl Editor {
                     .ordered::<farhelm_proto::custom_agents::CustomAgent>()
             })
             .unwrap_or_default();
-        let flags = self.typed_text(Text::Flags, cx);
+        // The words under the Custom box are parsed from what it holds, but an escaped box holds the escapes' spelling,
+        // which parses to other words than the stored ones; those are drawn from the stored words instead, each word's
+        // box then escaping its own hidden characters as host text.
+        let flags = if self.read_only(Text::Flags) {
+            self.stored_flags_text()
+        } else {
+            self.typed_text(Text::Flags, cx)
+        };
         let rows = rows::Rows {
             editor: self,
             weak,
@@ -1526,8 +1549,8 @@ pub(super) fn spec(which: Text, fields: &TemplateFields) -> TextSpec {
 }
 
 /// A text input for `which`, subscribed so the user's edits reach the editor, with its [`TextSpec`]'s placeholder. The
-/// prompt is the growing box, four rows at the start (R-FFS9P: "The box grows with its text up to a cap and then
-/// scrolls"); every other input is one line.
+/// prompt is the growing box, four rows at the start (R-FFS9P: "The initial prompt box grows with its text up to a
+/// cap and then scrolls"); every other input is one line.
 fn make_input(
     which: Text,
     fields: &TemplateFields,

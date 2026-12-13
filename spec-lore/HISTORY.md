@@ -868,6 +868,17 @@ retired: R-M5WZD
   cancellable loading state that was never built, and its absence is now an accepted gap; source: the maintainer's
   planning answers of 2026-12-13 for the `spec-text-accuracy` plan (triage outcome
   `trailing-spec-text-product-parts.md`).
+- 2026-12-13 (R-FFS9P): widened in place, rather than with a companion rule, so that its escaping and remove-then-add
+  reset name every template editor text field, and the Custom approvals flags box started escaping. The migration had
+  carried those sentences out of one long editor paragraph of the old product spec into the initial prompt's rule, while
+  the editor escaped every other text field too; its enforcing test covered the command and the model. The planning
+  question said the editor already escaped every field, custom flags included, but the flags box drew stored words as
+  typed. An agent can write a template's custom flags through the helm, and R-07RYQ wants host text escaped wherever it
+  appears, so the box now shows such words escaped and read-only until Approvals is removed and added again. A custom
+  agent's model and effort follow a one-word grammar, so saving refuses such characters there, and the effort box
+  refuses them without escaping them; source: the maintainer's planning answers of 2026-12-13 for the
+  `docs-and-comment-cleanup` plan, and the landing monitor's answer on the maintainer's behalf to that plan's second
+  block the same day (triage outcome `trailing-citation-rewrite-misattributions.md`).
 
 ## Settings and shared preferences
 

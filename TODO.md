@@ -42,16 +42,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   rule change, which needs you), or leaving R-FFS9P's escaping wording out of the plan. Plan:
   `plans/queue/docs-and-comment-cleanup.md`.
 
-- **Revisit leaving hidden characters unescaped in a template's custom permission flags.** On 2026-12-13 the landing
-  monitor answered the `docs-and-comment-cleanup` plan's block on your behalf. The template editor shows a stored text
-  field holding invisible or direction-changing characters escaped and read-only, except the Custom approvals flags box,
-  which shows stored flags as typed, so a hidden character in a permission flag stays invisible; nothing refuses one at
-  save. The monitor chose to make R-FFS9P state that exception and leave the editor unchanged in this documentation
-  plan. The alternative was closing the gap in the same plan: escape stored custom flags like the other fields and,
-  probably, refuse saving flags with such characters as R-MHSFN does for commands and session names. Doing that later as
-  its own change, with its own review and changelog entry, also takes the exception back out of R-FFS9P. Plan:
-  `plans/queue/docs-and-comment-cleanup.md`.
-
 - **Revisit limiting Antigravity conversation IDs to 128 bytes.** On 2026-12-12 the landing monitor answered the
   `agent-launch-and-mode` plan's block on your behalf. Farhelm repeats an Antigravity (ACP) session's conversation ID in
   every prompt, so a very long ID (which the agent may return at startup or Restart, though none has been seen in

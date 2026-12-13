@@ -328,9 +328,18 @@ impl Field {
 
     /// Whether the field's stored text holds characters the editor's single-line inputs cannot show or keep, so it is
     /// shown escaped and read-only, its raw value kept through unrelated saves until the field is removed and added
-    /// again (R-FFS9P for the initial prompt: "Invisible formatting is shown escaped and read-only, retaining its raw
-    /// value through unrelated saves; removing and adding the field replaces it"). An initial prompt keeps newline and
-    /// tab editable; anything else unsafe makes it read-only too.
+    /// again (R-FFS9P: in every template editor text field, invisible formatting "is shown escaped and read-only,
+    /// retaining its raw value through unrelated saves"). An initial prompt keeps newline and tab editable; anything
+    /// else unsafe makes it read-only too.
+    ///
+    /// Approvals count through their Custom flags box: the box is the field's text, so a stored flag word holding such
+    /// a character makes the whole field read-only, and removing Approvals and adding them back is what replaces the
+    /// words (choosing another approval drops them too, as it always drops Custom words). Flags kept beside another
+    /// choice (a stored template that fails today's save rules) have no box to escape and leave it editable.
+    ///
+    /// A custom agent's effort is never read-only here: its box refuses such characters at save ([`Field::refusal`]),
+    /// since a custom effort is one word of lowercase letters, digits, hyphens and underscores (R-MNKMN). A custom
+    /// agent's model follows the same grammar, so a model holding them is both read-only here and refused at save.
     pub fn read_only(self, fields: &TemplateFields) -> bool {
         let unsafe_text = |text: &str, multiline: bool| {
             text.chars().any(|ch| {
@@ -372,12 +381,14 @@ impl Field {
                 }
                 None => false,
             },
-            Field::Agent
-            | Field::Effort
-            | Field::Permissions
-            | Field::Container
-            | Field::Yolo
-            | Field::Host => false,
+            Field::Permissions => {
+                fields.permissions == Some(Some(LaunchPermission::Custom))
+                    && fields
+                        .permission_flags
+                        .as_ref()
+                        .is_some_and(|words| words.iter().any(|word| unsafe_text(word, false)))
+            }
+            Field::Agent | Field::Effort | Field::Container | Field::Yolo | Field::Host => false,
         }
     }
 }
