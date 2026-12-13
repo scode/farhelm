@@ -200,6 +200,13 @@ with a warning naming why, instead of shown in part. Caveat: a question that was
 updated shows its title alone and offers only its deny choices (if the agent offered none, any choice turns it down),
 since its details were not kept.
 
+Its third PR stops Enter from answering a waiting permission question when the prompt editor holds only attached files:
+Enter sends them as your next prompt, or queues them until the agent can take it, instead of picking the question's
+highlighted choice (by default Allow once). With a file attached, `y`, `a`, `n` and a choice's number type as usual and
+the arrow keys leave the choice alone; Option and a choice's number still answer, and the question's key hint says so.
+Caveat: a file counts once its upload finishes and it shows as a chip, so while it is still uploading Enter, `y`, `a`,
+`n` and the choice numbers still answer the question and the arrow keys still move its choice.
+
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.
 

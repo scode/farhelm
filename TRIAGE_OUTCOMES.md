@@ -1,19 +1,5 @@
 # Triage outcomes
 
-## trailing-direct-agent-attachment-enter-approves-ask.md
-
-- Outcome: `fix spec+code`.
-- Assessment: With a direct agent waiting for permission, press Enter to send an attached file without text. After 400
-  ms this picks the highlighted answer instead. Typing a shortcut letter can answer too. Confirmed. Enter, plain
-  shortcuts, arrow selection and key hints check text alone. R-1S9PD makes finished uploads part of the draft. R-N40W8
-  and R-P8XKC leave “empty editor” ambiguous here.
-- Decision: Treat an attached file as a draft. Keep the explicit keyboard shortcut for answering. The maintainer
-  requires “a gate on actual complexity”.
-- Completion criteria: Count completed attachments as a draft in R-N40W8 and R-P8XKC and all four checks. Test queuing
-  and retain Alt+digit for deliberate answers. If execution reveals significant complexity the plan didn’t anticipate,
-  use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/permission-request-integrity.md`.
-
 ## trailing-direct-agent-held-key-approves-ask.md
 
 - Outcome: `fix spec+code`.

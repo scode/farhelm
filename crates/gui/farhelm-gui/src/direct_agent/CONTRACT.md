@@ -57,9 +57,10 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   its escaped spelling.
 - R-MVNCQ: The experimental notice and `· exp` come only from the session's launch harness being experimental, never
   from a harness's name.
-- R-P8XKC: In the prompt editor Enter sends the prompt, runs a built-in command typed with the menu closed, or in an
-  empty editor answers a waiting request with the picked option. With the slash-command menu open, Enter runs the
-  highlighted command or follows R-51AQN when the pick is hidden or nothing is highlighted. Shift+Enter breaks the line.
+- R-P8XKC: In the prompt editor Enter sends the prompt, runs a built-in command typed with the menu closed, or only with
+  neither draft text nor completed attachments answers a waiting request with the picked option. A completed attachment
+  alone is a prompt for Enter. With the slash-command menu open, Enter runs the highlighted command or follows R-51AQN
+  when the pick is hidden or nothing is highlighted. Shift+Enter breaks the line.
 - R-F20D9: Running and failed tool calls show open, finished read, search, fetch and think calls fold to their header
   and stats, other finished calls stay open, an agent's thought starts folded to a dim first-line preview with its line
   count, and an open drawer shows at most 12 lines of body, then a dim count of the rest; an answered permission request
@@ -231,7 +232,8 @@ is open it runs the highlighted command or choice (R-QHC43) or follows R-51AQN w
 highlighted; with the menu closed, a one-line draft that starts with its slash and is exactly `/clear`, or `/model` or
 `/effort` with or without a value (trailing spaces aside), runs that built-in command, while any other `/something`, and
 a built-in's name with a line break (U+2028 and U+2029 included) or with spaces before its slash, is sent as a prompt as
-typed; and in an empty editor it answers a waiting permission request with the option Up and Down picked (R-N40W8).
+typed; and only with neither draft text nor completed attachments it answers a waiting permission request with the
+option Up and Down picked (R-N40W8). A completed attachment alone is a prompt for Enter, sent or queued as above.
 
 enforced_by: test:tests.rs::enter_sends_and_shift_enter_breaks_the_line,
 test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin,
@@ -243,7 +245,8 @@ test:tests.rs::an_unknown_slash_command_and_an_agent_command_go_out_as_prompts,
 test:tests.rs::an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option,
 test:tests.rs::a_clear_with_a_line_break_or_leading_spaces_is_sent_as_typed,
 test:tests.rs::a_choice_typed_exactly_is_highlighted_over_a_longer_active_one,
-test:tests.rs::a_menu_left_empty_by_the_agent_reads_the_draft_as_typed
+test:tests.rs::a_menu_left_empty_by_the_agent_reads_the_draft_as_typed,
+test:tests.rs::enter_queues_an_attachment_only_draft_rather_than_answering
 
 ### R-XJGTX: The surface follows the terminal text size
 

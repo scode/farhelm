@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-direct-agent-attachment-enter-approves-ask.md`](trailing-direct-agent-attachment-enter-approves-ask.md) —
-  With a direct-agent permission request open, pressing Enter (or single-key ask shortcuts) when the prompt editor holds
-  only attached files answers the permission request instead of sending the attachment (borderline `highest`/`high`).
-
 - [`trailing-direct-agent-held-key-approves-ask.md`](trailing-direct-agent-held-key-approves-ask.md) — Direct-agent
   keyboard handling ignores `event.is_held`, allowing a held auto-repeating shortcut key to approve a pending permission
   request as soon as the 400 ms ask guard elapses (borderline `highest`/`high`). Clicking a model while holding a filter
