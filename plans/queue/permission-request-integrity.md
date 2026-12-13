@@ -838,3 +838,65 @@ Planned wording for this case
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked while landing on 2026-12-13 (claim 1364a7).
+
+Blocked at landing by the landing monitor, round 454. None of the plan's nine PRs has merged; main holds nothing of it.
+
+### Three small gaps the executor accepted on its own
+
+**Background.** When Antigravity asks permission to run a command or edit a file, Farhelm shows the question in a bar
+under the editor with Deny, Allow once and Allow always. A review found nine ways an answer there could approve
+something other than what the user saw, or something never shown at all: details of one command showing under another, a
+cut-off command or diff, Enter meant to send an attached file answering the question, a key still held down from earlier
+answering it, and more. You decided to fix all nine, and this plan does. The landing rebased it onto main, which
+meanwhile gained another plan's changes to the same supervisor code (the cleanup of finished agent runs). The rebase
+changed none of this plan's lines, the cross-plan review found no interaction, and the landing's checks passed.
+
+The spec-compliance review at landing found that the plan records three new accepted gaps (known limitations written
+into the spec as accepted) that neither the plan nor any decision of yours covers. The executor chose them itself, and
+its report says so for the first. A new accepted gap is a rule change only you can approve, so the plan cannot land
+until you do.
+
+**A. A folded or opened drawer can lose that choice, or pass it to another call, after lost output.** In an Antigravity
+transcript, a tool call's drawer you folded or opened can go back to its default, or pass its state to another call.
+This needs the process that keeps the agent running while the supervisor is down to discard output, because more arrived
+than it buffers while nothing was attached, and then the supervisor to stop twice within about two seconds of picking
+the run back up. Closing it means numbering calls by their position in the agent's output, a redesign for a cosmetic
+effect. (Rules R-W4Y0S, R-Q76YA, R-5B6V2.)
+
+**B. Rows can jump once under a reader who scrolled up, when a replayed conversation becomes ready.** When Restart, or
+starting a saved conversation by name, replays a conversation that ends with a read, search, fetch or thinking step the
+earlier run left running, Farhelm reports that call cancelled and folds its drawer in the same step that makes the agent
+ready. A reader scrolled up above it sees the rows under them move up by that drawer's height once. The same jump
+already happens today when a replayed update lands on a call that is not the newest. Closing it means making the
+transcript's scroll anchoring account for that drawer folding, or reporting the cancellation as a separate update. (Rule
+R-Q76YA.)
+
+**C. Calls in a session saved by an older build can lose their link to the agent's later messages after an update.**
+Older builds gave a call a made-up ID of Farhelm's own (`id-` followed by 24 hex digits) when the agent's own ID for it
+could not be passed on as it was. After an update, Farhelm cannot tell such a made-up ID from a real agent ID of the
+same form. So a call still running at the update, whose real ID happens to have exactly that form, loses its link to the
+agent's later messages about it. That needs a real ID to match the made-up format by coincidence. A permission request
+about that call is turned down, with a warning in the transcript, rather than shown without its command. And a call that
+had already ended in that saved session keeps its final state and ignores any late message the agent sends about it.
+(Rule R-AE47K.)
+
+Separately, the one-line summary of one new rule, about which key press counts when a held-back key that could start a
+multi-key shortcut is replayed, leaves out an exception that the rule's full text states (R-7H6BW). Fixing that wording
+needs no decision.
+
+**Options.**
+
+1. Accept all three as accepted gaps (recommended). The spec text stays as the plan wrote it, and each module's spec
+   history records your decision as the source. The executor fixes that summary wording and delivers, and the plan lands
+   next round.
+2. Refuse one or more. The plan goes back for the work each refusal needs: a redesign of call numbering for A, for a
+   cosmetic effect; a change to how the transcript keeps a scrolled-up reader in place, or to when the cancellation is
+   reported, for B; and a different matching rule for older saved sessions for C, which is a one-time case after an
+   update that already fails toward a turned-down request.
+
+**Recommendation: 1.** All three are rare. None of them changes what an approval approves: A and B are display glitches,
+and C turns a request down rather than approving it blind.
