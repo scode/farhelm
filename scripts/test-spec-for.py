@@ -1781,7 +1781,8 @@ class PartAndMapTest(unittest.TestCase):
         first = data["entries"][0]
         self.assertEqual(
             set(first),
-            {"path", "reason", "tier", "bytes", "summary_bytes", "index_bytes", "every_shard", "mapping", "also_reasons"},
+            {"path", "reason", "tier", "bytes", "summary_bytes", "index_bytes", "pinned_rules", "every_shard",
+             "mapping", "also_reasons"},
         )
         self.assertEqual(first["tier"], "summary")
         self.assertTrue(first["every_shard"])
@@ -4737,6 +4738,300 @@ class ProgressiveDisclosureTest(unittest.TestCase):
         self.assertIn("crates/proto/CONTRACT.md", data["newly_routed"])
         by_path = {e["path"]: e for e in data["entries"]}
         self.assertEqual(by_path["crates/proto/CONTRACT.md"]["tier"], "summary")
+
+
+class PinnedRulesAndScopedBlastRadiusTest(unittest.TestCase):
+    """Rule-pinned `implements_rules` manifest declarations and rule-ID-scoped `--diff` blast radius."""
+
+    def _two_rule_sessions_files(self) -> dict[str, str]:
+        files = base_files()
+        files["CONTRACT/sessions.md"] = spec(
+            "Sessions",
+            {"R-1SE55": "Sessions survive reconnect.", "R-2SE55": "Sessions expire after idle timeout."},
+            'kind = "area"\nscope = "session lifecycle"',
+            details={"R-1SE55": "Reconnect detail.", "R-2SE55": "Expiry detail."},
+        )
+        return files
+
+    def test_implements_rules_routes_pinned_summaries_and_widens_cleanly(self):
+        """Pinning individual root-part rules pulls only those rules' summary lines, unioning across pinning modules
+        and widening to full index or SUMMARY whenever another reason requests the whole part.
+
+        Spec: `implements_rules` lists the part at `INDEX` with `pinned_rules`, renders only the pinned rules' full
+        summary bullets under `--index`, unions distinct pins across modules/mappings, and widens to unpinned `INDEX`
+        or `SUMMARY` when combined with `implements`, a trigger, or a broader base-mapping entry.
+        """
+        files = self._two_rule_sessions_files()
+        files["crates/pin_a/CONTRACT.md"] = spec(
+            "PinA", {"R-9P1NA": "Honors reconnect."},
+            'summary = "Pin A."\nimplements_rules = ["R-1SE55"]',
+        )
+        files["crates/pin_a/INTERNALS.md"] = spec("PinA internals", {"R-9P1NB": "Internal A."})
+        files["crates/pin_a/src/lib.rs"] = "// R-1SE55\n"
+        files["crates/pin_b/CONTRACT.md"] = spec(
+            "PinB", {"R-9P2NA": "Honors expiry."},
+            'summary = "Pin B."\nimplements_rules = ["R-2SE55"]',
+        )
+        files["crates/pin_b/INTERNALS.md"] = spec("PinB internals", {"R-9P2NB": "Internal B."})
+        files["crates/pin_b/src/lib.rs"] = "// R-2SE55\n"
+        mapping = mapping_of(files)
+
+        single = sf.resolve(mapping, ["crates/pin_a/src/lib.rs"])
+        sess = entry(single, "CONTRACT/sessions.md")
+        self.assertEqual(sess.tier, sf.INDEX)
+        self.assertEqual(sess.pinned_rules, ("R-1SE55",))
+        self.assertIn("- R-1SE55: Sessions survive reconnect.", sess.index_text)
+        self.assertNotIn("R-2SE55", sess.index_text)
+
+        both_pins = sf.resolve(mapping, ["crates/pin_a/src/lib.rs", "crates/pin_b/src/lib.rs"])
+        sess_both = entry(both_pins, "CONTRACT/sessions.md")
+        self.assertEqual(sess_both.tier, sf.INDEX)
+        self.assertEqual(sess_both.pinned_rules, ("R-1SE55", "R-2SE55"))
+        self.assertIn("R-1SE55", sess_both.index_text)
+        self.assertIn("R-2SE55", sess_both.index_text)
+
+        widened = sf.resolve(mapping, ["crates/pin_a/src/lib.rs", "crates/helm/src/lib.rs"])
+        sess_wide = entry(widened, "CONTRACT/sessions.md")
+        self.assertEqual(sess_wide.tier, sf.INDEX)
+        self.assertEqual(sess_wide.pinned_rules, ())
+        self.assertIn("R-2SE55", sess_wide.index_text)
+
+        # merge_base unions distinct pinned sets and widens when base had whole-part INDEX.
+        pin_b_only = sf.resolve(mapping, ["crates/pin_b/src/lib.rs"])
+        merged_pins = sf.merge_base(single, pin_b_only, head_mapping=mapping)
+        self.assertEqual(entry(merged_pins, "CONTRACT/sessions.md").pinned_rules, ("R-1SE55", "R-2SE55"))
+        helm_only = sf.resolve(mapping, ["crates/helm/src/lib.rs"])
+        merged_wide = sf.merge_base(single, helm_only, head_mapping=mapping)
+        self.assertEqual(entry(merged_wide, "CONTRACT/sessions.md").pinned_rules, ())
+
+    def test_implements_rules_validation_check_14_check_7_and_part_map(self):
+        """`implements_rules` must validate strictly in check 2, satisfy check 14 only for pinned rules, count as an
+        implementer in check 7 / `--part` / `--map`, and warn on unknown rules during resolution.
+
+        Spec: malformed, duplicate, undefined, non-part, global-part, and already-implemented-part entries fail check
+        2; citing a pinned rule emits no check-14 warning while citing an unpinned sibling rule in the same part still
+        warns; `--part` and `--map --json` expose pinned implementers.
+        """
+        files = self._two_rule_sessions_files()
+        files["crates/pin_a/CONTRACT.md"] = spec(
+            "PinA", {"R-9P1NA": "Honors reconnect."},
+            'summary = "Pin A."\nimplements_rules = ["R-1SE55"]',
+        )
+        files["crates/pin_a/INTERNALS.md"] = spec("PinA internals", {"R-9P1NB": "Internal A."})
+        files["crates/pin_a/src/lib.rs"] = "// R-1SE55\n"
+        # Check 14 stays silent when only the pinned rule is cited.
+        clean = sf.run_checks(mapping_of(files))
+        self.assertEqual(clean.errors, [])
+        self.assertFalse([w for w in clean.warnings if "crates/pin_a" in w])
+
+        # Citing the unpinned sibling rule R-2SE55 in the same part still triggers check 14.
+        files_unpinned_cite = dict(files)
+        files_unpinned_cite["crates/pin_a/src/lib.rs"] = "// R-1SE55 and R-2SE55\n"
+        unpinned_check = sf.run_checks(mapping_of(files_unpinned_cite))
+        self.assertTrue(any("crates/pin_a" in w and "sessions" in w for w in unpinned_check.warnings))
+
+        # Check 7 accepts a part whose only implementer pins rules via implements_rules, and --part / --map see it.
+        files_only_pin = dict(files)
+        files_only_pin["crates/helm/CONTRACT.md"] = files_only_pin["crates/helm/CONTRACT.md"].replace(
+            'implements = ["sessions"]\n', ""
+        )
+        m_only_pin = mapping_of(files_only_pin)
+        self.assertFalse([e for e in sf.run_checks(m_only_pin).errors if "has no implementer" in e])
+        part_res = sf.resolve_part(m_only_pin, "sessions")
+        self.assertIn("crates/pin_a/CONTRACT.md", paths_of(part_res))
+        mjson = sf.map_json(m_only_pin, sf.render_map(m_only_pin))
+        sess_part = next(p for p in mjson["parts"] if p["name"] == "sessions")
+        self.assertEqual(sess_part["pinned_implementers"], ["crates/pin_a"])
+
+        # Check 2 rejects every invalid form of implements_rules, and resolve warns on unknown rule IDs.
+        bad_cases = [
+            ('["not-a-rule"]', "not a rule ID"),
+            ('["R-1SE55", "R-1SE55"]', "duplicate implements_rules"),
+            ('["R-ZZZZZ"]', "not a defined rule"),
+            ('["R-5PR0T"]', "not a rule in a root product part"),
+            ('["R-0G10B"]', "already read everywhere"),
+        ]
+        for raw_list, expected in bad_cases:
+            bad = dict(files)
+            bad["crates/pin_a/CONTRACT.md"] = spec(
+                "PinA", {"R-9P1NA": "Honors reconnect."},
+                f'summary = "Pin A."\nimplements_rules = {raw_list}',
+            )
+            errs = sf.run_checks(mapping_of(bad)).errors
+            self.assertTrue(any(expected in e for e in errs), f"{raw_list}: {errs}")
+        # Also reject pinning a rule whose part is already in implements.
+        redundant = dict(files)
+        redundant["crates/helm/CONTRACT.md"] = redundant["crates/helm/CONTRACT.md"].replace(
+            'implements = ["sessions"]', 'implements = ["sessions"]\nimplements_rules = ["R-1SE55"]'
+        )
+        self.assertTrue(any("already lists in implements" in e for e in sf.run_checks(mapping_of(redundant)).errors))
+        # Resolution warns on an unknown rule in implements_rules.
+        unknown = dict(files)
+        unknown["crates/pin_a/CONTRACT.md"] = spec(
+            "PinA", {"R-9P1NA": "Honors reconnect."},
+            'summary = "Pin A."\nimplements_rules = ["R-ZZZZZ"]',
+        )
+        res_unknown = sf.resolve(mapping_of(unknown), ["crates/pin_a/src/lib.rs"])
+        self.assertTrue(any("R-ZZZZZ" in w for w in res_unknown.warnings))
+
+    def test_rule_id_scoped_diff_blast_radius_skips_unrelated_pins_and_promotes_direct_hits(self):
+        """When a `--diff` edits specific rules in a product part or CONTRACT, unrelated `implements_rules` modules
+        are skipped while directly pinning or citing modules promote to `SUMMARY` and coarse `implements` stay at
+        `INDEX` for zero false negatives.
+
+        Spec: editing `R-1SE55` alone in `CONTRACT/sessions.md` promotes pinning/citing modules to `SUMMARY`, keeps
+        non-citing coarse `implements` at `INDEX`, and skips a module pinning only `R-2SE55`; editing front matter
+        `scope` falls back to unscoped blast radius; deleting `R-1SE55` still routes its pinning module.
+        """
+        repo = GitRepo(self)
+        files = self._two_rule_sessions_files()
+        files["crates/pin_a/CONTRACT.md"] = spec(
+            "PinA", {"R-9P1NA": "Honors reconnect."},
+            'summary = "Pin A."\nimplements_rules = ["R-1SE55"]',
+        )
+        files["crates/pin_a/INTERNALS.md"] = spec("PinA internals", {"R-9P1NB": "Internal A."})
+        files["crates/pin_b/CONTRACT.md"] = spec(
+            "PinB", {"R-9P2NA": "Honors expiry."},
+            'summary = "Pin B."\nimplements_rules = ["R-2SE55"]',
+        )
+        files["crates/pin_b/INTERNALS.md"] = spec("PinB internals", {"R-9P2NB": "Internal B."})
+        files["crates/citing/CONTRACT.md"] = spec(
+            "Citing", {"R-9C1TE": "Implements R-1SE55 directly."},
+            'summary = "Citing."\nimplements = ["sessions"]\ndepends = ["crates/proto"]',
+            details={"R-9C1TE": "Cites R-1SE55 and R-5PR0T."},
+        )
+        files["crates/citing/INTERNALS.md"] = spec("Citing internals", {"R-9C1TF": "Internal C."})
+        repo.write(files)
+        base = repo.commit("base")
+
+        # 1. Edit only R-1SE55 in CONTRACT/sessions.md.
+        edited = dict(files)
+        edited["CONTRACT/sessions.md"] = files["CONTRACT/sessions.md"].replace(
+            "Reconnect detail.", "Reconnect detail updated."
+        )
+        repo.write(edited)
+        code, out, err = repo.cli("--json", "--diff", base)
+        self.assertEqual(code, 0, err)
+        by_path = {e["path"]: e for e in json.loads(out)["entries"]}
+        self.assertEqual(by_path["crates/pin_a/CONTRACT.md"]["tier"], "summary")
+        self.assertNotIn("crates/pin_b/CONTRACT.md", by_path, "unrelated pinned rule must be skipped")
+        self.assertEqual(by_path["crates/citing/CONTRACT.md"]["tier"], "summary")
+        self.assertEqual(by_path["crates/helm/CONTRACT.md"]["tier"], "index", "coarse non-citing stays at INDEX")
+
+        # 2. Edit scope front matter in CONTRACT/sessions.md: unscoped fallback includes pin_b at INDEX.
+        scope_edit = dict(files)
+        scope_edit["CONTRACT/sessions.md"] = files["CONTRACT/sessions.md"].replace(
+            'scope = "session lifecycle"', 'scope = "all session behavior"'
+        )
+        repo.write(scope_edit)
+        code, out, err = repo.cli("--json", "--diff", base)
+        self.assertEqual(code, 0, err)
+        by_path = {e["path"]: e for e in json.loads(out)["entries"]}
+        self.assertEqual(by_path["crates/pin_b/CONTRACT.md"]["tier"], "index")
+
+        # 3. Edit a rule in crates/proto/CONTRACT.md cited by crates/citing but not by crates/helm.
+        repo.write(files)
+        proto_edit = dict(files)
+        proto_edit["crates/proto/CONTRACT.md"] = files["crates/proto/CONTRACT.md"].replace(
+            "Frames are length prefixed.", "Frames are length prefixed, big endian."
+        )
+        repo.write(proto_edit)
+        code, out, err = repo.cli("--json", "--diff", base)
+        self.assertEqual(code, 0, err)
+        by_path = {e["path"]: e for e in json.loads(out)["entries"]}
+        self.assertEqual(by_path["crates/citing/CONTRACT.md"]["tier"], "summary")
+        self.assertEqual(by_path["crates/helm/CONTRACT.md"]["tier"], "index")
+        self.assertEqual(by_path["crates/helm/CONTRACT.md"]["reason"], "depends on changed crates/proto")
+
+        # 4. Delete R-1SE55 from CONTRACT/sessions.md: pin_a still routes via base mapping's changed_spec_rules.
+        deleted = dict(files)
+        deleted["CONTRACT/sessions.md"] = spec(
+            "Sessions",
+            {"R-2SE55": "Sessions expire after idle timeout."},
+            'kind = "area"\nscope = "session lifecycle"',
+            details={"R-2SE55": "Expiry detail."},
+        )
+        deleted["crates/pin_a/CONTRACT.md"] = spec(
+            "PinA", {"R-9P1NA": "Honors reconnect."}, 'summary = "Pin A."'
+        )
+        repo.write(deleted)
+        code, out, err = repo.cli("--json", "--diff", base)
+        self.assertEqual(code, 0, err)
+        by_path = {e["path"]: e for e in json.loads(out)["entries"]}
+        self.assertIn("crates/pin_a/CONTRACT.md", by_path)
+
+    def test_since_detects_pinned_rules_widening_and_respects_rule_id_scoped_blast_radius(self):
+        """`--diff --since` must flag `pinned_rules` widening in `newly_routed` and compose with rule-ID-scoped blast
+        radius so unrelated pinned-rule modules stay excluded.
+
+        Spec: widening `implements_rules` from `["R-1SE55"]` to `["R-1SE55", "R-2SE55"]` or to whole-part `implements`
+        surfaces `CONTRACT/sessions.md` in `newly_routed` with updated `pinned_rules`; editing only `R-1SE55` in a
+        follow-up keeps a module pinning only `R-2SE55` out of the `--since` delta.
+        """
+        repo = GitRepo(self)
+        files = self._two_rule_sessions_files()
+        files["crates/pin_a/CONTRACT.md"] = spec(
+            "PinA", {"R-9P1NA": "Honors reconnect."},
+            'summary = "Pin A."\nimplements_rules = ["R-1SE55"]',
+        )
+        files["crates/pin_a/INTERNALS.md"] = spec("PinA internals", {"R-9P1NB": "Internal A."})
+        files["crates/pin_a/src/lib.rs"] = "// R-1SE55\n"
+        files["crates/pin_b/CONTRACT.md"] = spec(
+            "PinB", {"R-9P2NA": "Honors expiry."},
+            'summary = "Pin B."\nimplements_rules = ["R-2SE55"]',
+        )
+        files["crates/pin_b/INTERNALS.md"] = spec("PinB internals", {"R-9P2NB": "Internal B."})
+        repo.write(files)
+        base = repo.commit("base")
+
+        # Pass 1 edits crates/pin_a code (routes CONTRACT/sessions.md with pinned_rules=["R-1SE55"]).
+        repo.write({"crates/pin_a/src/lib.rs": "// R-1SE55 v2\n"})
+        prev = repo.commit("pass 1 pin_a")
+
+        # Pass 2 widens pin_a's implements_rules to add R-2SE55.
+        repo.write({
+            "crates/pin_a/CONTRACT.md": spec(
+                "PinA", {"R-9P1NA": "Honors reconnect."},
+                'summary = "Pin A."\nimplements_rules = ["R-1SE55", "R-2SE55"]',
+            )
+        })
+        head_pin = repo.commit("pass 2 add second pin")
+        code, out, err = repo.cli("--json", "--diff", f"{base}..{head_pin}", "--since", prev)
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertIn("CONTRACT/sessions.md", data["newly_routed"])
+        by_path = {e["path"]: e for e in data["entries"]}
+        self.assertEqual(by_path["CONTRACT/sessions.md"]["pinned_rules"], ["R-1SE55", "R-2SE55"])
+
+        # Pass 3 widens pin_a from implements_rules to full implements = ["sessions"].
+        repo.write({
+            "crates/pin_a/CONTRACT.md": spec(
+                "PinA", {"R-9P1NA": "Honors reconnect."},
+                'summary = "Pin A."\nimplements = ["sessions"]',
+            )
+        })
+        head_full = repo.commit("pass 3 widen to full implements")
+        code, out, err = repo.cli("--json", "--diff", f"{base}..{head_full}", "--since", head_pin)
+        self.assertEqual(code, 0, err)
+        data_full = json.loads(out)
+        self.assertIn("CONTRACT/sessions.md", data_full["newly_routed"])
+        by_path_full = {e["path"]: e for e in data_full["entries"]}
+        self.assertEqual(by_path_full["CONTRACT/sessions.md"]["pinned_rules"], [])
+
+        # Follow-up editing only R-1SE55 in CONTRACT/sessions.md excludes pin_b (which pins only R-2SE55).
+        repo.git("checkout", "--detach", prev)
+        repo.write({
+            "CONTRACT/sessions.md": files["CONTRACT/sessions.md"].replace(
+                "Reconnect detail.", "Reconnect detail v2."
+            )
+        })
+        head_rule = repo.commit("pass 2 edit R-1SE55 only")
+        code, out, err = repo.cli("--json", "--diff", f"{base}..{head_rule}", "--since", prev)
+        self.assertEqual(code, 0, err)
+        by_path_rule = {e["path"]: e for e in json.loads(out)["entries"]}
+        self.assertIn("crates/pin_a/CONTRACT.md", by_path_rule)
+        self.assertEqual(by_path_rule["crates/pin_a/CONTRACT.md"]["tier"], "summary")
+        self.assertNotIn("crates/pin_b/CONTRACT.md", by_path_rule)
 
 
 if __name__ == "__main__":

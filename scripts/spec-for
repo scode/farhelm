@@ -93,12 +93,16 @@ first listing winning:
 2. the INTERNALS and CONTRACT of every ancestor of M (never the root's CONTRACT, which is the whole product spec);
 3. M's own CONTRACT and INTERNALS;
 4. the CONTRACT (only) of each module M `depends` or `wire_depends` on;
-5. the root parts M `implements`, the SHARED contracts listing M, and for a docs page input, the root parts the
-   website manifest's `[[docs]]` map assigns to it;
+5. the root parts M `implements` (at the index tier) and the specific root-part rules M pins in `implements_rules`
+   (rendering only those rules' summary lines), the SHARED contracts listing M, and for a docs page input, the root
+   parts the website manifest's `[[docs]]` map assigns to it;
 6. the targets of concern triggers whose paths match an input path or (diff mode) whose content regexes match a
    changed line;
 7. blast radius when an input is itself a spec file: dependents of a changed CONTRACT; a changed part or SHARED
-   contract itself, then the part's implementers and docs pages or the SHARED contract's participants;
+   contract itself, then the part's implementers (and modules pinning a touched rule via `implements_rules`) and docs
+   pages or the SHARED contract's participants. In diff mode, when a changed spec edits specific rule IDs, modules
+   pinning only untouched rules via `implements_rules` are skipped, while implementers, dependents or participants whose
+   specs cite or enforce a touched rule are promoted to `SUMMARY`;
 8. process instructions: the root `AGENTS.md` "Instructions by path" list, parsed at run time, and the nested legacy
    specs in `NESTED_LEGACY_SPECS`;
 9. history files of the modules listed, in their own section;
@@ -220,7 +224,8 @@ open questions are input for the spec-compliance review.
 12. after the cutover, nothing outside the exempt material cites the old root specs; an allowlisted line that no
     longer exists is a warning, so the allowlist cannot outlive what it excuses;
 13. (warning) history words in current rules;
-14. (warning) owned code citing a part's rules when its module does not implement that part;
+14. (warning) owned code citing a part's rules when its module neither implements that part nor pins those rules in
+    `implements_rules`;
 15. (listed) every `open-question:`, for `--list-open-questions`.
 
 Subcommands
@@ -792,10 +797,12 @@ _GROUP_LABEL = re.compile(r"\*\*[^*]+\*\*")
 _RULE_HEADING = re.compile(r"^### (R-[^\s:]*): (.+)$")
 
 
-def render_spec_index(spec: SpecFile) -> str:
+def render_spec_index(spec: SpecFile, pinned_rules: Iterable[str] | None = None) -> str:
     """Compact rule-title index for one spec file: header (with scope/summary) plus `- R-XXXXX: <title>` per rule.
 
-    For a `CONTRACT/index.md` (which holds an intro and no rules), the index is the intro body itself.
+    When `pinned_rules` is given (non-empty), renders only the pinned rules with their full `## Summary` line instead
+    of every rule title, so modules pinning 1-3 rules from a large product part pull only those obligations. For a
+    `CONTRACT/index.md` (which holds an intro and no rules), the index is the intro body itself.
     """
     if spec.kind == "index":
         body = "\n".join(line for _, line, _ in spec.lines).strip()
@@ -803,6 +810,17 @@ def render_spec_index(spec: SpecFile) -> str:
     front = spec.front_matter or {}
     blurb = front.get("scope") or front.get("summary") or ""
     header = f"## {spec.path} — {clip(blurb, 120)}" if isinstance(blurb, str) and blurb.strip() else f"## {spec.path}"
+    if pinned_rules:
+        pinned_set = set(pinned_rules)
+        matched = [rule for rule in spec.rules.values() if rule.id in pinned_set]
+        header = f"{header} (pinned: {len(matched)} of {len(spec.rules)} rules)"
+        out = [header]
+        if matched:
+            for rule in matched:
+                out.append(f"- {rule.id}: {rule.summary}")
+        else:
+            out.append("- (no matching pinned rules)")
+        return "\n".join(out) + "\n"
     out = [header]
     if not spec.rules:
         out.append("- (no rules)")
@@ -1165,6 +1183,9 @@ class Module:
     wire_depends: list[str] = dataclasses.field(default_factory=list)
     exports: list[str] = dataclasses.field(default_factory=list)
     implements: list[str] = dataclasses.field(default_factory=list)
+    # Individual root-part rule IDs this module honors without implementing the whole product part. Satisfies check 14
+    # for those rules and routes only those rules' summary lines instead of the entire part file.
+    implements_rules: list[str] = dataclasses.field(default_factory=list)
     mixed: list[str] = dataclasses.field(default_factory=list)
     owns: list[Claim] = dataclasses.field(default_factory=list)
     # file (relative to the module, parts directories without a trailing slash) -> {kind: reason}, kind being "size"
@@ -1234,6 +1255,17 @@ class Mapping:
                 index.setdefault(rule.id, []).append(rule)
         return index
 
+    def rule_part_map(self) -> dict[str, tuple[str, str]]:
+        """Every rule ID defined in a root product part: `rule_id -> (part_name, spec_path)`."""
+        out: dict[str, tuple[str, str]] = {}
+        for name, path in self.parts.items():
+            spec = self.specs.get(path)
+            if spec is None:
+                continue
+            for rule_id in spec.rules:
+                out.setdefault(rule_id, (name, path))
+        return out
+
 
 def module_dir(path: str) -> str:
     """Normalize a module path from a manifest or the command line: no trailing slash, no `./`, root as `.`."""
@@ -1257,8 +1289,8 @@ def parent_dir(path: str) -> str:
 
 
 MANIFEST_KEYS = {
-    "summary", "depends", "wire_depends", "exports", "implements", "mixed", "owns", "allowance", "trigger", "docs",
-    "bookkeeping",
+    "summary", "depends", "wire_depends", "exports", "implements", "implements_rules", "mixed", "owns", "allowance",
+    "trigger", "docs", "bookkeeping",
 }
 
 
@@ -1462,6 +1494,7 @@ def read_manifest(module: Module, raw: dict, errors: list[str], triggers: list[T
     module.wire_depends = [module_dir(p) for p in strings(raw, "wire_depends", "")]
     module.exports = [module_dir(p) for p in strings(raw, "exports", "")]
     module.implements = strings(raw, "implements", "")
+    module.implements_rules = strings(raw, "implements_rules", "")
     module.mixed = [module_dir(p) for p in strings(raw, "mixed", "")]
     for entry in tables("owns"):
         known(entry, {"path", "tag", "reason", "shared_with"}, "[[owns]]")
@@ -1708,6 +1741,9 @@ class Entry:
     detail_bytes: int = 0
     index_bytes: int = 0
     index_text: str = ""
+    # Non-empty only for an INDEX-tier entry scoped to specific root-part rules (`implements_rules`). Empty means the
+    # whole file's rule-title index (or a heavier tier). Widens to empty whenever any listing requests the whole file.
+    pinned_rules: tuple[str, ...] = ()
     every_shard: bool = False
     # Other reasons the same file was listed for, in order: JSON `also_reasons`, and one `also:` line each in the
     # listing. After a diff's merge, a reason only the base mapping gave ends in "(base mapping)" (see `merge_base`).
@@ -1802,20 +1838,23 @@ class Listing:
 
     def add(
         self, path: str, reason: str, tier: str, via: str | None = None, binds_legacy: bool = True,
-        every_shard: bool = False,
+        every_shard: bool = False, pinned_rules: Iterable[str] = (),
     ) -> None:
         """List `path` unless it is missing; a path listed again keeps its first reason and records this one as `also`.
 
         When a spec file already listed at a lighter tier (`INDEX`) is requested at a heavier tier (`SUMMARY` or
-        `FULL`), its tier is promoted so the stronger requirement wins. Docs pages may be directories (prefix
-        mappings). `binds_legacy=False` records the reason as one that does not bind the file's nested legacy spec
-        (see `Entry.nonbinding`).
+        `FULL`), its tier is promoted so the stronger requirement wins. When both requests are `INDEX`, pinned-rule
+        sets are unioned and a whole-file request (`pinned_rules` empty) widens any pinned entry to the full file
+        index. Docs pages may be directories (prefix mappings). `binds_legacy=False` records the reason as one that
+        does not bind the file's nested legacy spec (see `Entry.nonbinding`).
         """
+        pinned = tuple(dict.fromkeys(pinned_rules)) if tier == INDEX else ()
         if path in self.entries:
             existing = self.entries[path]
+            spec = self.mapping.specs.get(path)
             if _SPEC_TIER_RANK.get(tier, 0) > _SPEC_TIER_RANK.get(existing.tier, 0):
-                spec = self.mapping.specs.get(path)
                 existing.tier = tier
+                existing.pinned_rules = ()
                 if spec is not None:
                     existing.summary_bytes = spec.summary_bytes if tier == SUMMARY else existing.bytes
                     existing.detail_bytes = (
@@ -1825,6 +1864,21 @@ class Listing:
                     )
                     if tier != INDEX:
                         existing.index_text = ""
+            elif tier == INDEX and existing.tier == INDEX and spec is not None and existing.pinned_rules:
+                if not pinned:
+                    existing.pinned_rules = ()
+                    existing.index_text = render_spec_index(spec)
+                    existing.index_bytes = len(existing.index_text.encode())
+                    existing.detail_bytes = max(0, existing.bytes - existing.index_bytes) if spec.kind != "index" else 0
+                else:
+                    merged = tuple(dict.fromkeys((*existing.pinned_rules, *pinned)))
+                    if merged != existing.pinned_rules:
+                        existing.pinned_rules = merged
+                        existing.index_text = render_spec_index(spec, merged)
+                        existing.index_bytes = len(existing.index_text.encode())
+                        existing.detail_bytes = (
+                            max(0, existing.bytes - existing.index_bytes) if spec.kind != "index" else 0
+                        )
             if every_shard:
                 existing.every_shard = True
             if reason != existing.reason and reason not in existing.also:
@@ -1840,8 +1894,12 @@ class Listing:
         # Spec files are measured without their front matter (see SpecFile); other files whole.
         size = spec.bytes if spec else self.mapping.tree.size(path)
         summary = spec.summary_bytes if spec and tier in (SUMMARY, INDEX) else size
-        idx_bytes = spec.index_bytes if spec else size
-        idx_text = render_spec_index(spec) if spec and tier == INDEX else ""
+        if spec and tier == INDEX:
+            idx_text = render_spec_index(spec, pinned or None)
+            idx_bytes = len(idx_text.encode())
+        else:
+            idx_text = ""
+            idx_bytes = spec.index_bytes if spec else size
         if spec and spec.kind != "index" and tier == SUMMARY:
             details = max(0, size - summary)
         elif spec and spec.kind != "index" and tier == INDEX:
@@ -1850,7 +1908,8 @@ class Listing:
             details = 0
         self.entries[path] = Entry(
             path, reason, tier, size, summary, via=via, detail_bytes=details, index_bytes=idx_bytes,
-            index_text=idx_text, every_shard=every_shard, nonbinding=set() if binds_legacy else {reason},
+            index_text=idx_text, pinned_rules=pinned, every_shard=every_shard,
+            nonbinding=set() if binds_legacy else {reason},
         )
 
     def contract(self, module: str, reason: str, via: str | None, tier: str = SUMMARY) -> None:
@@ -1924,16 +1983,114 @@ def open_target(mapping: Mapping, target: str, listing: Listing, reason: str, vi
     return False
 
 
+def _rule_body_text(spec: SpecFile, rule_id: str) -> str:
+    """Canonical summary + detail text of one rule for diff comparison between two revisions of the same spec."""
+    rule = spec.rules[rule_id]
+    span = spec.rule_spans.get(rule_id)
+    detail = "\n".join(line for _, line, _ in spec.lines[span[0]:span[1]]).strip() if span else ""
+    return f"{rule.summary}\n---\n{detail}"
+
+
+def diff_changed_spec_rules(
+    base_mapping: Mapping, head_mapping: Mapping, paths: Iterable[str]
+) -> dict[str, frozenset[str] | None]:
+    """For each spec file in `paths`, the rule IDs added, removed or edited between base and head, or None if unscoped.
+
+    Returns None (falling back to whole-file blast radius) whenever a spec is newly added, deleted, changed kind, has
+    parse errors on either side, is a `CONTRACT/index.md`, or is a root part whose front matter (`kind`/`scope`) or
+    intro text before `## Summary` changed. Otherwise returns the exact set of touched rule IDs (possibly empty for
+    pure whitespace or group-label edits).
+    """
+    out: dict[str, frozenset[str] | None] = {}
+    for path in paths:
+        base_spec = base_mapping.specs.get(path)
+        head_spec = head_mapping.specs.get(path)
+        if base_spec is None and head_spec is None:
+            continue
+        if (
+            base_spec is None
+            or head_spec is None
+            or base_spec.kind != head_spec.kind
+            or base_spec.errors
+            or head_spec.errors
+            or head_spec.kind == "index"
+        ):
+            out[path] = None
+            continue
+        if head_spec.kind == "part":
+            base_intro = [line for _, line, _ in base_spec.lines[: base_spec.summary_span[0]]] if base_spec.summary_span else []
+            head_intro = [line for _, line, _ in head_spec.lines[: head_spec.summary_span[0]]] if head_spec.summary_span else []
+            if base_spec.front_matter != head_spec.front_matter or base_intro != head_intro:
+                out[path] = None
+                continue
+        all_ids = set(base_spec.rules) | set(head_spec.rules)
+        touched = {
+            rid
+            for rid in all_ids
+            if rid not in base_spec.rules
+            or rid not in head_spec.rules
+            or _rule_body_text(base_spec, rid) != _rule_body_text(head_spec, rid)
+        }
+        out[path] = frozenset(touched)
+    return out
+
+
+def _enforcing_modules_for_rules(mapping: Mapping, spec_path: str, rule_ids: Iterable[str]) -> set[str]:
+    """Modules owning any `test:`, `lint:` or `check:` target named in the `enforced_by` of `rule_ids` in `spec_path`."""
+    spec = mapping.specs.get(spec_path)
+    if spec is None:
+        return set()
+    modules: set[str] = set()
+    for rid in rule_ids:
+        rule = spec.rules.get(rid)
+        if rule is None:
+            continue
+        for value in rule.enforced_by:
+            kind, _, target = value.partition(":")
+            if kind in ("test", "lint") and "::" in target:
+                file, _, _ = target.partition("::")
+                found, _ = enforcer_path(mapping, spec_path, file)
+                if found:
+                    modules.update(owners_of(mapping, found).owners)
+            elif kind == "check":
+                script = target.split()[0] if target.split() else ""
+                found, _ = enforcer_path(mapping, spec_path, script)
+                if found:
+                    modules.update(owners_of(mapping, found).owners)
+    return modules
+
+
+def _module_spec_cited_rules(mapping: Mapping, module: Module, cache: dict[str, set[str]]) -> set[str]:
+    """Every rule ID cited inside `module`'s own CONTRACT and INTERNALS spec files (cached per module)."""
+    cited = cache.get(module.path)
+    if cited is not None:
+        return cited
+    found: set[str] = set()
+    for spec_path in module.contract + module.internals:
+        spec = mapping.specs.get(spec_path)
+        if spec is None:
+            continue
+        for _, line, _ in spec.lines:
+            if "R-" in line:
+                for _, rid in _iter_rule_citations(line):
+                    if rid != PLACEHOLDER_ID:
+                        found.add(rid)
+    cache[module.path] = found
+    return found
+
+
 def resolve(
     mapping: Mapping, paths: list[str], changed_lines: dict[str | None, list[str]] | None = None,
-    diff_mode: bool = False,
+    diff_mode: bool = False, changed_spec_rules: dict[str, frozenset[str] | None] | None = None,
 ) -> Resolution:
     """Resolve input paths to the ordered reading list (the numbered steps in the module docstring).
 
     `changed_lines` is the added and removed text of a diff, keyed by the file it belongs to (None for lines whose
     file could not be told); content triggers fire only when it is given, and never on a bookkeeping path's lines. In
     `diff_mode` a path missing from this mapping's tree is a deleted or renamed-away file, not a planned one, which
-    `owners_of` treats differently in mixed directories.
+    `owners_of` treats differently in mixed directories. `changed_spec_rules` maps each changed spec file to the exact
+    set of touched rule IDs (or None when unscoped), allowing diff blast radius to skip unrelated `implements_rules`
+    modules and promote directly citing or enforcing modules to `SUMMARY`.
     """
     listing = Listing(mapping)
     errors: list[str] = []
@@ -1998,6 +2155,8 @@ def resolve(
     routed = [p for p in paths if p not in bookkeeping]
 
     root_files(mapping, listing)
+    rule_part_map = mapping.rule_part_map()
+    cited_cache: dict[str, set[str]] = {}
     history_modules: list[str] = ["."]
     for owner in owners:
         module = mapping.modules[owner]
@@ -2021,6 +2180,22 @@ def resolve(
         for part in module.implements:
             if part in mapping.parts:
                 listing.add(mapping.parts[part], f"part implemented by {owner}", INDEX, owner)
+        if module.implements_rules:
+            pinned_by_part: dict[str, list[str]] = {}
+            for rule_id in module.implements_rules:
+                found = rule_part_map.get(rule_id)
+                if found is None:
+                    continue
+                part_name, part_path = found
+                if part_name == GLOBAL_PART or part_name in module.implements:
+                    continue
+                pinned_by_part.setdefault(part_path, []).append(rule_id)
+            for part_path, pinned_ids in pinned_by_part.items():
+                unique_ids = list(dict.fromkeys(pinned_ids))
+                listing.add(
+                    part_path, f"rules pinned by {owner} ({', '.join(unique_ids)})", INDEX, owner,
+                    pinned_rules=unique_ids,
+                )
         for shared, participants in mapping.shared.items():
             if owner in participants:
                 listing.add(shared, f"shared contract of {owner}", SUMMARY, owner)
@@ -2063,20 +2238,67 @@ def resolve(
             listing.add(path, "changed", SUMMARY, "blast radius")
         if spec.kind == "part":
             name = posixpath.basename(path)[:-3]
+            changed_rules = changed_spec_rules.get(path) if changed_spec_rules is not None else None
+            enforcers = _enforcing_modules_for_rules(mapping, path, changed_rules) if changed_rules else set()
             for module in mapping.modules.values():
                 if name in module.implements:
-                    listing.contract(module.path, f"implements changed part {name}", "blast radius", tier=INDEX)
+                    direct = bool(
+                        changed_rules
+                        and (module.path in enforcers or (_module_spec_cited_rules(mapping, module, cited_cache) & changed_rules))
+                    )
+                    listing.contract(
+                        module.path, f"implements changed part {name}", "blast radius",
+                        tier=SUMMARY if direct else INDEX,
+                    )
+                else:
+                    pinned_in_part = [
+                        r for r in module.implements_rules
+                        if (rp := rule_part_map.get(r)) is not None and rp[0] == name
+                    ]
+                    if not pinned_in_part:
+                        continue
+                    if changed_rules is None:
+                        listing.contract(
+                            module.path, f"implements pinned rules of changed part {name}", "blast radius", tier=INDEX
+                        )
+                    else:
+                        hit = [r for r in dict.fromkeys(pinned_in_part) if r in changed_rules]
+                        if hit:
+                            listing.contract(
+                                module.path, f"implements changed rules {', '.join(hit)} of {name}", "blast radius",
+                                tier=SUMMARY,
+                            )
             for page, page_parts in mapping.docs:
                 if name in page_parts:
                     listing.add(page, f"documents changed part {name}", DOCS, "blast radius")
         elif spec.kind in ("contract", "index"):
             changed = nearest_module(mapping, path)
+            changed_rules = changed_spec_rules.get(path) if changed_spec_rules is not None else None
+            enforcers = _enforcing_modules_for_rules(mapping, path, changed_rules) if changed_rules else set()
             for module in mapping.modules.values():
                 if changed in module.depends or changed in module.wire_depends:
-                    listing.contract(module.path, f"depends on changed {changed}", "blast radius", tier=INDEX)
+                    direct = bool(
+                        changed_rules
+                        and (module.path in enforcers or (_module_spec_cited_rules(mapping, module, cited_cache) & changed_rules))
+                    )
+                    listing.contract(
+                        module.path, f"depends on changed {changed}", "blast radius",
+                        tier=SUMMARY if direct else INDEX,
+                    )
         elif spec.kind == "shared":
+            changed_rules = changed_spec_rules.get(path) if changed_spec_rules is not None else None
+            enforcers = _enforcing_modules_for_rules(mapping, path, changed_rules) if changed_rules else set()
             for participant in mapping.shared.get(path, []):
-                listing.contract(participant, f"participant of changed {path}", "blast radius", tier=INDEX)
+                mod = mapping.modules.get(participant)
+                direct = bool(
+                    mod is not None
+                    and changed_rules
+                    and (participant in enforcers or (_module_spec_cited_rules(mapping, mod, cited_cache) & changed_rules))
+                )
+                listing.contract(
+                    participant, f"participant of changed {path}", "blast radius",
+                    tier=SUMMARY if direct else INDEX,
+                )
 
     for path in paths:
         for instruction in mapping.instructions:
@@ -2112,6 +2334,7 @@ def resolve(
                 if listed.tier == INDEX:
                     spec = mapping.specs.get(path)
                     listed.tier = SUMMARY
+                    listed.pinned_rules = ()
                     listed.index_text = ""
                     if spec is not None:
                         listed.detail_bytes = max(0, listed.bytes - listed.summary_bytes) if spec.kind != "index" else 0
@@ -2129,6 +2352,7 @@ def missing_targets(mapping: Mapping, modules: list[str]) -> list[str]:
     them, and `check` is what fails on them. "Routed modules" are the owners, whose declarations drive the listing.
     """
     out: list[str] = []
+    rule_part_map = mapping.rule_part_map()
     for name in modules:
         module = mapping.modules.get(name)
         if module is None:
@@ -2139,6 +2363,12 @@ def missing_targets(mapping: Mapping, modules: list[str]) -> list[str]:
             if part not in mapping.parts:
                 out.append(
                     f"{label} ({where}) implements part {part!r}, which does not exist; its rules are not listed"
+                )
+        for rule_id in module.implements_rules:
+            if rule_id not in rule_part_map:
+                out.append(
+                    f"{label} ({where}) implements_rules names {rule_id!r}, which is not a rule in any root product "
+                    "part; it is not listed"
                 )
         for key in ("depends", "wire_depends"):
             for dependency in getattr(module, key):
@@ -2190,9 +2420,21 @@ def resolve_part(mapping: Mapping, name: str) -> Resolution:
     listing = Listing(mapping)
     root_files(mapping, listing)
     listing.add(mapping.parts[name], "the part", SUMMARY, name)
+    rule_part_map = mapping.rule_part_map()
     implementers = [m.path for m in mapping.modules.values() if name in m.implements]
     for module in implementers:
         listing.contract(module, f"implements {name}", module, tier=INDEX)
+    pinned_implementers: list[str] = []
+    for module in mapping.modules.values():
+        if module.path in implementers:
+            continue
+        pinned = list(dict.fromkeys(
+            r for r in module.implements_rules if (rp := rule_part_map.get(r)) is not None and rp[0] == name
+        ))
+        if pinned:
+            pinned_implementers.append(module.path)
+            listing.contract(module.path, f"implements pinned rules of {name} ({', '.join(pinned)})", module.path, tier=INDEX)
+    all_implementers = implementers + pinned_implementers
     # A SHARED file declares the parts it serves in its front matter; that link is explicit, so a contract that
     # never spells out the part's name in its prose is still found.
     for shared, linked in mapping.shared_parts.items():
@@ -2201,15 +2443,15 @@ def resolve_part(mapping: Mapping, name: str) -> Resolution:
     for page, page_parts in mapping.docs:
         if name in page_parts:
             listing.add(page, f"documents {name}", DOCS)
-    for module in [".", *implementers]:
+    for module in [".", *all_implementers]:
         history = f"{SPEC_LORE}/HISTORY.md" if module == "." else f"{SPEC_LORE}/{module}/HISTORY.md"
         listing.add(history, f"history of {'the root' if module == '.' else module}", HISTORY)
     bind_legacy_specs(mapping, listing)
-    warnings = list(dict.fromkeys(missing_targets(mapping, implementers)))
-    return Resolution([], implementers, [], list(listing.entries.values()), [], warnings, [], part=name)
+    warnings = list(dict.fromkeys(missing_targets(mapping, all_implementers)))
+    return Resolution([], all_implementers, [], list(listing.entries.values()), [], warnings, [], part=name)
 
 
-def merge_base(head: Resolution, base: Resolution) -> Resolution:
+def merge_base(head: Resolution, base: Resolution, head_mapping: Mapping | None = None) -> Resolution:
     """Union a head resolution with a base resolution, marking base-only entries.
 
     Errors come from the head mapping only: the base cannot be fixed any more, and a path that was invalid under the
@@ -2249,9 +2491,56 @@ def merge_base(head: Resolution, base: Resolution) -> Resolution:
                 # Base listed this file at a stronger spec tier (e.g. SUMMARY where head has INDEX): promote.
                 new_details = max(0, kept.bytes - kept.summary_bytes) if entry.tier == SUMMARY else 0
                 entries[position[entry.path]] = dataclasses.replace(
-                    kept, tier=entry.tier, detail_bytes=new_details, index_text="",
+                    kept, tier=entry.tier, detail_bytes=new_details, index_text="", pinned_rules=(),
                     every_shard=kept.every_shard or entry.every_shard, also=also,
                 )
+            elif kept.tier == INDEX and entry.tier == INDEX and kept.pinned_rules:
+                head_spec = head_mapping.specs.get(entry.path) if head_mapping is not None else None
+                if not entry.pinned_rules:
+                    # Base listed the whole file index while head only pinned a subset: widen to full file index.
+                    idx_text = render_spec_index(head_spec) if head_spec is not None else entry.index_text
+                    idx_bytes = len(idx_text.encode())
+                    new_details = (
+                        max(0, kept.bytes - idx_bytes)
+                        if (head_spec is None or head_spec.kind != "index")
+                        else 0
+                    )
+                    entries[position[entry.path]] = dataclasses.replace(
+                        kept, pinned_rules=(), index_text=idx_text, index_bytes=idx_bytes, detail_bytes=new_details,
+                        every_shard=kept.every_shard or entry.every_shard, also=also,
+                    )
+                else:
+                    merged_pinned = tuple(dict.fromkeys((*kept.pinned_rules, *entry.pinned_rules)))
+                    if merged_pinned != kept.pinned_rules:
+                        if head_spec is not None:
+                            idx_text = render_spec_index(head_spec, merged_pinned)
+                            missing_in_head = [r for r in merged_pinned if r not in head_spec.rules]
+                            if missing_in_head:
+                                base_lines = {
+                                    line[2:9]: line for line in entry.index_text.splitlines() if line.startswith("- R-")
+                                }
+                                extras = [base_lines[r] for r in missing_in_head if r in base_lines]
+                                if extras:
+                                    head_lines = idx_text.rstrip("\n").split("\n")
+                                    matched_total = sum(1 for r in merged_pinned if r in head_spec.rules) + len(extras)
+                                    head_lines[0] = re.sub(
+                                        r"\(pinned: \d+ of (\d+) rules\)$",
+                                        rf"(pinned: {matched_total} of \1 rules)",
+                                        head_lines[0],
+                                    )
+                                    idx_text = "\n".join(head_lines + extras) + "\n"
+                        else:
+                            idx_text = kept.index_text
+                        idx_bytes = len(idx_text.encode())
+                        new_details = max(0, kept.bytes - idx_bytes)
+                        entries[position[entry.path]] = dataclasses.replace(
+                            kept, pinned_rules=merged_pinned, index_text=idx_text, index_bytes=idx_bytes,
+                            detail_bytes=new_details, every_shard=kept.every_shard or entry.every_shard, also=also,
+                        )
+                    elif also is not kept.also or (entry.every_shard and not kept.every_shard):
+                        entries[position[entry.path]] = dataclasses.replace(
+                            kept, every_shard=kept.every_shard or entry.every_shard, also=also,
+                        )
             elif also is not kept.also or (entry.every_shard and not kept.every_shard):
                 entries[position[entry.path]] = dataclasses.replace(
                     kept, every_shard=kept.every_shard or entry.every_shard, also=also,
@@ -2323,7 +2612,9 @@ def module_area(mapping: Mapping, module: str) -> str:
     together, so they stay with one reviewer.
     """
     for candidate in [*ancestors(mapping, module), module]:
-        if candidate != "." and candidate in mapping.modules and mapping.modules[candidate].implements:
+        if candidate != "." and candidate in mapping.modules and (
+            mapping.modules[candidate].implements or mapping.modules[candidate].implements_rules
+        ):
             return candidate
     return module
 
@@ -2357,11 +2648,16 @@ def grouping_members(mapping: Mapping, module: str) -> list[str]:
     modules below it instead, its files join the child area holding most of them (`majority` counts modules), and so
     share that area's shard whenever the area is not split.
     """
-    if module == "." or module_area(mapping, module) != module or mapping.modules[module].implements:
+    if module == "." or module_area(mapping, module) != module or (
+        mapping.modules[module].implements or mapping.modules[module].implements_rules
+    ):
         return []
     return sorted(
         below for below in mapping.modules
-        if child_of(below, module) and mapping.modules[module_area(mapping, below)].implements
+        if child_of(below, module) and (
+            mapping.modules[module_area(mapping, below)].implements
+            or mapping.modules[module_area(mapping, below)].implements_rules
+        )
     )
 
 
@@ -2378,13 +2674,21 @@ def shard_anchors(mapping: Mapping) -> dict[str, list[str]]:
     of that area it lands in can differ: an area is split only when the listing holds too much of it.
     """
     anchors: dict[str, list[str]] = {}
+    rule_part_map = mapping.rule_part_map()
     for module in mapping.modules.values():
         if module.path != ".":
             for path in module.contract + module.internals:
                 anchors[path] = grouping_members(mapping, module.path) or [module.path]
+        seen_parts: set[str] = set()
         for part in module.implements:
             if part in mapping.parts:
+                seen_parts.add(part)
                 anchors.setdefault(mapping.parts[part], []).append(module.path)
+        for rule_id in module.implements_rules:
+            found = rule_part_map.get(rule_id)
+            if found is not None and found[0] not in seen_parts:
+                seen_parts.add(found[0])
+                anchors.setdefault(found[1], []).append(module.path)
     for path, participants in mapping.shared.items():
         anchors[path] = [m for m in participants if m in mapping.modules]
     return anchors
@@ -2613,6 +2917,7 @@ TIER_RANK = {PROCESS: 1, DOCS: 1, HISTORY: 1, LEGACY: 2, INDEX: 3, SUMMARY: 4, F
 # newly declared manifest/part/shared edge) rather than a repeat of an already-routed module's own blast radius.
 NEW_ROUTING_REASON_PREFIXES = (
     "trigger ", "part implemented by ", "shared contract of ", "participant of changed ", "implements changed part ",
+    "rules pinned by ", "implements pinned rules of changed part ", "implements changed rules ",
     "dependency of ", "wire dependency of ", "docs page documents this part", "documents changed part ",
     "physical location of claimed ",
 )
@@ -2712,14 +3017,20 @@ def resolve_diff_pair(
 ) -> Resolution:
     """Resolve one `base..head` pair under head and (when post-cutover) base mappings, without sharding yet."""
     paths, lines = diff_inputs(root, base, head, head_tree)
-    result = resolve(head_mapping, paths, lines, diff_mode=True)
     if base_mapping is None:
+        result = resolve(head_mapping, paths, lines, diff_mode=True)
         result.notes.append(
             "base revision predates the module specs; resolved against head only; the old root specs were "
             "authoritative at base, see spec-lore/frozen/"
         )
     else:
-        result = merge_base(result, resolve(base_mapping, paths, lines, diff_mode=True))
+        changed_spec_rules = diff_changed_spec_rules(base_mapping, head_mapping, paths)
+        result = resolve(head_mapping, paths, lines, diff_mode=True, changed_spec_rules=changed_spec_rules)
+        result = merge_base(
+            result,
+            resolve(base_mapping, paths, lines, diff_mode=True, changed_spec_rules=changed_spec_rules),
+            head_mapping=head_mapping,
+        )
     return result
 
 
@@ -2786,6 +3097,25 @@ def resolve_diff_since(
             return
         if entry.every_shard:
             existing.every_shard = True
+        if existing.tier == INDEX and entry.tier == INDEX and existing.pinned_rules:
+            head_spec = head_mapping.specs.get(entry.path)
+            if not entry.pinned_rules:
+                existing.pinned_rules = ()
+                existing.index_text = render_spec_index(head_spec) if head_spec is not None else entry.index_text
+                existing.index_bytes = len(existing.index_text.encode())
+                existing.detail_bytes = (
+                    max(0, existing.bytes - existing.index_bytes)
+                    if (head_spec is None or head_spec.kind != "index")
+                    else 0
+                )
+            else:
+                merged_pinned = tuple(dict.fromkeys((*existing.pinned_rules, *entry.pinned_rules)))
+                if merged_pinned != existing.pinned_rules:
+                    existing.pinned_rules = merged_pinned
+                    if head_spec is not None:
+                        existing.index_text = render_spec_index(head_spec, merged_pinned)
+                    existing.index_bytes = len(existing.index_text.encode())
+                    existing.detail_bytes = max(0, existing.bytes - existing.index_bytes)
         for reason in [entry.reason, *entry.also, *extra_reasons]:
             if reason != existing.reason and reason not in existing.also:
                 existing.also.append(reason)
@@ -2805,8 +3135,13 @@ def resolve_diff_since(
     if normal_inter_paths:
         normal_set = set(normal_inter_paths)
         normal_lines = {k: v for k, v in inter_lines.items() if k is None or k in normal_set}
-        inter_head = resolve(head_mapping, normal_inter_paths, normal_lines, diff_mode=True)
-        inter_res = merge_base(inter_head, resolve(prev_mapping, normal_inter_paths, normal_lines, diff_mode=True))
+        inter_changed = diff_changed_spec_rules(prev_mapping, head_mapping, normal_inter_paths)
+        inter_head = resolve(head_mapping, normal_inter_paths, normal_lines, diff_mode=True, changed_spec_rules=inter_changed)
+        inter_res = merge_base(
+            inter_head,
+            resolve(prev_mapping, normal_inter_paths, normal_lines, diff_mode=True, changed_spec_rules=inter_changed),
+            head_mapping=head_mapping,
+        )
         for entry in inter_res.entries:
             merge_entry(entry)
         add_unique(owners, inter_res.owners)
@@ -2885,12 +3220,19 @@ def resolve_diff_since(
         is_new_path = prev_entry is None
         is_escalated = prev_entry is not None and TIER_RANK.get(entry.tier, 0) > TIER_RANK.get(prev_entry.tier, 0)
         is_remapped = prev_entry is not None and prev_entry.mapping != entry.mapping
+        is_pin_widened = (
+            prev_entry is not None
+            and entry.tier == INDEX
+            and prev_entry.tier == INDEX
+            and bool(prev_entry.pinned_rules)
+            and (not entry.pinned_rules or not set(entry.pinned_rules).issubset(set(prev_entry.pinned_rules)))
+        )
         prev_reasons = {prev_entry.reason, *prev_entry.also} if prev_entry is not None else set()
         new_reasons = [r for r in head_reasons if r not in prev_reasons]
-        if not (is_new_path or is_escalated or is_remapped or new_reasons):
+        if not (is_new_path or is_escalated or is_remapped or is_pin_widened or new_reasons):
             continue
         has_new_routing_edge = any(r.startswith(NEW_ROUTING_REASON_PREFIXES) for r in new_reasons)
-        is_newly_routed = is_new_path or is_escalated or is_remapped or has_new_routing_edge
+        is_newly_routed = is_new_path or is_escalated or is_remapped or is_pin_widened or has_new_routing_edge
         # Process instructions are not spec must-read, so they stay in the listing without marking spec routing as
         # expanded (otherwise a new test or bookkeeping file would falsely trip `newly_routed`).
         if is_newly_routed and entry.tier in (FULL, SUMMARY, INDEX, LEGACY, DOCS) and entry.path not in newly_routed:
@@ -2899,7 +3241,7 @@ def resolve_diff_since(
         def mark(reason: str, primary: bool = False) -> str:
             if not is_newly_routed:
                 return reason
-            if reason in new_reasons or (primary and (is_new_path or is_escalated or is_remapped)):
+            if reason in new_reasons or (primary and (is_new_path or is_escalated or is_remapped or is_pin_widened)):
                 return reason + tag
             return reason
 
@@ -2910,7 +3252,7 @@ def resolve_diff_since(
         )
         if entry.path in delta_entries:
             existing = delta_entries[entry.path]
-            if TIER_RANK.get(entry.tier, 0) > TIER_RANK.get(existing.tier, 0):
+            if TIER_RANK.get(entry.tier, 0) > TIER_RANK.get(existing.tier, 0) or is_pin_widened:
                 merge_entry(delta_entry)
             else:
                 # Keep the entry's existing primary reason, tagging matching reasons in place instead of duplicating an
@@ -3234,6 +3576,7 @@ def resolution_json(resolution: Resolution) -> dict:
                 "path": e.path, "reason": e.reason, "tier": e.tier, "bytes": e.bytes,
                 "summary_bytes": e.summary_bytes if e.tier in (SUMMARY, INDEX) else e.bytes,
                 "index_bytes": e.index_bytes if e.tier == INDEX else 0,
+                "pinned_rules": list(e.pinned_rules),
                 "every_shard": e.every_shard,
                 "mapping": e.mapping, "also_reasons": e.also,
             }
@@ -3324,12 +3667,13 @@ def map_text(mapping: Mapping, summary_cut: int, scope_cut: int) -> str:
 def map_json(mapping: Mapping, text: str) -> dict:
     """`--map --json`: the map text plus the relations the text leaves out."""
     modules = sorted(mapping.modules.values(), key=lambda m: m.path)
+    rule_part_map = mapping.rule_part_map()
     return {
         "markdown": text,
         "bytes": len(text.encode()),
         "modules": [
-            {"path": m.path, "summary": m.summary, "implements": m.implements, "depends": m.depends,
-             "wire_depends": m.wire_depends}
+            {"path": m.path, "summary": m.summary, "implements": m.implements,
+             "implements_rules": m.implements_rules, "depends": m.depends, "wire_depends": m.wire_depends}
             for m in modules
         ],
         "parts": [
@@ -3338,6 +3682,12 @@ def map_json(mapping: Mapping, text: str) -> dict:
                 "kind": (mapping.specs[path].front_matter or {}).get("kind"),
                 "scope": (mapping.specs[path].front_matter or {}).get("scope"),
                 "implementers": [m.path for m in modules if name in m.implements],
+                "pinned_implementers": [
+                    m.path for m in modules
+                    if name not in m.implements and any(
+                        (rp := rule_part_map.get(r)) is not None and rp[0] == name for r in m.implements_rules
+                    )
+                ],
             }
             for name, path in sorted(mapping.parts.items())
         ],
@@ -3994,6 +4344,11 @@ def run_checks(mapping: Mapping) -> CheckResult:
     errors += mapping.shape_errors
 
     # 2. Manifests: their own shape first, then every reference they make.
+    rule_index = mapping.rule_index()
+    part_of = {
+        rule.id: posixpath.basename(rule.path)[:-3]
+        for rules in rule_index.values() for rule in rules if mapping.specs[rule.path].kind == "part"
+    }
     errors += mapping.manifest_errors
     for module in mapping.modules.values():
         where = module.manifest_path
@@ -4006,6 +4361,26 @@ def run_checks(mapping: Mapping) -> CheckResult:
         for part in module.implements:
             if part not in mapping.parts:
                 errors.append(f"{where}: implements names {part!r}, which is not a root product part")
+        seen_pinned: set[str] = set()
+        for rule_id in module.implements_rules:
+            if not RULE_ID.fullmatch(rule_id):
+                errors.append(f"{where}: implements_rules entry {rule_id!r} is not a rule ID (`R-XXXXX`)")
+            elif rule_id in seen_pinned:
+                errors.append(f"{where}: duplicate implements_rules entry {rule_id}")
+            elif rule_id not in rule_index:
+                errors.append(f"{where}: implements_rules names {rule_id}, which is not a defined rule")
+            elif rule_id not in part_of:
+                errors.append(f"{where}: implements_rules names {rule_id}, which is not a rule in a root product part")
+            elif part_of[rule_id] == GLOBAL_PART:
+                errors.append(
+                    f"{where}: implements_rules names {rule_id} from {GLOBAL_PART}, which is already read everywhere"
+                )
+            elif part_of[rule_id] in module.implements:
+                errors.append(
+                    f"{where}: implements_rules names {rule_id} from part {part_of[rule_id]}, which {module.path} "
+                    "already lists in implements"
+                )
+            seen_pinned.add(rule_id)
         for claim in module.owns:
             # Claims are exact on purpose: a pattern would claim files nobody has seen yet, the same silent
             # swallowing `mixed` directories exist to prevent. A directory claim does that too, which is why it is
@@ -4109,7 +4484,6 @@ def run_checks(mapping: Mapping) -> CheckResult:
                     errors.append(f"{module.manifest_path}: {problem}")
 
     # 4. Grammar, and IDs unique across all spec files.
-    rule_index = mapping.rule_index()
     for spec in mapping.specs.values():
         errors += spec.errors
     for rule_id, rules in sorted(rule_index.items()):
@@ -4146,10 +4520,6 @@ def run_checks(mapping: Mapping) -> CheckResult:
 
     # 6 and 14 (rule citations) plus 12 (old-spec citations) share one disk-reading pass over the tree, keeping check
     # 12's errors and warnings buffered until check 12's slot below so output order stays unchanged.
-    part_of = {
-        rule.id: posixpath.basename(rule.path)[:-3]
-        for rules in rule_index.values() for rule in rules if mapping.specs[rule.path].kind == "part"
-    }
     rule_exact, rule_prefixes = _split_exempt(RULE_CITATION_EXEMPT)
     run_old = after_cutover(tree)
     citation_errors: list[str] = []
@@ -4184,8 +4554,12 @@ def run_checks(mapping: Mapping) -> CheckResult:
                 for owner in owners_of(mapping, path).owners:
                     if owner == ".":
                         continue
-                    implemented = set(mapping.modules[owner].implements)
-                    for part in sorted({part_of[r] for r in cited if r in part_of} - implemented - {GLOBAL_PART}):
+                    mod = mapping.modules[owner]
+                    implemented = set(mod.implements)
+                    pinned = set(mod.implements_rules)
+                    for part in sorted(
+                        {part_of[r] for r in cited if r in part_of and r not in pinned} - implemented - {GLOBAL_PART}
+                    ):
                         warnings.append(
                             f"{path} (owned by {owner}) cites rules of part {part}, which {owner} does not implement"
                         )
@@ -4194,7 +4568,10 @@ def run_checks(mapping: Mapping) -> CheckResult:
 
     # 7. Every product part has an implementer.
     for name in sorted(mapping.parts):
-        if name != GLOBAL_PART and not any(name in m.implements for m in mapping.modules.values()):
+        if name != GLOBAL_PART and not any(
+            name in m.implements or any(part_of.get(r) == name for r in m.implements_rules)
+            for m in mapping.modules.values()
+        ):
             errors.append(f"{mapping.parts[name]}: product part {name} has no implementer")
 
     # 8. Budgets.
@@ -4697,6 +5074,7 @@ def dispatch(
             indexed = [
                 {
                     "path": e.path, "reason": e.reason, "mapping": e.mapping,
+                    "pinned_rules": list(e.pinned_rules),
                     "index_bytes": e.index_bytes, "index_text": e.index_text,
                 }
                 for e in resolution.entries if e.tier == INDEX

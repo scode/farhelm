@@ -193,8 +193,9 @@ for how to tag it).
 
 **Not routed** is a flag on top of a verdict: a rule that applies but `scripts/spec-for` did not list. Give it its
 verdict like any other, mark it not routed, and name the file it lives in and the manifest fix that would have routed it
-(an `implements` entry, a dependency, a claim, a shared-contract participant, a trigger), or, when no manifest entry
-would be true (a test that verifies a part its module does not implement, say), the rule move or tool change that would.
+(an `implements` or `implements_rules` entry, a dependency, a claim, a shared-contract participant, a trigger), or, when
+no manifest entry would be true (a test that verifies a part its module does not implement, say), the rule move or tool
+change that would.
 
 Then list the routed rule IDs judged untouched, grouped per file ("all other rules in <file>" is enough when that is the
 case). A verdict for every one of a hundred routed rules would be a rubber stamp; the list is what lets a later reader
@@ -234,19 +235,20 @@ and review against the applicable rules and its recorded decisions, without assu
 ## Checks beyond the verdicts
 
 **Manifest honesty.** The module manifests (the TOML front matter of each CONTRACT) and the participant lists in
-`SHARED/` files decide routing. Check that every module whose code the change touches declares the product parts it can
-affect (`implements` means the module can change whether the part's promises hold, not merely that it touches related
-data), the dependencies it uses, its participation in every shared contract its code relies on or produces, and claims
-for files it owns outside its directory; and that the website manifest maps the docs pages that describe changed
-behavior. An under-declared `implements` is invisible to every other check and quietly lightens the module's
-obligations, so report it even when the change itself complies. Every manifest or participant entry the change removes
-must be justified by the change. A new file must land in the module whose rules govern it (a file that falls to a
-directory's module by default may belong to a module that should claim it), and a file a change moves into its claiming
-module's directory retires that `move` claim. A new or changed directory claim (an `[[owns]]` path ending in `/`) names
-in its reason a test fixture or asset set that changes as a whole; check that the directory holds only such files:
-`spec-for check` refuses Rust source and spec files under it, but not other code-like content. Of the tool's warnings,
-answer those about touched rules, modules or dependencies; the rest are leads, not findings. Structural errors are
-`spec-for check`'s job in the calling flow; this review checks meaning.
+`SHARED/` files decide routing. Check that every module whose code the change touches declares the product parts or
+pinned root-part rules it can affect (`implements` or `implements_rules` means the module can change whether those
+promises hold, not merely that it touches related data), the dependencies it uses, its participation in every shared
+contract its code relies on or produces, and claims for files it owns outside its directory; and that the website
+manifest maps the docs pages that describe changed behavior. An under-declared `implements` or `implements_rules` is
+invisible to every other check and quietly lightens the module's obligations, so report it even when the change itself
+complies. Every manifest or participant entry the change removes must be justified by the change. A new file must land
+in the module whose rules govern it (a file that falls to a directory's module by default may belong to a module that
+should claim it), and a file a change moves into its claiming module's directory retires that `move` claim. A new or
+changed directory claim (an `[[owns]]` path ending in `/`) names in its reason a test fixture or asset set that changes
+as a whole; check that the directory holds only such files: `spec-for check` refuses Rust source and spec files under
+it, but not other code-like content. Of the tool's warnings, answer those about touched rules, modules or dependencies;
+the rest are leads, not findings. Structural errors are `spec-for check`'s job in the calling flow; this review checks
+meaning.
 
 **Blast radius.** When the change edits a CONTRACT, a product part or a shared contract, identify the affected
 dependents, implementers, participants and mapped docs pages from the routed entries and from the base and head
@@ -466,8 +468,8 @@ as a fresh-context, blind sub-agent; never resume a prior reviewer to check its 
    `<base>..<prev>`'s reviewed set. Record the disposition in the working log as "fixed after step-8 review;
    re-verification deferred to step 11" with `<prev>` and `<head>` git commit IDs; step 11's full fresh blind stack
    review covers the deferred edits before delivery. Whenever `newly_routed` is non-empty (for example, adding an
-   `implements` entry that newly routes a product part), do not defer — run Tier 1b immediately so an unreviewed
-   contract cannot hide until step 11.
+   `implements` or `implements_rules` entry that newly routes a product part or widens pinned rules), do not defer — run
+   Tier 1b immediately so an unreviewed contract cannot hide until step 11.
 5. **Tier 1b — Scoped blind delta review (`scripts/spec-for --diff <base>..<head> --since <prev>`).** Whenever a
    completed review at `<prev>` exists, items 3 and 4 do not apply, and item 6 does not require a full rerun, run a
    fresh blind review routed by `scripts/spec-for --diff <base>..<head> --since <prev>` (one reviewer per shard of the
