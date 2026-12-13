@@ -2632,33 +2632,6 @@
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/core-regression-tests.md`.
 
-## trailing-paste-upload-docs-linux-file-copy.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed for the Paste via File Upload clause; partially fixed on main (04a8d5a6). The older paragraph
-  the finding noted on lines 74-75 ("On Linux, a file you copy in a file manager pastes as text...") was already removed
-  in commit e8e6347b3 (#4744, "docs: refresh the docs through 9d8fe55a"). However,
-  website/src/content/docs/docs/using/work-in-a-session.mdx:87-88 still states: "Screenshots and files upload just as
-  they do with an ordinary paste, and a file that an ordinary paste on Linux turns into its path is uploaded as that
-  path's text." In code, vendor/gpui-pre-linux/src/linux/wayland/clipboard.rs:34-36 (`ReadOrder::Payload`) prioritizes
-  `text/uri-list` local files before images and text, and both ordinary paste and Paste via File Upload use
-  `read_from_clipboard_payload_async()` + `attachments::classify` (crates/gui/farhelm-gui/src/terminal/attached.rs:1599,
-  1627-1635; direct_agent/view.rs:2228). So the remaining clause now dangles after the removed Linux note above it and
-  is misleading for Wayland file managers that supply `text/uri-list` (whether all common Linux file managers supply
-  `text/uri-list` is not runtime-verified here, only assumed by #4682).
-- Decision: Accepted Q5 per-item recommendation (`fix code`: The preceding sentence it referred to was already deleted,
-  so removing or clarifying this leftover clause is a one-sentence cleanup that prevents Linux users from expecting a
-  path-only text upload when their file will actually be uploaded.) on the 2026-12-12 triage page (submission 1). The
-  maintainer requires an actual-complexity gate. Planning priority (maintainer): queue this plan at the head of the
-  queue as much as possible so spec reviewers for remaining work see these fixes first.
-- Completion criteria: Remove or reword the stale Linux clause in
-  website/src/content/docs/docs/using/work-in-a-session.mdx ("and a file that an ordinary paste on Linux turns into its
-  path is uploaded as that path's text") so it accurately reflects that copied files upload on Linux just as on macOS
-  (optionally noting that a file manager offering only a plain-text path uploads that text). If execution reveals
-  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
-  drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/docs-and-comment-cleanup.md`.
-
 ## trailing-drift-runner-budget-too-short.md
 
 - Outcome: `fix code`.
