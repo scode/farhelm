@@ -18,10 +18,6 @@ consequences.
   paths carried on the permission request (and snapshots can trim referenced tool calls), hiding part of what the user
   approves. A mid-turn send can leave an earlier diff on screen when approving changed work.
 
-- [`trailing-direct-agent-restart-skips-current-gen-settle.md`](trailing-direct-agent-restart-skips-current-gen-settle.md)
-  — When a direct-agent session has no live runtime in memory, Restart skips settling the current generation's launch
-  record, leaving its starter unfenced and host running alongside the new agent (borderline `highest`/`high`).
-
 - [`trailing-direct-agent-restart-drops-consent-recheck.md`](trailing-direct-agent-restart-drops-consent-recheck.md) —
   Direct-agent Restart closes the runtime before settling earlier launch records and omits the post-settle working-agent
   consent recheck, so an agent that started working in the window can be killed without consent (borderline

@@ -107,3 +107,9 @@ cited rule; nothing here is a current rule.
   stopped, with its record kept. A failed start's new host is ended with its child pinned, and the failed launch's sweep
   roots at that child; source: triage of `trailing-direct-agent-missing-child-sweep-root`, plan agent-run-cleanup, PR
   04, and its review.
+- 2026-12-13 (R-BQ832): with no runtime, Restart set the current launch's record aside as if a runtime held its host, so
+  it neither fenced that launch's first stage nor swept or ended its host, and nothing ended that host after the new one
+  was published. Only the host a runtime holds is now left out: with no runtime every recorded launch is settled, the
+  current one's included, its host ended after the sweep with the others, and the refusals say "an agent host" rather
+  than "an earlier" one, since the host in the way may be the current launch's; source: triage of
+  `trailing-direct-agent-restart-skips-current-gen-settle`, plan agent-run-cleanup, PR 05.

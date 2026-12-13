@@ -2101,9 +2101,11 @@ fn a_retrying_runtimes_refusal_follows_the_live_directory_check() {
 /// tell soon, so it keeps the transient "try again shortly" rather than a
 /// way out meant for good.
 ///
-/// Specified: with no runtime, Restart may go ahead and stops nothing
-/// running; a connected runtime with a live core may be stopped; a
-/// connecting or retrying runtime is refused with "try again shortly".
+/// Specified: with no runtime, Restart may go ahead without consent, the
+/// agent's status being unknown (its settle may still stop what an unheld
+/// host of the row's launch runs); a connected runtime with a live core may
+/// be stopped; a connecting or retrying runtime is refused with "try again
+/// shortly".
 #[farhelm_testtrace::test]
 fn restart_refuses_a_runtime_that_cannot_tell_yet() {
     use crate::direct_agent::DirectStatus;
@@ -2128,7 +2130,7 @@ fn restart_refuses_a_runtime_that_cannot_tell_yet() {
     };
     let state = StateDir::new();
     let socket = socket_passing_the_check(&state);
-    assert!(!direct_restart_may_stop(None).expect("nothing to stop"));
+    assert!(!direct_restart_may_stop(None).expect("no runtime, so no consent is needed"));
     assert!(
         direct_restart_may_stop(Some((&status(Link::Connected), &socket)))
             .expect("it reads running")
@@ -5364,4 +5366,237 @@ async fn delete_reaps_unmarked_trees_under(guard: farhelm_proto::DeleteGuard) {
     );
     current.assert_reaped(&format!("{guard:?}: the current run"));
     earlier.assert_reaped(&format!("{guard:?}: the earlier run"));
+}
+
+// ---- Restart with no runtime settles the row's own launch ------------------------
+
+/// Session `id`'s unconfirmed launch 0, recorded at `socket` with `starter`
+/// as its first stage and `s1` as its captured conversation, made with no
+/// scope, and the supervisor that starts next on `state` with a fake scope
+/// manager that records every operation in the returned sink. With
+/// `scopes_usable` the fake reports a usable user manager and a signalled
+/// scope gone, so a Restart's sweep signals launch 0's derived unit (a
+/// `Kill` in the sink shows a sweep ran); without, it reports no usable user
+/// manager, so the process sweep from its roots is the whole of cleanup and
+/// no `Kill` is ever recorded.
+///
+/// The caller arranges for that supervisor's reload to leave the launch
+/// unadopted (a first stage that still runs, or a host whose tag is not
+/// this launch's), which this asserts: no runtime holds the row's own host,
+/// the premise every test of this section rests on.
+#[cfg(target_os = "linux")]
+async fn unadopted_launch(
+    state: &StateDir,
+    id: &str,
+    socket: &Path,
+    starter: crate::hosts::HostProcess,
+    scopes_usable: bool,
+) -> (
+    Arc<Supervisor>,
+    PathBuf,
+    Arc<std::sync::Mutex<Vec<crate::scope::ScopeOp>>>,
+) {
+    use crate::service::core::direct_agents::AgentLaunchRecord;
+    let record = LaunchArtifacts::for_launch(state.path(), id, 0)
+        .host()
+        .to_path_buf();
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(
+        &record,
+        AgentLaunchRecord {
+            socket: crate::hosts::HostName::parse(socket.file_name().unwrap().to_str().unwrap())
+                .unwrap(),
+            starter,
+        }
+        .encode(),
+    )
+    .unwrap();
+    let mut row = direct_row(id, 0);
+    row.captured_conversation = Some("s1".to_string());
+    row.launch_scoped = false;
+    plant_row(state, row, None).await;
+    let scope_ops = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&scope_ops);
+    let sink: crate::scope::ScopeOpSink = Arc::new(move |op| sink.lock().unwrap().push(op.clone()));
+    let scopes = if scopes_usable {
+        crate::scope::ScopeManager::fake_vanishing_after_signal("SIGTERM", sink)
+    } else {
+        crate::scope::ScopeManager::fake(false, sink)
+    };
+    let sup = restarted_supervisor_with(state, scopes).await;
+    assert_unadopted(&sup, id).await;
+    (sup, record, scope_ops)
+}
+
+/// Why: a launch the supervisor never confirmed, whose first stage still ran
+/// when the next supervisor started (or whose host it could not read then),
+/// gets no runtime (R-1PMHJ). Restart used to set that launch's record aside
+/// as if a runtime held its host, then start the new agent without fencing
+/// the first stage, sweeping the old agent's tree or ending its host, and
+/// with nothing to end it after either: two agents resumed one conversation
+/// in one working directory, and the old host ran until Delete (R-RZ3CE,
+/// R-BQ832). Only a host a runtime holds may be left for later.
+///
+/// Specified: an unconfirmed launch 0 with no runtime, whose first stage (a
+/// stand-in naming the host's socket, as a first stage's command line does)
+/// still runs and whose host runs an unmarked agent ignoring SIGHUP with an
+/// unmarked child, on a launch with no scope. A Restart (no consent given:
+/// with no runtime nothing reads the agent as working) gets as far as
+/// starting its new host, which fails in a unit-test supervisor with no host
+/// program; by then the first stage has ended, the host is ended, the agent
+/// and its child are gone, and the launch's record is removed.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_with_no_runtime_settles_the_rows_own_launch_first() {
+    use crate::direct_agent::runtime::tests::{
+        agent_host_answers, agent_host_ended, agent_host_in,
+    };
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let dir = tree_dir(&state, "tree");
+    let socket = agent_host_in(
+        state.path(),
+        &id,
+        0,
+        &unmarked_tree_script(&dir),
+        launch(None),
+    )
+    .await;
+    let tree = UnmarkedTree::reported(&dir, &socket).await;
+    // The settle signals a recorded first stage only while its command line
+    // still ends in the host's `--socket <path>` (the verified signal), so
+    // the stand-in carries those as `sh`'s positional arguments. It loops
+    // rather than `exec`ing a long `sleep`, which would replace that
+    // command line.
+    let mut starter = KillOnDrop(
+        std::process::Command::new("sh")
+            .args(["-c", "while :; do sleep 1; done", "sh", "--socket"])
+            .arg(&socket)
+            .spawn()
+            .expect("start a stand-in first stage"),
+    );
+    let identity =
+        crate::hosts::HostProcess::current(starter.0.id()).expect("the first stage's identity");
+    let (sup, record, _scope_ops) = unadopted_launch(&state, &id, &socket, identity, false).await;
+    assert!(
+        starter
+            .0
+            .try_wait()
+            .expect("look at the first stage")
+            .is_none(),
+        "premise: the first stage still runs"
+    );
+    // Nothing holds this host, so a probe takes nothing over.
+    assert!(
+        agent_host_answers(&socket).await,
+        "premise: the row's own launch's host runs"
+    );
+    tree.assert_running("premise: the row's own launch's agent");
+
+    let error = sup
+        .restart_session(&id, false, None, None)
+        .await
+        .expect_err("the new host cannot start in a unit-test supervisor");
+    let chain = format!("{error:#}");
+    assert!(
+        chain.contains("starting the session's agent host"),
+        "premise: the Restart got past its settle and sweep to its new host's start: {chain}"
+    );
+    assert!(
+        starter
+            .0
+            .try_wait()
+            .expect("look at the first stage")
+            .is_some(),
+        "the Restart fenced the launch's first stage"
+    );
+    assert!(
+        agent_host_ended(&socket).await,
+        "the Restart ended the row's own launch's host"
+    );
+    tree.assert_reaped("the row's own launch's agent");
+    assert!(
+        !record.exists(),
+        "the launch's record goes once its host is ended"
+    );
+}
+
+/// Why: with no runtime, the host that refuses a Restart's settle may be the
+/// row's own launch's rather than an earlier one's, and a refusal calling it
+/// "an earlier agent host" would describe a different run than the one in
+/// the way (R-0GZCQ). And the refusal must leave everything as it was: the
+/// record kept for the next Restart or Delete, nothing swept and no launch
+/// generation claimed (R-RZ3CE).
+///
+/// Specified: an unconfirmed launch 0 with no runtime whose record names a
+/// socket served by another session's host. A Restart fails with a
+/// `Conflict` that says an agent host this session recorded may still be
+/// running, gives the cause (served by another host), ends with "; try
+/// again", and calls the host neither earlier nor one Delete would end; no
+/// scope is signalled; the session keeps no runtime and an addressless
+/// launching row at launch 0; the record is kept; and the other session's
+/// host still answers.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_with_no_runtime_refused_by_its_own_launchs_record_says_so() {
+    use crate::direct_agent::runtime::tests::{agent_host_answers, tagged_agent_host};
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let foreign = tagged_agent_host(state.path(), "another-session", 0).await;
+    // A first stage long gone: the reload reads the tag, finds it is not
+    // this launch's, and adopts nothing.
+    let gone = crate::hosts::HostProcess {
+        pid: std::process::id(),
+        start: 0,
+    };
+    // A usable user manager, so a sweep would signal launch 0's derived
+    // unit and the sink would record it: "nothing was swept" below can fail.
+    let (sup, record, scope_ops) = unadopted_launch(&state, &id, &foreign, gone, true).await;
+
+    let error = sup
+        .restart_session(&id, false, None, None)
+        .await
+        .expect_err("the row's own launch's record refuses the restart");
+    let refused = error
+        .downcast_ref::<RequestError>()
+        .unwrap_or_else(|| panic!("a request error: {error:#}"));
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(
+        refused
+            .message
+            .starts_with("an agent host this session recorded may still be running")
+            && refused.message.contains("is served by another host"),
+        "the settle's refusal, with its cause: {}",
+        refused.message
+    );
+    assert!(
+        !refused.message.contains("earlier"),
+        "the host in the way is the row's own launch's: {}",
+        refused.message
+    );
+    assert!(
+        !refused.message.contains("delete the session"),
+        "Delete would refuse this host too: {}",
+        refused.message
+    );
+    assert!(
+        refused.message.ends_with("; try again"),
+        "{}",
+        refused.message
+    );
+    assert!(!any_kill(&scope_ops), "nothing was swept");
+    assert_unadopted(&sup, &id).await;
+    let row = sup.store.session(&id).await.unwrap().unwrap();
+    assert_eq!(row.generation, 0, "no launch generation was claimed");
+    assert!(record.exists(), "the record is kept for a later settle");
+    assert!(
+        agent_host_answers(&foreign).await,
+        "another session's host is left alone"
+    );
+
+    sup.end_agent_host(&foreign, "another-session")
+        .await
+        .expect("end the other session's host");
 }

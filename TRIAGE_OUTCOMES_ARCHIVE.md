@@ -53256,3 +53256,17 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   test unmarked foreground trees. If execution reveals significant complexity the plan didn’t anticipate, use
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: implemented in `wzxuzmtmqvpoornwrspxzorswouvtqly` on `plan/agent-run-cleanup/04-stop-programs-the-agent-started` ([#5388](https://github.com/scode/farhelm/pull/5388/changes)).
+
+## trailing-direct-agent-restart-skips-current-gen-settle.md
+
+- Outcome: `fix code`.
+- Assessment: After an unconfirmed launch leaves no connected runtime, Restart can leave the prior host or its pending
+  start alive alongside the replacement. Confirmed. direct_agents.rs deliberately sets the current record aside to
+  preserve the transcript. Cleanup after launch runs only with an old handle. R-RZ3CE and R-BQ832 require checking every
+  unheld record.
+- Decision: Wait for the previous start to finish or stop it safely. Refuse Restart if Farhelm can’t account for both
+  runs. The maintainer requires “a gate on actual complexity”.
+- Completion criteria: Exempt only a host the runtime actually holds. Settle every other start before relaunch, refuse
+  uncertainty and retain records until cleanup succeeds. If execution reveals significant complexity the plan didn’t
+  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: implemented in `lzorvkonwyyomzovnpmqmkxntuxlouns` on `plan/agent-run-cleanup/05-settle-unheld-launch-before-restart` ([#5391](https://github.com/scode/farhelm/pull/5391/changes)).

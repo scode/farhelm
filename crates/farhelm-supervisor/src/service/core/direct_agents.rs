@@ -758,7 +758,10 @@ pub(crate) fn agent_host_tag_refusal(tag: &[u8], session_id: &str) -> Option<Str
 /// the runtime it replaces and that runtime's socket (`None`: no runtime),
 /// before anything stops:
 /// `Ok(true)` when the agent runs and the Restart may stop it, `Ok(false)`
-/// when nothing runs it, or the refusal.
+/// when no runtime reads it as running (it has exited, its host is gone, or
+/// there is no runtime), or the refusal. `Ok(false)` only means the working
+/// check that asks for consent does not apply; it does not mean nothing will
+/// be stopped.
 ///
 /// A runtime that cannot tell refuses, as Stop does, with or without the
 /// user's consent to stop a working agent:
@@ -772,7 +775,11 @@ pub(crate) fn agent_host_tag_refusal(tag: &[u8], session_id: &str) -> Option<Str
 ///   the host untouched, which keeps R-HADPJ's promise for a host this
 ///   build cannot read: a newer Farhelm's agent may still be working.
 ///
-/// No runtime at all means nothing in this supervisor runs the agent.
+/// No runtime at all means the agent's status is unknown to this
+/// supervisor, so no consent is needed (`CONTRACT/sessions-restart.md`,
+/// R-ZHVGQ: an unknown agent is stopped unasked). The Restart's settle may
+/// still stop whatever an unheld host of the row's own launch runs
+/// (R-RZ3CE, R-BQ832; [`Supervisor::settle_earlier_agent_hosts`]).
 pub(super) fn direct_restart_may_stop(
     old: Option<(&DirectStatus, &Path)>,
 ) -> Result<bool, super::RequestError> {
@@ -974,7 +981,9 @@ pub(crate) struct EarlierLaunches {
     pub(crate) settled: Vec<(i64, LaunchArtifacts)>,
     /// The generation of the running launch's record, the host the
     /// replaced runtime reads, when one names it: the record the Restart
-    /// removes once it has ended that host.
+    /// removes once it has ended that host. Always `None` for a Restart
+    /// with no runtime, which holds no host and so settles every record
+    /// (`settled`), the row's own launch included.
     pub(crate) running: Option<i64>,
     /// The children of the settled launches' hosts that still run, each
     /// pinned over its host's kept connection (`hosts`): roots for the
@@ -1956,26 +1965,32 @@ impl Supervisor {
     /// running launch's generation.
     ///
     /// The running launch is the one whose recorded socket is `running`, the
-    /// host the runtime the Restart replaces reads. That host's tag may name
-    /// an earlier generation than the row's (after a Restart that failed
-    /// definitively the row keeps the generation it claimed), so it is found
-    /// by its socket, not by the row's generation. With no runtime, the
-    /// record of `current_generation` stands for it. The Restart ends that
-    /// host itself once the new one is published, so the transcript stays
-    /// viewable if the Restart fails.
+    /// host the runtime the Restart replaces reads, and it is the only launch
+    /// exempt (R-RZ3CE: only a host the runtime holds). That host's tag may
+    /// name an earlier generation than the row's (after a Restart that
+    /// failed definitively the row keeps the generation it claimed), so it
+    /// is found by its socket, not by the row's generation. The Restart ends
+    /// that host itself once the new one is published, so the transcript
+    /// stays viewable if the Restart fails.
     ///
     /// The others are launches nothing but this and Delete names again: a
     /// failed earlier Restart's (R-SQ6T4), whose row went back to the
     /// previous run, and after an ambiguous failed Restart, which left the
-    /// row on the new launch, the previous run's host. `Err` names the
-    /// first host that may still run (or whose running child cannot be
-    /// read), and the Restart is refused before anything stops or starts,
-    /// as Delete keeps the session; the hosts checked before it are left
-    /// running with their records, since none was ended.
+    /// row on the new launch, the previous run's host. With no runtime
+    /// (`running` is `None`), the row's own launch is one of them too: an
+    /// unconfirmed launch the reload or a retried create could not adopt
+    /// (R-1PMHJ), whose first stage may still be starting its agent or whose
+    /// host may run one. Nothing reads that host, and a Restart with no
+    /// runtime carries no transcript from it, so it is settled like any
+    /// other rather than left to run beside the new agent on the same
+    /// conversation. `Err` names the first host that may still run (or
+    /// whose running child cannot be read), and the Restart is refused
+    /// before anything stops or starts, as Delete keeps the session; the
+    /// hosts checked before it are left running with their records, since
+    /// none was ended.
     pub(super) async fn settle_earlier_agent_hosts(
         &self,
         id: &str,
-        current_generation: i64,
         running: Option<&Path>,
     ) -> anyhow::Result<EarlierLaunches> {
         let mut earlier = EarlierLaunches::default();
@@ -1989,17 +2004,16 @@ impl Supervisor {
                 Some((_, crate::launch::LaunchFileOf::Launch(generation))) => generation,
                 Some((_, crate::launch::LaunchFileOf::Tab(_))) | None => continue,
             };
-            if running.is_none() && generation == current_generation {
-                earlier.running = Some(generation);
-                continue;
-            }
             let Some(record) = read_agent_launch_record(&path).await? else {
                 continue;
             };
             // Only a name comparison, so the unchecked path: the running
             // launch is exempt from settling whatever shape the socket
             // directory is in, and every launch that is settled has the
-            // directory checked there, before its host is contacted.
+            // directory checked there, before its host is contacted. Only
+            // the host the runtime holds is exempt, never a record by its
+            // generation: with no runtime the row's own launch is settled
+            // here like every other.
             let socket = agent_socket_path(&self.state_dir, &record.socket)?;
             if running.is_some_and(|running| running.file_name() == socket.file_name()) {
                 earlier.running = Some(generation);
@@ -2041,7 +2055,7 @@ impl Supervisor {
                 }
             }
             info!(session = %id, generation, socket = %socket.display(),
-                "checked an earlier launch's agent host before a restart");
+                "checked a recorded launch's agent host before a restart");
             earlier.settled.push((
                 generation,
                 LaunchArtifacts::for_launch(&self.state_dir, id, generation),
@@ -2253,7 +2267,7 @@ impl Supervisor {
             None => Ok(()),
             Some((generation, why)) => {
                 warn!(session = %id, generation, %why,
-                    "an earlier launch's agent host may still run after a restart's sweep");
+                    "a recorded launch's agent host may still run after a restart's sweep");
                 anyhow::bail!("{why}")
             }
         }
@@ -2716,9 +2730,10 @@ impl Supervisor {
     /// requires it), so the agent runs that either way; the conversation
     /// reaches it only over its protocol. Refusals come before anything
     /// stops: among them a runtime that cannot tell whether its agent runs
-    /// ([`direct_restart_may_stop`]), and an earlier launch's agent host that
-    /// may still run ([`Self::settle_earlier_agent_hosts`]). Shell tabs are
-    /// left as they are.
+    /// ([`direct_restart_may_stop`]), and an agent host the session's launch
+    /// records name, other than the one the runtime holds, that may still
+    /// run ([`Self::settle_earlier_agent_hosts`]; with no runtime, the row's
+    /// own launch's included). Shell tabs are left as they are.
     ///
     /// The captured conversation is kept, as a terminal agent's is when its
     /// harness always reports a named start's conversation
@@ -2848,11 +2863,15 @@ impl Supervisor {
         // it was, so its host is read again (`reopen_previous_runtime`).
         //
         // Every other agent host the session's launch records name (an
-        // earlier Restart's that failed, R-SQ6T4) is settled first: its start
-        // fenced, its tag checked and its child pinned, over a connection
-        // kept until the host is ended after the sweep, as Delete ends them
-        // all. Nothing else would ever end it while the session lives, and an
-        // agent left in it would resume the conversation beside the new one.
+        // earlier Restart's that failed, R-SQ6T4; with no runtime, the row's
+        // own launch too, R-RZ3CE) is settled first: its start fenced, its
+        // tag checked and its child pinned, over a connection kept until the
+        // host is ended after the sweep, as Delete ends them all. Nothing
+        // else would ever end it while the session lives, and an agent left
+        // in it, or started by a first stage still holding its spec, would
+        // resume the conversation beside the new one. Only the host the
+        // runtime holds is exempt: that is the run whose transcript this
+        // Restart carries, and it is ended once the new host is published.
         // Settling ends no agent host, so a host that may still run, or whose
         // running child cannot be read, refuses the Restart with every host
         // and record as it was. Both refusals say to try again, since the
@@ -2863,29 +2882,32 @@ impl Supervisor {
         // ends and the settle does not touch. Every other cause (a fenced
         // start, a foreign tag, an unreadable host or child) stops Delete
         // alike, so there the refusal states the cause and "try again" alone.
+        // With no runtime, the host refusing may be the row's own launch's
+        // rather than an earlier one's, so the refusals then say only "an
+        // agent host".
+        let whose = if old.is_some() {
+            "an earlier agent host"
+        } else {
+            "an agent host"
+        };
         let mut earlier = match self
-            .settle_earlier_agent_hosts(
-                &id,
-                entry.generation,
-                old.as_ref().map(DirectAgentHandle::socket),
-            )
+            .settle_earlier_agent_hosts(&id, old.as_ref().map(DirectAgentHandle::socket))
             .await
         {
             Ok(earlier) => earlier,
             Err(error) => {
                 warn!(session = %id, error = %format!("{error:#}"),
-                    "an earlier agent host of a session being restarted may still run");
+                    "a recorded agent host of a session being restarted may still run");
                 self.reopen_previous_runtime(entry, None).await;
                 let message = if error.downcast_ref::<SessionHostUnsettled>().is_some() {
                     format!(
-                        "an earlier agent host of this session may still be running ({error:#}), \
-                         so nothing was restarted; try again, and if this persists, delete the \
-                         session"
+                        "{whose} of this session may still be running ({error:#}), so nothing \
+                         was restarted; try again, and if this persists, delete the session"
                     )
                 } else {
                     format!(
-                        "an earlier agent host this session recorded may still be running \
-                         ({error:#}), so nothing was restarted; try again"
+                        "{whose} this session recorded may still be running ({error:#}), so \
+                         nothing was restarted; try again"
                     )
                 };
                 return Err(RequestError::new(ErrorKind::Conflict, message).into());
@@ -2916,8 +2938,8 @@ impl Supervisor {
             return Err(RequestError::new(
                 ErrorKind::Conflict,
                 format!(
-                    "the agent's processes were stopped, but an earlier agent host this session \
-                     recorded could not be confirmed ended ({error:#}), so nothing was restarted; try again"
+                    "the agent's processes were stopped, but {whose} this session recorded could \
+                     not be confirmed ended ({error:#}), so nothing was restarted; try again"
                 ),
             )
             .into());

@@ -129,8 +129,9 @@ create is unwound, and how the next start converges after a crash are in this mo
 - R-VYRDE: A Restart of an agent in a host, or of a host row whose session holds no terminal, never reuses the host: it
   starts a new one.
 - R-RZ3CE: After the consent check and before stopping anything, Restart settles the session's agent launch records
-  newer than its held host (all of them when it holds none); a start that cannot be settled refuses the Restart with
-  nothing stopped (how in detail).
+  newer than its held host (a directly integrated agent's: every record but its runtime's host's); with no held host it
+  settles all of them, the current launch's included. A start that cannot be settled refuses the Restart with nothing
+  stopped (how in detail).
 - R-BB0YW: Beyond R-2AHS7, Restart repeats the consent check right before the stop, after that settle; an agent that
   started working meanwhile refuses the Restart.
 - R-817Q5: Beyond R-8Y3CF, an orderly supervisor stop during the seed encode refuses the Restart with the agent stopped;
@@ -417,11 +418,22 @@ launch record is removed; a program found running in a host the record names is 
 agent's stop; and a start that cannot be settled refuses the Restart with nothing stopped. Which records Restart leaves
 alone is R-R68CG and R-9QPBX.
 
+A directly integrated agent's Restart leaves alone only the host its runtime holds, found by that host's socket rather
+than by a generation, and settles every other record of the session's agent, earlier ones included
+(`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). With no runtime it holds no host, so the current
+launch's own record is settled like the rest: a launch never confirmed that the reload or a retried create could not
+adopt (R-1PMHJ), whose first stage may still be starting an agent or whose host may run one. Nothing reads that host,
+and a Restart with no runtime carries no transcript, so settling it takes nothing the Restart would keep.
+
 Why: a host start that outlived the request or supervisor that made it still holds the whole spec in its first stage and
-could start a second agent after the new launch, with no marker or scope a sweep would find.
+could start a second agent after the new launch, with no marker or scope a sweep would find. A host nothing holds is no
+different when it is the current launch's: left running, its agent would resume the conversation beside the new one, and
+nothing would end it until Delete.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_fences_an_earlier_restarts_held_start_first,
-test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_without_consent_touches_no_program_of_a_working_host_agent
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_without_consent_touches_no_program_of_a_working_host_agent,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_with_no_runtime_settles_the_rows_own_launch_first,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_with_no_runtime_refused_by_its_own_launchs_record_says_so
 
 ### R-BB0YW: Consent is checked again after the settle
 
