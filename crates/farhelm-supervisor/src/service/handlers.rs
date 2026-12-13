@@ -3941,12 +3941,19 @@ fn validate_agent_verb(verb: &AgentVerb) -> Result<(), String> {
         // The helm cleans the reason and caps it in characters. This hop only
         // bounds its bytes, so a runaway reason cannot ride the relay's queues:
         // four bytes for each character the helm would keep is the most UTF-8 needs.
+        // It counts bytes before cleaning, so a reason padded past it with whitespace
+        // or characters the helm would strip is refused here even though it would
+        // clean down to the helm's limit.
+        // The refusal names the helm's character limit, not this byte bound: the
+        // character limit is the one an agent shortening its reason has to meet,
+        // and naming two different sizes for "a notification" sent agents
+        // contradictory instructions.
         AgentVerb::Notify { reason } => {
-            let cap = farhelm_proto::AGENT_NOTIFY_REASON_CAP * 4;
-            if reason.len() > cap {
+            let cap_chars = farhelm_proto::AGENT_NOTIFY_REASON_CAP;
+            if reason.len() > cap_chars * 4 {
                 return Err(format!(
-                    "the reason is {} bytes, more than the {cap} a notification may carry; keep it to \
-                     one short sentence",
+                    "the reason is {} bytes, too long for a notification, which may carry {cap_chars} \
+                     characters; keep it to one short sentence",
                     reason.len()
                 ));
             }
@@ -7517,17 +7524,28 @@ mod tests {
 
     /// The helm cleans and caps a notify reason in characters, but the relay's queues carry it first, so this hop bounds
     /// its bytes. Specified: a reason of four bytes per character of `AGENT_NOTIFY_REASON_CAP` passes, and one byte more
-    /// is refused with a message that names the size and asks for one short sentence.
+    /// is refused with a message that names the size, cites the helm's character limit as the size a notification may
+    /// carry, and asks for one short sentence. The message never names the byte bound as a notification's size.
+    ///
+    /// Why: the helm refuses an over-long cleaned reason with "more than the 500 a notification may carry", and this
+    /// refusal used to say a notification may carry 2000 (bytes), so an agent shortening its reason got two
+    /// contradictory limits depending on which hop refused it.
     #[farhelm_testtrace::test]
     fn validate_agent_verb_bounds_the_notify_reason() {
-        let cap = farhelm_proto::AGENT_NOTIFY_REASON_CAP * 4;
+        let cap_chars = farhelm_proto::AGENT_NOTIFY_REASON_CAP;
+        let bytes = cap_chars * 4;
         let notify = |reason: String| AgentVerb::Notify { reason };
-        assert!(validate_agent_verb(&notify("x".repeat(cap))).is_ok());
-        let refused = validate_agent_verb(&notify("x".repeat(cap + 1))).unwrap_err();
+        assert!(validate_agent_verb(&notify("x".repeat(bytes))).is_ok());
+        let refused = validate_agent_verb(&notify("x".repeat(bytes + 1))).unwrap_err();
         assert!(
-            refused.contains(&format!("{} bytes", cap + 1))
+            refused.contains(&format!("{} bytes", bytes + 1))
+                && refused.contains(&format!("may carry {cap_chars} characters"))
                 && refused.contains("one short sentence"),
             "{refused}"
+        );
+        assert!(
+            !refused.contains(&bytes.to_string()),
+            "the byte bound is not presented as a notification's size: {refused}"
         );
     }
 

@@ -285,10 +285,6 @@ consequences.
   gap: nothing checks that a credential Delete refused while Settings waits to close keeps Settings open with the
   reason.
 
-- [`trailing-notify-reason-limit-messages-disagree.md`](trailing-notify-reason-limit-messages-disagree.md) — farhelm
-  agent notify can refuse a reason as over 2000 bytes and then, shortened, as over 500 characters; a reason the helm
-  would clean down to size is refused outright.
-
 - [`trailing-notify-accepts-invalid-asking-id.md`](trailing-notify-accepts-invalid-asking-id.md) — A notify from a
   broken or hostile host is recorded for a session id the helm refuses everywhere else (empty, too long, control
   characters), stored bare where a full id is promised.
