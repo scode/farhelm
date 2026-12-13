@@ -121,7 +121,9 @@ requirements. The prefix does not change which permission mode you chose.
 Choose **Custom** to supply your own permission flags for Antigravity, Claude, Codex, Grok, Muse or OMP
 (Antigravity (ACP) does not offer it). They replace Farhelm's permission flags; you are responsible for making sure they
 only change permissions. Farhelm does not check what they do, so the session gets the amber YOLO shield and hosts that
-ask before YOLO launches still ask.
+ask before YOLO launches still ask. Leave out flags Farhelm passes itself, which the launcher refuses:
+[Codex's](/docs/agents/codex/#gotchas-and-quirks) `-p` and `--profile`, and
+[Grok's](/docs/agents/grok/#launching) `--leader` and `--no-leader`.
 
 The field accepts quotes and backslash escapes to group words, without expanding variables or running commands. Its
 preview shows the words passed to the agent. Templates save them; Clone, Replace with and Restart with let you edit
@@ -138,7 +140,7 @@ and keeps their saved commands.
 | Claude | Auto mode: its classifier approves or blocks actions | `--permission-mode auto` |
 | Antigravity | Auto mode: commands run in its sandbox and it evaluates requests to leave it; its default mode where your account or host lacks auto mode | `--mode auto` |
 | Antigravity (ACP) | The same modes as Antigravity, which Farhelm sets through the agent's protocol once it starts | None |
-| [Codex](/docs/agents/codex/) | New launches keep the workspace sandbox and ask Codex to review eligible actions for you | `-a on-request -s workspace-write -c approvals_reviewer="auto_review"` |
+| [Codex](/docs/agents/codex/) | New launches keep the workspace sandbox and ask Codex to review approval requests for you, also in conversations you start later with `/new` or `/clear`, unless a trusted project's Codex settings override them | `--approve-for-me`, plus the same settings in the session's [profile](/docs/agents/codex/#the-profile-farhelm-writes) |
 | [Grok Build 2.x](/docs/agents/grok/) | Auto-review can allow an action, refuse it or ask you | `--permission-mode auto` |
 | Muse | Auto-review: its AI reviewer checks eligible actions, with a workspace sandbox | `--permission-profile :auto-review` |
 | OMP | Write: workspace edits are approved automatically; other actions ask you | `--approval-mode write` |

@@ -160,9 +160,11 @@ automatic reviewer in effect from the launch's next Restart or Replace (R-ANTM3)
 The home is the one Codex itself resolves, asked right before Codex starts: the launch runs its own program, behind its
 own wrapper prefix if it has one, as `app-server --listen stdio://`, sends one `initialize` request and reads
 `codexHome` from the reply (launch module, R-JNRYZ). So a wrapper prefix such as `env CODEX_HOME=…`, or a `codex`
-wrapper earlier on the session's `PATH`, gets the profile in the home it chose. The probe starts no model and needs no
-login to answer, though Codex may start network requests of its own while it runs (0.177.4 runs `git ls-remote` against
-GitHub for its plugin list, as a session start does too); it runs a separate app server, so a running background one is
+wrapper earlier on the session's `PATH`, gets the profile in the home it chose. A wrapper or `codex` script that changes
+its behavior or `CODEX_HOME` between the probe and the launch right after it can leave the profile in a home that launch
+does not read; the maintainer accepted that race (`spec-lore/HISTORY.md`). The probe starts no model and needs no login
+to answer, though Codex may start network requests of its own while it runs (0.177.4 runs `git ls-remote` against GitHub
+for its plugin list, as a session start does too); it runs a separate app server, so a running background one is
 unaffected; it costs about a second, runs any wrapper a second time, and lets Codex create its own state files in that
 home, as the session then does anyway. A command launch's text is never read (R-V7NRR), so its probe runs plain `codex`
 on the session's `PATH`: exact for `codex … {farhelm_args}`, blind to a command that runs another program or sets
@@ -196,6 +198,11 @@ test:crates/farhelm-supervisor/src/launch.rs::the_shim_writes_the_profile_where_
 test:crates/farhelm-supervisor/src/launch.rs::a_home_probe_follows_a_wrapper_that_moves_the_home,
 test:crates/farhelm-supervisor/src/service/core.rs::codex_profiles_carry_a_home_probe_of_the_launchs_own_program,
 test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::profile_records_survive_the_sweep_and_go_with_their_file,
+test:crates/farhelm/tests/e2e/structured_launches.rs::a_codex_launch_carries_its_overrides_in_a_per_session_profile,
+test:crates/farhelm/tests/e2e/structured_launches.rs::a_codex_launch_with_nothing_to_override_names_and_writes_no_profile,
+test:crates/farhelm/tests/e2e/structured_launches.rs::a_wrapper_prefix_that_moves_codex_home_gets_the_profile_there,
+test:crates/farhelm/tests/e2e/structured_launches.rs::a_codex_that_cannot_be_asked_fails_to_start_and_says_why,
+test:crates/farhelm/tests/e2e/structured_launches.rs::a_guarded_codex_launch_carries_approve_for_me_and_its_settings_in_the_profile,
 review
 
 ### R-V0VJX: Farhelm's Codex provider
@@ -244,7 +251,9 @@ enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::trust_agents_are
 ### R-ZED3J: Trust per launch
 
 enforced_by:
-test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_profile_carries_each_override_only_when_present, review
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_profile_carries_each_override_only_when_present,
+test:crates/farhelm/tests/e2e/structured_launches.rs::a_codex_launch_carries_its_overrides_in_a_per_session_profile,
+review
 
 ### R-C8CGS: The trust switches' help
 

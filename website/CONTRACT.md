@@ -14,7 +14,7 @@ reason = "repo README mirrors the docs Overview; website/AGENTS.md governs it"
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/agent-wrappers.md"
-parts = ["launch-agent-options","session-creation","process-cleanup","harness-grok"]
+parts = ["launch-agent-options","session-creation","process-cleanup","harness-grok","harness-codex","agent-integration"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/antigravity.md"
@@ -26,7 +26,7 @@ parts = ["harness-claude","launch-agent-options"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/codex.md"
-parts = ["harness-codex","launch-agent-options","sessions-restart","sessions-lifecycle","session-status-row"]
+parts = ["harness-codex","launch-agent-options","sessions-restart","sessions-lifecycle","session-status-row","agent-integration"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/containerized-sessions.md"
@@ -46,7 +46,7 @@ parts = ["harness-custom","harness-grok"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/custom-commands.md"
-parts = ["session-creation","open-url-and-tunnels","harness-opencode","process-cleanup","harness-cursor","harness-grok"]
+parts = ["session-creation","open-url-and-tunnels","harness-opencode","process-cleanup","harness-cursor","harness-grok","harness-codex","agent-integration"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/goose.md"
@@ -150,7 +150,7 @@ parts = ["tensorlake-hosts","environments-recipes","environments-credentials","e
 
 [[docs]]
 page = "website/src/content/docs/docs/using/start-a-session.mdx"
-parts = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","direct-agents","harness-cursor","harness-grok"]
+parts = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","direct-agents","harness-cursor","harness-grok","harness-codex"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/stop-restart-resume.mdx"
@@ -158,7 +158,7 @@ parts = ["environments-sandbox-sessions","durability-and-upgrades","sessions-lif
 
 [[docs]]
 page = "website/src/content/docs/docs/using/tensorlake-sandboxes.md"
-parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-sandbox-sessions","agent-cli-environments","durability-and-upgrades"]
+parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-sandbox-sessions","agent-cli-environments","durability-and-upgrades","harness-codex"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/update-and-uninstall.md"

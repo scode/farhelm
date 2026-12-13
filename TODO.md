@@ -297,13 +297,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
-- **Move Codex launches off the deprecated `-c` flag.** Use `--approve-for-me` for Guarded on start and resume. Move
-  Farhelm's other overrides (reasoning effort, workspace trust, hooks and custom endpoints) to a separate profile per
-  session. Codex takes a name with `--profile` and reads `$CODEX_HOME/<name>.config.toml`. Leave the user's own files
-  alone. Preserve the settings the user chose in Farhelm even in a trusted project. In Codex 0.177.1 the project's
-  `medium` effort beat the profile's `high`, while `-c` won. The project could also override automatic review in the
-  profile, but `--approve-for-me` kept it on. Plan: `plans/queue/codex-profile-launches.md`.
-
 - **Reconsider where ACP prompts queue.** I want a single queue in the helm and nothing else, unless there's an actual
   user experience reason we can't do that. Having separate queues in the desktop app and the supervisor makes things
   like `/clear` more complicated: `/clear` has to discard each side separately without a transaction (so a disconnect

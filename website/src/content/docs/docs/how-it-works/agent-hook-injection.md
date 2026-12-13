@@ -19,18 +19,23 @@ or reply. Claude, Codex, Muse, Goose, Pi, and OMP get their reporter from the la
 Antigravity, enable hook setup in the launcher or on the agent's page under **Settings → Agents**. Farhelm installs its
 hooks in that agent's configuration when it starts the agent.
 
-For Claude, Codex and Muse, the hook arguments ride on one command line and die with the process. On a Codex launch that
-gets the flags, Codex prints one warning line about hook trust, and with that bypass in place any hook of your own in
-that configuration home (`$CODEX_HOME` when it is set, `~/.codex` otherwise) that you have not trusted runs too. Farhelm
-puts these flags where the launch's `{farhelm_args}` stands and never reads the rest of the command to decide whether
-they fit (see [Which launches get a reporter](#which-launches-get-a-reporter)). Without a report, Farhelm cannot offer
-to resume that new conversation.
+For Claude and Muse, the hook arguments ride on one command line and die with the process. Codex has deprecated the
+command-line option Farhelm used for that, so its hooks go into a
+[temporary profile Farhelm writes for each launch](/docs/agents/codex/#the-profile-farhelm-writes) in the configuration
+directory Codex reports when Farhelm asks it, named on the command line with `--profile`. Writing it leaves your own
+`config.toml` unchanged, Farhelm deletes it again on Restart and Delete, and a trusted project's own
+`.codex/config.toml` can override it. Beside `--profile`, a Codex launch that gets the hooks passes `--enable hooks` and
+`--dangerously-bypass-hook-trust`. Codex prints one warning line about hook trust, and with that bypass in place any
+hook of your own in that configuration home (`$CODEX_HOME` when it is set, `~/.codex` otherwise) that you have not
+trusted runs too. Farhelm puts these flags where the launch's `{farhelm_args}` stands and never reads the rest of the
+command to decide whether they fit (see [Which launches get a reporter](#which-launches-get-a-reporter)). Without a
+report, Farhelm cannot offer to resume that new conversation.
 
 Farhelm also passes Codex `--no-daemon` before the hook arguments, even when you turn its hook off. That keeps Codex's
 commands in the session's own environment and processes instead of using Codex's shared background server, and removes
 the "Running without the shared background server" warning. See [Codex](/docs/agents/codex/#gotchas-and-quirks) for the
 minimum version and custom commands that cannot take this flag. Sessions started before Farhelm 0.22 from a typed
-command or profile retain their old launch behavior.
+command or a Farhelm profile (a feature since removed) retain their old launch behavior.
 
 Farhelm does not guess which conversation to resume from files on disk. See the harness notes for
 [Goose's saved reporter and manual-resume dependency](/docs/agents/goose/),
@@ -121,10 +126,11 @@ unable to verify that the process running the hooks belongs to this session.
 - **A [custom command](/docs/agents/custom-commands/) that declares its agent** must contain `{farhelm_args}` exactly
   once. For an agent that gets its settings on the command line, Farhelm puts the arguments there. Farhelm does not read
   the rest of the command, so it does not notice a `--settings` of your own for Claude (Claude honors only the last
-  one), Codex hook configuration of your own, Muse's `-c hooks=…` or `-c hooks.…` settings, an `--append-system-prompt`
-  of your own before `{farhelm_args}` for OMP, or a bare `--` before `{farhelm_args}` (after which the flags would
-  become prompt text); those are yours to avoid. A wrapper has to forward the arguments to the agent, as
-  [Agent wrappers](/docs/agents/agent-wrappers/) describes.
+  one), Codex hook configuration or a `-p` or `--profile` of your own (Codex refuses a second profile and does not
+  start), Muse's `-c hooks=…` or `-c hooks.…` settings, an `--append-system-prompt` of your own before `{farhelm_args}`
+  for OMP, or a bare `--` before `{farhelm_args}` (after which the flags would become prompt text); those are yours to
+  avoid. A wrapper has to forward the arguments to the agent, as [Agent wrappers](/docs/agents/agent-wrappers/)
+  describes.
 - **A custom command with no declared agent** gets no reporter at all, whatever its first word is: Farhelm never decides
   from a command line which agent it runs.
 - **Grok** and **Antigravity** use their saved configuration. The per-agent opt-in installs Farhelm's hooks each time it
@@ -183,8 +189,10 @@ output the line described below if passed `--announce`.
 The hook writes diagnostics to Farhelm's log. For Claude, Codex and Muse, `--announce` adds a line to stdout telling the
 agent that `$farhelm ...` in your message means the `farhelm agent` CLI and that `farhelm agent instructions` explains
 it. Those agents feed a `SessionStart` hook's plain-text stdout into the model's context, which is the whole delivery
-mechanism — nothing is written to disk and nothing reaches your terminal. When **Ask agents to notify when blocked** is
-on in [Settings → Notifications](/docs/using/settings/#notifications), a second line asks the agent to run
+mechanism, and nothing reaches your terminal. For Claude and Muse nothing is written to disk either; Codex's hook
+command, with the request described next, sits in the session's
+[profile](/docs/agents/codex/#the-profile-farhelm-writes) until Farhelm deletes it. When **Ask agents to notify when
+blocked** is on in [Settings → Notifications](/docs/using/settings/#notifications), a second line asks the agent to run
 `farhelm agent notify` rather than stop silently when it is blocked. Goose, Pi and OMP get the same request with the
 pointer, through their reporters. [Approve what agents do](/docs/using/approve-agent-requests/) covers what an agent can
 do with that command, and `FARHELM_AGENT_INSTRUCTIONS` below turns the pointer and that request off.
@@ -391,12 +399,14 @@ line when the agent's own two-second timer stops the reporter first.
 
 **3. Confirm the reporter is active.** Use `ps -o args= -p <agent pid>` for injected reporters. Claude's flags are
 `--settings` followed by a JSON blob with `SessionStart` and `Stop` entries naming the farhelm binary; Codex's are
-`--no-daemon --dangerously-bypass-hook-trust` plus three `-c` overrides for `features.hooks=true`, `hooks.SessionStart`,
-and `hooks.Stop`. On a host whose
-[recipe sets a Codex API endpoint](/docs/using/tensorlake-sandboxes/#agent-api-endpoints), or an SSH host whose
-[own settings choose one](/docs/using/manage-hosts/#choose-credentials-for-an-ssh-host), two more `-c` overrides select
-that endpoint. Muse's are `-c hooks=<JSON>` with `SessionStart` and `Stop` command entries naming the Farhelm binary and
-carrying `--session-id` and `--supervisor-socket`. For Grok Build 2.x, run
+`--no-daemon --dangerously-bypass-hook-trust --enable hooks --profile farhelm-<session>-<generation>` (after
+`--approve-for-me` on a Guarded session), and the `farhelm-<session>-<generation>.config.toml` file that profile names,
+in Codex's configuration directory, holds `hooks.SessionStart` and `hooks.Stop` entries naming the farhelm binary. On a
+host whose [recipe sets a Codex API endpoint](/docs/using/tensorlake-sandboxes/#agent-api-endpoints), or an SSH host
+whose [own settings choose one](/docs/using/manage-hosts/#choose-credentials-for-an-ssh-host), the same file selects
+that endpoint as the `farhelm` provider. The file goes away when the session is restarted or deleted, so read it while
+the session runs. Muse's are `-c hooks=<JSON>` with `SessionStart` and `Stop` command entries naming the Farhelm binary
+and carrying `--session-id` and `--supervisor-socket`. For Grok Build 2.x, run
 `grok --no-leader --permission-mode auto inspect --json` in the session's directory on the same host with the same Grok
 configuration. Check that `SessionStart`, `UserPromptSubmit` and `Stop` name the absolute Farhelm command and aren't
 waiting for directory trust. For Antigravity, use `/hooks` to check for Farhelm's `SessionStart` and `Stop` hooks.

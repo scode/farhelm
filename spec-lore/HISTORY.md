@@ -1721,6 +1721,10 @@ retired: R-0TFT7
   exception to never reading the saved command. Sessions saved by 0.47.0-rc.6 already carry the reviewer. R-ANTM3,
   R-T7RS3 and the agent-kind module's R-46AQ9 now say so. Source: the maintainer's answer of 2026-12-14 ("Accept it and
   document it.") to the landing block, recorded in the fifth Decisions entry of the `codex-profile-launches` plan.
+- 2026-12-14 (R-T7RS3): the maintainer accepted the race between the home probe and the Codex launch that follows it: a
+  wrapper or `codex` script that changes its behavior or `CODEX_HOME` between the two calls can leave the profile in a
+  home the launch does not read, and Farhelm adds no defense against it. Source: the maintainer's instruction to the
+  landing monitor while the `codex-profile-launches` plan was being built ("an accepted risk"), recorded at its landing.
 
 ## Agent CLI
 

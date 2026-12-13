@@ -60,10 +60,19 @@ YOLO. The command's declaration enables its reporter directly, even if the regis
 A declared agent needs `{farhelm_args}` in the command, once, as a whole argument, where that agent's own arguments go.
 Farhelm fills it in with the arguments that agent needs, including any arguments for conversation tracking. Your command
 has to pass them on. For [Codex](/docs/agents/codex/#gotchas-and-quirks), they include `--no-daemon` even with
-conversation tracking off and, on a host whose recipe sets a Codex
-[API endpoint](/docs/using/tensorlake-sandboxes/#agent-api-endpoints), that endpoint. The `--no-daemon` flag keeps
-Codex's commands in the session's own environment. [Agent wrappers](/docs/agents/agent-wrappers/) shows how to write a
-wrapper that keeps them. For **Custom** or a registered custom agent, keep the placeholder in the command. It expands to
+conversation tracking off. The `--no-daemon` flag keeps Codex's commands in the session's own environment. With
+conversation tracking on, or on a host whose recipe or
+[own settings](/docs/using/manage-hosts/#choose-credentials-for-an-ssh-host) select a Codex
+[API endpoint](/docs/using/tensorlake-sandboxes/#agent-api-endpoints), they also include `--profile`, naming the
+[profile Farhelm writes for the launch](/docs/agents/codex/#the-profile-farhelm-writes) that carries those settings.
+Before such a launch Farhelm asks Codex which configuration directory it will read, so the profile lands there. It does
+not read your command for that, so it asks plain `codex` from the session's `PATH`: a `codex` wrapper script on your
+`PATH` that sets `CODEX_HOME` is followed, but `CODEX_HOME=…` written into the command itself is not, and Codex then
+starts without the profile's settings. If there is no `codex` on that `PATH`, or it does not answer, the session does
+not start and shows error, even when your command runs Codex under another name. Codex refuses a second profile, so a
+Codex command that passes its own `-p` or `--profile` fails to start whenever Farhelm adds one; Farhelm does not read
+your command to warn you first. [Agent wrappers](/docs/agents/agent-wrappers/) shows how to write a wrapper that passes
+Farhelm's arguments on. For **Custom** or a registered custom agent, keep the placeholder in the command. It expands to
 zero arguments.
 
 With **Agent type** set to [OpenCode](/docs/agents/opencode/#commands-opencode-runs), `opencode {farhelm_args}` becomes

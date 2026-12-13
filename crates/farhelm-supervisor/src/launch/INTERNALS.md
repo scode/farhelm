@@ -143,7 +143,8 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::profile_records_survive_the_sweep_and_go_with_their_file,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::failed_relaunch_keeps_its_record_when_its_scope_cannot_be_confirmed,
 test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::launch_file_names_round_trip_through_the_parser,
-test:crates/farhelm-supervisor/src/launch.rs::removing_a_recorded_profile_touches_only_a_regular_file
+test:crates/farhelm-supervisor/src/launch.rs::removing_a_recorded_profile_touches_only_a_regular_file,
+test:crates/farhelm/tests/e2e/structured_launches.rs::a_codex_launch_carries_its_overrides_in_a_per_session_profile
 
 ### R-65KE4: The browser command in the spec
 

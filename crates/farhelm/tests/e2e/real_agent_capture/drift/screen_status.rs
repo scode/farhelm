@@ -281,8 +281,10 @@ impl Activity {
 
 /// Start a trusted session of `harness` with the activity's permission words and drive it through the activity.
 ///
-/// Trusted so that no trust question stands in front of the composer, and without writing the trust anywhere real:
-/// Claude records it in a private copy of its configuration, and Codex and Muse take it as a launch argument.
+/// Trusted so that no trust question stands in front of the composer, and without writing the trust into any saved
+/// configuration: Claude records it in a private copy of its configuration, Muse takes it as a launch argument, and
+/// Codex reads it from Farhelm's temporary per-session profile in its home, which the session's Delete unlinks
+/// (R-T7RS3).
 async fn check_activity(
     harness: LaunchHarness,
     profile: &Harness,

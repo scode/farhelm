@@ -92,9 +92,18 @@ custom command, it puts its arguments exactly where `{farhelm_args}` stands, and
 none it stands for nothing. The arguments include those for
 [conversation reporting](/docs/how-it-works/agent-hook-injection/). For [Codex](/docs/agents/codex/#gotchas-and-quirks),
 pass through `--no-daemon` too, even with conversation reporting off. It keeps Codex's commands in your session and off
-the shared background server. The resume command is a complete command line in its own right — Farhelm fills in its
-`{conversation}` and `{farhelm_args}` and runs THAT instead of the start command, which is why the wrapper has to appear
-in it too.
+the shared background server. Codex's arguments can also include `--profile`, naming the
+[profile Farhelm writes for the launch](/docs/agents/codex/#the-profile-farhelm-writes) in Codex's configuration
+directory. A Codex prefix may point `CODEX_HOME` at another directory: before such a launch, Farhelm runs your prefix a
+first time, with `codex app-server --listen stdio://` after it, to ask Codex which directory it will read, and writes
+the profile there. So a Codex prefix runs twice for a launch that gets a profile, once for that question and once for
+the session, and it has to pass `app-server` on to Codex as it passes any other arguments. If it does not, or Codex
+behind it does not answer within 30 seconds, the session does not start and shows error, saying why. Farhelm writes the
+profile on the host, at the path Codex reports, so this works only when Codex sees that path as the same directory the
+host does: a prefix that runs Codex in a container or a sandbox with its own `~/.codex` makes the launch fail if Farhelm
+cannot write that path, or start without the profile's settings, with no error, if it can. The resume command is a
+complete command line in its own right — Farhelm fills in its `{conversation}` and `{farhelm_args}` and runs THAT
+instead of the start command, which is why the wrapper has to appear in it too.
 
 Farhelm's arguments are what a wrapper must forward, and one that treats everything after its own arguments as the
 command to run, verbatim, does. A wrapper that parses trailing options as its own can swallow them. If it drops the

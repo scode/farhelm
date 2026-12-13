@@ -340,7 +340,9 @@ test:crates/farhelm-supervisor/src/launch.rs::a_profile_home_probe_round_trips_a
 test:crates/farhelm-supervisor/src/launch.rs::a_home_probe_answers_a_program_that_needs_its_stdin_open,
 test:crates/farhelm-supervisor/src/bounded_command.rs::stdin_stays_open_until_the_answer_and_closes_after_it,
 test:crates/farhelm-supervisor/src/bounded_command.rs::an_answer_ends_the_run_however_the_program_carries_on,
-test:crates/farhelm-supervisor/src/bounded_command.rs::an_unanswered_run_reports_how_it_ended
+test:crates/farhelm-supervisor/src/bounded_command.rs::an_unanswered_run_reports_how_it_ended,
+test:crates/farhelm/tests/e2e/structured_launches.rs::a_wrapper_prefix_that_moves_codex_home_gets_the_profile_there,
+test:crates/farhelm/tests/e2e/structured_launches.rs::a_codex_that_cannot_be_asked_fails_to_start_and_says_why
 
 ### R-74159: Preparation runs in the session's terminal
 
