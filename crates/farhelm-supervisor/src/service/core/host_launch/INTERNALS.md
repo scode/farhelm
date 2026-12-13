@@ -438,8 +438,9 @@ exists it records none: the failed launch's record stays, and the session's next
 and sweeps that scope (R-BQ832, R-BYFGV); a Delete whose consent covers only an ended agent or the failed run on screen
 refuses instead while that host's agent still runs (`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`, R-1P2ZG).
 The retry settles a deleted session's record through the agent-host protocol: the start is fenced, a socket a runtime
-holds is never connected to, and a host tagged for exactly that launch is shut down before the sweep rather than after.
-The obligation is still retired only once both are confirmed.
+holds is never connected to, and a host tagged for exactly that launch is shut down before the sweep rather than after,
+with no child pinned: this sweep takes no roots, and a pin that refused would keep that host running at every start. The
+obligation is still retired only once both are confirmed.
 
 Why: no session's terminal holds it, so only this retry (or the Delete of a session that reuses the ID) would end it,
 and the next start then finds the host gone. A session that still exists has its own Restart and Delete to settle the
@@ -449,6 +450,7 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_deleted_sessions_failed_direct_restart_scope_is_retried_at_startup,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_kept_sessions_failed_direct_restart_records_no_pending_cleanup,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_deleted_restarts_answering_replacement_is_ended_and_its_cleanup_retired_at_startup,
+test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_deleted_restarts_replacement_with_an_unreadable_child_is_still_ended_at_startup,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::an_answering_replacement_is_ended_even_when_its_scope_sweep_fails,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::pending_restart_cleanup_leaves_a_host_tagged_for_another_launch_alone,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::pending_restart_cleanup_leaves_a_restored_sessions_held_terminal_alone

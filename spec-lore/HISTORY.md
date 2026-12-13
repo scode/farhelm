@@ -294,6 +294,11 @@ retired: R-CVE73
   sweep for cost, and the conditions under which the sweep is omitted; source: P0224.2, I0456.27
 - 2026-11-10 (R-WYGMZ, R-XV11R): decided that on scoped hosts, jobs a user-run tmux moves out of the session's scopes
   may survive lifecycle cleanup while the tmux server inside the scope ends; source: P0224.4, I0456.28, P0680.2
+- 2026-12-12 (R-VWAAM, R-SB991): a directly integrated agent has no terminal, so on a launch with no scope its tree was
+  reached only through markers, which its agent host's child does not carry. R-VWAAM's summary and detail now name that
+  child beside the session's terminal, reached from its pinned identity, and say that a host never read to pin its child
+  gives no root; both rules cite tests with unmarked, hangup-ignoring direct-agent trees under Stop, Restart and Delete;
+  source: triage of `trailing-direct-agent-missing-child-sweep-root`, plan agent-run-cleanup, PR 04, and its review.
 
 ## Security
 

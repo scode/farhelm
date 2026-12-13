@@ -641,7 +641,7 @@ impl Supervisor {
                     info,
                 } => match crate::hosts::HostTag::decode(&info.tag) {
                     Ok(tag) if tag.session_id == session_id => {
-                        let (child, info) = crate::hosts::terminal::pin_child(&mut connection)
+                        let (child, info) = crate::hosts::terminal::pin_child(&mut *connection)
                             .await
                             .map_err(|error| refused(error.to_string()))?;
                         match child {
@@ -1530,6 +1530,71 @@ mod tests {
         );
     }
 
+    /// Why: the startup retry settles a deleted session's failed direct
+    /// Restart host with a plain shutdown, never a pinning end. Its sweep
+    /// takes no roots, so a pin adds nothing there, and a pin that refused
+    /// (a host whose running child cannot be read) would leave that
+    /// replacement running, and the obligation retried, at every start
+    /// (R-SQ6T4).
+    ///
+    /// Specified: with no session row, an ended first stage, and an agent
+    /// host answering with the failed generation's tag that says its child
+    /// runs but names one that cannot be pinned, a start whose sweep
+    /// succeeds shuts that host down, retires the obligation and removes
+    /// the record.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn a_deleted_restarts_replacement_with_an_unreadable_child_is_still_ended_at_startup() {
+        use super::super::direct_agents::AgentLaunchRecord;
+        use crate::direct_agent::runtime::tests::UnpinnableAgentHost;
+        use crate::hosts::tag::{HostRole, HostTag};
+        use crate::scope::ScopeManager;
+
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let generation = 2;
+        let artifacts = LaunchArtifacts::for_launch(state.path(), &id, generation);
+        std::fs::create_dir_all(artifacts.host().parent().unwrap()).unwrap();
+        let agents = crate::hosts::ensure_agents_dir(state.path()).unwrap();
+        let name = crate::hosts::HostName::random().unwrap();
+        let tag = HostTag {
+            session_id: id.clone(),
+            created_ns: crate::hosts::tag::creation_stamp(),
+            role: HostRole::Agent { generation },
+        };
+        let replacement =
+            UnpinnableAgentHost::serve(&agents.join(name.to_string()), tag.encode().unwrap());
+        let record = AgentLaunchRecord {
+            socket: name,
+            starter: ended_starter(),
+        };
+        std::fs::write(artifacts.host(), record.encode()).unwrap();
+
+        let sup = supervisor_with_scopes(
+            &state,
+            ScopeManager::fake_vanishing_after_signal("SIGTERM", Arc::new(|_| {})),
+        )
+        .await;
+        sup.store
+            .record_pending_scope_cleanup(&id, generation)
+            .await
+            .unwrap();
+        sup.retry_pending_scope_cleanups(tokio::time::Instant::now() + Duration::from_secs(30))
+            .await;
+        assert!(
+            replacement
+                .shut_down
+                .load(std::sync::atomic::Ordering::SeqCst),
+            "the replacement was shut down without its child pinned"
+        );
+        assert!(sup.store.pending_scope_cleanups().await.unwrap().is_empty());
+        assert!(
+            !artifacts.host().exists(),
+            "a confirmed sweep retires the record"
+        );
+        replacement.task.abort();
+    }
+
     /// Why: the start-up retry of a deleted session's failed direct Restart
     /// reaches its agent host by the socket name a launch record holds, and
     /// the agent host's client cannot tell who listens there. While the
@@ -1693,12 +1758,13 @@ mod tests {
     ///
     /// Specified: with a running launch (generation 1, whose socket the
     /// runtime reads) and a failed one (generation 2, the row's), each with
-    /// a record and an answering agent host, the settle ends only
-    /// generation 2's host, returns it as settled and generation 1 as the
-    /// running launch; the sweep before the restart then signals both
-    /// generations' scopes and removes generation 2's record, keeping
-    /// generation 1's, whose host the Restart itself ends once the new one
-    /// is published.
+    /// a record and an answering agent host, the settle returns generation
+    /// 2 as settled and generation 1 as the running launch, ending neither
+    /// host; the sweep before the restart then signals both generations'
+    /// scopes with both hosts still answering; ending the settled hosts then
+    /// ends only generation 2's and removes its record, keeping generation
+    /// 1's, whose host the Restart itself ends once the new one is
+    /// published.
     #[cfg(target_os = "linux")]
     #[farhelm_testtrace::test(flavor = "multi_thread")]
     async fn a_kept_sessions_next_restart_settles_its_failed_generation() {
@@ -1747,10 +1813,10 @@ mod tests {
             "premise: the failed launch's host answers"
         );
 
-        let earlier = sup
+        let mut earlier = sup
             .settle_earlier_agent_hosts(&id, 2, Some(running))
             .await
-            .expect("the failed launch's host is this session's and ends");
+            .expect("the failed launch's host is this session's");
         assert_eq!(
             earlier
                 .settled
@@ -1760,13 +1826,14 @@ mod tests {
             [2]
         );
         assert_eq!(earlier.running, Some(1), "found by the runtime's socket");
+        // Not probed by connecting: an agent host serves one client, so a
+        // probe would take the host over from the connection the settle
+        // kept, and the end below would then fail. A host that was shut
+        // down removes its socket file (`crates/agent-host/CONTRACT.md`,
+        // R-QKWRB), so the file still being there says it was not.
         assert!(
-            agent_host_ended(failed).await,
-            "the failed launch's host was ended"
-        );
-        assert!(
-            agent_host_answers(running).await,
-            "the running launch's host is left for the Restart to end"
+            failed.exists() && earlier.hosts.len() == 1,
+            "the settle ends no agent host: the failed launch's host still runs for the sweep"
         );
 
         // The entry as a supervisor that reloaded the row has it: on the
@@ -1775,9 +1842,28 @@ mod tests {
         entry.info.id = id.clone();
         entry.generation = 2;
         entry.scope = crate::scope::unit_name(&id, 2);
-        sup.sweep_before_direct_restart(&entry, &earlier)
+        sup.sweep_before_direct_restart(&entry, &earlier, None)
             .await
             .expect("both scopes are confirmed empty");
+        assert!(
+            failed.exists(),
+            "the sweep ran with the failed launch's host still running"
+        );
+        assert!(
+            failed_record.exists(),
+            "the sweep alone removes no record: the settled host has not been ended yet"
+        );
+        sup.end_earlier_agent_hosts(&id, &mut earlier)
+            .await
+            .expect("the failed launch's host ends");
+        assert!(
+            agent_host_ended(failed).await,
+            "the failed launch's host was ended"
+        );
+        assert!(
+            agent_host_answers(running).await,
+            "the running launch's host is left for the Restart to end"
+        );
         {
             let operations = observed.lock().unwrap();
             for generation in [1, 2] {

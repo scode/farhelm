@@ -14,9 +14,10 @@ reclaim do with agent hosts.
 
 **Adoption and checkpoints**
 
-- R-KMFRF: Adopting a host asks `Info` first, treats checkpoint sequence 0 as no checkpoint (and does not adopt), then
-  reads from the checkpoint's offset; the first record must be the checkpoint. A validated tag and that record can
-  identify a failed run even if the checkpoint cannot be restored, but only if any retained core agrees (detail).
+- R-KMFRF: Adopting a host asks `Info` first, treats checkpoint sequence 0 as no checkpoint (and does not adopt), pins
+  the host's child (a running child it cannot read is not adopted, R-KQHJK), then reads from the checkpoint's offset;
+  the first record must be the checkpoint. A validated tag and that record can identify a failed run even if the
+  checkpoint cannot be restored, but only if any retained core agrees (detail).
 - R-QNCX4: The runtime checkpoints when its state changed and 2 seconds passed or a quarter of the host's journal of
   output arrived, at once after the user's input, and in the order its states arose; encoding and decoding run on the
   blocking pool.
@@ -41,12 +42,13 @@ reclaim do with agent hosts.
   an ended agent (detail).
 - R-BQ832: Restart is refused while the run cannot be carried safely (an earlier launch's host that may still run, a
   runtime unsure whether its agent runs, still connecting or replaying, or done retrying its host, an unnamed Restart
-  whose run is in another conversation; detail); else it settles earlier launches' agent hosts, stops the old agent's
-  process tree, starts a fresh agent host whose initial checkpoint carries the old transcript and the conversation to
-  continue, publishes it, and ends the old host; shell tabs stay.
+  whose run is in another conversation; detail); else it checks earlier launches' agent hosts, stops the old agent's
+  process tree with theirs, ends those hosts, starts a fresh agent host whose initial checkpoint carries the old
+  transcript and the conversation to continue, publishes it, and ends the old host; shell tabs stay.
 - R-BYFGV: Stop ends the agent's process tree and keeps its host, so the final transcript stays viewable. Delete checks
   every recorded run before teardown without displacing the active runtime. It sweeps the processes and ends the runtime
-  and the verified agent hosts, retaining checked connections through shutdown.
+  and the verified agent hosts, retaining checked connections through shutdown. Stop's sweep roots at the runtime's
+  pinned child, Delete's also at each verified agent host's (R-KQHJK).
 - R-K32D7: The ticker captures the conversation the protocol reports and dates the session by runtime activity. Restart
   also commits before deciding, waiting for an in-flight commit of the same value. Re-read under the capture claim,
   fence by generation and update the shared mirror. Try each value once per runtime, retrying only store failures.
@@ -79,6 +81,12 @@ launch generation or an earlier one: after a Restart that failed definitively, t
 while its address names the previous host (R-BQ832), as terminal rows adopt such a host. The runtime does not rely on
 the host answering two `Info`s around a `Read`.
 
+Before the `Read`, the runtime pins the host's child: it reads the child's process between two `Info`s that both say the
+child runs, and holds that identity as the root Stop, Restart and Delete sweep from
+(`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-KQHJK). A host that says its child runs while the child cannot be
+read is not adopted: the connection is given up and retried, the link unavailable meanwhile, as a terminal host's
+adoption refuses one.
+
 For a permanent checkpoint failure, keep the identity derived from that tag (R-JGQCF). A reconnect that retains an
 earlier core can use the identity only if both agree. A transient loss, a refused tag or a missing checkpoint supplies
 no identity. Identifying a launch says nothing about liveness (R-1PMHJ) and permits no input (R-HADPJ).
@@ -98,7 +106,8 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_run_st
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_refused_reconnect_must_identify_the_same_run_as_the_retained_error,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::reading_deferred_output_again_checks_the_socket_folder_first,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_generation
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_generation,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_whose_running_child_cannot_be_pinned_is_not_adopted
 
 ### R-QNCX4: Checkpoint cadence
 
@@ -196,19 +205,33 @@ qualify the Delete advice. An Error row requires that identity (R-9BG71). Stop r
 
 Before the old agent is stopped, every other agent host the session's launch records name (a failed earlier Restart's,
 R-SQ6T4, or after an ambiguous one the previous run's) is settled as Delete settles it: its start fenced and, if it
-carries that launch's tag, its host ended; otherwise, or when that end is not confirmed, the Restart is refused, saying
-to try again. The refusal names Delete only when the host blocking it carries this session's tag for another launch or a
-tab, which Delete ends and the settle leaves alone; Delete ends a launch's own host the same way the settle does, so an
-unconfirmed end of it names no Delete. The running launch is the one whose recorded socket the replaced runtime reads,
-since its generation need not be the row's. The settled launches' scopes are swept with the old agent's, and their
-records removed once the sweep is confirmed. The new launch generation is claimed before the fresh host starts. A start
-that fails definitively after that removes the failed launch's unconsumed spec, as a terminal Restart's unwind does, so
-the observer does not read it as that generation's launch failure (a removal that fails is reported in the Restart's
-error), and restores the previous run, whose host goes back with a fresh runtime under the claimed generation, which the
-store keeps, so its transcript stays viewable and its writes land; that runtime, and a later supervisor's, adopts the
-host although its tag names the earlier generation (R-KMFRF). A failed Restart records no pending cleanup while the
-session exists; its launch record stays for the next Restart or Delete (R-SQ6T4). The separator and the choice between
-resume and load are R-TK73X's.
+carries that launch's tag, its child pinned over the connection its tag was read on, which is kept. Settling ends no
+agent host: a host with any other tag, one that does not answer usefully, or one that says its child runs while the
+child cannot be read refuses the Restart, saying to try again, with every host and record as it was. The refusal names
+Delete only when the host blocking it carries this session's tag for another launch or a tab, which Delete ends and the
+settle leaves alone. The running launch is the one whose recorded socket the replaced runtime reads, since its
+generation need not be the row's.
+
+The settled launches' scopes are then swept with the old agent's, while their hosts still run. That sweep roots at the
+agent's child as the replaced runtime pinned it, read once the runtime is closed and before any earlier host is settled,
+and at the settled hosts' children (`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-KQHJK). When the process table
+cannot be read for the runtime's pin, or the sweep cannot be confirmed, the Restart is refused and the previous runtime
+reopened, since the old agent's tree could not be confirmed stopped (`CONTRACT/process-cleanup.md`, R-A2RY0, R-TMNM3);
+the settled hosts and their records are left for the next Restart or Delete, which pins their children again. Only once
+the sweep is confirmed is each settled host shut down over its kept connection, and its record, like a gone launch's,
+removed; a host whose end is not confirmed counts as ended once a fresh look finds it gone, as Delete counts it, and
+otherwise refuses the Restart after the old agent's processes were stopped, its record kept, saying to try again. Delete
+ends a launch's own host the same way, so an unconfirmed end of it names no Delete. The new launch generation is claimed
+before the fresh host starts. A start that fails definitively after that removes the failed launch's unconsumed spec, as
+a terminal Restart's unwind does, so the observer does not read it as that generation's launch failure (a removal that
+fails is reported in the Restart's error), and restores the previous run, whose host goes back with a fresh runtime
+under the claimed generation, which the store keeps, so its transcript stays viewable and its writes land; that runtime,
+and a later supervisor's, adopts the host although its tag names the earlier generation (R-KMFRF). A failed start's new
+host that may remain is ended with its child pinned first, and the failed launch's sweep roots at that child (R-KQHJK);
+one that cannot be ended, or whose running child cannot be read, is left running and the session stays on the new
+generation, read through that host. A failed Restart records no pending cleanup while the session exists; its launch
+record stays for the next Restart or Delete (R-SQ6T4). The separator and the choice between resume and load are
+R-TK73X's.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_resumes_with_session_resume_keeping_the_carried_transcript,
@@ -223,9 +246,11 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restar
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restarts_carried_transcript_matches_what_it_resumes,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_generation,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_reaps_the_unmarked_trees_of_the_current_and_earlier_runs,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refused_by_an_earlier_host_reopens_its_runtime_and_stops_nothing,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refused_by_an_earlier_host_of_this_session_names_delete,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_whose_earlier_launch_host_does_not_confirm_its_end_names_no_delete,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refused_by_one_earlier_host_leaves_those_checked_before_it_running,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refusal_offers_delete_exactly_where_delete_ends_the_host,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_definitive_failed_restart_removes_its_spec_and_records_the_previous_exit,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_kept_sessions_next_restart_settles_its_failed_generation
@@ -234,6 +259,12 @@ test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_kept_sessions
 
 Stop takes the same durable path as a terminal agent's: the stop intent, the sweep of the agent's scope and marked
 processes with its grace, then the outcome (R-W1MDY). The host stays, holding the transcript (R-0HQSX).
+
+Stop's sweep is also rooted at the agent host's child the runtime pinned when it adopted the host, re-checked against
+the process table, whether the agent still runs or only that child outlived a dead host
+(`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-KQHJK). Delete's sweep adds that child and the children of the
+other verified agent hosts, pinned over their checked connections. A Stop or Delete that cannot read whether the pinned
+child still runs refuses before signalling anything.
 
 Delete checks every recorded run before teardown without displacing the active runtime. Preflight uses the active
 runtime for the host it holds. Keep each other verified agent-host connection for shutdown so Delete cannot act on a
@@ -255,7 +286,9 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_ended_agent_delete_refuses_an_earlier_run_still_alive_in_its_agent_host,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_refuses_an_unsafe_agent_launch_record_before_tearing_anything_down,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_refuses_an_earlier_run_still_alive_with_or_without_tabs,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_delete_counts_an_earlier_host_that_died_after_its_check_as_ended
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_delete_counts_an_earlier_host_that_died_after_its_check_as_ended,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_reaps_a_direct_agents_unmarked_tree_from_its_pinned_child,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_reaps_the_unmarked_trees_of_the_runtimes_and_recorded_hosts
 
 ### R-K32D7: Protocol capture and activity
 

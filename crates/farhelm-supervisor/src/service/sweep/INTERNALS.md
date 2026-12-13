@@ -9,7 +9,7 @@ the environment Delete's lock order, and what is left of the retired supervisor-
 **Delete's sweep roots and reads**
 
 - R-E9QT5: Delete's sweep never roots at a host or at an exited child's pid; the root is the child pinned at adoption,
-  checked against the process table.
+  or over the verified connection of a recorded host no runtime holds, checked against the process table.
 - R-VJ01A: The verified signal's command-line read runs off the async workers through the process-table gate: a stuck
   read fails within 10 s and makes later walks fail at once.
 
@@ -94,7 +94,8 @@ the environment Delete's lock order, and what is left of the retired supervisor-
 ### R-E9QT5: Sweep roots are pinned children
 
 The agent's runtime gives its child as pinned at adoption, checked against the process table whatever the host now says.
-This deliberately departs from "a root only while the host reports the child alive".
+A recorded host no runtime holds gives its child as pinned over the connection Delete verified it on, checked the same
+way. This deliberately departs from "a root only while the host reports the child alive".
 
 Why: the pid and start identity together are the child, which an unreadable or stopped host does not change.
 

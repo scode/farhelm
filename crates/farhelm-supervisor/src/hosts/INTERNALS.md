@@ -28,8 +28,8 @@ the test seams for starting hosts.
 - R-NV78E: The runtime answers the program's queries as input, and draws a synchronized update left open once its 150 ms
   deadline passes on the runtime's own clock, which tests advance by hand.
 - R-MZQ92: Query answers waiting for room in the input window are capped at 64 KiB and dropped past it.
-- R-4TBST: The child's pid is a kill root only while the host reports the child alive and the pid still has the start
-  identity pinned at adoption, re-read on each request.
+- R-4TBST: The child's pid is a kill root only while the pid still has the start identity pinned at adoption, re-read on
+  each request; the host need not still report the child alive (R-KQHJK).
 - R-8G546: A resize to the size the host already has is not sent to it.
 
 **Replay**
@@ -150,9 +150,11 @@ enforced_by: test:terminal/tests.rs::answers_past_the_bound_are_dropped
 
 ### R-4TBST: Kill-root pinning
 
-The child's pid is a kill root only while the host reports the child alive and the process under that pid still has the
-start identity pinned at adoption (between two `Info` replies that both say it runs; a pid is not reused before the host
-reaps it), re-read each time a root is asked for.
+The child's pid is a kill root only while the process under that pid still has the start identity pinned at adoption
+(between two `Info` replies that both say it runs; a pid is not reused before the host reaps it), re-read each time a
+root is asked for. The host need not still report the child alive: a child that outlived a host killed outright is
+rooted the same way (`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-KQHJK;
+`crates/farhelm-supervisor/src/service/sweep/INTERNALS.md`, R-E9QT5).
 
 enforced_by: test:terminal/tests.rs::the_childs_exit_ends_its_root_and_is_announced,
 test:terminal/tests.rs::a_reconnect_finding_the_child_reaped_withdraws_only_the_root

@@ -18,10 +18,6 @@ consequences.
   paths carried on the permission request (and snapshots can trim referenced tool calls), hiding part of what the user
   approves. A mid-turn send can leave an earlier diff on screen when approving changed work.
 
-- [`trailing-direct-agent-missing-child-sweep-root.md`](trailing-direct-agent-missing-child-sweep-root.md) — Stop,
-  Restart, and Delete pass no child process-tree sweep root for directly integrated agents, letting env-scrubbed,
-  SIP-masked, or SIGHUP-ignoring descendants survive on unscoped hosts and race a Restart (borderline `highest`/`high`).
-
 - [`trailing-direct-agent-restart-skips-current-gen-settle.md`](trailing-direct-agent-restart-skips-current-gen-settle.md)
   — When a direct-agent session has no live runtime in memory, Restart skips settling the current generation's launch
   record, leaving its starter unfenced and host running alongside the new agent (borderline `highest`/`high`).

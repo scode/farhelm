@@ -215,3 +215,14 @@ the session's processes or closes its tabs, where before it could do both first 
 for the last session of a sandbox or container, the earlier unconditional Delete went on to seal and destroy the
 environment rather than refuse, as read from the code during review; such a session now refuses before the seal, and
 the environment's own Delete in Hosts still removes it.)
+
+The same plan's PR 04 amends this entry too (context for curation, probably too small to list): Stop, Restart and
+Delete of an Antigravity (ACP) session now also end the programs its agent started and kept in the foreground, such as a
+dev server it ran, where no systemd scope holds the session (on macOS, or on Linux without a usable user session
+manager). Before, those programs could keep running after the session was stopped, restarted or deleted. Farhelm finds
+them from the agent process it identified when it last connected to the agent; a session whose agent Farhelm has not
+yet connected to since it started is cleaned up as before. Caveat: if Farhelm cannot tell whether that agent process
+still runs, Stop, Restart and Delete are refused and nothing is stopped; trying again usually goes through. (For
+curation: one rare Restart refusal now comes after the agent's processes were stopped rather than before: when an agent
+host left by an earlier failed Restart of the session does not confirm its shutdown. The refusal says the agent's
+processes were stopped, and trying again usually settles that host.)

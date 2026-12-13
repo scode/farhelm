@@ -471,6 +471,27 @@ pub struct ProcessRoot {
     pub start: u64,
 }
 
+impl ProcessRoot {
+    /// This root, if the process table still shows that very process
+    /// running: the same pid with the start identity it was pinned with,
+    /// and not a zombie. The one recheck every pinned host child gets before
+    /// it seeds a kill or a sweep (R-KQHJK), whether a terminal host's
+    /// ([`HostStatus::pinned_child_root`]) or a directly integrated agent's
+    /// agent host's (`DirectAgentHandle::pinned_child_root`).
+    ///
+    /// `Ok(None)` when the process has ended (gone, a zombie, which needs no
+    /// kill and whose children were reparented, or a pid that now belongs
+    /// to another start identity); `Err` when the process table cannot be
+    /// read, since a root must be certain and an unexamined process is
+    /// unconfirmed, never gone (R-TMNM3).
+    pub(crate) fn recheck(self) -> Result<Option<ProcessRoot>, String> {
+        Ok(match procs::read_process(self.pid)? {
+            Some((_, start, ProcessState::Running)) if start == self.start => Some(self),
+            Some(_) | None => None,
+        })
+    }
+}
+
 /// How a host terminal's program is, as far as its host says.
 ///
 /// It only moves forward: `Running` with a pinned child, `Running` without
@@ -780,13 +801,11 @@ impl HostStatus {
         if self.child_pid <= 1 {
             return Ok(None);
         }
-        Ok(match procs::read_process(self.child_pid)? {
-            Some((_, current, ProcessState::Running)) if current == start => Some(ProcessRoot {
-                pid: self.child_pid,
-                start,
-            }),
-            Some(_) | None => None,
-        })
+        ProcessRoot {
+            pid: self.child_pid,
+            start,
+        }
+        .recheck()
     }
 
     /// The pinned child checked against the process table: `Ok` while it
@@ -797,11 +816,7 @@ impl HostStatus {
         let Liveness::Running { child: Some(root) } = &self.liveness else {
             return None;
         };
-        match procs::read_process(root.pid) {
-            Ok(Some((_, start, ProcessState::Running))) if start == root.start => Some(Ok(*root)),
-            Ok(_) => None,
-            Err(why) => Some(Err(why)),
-        }
+        root.recheck().transpose()
     }
 
     /// This state's answer to the process question the verbs decide on
@@ -2687,9 +2702,10 @@ fn emulator_size(size: Size) -> farhelm_terminal_emulator::Size {
     }
 }
 
-/// What reading the host's child found. Also how Delete pins the child of a
-/// host its launch record names and no runtime adopted
-/// (`service::session_hosts`).
+/// What reading the host's child found ([`pin_child`]). Also how Delete
+/// pins the child of a host its launch record names and no runtime adopted
+/// (`service::session_hosts`), and how a direct agent's runtime, Delete and
+/// Restart pin an agent host's child.
 pub(crate) enum Child {
     /// It runs, pinned.
     Running(ProcessRoot),
@@ -2700,32 +2716,72 @@ pub(crate) enum Child {
     Unpinned,
 }
 
+/// A connection to a host whose `Info` reports the host's one child: its
+/// pid, and whether the host has reaped it. Both kinds of host do, with the
+/// same meaning (`crates/agent-host/CONTRACT.md`, R-6Z86Z and R-BEYC2: a
+/// sample of the moment the host acted on the request, the pid still the
+/// child's while the host has not reaped it), so [`pin_child`] pins a
+/// terminal host's child and a directly integrated agent's agent host's
+/// child the same way.
+pub(crate) trait ReportsChild {
+    /// The host's `Info` reply.
+    type Info: Send;
+
+    /// Ask the host for its `Info` and wait for the reply.
+    fn ask_info(&mut self) -> impl Future<Output = Result<Self::Info, ClientError>> + Send;
+
+    /// The child's pid as `info` reports it, and whether the host had
+    /// reaped it then.
+    fn child_of(info: &Self::Info) -> (u32, bool);
+}
+
+impl ReportsChild for HostConnection {
+    type Info = Info;
+
+    fn ask_info(&mut self) -> impl Future<Output = Result<Info, ClientError>> + Send {
+        self.info()
+    }
+
+    fn child_of(info: &Info) -> (u32, bool) {
+        (info.child_pid, info.child_exit.is_some())
+    }
+}
+
 /// Find the host's child and pin it: `Info`, the child's identity, `Info`
 /// again. An identity read between two answers that both say the child runs
 /// is the child's own, since its pid cannot be reused until the host reaps
 /// it. Returns the last `Info` read.
-pub(crate) async fn pin_child(conn: &mut HostConnection) -> Result<(Child, Info), ClientError> {
-    let mut info = conn.info().await?;
+///
+/// A terminal host's adoption and Delete's settled terminal hosts pin this
+/// way, and so do a direct agent's runtime at each adoption of its agent
+/// host and Delete and Restart for the recorded agent hosts they hold a
+/// connection to (R-KQHJK, R-PEZB3): one rule for when a child's identity
+/// may be trusted, whichever host reports it.
+pub(crate) async fn pin_child<C: ReportsChild>(
+    conn: &mut C,
+) -> Result<(Child, C::Info), ClientError> {
+    let mut info = conn.ask_info().await?;
     for _ in 0..PIN_ATTEMPTS {
-        if info.child_exit.is_some() {
+        let (child_pid, reaped) = C::child_of(&info);
+        if reaped {
             return Ok((Child::Reaped, info));
         }
         // A pid of 0 or 1 is never a child to pin: signalling either would
         // reach a process group or init.
-        let identity = (info.child_pid > 1)
-            .then(|| ProcessIdentity::read(info.child_pid))
+        let identity = (child_pid > 1)
+            .then(|| ProcessIdentity::read(child_pid))
             .flatten();
-        let after = conn.info().await?;
-        match (identity, after.child_exit) {
-            (_, Some(_)) => return Ok((Child::Reaped, after)),
-            (Some(identity), None) => {
+        let after = conn.ask_info().await?;
+        match (identity, C::child_of(&after).1) {
+            (_, true) => return Ok((Child::Reaped, after)),
+            (Some(identity), false) => {
                 let root = ProcessRoot {
                     pid: identity.pid,
                     start: identity.start,
                 };
                 return Ok((Child::Running(root), after));
             }
-            (None, None) => {
+            (None, false) => {
                 info = after;
                 tokio::time::sleep(PIN_RETRY).await;
             }
