@@ -282,14 +282,18 @@ enum AgentCmd {
     /// Rename an explicitly named session if its title is unchanged.
     #[command(after_help = HYPHEN_VALUE_HELP)]
     Rename {
+        // The doc comment below is this argument's `--help` text, so it
+        // names no rule ids or internal symbols. The two refusals it
+        // describes are the control-character rule (R-EGXWB) and the field
+        // cap (`CREATE_FIELD_CAP`); the relay's own `validate_agent_verb`
+        // applies both at the first hop.
         /// The new title, forwarded to the helm verbatim.
         ///
-        /// TWO refusals stand between it and the target, both enforced by
-        /// the supervisor rather than here: the control-character rule
-        /// (R-EGXWB), and the 64 KiB field cap (`CREATE_FIELD_CAP`) the
-        /// relay's own `validate_agent_verb` applies at the first hop.
-        /// Anything else — leading hyphens, punctuation, the empty string —
-        /// is a legal title. A title starting with `-` goes after `--`
+        /// Two refusals stand between it and the target, both enforced by
+        /// the supervisor rather than by this command: a title containing a
+        /// control character, and one longer than 64 KiB. Anything else —
+        /// leading hyphens, punctuation, the empty string — is a legal
+        /// title. A title starting with `-` goes after `--`
         /// (`rename --session ID --expected-title OLD -- -draft`), since a
         /// separate hyphen-leading word is read as a flag.
         title: String,
@@ -1400,8 +1404,10 @@ enum CheckoutConfigCmd {
 
 #[derive(Subcommand)]
 enum SupervisorCmd {
-    /// Run the supervisor in the foreground (R-FNKWQ's no-fuss try-it
-    /// path; systemd wraps this same invocation later).
+    // This is R-FNKWQ's no-fuss try-it path, and systemd wraps this same
+    // invocation later. The doc comment below is the `run` subcommand's
+    // `--help` text, which is why the rule id lives here instead.
+    /// Run the supervisor in the foreground.
     Run {
         /// State directory (default: ~/.local/state/farhelm).
         #[arg(long)]

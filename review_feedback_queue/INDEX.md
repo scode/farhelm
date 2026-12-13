@@ -398,10 +398,6 @@ consequences.
   forever (every half second after any good output) instead of stopping on the stream-error band R-13JEK and R-FCWQN
   promise.
 
-- [`trailing-user-visible-text-errors.md`](trailing-user-visible-text-errors.md) — The fresh-install message says ? is
-  at the top of the sidebar (it is at the foot of the host rail), and the citation rewrite put rule IDs into
-  `farhelm supervisor --help` and `farhelm agent rename --help`.
-
 - [`trailing-drift-codex-server-outlives-killed-case.md`](trailing-drift-codex-server-outlives-killed-case.md) —
   Maintainer tooling: the private Codex server's 720 s scope limit counts from the server's start, so a drift case
   killed by its budget or Ctrl-C can leave it running for minutes, against its comment.

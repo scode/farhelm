@@ -3093,33 +3093,6 @@
   drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/terminal-tabs-menus-and-streams.md`.
 
-## trailing-user-visible-text-errors.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6): both bundled sub-items (2 of 2) still hold, and neither is covered by a
-  plan, spec exception, bug entry, or filter. (1) p02/f4: scripts/install.sh:1274 still prints "In Farhelm, click ? at
-  the top of the sidebar and choose Send feedback" (mirrored in scripts/test-install-sh.sh:1524, 1923, 2049), and
-  docs/install_uninstall.md:59 still says "(the gear at the top of the sidebar)", contradicting
-  CONTRACT/feedback-announcements-help.md R-QDVED ("The host rail's foot has a ? button below the settings gear") and
-  help_menu.rs:3. (2) r02/f4: crates/farhelm/src/main.rs:1403-1404 (`SupervisorCmd::Run`) has doc comment "Run the
-  supervisor in the foreground (R-FNKWQ's no-fuss try-it path; systemd wraps this same invocation later)." and lines
-  285-295 (`AgentCmd::Rename::title`) have doc comment naming "(R-EGXWB)", `CREATE_FIELD_CAP`, and
-  `validate_agent_verb`. Because clap derive turns doc comments into `--help` text (verified from code; `--help` binary
-  output not executed here), those internal tokens appear in `farhelm supervisor --help` and
-  `farhelm agent rename --help`.
-- Decision: Accepted Q5 per-item recommendation (`fix code`: Both are quick, low-risk user-facing polish fixes that
-  remove obvious rough edges for first-time installers and CLI users.) on the 2026-12-12 triage page (submission 1). The
-  maintainer requires an actual-complexity gate. Planning priority (maintainer): queue this plan at the head of the
-  queue as much as possible so spec reviewers for remaining work see these fixes first.
-- Completion criteria: (1) Update scripts/install.sh:1274 (and matching assertions in scripts/test-install-sh.sh,
-  leaving scripts/fixtures/install-v0.27.0.sh untouched) and docs/install_uninstall.md:59 so they place `?` and the
-  settings gear at the foot of the navigation rail (matching R-QDVED). (2) Clean the user-facing clap doc comments on
-  `SupervisorCmd::Run` and `AgentCmd::Rename::title` in crates/farhelm/src/main.rs, moving spec rule IDs and internal
-  symbol commentary into `//` comments so `--help` stays clean. If execution reveals significant complexity the plan
-  didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-  Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/docs-and-comment-cleanup.md`.
-
 ## trailing-drift-codex-server-outlives-killed-case.md
 
 - Outcome: `fix code`.
