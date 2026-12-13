@@ -921,11 +921,13 @@ class ResolutionTest(unittest.TestCase):
         """
         result = self.resolve("crates/helm/src/lib.rs")
         self.assertEqual(result.errors, [])
-        self.assertEqual(paths_of(result, sf.FULL), ["INTERNALS.md", "CONTRACT/global.md"])
+        self.assertEqual(paths_of(result, sf.FULL), [])
+        self.assertEqual([e.path for e in result.entries if e.every_shard], ["INTERNALS.md", "CONTRACT/global.md"])
         self.assertEqual(paths_of(result, sf.SUMMARY), [
-            "crates/helm/CONTRACT.md", "crates/helm/INTERNALS.md", "crates/proto/CONTRACT.md",
-            "CONTRACT/sessions.md", "SHARED/bundle.md",
+            "INTERNALS.md", "CONTRACT/global.md", "crates/helm/CONTRACT.md", "crates/helm/INTERNALS.md",
+            "SHARED/bundle.md",
         ])
+        self.assertEqual(paths_of(result, sf.INDEX), ["crates/proto/CONTRACT.md", "CONTRACT/sessions.md"])
         self.assertNotIn("crates/proto/INTERNALS.md", paths_of(result))
         self.assertNotIn("CONTRACT/index.md", paths_of(result))
         self.assertEqual(entry(result, "crates/proto/CONTRACT.md").reason, "dependency of crates/helm")
@@ -933,7 +935,7 @@ class ResolutionTest(unittest.TestCase):
     def test_ancestors_without_the_root_contract(self):
         """Working on internals means honoring the public contracts above; the root CONTRACT is the whole product."""
         result = self.resolve("crates/helm/store/db.rs")
-        listed = paths_of(result, sf.SUMMARY)
+        listed = [e.path for e in result.entries if e.tier == sf.SUMMARY and not e.every_shard]
         self.assertEqual(listed[:4], [
             "crates/helm/INTERNALS.md", "crates/helm/CONTRACT.md", "crates/helm/store/CONTRACT.md",
             "crates/helm/store/INTERNALS.md",
@@ -1231,12 +1233,21 @@ class ResolutionTest(unittest.TestCase):
         self.assertLess(helm.summary_bytes, helm.bytes)
         full = sum(e.bytes for e in result.entries if e.tier == sf.FULL)
         summaries = sum(e.summary_bytes for e in result.entries if e.tier == sf.SUMMARY)
-        self.assertEqual(result.must_read_bytes(), full + summaries)
+        indexed = sum(e.index_bytes for e in result.entries if e.tier == sf.INDEX)
+        self.assertEqual(result.must_read_bytes(), full + summaries + indexed)
         self.assertEqual(result.warnings, [])
 
         files = base_files()
-        huge = "x" * (sf.SHARD_TARGET_TOKENS * sf.BYTES_PER_TOKEN)
-        files["crates/proto/CONTRACT.md"] = spec("Proto", {"R-5PR0T": huge}, 'summary = "Wire."')
+        # Give crates/proto many rules so its INDEX-tier title list alone overflows the shard target.
+        many_rules = {f"R-5P{i:03d}": "Frames are length prefixed." for i in range(900)}
+        titles = {rid: "x" * 300 for rid in many_rules}
+        proto_lines = [
+            "+++", 'summary = "Wire."', "+++", "", "# Proto", "", "## Summary", "",
+            *[f"- {rid}: {txt}" for rid, txt in many_rules.items()], "", "## Rules", "",
+        ]
+        for rid, title in titles.items():
+            proto_lines += [f"### {rid}: {title}", "", "Detail.", "", "enforced_by: review", ""]
+        files["crates/proto/CONTRACT.md"] = "\n".join(proto_lines)
         mapping = mapping_of(files)
         result = sf.finish(mapping, sf.resolve(mapping, ["crates/helm/src/lib.rs"]))
         self.assertGreater(len(result.shards), 1, "premise: over the target, the listing is sharded")
@@ -1279,10 +1290,13 @@ class ResolutionTest(unittest.TestCase):
         sf.render(self.resolve("crates/helm/src/lib.rs"), out)
         text = out.getvalue()
         self.assertTrue(text.startswith("spec-for: 1 path -> modules crates/helm\n"), text)
-        for heading in ("\nMUST READ IN FULL ", "MUST READ IN FULL: SUMMARIES (the whole `## Summary` section of each)",
-                        "DETAILS: read the detail section of every rule your change plausibly touches", "HISTORY:",
-                        "TOTAL MUST-READ SPECS", "(one reviewer's target, 253.9 KB (about 65,000 tokens), applies to "
-                        "this total only)", "TOTAL NESTED LEGACY SPECS", "TOTAL PROCESS", "TOTAL ALL-IN"):
+        for heading in (
+            "MUST READ IN FULL: SUMMARIES (the whole `## Summary` section of each)",
+            "MUST SCAN IN FULL: RULE INDEX (rule IDs and titles; `--index` prints inline, `expand` opens matches)",
+            "DETAILS: read the detail section of every rule your change plausibly touches", "HISTORY:",
+            "TOTAL MUST-READ SPECS", "(one reviewer's target, 253.9 KB (about 65,000 tokens), applies to "
+            "this total only)", "TOTAL NESTED LEGACY SPECS", "TOTAL PROCESS", "TOTAL ALL-IN",
+        ):
             self.assertIn(heading, text)
         self.assertRegex(text, r"crates/helm/CONTRACT.md +owner +\d+\.\d KB of \d+\.\d KB")
         self.assertNotIn("grep", text)
@@ -1469,8 +1483,13 @@ class BookkeepingTest(unittest.TestCase):
         result = self.resolve("crates/helm/tests/timings.txt")
         self.assertEqual(result.errors, [])
         self.assertEqual(result.owners, ["crates/helm"])
-        self.assertEqual(paths_of(result, sf.FULL), ["INTERNALS.md", "CONTRACT/global.md"])
-        self.assertEqual(paths_of(result, sf.SUMMARY), ["crates/helm/CONTRACT.md", "crates/helm/INTERNALS.md"])
+        self.assertEqual(paths_of(result, sf.FULL), [])
+        self.assertEqual([e.path for e in result.entries if e.every_shard], ["INTERNALS.md", "CONTRACT/global.md"])
+        self.assertEqual(
+            [e.path for e in result.entries if e.tier == sf.SUMMARY and not e.every_shard],
+            ["crates/helm/CONTRACT.md", "crates/helm/INTERNALS.md"],
+        )
+        self.assertEqual(paths_of(result, sf.INDEX), [])
         self.assertEqual(paths_of(result, sf.PROCESS), [".agents/validation.md"])
         self.assertEqual(paths_of(result, sf.HISTORY), ["spec-lore/HISTORY.md", "spec-lore/crates/helm/HISTORY.md"])
         self.assertEqual(len(result.notes), 1)
@@ -1485,7 +1504,7 @@ class BookkeepingTest(unittest.TestCase):
         Spec: step 2 (ancestors' INTERNALS and CONTRACT) applies to a marked path's owner.
         """
         result = self.resolve("crates/helm/store/schema.lock")
-        self.assertEqual(paths_of(result, sf.SUMMARY), [
+        self.assertEqual([e.path for e in result.entries if e.tier == sf.SUMMARY and not e.every_shard], [
             "crates/helm/INTERNALS.md", "crates/helm/CONTRACT.md", "crates/helm/store/CONTRACT.md",
             "crates/helm/store/INTERNALS.md",
         ])
@@ -1522,7 +1541,9 @@ class BookkeepingTest(unittest.TestCase):
         own = ["crates/helm/CONTRACT.md", "crates/helm/INTERNALS.md"]
         for path in ("crates/helm/fragments/one.md", "crates/helm/fragments/new.md", "crates/helm/fragments/a/b.md"):
             with self.subTest(path):
-                self.assertEqual(paths_of(self.resolve(path), sf.SUMMARY), own)
+                self.assertEqual(
+                    [e.path for e in self.resolve(path).entries if e.tier == sf.SUMMARY and not e.every_shard], own
+                )
         self.assertIn("crates/proto/CONTRACT.md", paths_of(self.resolve("crates/helm/fragmentsx.md")))
         self.assertIn("crates/proto/CONTRACT.md", paths_of(self.resolve("crates/helm/tests/timings.txt.orig")),
                       "a file mark covers that exact file only")
@@ -1593,7 +1614,10 @@ class BookkeepingTest(unittest.TestCase):
             'path = "crates/helm/fragments/"', 'path = "crates/helm/fragments//"')
         self.assertEqual(check_errors(files), "", "premise")
         result = sf.resolve(mapping_of(files), ["crates/helm/fragments/one.md"])
-        self.assertEqual(paths_of(result, sf.SUMMARY), ["crates/helm/CONTRACT.md", "crates/helm/INTERNALS.md"])
+        self.assertEqual(
+            [e.path for e in result.entries if e.tier == sf.SUMMARY and not e.every_shard],
+            ["crates/helm/CONTRACT.md", "crates/helm/INTERNALS.md"],
+        )
 
     def test_a_marked_claimed_file_skips_its_physical_location(self):
         """Step 10 brings in the INTERNALS of the directory a claimed file sits in; that is routing a mark drops."""
@@ -1606,7 +1630,10 @@ class BookkeepingTest(unittest.TestCase):
         self.assertIn("crates/helm/INTERNALS.md", paths_of(unmarked), "premise: the fixture without the mark")
         result = sf.resolve(mapping_of(files), ["crates/helm/src/ntfy.rs"])
         self.assertEqual(result.claimed, ["crates/helm/src/ntfy.rs"], "premise: still a claimed file")
-        self.assertEqual(paths_of(result, sf.SUMMARY), ["crates/ntfy/CONTRACT.md", "crates/ntfy/INTERNALS.md"])
+        self.assertEqual(
+            [e.path for e in result.entries if e.tier == sf.SUMMARY and not e.every_shard],
+            ["crates/ntfy/CONTRACT.md", "crates/ntfy/INTERNALS.md"],
+        )
 
     def test_diff_header_paths(self):
         """Lines are keyed by the file their patch header names; a name git quoted is left unkeyed on purpose.
@@ -1642,9 +1669,11 @@ class PartAndMapTest(unittest.TestCase):
         mapping = mapping_of(files)
         self.assertEqual(sf.run_checks(mapping).errors, [], "premise: the parts link is valid")
         result = sf.resolve_part(mapping, "sessions")
-        self.assertEqual(paths_of(result, sf.FULL), ["INTERNALS.md", "CONTRACT/global.md"])
-        self.assertEqual(paths_of(result, sf.SUMMARY), ["CONTRACT/sessions.md", "crates/helm/CONTRACT.md",
-                                                        "SHARED/bundle.md"])
+        self.assertEqual([e.path for e in result.entries if e.every_shard], ["INTERNALS.md", "CONTRACT/global.md"])
+        self.assertEqual(paths_of(result, sf.SUMMARY), [
+            "INTERNALS.md", "CONTRACT/global.md", "CONTRACT/sessions.md", "SHARED/bundle.md",
+        ])
+        self.assertEqual(paths_of(result, sf.INDEX), ["crates/helm/CONTRACT.md"])
         self.assertEqual(paths_of(result, sf.DOCS), ["website/docs/sessions.mdx"])
         unrelated = sf.resolve_part(mapping, "alerts")
         self.assertNotIn("SHARED/bundle.md", paths_of(unrelated), "a SHARED file not linked to the part is skipped")
@@ -1664,7 +1693,7 @@ class PartAndMapTest(unittest.TestCase):
             "Terminal host", None, 'summary = "Hosts."\nimplements = ["sessions"]')
         mapping = mapping_of(files)
         sessions = sf.resolve_part(mapping, "sessions")
-        self.assertIn("crates/terminal-host/CONTRACT.md", paths_of(sessions, sf.SUMMARY), "premise")
+        self.assertIn("crates/terminal-host/CONTRACT.md", paths_of(sessions, sf.INDEX), "premise")
         legacy = entry(sessions, "crates/terminal-host/SPEC.md")
         self.assertEqual(legacy.tier, sf.LEGACY)
         self.assertTrue(legacy.reason.startswith("implements sessions (nested legacy spec"), legacy.reason)
@@ -1750,8 +1779,12 @@ class PartAndMapTest(unittest.TestCase):
         data = json.loads(out)
         self.assertEqual(data["modules"], ["crates/helm"])
         first = data["entries"][0]
-        self.assertEqual(set(first), {"path", "reason", "tier", "bytes", "summary_bytes", "mapping", "also_reasons"})
-        self.assertEqual(first["tier"], "full")
+        self.assertEqual(
+            set(first),
+            {"path", "reason", "tier", "bytes", "summary_bytes", "index_bytes", "every_shard", "mapping", "also_reasons"},
+        )
+        self.assertEqual(first["tier"], "summary")
+        self.assertTrue(first["every_shard"])
         self.assertEqual(data["errors"], [])
         self.assertEqual(data["every_shard"], ["INTERNALS.md", "CONTRACT/global.md"])
         self.assertEqual(data["shard_target_tokens"], sf.SHARD_TARGET_TOKENS)
@@ -1777,7 +1810,7 @@ def sharding_files() -> dict[str, str]:
     files = base_files()
     files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace("The helm owns sessions.", "h" * 3000)
     files["crates/helm/store/CONTRACT.md"] = spec("Store", {"R-B5T0R": "s" * 3000}, 'summary = "Store."')
-    files["crates/gui/CONTRACT.md"] = files["crates/gui/CONTRACT.md"].replace("One window per helm.", "g" * 2000)
+    files["crates/gui/CONTRACT.md"] = files["crates/gui/CONTRACT.md"].replace("One window per helm.", "g" * 3500)
     files["CONTRACT/alerts.md"] = spec("Alerts", {"R-2A1RT": "a" * 1500})
     files["CONTRACT/sessions.md"] = spec("Sessions", {"R-1SE55": "r" * 1000})
     return files
@@ -1799,7 +1832,7 @@ class ShardingTest(unittest.TestCase):
     def setUp(self):
         self.mapping = mapping_of(sharding_files())
         listing = sf.resolve(self.mapping, SHARDING_PATHS)
-        self.root_bytes = sum(e.bytes for e in listing.entries if e.tier == sf.FULL)
+        self.root_bytes = sum(e.must_read_bytes() for e in listing.entries if e.every_shard)
 
     def shard(self, capacity: int | None = None, paths=SHARDING_PATHS):
         """Resolve and shard with room for `capacity` bytes besides the root files (the default target if None)."""
@@ -1818,7 +1851,8 @@ class ShardingTest(unittest.TestCase):
         """
         result = self.shard()
         self.assertEqual(len(result.shards), 1)
-        self.assertEqual(result.shards[0].paths, sorted(paths_of(result, sf.SUMMARY)))
+        shardable = [e.path for e in result.entries if e.tier in (sf.SUMMARY, sf.INDEX) and not e.every_shard]
+        self.assertEqual(result.shards[0].paths, sorted(shardable))
         self.assertEqual(result.shards[0].bytes, result.must_read_bytes())
         self.assertFalse(result.shards[0].over_target)
         self.assertEqual(result.warnings, [])
@@ -1844,9 +1878,12 @@ class ShardingTest(unittest.TestCase):
         self.assertGreater(len(result.shards), 1, "premise: the listing does not fit one shard")
         self.assertEqual(paths_of(result, sf.LEGACY), ["crates/terminal-host/SPEC.md"], "premise: a legacy spec")
         listed = [p for s in result.shards for p in s.paths]
-        self.assertEqual(sorted(listed), sorted(paths_of(result, sf.SUMMARY) + paths_of(result, sf.LEGACY)))
+        expected_shardable = [
+            e.path for e in result.entries if e.tier in (sf.SUMMARY, sf.INDEX, sf.LEGACY) and not e.every_shard
+        ]
+        self.assertEqual(sorted(listed), sorted(expected_shardable))
         self.assertEqual(len(listed), len(set(listed)))
-        for path in paths_of(result, sf.FULL) + paths_of(result, sf.HISTORY):
+        for path in [e.path for e in result.entries if e.every_shard] + paths_of(result, sf.HISTORY):
             self.assertNotIn(path, listed)
         for shard in result.shards:
             self.assertFalse(shard.over_target)
@@ -1894,9 +1931,11 @@ class ShardingTest(unittest.TestCase):
         a file lands in depends on how much of the area the listing holds.
         """
         result = self.shard(paths=["crates/ntfy/CONTRACT.md"])
-        self.assertEqual(paths_of(result, sf.SUMMARY),
-                         ["crates/ntfy/CONTRACT.md", "crates/ntfy/INTERNALS.md", "CONTRACT/alerts.md"],
-                         "premise: only ntfy and the part are routed, not the gui")
+        self.assertEqual(
+            [e.path for e in result.entries if e.tier in (sf.SUMMARY, sf.INDEX) and not e.every_shard],
+            ["crates/ntfy/CONTRACT.md", "crates/ntfy/INTERNALS.md", "CONTRACT/alerts.md"],
+            "premise: only ntfy and the part are routed, not the gui",
+        )
         alerts = entry(result, "CONTRACT/alerts.md").must_read_bytes()
         self.assertIn(("crates/gui", alerts), result.shards[0].concerns)
         gone = sf.Entry("crates/helm/old/CONTRACT.md", "owner", sf.SUMMARY, 10, 5, mapping="base")
@@ -1910,7 +1949,7 @@ class ShardingTest(unittest.TestCase):
         concern and that it is read whole.
         """
         files = sharding_files()
-        files["crates/gui/CONTRACT.md"] = files["crates/gui/CONTRACT.md"].replace("g" * 2000, "g" * 20000)
+        files["crates/gui/CONTRACT.md"] = files["crates/gui/CONTRACT.md"].replace("g" * 3500, "g" * 20000)
         self.mapping = mapping_of(files)
         result = self.shard(capacity=4500)
         over = [s for s in result.shards if s.over_target]
@@ -1963,7 +2002,10 @@ class ShardingTest(unittest.TestCase):
         others = {p for s in whole["shards"] if s["number"] != 2 for p in s["paths"]}
         expected = [e["path"] for e in whole["entries"] if e["path"] not in others]
         self.assertEqual([e["path"] for e in data["entries"]], expected)
-        self.assertEqual(sorted(e["path"] for e in data["entries"] if e["tier"] == "summary"), second["paths"])
+        self.assertEqual(
+            sorted(e["path"] for e in data["entries"] if e["tier"] in ("summary", "index") and not e["every_shard"]),
+            second["paths"],
+        )
         self.assertTrue({"INTERNALS.md", "CONTRACT/global.md", "spec-lore/HISTORY.md"} <= set(expected))
         code, out, err = repo.cli("--shard-target", tokens, "--shard", "2", *SHARDING_PATHS)
         self.assertEqual(code, 0, err)
@@ -2046,13 +2088,13 @@ class ShardingTest(unittest.TestCase):
         the newest, which holds no gui yet, and its focus piece, too large for shard 2, opens shard 3.
         """
         files = sharding_files()
-        files["crates/helm/store/CONTRACT.md"] = spec("Store", {"R-B5T0R": "s" * 1000}, 'summary = "Store."')
+        files["crates/helm/store/CONTRACT.md"] = spec("Store", {"R-B5T0R": "s" * 1700}, 'summary = "Store."')
         files["crates/helm/cache/CONTRACT.md"] = spec("Cache", {"R-CAC4E": "c" * 250}, 'summary = "Cache."')
         files["crates/helm/cache/INTERNALS.md"] = spec("Cache internals")
         files["crates/helm/cache/lru.rs"] = "// lru\n"
-        files["crates/gui/CONTRACT.md"] = files["crates/gui/CONTRACT.md"].replace("g" * 2000, "g" * 1500)
+        files["crates/gui/CONTRACT.md"] = files["crates/gui/CONTRACT.md"].replace("g" * 3500, "g" * 2400)
         files["crates/gui/src/focus/CONTRACT.md"] = files["crates/gui/src/focus/CONTRACT.md"].replace(
-            "No rules yet.", "- R-F0CU5: " + "f" * 1500)
+            "No rules yet.", "- R-F0CU5: " + "f" * 2400)
         self.mapping = mapping_of(files)
         result = self.shard(capacity=4500, paths=[*SHARDING_PATHS, "crates/helm/cache/lru.rs",
                                                   "crates/gui/src/focus/ring.rs"])
@@ -2166,7 +2208,7 @@ class ShardingTest(unittest.TestCase):
         one reviewer, not a split; the shard's own warning names its concern.
         """
         files = sharding_files()
-        files["crates/gui/CONTRACT.md"] = files["crates/gui/CONTRACT.md"].replace("g" * 2000, "g" * 20000)
+        files["crates/gui/CONTRACT.md"] = files["crates/gui/CONTRACT.md"].replace("g" * 3500, "g" * 20000)
         self.mapping = mapping_of(files)
         result = self.shard(capacity=4500, paths=["crates/gui/src/main.rs"])
         self.assertEqual([[name for name, _ in s.concerns] for s in result.shards], [["crates/gui"]], "premise")
@@ -2201,7 +2243,7 @@ class ShardingTest(unittest.TestCase):
         repo.write(sharding_files())
         code, _, err = repo.cli("--map", "--shard-target", str(sf.SHARD_TARGET_TOKENS))
         self.assertEqual(code, 2)
-        self.assertIn("--shard and --shard-target apply to a reading list", err)
+        self.assertIn("--shard, --shard-target and --index apply to a reading list", err)
 
     def test_a_diffs_listing_shards_and_gives_one_shards_list(self):
         """The executor and the landing monitor route a diff, not paths, so `--shard` must work on `--diff` too, with
@@ -2712,7 +2754,7 @@ class BudgetTest(unittest.TestCase):
         self.assertGreater(whole, sf.CONTRACT_BUDGET, "premise: the file as a whole is over budget")
         listed = entry(sf.resolve(mapping, ["crates/helm/src/lib.rs"]), "crates/proto/CONTRACT.md")
         self.assertEqual(listed.bytes, body)
-        self.assertEqual(listed.detail_bytes, body - listed.summary_bytes)
+        self.assertEqual(listed.detail_bytes, body - listed.index_bytes)
 
         files["crates/proto/CONTRACT.md"] = spec(
             "Proto", {"R-5PR0T": "Frames are length prefixed."}, 'summary = "Wire."\n' + claims,
@@ -4386,8 +4428,8 @@ class DiffSinceTest(unittest.TestCase):
         self.assertIn("crates/proto/CONTRACT.md", paths)
         self.assertIn("crates/helm/CONTRACT.md", paths)
 
-        # Case 2: proto was only a dependency in pass 1 (helm code only), so editing proto's CONTRACT newly routes
-        # proto's INTERNALS.md, which pass 1 never read.
+        # Case 2: proto was only a dependency in pass 1 (helm code only, so proto/CONTRACT was INDEX), so editing
+        # proto's CONTRACT escalates proto/CONTRACT to SUMMARY and newly routes proto's INTERNALS.md.
         self.repo.git("checkout", "--detach", self.base)
         self.repo.write({"crates/helm/src/lib.rs": "// pass 1 helm\n"})
         prev2 = self.repo.commit("pass 1 helm only")
@@ -4399,7 +4441,7 @@ class DiffSinceTest(unittest.TestCase):
         head2 = self.repo.commit("pass 2 proto contract")
         code2, data2, err2 = self.diff_since(f"{self.base}..{head2}", prev2)
         self.assertEqual(code2, 0, err2)
-        self.assertEqual(data2["newly_routed"], ["crates/proto/INTERNALS.md"])
+        self.assertEqual(data2["newly_routed"], ["crates/proto/CONTRACT.md", "crates/proto/INTERNALS.md"])
 
     def test_jj_rewritten_sibling_commits_compute_interdiff_accurately(self):
         """Amending a PR in `jj` produces sibling commits on the same base; `--since` diffs siblings directly.
@@ -4557,6 +4599,144 @@ class DiffSinceTest(unittest.TestCase):
         code, data, err = self.diff_since(f"{part_prev}..{part_head}", part_prev)
         self.assertEqual(code, 0, err)
         self.assertIn("crates/helm/CONTRACT.md", {e["path"] for e in data["entries"]})
+
+
+class ProgressiveDisclosureTest(unittest.TestCase):
+    """Progressive disclosure: root files read as summaries, secondary dependencies/parts as a rule-title index
+    (`--index`), and on-demand rule/spec expansion (`expand`)."""
+
+    def test_root_files_count_summary_bytes_not_full_body(self):
+        """Reading root INTERNALS and global CONTRACT as summaries saves the root detail prose on every shard.
+
+        Spec: both root files sit in SUMMARY with `every_shard=True`, count only `summary_bytes` in `must_read_bytes`,
+        and list their detail prose under `DETAILS`.
+        """
+        files = base_files()
+        files["INTERNALS.md"] = spec("Root", {"R-3PR1N": "Short summary."}, details={"R-3PR1N": "d" * 4000})
+        files["CONTRACT/global.md"] = spec(
+            "Global", {"R-0G10B": "Short global."}, 'kind = "global"\nscope = "all"', details={"R-0G10B": "g" * 4000},
+        )
+        mapping = mapping_of(files)
+        result = sf.resolve(mapping, ["crates/proto/src/lib.rs"])
+        for root_path in ("INTERNALS.md", "CONTRACT/global.md"):
+            e = entry(result, root_path)
+            self.assertEqual(e.tier, sf.SUMMARY)
+            self.assertTrue(e.every_shard)
+            self.assertEqual(e.must_read_bytes(), e.summary_bytes)
+            self.assertGreater(e.detail_bytes, 3500)
+
+    def test_index_tier_promotes_to_summary_when_also_owned_or_triggered(self):
+        """A file pulled in as an INDEX-tier dependency or part must upgrade to SUMMARY when another reason binds it
+        directly (ownership, trigger, or base mapping in a diff).
+
+        Spec: tier precedence FULL > SUMMARY > INDEX holds across `Listing.add`, owner promotion, and `merge_base`,
+        preserving `detail_bytes` even on small files whose index header is at least as long as the file body.
+        """
+        files = base_files()
+        mapping = mapping_of(files)
+        # crates/helm depends on crates/proto (INDEX), while crates/proto owns crates/proto/src/lib.rs (SUMMARY).
+        both = sf.resolve(mapping, ["crates/helm/src/lib.rs", "crates/proto/src/lib.rs"])
+        proto = entry(both, "crates/proto/CONTRACT.md")
+        self.assertEqual(proto.tier, sf.SUMMARY)
+        self.assertEqual(proto.reason, "owner")
+        self.assertEqual(proto.index_text, "")
+        # Trigger opens CONTRACT/sessions.md at SUMMARY even though crates/helm also lists it via implements (INDEX).
+        triggered = sf.resolve(mapping, ["crates/helm/src/lib.rs", "crates/proto/src/codec.rs"])
+        self.assertEqual(entry(triggered, "CONTRACT/sessions.md").tier, sf.SUMMARY)
+        # merge_base promotes INDEX to SUMMARY when base listed the file at SUMMARY, preserving detail_bytes.
+        head_res = sf.resolve(mapping, ["crates/helm/src/lib.rs"])
+        self.assertEqual(entry(head_res, "crates/proto/CONTRACT.md").tier, sf.INDEX, "premise")
+        base_res = sf.resolve(mapping, ["crates/proto/src/lib.rs"])
+        merged = sf.merge_base(head_res, base_res)
+        promoted = entry(merged, "crates/proto/CONTRACT.md")
+        self.assertEqual(promoted.tier, sf.SUMMARY)
+        self.assertEqual(promoted.detail_bytes, promoted.bytes - promoted.summary_bytes)
+
+    def test_index_flag_prints_compact_rule_titles_for_listing_and_shard(self):
+        """Reviewers scan index-tier files in one call instead of opening dozens of files on disk.
+
+        Spec: `--index` prints every INDEX-tier file's header and `- R-XXXXX: <title>` lines (respecting `--shard N`
+        and marking base-only diff entries), and `--index --json` emits structured `entries`.
+        """
+        repo = GitRepo(self)
+        repo.write(base_files())
+        code, out, err = repo.cli("--index", "crates/helm/src/lib.rs")
+        self.assertEqual(code, 0, err)
+        self.assertIn("## crates/proto/CONTRACT.md — Wire.", out)
+        self.assertIn("- R-5PR0T: title", out)
+        self.assertIn("## CONTRACT/sessions.md", out)
+        self.assertIn("- R-1SE55: title", out)
+        self.assertNotIn("## crates/helm/CONTRACT.md", out, "owner stays in SUMMARY, not INDEX")
+        code, out, err = repo.cli("--index", "--json", "crates/helm/src/lib.rs")
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual([e["path"] for e in data["entries"]], ["crates/proto/CONTRACT.md", "CONTRACT/sessions.md"])
+        self.assertEqual(repo.cli("--map", "--index")[0], 2)
+
+    def test_expand_subcommand_fetches_rules_and_specs_including_historical_revisions(self):
+        """After scanning `--index`, a reviewer expands only the rules or spec files its change plausibly touches.
+
+        Spec: `spec-for expand` prints summary + detail for rule IDs, `## Summary` (or full body with `--full`) for
+        spec paths, honors `--rev`, emits JSON with `--json`, and exits 1 on unknown or retired targets.
+        """
+        repo = GitRepo(self)
+        files = base_files()
+        files["CONTRACT/sessions.md"] = spec(
+            "Sessions", {"R-1SE55": "Sessions survive reconnect."}, details={"R-1SE55": "Old detail body."},
+        )
+        repo.write(files)
+        rev1 = repo.commit("v1")
+        files["CONTRACT/sessions.md"] = spec(
+            "Sessions", {"R-1SE55": "Sessions survive reconnect."}, details={"R-1SE55": "New detail body."},
+        )
+        repo.write(files)
+        repo.commit("v2")
+
+        code, out, err = repo.cli("expand", "R-1SE55", "crates/proto/CONTRACT.md")
+        self.assertEqual(code, 0, err)
+        self.assertIn("# CONTRACT/sessions.md — R-1SE55", out)
+        self.assertIn("Summary: Sessions survive reconnect.", out)
+        self.assertIn("New detail body.", out)
+        self.assertIn("# crates/proto/CONTRACT.md", out)
+        self.assertIn("## Summary", out)
+        self.assertNotIn("### R-5PR0T:", out, "default spec expand prints Summary only")
+
+        code, out, err = repo.cli("expand", "--full", "crates/proto/CONTRACT.md")
+        self.assertEqual(code, 0, err)
+        self.assertIn("### R-5PR0T:", out)
+
+        code, out, err = repo.cli("expand", "--rev", rev1, "R-1SE55")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Old detail body.", out)
+
+        code, out, err = repo.cli("expand", "--json", "R-1SE55")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["items"][0]["path"], "CONTRACT/sessions.md")
+
+        code, _, err = repo.cli("expand", "R-ZZZZZ")
+        self.assertEqual(code, 1)
+        self.assertIn("R-ZZZZZ is not a defined rule", err)
+
+    def test_since_detects_index_to_summary_escalation_and_newly_routed_index_entries(self):
+        """`--diff --since` must treat INDEX entries as real spec routing and detect INDEX -> SUMMARY escalation.
+
+        Spec: adding a new `implements` entry surfaces the new INDEX-tier part in `newly_routed`, and promoting an
+        already-routed INDEX dependency to SUMMARY (via ownership or trigger) surfaces it in `newly_routed` at SUMMARY.
+        """
+        repo = GitRepo(self)
+        repo.write(base_files())
+        base = repo.commit("base")
+        repo.write({"crates/helm/src/lib.rs": "// pass 1\n"})
+        prev = repo.commit("pass 1 helm")
+        # Pass 2 touches crates/proto/src/lib.rs, promoting crates/proto/CONTRACT.md from INDEX to SUMMARY.
+        repo.write({"crates/proto/src/lib.rs": "pub struct Frame(u8);\n"})
+        head = repo.commit("pass 2 proto owned")
+        code, out, err = repo.cli("--json", "--diff", f"{base}..{head}", "--since", prev)
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertIn("crates/proto/CONTRACT.md", data["newly_routed"])
+        by_path = {e["path"]: e for e in data["entries"]}
+        self.assertEqual(by_path["crates/proto/CONTRACT.md"]["tier"], "summary")
 
 
 if __name__ == "__main__":
