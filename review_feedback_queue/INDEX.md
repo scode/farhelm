@@ -795,9 +795,6 @@ consequences.
 - [`trailing-slash-empty-accessibility.md`](trailing-slash-empty-accessibility.md) — Screen readers miss the message
   that no command matches.
 
-- [`trailing-interrupt-wait-contract.md`](trailing-interrupt-wait-contract.md) — The product rule omits that prompts
-  wait after an interrupt.
-
 - [`trailing-checkout-hook-output.md`](trailing-checkout-hook-output.md) — Long checkout hooks can hide their own
   failure message from the startup transcript.
 
