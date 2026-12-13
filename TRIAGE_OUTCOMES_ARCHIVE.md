@@ -51624,3 +51624,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   gate.
 - Execution: change `sokmkzuzkyuspwopptkwpstoutmsvump`, bookmark `plan/queued-prompt-delivery/01-stale-escape`,
   [#5341](https://github.com/scode/farhelm/pull/5341/changes).
+
+## trailing-startup-queue-retarget.md
+
+- Outcome: `fix spec+code`.
+- Assessment: Before a direct agent finishes starting, Restart with can send queued instructions and file paths into
+  another conversation, potentially with different permissions. Confirmed. R-0B625 permits a named restart before
+  capture. Restart detaches without reporting exit. The pane keeps its queue and sends it when the new run becomes
+  ready. The snapshot lacks a run identifier, and a replay can erase the restart separator.
+- Decision: Keep waiting work tied to the original run. Warn on replacement and let ordinary reconnects continue safely.
+  The maintainer requires “a gate on actual complexity”.
+- Completion criteria: Specify in R-ATSYP and R-A70GF that waiting prompts belong to one run. Warn on replacement and
+  test that ordinary reconnects still work. If execution reveals significant complexity the plan didn’t anticipate, use
+  `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: change `nomozvllnsvwzpwtuxwkywyupvqotnul`, bookmark `plan/queued-prompt-delivery/02-run-bound-queue`,
+  [#5348](https://github.com/scode/farhelm/pull/5348/changes).

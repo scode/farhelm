@@ -70,6 +70,13 @@
 //! a reattach is settled against the snapshot first, and is dropped rather than put back in an editor that is no longer
 //! drawn.
 //!
+//! The local queue belongs to one run of the agent (R-ATSYP, R-A70GF): the run the first snapshot this view applies
+//! names. Every later snapshot names its run too, and one that names another run (a Restart's replacement, whatever
+//! its transcript still shows) or cannot name one ends that queue the same way, as the attachment goes live: the queue
+//! and a cut-off prompt neither delivered nor held are dropped, and a note names the first of them, so nothing typed
+//! for the old run reaches the new one. A reattach to the same run keeps them and sends them as before. The editor's
+//! draft and its chips are not waiting prompts and stay.
+//!
 //! NOTE: a prompt the supervisor refuses (the agent's host is not connected, say) comes back only as a warning notice
 //! to this viewer, which does not say which input it refused, so the prompt stays `sending…`, and the queue behind it
 //! waits, until the next reattach settles it as above. The view cannot take it back by itself: a warning it cannot tie
@@ -226,6 +233,7 @@ use farhelm_helm_client::terminal::{
     DirectAgentHandle, ReconnectStatus, StreamEvent, StreamState,
 };
 use farhelm_input_mapping::Platform;
+use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
     ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS, DirectAgentInput, DirectAgentOutput,
     DirectAgentPhase, PermissionOptionKind,
@@ -332,6 +340,11 @@ pub(crate) const ENDED_UNSENT_TEXT: &str = "The agent ended before this prompt w
 /// it takes no prompt (see "Prompts and the queue").
 pub(crate) const CLOSED_UNSENT_TEXT: &str =
     "The agent cannot take prompts, so this one was not sent: ";
+
+/// The note naming the first prompt a replaced run left unsent: the session's agent is another run now, and nothing
+/// typed for the earlier one goes to it (see "Prompts and the queue").
+pub(crate) const REPLACED_UNSENT_TEXT: &str =
+    "The agent restarted, so this wasn't sent to the new run: ";
 
 /// A command refused while the agent is still starting: like a prompt it needs a ready agent, but unlike one it is not
 /// queued (R-51AQN), since a setting or a new conversation asked for before the agent was up may no longer be wanted.
@@ -448,6 +461,8 @@ enum Unsent {
     /// The first prompt that the agent's exit, or its failed or lost session, left unsent; the rest of the local queue
     /// went with it.
     Dropped(Closed, String),
+    /// The first prompt typed for a run that another run replaced; the rest of the local queue went with it.
+    Replaced(String),
 }
 
 /// Why the agent will take no more prompts in this run, so the editor gives way to a calm line (R-0HQSX). Every place
@@ -607,6 +622,12 @@ pub struct DirectAgentView {
     attachment: Option<Attachment>,
     /// The current attachment's snapshot has not arrived yet.
     awaiting_snapshot: bool,
+    /// The run the current attachment's snapshot named, until the attachment goes live and binds the queue to it
+    /// ([`DirectAgentView::bind_run`]). `None` for the first snapshot applied, which establishes `run` instead.
+    attached_run: Option<FailedRun>,
+    /// The run the local queue and a prompt on its way belong to: the first applied snapshot's, then each later one's
+    /// once it went live. `None` until a snapshot has been applied.
+    run: Option<FailedRun>,
     /// The current attachment's replay is over (its marker, or the idle bound).
     caught_up: bool,
     /// The current attachment is live: caught up, with its snapshot applied.
@@ -783,6 +804,8 @@ impl DirectAgentView {
             fault: None,
             attachment: None,
             awaiting_snapshot: false,
+            attached_run: None,
+            run: None,
             caught_up: false,
             live: false,
             transcript: Transcript::default(),
@@ -1200,6 +1223,10 @@ impl DirectAgentView {
         // A rebuild counts its rows afresh, and a reattach's snapshot can bring back rows a trim dropped, which the
         // trimmed count already holds; so the rows counted as new before it are carried across it, here rather than at
         // the next draw, which may be many deliveries away (see "Following the newest rows").
+        let run = match &output {
+            DirectAgentOutput::Snapshot(snapshot) => Some(snapshot.run),
+            _ => None,
+        };
         let pending = snapshot.then(|| {
             self.appended(self.transcript.rows().len())
                 .saturating_sub(self.seen_end)
@@ -1232,6 +1259,14 @@ impl DirectAgentView {
         }
         if snapshot {
             self.awaiting_snapshot = false;
+            // The first snapshot applied names the run whatever waits now was typed for, even if this attachment
+            // drops before it goes live: the next one may already be a replacement. Only later ones need binding.
+            if self.run.is_none() {
+                self.run = run;
+                self.attached_run = None;
+            } else {
+                self.attached_run = run;
+            }
             // A rebuild may lay the rows out differently, so a selection by row no longer names what was selected, and
             // the last layout no longer says where a reader's rows went.
             self.selection = None;
@@ -1250,13 +1285,7 @@ impl DirectAgentView {
         let Some(sending) = self.sending.take_if(|sending| sending.stale) else {
             return;
         };
-        let delivered = self.transcript.last_prompt() == Some(sending.text.as_str());
-        let held = self
-            .transcript
-            .held()
-            .iter()
-            .any(|held| held.text == sending.text);
-        if delivered || held {
+        if self.reached_the_supervisor(&sending.text) {
             return;
         }
         if sending.before_clear {
@@ -1272,6 +1301,55 @@ impl DirectAgentView {
             return;
         }
         self.restore = Some(sending.text);
+    }
+
+    /// Whether the live snapshot shows a cut-off prompt with this text delivered (the rebuilt transcript's last prompt)
+    /// or held by the supervisor, either of which settles it.
+    fn reached_the_supervisor(&self, text: &str) -> bool {
+        self.transcript.last_prompt() == Some(text)
+            || self.transcript.held().iter().any(|held| held.text == text)
+    }
+
+    /// The live attachment's snapshot named its run: bind the queue to it, and if it is not the run the queue was
+    /// typed for, end that queue (R-A70GF, see "Prompts and the queue").
+    ///
+    /// The first snapshot applied only establishes the run ([`DirectAgentView::output`]): whatever waits by then was
+    /// typed for it. After that, a different run, or `Unknown` on either side, is a replacement, since only a positive
+    /// match ([`FailedRun::check`]) shows the prompts would reach the run they were typed for; the transcript is no
+    /// evidence either way. What the old run left goes with the queue, oldest first, and the note names the first: a
+    /// prompt an earlier reattach settled as unknown and the next draw has not put back yet, then a cut-off prompt the
+    /// new snapshot shows neither delivered nor held. Handed back to the editor, either would get a note inviting the
+    /// user to send it again without saying a different run would take it. One cut off before a dispatched `/clear`
+    /// keeps its own uncertain note instead ([`DirectAgentView::settle_stale`]). Runs before `settle_stale`, which then
+    /// finds nothing of the old run to settle.
+    ///
+    /// Nothing checks the run again when a prompt goes out: [`DirectAgentView::flush`] sends only on a live attachment,
+    /// which went live through here, and input on an attachment reaches only the run its snapshot named (R-6A50T).
+    /// Anything that lets a queue outlive its attachment's run has to keep that true.
+    fn bind_run(&mut self) {
+        let Some(run) = self.attached_run.take() else {
+            return;
+        };
+        let same = self
+            .run
+            .replace(run)
+            .is_some_and(|before| before.check(Some(run)).is_ok());
+        if same {
+            return;
+        }
+        let restore = self.restore.take();
+        let sending = self
+            .sending
+            .take_if(|sending| sending.stale && !sending.before_clear)
+            .filter(|sending| !self.reached_the_supervisor(&sending.text))
+            .map(|sending| sending.text);
+        let first = restore
+            .or(sending)
+            .or_else(|| self.queued.front().map(|queued| queued.text.clone()));
+        self.queued.clear();
+        if let Some(text) = first {
+            self.unsent = Some(Unsent::Replaced(text));
+        }
     }
 
     /// The agent takes no more prompts (it exited, or its run failed or lost its session: [`DirectAgentView::closed`]),
@@ -1319,6 +1397,7 @@ impl DirectAgentView {
     /// The attachment is live: the reconnect card goes, and a restart's fault count is forgotten once it stays live.
     fn went_live(&mut self, cx: &mut Context<Self>) {
         self.live = true;
+        self.bind_run();
         self.settle_stale();
         self.recovery = None;
         self.recovery_held = false;
@@ -3590,6 +3669,9 @@ impl DirectAgentView {
                     .host(&HostText::from_host(first_line(text))),
                 Unsent::Dropped(closed, text) => sentence
                     .text(closed.unsent())
+                    .host(&HostText::from_host(first_line(text))),
+                Unsent::Replaced(text) => sentence
+                    .text(REPLACED_UNSENT_TEXT)
                     .host(&HostText::from_host(first_line(text))),
             };
             rows.push(

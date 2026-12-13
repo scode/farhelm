@@ -2,6 +2,7 @@
   "snapshot": {
     "meta": {},
     "phase": "starting",
+    "run": "unknown",
     "t": "snapshot",
     "transcript": [
       {

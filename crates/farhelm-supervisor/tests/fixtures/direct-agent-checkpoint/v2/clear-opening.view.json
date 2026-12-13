@@ -32,6 +32,7 @@
       ]
     },
     "phase": "ready",
+    "run": "unknown",
     "t": "snapshot",
     "transcript": [
       {

@@ -437,7 +437,9 @@ fn header(format: u16) -> Vec<u8> {
 /// it; one that shows state the blob already held, as `queued_prompts`
 /// shows the held prompts and `phase` (protocol 99) the driver's phase and
 /// the run's error, is added to the view by hand, and the blob stays as it
-/// is; likewise a field `CoreStatus` gains that is derived from the restored
+/// is; `run` (protocol 105) reads `unknown` there, since a core restored
+/// here never saw its host's tag, which the checkpoint does not hold;
+/// likewise a field `CoreStatus` gains that is derived from the restored
 /// state is added to the view's `status` string by hand); the blob this
 /// build writes for each fixture is in format 2 and has the same body as the
 /// golden outside [`STREAM_TYPED`]; the directory holds exactly the
@@ -856,7 +858,7 @@ fn unreadable_events_become_one_notice_and_the_rest_are_kept() {
     let mut body = body_of(&encode(mid_turn_core().checkpoint_body()));
     // A snapshot that is valid on its own, so that it is the transcript's
     // rule against snapshots that turns it into a notice, not a decode error.
-    let snapshot = json!({ "t": "snapshot", "phase": "starting", "meta": {} });
+    let snapshot = json!({ "t": "snapshot", "phase": "starting", "run": "unknown", "meta": {} });
     let decoded: DirectAgentOutput =
         serde_json::from_value(snapshot.clone()).expect("the snapshot decodes on its own");
     decoded

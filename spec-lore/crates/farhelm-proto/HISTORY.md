@@ -139,3 +139,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   which only its detail had said; no change of meaning; source: R-MG4R6's as directed by the landing monitor's answer on
   the maintainer's behalf, 2026-12-11, and R-6A50T's from the spec-compliance review that followed it in the
   `acp-agent-ready-cue` plan
+- 2026-12-12 (R-6A50T, R-BHMV9): protocol 105 adds a required `run` to the direct-agent catch-up snapshot, the same
+  identity a direct Error carries as its failed run, or `unknown`, which matches no run. The desktop app binds the
+  prompts waiting in it to that run and drops them, with a warning, when a snapshot names another run or none, so the
+  field is required rather than additive: a peer that ignored it would send the waiting prompts to whichever run
+  answered. R-6A50T also now says input on an attachment reaches only the run its snapshot named. The agent host's
+  protocol and the supervisor's checkpoint formats are unchanged; source: PR 2 of the `queued-prompt-delivery` plan

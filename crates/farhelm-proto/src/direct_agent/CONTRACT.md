@@ -1,6 +1,6 @@
 +++
 summary = "Direct-agent stream format: how a directly integrated agent's session reaches its viewer as protocol-neutral events and what the viewer sends back; 't'-tagged JSON in both directions, decode bounds, the prompt size bound, attachments as host paths."
-depends = ["crates/farhelm-proto/src/grid"]
+depends = ["crates/farhelm-proto", "crates/farhelm-proto/src/grid"]
 implements = ["checkouts","direct-agents","security","session-view"]
 
 [[owns]]
@@ -28,12 +28,13 @@ than a grid is R-HJEGZ.
   open a fresh conversation (R-BWGME). It carries nothing and names no way of starting a conversation.
 - R-W3HK1: Each message is one `t`-tagged JSON object in one data frame, in both directions; the format follows the
   protocol version, like the grid's (R-D8EV6).
-- R-6A50T: An attach's catch-up is one snapshot of the session's phase, state and most recent transcript, then live
-  events with nothing replayed between; a snapshot never nests another or a phase change, which is live only; held
-  prompts appear in it until sent or discarded (reattach on discard in detail), a prompt's `UserPrompt` comes when it
-  goes to the agent and is directly followed by its turn's `TurnStarted`, a prompt the step that makes the agent ready
-  sends comes with its `TurnStarted` before the move to ready, and a load's replayed prompts come while starting with no
-  turn (detail).
+- R-6A50T: An attach's catch-up is one snapshot of the session's run (the same across reattachments, a supervisor
+  restart included, and another for any replacement; `unknown` matches none; input sent on the attachment reaches only
+  that run), phase, state and most recent transcript, then live events with nothing replayed between; a snapshot never
+  nests another or a phase change, which is live only; held prompts appear in it until sent or discarded (reattach on
+  discard in detail), a prompt's `UserPrompt` comes when it goes to the agent and is directly followed by its turn's
+  `TurnStarted`, a prompt the step that makes the agent ready sends comes with its `TurnStarted` before the move to
+  ready, and a load's replayed prompts come while starting with no turn (detail).
 
 **Decoding and bounds**
 
@@ -102,11 +103,16 @@ test:crates/farhelm-proto/src/direct_agent/tests.rs::unknown_fields_are_tolerate
 
 ### R-6A50T: The catch-up snapshot
 
-The snapshot holds the session's phase (R-MG4R6), the advertised modes and choices, the plan, the turn in progress,
-every pending permission request, the prompts the supervisor still holds, and the most recent transcript that fits, with
-a flag when earlier events were dropped. It holds these within the output bound (R-7KWMV); what gives way first is the
-supervisor's (R-ZE9PQ). The phase is required: a viewer has no safe default for it. Every other event but a phase change
-can appear in its transcript, so a viewer renders replayed and live events alike.
+The snapshot identifies the run across reattachments and distinguishes a replacement even without transcript history.
+The run is the same value a direct Error carries as its failed run (R-399SH), or `unknown` when the supervisor cannot
+name it, which a receiver never takes for the same run as anything, another `unknown` included. Input sent on an
+attachment reaches only the run its snapshot named: the supervisor ends an attachment whose runtime re-adopts a host or
+is replaced, so a viewer that matched the run at attach need not check it again for each send. It holds the session's
+phase (R-MG4R6), the advertised modes and choices, the plan, the turn in progress, every pending permission request, the
+prompts the supervisor still holds, and the most recent transcript that fits, with a flag when earlier events were
+dropped. It holds these within the output bound (R-7KWMV); what gives way first is the supervisor's (R-ZE9PQ). The phase
+is required: a viewer has no safe default for it. Every other event but a phase change can appear in its transcript, so
+a viewer renders replayed and live events alike.
 
 A phase change is live only. It tells a viewer that the phase changed since the snapshot or the change before it; in a
 transcript, replayed after the snapshot's own phase, it would set a stale one. A snapshot whose transcript holds one is
@@ -134,7 +140,9 @@ test:crates/farhelm-proto/src/direct_agent/tests.rs::the_phase_is_pinned_and_req
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_replayed_prompt_while_starting_does_not_hold_the_queue,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_launch_turn_before_ready_holds_the_queue_until_it_ends,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ready_cue_shows_after_a_loads_replay
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ready_cue_shows_after_a_loads_replay,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::the_snapshot_run_is_pinned_and_required,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_snapshot_names_its_run_through_reattaches_and_a_new_one_after_restart
 
 ### R-77XBE: Hardened decode
 

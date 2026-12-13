@@ -261,7 +261,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// remembered launcher defaults never travel here: the helm resolves them
 /// into a concrete launch bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_104` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_105` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -272,7 +272,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 104;
+pub const PROTOCOL_VERSION: u32 = 105;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -3316,6 +3316,11 @@ pub struct BulkReplace {
 /// On a request, `None` requests no run check (R-399SH). An action bound
 /// to a direct Error missing its evidence sends `Some(Unknown)` instead,
 /// so a lost identity can never turn into permission to stop any run.
+///
+/// The same identity names the run every direct-agent snapshot shows
+/// (`DirectAgentSnapshot::run`, protocol 105), failed or not, so a viewer
+/// can tell a reattachment from a replacement. Either way only
+/// [`FailedRun::check`]'s positive match counts as the same run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
 pub enum FailedRun {
@@ -6950,6 +6955,8 @@ mod tests {
     /// ignore it and close a tab the user never agreed to stop.
     /// Version 104 binds actions on a direct Error to that launch. An
     /// older supervisor could stop a replacement or seal its environment.
+    /// Version 105 adds the run a direct-agent snapshot shows, required, so a
+    /// viewer never sends prompts typed for one run to its replacement.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -6960,8 +6967,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_104() {
-        assert_eq!(PROTOCOL_VERSION, 104);
+    fn protocol_version_is_pinned_at_105() {
+        assert_eq!(PROTOCOL_VERSION, 105);
     }
 
     /// Discovery is a read-only relay with a fixed reply tag and only the fields needed to choose

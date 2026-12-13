@@ -1566,11 +1566,18 @@ impl Core {
     /// the current one; the attach takes it after bringing the viewers up
     /// to date (`sync_viewers`), so the told phase is the same and only a
     /// later change comes as a `PhaseChanged`.
+    ///
+    /// Its run is the one this core was adopted from, which a served core
+    /// always has (the adoption sets it before publishing the core). A core
+    /// without one reports `Unknown`, which matches no run (R-6A50T), so a
+    /// missing identity can never pass for the run a viewer's waiting
+    /// prompts were typed for (R-A70GF).
     pub(crate) fn snapshot(&self) -> DirectAgentOutput {
         let view = self.driver.view();
         snapshot(
             DirectAgentSnapshot {
                 phase: self.direct_agent_phase(),
+                run: self.run_id.unwrap_or(FailedRun::Unknown),
                 meta: view.meta,
                 plan: view.plan,
                 turn: view.turn,

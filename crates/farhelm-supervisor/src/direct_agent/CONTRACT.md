@@ -211,11 +211,11 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 **Viewers and other agents**
 
 - R-ZE9PQ: An attach is served by the runtime: one snapshot, `ReplayComplete`, then live events; one it cannot serve yet
-  is refused before it takes anything over; a viewer whose transcript is replaced or whose supervisor discards queued
-  prompts for `/clear` is detached to attach again (detail); the snapshot carries the agent's phase, whose changes are
-  live events never checkpointed, each told ahead of its step's events except the move to ready, told after its own
-  step's events and before any later step's; a step that detaches the viewers leaves its change to their next snapshot
-  (detail).
+  is refused before it takes anything over; a viewer whose runtime re-adopts its host or is replaced by a Restart, whose
+  transcript is replaced, or whose supervisor discards queued prompts for `/clear` is detached to attach again (detail);
+  the snapshot carries the agent's phase, whose changes are live events never checkpointed, each told ahead of its
+  step's events except the move to ready, told after its own step's events and before any later step's; a step that
+  detaches the viewers leaves its change to their next snapshot (detail).
 - R-HCKBW: The supervisor holds the attachments lock from checking ownership through delivering the viewer's input. A
   refusal by the runtime keeps the attachment and warns that viewer (later refusals past a small backlog are dropped,
   R-1RGP7). A message that is not direct-agent input ends the attachment. A cancel acts on the turn open when the
@@ -641,10 +641,11 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversati
 The snapshot and the live events after it are taken together, so nothing falls between them. A viewer that falls more
 than the runtime's backlog behind, whose runtime re-adopts its host, whose transcript a `session/load` replay or a
 conversation clear (R-BWGME) replaces, or whose supervisor discards a nonempty queue for that clear, is detached and
-attaches again for a fresh snapshot. An attach to a session whose agent host has ended, or that no runtime here drives,
-is refused as not found, with the way out, like an attach to a missing terminal; one the runtime cannot serve yet is
-refused as unavailable, to retry. The agent exiting ends no attachment. Takeover, pause and stall work as for a
-terminal's attachment (R-CQ5K5).
+attaches again for a fresh snapshot. A Restart detaches the viewers before it closes the runtime they watch, so no
+attachment outlives the run its snapshot named (R-6A50T). An attach to a session whose agent host has ended, or that no
+runtime here drives, is refused as not found, with the way out, like an attach to a missing terminal; one the runtime
+cannot serve yet is refused as unavailable, to retry. The agent exiting ends no attachment. Takeover, pause and stall
+work as for a terminal's attachment (R-CQ5K5).
 
 The snapshot carries where the agent's protocol session stands (R-MG4R6's phase): starting until the session opens and
 its startup configuration steps finish (a model or effort the agent refuses or does not offer is a warning, not a

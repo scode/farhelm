@@ -1168,6 +1168,12 @@ retired: R-0TFT7
   The whole-stack spec review later merged that promise and the approved early-interrupt sentence into one sentence
   ("Escape cancels the running turn, and can interrupt a turn even before it appears"), with no change of meaning.
   Source: the approved `queued-prompt-delivery` plan.
+- 2026-12-12 (R-ATSYP): the maintainer approved, word for word, that prompts and attachments waiting in the app belong
+  to one run, survive an ordinary reconnect to that run, and are never sent to another run that replaces it, with a
+  warning. A Restart before a direct agent finished starting left the app's queue in place, and the replacement's
+  catch-up, whose transcript need not show the Restart separator, let it go to the new run, possibly another
+  conversation with other permissions. The direct-agent snapshot now names its run (protocol 105) so the app can tell
+  the two apart. Source: the approved `queued-prompt-delivery` plan.
 - 2026-12-11 (R-0G9ZE, R-4YZGR, R-EKYNT, R-VPWKV, R-EM332): OpenCode 2.5.1 refused `--model` on interactive launches.
   The maintainer approved supplying a chosen model through `OPENCODE_CONFIG_CONTENT` after any wrapper, with a fixed
   shell command that preserves literal arguments. Replacing an inherited setting could discard explicit denials, so a

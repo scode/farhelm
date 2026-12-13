@@ -257,9 +257,15 @@ or a [Restart that could not continue the
 conversation](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session)), the agent takes no prompts,
 and a line in place of the prompt editor says so until you restart the session.
 
-If the agent ends, cannot be set up, or loses its connection to Farhelm before your queued prompts went out, they are
-dropped, and a note names the first one that was never sent. A prompt queued at the agent that it can never take is
-dropped with a warning in the transcript.
+If the agent ends, cannot be set up, or stops talking to Farhelm (not just a reconnect) before your queued prompts
+went out, they are dropped, and a note names the first one that was never sent. A prompt queued at the agent that it
+can never take is dropped with a warning in the transcript.
+
+Prompts queued in the app, and the files attached to them, are for the run of the agent you typed them for. When the
+session reconnects to that same run, they still go out as usual. If the session comes back with a new run instead,
+for example because the agent was restarted, Farhelm never sends them to it: they are dropped, and a note says the
+agent restarted and names the first one. That includes a prompt that was on its way when the connection dropped and
+that the new run never got. Your draft and the files attached to it stay in the editor.
 
 If the session reconnects and Farhelm can't tell whether the agent got a prompt or the host is holding it, you
 decide whether to send it again. Farhelm never resends it on its own. While the agent still takes prompts, Farhelm

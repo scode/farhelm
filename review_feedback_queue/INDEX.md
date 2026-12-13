@@ -85,9 +85,6 @@ consequences.
 - [`trailing-startup-queue-unmount.md`](trailing-startup-queue-unmount.md) — Switching sessions before the agent is
   ready can silently lose prompts you submitted.
 
-- [`trailing-startup-queue-retarget.md`](trailing-startup-queue-retarget.md) — Restart with can send queued prompts and
-  files to a different conversation under changed permissions.
-
 - [`trailing-slash-tab-clear.md`](trailing-slash-tab-clear.md) — Tab completion of an agent command ending in whitespace
   can turn it into a clear that discards queued work.
 

@@ -42,6 +42,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::FailedRun;
+
 /// The largest output message: the helm's outbound frame bound (R-4DZA6), shared with the grid.
 pub const DIRECT_AGENT_MAX_OUTPUT_MESSAGE: usize = crate::grid::GRID_MAX_MESSAGE;
 
@@ -232,6 +234,14 @@ pub struct DirectAgentSnapshot {
     /// Where the agent's protocol session stands as of this snapshot. Required: a viewer has no safe default to
     /// assume, since `Ready` would offer a prompt box an agent cannot take and `Starting` would never end.
     pub phase: DirectAgentPhase,
+    /// Which agent run this snapshot shows (R-6A50T): the opaque identity a direct Error also carries, taken from the
+    /// agent host the supervisor adopted. It stays the same across reattachments to one run, a supervisor restart
+    /// included, and differs for any other run, a Restart's replacement included, whatever the transcript still shows:
+    /// a carried transcript, a `session/load` replay or a trim can each hide the Restart separator. A viewer binds
+    /// prompts waiting locally to the run they were typed for and sends them to no other (R-A70GF). `Unknown` means
+    /// the supervisor cannot say, and a viewer never takes it for the same run as anything. Required, like the phase:
+    /// a peer that ignored it would deliver those prompts to whichever run answered.
+    pub run: FailedRun,
     /// The session's advertised modes, configuration options and commands.
     pub meta: SessionMeta,
     /// The agent's current plan, empty when it has none.

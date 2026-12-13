@@ -4905,6 +4905,7 @@ fn attach_direct(window: &mut Window<'_>, agents: &OpenedAgents, index: usize) {
         agent.output(farhelm_proto::direct_agent::DirectAgentOutput::Snapshot(
             farhelm_proto::direct_agent::DirectAgentSnapshot {
                 phase: farhelm_proto::direct_agent::DirectAgentPhase::Ready,
+                run: farhelm_proto::FailedRun::Id([1; 16]),
                 meta: farhelm_proto::direct_agent::SessionMeta::default(),
                 plan: Vec::new(),
                 turn: None,

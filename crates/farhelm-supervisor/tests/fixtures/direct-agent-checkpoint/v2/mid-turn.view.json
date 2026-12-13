@@ -62,6 +62,7 @@
         "text": "then run the tests"
       }
     ],
+    "run": "unknown",
     "t": "snapshot",
     "transcript": [
       {

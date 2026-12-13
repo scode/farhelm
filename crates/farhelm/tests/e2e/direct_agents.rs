@@ -38,8 +38,8 @@ use farhelm_proto::direct_agent::{
     ToolOutcome,
 };
 use farhelm_proto::{
-    AgentKind, DetachCode, LaunchHarness, LaunchPermission, LaunchSelection, RestartOffer,
-    SessionLaunch, StreamKind,
+    AgentKind, DetachCode, FailedRun, LaunchHarness, LaunchPermission, LaunchSelection,
+    RestartOffer, SessionLaunch, StreamKind,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -398,6 +398,14 @@ impl DirectViewer {
     ) -> Vec<farhelm_proto::direct_agent::PermissionRequest> {
         match self.on(channel).first() {
             Some(DirectAgentOutput::Snapshot(snapshot)) => snapshot.pending_permissions.clone(),
+            other => panic!("an attach starts with a snapshot, not {other:?}"),
+        }
+    }
+
+    /// The run `channel`'s catch-up snapshot names.
+    fn run_at_attach(&self, channel: u32) -> FailedRun {
+        match self.on(channel).first() {
+            Some(DirectAgentOutput::Snapshot(snapshot)) => snapshot.run,
             other => panic!("an attach starts with a snapshot, not {other:?}"),
         }
     }
@@ -1348,6 +1356,61 @@ async fn restart_resumes_with_session_resume_keeping_the_carried_transcript() {
     assert_eq!(now.len(), 1, "{now:?}");
     assert_ne!(now, first_agents, "the agent runs in a new process");
     assert_eq!(agent_sockets(h.state.path()).len(), 1, "the old host ended");
+}
+
+/// Spec (R-6A50T, R-A70GF): every catch-up snapshot names the agent run it
+/// shows. A second viewer's attach and an attach after a supervisor restart
+/// name the same run as the first; after a Restart the snapshot names a
+/// different one, though its transcript still carries the earlier run's.
+///
+/// Why: the desktop app keeps prompts typed while the agent starts or
+/// works in a local queue and sends them only to the run they were typed
+/// for. The run in the snapshot is the only thing that tells it an
+/// ordinary reconnect (keep the queue, send it) from a replacement (warn,
+/// send nothing). The transcript cannot: a carried transcript, a load
+/// replay or a trim can each hide the Restart separator. An identity that
+/// changed on a supervisor restart would drop queues for no reason, and one
+/// that stayed the same across Restart would send them into the new run.
+#[farhelm_testtrace::test]
+async fn a_snapshot_names_its_run_through_reattaches_and_a_new_one_after_restart() {
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    let session = create(&h, &fake, fake.launch(&[]), "text first-run").await;
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+
+    let mut viewer = DirectViewer::connect(&h.sup).await;
+    viewer.attach(&session.id, 2).await;
+    let first = viewer.run_at_attach(2);
+    assert!(matches!(first, FailedRun::Id(_)), "{first:?}");
+    let mut again = DirectViewer::connect(&h.sup).await;
+    again.attach(&session.id, 3).await;
+    assert_eq!(
+        again.run_at_attach(3),
+        first,
+        "a reattach shows the same run"
+    );
+    drop((viewer, again));
+
+    let h = restart(h).await;
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+    let mut viewer = DirectViewer::connect(&h.sup).await;
+    viewer.attach(&session.id, 4).await;
+    assert_eq!(
+        viewer.run_at_attach(4),
+        first,
+        "a supervisor restart keeps the run"
+    );
+    drop(viewer);
+
+    let viewer = restart_and_attach(&h, &session).await;
+    let replacement = viewer.run_at_attach(5);
+    assert!(
+        viewer.text(5).contains("first-run"),
+        "premise: the replacement carries the first run's transcript: {}",
+        viewer.text(5)
+    );
+    assert!(matches!(replacement, FailedRun::Id(_)), "{replacement:?}");
+    assert_ne!(replacement, first, "a Restart's run is another run");
 }
 
 /// Spec (R-TK73X): when the agent does not advertise `session/resume`,

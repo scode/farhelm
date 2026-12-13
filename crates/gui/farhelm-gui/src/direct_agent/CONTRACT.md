@@ -17,7 +17,7 @@ reason = "Nine rules cover the set, stream, escaping, queue, transcript defaults
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "Nine summaries come to about 3.6 KB. R-F20D9 needs the transcript defaults, when `● ready` and the ready row show, which run's checkout notices hide and how to explain a closed surface (R-0HQSX). R-A70GF and R-P8XKC need the exceptions for a send outstanding at /clear and a menu choice the user can no longer see."
+reason = "Nine summaries come to about 3.9 KB. R-F20D9 needs the transcript defaults, when `● ready` and the ready row show, which run's checkout notices hide and how to explain a closed surface (R-0HQSX). R-A70GF and R-P8XKC need the exceptions for a send outstanding at /clear and a menu choice the user can no longer see, and R-A70GF also which run waiting prompts belong to and what counts as its replacement."
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -43,8 +43,10 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   and the session's tunnels.
 - R-A70GF: No prompt is ever resent. One cut off by a reattach is settled against the next snapshot and handed back in
   an empty editor or named in a note beside a draft when that shows it neither sent nor held, except that a send
-  outstanding at `/clear` dispatch is always named as uncertain in that case. Prompts left when the agent ends, fails to
-  set up or loses its connection are dropped, the first one named (gaps in detail).
+  outstanding at `/clear` dispatch is always named as uncertain in that case, and one a replacement run's snapshot shows
+  neither sent nor held is dropped. Waiting prompts belong to one run: prompts left when another run, or a snapshot that
+  cannot name its run, replaces it (even with no Restart separator shown), or when the agent ends, fails to set up or
+  loses its protocol session, are dropped, the first one named (gaps in detail).
 - R-48NJ4: Each attachment's catch-up starts with its one snapshot; a breach is a protocol fault the surface restarts on
   the terminal's fault ladder, ending on a red "Agent stream error" band.
 - R-67S0N: Every string the agent or host supplied reaches the screen and the accessibility tree only through the
@@ -104,10 +106,16 @@ editor with a note, or names it in the note when the editor holds a draft, and t
 again. An outstanding send predating a dispatched `/clear` could itself have been discarded. When neither sent nor held
 in the snapshot, name it in the uncertainty note even for an empty editor and leave the draft alone.
 
-A prompt still waiting when the agent ends, when its protocol session fails to set up, or when Farhelm loses its
-connection to it is dropped, and the note names the first one that never went; a prompt cut off by a reattach is first
-settled against the snapshot, so one the snapshot shows delivered is never named, and one it does not is dropped, not
-handed back.
+Waiting prompts and their attachments belong to one run, the run the first snapshot the surface applies names.
+Reattaching to that run keeps them eligible. A replacement drops the previous run's waiting prompts with a warning, even
+if history lacks a Restart separator: a snapshot naming another run, or unable to name its run, is a replacement, since
+only a positive match shows the prompts would reach the run they were typed for. A prompt cut off by that reattach that
+the replacement's snapshot shows neither sent nor held goes with them and is named first, rather than handed back with a
+note that would not say a different run would take it; so does one an earlier reattach settled as unsent that is not
+back in the editor yet. One predating a dispatched `/clear` keeps its uncertainty note. A prompt still waiting when the
+agent ends, fails to set up or loses its protocol session is likewise dropped, and the note names the first one that
+never went; a prompt cut off by a reattach is first settled against the snapshot, so one the snapshot shows delivered is
+never named, and one it does not is dropped, not handed back.
 
 Accepted gap: a prompt the supervisor refuses comes back only as a warning that does not name it, so it shows `sending…`
 and the local queue behind it waits until the next reattach's snapshot settles it; it is never resent (R-PXT0D).
@@ -115,6 +123,12 @@ and the local queue behind it waits until the next reattach's snapshot settles i
 Accepted gap: a lost prompt whose text equals the last prompt the agent did get reads as delivered.
 
 enforced_by: test:tests.rs::a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent,
+test:tests.rs::a_replacement_run_drops_the_waiting_queue_with_a_note_even_without_a_separator,
+test:tests.rs::a_replacement_run_drops_a_cut_off_prompt_rather_than_putting_it_back,
+test:tests.rs::a_replacement_run_drops_a_prompt_still_waiting_to_be_put_back,
+test:tests.rs::a_closed_replacement_names_the_queue_as_left_by_the_restart,
+test:tests.rs::an_unknown_run_is_never_taken_for_the_queues_run,
+test:tests.rs::a_reattach_to_the_same_run_keeps_and_sends_the_queue,
 test:tests.rs::clear_keeps_the_send_gate_until_the_snapshot_settles_it,
 test:tests.rs::clear_leaves_a_missing_send_out_of_an_empty_editor,
 test:tests.rs::a_prompt_delivered_while_away_is_not_put_back,
