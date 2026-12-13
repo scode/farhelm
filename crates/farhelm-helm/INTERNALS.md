@@ -69,7 +69,8 @@ enforced_by: review
 
 ### R-ZAP99: Bound before accepting
 
-The accepted form is reserved for the commands R-JC44E names.
+The accepted form is reserved for the commands R-JC44E names, including background Podman probe refreshes
+(`POST /api/hosts/{id}/podman-probe`, R-EKE6Y).
 
 enforced_by: review
 

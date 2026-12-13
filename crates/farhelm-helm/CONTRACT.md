@@ -101,8 +101,9 @@ requests, the store and so on) has its own contract.
 
 - R-MBRDM: A host timeout is an ordinary reply ("the host timed out"); supervisor links stay fallible and visible to the
   user, but never leak into the UI channel transport.
-- R-JC44E: Commands that can normally outlast the host-wait bound use the accepted form (provisioning, host update,
-  recipe builds, environment session creates); every other command bounds its host wait.
+- R-JC44E: Only provisioning, host update, recipe builds, environment session creates and Podman probe refreshes use the
+  accepted form; every other command bounds its host wait, including environment lifecycle and Delete (R-BN33Z,
+  R-6EA17), which carry on after a bounded reply.
 - R-FECK4: An ordered command waits only for preceding ordered commands' bounded replies.
 - R-2SENP: "Accepted" settles the transport watchdog; it does not mean the work succeeded.
 
@@ -232,8 +233,12 @@ test:crates/farhelm-helm/src/ui_channel_tests.rs::the_reply_bound_answers_a_slow
 
 ### R-JC44E: Which commands answer "accepted"
 
-The accepted form is for a command whose normal duration can exceed the host-wait bound: provisioning, host update,
-recipe builds, and sandbox and container (environment) session creates, which take minutes.
+The accepted form is for commands that admit background work or whose normal duration can exceed the host-wait bound:
+provisioning, host update, recipe builds, sandbox and container (environment) session creates, and Podman probe
+refreshes (`POST /api/hosts/{id}/podman-probe`, R-EKE6Y), a request that only schedules a background check. Environment
+Suspend, Resume and Stop and suspend (R-BN33Z), environment Delete and its retry (R-6EA17), leftover cleanup and Delete
+(R-7XK88, R-A7P8K) and recipe Delete (R-4PAYJ) also carry on in the background, but answer with a bounded reply, which
+the maintainer prefers (R-6EA17).
 
 enforced_by:
 test:crates/farhelm-helm/src/ui_channel_tests.rs::launcher_routes_answer_within_the_bound_when_the_host_never_answers,

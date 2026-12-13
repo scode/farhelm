@@ -22,8 +22,8 @@ refreshed, and the reconnection trail in the helm's log. The registry's tables l
 - R-S5F87: Identity writes carry the configuration the attempt was dialed under and are refused if the row does not
   match it when they commit.
 - R-K7PC6: A cache write refused because the connection's identity is not the row's any more also ends that connection.
-- R-0VR9F: The ensure-hosts JSON5 file is applied once at startup through the REST add path; outside tests only the
-  desktop app's agent builds set it.
+- R-0VR9F: The ensure-hosts JSON5 file is applied once at startup in one batch transaction
+  (`HelmStore::ensure_ssh_hosts`), before serving begins; outside tests only the desktop app's agent builds set it.
 - R-74XK6: Remove tears the host's actor down by the ID it just committed, without a registry read that could fail.
 - R-QG53M: The local dial failure names the socket and no remedy; the helm adds no hand-start command for its own
   machine.
@@ -57,8 +57,9 @@ refreshed, and the reconnection trail in the helm's log. The registry's tables l
 
 - R-542A7: Active retries wait 1, 2, 4, 8, 15 and 30 seconds after an immediate attempt; then background re-probes run
   every 45 seconds, forever.
-- R-DG7E9: A re-probe is a single attempt that keeps the host's current state; a fresh active window comes only at
-  startup, after losing a live connection, or on resolving a freeze.
+- R-DG7E9: A re-probe is a single attempt that keeps the host's current state; a fresh active window comes only where
+  something changed: startup, losing a live connection, resolving a freeze, host edits (R-H7FQC), provisioning attach,
+  retrying a retired actor (R-2K0SM), an environment Resume, or a hold released with a fresh retry (R-TYBE0).
 - R-8G6T1: Version-skewed entries are re-probed on the 45-second cadence, so an upgraded host resurfaces by itself.
 - R-Y54PP: Identity-mismatch, duplicate, ownership refusal and sign-in needed are never re-probed on a timer; they wait
   for a user action.
@@ -177,8 +178,9 @@ enforced_by: test:crates/farhelm-helm/src/manager.rs::a_refresh_under_a_supersed
 ### R-0VR9F: The ensure-hosts file
 
 The file (`HelmArgs::ensure_hosts`) lists hosts guaranteed to be registered. Outside tests, only the desktop app's agent
-builds set it, from `FARHELM_DESKTOP_AGENT_ENSURE_HOSTS`. It is applied through the same registration path as a REST
-add, before serving begins, and is never consulted again.
+builds set it, from `FARHELM_DESKTOP_AGENT_ENSURE_HOSTS`. `ensure::ingest` validates the file all-or-nothing (R-7W95T)
+and inserts missing rows in one startup batch transaction (`HelmStore::ensure_ssh_hosts`, R-408VG) before serving
+begins, and the file is never consulted again.
 
 enforced_by: test:crates/farhelm-helm/src/ensure.rs::a_fresh_file_registers_its_hosts_with_their_remote_fields, review
 
@@ -287,7 +289,11 @@ test:crates/farhelm-helm/src/manager.rs::a_returning_host_reconnects_on_the_repr
 ### R-DG7E9: Active window versus re-probe
 
 The two regimes are distinct rather than one repeating ladder. A fresh active window is granted only where something
-changed.
+changed: startup, losing a live connection, resolving a freeze, editing a host's connection fields (R-H7FQC),
+provisioning's attach after starting or restarting a supervisor, retrying a retired actor (R-2K0SM), a successful
+environment Resume, and releasing a hold that asks for a fresh retry: a failed removal or environment delete (R-TYBE0),
+a failed suspend or resume, a Tailscale SSH mode change, a retarget whose reconcile failed, and Tensorlake provisioning
+steps.
 
 Why: an entry unreachable overnight reads as unreachable instead of flickering into "connecting" every 45 seconds.
 

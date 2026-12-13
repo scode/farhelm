@@ -1090,9 +1090,9 @@ stops. Partial output could omit a volume whose files uninstall would delete. A 
 mounts. Uninstall refuses a mount unambiguously on or inside the lib directory and silently skips ambiguous, malformed
 or non-absolute lines. A nested mount with an ambiguous name can therefore go undetected.
 
-enforced_by: test:macos.rs::mount_guard_preserves_spaces_and_skips_ambiguous_lines,
-test:macos.rs::mount_guard_refuses_a_failed_read_before_parsing_partial_output,
-test:/crates/farhelm-helm/src/provisioning.rs::mac_uninstall_checks_mounts_at_inspection_and_removal
+enforced_by: test:crates/farhelm-helm/src/provisioning/macos.rs::mount_guard_preserves_spaces_and_skips_ambiguous_lines,
+test:crates/farhelm-helm/src/provisioning/macos.rs::mount_guard_refuses_a_failed_read_before_parsing_partial_output,
+test:crates/farhelm-helm/src/provisioning.rs::mac_uninstall_checks_mounts_at_inspection_and_removal
 
 ### R-XFTKT: The success notice comes from the client's plan
 
