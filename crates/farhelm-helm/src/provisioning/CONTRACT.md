@@ -344,8 +344,9 @@ rule here that starts "Beyond R-..." adds to that product rule.
   directory, then `/usr/local/bin:/usr/bin:/bin`.
 - R-VBZGK: A supervisor unit written by an earlier release keeps setting `FARHELM_TMUX` until its next setup or Update;
   the supervisor ignores it (known gap).
-- R-VN3V4: The unit uses `KillMode=process`, so restarting or stopping the supervisor never kills terminal hosts, agent
-  hosts and their sessions.
+- R-VN3V4: The unit uses `KillMode=process`, so restarting or stopping the supervisor preserves terminal hosts, agent
+  hosts and their sessions, except during Linux uninstall where removing the unit file and reloading systemd before
+  stopping intentionally ends them (R-69HF6, R-VFTYR).
 - R-JDFW5: The unit sets `TimeoutStopSec=90` explicitly, so the orderly stop keeps its grace on a user manager with a
   lowered default and the helm knows the number.
 - R-AHQVJ: The unit sets `UnsetEnvironment=FARHELM_SESSION_ID FARHELM_AGENT_ID FARHELM_TAB_ID`, so the kill sweep can
