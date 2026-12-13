@@ -396,10 +396,6 @@ consequences.
   session docs say a Linux file-manager copy pasted with Paste via file upload uploads its path as text; on Wayland it
   now uploads the file itself.
 
-- [`trailing-restart-always-resumes-text-stale.md`](trailing-restart-always-resumes-text-stale.md) — the CLI restart
-  rule (R-K9R36) and the agent CLI's --mode refusal still say every Restart resumes, which a Claude fresh start now
-  contradicts.
-
 - [`trailing-drift-runner-budget-too-short.md`](trailing-drift-runner-budget-too-short.md) — Maintainer tooling: the
   drift runner's fixed 720 s per case can kill a slow conversation-rotation or Codex base case before the test reports
   which step stalled.

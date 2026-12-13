@@ -345,11 +345,11 @@ enum AgentCmd {
         /// Exact session id from `farhelm agent sessions`.
         #[arg(long = "session")]
         session: String,
-        /// Removed: every restart resumes the session's own conversation. Kept,
-        /// hidden, only so an agent still following older instructions gets a
-        /// refusal saying so rather than clap's generic "unexpected argument"
-        /// (R-AZYTS). Its parser refuses every value, so a parsed command never
-        /// carries one.
+        /// Removed: Restart has a single mode, so there is nothing to choose.
+        /// Kept, hidden, only so an agent still following older instructions
+        /// gets a refusal saying so rather than clap's generic "unexpected
+        /// argument" (R-AZYTS). Its parser refuses every value, so a parsed
+        /// command never carries one.
         #[arg(
             long,
             hide = true,
@@ -877,14 +877,14 @@ fn parse_checkout_repo(value: &str) -> Result<String, String> {
 /// value it was given.
 ///
 /// Earlier releases required `--mode resume|fresh|fallback-template`, and
-/// agents in sessions started then may still type it. Restart now has one
-/// kind, so the message names what replaced the flag (nothing: drop it)
+/// agents in sessions started then may still type it. Restart now has a
+/// single mode, so the message names what replaced the flag (nothing: drop it)
 /// instead of letting clap call it an unknown argument.
 fn refuse_restart_mode(_value: &str) -> Result<String, String> {
     Err(
-        "farhelm agent restart no longer takes --mode: every restart resumes the \
-         session's own conversation, so drop --mode. A session whose sessions --json \
-         restart_offer is not resume cannot be restarted"
+        "farhelm agent restart no longer takes --mode: Restart has a single mode, \
+         so drop --mode. A session whose sessions --json restart_offer is not \
+         resume cannot be restarted"
             .to_string(),
     )
 }
