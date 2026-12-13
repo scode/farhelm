@@ -279,6 +279,12 @@ retired: R-CVE73
   post-policy list, and R-AVBFC stopped calling the startup reclaim the one start-up cleanup for terminal hosts. A
   review had found the list incomplete against those module specs; source: the maintainer's planning answer of
   2026-12-13 for the `spec-text-accuracy` plan (triage outcome `trailing-startup-sweep-approval-list-incomplete.md`).
+- 2026-12-13 (R-7NVTN): the maintainer confirmed keeping the two post-policy start-up cleanups (spare-claim and
+  build-artifact cleanup, and archived-checkout trash startup recovery) allowed and reworded R-7NVTN to drop the inexact
+  2026-10-20 date split: existing module-specified cleanups and locks stay allowed as examples, case-by-case approvals
+  stay listed without a cutoff date, and adding or widening any start-up sweep or inter-process lock still needs
+  approval for the specific case; exact dates stay in this history; source: maintainer review of the
+  `spec-text-accuracy` plan.
 
 ## Process cleanup
 
