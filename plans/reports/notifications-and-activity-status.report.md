@@ -149,3 +149,102 @@ end-to-end suites exercise beyond what the unit and route tests above cover.
   session list's spec now records that it relies on how hosts publish held-back activity, so a later change there brings
   this code up for review. That second fix changes what future reviews look at, so the review of the host's rules was
   rerun on the fixed stack and came back clean. Everything else it found is listed above.
+
+### Landing
+
+#### What landed with it
+
+This plan was the only one in its round. Since its stack was based, main gained two code changes:
+
+- the plan permission-request-integrity (#5354 to #5426), about how direct-agent sessions show and answer permission
+  requests;
+- the plan acp-failed-session-uninstall (#5437), which lets a failed Antigravity (ACP) session report that its agent has
+  ended, so Stop, Delete, Replace and Uninstall can treat it as ended.
+
+Main also gained documentation and TODO.md changes and plan bookkeeping.
+
+#5437 changed some of the same files as this plan: the helm's agent requests, its session listing and a test of its
+database, the protocol crate, the host's request handling, and the desktop's session list tests. The two changes edit
+different parts of them. #5437 added a flag to a failed session's status, and this plan never builds a failed status.
+This plan's new seen-mark time is a separate field of the listing row. The mark it now sends when you leave a session
+only fires for a running session. #5437's new desktop tests use only failed sessions, so they never see that mark. The
+permission-request plan changed what answering in a direct-agent session sends. It did not change what the helm counts
+as attention, which is what this plan's alert rules describe.
+
+An independent review read main's changes and this stack against each other and found no interaction. Main added no
+database schema step and no protocol version bump since the stack's base, so nothing needed renumbering.
+
+The rebase's only conflict was in the triage archive, where each side had appended its own entries; the landing kept
+both. Each PR's own patch is unchanged by the rebase.
+
+#### Fixes made at landing
+
+The spec-compliance review asked for six small text fixes. None changes behavior, so they were closed at landing without
+another review: the rule and routing checks were rerun on the touched files and found nothing new.
+
+- The "Read the session list" page still said a click in a session's terminal keeps its alert from being sent. Since the
+  fourth PR (#5436), a click counts only when the program in the terminal reads the mouse, or when the session is open
+  and waiting in the active window. For a blocked alert, where the session need not be waiting, the page promised too
+  much. The landing removed "or click" from that sentence in #5436. The page's other clause still covers clicks in an
+  open, waiting session.
+- The one-line summary of the rule on the shared seen record now says that no mark time is recorded while the session's
+  host is unreachable. This is the answer given to this plan's earlier block. The rule's detail already said so, but the
+  summary alone read as if every mark records a time.
+- Four code comments from the first PR (#5427) said a seen mark always records the helm's time, or mentioned "an older
+  helm", which cannot happen because the app only talks to the helm it ships with. They now say a mark records its time
+  only while the session's host is reachable.
+
+#### Review
+
+The cross-plan review and the spec-compliance review ran on the rebased stack. The spec-compliance review ran in three
+parts: the helm's rules, the host's and protocol's rules, and the desktop app's rules with the change as a whole. All
+three found every rule the plan edits matching its approved wording and the answer to the earlier block. No rule was
+violated. Their only requests were the six text fixes above.
+
+The reviewer of the desktop part lost part of its working context after it had made all its judgments. It did not
+re-read the rules afterwards, as the review's procedure asks, but it made no further judgments either. Its findings
+agree with the other two parts.
+
+#### Things the report should now say differently
+
+- The report says only the "Read the session list" page changed, in the first PR, and that its lines about clicking in a
+  session's terminal stay true. The landing also changed that page in the fourth PR (#5436), as described above.
+- The report lists, among optional wording leftovers, two comments that mention "an older helm". The landing fixed
+  those, and two more comments that said a seen mark always records the helm's time.
+
+#### Checks
+
+Main gained code since the stack was based, in some of the same files, so the combination was tested at landing. Runtime
+tests and clippy ran on the SSH test worker (arm64 Linux) on the rebased stack before the landing's text fixes. Each
+test run went through the test recorder with the pinned nextest, and the run IDs are the recorder's:
+
+- `cargo clippy --workspace --all-targets` and `cargo clippy -p farhelm --bins` (the shipped binary's feature set), both
+  without `-D warnings`: only the warning main already has (the helm's unused notification-settings save);
+- the helm's library tests, `cargo nextest run -p farhelm-helm --lib`: run `abaa013d`, 2126 passed;
+- the desktop's session list and session pane tests, `cargo nextest run -p farhelm-gui --lib` with a filter selecting
+  the tests whose names start with `session_list::` or `session_pane::`: run `165f5c86`, 868 passed;
+- the protocol crate's library tests, `cargo nextest run -p farhelm-proto --lib`: run `c6885d7e`, 363 passed;
+- the host's request-handler tests, `cargo nextest run -p farhelm-supervisor --lib` filtered to `service::handlers::`:
+  run `39051714`, 98 passed;
+- the end-to-end agent listing tests, which run `farhelm agent notify` through a real helm and host,
+  `cargo nextest run -p farhelm --test e2e -E 'test(/^agent_listing_real_stack::/)'`: run `dd6481fb`, 10 passed.
+
+The landing's fixes changed only comments, one rule summary and one docs sentence, so these runs still cover the merged
+code.
+
+Locally, on the rebased stack before the fixes, and again after them where noted:
+
+- `python3 -B scripts/spec-for check`: 0 errors and 238 warnings, the same as main. After the fixes, the touched files
+  raised no new warning, and the routing of the stack's rules was unchanged.
+- `cargo fmt --all -- --check`: clean, also after the fixes.
+- `dprint check` on the changed Markdown and JSON files, and on the part of the triage archive this stack appends:
+  clean, also after the fixes.
+- `python3 releasing/check-changelog.py format`: clean.
+- `python3 -B scripts/check-test-sleeps.py`: no unexplained test delays.
+- `python3 scripts/check-agents-md.py`: 0 errors.
+- the docs website build: clean, also after the fixes.
+
+Skipped: the full workspace battery, the desktop end-to-end smoke and the GUI golden screenshots. The targeted runs
+cover every area where the stack and main's changes meet: the helm, the protocol, the host's request handling and the
+desktop's session list. The desktop changes are to when a row counts as seen, not to how anything is drawn, and the
+golden scenes' rows carry no seen-mark time. Hosted CI runs only on demand and was not run.
