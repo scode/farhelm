@@ -31,7 +31,7 @@ reason = "two merged owners (focus coordinator, actions and keymap) with about 3
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "36 rule summaries come to 3.8 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "37 rule summaries come to 4.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Keyboard and focus
@@ -94,6 +94,8 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
 - R-52JBW: The capture slot never sees input-method text (known gap).
 - R-TWPXK: The terminal drops input-method commits while the capture slot is armed.
 - R-9ZHBH: Only the actions module installs GPUI's app-wide keystroke interceptor.
+- R-7H6BW: Inside a key binding's action, `focus::key_held` says whether the key-down behind it was a held repeat,
+  except in the action of a replayed held-back chord key, which reads the key-down before it (detail).
 
 ## Rules
 
@@ -332,8 +334,8 @@ where every other binding is.
 The list is for actions that ignore repeat wherever their binding wins. A key that ignores repeat for one owner and only
 in some states (a directly integrated agent's composer: Escape in an empty editor, Ctrl+C with nothing selected,
 R-DBDAA) is checked in that owner's hook instead, because listing Kit's action would drop its repeats in every text
-field (R-QG05J). An action that arrives without its key event asks `focus::key_held`, which reports the latest key-down
-recorded before any binding (R-WDPFA), until a click; a key-down listener reads `is_held` directly.
+field (R-QG05J). An action that arrives without its key event asks `focus::key_held` (R-7H6BW), which reports the latest
+key-down recorded before any binding (R-WDPFA), until a click; a key-down listener reads `is_held` directly.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/actions_tests.rs::a_held_session_shortcut_runs_once_and_again_after_a_release
@@ -425,3 +427,19 @@ actions module, so the key rules (key capture, physical-key rows, dropped repeat
 interceptor.
 
 enforced_by: lint:crates/gui/clippy.toml::gpui::App::intercept_keystrokes, check:scripts/check-gui-lints.py
+
+### R-7H6BW: A binding's action can ask whether its key was held
+
+GPUI hands a key binding's action no event, and runs it before any key listener could read the key-down (R-RP3S2), so an
+action that must not act on a held key's repeat reads `focus::key_held` instead. Inside a key binding's action it says
+whether the key-down that triggered it is a held repeat: the keystroke interceptor records every key-down's held flag
+before the key capture, a physical-key row or a binding acts on it (R-WDPFA), keys the capture consumes and repeats it
+swallows included.
+
+Outside a binding's action it means little. It is the latest key-down's flag until a click, which clears it (the
+interceptor never sees a release, so an action with no key behind it, after a held key was let go and before any other
+press or click, reads as held), and GPUI's replay of a held-back chord key never reaches the interceptor, so a replayed
+key's action reads the key-down before it.
+
+enforced_by: test:crates/gui/farhelm-gui/src/actions_tests.rs::a_binding_action_reads_whether_its_own_key_down_was_held,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_held_key_never_answers_across_a_click_and_a_fresh_press_does

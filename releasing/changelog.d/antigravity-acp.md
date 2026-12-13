@@ -207,6 +207,15 @@ the arrow keys leave the choice alone; Option and a choice's number still answer
 Caveat: a file counts once its upload finishes and it shows as a chip, so while it is still uploading Enter, `y`, `a`,
 `n` and the choice numbers still answer the question and the arrow keys still move its choice.
 
+Its fourth PR makes every keyboard answer to a permission question take a new keypress: holding a key down never answers,
+Option and a choice's number included, and a held arrow key no longer moves the highlighted choice. Before, a key held
+while you clicked a choice in the `/model` or `/effort` menu could answer a waiting question with its next repeat, such
+as Allow always for a held `a`.
+
+Caveat: on Linux, with an input method that types plain letters for you, `y`, `a`, `n` and the numbers now type into the
+editor rather than answer, because Farhelm cannot tell its repeats from new presses; Alt and a number, the arrow keys
+and Enter, and clicks still answer.
+
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.
 

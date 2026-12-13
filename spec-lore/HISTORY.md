@@ -1376,6 +1376,11 @@ retired: R-0TFT7
   Until then the desktop read an editor holding only finished attachments as empty, so Enter pressed to send a file
   answered a waiting request with its highlighted choice; source: maintainer approval at planning of the
   `permission-request-integrity` plan, PR 3
+- 2026-12-12 (R-N40W8): the maintainer approved saying that answering by keyboard requires a fresh keypress, including
+  for Alt plus a digit, and that holding a key never selects an answer. Until then a key held across a click that
+  emptied the editor (a `/model` choice picked while the filter letter was still down) could answer on its next
+  auto-repeat once the 400 ms guard had passed; source: maintainer approval at planning of the
+  `permission-request-integrity` plan, PR 4
 
 ## Agent CLI
 

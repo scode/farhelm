@@ -33,7 +33,8 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-N40W8: A pending permission request is pinned in an ask bar above the prompt editor, showing the exact command, path
   or diff untruncated and the agent's options, and a choice acts on the option the bar showed; single keys answer it
   only while the editor is empty (neither text nor completed attachments), after a 400 ms guard, and `Alt+1/2/3` answer
-  it with a draft.
+  it with a draft; answering by keyboard requires a fresh keypress, Alt with a digit included, and holding a key never
+  selects an answer.
 - R-ATSYP: Prompts typed while the agent is starting or working queue locally and are sent in order once it is ready or
   the turn ends, except that an agent that takes a prompt mid-turn (its harness part says which) gets each one typed
   while it works at once, in order, ending its open turn there (exception in detail). Prompts and attachments waiting in
@@ -157,6 +158,8 @@ the bar showed, never on a position the agent may since have reordered.
 For permission shortcuts and option navigation, an empty editor has neither text nor completed attachments. Alt plus a
 digit can still answer with either in the draft.
 
+Answering by keyboard requires a fresh keypress, including for Alt plus a digit. Holding a key never selects an answer.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ask_keys_wait_out_the_guard_and_a_draft_takes_only_alt_digits,
@@ -170,7 +173,8 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_pending_request_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_small_edit_to_a_large_file_is_asked_about_and_a_large_one_is_not,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::enter_queues_an_attachment_only_draft_rather_than_answering,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_attachment_makes_the_plain_answer_keys_type_and_alt_digits_answer,
-review
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_held_key_never_answers_across_a_click_and_a_fresh_press_does,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_input_method_commit_types_rather_than_answering, review
 
 ### R-ATSYP: The local prompt queue
 

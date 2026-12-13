@@ -118,10 +118,15 @@
 //! never read as an answer. Empty means no text and no completed attachment: a chip alone is a prompt, and Enter sends
 //! it (`DirectAgentView::has_draft`, R-N40W8). With a draft, Alt with a digit answers instead, and the bar's hints
 //! say which keys apply. Every key waits out a short guard after the request appears ([`ASK_GUARD`]), so a key the
-//! user was already pressing as it arrived types through into nothing rather than approving something unread. A key
-//! answers with the option ID the bar drew (R-N40W8), frozen when the request first showed. One scrolling box holds
-//! the complete title and, when the request is about a tool call, that call's locations and body. The answers stay
-//! visible.
+//! user was already pressing as it arrived types through into nothing rather than approving something unread. Past
+//! the guard only a fresh press answers: a held key's auto-repeat, Alt with a digit included, goes on to the editor
+//! as ordinary typing, a held Enter does nothing, and a held Up or Down leaves the highlighted answer where it is
+//! (R-N40W8, R-K1HWE). The guard alone did not cover a key held across something else that empties the editor, such
+//! as a click on a `/model` choice while the letter that filtered the menu is still down: the next repeat met an empty
+//! editor past the guard and answered. A plain letter or digit a Wayland input method commits is never marked held,
+//! so it never answers either and types instead (`DirectAgentView::key_down`). A key answers with the
+//! option ID the bar drew (R-N40W8), frozen when the request first showed. One scrolling box holds the complete title
+//! and, when the request is about a tool call, that call's locations and body. The answers stay visible.
 //!
 //! ## Attachments
 //!
@@ -1938,7 +1943,8 @@ impl DirectAgentView {
 
     /// Which drawn option `keystroke` answers with, if it answers at all: Alt with a digit at any time, the plain
     /// letters and digits only with no draft (neither text nor chips), and nothing while an input method composes or
-    /// before the guard.
+    /// before the guard. It reads the keystroke alone, so it cannot tell a repeat from a press: the caller
+    /// ([`Self::key_down`]) asks only for fresh presses.
     fn ask_key(
         &self,
         keystroke: &gpui::Keystroke,
@@ -1988,6 +1994,12 @@ impl DirectAgentView {
     /// The surface's own key listener, in the capture phase so a key it takes never types into the editor: the ask's
     /// answer keys, the transcript's paging keys, and Linux's copy chord for a transcript selection. Kit's text field
     /// binds none of these keys, so each reaches here; everything else goes on to the editor untouched.
+    ///
+    /// Only a fresh press answers the ask (R-N40W8, R-K1HWE). A held key's auto-repeat is left alone, not consumed, so
+    /// it types into the editor as any held key does there; that draft then keeps the plain keys from answering until
+    /// the user clears it. A plain key with no native key identity, which is how a Wayland input method's committed
+    /// character arrives, never answers either and types as well; Alt with a digit still answers. The paging keys and
+    /// the copy chord still act on repeats, as scrolling and copying are harmless to repeat.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
@@ -2006,6 +2018,23 @@ impl DirectAgentView {
         if linux_copy && self.selected_rows().is_some() {
             cx.stop_propagation();
             self.copy_selection(cx);
+            return;
+        }
+        // A repeat never answers. The guard and the empty-editor rule both pass for a key held since before something
+        // else emptied the editor (a click on a slash-menu choice clears it and leaves focus there), so neither stops
+        // the next repeat; only the platform's held flag tells it from a new press.
+        if event.is_held {
+            return;
+        }
+        // Nor does a plain key with no physical key behind it. On Wayland a single ASCII character an input method
+        // commits (GPUI notes IBus taking plain letters this way) arrives as an unmodified key-down with no native
+        // identity and is never marked held, so a held key's repeats re-committed by the input method would each look
+        // like a new press. Only such commits, replayed keystrokes and injected or simulated keys lack the identity
+        // (`vendor/README.md`, "The patch layers", native-key); a key press from the keyboard carries its XKB name or
+        // macOS keycode, so this costs typing nothing, and the committed letter types into the editor instead. A macOS input method's
+        // text never reaches this listener (it goes straight to the editor), and Alt with a digit never comes from a
+        // commit.
+        if event.native_key.is_none() && !keystroke.modifiers.modified() {
             return;
         }
         if let Some(index) = self.ask_key(keystroke, window, cx) {
@@ -2032,6 +2061,12 @@ impl DirectAgentView {
     /// The editor offered Up or Down: move the open slash-command menu's highlight, pick among a waiting request's
     /// options with no draft ([`Self::has_draft`]), or walk the prompt history from the first or last line. `true` takes
     /// the arrow; `false` leaves it to move the caret.
+    ///
+    /// Only a fresh press moves the pick (R-N40W8, R-K1HWE): a held arrow's repeat is taken and does nothing, so the
+    /// answer a fresh Enter sends is never one a held key walked to. The hazard is the same as for the answer keys: an
+    /// arrow held while walking the slash menu, still down when a click on a choice closes the menu and empties the
+    /// editor, would otherwise walk the pick to the last option. A held arrow still moves through the open slash menu,
+    /// walks the history and moves the caret, since none of those is an answer.
     fn vertical(
         &mut self,
         vertical: Vertical,
@@ -2060,6 +2095,12 @@ impl DirectAgentView {
             && self.ask_keys_ready(cx)
             && let Some(ask) = &mut self.rendered_ask
         {
+            // Taken either way, so a held arrow cannot fall through to the history walk or the caret either. Kit's
+            // binding runs this before any key listener could read the key-down, so the held flag comes from the focus
+            // coordinator's record of it (R-7H6BW).
+            if crate::focus::key_held(cx) {
+                return true;
+            }
             let last = ask.options.len().saturating_sub(1);
             ask.pick = match vertical {
                 Vertical::Up => ask.pick.saturating_sub(1),
@@ -3295,7 +3336,8 @@ impl DirectAgentView {
             let state = TextInputState::new_composer(1, window, cx);
             let events = state.subscribe(window, cx, |view: &mut Self, event, window, cx| {
                 match event {
-                    // A held Enter repeats; only a fresh press sends.
+                    // A held Enter repeats; only a fresh press sends or answers a waiting request (R-9K1CK,
+                    // R-K1HWE).
                     TextInputEvent::Submitted { held: false } => view.submit(window, cx),
                     TextInputEvent::Changed => view.composer_changed(window, cx),
                     _ => {}

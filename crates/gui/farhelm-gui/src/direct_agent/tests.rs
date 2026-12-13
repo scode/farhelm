@@ -1868,9 +1868,11 @@ fn resolved(request_id: &str, option_id: &str) -> DirectAgentOutput {
 /// not approve something nobody read, and a draft being typed must never be read as answers; the plan's 400 ms guard
 /// and the empty-editor rule are what stand between a typed `y` and an approved command (R-N40W8).
 ///
-/// Spec: within [`ASK_GUARD`] of the request appearing, `y` types into the editor and answers nothing; past the guard,
-/// with that draft in the editor, `n` types too and answers nothing; Alt+2 answers with the second option's ID as drawn
-/// and leaves the draft as it was.
+/// Spec: within [`ASK_GUARD`] of the request appearing, a keyboard's `y` goes on to the editor to type and answers
+/// nothing; past the guard, with that draft in the editor, `n` goes on too and answers nothing; Alt+2 answers with the
+/// second option's ID as drawn and leaves the draft as it was. The plain keys come from the keyboard ([`keyboard`]): a
+/// simulated key, with no native identity, never answers at all (R-K1HWE), so it could not show the guard or the draft
+/// doing the refusing.
 #[gpui::test]
 fn ask_keys_wait_out_the_guard_and_a_draft_takes_only_alt_digits(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -1880,18 +1882,27 @@ fn ask_keys_wait_out_the_guard_and_a_draft_takes_only_alt_digits(cx: &mut TestAp
         vec![three_way_ask("r1", None)],
     ));
     h.choose();
-    keys(h.cx, "y");
+    assert!(
+        keyboard(&mut h, "y", false),
+        "a key inside the guard goes on to the editor"
+    );
     assert!(
         h.sent().is_empty(),
         "a key inside the guard answers nothing"
     );
+    // The test window does not type for a key-down sent this way, so the text it would have typed goes in here.
+    h.type_in("y");
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("y".into()));
     advance(h.cx, ASK_GUARD);
-    keys(h.cx, "n");
+    assert!(
+        keyboard(&mut h, "n", false),
+        "a plain key past a draft goes on to the editor"
+    );
     assert!(
         h.sent().is_empty(),
         "a plain key past a draft answers nothing"
     );
+    h.type_in("n");
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("yn".into()));
     keys(h.cx, "alt-2");
     assert_eq!(h.sent(), [answered("r1", "o-always")]);
@@ -1913,7 +1924,8 @@ fn an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option(cx: &mut
     ));
     h.choose();
     advance(h.cx, ASK_GUARD);
-    keys(h.cx, "n");
+    // From the keyboard: a simulated key has no native identity, which reads as an input method's commit (R-K1HWE).
+    keyboard(&mut h, "n", false);
     assert_eq!(h.sent(), [answered("r1", "o-no")]);
     h.send(resolved("r1", "o-no"));
     h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
@@ -1980,8 +1992,8 @@ fn enter_queues_an_attachment_only_draft_rather_than_answering(cx: &mut TestAppC
 ///
 /// Spec: past [`ASK_GUARD`] with only a completed chip in the editor, the bar's hint names the Alt chord rather than
 /// the plain keys, and Down answers nothing and leaves the pick where it was: once the chip is removed, Enter answers
-/// with the first option. For the next request, with a chip again, `n` answers nothing and types; with that letter
-/// deleted, Alt+2 answers with the second option's ID as drawn and leaves the chip in the editor.
+/// with the first option. For the next request, with a chip again, a keyboard's `n` answers nothing and goes on to the
+/// editor to type; Alt+2 then answers with the second option's ID as drawn and leaves the chip in the editor.
 #[gpui::test]
 fn an_attachment_makes_the_plain_answer_keys_type_and_alt_digits_answer(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -2023,17 +2035,209 @@ fn an_attachment_makes_the_plain_answer_keys_type_and_alt_digits_answer(cx: &mut
     test_support::redraw(h.cx);
     h.attach_file(real_file(), "/srv/up/Cargo-2.toml");
     advance(h.cx, ASK_GUARD);
-    keys(h.cx, "n");
+    // From the keyboard, so the chip rule is what refuses it: a simulated key never answers (R-K1HWE). The test window
+    // does not type for a key-down sent this way, so the editor keeps only the chip.
+    assert!(
+        keyboard(&mut h, "n", false),
+        "a plain key past a chip goes on to the editor"
+    );
     assert!(
         h.sent().is_empty(),
         "a plain key past a chip answers nothing"
     );
-    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("n".into()));
-    keys(h.cx, "backspace");
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
     keys(h.cx, "alt-2");
     assert_eq!(h.sent(), [answered("r2", "o-always")]);
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo-2.toml"]);
+}
+
+/// The physical key behind `key` (a keystroke's key name, modifiers left out), as this platform's keyboard reports it:
+/// its XKB name on Linux, its virtual keycode on macOS. Only the few keys the fresh-press tests send are known.
+fn native_key(key: &str) -> gpui::NativeKey {
+    // (key, XKB name, macOS virtual keycode)
+    const KEYS: [(&str, &str, u16); 6] = [
+        ("a", "AC01", 0x00),
+        ("y", "AD06", 0x10),
+        ("2", "AE02", 0x13),
+        ("n", "AB06", 0x2D),
+        ("down", "DOWN", 0x7D),
+        ("enter", "RTRN", 0x24),
+    ];
+    let Some(&(_, xkb, mac)) = KEYS.iter().find(|(name, _, _)| *name == key) else {
+        panic!("no native key is known for {key}");
+    };
+    gpui::NativeKey {
+        identity: if cfg!(target_os = "macos") {
+            gpui::NativeKeyIdentity::Mac(mac)
+        } else {
+            gpui::NativeKeyIdentity::Xkb(xkb.into())
+        },
+        shift: false,
+    }
+}
+
+/// Send one key-down of `key` from the keyboard, as the platform delivers it: with the key's native identity, the text
+/// it types, and `held` saying whether it is an auto-repeat of a key already down. Returns whether the key-down went on
+/// past every binding and listener, which is what lets the platform then type that text into the focused editor.
+///
+/// Neither [`keys`] nor `test_support::press` does this. GPUI's simulated keystrokes carry no native identity, which
+/// the answer keys read as an input method's commit and so never answer with (R-K1HWE); and `press` goes through
+/// `simulate_event`, which cannot say whether the key reached the editor. GPUI's test window types text only for the
+/// keystrokes it simulates itself, so a test of a key-down sent here reads the result rather than the draft.
+fn keyboard(h: &mut Harness<'_>, key: &'static str, held: bool) -> bool {
+    let keystroke = match gpui::Keystroke::parse(key) {
+        Ok(keystroke) => keystroke.with_simulated_ime(),
+        Err(error) => panic!("{key} is not a keystroke: {error}"),
+    };
+    let native = native_key(&keystroke.key);
+    let result = h.cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                native_key: Some(native),
+                keystroke,
+                is_held: held,
+                prefer_character_input: false,
+            }),
+            cx,
+        )
+    });
+    settle(h.cx);
+    result.propagate
+}
+
+/// Why: the guard and the empty-editor rule both pass for a key held since before something else emptied the editor.
+/// The trailing review found the path: with a request waiting past the guard, click a `/model` choice while still
+/// holding the `a` that filtered the menu; the click sends the setting, clears the editor and leaves focus there, and
+/// on Wayland the next auto-repeat answered "Allow always" with no new press. Answering must take a fresh press, even
+/// with Alt, while a held key still types as it would anywhere else. A held Down walked the highlighted answer the
+/// same way, so the next fresh Enter sent a choice no key had picked (R-N40W8, R-K1HWE).
+///
+/// Spec: for `a`, `2`, Alt+2 and Enter in turn, each with its own request waiting past [`ASK_GUARD`]: `/model ca` and
+/// a click on `Gemini 4 Carbon` send only the model setting and leave the focused editor empty. Two auto-repeats of the
+/// key then answer nothing, and those of `a` and `2` go on to the editor to type. A fresh press of the same key then
+/// answers with the option it names as drawn: Allow always for the first three and, for Enter, the highlighted first
+/// option. Then, for a fifth request: with `/model ` typed, a held Down's repeat moves the menu's highlight from the
+/// active Neon to Carbon; a click on Carbon sends the setting and empties the editor; two more repeats of Down are
+/// taken and answer nothing; and a fresh Enter answers with the first option, the highlight never having moved.
+#[gpui::test]
+fn a_held_key_never_answers_across_a_click_and_a_fresh_press_does(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), turn_one(), vec![three_way_ask("r0", None)]),
+        settings(),
+    ));
+    h.choose();
+    // Each new request after the first, past its guard.
+    let next_request = |h: &mut Harness<'_>, round: usize| {
+        let request = format!("r{round}");
+        if round > 0 {
+            h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+                &request, None,
+            )));
+            test_support::redraw(h.cx);
+        }
+        advance(h.cx, ASK_GUARD);
+        request
+    };
+    // The click every round goes through: it empties the editor and leaves focus there, past the guard.
+    let click_carbon = |h: &mut Harness<'_>, key: &str| {
+        h.click_row("direct-agent-slash-choice-carbon");
+        assert_eq!(
+            h.sent(),
+            [set_config("model", "carbon")],
+            "{key}: the click sends the setting alone"
+        );
+        assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+        assert!(
+            h.editor_focused(),
+            "the premise: the repeat reaches the editor"
+        );
+    };
+    let rounds = [
+        ("a", true, "o-always"),
+        ("2", true, "o-always"),
+        ("alt-2", false, "o-always"),
+        ("enter", false, "o-once"),
+    ];
+    for (round, (key, types, option)) in rounds.into_iter().enumerate() {
+        let request = next_request(&mut h, round);
+        h.type_in("/model ca");
+        click_carbon(&mut h, key);
+        for _ in 0..2 {
+            let went_on = keyboard(&mut h, key, true);
+            if types {
+                assert!(went_on, "{key}: a repeat goes on to the editor to type");
+            }
+        }
+        assert!(h.sent().is_empty(), "{key}: a repeat answers nothing");
+        keyboard(&mut h, key, false);
+        assert_eq!(
+            h.sent(),
+            [answered(&request, option)],
+            "{key}: a fresh press answers"
+        );
+        h.send(resolved(&request, option));
+    }
+
+    let request = next_request(&mut h, rounds.len());
+    h.type_in("/model ");
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Choice { id, .. }) if id == "neon"),
+        "the premise: the active choice is highlighted"
+    );
+    keyboard(&mut h, "down", true);
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Choice { id, .. }) if id == "carbon"),
+        "a held Down still walks the open menu"
+    );
+    click_carbon(&mut h, "down");
+    for _ in 0..2 {
+        keyboard(&mut h, "down", true);
+    }
+    assert!(h.sent().is_empty(), "down: a repeat answers nothing");
+    keyboard(&mut h, "enter", false);
+    assert_eq!(
+        h.sent(),
+        [answered(&request, "o-once")],
+        "the held Down left the highlighted answer on the first option"
+    );
+}
+
+/// Why: on Wayland, a plain ASCII letter an input method commits arrives as a key-down that is never marked held, so
+/// the held flag cannot keep that input method's repeats of a held `a` from answering. Such a key-down is the only kind
+/// in a real session, besides GPUI's replays, with no native key identity, and the answer keys read that absence as a
+/// commit, failing closed: typing still works and Alt with a digit still answers (R-N40W8, R-K1HWE).
+///
+/// Spec: past [`ASK_GUARD`] with an empty editor, an unmodified `a` with no native key identity and not held, as such
+/// a commit arrives, answers nothing and types `a` into the editor. With that letter deleted, the same kind of key-down
+/// for Alt+2 answers with the second option's ID as drawn, and a keyboard's fresh `n` for the next request answers with
+/// the reject option.
+#[gpui::test]
+fn an_input_method_commit_types_rather_than_answering(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    advance(h.cx, ASK_GUARD);
+    // GPUI's simulated keystroke has the commit's shape: unmodified, not held, no native identity, typing its text.
+    keys(h.cx, "a");
+    assert!(h.sent().is_empty(), "a committed letter answers nothing");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("a".into()));
+    keys(h.cx, "backspace");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    keys(h.cx, "alt-2");
+    assert_eq!(h.sent(), [answered("r1", "o-always")]);
+    h.send(resolved("r1", "o-always"));
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r2", None,
+    )));
+    test_support::redraw(h.cx);
+    advance(h.cx, ASK_GUARD);
+    assert!(!keyboard(&mut h, "n", false), "a keyboard's `n` is taken");
+    assert_eq!(h.sent(), [answered("r2", "o-no")]);
 }
 
 /// Long enough to wrap at the pane's 320 px floor.
