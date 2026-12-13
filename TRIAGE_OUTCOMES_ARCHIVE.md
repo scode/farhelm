@@ -57287,3 +57287,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   refuses Cmd with Control. The optional direct_agent CONTRACT wording was left alone. Change
   `noyvlqmvzwvowmmqvyrqzylwrynovysl`, bookmark `plan/core-regression-tests/14-mac-tunnel-click-test`,
   [#5583](https://github.com/scode/farhelm/pull/5583/changes).
+
+## trailing-slash-tab-clear.md
+
+- Outcome: `fix spec+code`.
+- Assessment: In a direct session, completing an agent command named clear with trailing whitespace and pressing Enter
+  can discard queued prompts. Confirmed in code. The supervisor accepts trailing spaces. Tab compares exact names,
+  closes the menu and forgets the selection. Enter trims spaces and runs Farhelm’s /clear. Actual vendor use is
+  unverified.
+- Decision: Make Tab followed by Enter do what clicking that command does. The maintainer requires “a gate on actual
+  complexity”.
+- Completion criteria: Clarify R-P8XKC and R-51AQN so completion keeps the agent command’s identity until edited. Test
+  that Tab then Enter sends the same prompt as clicking the row and preserves queued work. If execution reveals
+  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
+  drain. No line-count gate.
+- Execution: Fixed as decided. Change `wmrkvvrxozuzoluvszkzzyznpvqknmyk`, bookmark
+  `plan/slash-command-selection/01-trailing-slash-tab-clear`,
+  [#5459](https://github.com/scode/farhelm/pull/5459/changes).

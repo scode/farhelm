@@ -13,9 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-slash-tab-clear.md`](trailing-slash-tab-clear.md) — Tab completion of an agent command ending in whitespace
-  can turn it into a clear that discards queued work.
-
 - [`trailing-slash-retry-clear.md`](trailing-slash-retry-clear.md) — Retrying a restored agent command named /clear can
   start over and discard unrelated prompts.
 

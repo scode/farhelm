@@ -8,8 +8,9 @@
 //! the ones the agent advertises, filtered by what follows the slash; `/model ` or `/effort ` with a space, optionally
 //! followed by more text, lists that setting's advertised choices in the same menu, the active one marked. So
 //! Backspace, undo, a paste or a draft restored from an earlier view can never leave the menu showing something the
-//! text does not say. The only state besides the text is whether the menu is open, which row is highlighted, and
-//! whether the user closed it ([`Slash`]).
+//! text does not say. The only state besides the text is whether the menu is open, which row is highlighted, whether
+//! the user closed it, and which agent command Tab last completed while the draft still holds its name ([`Slash`],
+//! [`Completed`]).
 //!
 //! ## What a command does
 //!
@@ -18,7 +19,9 @@
 //! down to the choices or, on a choice, set the advertised option. An agent's own command is a prompt. With the menu
 //! closed, Enter reads the typed text the same way ([`typed`]): a recognized built-in runs, and any other `/something`
 //! (an unadvertised command, a pasted path such as `/etc/hosts`) is a prompt like any other text. An advertised command
-//! named as a built-in is therefore reachable only from the menu, where it is a row of its own after the built-ins.
+//! named as a built-in is therefore reachable only through the menu, where it is a row of its own after the built-ins:
+//! a click or Enter on its row, or Tab on it, whose completion Enter then sends as the agent's prompt even once the
+//! menu has closed ([`Completed`]).
 //!
 //! ## Where it is drawn
 //!
@@ -453,9 +456,10 @@ impl Entry {
     /// command, an agent's command), or a choice spelled as the command and its ID. The agent's parts are in their
     /// escaped spelling, never raw (see "Host text" in the module docs); sending reads them back.
     ///
-    /// An agent's command named as a built-in is the exception: with a space after it the menu would close, and Enter
-    /// would then read the text as the built-in. Without one the menu stays open over the same rows, and the view keeps
-    /// the agent's row picked, so Enter sends it to the agent.
+    /// An agent's command named as a built-in is the exception: without a space the menu stays open over the same
+    /// rows, with the agent's row still picked, so the user sees which `/clear` Enter will run. Enter sends what Tab
+    /// completed while that row stays picked, and once the menu has closed over it ([`Completed`]); a menu a later edit
+    /// opens again over the intact name has that row picked again ([`Completed::row_id`]).
     pub(crate) fn completion(&self) -> String {
         match self {
             Entry::Builtin(Builtin::Clear) => "/clear".to_owned(),
@@ -558,10 +562,97 @@ pub(crate) fn editor_spelling(text: &str) -> String {
     }
 }
 
+// ---- An agent command Tab completed --------------------------------------------------------------------------------
+
+/// The agent command plain Tab last wrote into the draft, kept so that Enter sends what the user picked even after the
+/// menu has closed (R-51AQN, R-P8XKC). Most agent commands close the menu as they complete, since the space after the
+/// name makes the draft no menu query, and that drops the highlighted row. Without this record Enter would read the
+/// draft as typed, and the agent's choice of name decides what that means: an advertised `clear ` (spaces are legal
+/// in a name) completes to `/clear  `, which trimming reads as Farhelm's `/clear`, discarding queued prompts where the
+/// user picked a prompt for the agent.
+///
+/// The record holds while the draft still starts with the name exactly as Tab wrote it, followed by whitespace or
+/// nothing ([`Completed::tail`]). Typing arguments after it keeps it, unless they turn the draft into one of
+/// Farhelm's own choice queries (after an agent's `model`, `/model pro`, or `/model ` with only a space typed); any edit
+/// inside the name ends it for good, since the view drops a record the draft no longer bears out as soon as it sees the
+/// change, so the same text typed again later is the user's own and reads as typed.
+///
+/// While it holds, the record is also the menu's pick: an edit that opens the menu again over the intact name (a
+/// Backspace over the space after it) highlights the command's row ([`Completed::row_id`]), and an arrow that leaves the
+/// highlight on that row (in a menu of that one row) keeps it. Otherwise the reopened menu's default highlight could be
+/// Farhelm's own `/clear`, and Enter would run that while the menu is drawn and send the agent's prompt when it is
+/// hidden or dismissed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Completed {
+    /// The command's raw name, as the agent advertised it: what a click on its row sends.
+    name: String,
+    /// What Tab wrote for the name: `/` and the name's escaped spelling, without any space Tab added after it.
+    spelled: String,
+}
+
+impl Completed {
+    /// The record for `entry`'s completion; `None` for a built-in or a choice, whose rows say all Enter needs.
+    pub(crate) fn of(entry: &Entry) -> Option<Completed> {
+        match entry {
+            Entry::Agent { name, .. } => Some(Completed {
+                name: name.clone(),
+                spelled: format!("/{}", escaped(name)),
+            }),
+            Entry::Builtin(_) | Entry::Choice { .. } => None,
+        }
+    }
+
+    /// What follows the completed name in `draft`, or `None` once the name is no longer there as Tab wrote it, or runs
+    /// on into other text (`/foox` after completing `/foo`, which names some other command).
+    ///
+    /// Also `None` once the user's typing turns the draft into one of Farhelm's choice queries: an agent command named
+    /// `model` completes to `/model`, and a space or a value typed after it (`/model pro`) brings up Farhelm's model
+    /// choices. That menu owns the draft from then on, so Enter does what its rows show whether or not they fit on
+    /// screen, rather than running Farhelm's choice when the menu is drawn and the agent's prompt when it is not. A
+    /// command whose own name already reads as such a query (an agent's `model x`, completed as `/model x `) is not
+    /// affected: Tab wrote that query, and the user picked the agent's command.
+    fn tail<'a>(&self, draft: &'a str) -> Option<&'a str> {
+        let choices = |text: &str| matches!(query(text), Some(Query::Choices { .. }));
+        if choices(draft) && !choices(&self.spelled) {
+            return None;
+        }
+        let rest = draft.strip_prefix(self.spelled.as_str())?;
+        (rest.is_empty() || rest.starts_with(char::is_whitespace)).then_some(rest)
+    }
+
+    /// Whether `draft` still holds the completed name as Tab wrote it.
+    pub(crate) fn intact(&self, draft: &str) -> bool {
+        self.tail(draft).is_some()
+    }
+
+    /// The id of the command's menu row ([`row_id`]), which the menu highlights while the record holds.
+    pub(crate) fn row_id(&self) -> SharedString {
+        agent_row_id(&self.name)
+    }
+
+    /// What Enter does with `draft` on the strength of this record: the agent's prompt, as a click on the command's
+    /// row sends it when nothing but whitespace follows the name, or with what the user typed after it. `None` once
+    /// the name was edited, or once the agent no longer advertises the command; the caller then reads the draft as
+    /// typed, but must still never let that become Farhelm's `/clear` in place of this pick (R-51AQN).
+    pub(crate) fn run(&self, draft: &str, meta: &SessionMeta) -> Option<Run> {
+        let tail = self.tail(draft)?;
+        if !meta
+            .commands
+            .iter()
+            .any(|command| command.name == self.name)
+        {
+            return None;
+        }
+        let tail = if tail.trim().is_empty() { "" } else { tail };
+        Some(Run::Prompt(format!("/{}{tail}", self.name)))
+    }
+}
+
 // ---- The open menu's state -----------------------------------------------------------------------------------------
 
-/// The menu's state besides the draft: its layer, its anchor, the highlighted row and whether the user closed it.
-/// Owned by the view; none of it outlives the view.
+/// The menu's state besides the draft: its layer, its anchor, the highlighted row, the agent command Tab completed and
+/// whether the user closed the menu. Owned by the view; none of it outlives the view except the completed command,
+/// which the kept draft carries (`drafts::PromptDraft`).
 #[derive(Default)]
 pub(crate) struct Slash {
     /// The open menu's layer, as last opened. The layer manager closes it on its own (Escape, a press outside, its
@@ -573,8 +664,14 @@ pub(crate) struct Slash {
     /// until they move it, when [`default_highlight`] decides. An identity rather than an index, because the agent can
     /// change its advertised rows while the menu is open: an index would then point at another command or value, and
     /// Enter would run what the user never picked. If the row is withdrawn, nothing is highlighted until they pick
-    /// again ([`Shown::highlighted`]). Every edit drops it, since the rows change with the text.
+    /// again ([`Shown::highlighted`]). Every edit drops it, since the rows change with the text, except that a menu an
+    /// edit opens over an intact completed agent command highlights that command ([`Completed`]).
     pub(crate) highlighted: Option<SharedString>,
+    /// The agent command Tab last completed, while the draft still bears it out. Unlike the highlight it survives the
+    /// menu closing (by the completion itself, Escape, or anything else) and edits after the name, and is kept with
+    /// the draft when the view is made again (`drafts::PromptDraft`); it goes when the name is edited, another row is
+    /// completed or chosen with the arrows, or the view replaces the draft.
+    pub(crate) completed: Option<Completed>,
     /// The user closed the menu over this draft (Escape, a press outside): it stays closed until their next edit.
     pub(crate) dismissed: bool,
 }
@@ -751,9 +848,14 @@ impl Render for SlashMenu {
 pub(crate) fn row_id(entry: &Entry) -> SharedString {
     match entry {
         Entry::Builtin(builtin) => format!("{MENU_ID}-{}", builtin.name()).into(),
-        Entry::Agent { name, .. } => format!("{MENU_ID}-command-{name}").into(),
+        Entry::Agent { name, .. } => agent_row_id(name),
         Entry::Choice { id, .. } => format!("{MENU_ID}-choice-{id}").into(),
     }
+}
+
+/// [`row_id`] for the agent command `name`, which [`Completed`] needs without the row's description.
+fn agent_row_id(name: &str) -> SharedString {
+    format!("{MENU_ID}-command-{name}").into()
 }
 
 /// One row: the command or choice as a host sentence (the agent's parts escaped, R-67S0N) cut at the menu's computed

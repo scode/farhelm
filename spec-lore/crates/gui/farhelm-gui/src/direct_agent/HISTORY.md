@@ -209,3 +209,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   replay gets no new snapshot when the start then fails, and the trim was dropping the notices that say why. Accepted
   that the cut's marker then stands above the kept notices rather than at the gap. Decided in execution of
   `trailing-replay-startup-notices.md`; source: plan direct-agent-startup-and-replay.
+- 2026-12-13 (R-P8XKC, R-51AQN, R-F8PMQ): an agent command Tab completed keeps its identity after the menu closes,
+  Escape included, until its name is edited or another row is completed or chosen with the arrows. Enter sends it as a
+  click on its row would, also after the view is made again, so an agent's `clear ` completed as `/clear  ` no longer
+  runs Farhelm's `/clear`. A withdrawn one that reads as `/clear` is refused until it is advertised again, its name is
+  edited or another row is chosen. A space or value typed after an agent's `model` or `effort` hands the draft to
+  Farhelm's choices. Before, Tab-completing the agent's own `/clear` and pressing Escape left Enter running Farhelm's,
+  as the 2026-12-11 entry's "the name typed with the menu closed still runs the built-in" recorded. Source: PR 1 of the
+  `slash-command-selection` plan, executing the triage decision on `trailing-slash-tab-clear.md` (Tab then Enter does
+  what a click does); the `model`/`effort` carve-out and keeping the record with the draft are executor decisions within
+  that scope.
