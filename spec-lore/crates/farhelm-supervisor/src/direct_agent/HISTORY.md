@@ -144,3 +144,15 @@ cited rule; nothing here is a current rule.
   approval, or, with none that refuses, is answered cancelled whichever option is chosen; formats 1 and 2's mid-turn
   views were edited by hand to match, their blobs unchanged. Until then the ask bar showed a running call's drawer, cut
   to the transcript's bounds, beside a title cut to 1 KiB; source: plan permission-request-integrity, PR 2.
+- 2026-12-13 (R-2G0T3, R-AE47K): a running call keeps its own title, the one the agent's `tool_call` and
+  `tool_call_update` messages last gave, and a permission request's title no longer replaces it; only a call no such
+  message has titled takes the first held request's title. A request that gives the call another title carries the
+  call's own title as the first part of its body, then an empty part when more body follows, and is cancelled when those
+  parts would take it past 512. A request about a running call whose action was not kept (past the kept-action bounds,
+  holding content Farhelm cannot show, or left running by a format 1 or 2 checkpoint) is cancelled whatever it gives,
+  since the call's own title is then unknown; that includes one about an adopted call under a digest-shaped agent ID,
+  which the driver cannot otherwise match (R-AE47K's first accepted gap) and which until then minted a call of its own.
+  Format 3's kept action keeps its shape, its title now meaning the call's own. Before, a request titled with a short
+  summary ("Run shell command") showed only that, the call kept the summary as its title, and the command in the call's
+  title was on screen nowhere while the user decided; and a request giving every field about a running call whose action
+  was not kept was held, with whatever title it gave; source: plan permission-request-integrity, PR 6.

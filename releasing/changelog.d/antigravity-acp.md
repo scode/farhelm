@@ -223,6 +223,14 @@ counts did not start again. Now the pause, for clicks as for keys, starts again 
 session reconnects, a click aimed at the question before it changed does nothing, and so does a choice Farhelm cannot
 tell apart from another.
 
+Its sixth PR shows a command that runs over several lines in full. Opening a command's row in the transcript now shows
+its lines after the first, which used to be dropped, up to the row's usual 12 lines and a count of the rest. When the
+agent asks permission for a command under a short title of its own, such as "Run shell command", the question now also
+shows the command itself, every line, where it used to show only that title, and keeps showing it when the agent asks
+about the same command again. Caveat: a question about a tool call that is too large for Farhelm to keep, that holds
+content the app cannot display (such as an image), or that was already running when Farhelm was updated, is turned down
+with a warning, even when the agent restates the whole action, until the agent reports that tool call again in full.
+
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.
 

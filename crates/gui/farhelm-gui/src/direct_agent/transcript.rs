@@ -30,8 +30,9 @@
 //! Tool calls and thoughts are drawers. A drawer's default follows the settled design: a running tool, an edit and a
 //! failure are open; a finished read, search, fetch or think is folded to its header with its stats; a thought is
 //! folded to a dim one-line preview. An open drawer shows at most [`DRAWER_LINES`] lines of its body, then a dim count
-//! of the rest. A drawer the user folded or opened keeps that state ([`Transcript::toggle`]) even as its call finishes
-//! and through a reattach's rebuild, so the defaults never fight the user.
+//! of the rest; a tool call's header holds its title's first line, and the rest of the title (a command over several
+//! lines) leads the body, inside that cap. A drawer the user folded or opened keeps that state ([`Transcript::toggle`])
+//! even as its call finishes and through a reattach's rebuild, so the defaults never fight the user.
 //!
 //! ## The phase, runs and startup output
 //!
@@ -945,11 +946,12 @@ impl Transcript {
                     Some(_) => Mark::Fold { open },
                 };
                 // A title can run over lines (an execute call's command, say). The header is one row, so it shows the
-                // title's first line laid out like any agent text (R-67S0N); the drawer and the ask bar show the rest.
-                let title = layout_lines(&call.title)
-                    .into_iter()
-                    .next()
-                    .unwrap_or_default();
+                // title's first line laid out like any agent text (R-67S0N), and the open drawer's body starts with the
+                // rest: those lines count toward the drawer's cap and the dim count past it like any body line
+                // (R-F20D9), so a long command cannot push the conversation away, and its hidden lines are said to be
+                // there. The ask bar never reads this drawer: it shows the request's own title and details whole.
+                let mut title_lines = layout_lines(&call.title).into_iter();
+                let title = title_lines.next().unwrap_or_default();
                 rows.push(
                     Row::host(mark, tone, &title)
                         .prefixed(tool_word(call.kind))
@@ -957,7 +959,7 @@ impl Transcript {
                         .drawer(FoldKey::Tool(call.id.clone())),
                 );
                 if open {
-                    let mut body = Vec::new();
+                    let mut body: Vec<BodyLine> = title_lines.map(BodyLine::Plain).collect();
                     for location in &call.locations {
                         body.push(BodyLine::Plain(match location.line {
                             Some(line) => format!("{}:{line}", location.path),
@@ -2356,23 +2358,57 @@ mod tests {
 
     /// Why: R-67S0N lays agent text out at its line breaks before it becomes a row, and a tool call's title is agent
     /// text (an execute call's title is its command, often several lines); drawn whole in one header row, every line
-    /// break would show as an escape.
+    /// break would show as an escape. The header holds the first line alone, so the rest must be in the open drawer:
+    /// the trailing review found it dropped there, leaving a command's later lines (`rm -rf build` after `make`)
+    /// nowhere on screen. They are body lines under R-F20D9's cap, so a long command cannot push the conversation away
+    /// and the count still says what is hidden.
     ///
-    /// Spec: an execute call titled `make\nmake install` heads its drawer with `run make` alone.
+    /// Spec: an execute call titled `make\nrm -rf build`, with no output, heads its drawer with `run make` and opens on
+    /// `rm -rf build` beneath it. A running call whose title is three lines and whose output is 12 lines shows the
+    /// header, the title's other two lines, the first ten output lines (12 body lines) and "… 2 more lines"; its stat
+    /// still counts only the output. A finished read folds to its header alone, the title's later lines with it.
     #[test]
-    fn a_tool_headers_title_is_its_first_line() {
+    fn a_multi_line_title_heads_its_drawer_and_leads_its_body() {
         let mut transcript = Transcript::default();
         transcript.apply(DirectAgentOutput::ToolCallStarted {
             id: "x1".into(),
             kind: ToolKind::Execute,
-            title: "make\nmake install".into(),
+            title: "make\nrm -rf build".into(),
             locations: Vec::new(),
             body: Vec::new(),
         });
-        assert_eq!(
-            texts(&transcript.rows()).first().map(String::as_str),
-            Some("run make")
-        );
+        assert_eq!(texts(&transcript.rows()), ["run make", "rm -rf build"]);
+
+        let mut transcript = Transcript::default();
+        let output: String = (0..12).map(|n| format!("out {n}\n")).collect();
+        transcript.apply(DirectAgentOutput::ToolCallStarted {
+            id: "x2".into(),
+            kind: ToolKind::Execute,
+            title: "printf 'first line'\nprintf 'second line'\nprintf 'third line'".into(),
+            locations: Vec::new(),
+            body: vec![ToolBody::Text { text: output }],
+        });
+        let rows = transcript.rows();
+        let shown = texts(&rows);
+        assert_eq!(rows.len(), 1 + DRAWER_LINES + 1, "{shown:?}");
+        assert_eq!(shown[0], "run printf 'first line'");
+        assert_eq!(shown[1], "printf 'second line'");
+        assert_eq!(shown[2], "printf 'third line'");
+        assert_eq!(shown[3], "out 0");
+        assert_eq!(shown[DRAWER_LINES], "out 9");
+        assert_eq!(shown[DRAWER_LINES + 1], "… 2 more lines");
+        assert_eq!(rows[0].stat.as_deref(), Some("12 lines · running"));
+
+        let mut transcript = Transcript::default();
+        transcript.apply(DirectAgentOutput::ToolCallStarted {
+            id: "r1".into(),
+            kind: ToolKind::Read,
+            title: "cat a.txt\ncat b.txt".into(),
+            locations: Vec::new(),
+            body: Vec::new(),
+        });
+        transcript.apply(finished("r1"));
+        assert_eq!(texts(&transcript.rows()), ["read cat a.txt"]);
     }
 
     /// Why: R-Z6HX9 draws a reply's markdown, and the copy holds what was drawn, so the model must drop exactly the

@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-direct-agent-multiline-tool-title-truncated.md`](trailing-direct-agent-multiline-tool-title-truncated.md) —
-  Multi-line tool titles in direct-agent transcripts silently drop lines 2..N even in open drawers, and the permission
-  ask bar omits the referenced tool call's title when the permission request does not repeat it.
-
 - [`trailing-direct-agent-trim-evicts-pending-ask-tool.md`](trailing-direct-agent-trim-evicts-pending-ask-tool.md) —
   Direct-agent transcript trimming can evict a tool call still referenced by a pending permission request, stripping its
   diff, command, or path details from the ask bar while leaving it approvable.

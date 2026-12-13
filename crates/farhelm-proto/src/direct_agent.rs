@@ -355,6 +355,8 @@ pub enum PlanStatus {
 /// around its change that a viewer does not draw ([`diff_as_drawn`], R-BGGMT). A viewer never fills them in from the
 /// transcript, whose copy of a call may be cut to the transcript's bounds, trimmed away, or describe an earlier state of
 /// the call: what the user approves is what this request says, and nothing the request names changes while it waits. A
+/// request that gives its call a title other than the call's own can have the call's own title as its body's first part
+/// (R-2G0T3), so the ask bar shows a command the request's summary title would hide; a viewer draws it as any body. A
 /// request the supervisor holds from a checkpoint written before requests carried their action has empty `locations`
 /// and `body`, and is answered only as a refusal (R-6A50T, R-2G0T3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -4897,7 +4897,9 @@ fn text_part(text: &str) -> Value {
 /// drawer keeps, then asks about `t1` with a 2.7 KiB title and nothing
 /// else. The pending request, and the request viewers are shown, carry
 /// that title whole and the call's path and diff whole, where the drawer's
-/// start carries the diff cut; the drawer gets one update (the new title).
+/// start carries the diff cut. The call's own title, which the new one
+/// replaces, leads the body, apart from the diff by an empty part; the
+/// drawer gets one update (the new title).
 /// After a save and restore the request is the same, and allowing it goes
 /// out under the agent's ID.
 #[test]
@@ -4937,8 +4939,16 @@ fn a_request_about_a_running_call_shows_its_whole_action() {
     };
     assert_eq!(
         request.body,
-        std::slice::from_ref(&whole),
-        "the call's diff whole"
+        [
+            ToolBody::Text {
+                text: "Edit lib.rs".to_string(),
+            },
+            ToolBody::Text {
+                text: String::new(),
+            },
+            whole.clone(),
+        ],
+        "the call's own title, an empty part, then its diff whole"
     );
     let events = events_since(&agent, from);
     assert_eq!(requests_shown(&events), pending, "viewers are shown it");
@@ -5061,6 +5071,495 @@ fn a_pending_request_keeps_the_action_it_was_asked_with() {
         }]
     );
     assert_eq!(next.body, [kept("four")], "what the call last reported");
+}
+
+/// Why: an agent can put a command in a call's title and then ask about the
+/// call under a short title of its own. ACP takes the request's title as
+/// the call's new one, so the ask bar showed only the summary and the
+/// command (`echo ok` then `rm -rf ~` in the trailing review's case) was
+/// nowhere on screen while the user decided (R-N40W8, R-2G0T3). The
+/// request must carry the call's own title too, whole. The call must keep
+/// that own title rather than the summary, or the next request about it
+/// would hide the command again, or show the first summary where the
+/// command belongs.
+///
+/// Specified: `t1` starts titled with a two-line command and no content. A
+/// request about it titled "Run shell command" shows that title, with the
+/// command whole as the first and only body part; the call's drawer takes
+/// the new title. The request is the same after a save and restore. Once
+/// answered, a request repeating "Run shell command" shows the command as
+/// its body again; one leaving the title out shows the command as its
+/// title, with no body; one titled "Step two" shows the command as its
+/// body, never "Run shell command". After a `tool_call_update` retitles
+/// `t1` with another command, a request repeating "Run shell command"
+/// shows that new command as its body. Beside it, a call `t2` whose request
+/// repeats its title shows it with the call's output alone, and a request
+/// retitling `t2` shows its title, an empty part, then the output, so the
+/// two do not run together.
+#[test]
+fn a_request_retitling_its_call_still_shows_the_calls_own_title() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("clean up")).expect("prompt");
+    let command = "echo ok\nrm -rf ~";
+    agent.update(
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": command,
+        "kind": "execute", "status": "pending" }),
+    );
+    let from = agent.events.len();
+    agent.line(ask(
+        "ask-1",
+        json!({ "toolCallId": "t1", "title": "Run shell command" }),
+    ));
+    let asked = agent.driver.view().pending_permissions[0].clone();
+    assert_eq!(asked.tool_call, Some(call(0)));
+    assert_eq!(asked.title, "Run shell command");
+    assert_eq!(
+        asked.body,
+        [ToolBody::Text {
+            text: command.to_string(),
+        }],
+        "the call's own title, whole"
+    );
+    let events = events_since(&agent, from);
+    assert_eq!(requests_shown(&events), std::slice::from_ref(&asked));
+    assert!(
+        events.contains(&DirectAgentOutput::ToolCallUpdated {
+            id: call(0),
+            title: Some("Run shell command".to_string()),
+            locations: None,
+            body: None,
+        }),
+        "the drawer takes the request's title: {events:?}"
+    );
+    let restored = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
+    assert_eq!(
+        restored.view().pending_permissions,
+        std::slice::from_ref(&asked)
+    );
+    agent.driver = restored;
+
+    let own = || {
+        vec![ToolBody::Text {
+            text: command.to_string(),
+        }]
+    };
+    for (id, tool_call, title, body) in [
+        (
+            "ask-2",
+            json!({ "toolCallId": "t1", "title": "Run shell command" }),
+            "Run shell command",
+            own(),
+        ),
+        ("ask-3", json!({ "toolCallId": "t1" }), command, Vec::new()),
+        (
+            "ask-4",
+            json!({ "toolCallId": "t1", "title": "Step two" }),
+            "Step two",
+            own(),
+        ),
+    ] {
+        let waiting = agent.driver.view().pending_permissions[0]
+            .request_id
+            .clone();
+        agent
+            .input(DirectAgentInput::RespondPermission {
+                request_id: waiting,
+                option_id: "o1".to_string(),
+            })
+            .expect("answer");
+        agent.line(ask(id, tool_call));
+        let next = agent.driver.view().pending_permissions[0].clone();
+        assert_eq!(next.title, title, "{id}");
+        assert_eq!(next.body, body, "{id}");
+    }
+
+    // The agent's own update is what moves the call's own title.
+    let waiting = agent.driver.view().pending_permissions[0]
+        .request_id
+        .clone();
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id: waiting,
+            option_id: "o1".to_string(),
+        })
+        .expect("answer");
+    let updated = "echo ok\nrm -rf /tmp/scratch";
+    agent.update(
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+        "title": updated }),
+    );
+    agent.line(ask(
+        "ask-5",
+        json!({ "toolCallId": "t1", "title": "Run shell command" }),
+    ));
+    let next = agent.driver.view().pending_permissions[0].clone();
+    assert_eq!(next.title, "Run shell command");
+    assert_eq!(
+        next.body,
+        [ToolBody::Text {
+            text: updated.to_string(),
+        }],
+        "the title the agent's update gave"
+    );
+
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("build")).expect("prompt");
+    agent.update(
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t2", "title": "make",
+        "kind": "execute", "status": "pending", "content": [ text_part("building") ] }),
+    );
+    agent.line(ask("ask-1", json!({ "toolCallId": "t2", "title": "make" })));
+    let repeated = agent.driver.view().pending_permissions[0].clone();
+    assert_eq!(repeated.title, "make");
+    assert_eq!(
+        repeated.body,
+        [ToolBody::Text {
+            text: "building".to_string(),
+        }],
+        "the call's output alone"
+    );
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id: repeated.request_id,
+            option_id: "o1".to_string(),
+        })
+        .expect("answer");
+    agent.line(ask(
+        "ask-2",
+        json!({ "toolCallId": "t2", "title": "Build" }),
+    ));
+    let retitled = agent.driver.view().pending_permissions[0].clone();
+    assert_eq!(retitled.title, "Build");
+    assert_eq!(
+        retitled.body,
+        ["make", "", "building"].map(|text| ToolBody::Text {
+            text: text.to_string()
+        }),
+        "the own title, apart from the output"
+    );
+}
+
+/// Why: an agent can name a call first in a permission request, before any
+/// `tool_call` reports it, and that request's title is then the only name
+/// the agent gave it. No title of the agent's can hide behind it, so the
+/// call keeps it as its own (R-2G0T3): a later request about the call that
+/// gives no title must still show that name, not "The agent asks for
+/// permission". A request's title fills only a missing own title, never
+/// replaces one, or a summary could stand in for a command.
+///
+/// Specified: a request about the new call `t1` titled "Run tests", with
+/// `cargo test` as its content, is held. Once answered, a request about
+/// `t1` with no title shows "Run tests" and the same content, and one
+/// titled "Step two" shows "Run tests" ahead of that content, apart from it
+/// by an empty part.
+#[test]
+fn a_call_a_request_started_keeps_that_requests_title() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("test")).expect("prompt");
+    let answer = |agent: &mut Agent| {
+        let waiting = agent.driver.view().pending_permissions[0]
+            .request_id
+            .clone();
+        agent
+            .input(DirectAgentInput::RespondPermission {
+                request_id: waiting,
+                option_id: "o1".to_string(),
+            })
+            .expect("answer");
+    };
+    agent.line(ask(
+        "ask-1",
+        json!({ "toolCallId": "t1", "title": "Run tests",
+                "content": [ text_part("cargo test") ] }),
+    ));
+    assert!(!answered_cancelled(&agent, "ask-1"), "premise: held");
+    answer(&mut agent);
+
+    agent.line(ask("ask-2", json!({ "toolCallId": "t1" })));
+    let untitled = agent.driver.view().pending_permissions[0].clone();
+    assert_eq!(untitled.tool_call, Some(call(0)));
+    assert_eq!(untitled.title, "Run tests", "the name the agent gave");
+    assert_eq!(
+        untitled.body,
+        [ToolBody::Text {
+            text: "cargo test".to_string(),
+        }]
+    );
+    answer(&mut agent);
+
+    agent.line(ask(
+        "ask-3",
+        json!({ "toolCallId": "t1", "title": "Step two" }),
+    ));
+    let retitled = agent.driver.view().pending_permissions[0].clone();
+    assert_eq!(retitled.title, "Step two");
+    assert_eq!(
+        retitled.body,
+        ["Run tests", "", "cargo test"].map(|text| ToolBody::Text {
+            text: text.to_string()
+        })
+    );
+}
+
+/// Why: an empty title names nothing. An agent that starts a call with an
+/// empty title has given no title a request's summary could hide, so the
+/// call must still take a held request's title as its own; otherwise a
+/// later request that gives none shows an empty heading instead of the
+/// name the agent did give.
+///
+/// Specified: a call announced with an empty title shows the generic words
+/// on a request that gives no title. A held request titled "Run tests"
+/// then shows that title with nothing inserted ahead of its body, and a
+/// later request with no title shows "Run tests".
+#[test]
+fn a_call_with_an_empty_title_takes_a_requests_title() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("test")).expect("prompt");
+    let answer = |agent: &mut Agent| {
+        let waiting = agent.driver.view().pending_permissions[0]
+            .request_id
+            .clone();
+        agent
+            .input(DirectAgentInput::RespondPermission {
+                request_id: waiting,
+                option_id: "o1".to_string(),
+            })
+            .expect("answer");
+    };
+    agent.update(
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "",
+        "kind": "execute", "status": "pending", "content": [ text_part("cargo test") ] }),
+    );
+
+    agent.line(ask("ask-0", json!({ "toolCallId": "t1" })));
+    assert_eq!(
+        agent.driver.view().pending_permissions[0].title,
+        "The agent asks for permission",
+        "an empty title gets the generic words"
+    );
+    answer(&mut agent);
+
+    agent.line(ask(
+        "ask-1",
+        json!({ "toolCallId": "t1", "title": "Run tests" }),
+    ));
+    let titled = agent.driver.view().pending_permissions[0].clone();
+    assert_eq!(titled.title, "Run tests");
+    assert_eq!(
+        titled.body,
+        [ToolBody::Text {
+            text: "cargo test".to_string(),
+        }],
+        "an empty own title is not inserted"
+    );
+    answer(&mut agent);
+
+    agent.line(ask("ask-2", json!({ "toolCallId": "t1" })));
+    assert_eq!(
+        agent.driver.view().pending_permissions[0].title,
+        "Run tests",
+        "the held request's title became the call's own"
+    );
+}
+
+/// Why: a request that retitles its call shows the call's own title as
+/// extra body parts (R-2G0T3), and the stream lists at most 512 parts
+/// (R-77XBE). A request those parts would take past the bound cannot be
+/// shown whole, so it must be cancelled rather than held with part of its
+/// body, or with the command dropped. The bound must be the parts this
+/// rule adds, not a refusal of any call that already holds many parts.
+///
+/// Specified: a call holding 510 parts, retitled, is held with 512 (its own
+/// title, an empty part, then its 510). A call holding 511 parts is held
+/// with those 511 by a request repeating its title, so a call that full
+/// can be asked about; a request retitling it, which would make 513, is
+/// cancelled with the warning that names the call's own title, and only it.
+#[test]
+fn a_retitling_request_past_the_part_bound_is_cancelled() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("write")).expect("prompt");
+    let start = |agent: &mut Agent, key: &str, parts: usize| {
+        let content: Vec<Value> = (0..parts)
+            .map(|index| text_part(&format!("part {index}")))
+            .collect();
+        agent.update(
+            json!({ "sessionUpdate": "tool_call", "toolCallId": key, "title": "write parts",
+            "kind": "execute", "status": "pending", "content": content }),
+        );
+    };
+    let answer = |agent: &mut Agent| {
+        let waiting = agent.driver.view().pending_permissions[0]
+            .request_id
+            .clone();
+        agent
+            .input(DirectAgentInput::RespondPermission {
+                request_id: waiting,
+                option_id: "o1".to_string(),
+            })
+            .expect("answer");
+    };
+    let own_title_refused = |agent: &Agent| {
+        warnings(agent)
+            .iter()
+            .filter(|text| text.contains("beside its tool call's own title"))
+            .count()
+    };
+
+    start(&mut agent, "t3", DIRECT_AGENT_MAX_LIST - 2);
+    agent.line(ask(
+        "ask-1",
+        json!({ "toolCallId": "t3", "title": "Write" }),
+    ));
+    let held = agent.driver.view().pending_permissions[0].clone();
+    assert_eq!(held.body.len(), DIRECT_AGENT_MAX_LIST, "at the bound");
+    assert_eq!(
+        held.body[..3],
+        ["write parts", "", "part 0"].map(|text| ToolBody::Text {
+            text: text.to_string()
+        })
+    );
+    answer(&mut agent);
+
+    start(&mut agent, "t4", DIRECT_AGENT_MAX_LIST - 1);
+    agent.line(ask(
+        "ask-2",
+        json!({ "toolCallId": "t4", "title": "write parts" }),
+    ));
+    assert!(!answered_cancelled(&agent, "ask-2"), "premise: held");
+    assert_eq!(
+        agent.driver.view().pending_permissions[0].body.len(),
+        DIRECT_AGENT_MAX_LIST - 1
+    );
+    answer(&mut agent);
+    assert_eq!(own_title_refused(&agent), 0);
+
+    agent.line(ask(
+        "ask-3",
+        json!({ "toolCallId": "t4", "title": "Write" }),
+    ));
+    assert!(answered_cancelled(&agent, "ask-3"));
+    assert!(agent.driver.view().pending_permissions.is_empty());
+    assert_eq!(own_title_refused(&agent), 1, "{:?}", warnings(&agent));
+}
+
+/// Why: a request about a running call can give every field, and the
+/// driver used to hold it even when it had kept nothing of the call. But
+/// then it does not know the call's own title either, so a request
+/// retitling the call would show only its summary while the command it
+/// approves is on screen nowhere (R-N40W8, R-2G0T3). Since the driver
+/// cannot tell whether the request's title hides the command, such a
+/// request is cancelled, whatever title it gives.
+///
+/// Specified: `t5` starts titled with a command and a body over one
+/// request's worth, so it keeps no action. A request about it giving a
+/// different title, paths and a small body is answered cancelled, with the
+/// warning about details Farhelm did not keep, and nothing is pending or
+/// shown.
+#[test]
+fn a_request_about_a_call_whose_action_was_not_kept_is_cancelled() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("clean up")).expect("prompt");
+    agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t5",
+        "title": "rm -rf ~", "kind": "execute", "status": "in_progress",
+        "content": [ text_part(&"x".repeat(MAX_PENDING_PERMISSION_BYTES)) ] }));
+    assert!(
+        agent.driver.save()["calls"][0].get("action").is_none(),
+        "premise: the call keeps no action"
+    );
+    let from = agent.events.len();
+    agent.line(ask(
+        "ask-1",
+        json!({ "toolCallId": "t5", "title": "Run shell command", "locations": [],
+                "content": [ text_part("cleaning") ] }),
+    ));
+    assert!(answered_cancelled(&agent, "ask-1"));
+    assert!(agent.driver.view().pending_permissions.is_empty());
+    assert_eq!(requests_shown(&events_since(&agent, from)), []);
+    assert!(
+        warnings(&agent)
+            .iter()
+            .any(|text| text.contains("earlier details Farhelm did not keep")),
+        "{:?}",
+        warnings(&agent)
+    );
+}
+
+/// Why: a format 1 or 2 checkpoint keys a running call by the ID it was
+/// saved under, and an agent ID shaped like a digest replacement now maps
+/// to a fresh digest, so the driver cannot match the agent's later messages
+/// to such a call (R-AE47K's first accepted gap). A request about it would
+/// otherwise mint a new call whose own title is the request's, and show a
+/// summary title as the whole action while the command the agent titled the
+/// call with before the upgrade is on screen nowhere (R-2G0T3). It is
+/// cancelled like a request about any call whose action was not kept. Only
+/// while the adopted call runs, though: once its turn ends, the agent may
+/// use the ID for a new call, and refusing that would turn down ordinary
+/// requests for good.
+///
+/// Specified: a turn's state as format 2 held it, its call
+/// `id-0123456789abcdef01234567` running under that same stream ID,
+/// restores. A request naming that ID with a summary title and no body is
+/// answered cancelled with the warning about details Farhelm did not keep,
+/// nothing is pending, and no request is shown. After that turn is
+/// cancelled and a new prompt sent, the same request is held and shown as
+/// a new call under a minted stream ID.
+#[test]
+fn a_request_about_an_adopted_call_under_a_digest_shaped_id_is_cancelled() {
+    const ADOPTED: &str = "id-0123456789abcdef01234567";
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("deploy it")).expect("prompt");
+    let turn_one = agent.expect_request("session/prompt");
+    let mut saved = agent.driver.save();
+    let state = saved.as_object_mut().expect("an object");
+    for field in ["run_tag", "next_call", "calls"] {
+        assert!(
+            state.remove(field).is_some(),
+            "premise: format 3 writes {field}"
+        );
+    }
+    state.insert("open_tools".to_string(), json!([ADOPTED]));
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
+
+    let from = agent.events.len();
+    agent.line(ask(
+        "ask-1",
+        json!({ "toolCallId": ADOPTED, "title": "Deploy" }),
+    ));
+    assert!(answered_cancelled(&agent, "ask-1"));
+    assert!(agent.driver.view().pending_permissions.is_empty());
+    let since = events_since(&agent, from);
+    assert_eq!(requests_shown(&since), []);
+    assert!(
+        since.iter().any(|event| matches!(event,
+            DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
+                if text.contains("earlier details Farhelm did not keep"))),
+        "{since:?}"
+    );
+
+    // The adopted call ends with its turn; the ID is then free for a new
+    // call, and a request under it is held like any other.
+    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    agent
+        .line(json!({ "jsonrpc": "2.0", "id": turn_one, "result": { "stopReason": "cancelled" } }));
+    assert!(agent.driver.view().turn.is_none(), "premise: turn 1 ended");
+    agent.input(prompt("deploy it again")).expect("prompt");
+    let from = agent.events.len();
+    agent.line(ask(
+        "ask-2",
+        json!({ "toolCallId": ADOPTED, "title": "Deploy" }),
+    ));
+    assert!(!answered_cancelled(&agent, "ask-2"));
+    let shown = requests_shown(&events_since(&agent, from));
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_ne!(shown[0].tool_call.as_deref(), Some(ADOPTED));
+    assert_eq!(agent.driver.view().pending_permissions.len(), 1);
 }
 
 /// Why: a request about a call the agent has not reported can name the
@@ -5245,9 +5744,12 @@ fn a_request_repeating_its_call_adds_nothing_to_the_drawer() {
 /// the pending requests' budget, and a request about a running call whose
 /// earlier action the driver did not keep (it brought an image) that
 /// leaves a field out, whose warning names the content it cannot show
-/// rather than details it did not keep. Beside them, an ordinary request
-/// with a path and a diff is held, and the request about that image call
-/// giving its whole action is held too.
+/// rather than details it did not keep. A request about that image call
+/// giving its whole action is cancelled too: the driver does not know the
+/// call's own title, so it could not show it beside a different one.
+/// Beside them, an ordinary request with a path and a diff is held, and a
+/// request about the image call is held once the agent's own update has
+/// given the call's whole action again.
 #[test]
 fn a_request_whose_action_cannot_be_shown_whole_is_cancelled() {
     let started = || {
@@ -5341,8 +5843,22 @@ fn a_request_whose_action_cannot_be_shown_whole_is_cancelled() {
         json!({ "toolCallId": "t1", "title": "Show it", "locations": [],
                 "content": [ text_part("the screenshot") ] }),
     ));
+    assert!(
+        answered_cancelled(&agent, "ask-2"),
+        "a request giving the whole action is cancelled too"
+    );
+    assert!(agent.driver.view().pending_permissions.is_empty());
+
+    agent.update(
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+        "title": "Show it", "locations": [], "content": [ text_part("the screenshot") ] }),
+    );
+    agent.line(ask(
+        "ask-3",
+        json!({ "toolCallId": "t1", "title": "Show it" }),
+    ));
     let held = agent.driver.view().pending_permissions;
-    assert_eq!(held.len(), 1, "a request giving the whole action is held");
+    assert_eq!(held.len(), 1, "held once the call is shown whole again");
     assert_eq!(
         held[0].body,
         [ToolBody::Text {

@@ -169,7 +169,9 @@ pub(crate) const MAX_PENDING_PERMISSION_BYTES: usize = 256 * 1024;
 /// small beside the transcript's, since a call holding more than one
 /// request's worth could never be asked about whole anyway. Past it, the
 /// call whose action would cross it keeps none, and a later request about
-/// it must give its action whole or is answered cancelled.
+/// it is answered cancelled: the driver no longer knows the call's own
+/// title, so it could not tell whether the request's title hides it
+/// ([`AcpDriver::on_request`]).
 const MAX_RETAINED_ACTION_BYTES: usize = 2 * MAX_PENDING_PERMISSION_BYTES;
 
 /// The limit here applies to every prompt held at the supervisor (R-D4659),
@@ -430,7 +432,10 @@ struct CallRef {
     running: bool,
     /// What the call does, as the agent last reported it, whole: what a
     /// permission request about it that leaves a field out takes that
-    /// field from. `None` when the driver does not know it whole: the call
+    /// field from. Its title is the call's own, as the agent's `tool_call`
+    /// and `tool_call_update` messages last gave it; a request's title
+    /// never replaces it ([`CallAction::title`]). `None` when the driver
+    /// does not know it whole: the call
     /// ended (a request then names a new call), the agent reported
     /// something of it the stream cannot carry ([`CallRef::unshowable`]),
     /// it was adopted from format 1 or 2, which kept no actions, or keeping
@@ -685,6 +690,17 @@ enum KeptPart {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CallAction {
+    /// The call's own title: the one its `tool_call` and `tool_call_update`
+    /// messages last gave. A permission request's paths and body replace
+    /// the call's, but its title does not, though ACP makes it the call's
+    /// and the drawer shows it: a request can title its call with a short
+    /// summary, and the call's own title (often the command it runs) must
+    /// stay known so every later request about the call can still show it
+    /// (R-2G0T3). A call that no such message gave a non-empty title (one a
+    /// request started, say) takes the first title a held request gives it
+    /// instead, since it has no title of the agent's to hide; a later
+    /// message's title then replaces it as usual. `None` while nothing has
+    /// titled the call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     title: Option<String>,
     details: Details,
@@ -2495,6 +2511,33 @@ impl AcpDriver {
             .as_deref()
             .and_then(|key| self.running_call(key))
             .map(str::to_string);
+        // A call a format 1 or 2 checkpoint left running is keyed by the ID
+        // it was saved under, and an agent ID shaped like a digest
+        // replacement now maps to a fresh digest, so a request naming such a
+        // call misses it above (R-AE47K's first accepted gap). Minting a new
+        // call would make the request's title that call's own and show it
+        // as the whole action, while the agent may have titled the call
+        // with the very command this request approves. The driver keeps
+        // nothing of an adopted call, so the request is cancelled as one
+        // about any call whose action was not kept is (below). A minted ID
+        // never has the `id-` shape, so only an adopted call can match a
+        // digest-shaped ID here, and only while it runs: once its turn ends,
+        // the agent may use the ID for a new call.
+        if running.is_none()
+            && let Some(raw) = params.tool_call.tool_call_id.as_deref()
+            && self
+                .state
+                .calls
+                .iter()
+                .any(|call| call.running && call.key == raw && call.id == raw)
+        {
+            cancel_permission(
+                id,
+                "about a tool call whose earlier details Farhelm did not keep",
+                out,
+            );
+            return;
+        }
         let fresh = key.is_some() && running.is_none();
         let tool_call = match (&running, &key) {
             (Some(id), _) => Some(id.clone()),
@@ -2511,25 +2554,71 @@ impl AcpDriver {
             cancel_permission(id, "with details Farhelm cannot show in full", out);
             return;
         };
+        // A running call whose action the driver did not keep (past the
+        // bounds on kept actions, holding content the stream cannot show, or
+        // adopted from a format 1 or 2 checkpoint) is never asked about,
+        // even by a request that gives every field: the driver does not know
+        // the call's own title then, so it cannot tell whether the request's
+        // title hides a command the user would then approve unseen (below).
+        // The agent's own update giving the call's whole action makes it
+        // known again.
         let base = match &running {
-            Some(call) => self.call_action(call),
-            None => Some(CallAction::default()),
+            Some(call) => match self.call_action(call) {
+                Some(base) => base,
+                None => {
+                    let unshowable = self
+                        .state
+                        .calls
+                        .iter()
+                        .any(|kept| kept.id == *call && kept.unshowable);
+                    let refusal = if unshowable {
+                        "about a tool call whose earlier details hold what Farhelm cannot show"
+                    } else {
+                        "about a tool call whose earlier details Farhelm did not keep"
+                    };
+                    cancel_permission(id, refusal, out);
+                    return;
+                }
+            },
+            None => CallAction::default(),
         };
-        let Some(action) = CallAction::merged(base.as_ref(), &supplied) else {
-            let unshowable = running.as_deref().is_some_and(|call| {
-                self.state
-                    .calls
-                    .iter()
-                    .any(|kept| kept.id == call && kept.unshowable)
-            });
-            let refusal = if unshowable {
-                "about a tool call whose earlier details hold what Farhelm cannot show"
-            } else {
-                "about a tool call whose earlier details Farhelm did not keep"
-            };
-            cancel_permission(id, refusal, out);
-            return;
-        };
+        let action = base.with(&supplied);
+        // What the request shows. A request can give its running call a
+        // title of its own: a short summary over a call whose title is the
+        // command it runs, say. By ACP's update rule that title becomes the
+        // call's, in its drawer too, so the command would be on screen
+        // nowhere while the user decides. So when the request's title
+        // differs from the call's own (the one the agent's call messages
+        // gave, which no request replaces: see the end of this function),
+        // the call's own title leads the request's body, whole, and the ask
+        // bar shows both (R-2G0T3). An empty part follows it when more body
+        // does, since a viewer draws a body's text parts with nothing
+        // between them and the command must not run into the call's output.
+        // These parts count toward the list bound like any other, and a
+        // request they would take past it cannot be shown whole.
+        let mut details = action.details.clone();
+        if let (Some(own), Some(asked)) = (base.title.as_deref(), supplied.title.as_deref())
+            && !own.is_empty()
+            && own != asked
+        {
+            let mut lead = vec![KeptPart::Text {
+                text: own.to_owned(),
+            }];
+            if !details.body.is_empty() {
+                lead.push(KeptPart::Text {
+                    text: String::new(),
+                });
+            }
+            if details.body.len() + lead.len() > DIRECT_AGENT_MAX_LIST {
+                cancel_permission(
+                    id,
+                    "with more details beside its tool call's own title than Farhelm shows",
+                    out,
+                );
+                return;
+            }
+            details.body.splice(0..0, lead);
+        }
         let request_id = format!("p{}", self.state.next_permission);
         let options: Vec<WaitOption> = params
             .options
@@ -2548,12 +2637,14 @@ impl AcpDriver {
             request_id,
             tool_call,
             // Whole: the pending budget below is what bounds it.
+            // An empty title names nothing, so it gets the generic words.
             title: action
                 .title
                 .clone()
+                .filter(|title| !title.is_empty())
                 .unwrap_or_else(|| "The agent asks for permission".to_string()),
             options,
-            details: Some(action.details.clone()),
+            details: Some(details),
         };
         let pending_bytes = self
             .state
@@ -2572,7 +2663,17 @@ impl AcpDriver {
         self.state.next_permission += 1;
         // A request is also the agent's word on its call: the call's drawer
         // shows what it gave (cut to the transcript's bounds, as any update
-        // is), and the call keeps the merged action for the next request.
+        // is), and the call keeps the merged paths and body for the next
+        // request. It keeps its own title, though, not the request's
+        // ([`CallAction::title`]): a later request about the call then
+        // shows the command again, as its title when it gives none and
+        // ahead of its body when it repeats this one's summary or gives
+        // another, and never shows this summary in the command's place.
+        // Only a call no `tool_call` or `tool_call_update` has given a
+        // non-empty title (one a request started, say) takes the request's
+        // title as its own:
+        // there is no title of the agent's for it to hide, and a later
+        // request that gives none then still shows the name the agent gave.
         // Only a request that is held does this, so the ID named above is
         // the one `remember_call` mints now.
         let call = match (fresh, key, &wait.tool_call) {
@@ -2591,9 +2692,12 @@ impl AcpDriver {
             (false, _, Some(id)) => {
                 // Only what the request changes about the call: one that
                 // repeats the call's title (the usual case) is no news for
-                // its drawer.
+                // its drawer. The comparison is with the call's own title,
+                // so a request repeating an earlier request's summary sends
+                // the drawer that summary again, which changes nothing it
+                // shows.
                 if let Some(update) =
-                    drawer_update(id.clone(), &params.tool_call, base.as_ref(), &supplied)
+                    drawer_update(id.clone(), &params.tool_call, Some(&base), &supplied)
                 {
                     out.event(update);
                 }
@@ -2601,8 +2705,20 @@ impl AcpDriver {
             }
             _ => None,
         };
+        // After the match, not before: `start_tool` above keeps what the
+        // request gave, its title included, as the new call's action, and
+        // this replaces that with the merged action under the rule above.
+        // Moved ahead of the start, it would be overwritten in turn.
         if let Some(call) = call {
-            self.keep_action(&call, Some(action), false);
+            let kept = CallAction::of(
+                base.title
+                    .clone()
+                    .filter(|title| !title.is_empty())
+                    .or_else(|| supplied.title.clone()),
+                action.details.locations,
+                action.details.body,
+            );
+            self.keep_action(&call, Some(kept), false);
         }
         out.event(DirectAgentOutput::PermissionRequested(permission_request(
             &wait,
@@ -2924,7 +3040,7 @@ impl AcpDriver {
     /// about an ended call's agent ID names a new call), and only within
     /// one request's worth and, with every other call's,
     /// [`MAX_RETAINED_ACTION_BYTES`]; past either it keeps nothing, so a
-    /// later request about it must give its action whole. `unshowable` is
+    /// later request about it is answered cancelled. `unshowable` is
     /// why it keeps nothing ([`CallRef::unshowable`]); a call that keeps an
     /// action, or no longer runs, is never marked.
     fn keep_action(&mut self, id: &str, action: Option<CallAction>, unshowable: bool) {
@@ -3764,31 +3880,41 @@ impl CallAction {
     /// field makes one known: a field taken from nowhere would be shown as
     /// empty when the agent had reported something there.
     fn merged(base: Option<&CallAction>, supplied: &Supplied) -> Option<CallAction> {
-        let (title, locations, body) = match base {
-            Some(base) => (
-                supplied.title.clone().or_else(|| base.title.clone()),
-                supplied
-                    .locations
-                    .clone()
-                    .unwrap_or_else(|| base.details.locations.clone()),
-                supplied
-                    .body
-                    .clone()
-                    .unwrap_or_else(|| base.details.body.clone()),
-            ),
-            None => (
+        match base {
+            Some(base) => Some(base.with(supplied)),
+            None => Some(CallAction::of(
                 Some(supplied.title.clone()?),
                 supplied.locations.clone()?,
                 supplied.body.clone()?,
-            ),
-        };
+            )),
+        }
+    }
+
+    /// This action with each field `supplied` gives in its place: what a
+    /// message about a call whose action is known makes of it.
+    fn with(&self, supplied: &Supplied) -> CallAction {
+        CallAction::of(
+            supplied.title.clone().or_else(|| self.title.clone()),
+            supplied
+                .locations
+                .clone()
+                .unwrap_or_else(|| self.details.locations.clone()),
+            supplied
+                .body
+                .clone()
+                .unwrap_or_else(|| self.details.body.clone()),
+        )
+    }
+
+    /// An action of these fields, measured.
+    fn of(title: Option<String>, locations: Vec<KeptLocation>, body: Vec<KeptPart>) -> CallAction {
         let mut action = CallAction {
             title,
             details: Details { locations, body },
             bytes: 0,
         };
         action.measure();
-        Some(action)
+        action
     }
 
     /// Record its encoded size ([`CallAction::bytes`]).

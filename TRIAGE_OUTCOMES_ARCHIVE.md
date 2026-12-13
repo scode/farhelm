@@ -53741,3 +53741,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   and continue the drain. No line-count gate.
 - Execution: change `mroktzsxvmlm` on `plan/permission-request-integrity/05-displayed-question`,
   [#5387](https://github.com/scode/farhelm/pull/5387/changes).
+
+## trailing-direct-agent-multiline-tool-title-truncated.md
+
+- Outcome: `fix code`.
+- Assessment: A direct agent can put a command in a tool title and ask permission without repeating it. Opening the tool
+  still leaves the rest of the command hidden. Confirmed. The header takes one line, the drawer and approval details
+  omit the title, and a missing request title gets generic text. The header test checks only line one.
+- Decision: Make the full command readable before approval, including all lines. The maintainer requires “a gate on
+  actual complexity”.
+- Completion criteria: Include remaining title lines in the drawer under R-F20D9’s 12-line limit and count. Show the
+  entire command in the scrollable approval, even with a separate summary. If execution reveals significant complexity
+  the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
+  gate.
+- Execution: change `vylnpkunvtow` on `plan/permission-request-integrity/06-multiline-commands`,
+  [#5395](https://github.com/scode/farhelm/pull/5395/changes).
