@@ -373,10 +373,6 @@ consequences.
   the test meant to prove a confirmed Tailscale Uninstall signs in on the connection it just verified would still pass
   if it used the planning-time connection.
 
-- [`trailing-recipe-launch-combined-budget-checked-after-billing.md`](trailing-recipe-launch-combined-budget-checked-after-billing.md)
-  — A new sandbox or container launch whose title, initial prompt and command together exceed 64 KiB passes every helm
-  check, so the sandbox is created and billed before the supervisor refuses the launch.
-
 - [`trailing-permanent-yolo-answer-suspended-host-silent-close.md`](trailing-permanent-yolo-answer-suspended-host-silent-close.md)
   — When a sandbox or container host suspends while the YOLO confirmation is open, "Start, and don't ask again on this
   host" closes the question without saving the setting or launching, and says the launch changed.

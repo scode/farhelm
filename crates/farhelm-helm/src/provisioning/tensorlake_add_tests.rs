@@ -611,6 +611,53 @@ async fn recipe_home_title_is_checked_before_rest_provisioning() {
     assert!(!f.root.path().join("api/events.jsonl").exists());
 }
 
+/// An environment launch whose first create would exceed the 64 KiB combined
+/// create bound (R-D11RG) is refused by the REST route before it registers a
+/// host or starts a run, even though every field is within its own limit.
+///
+/// Why it matters: the new host's supervisor refuses such a create, but only
+/// after the sandbox exists and bills. The title and the command each fit;
+/// only their sum is over, so the refusal must come from the combined check
+/// and not a per-field one.
+#[farhelm_testtrace::test]
+async fn recipe_launch_over_the_combined_create_bound_is_refused_before_rest_provisioning() {
+    use axum::http::StatusCode;
+    use serde_json::json;
+
+    let mut f = fixture(false).await;
+    f.bind_session_launch().await;
+    let size = f.recipe_size().await;
+    let hosts_before = f.harness.store.list_hosts().await.unwrap().len();
+    let title = "t".repeat(40 * 1024);
+    let command = format!("true #{}", "c".repeat(30 * 1024));
+    assert!(title.len() <= farhelm_proto::text::MAX_SESSION_TITLE_BYTES);
+    assert!(title.len() + command.len() > farhelm_proto::CREATE_FIELD_CAP);
+    let response = f
+        .session_launch_request(json!({
+            "recipe": "test-recipe",
+            "place": {"kind": "tensorlake_account"},
+            "confirmed": true,
+            "confirmed_size": size,
+            "request": {"cwd": "~", "title": title, "command": {"command": command, "yolo": false}},
+        }))
+        .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let refusal = String::from_utf8_lossy(&body);
+    assert!(
+        refusal.contains("exceeding the 65536-byte limit") && refusal.contains("fields together"),
+        "the combined bound refuses it: {refusal:?}"
+    );
+    assert_eq!(
+        f.harness.store.list_hosts().await.unwrap().len(),
+        hosts_before
+    );
+    assert!(f.service.runs().await.runs.is_empty());
+    assert!(!f.root.path().join("api/events.jsonl").exists());
+}
+
 /// A same-name edit can change what the answer would buy. The environment
 /// route refuses a confirmation that names no size, and a size that no longer
 /// matches the recipe (with the words the launcher shows), before reserving a

@@ -1221,7 +1221,7 @@ impl CreateReq {
                 ));
             }
         }
-        if let Some(checkout) = &self.github_checkout {
+        let checkout_repo = if let Some(checkout) = &self.github_checkout {
             let repo = farhelm_proto::parse_github_repo(&checkout.repo)
                 .map_err(|error| invalid_request(format!("invalid GitHub repository: {error}")))?;
             if checkout.preview.is_some() {
@@ -1250,13 +1250,15 @@ impl CreateReq {
             }
             farhelm_proto::github_checkout::checkout_basename(&repo, title, &|_| false)
                 .map_err(|error| invalid_request(error.to_string()))?;
+            Some(repo)
         } else {
             if !self.cwd.is_empty() && self.cwd != "~" {
                 return Err(invalid_request(
                     "a new sandbox's Folder must be its home directory".into(),
                 ));
             }
-        }
+            None
+        };
         // The public selectors still describe the recipe launch for history.
         // Compile their copy so a catalog edit cannot swap the executable
         // after admission. Agent launches already carry their approved command.
@@ -1272,11 +1274,100 @@ impl CreateReq {
             .as_ref()
             .map(|id| launches::named_start(&launch, id.clone()).map_err(invalid_request))
             .transpose()?;
+        self.check_environment_create_budget(&launch, named_start.as_ref(), checkout_repo)?;
         if self.agent.is_none() {
             self.prepared_user_launch = Some((launch, registration));
         }
         Ok(named_start)
     }
+
+    /// Refuse an environment launch whose first create would exceed the 64 KiB
+    /// combined create bound (R-34SJ0), before anything is registered, billed
+    /// or put on an approval card.
+    ///
+    /// The new host's supervisor enforces the same bound, but only once the
+    /// environment exists, so without this check an oversized launch costs a
+    /// sandbox or container that is then torn down. The two count through one
+    /// helper ([`farhelm_proto::CreateFields`]), and the count here is a lower
+    /// bound on the supervisor's (R-D11RG).
+    ///
+    /// Without a managed checkout the create's folder is the new home (`~`),
+    /// which is exact. With one, the folder and the resolved checkout
+    /// fields depend on the new machine, which does not exist yet, so the
+    /// checkout counts with every host-resolved path empty and the request
+    /// identity as it stands now (see [`checkout_bytes_lower_bound`] for why
+    /// the real create is never smaller). The title is the one the create
+    /// sends, or a prefix of it when the naming policy appends a number.
+    ///
+    /// `checkout_repo` is the managed checkout's repository, already parsed
+    /// by the caller; `None` exactly when there is no managed checkout.
+    fn check_environment_create_budget(
+        &self,
+        launch: &farhelm_proto::SessionLaunch,
+        named_start: Option<&farhelm_proto::NamedConversationStart>,
+        checkout_repo: Option<farhelm_proto::GithubRepo>,
+    ) -> anyhow::Result<()> {
+        let (cwd, checkout_bytes) = match checkout_repo {
+            Some(repo) => ("", checkout_bytes_lower_bound(self, repo)?),
+            None => ("~", 0),
+        };
+        let title = self.title.as_deref().or(self
+            .github_checkout
+            .as_ref()
+            .and_then(|checkout| checkout.title.as_deref()));
+        farhelm_proto::CreateFields {
+            parent: None,
+            cwd,
+            launch,
+            named_start,
+            prompt: self.prompt.as_deref(),
+            checkout_bytes,
+            title,
+        }
+        .check()
+        .map_err(invalid_request)
+    }
+}
+
+/// The fewest bytes the resolved managed checkout of an environment launch's
+/// first create can serialize to, for [`CreateReq::check_environment_create_budget`].
+///
+/// The real value is built only after the new host exists
+/// ([`github_checkout_resolution`]): its root, preview paths, configuration
+/// revision and post-clone command come from that host and the helm's
+/// settings. Here every one of them is at its smallest (empty, zero, none),
+/// and the request identity is computed with the folder cleared, because the
+/// launch replaces the folder with the new host's checkout path before it
+/// creates (whatever a caller sent there is not what the supervisor sees).
+///
+/// The identity the real create carries is not larger field by field: its
+/// target host and connection numbers replace `null` and can be a few bytes
+/// shorter. It is larger in total, because it also carries the accepted
+/// preview (host, installation identity, paths) where this one has `null`,
+/// which outweighs those few bytes many times over.
+fn checkout_bytes_lower_bound(
+    req: &CreateReq,
+    repo: farhelm_proto::GithubRepo,
+) -> anyhow::Result<usize> {
+    let mut identity_source = req.clone();
+    identity_source.cwd.clear();
+    let resolved = farhelm_proto::ResolvedGithubCheckout {
+        client_identity: fresh_create_request_identity(&identity_source),
+        agent_wrapper_supplied: false,
+        wrapper_approved: false,
+        repo,
+        root: String::new(),
+        post_clone: None,
+        claude_trust: false,
+        keep_spare: false,
+        preview: farhelm_proto::CheckoutPreviewBinding {
+            canonical_root: String::new(),
+            basename: String::new(),
+            cwd: String::new(),
+            config_revision: 0,
+        },
+    };
+    Ok(serde_json::to_vec(&resolved)?.len())
 }
 
 /// Freeze client-controlled launch fields before mode compilation consumes

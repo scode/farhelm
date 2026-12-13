@@ -22,8 +22,8 @@ use super::connection::{
 };
 use super::core::{
     CreateInputs, RequestError, SessionEntry, Supervisor, create_fingerprint,
-    create_launch_field_bytes, ensure_title_printable, error_kind, require_active_launch,
-    terminal_less_launch_may_be_live, truncate_for_error,
+    ensure_title_printable, error_kind, require_active_launch, terminal_less_launch_may_be_live,
+    truncate_for_error,
 };
 use super::launch_artifacts::{
     append_launch_excerpt, cleanup_error_once, read_launch_sentinel, sentinel_could_still_apply,
@@ -83,7 +83,11 @@ use tracing::{debug, warn};
 /// limit makes an oversized `SessionCreated` reply structurally
 /// impossible and bounds the stored fingerprint copy, before
 /// `create_session` has touched storage, a terminal, or the filesystem.
-pub(crate) const CREATE_FIELD_CAP: usize = 64 * 1024;
+///
+/// The value and the sum it bounds live in `farhelm-proto`, which the helm
+/// also counts environment creates with before it starts a billed host
+/// (R-D11RG).
+pub(crate) use farhelm_proto::CREATE_FIELD_CAP;
 
 /// Reply to `req_id` with a refusal of `kind`.
 ///
@@ -178,15 +182,6 @@ fn validate_checkout_fields(checkout: &ResolvedGithubCheckout) -> Result<usize, 
 /// is two orders of magnitude beyond a UUID — the shape the UI actually sends — while
 /// still leaving room for a caller that prefers structured keys.
 const INTENT_KEY_CAP: usize = 512;
-
-/// Cap on how many argv elements `CreateSession`'s `resume_template`
-/// override may carry (PLAN_M3.md items 6 and 7).
-///
-/// Re-exported from `store` rather than declared here, because the store's
-/// own writes apply the same bound to the template they persist. One
-/// constant is what keeps the two from growing different limits for the
-/// same field; see the definition for what the number is and why.
-use crate::store::RESUME_TEMPLATE_ELEMENT_CAP;
 
 /// The launch a `CreateSession` runs, or why it has none, before any
 /// reservation work begins.
@@ -390,43 +385,23 @@ async fn handle_create_session(
         // an unbounded write path through a cap the other fields cannot dodge.
         // R-34SJ0's 64 KiB create bound counts the whole launch (command,
         // resume command, and the rest), using its stored shape and the
-        // same byte budget as before the permission migration. The resume command's element count is bounded
-        // separately: ten thousand EMPTY elements cost almost no bytes and are
-        // still nothing a resume command could legitimately be.
-        let mode_bytes = create_launch_field_bytes(&mode);
-        let template_elements = mode
-            .resume_argv()
-            .ok()
-            .flatten()
-            .map_or(0, |resume| resume.len());
-        let field_len = parent.as_deref().map_or(0, str::len)
-            + cwd.len()
-            + mode_bytes
-            + named_start.as_ref().map_or(0, |named| {
-                serde_json::to_vec(named)
-                    .expect("named start serializes")
-                    .len()
-            })
-            + prompt.as_deref().map_or(0, str::len)
-            + checkout_bytes
-            + title.as_deref().map_or(0, str::len);
-        let refusal = if field_len > CREATE_FIELD_CAP {
-            Some(format!(
-                "parent, cwd, launch, title, initial prompt, and checkout fields together are {field_len} bytes, \
-                 exceeding the {CREATE_FIELD_CAP}-byte limit"
-            ))
-        } else if template_elements > RESUME_TEMPLATE_ELEMENT_CAP {
-            // Bounded separately from the byte total because the two
-            // are independent: a template of ten thousand EMPTY
-            // elements costs almost no bytes and is still nothing a
-            // resume invocation could legitimately be.
-            Some(format!(
-                "resume command has {template_elements} elements, exceeding the \
-                 {RESUME_TEMPLATE_ELEMENT_CAP}-element limit"
-            ))
-        } else {
-            None
-        };
+        // same byte budget as before the permission migration. The resume
+        // command's element count is bounded separately: ten thousand EMPTY
+        // elements cost almost no bytes and are still nothing a resume
+        // command could legitimately be. The helm counts environment creates
+        // through the same helper before it starts a billed host for one
+        // (R-D11RG).
+        let refusal = farhelm_proto::CreateFields {
+            parent: parent.as_deref(),
+            cwd: &cwd,
+            launch: &mode,
+            named_start: named_start.as_ref(),
+            prompt: prompt.as_deref(),
+            checkout_bytes,
+            title: title.as_deref(),
+        }
+        .check()
+        .err();
         if let Some(message) = refusal {
             drop(guards);
             reply_error(tx, req_id, ErrorKind::InvalidRequest, message).await;
@@ -10170,7 +10145,11 @@ mod tests {
 
         for (req_id, filler, expected) in [
             (1u64, "x".repeat(CREATE_FIELD_CAP), "exceeding the"),
-            (2, "x ".repeat(RESUME_TEMPLATE_ELEMENT_CAP), "element limit"),
+            (
+                2,
+                "x ".repeat(crate::store::RESUME_TEMPLATE_ELEMENT_CAP),
+                "element limit",
+            ),
         ] {
             let resume = format!("claude {filler} {{conversation}} {{farhelm_args}}");
             let key = format!("oversized-resume-{req_id}");

@@ -43,3 +43,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   refused Cursor on either tab now covers old Grok too.
 - 2026-12-12 (R-EC7RJ): the `grok-build` plan clarified where Custom words go. Antigravity (TUI) already kept its
   conversation selector before a bare `--` (R-72T7N). Grok Build 2.x needed the same treatment.
+- 2026-12-13 (R-D11RG): added by the `host-provisioning-and-creds-ui` plan, which moved the supervisor's 64 KiB
+  create-field accounting into farhelm-proto so the helm checks an environment launch against it before anything is
+  registered, billed or put on an approval card; source: the plan's planning spec-compliance review and the triage
+  outcome `trailing-recipe-launch-combined-budget-checked-after-billing.md`

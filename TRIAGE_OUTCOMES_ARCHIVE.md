@@ -54093,3 +54093,38 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `wpmzzsqlmzkpynlztvvwpsrywpmvrxyl`, bookmark
   `plan/host-provisioning-and-creds-ui/01-provisioning-run-cap-blocks`,
   [#5425](https://github.com/scode/farhelm/pull/5425/changes).
+
+## trailing-recipe-launch-combined-budget-checked-after-billing.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on current main (04a8d5a6). `CreateReq::prepare_sandbox_launch`
+  (`crates/farhelm-helm/src/sessions.rs:1197-1279`) checks only
+  `title.len() > farhelm_proto::text::MAX_SESSION_TITLE_BYTES` (64 KiB, lines 1218-1222) and
+  `launch.validate_initial_prompt` (lines 1267-1269), with no combined 64 KiB budget check. Meanwhile, the supervisor
+  (`crates/farhelm-supervisor/src/service/handlers.rs:393-414`) enforces `CREATE_FIELD_CAP` (64 KiB, line 86) across the
+  sum of `parent + cwd + create_launch_field_bytes(&mode) + named_start + prompt + checkout_bytes + title` per
+  `CONTRACT/session-creation.md` R-34SJ0 ("A create's text (directory, commands, title and the rest of the launch) must
+  fit in 64 KiB together"). Both `/api/environment-sessions` (`crates/farhelm-helm/src/lib.rs:602`, no custom
+  `DefaultBodyLimit`, calling `provisioning/tensorlake_add.rs:359`) and agent-requested environment launches
+  (`crates/farhelm-helm/src/agent_requests.rs:4807`, before the approval card, reachable when template merging or
+  compiled launch pushes the total past 64 KiB despite the asking supervisor's 64 KiB `edits` cap) call only
+  `prepare_sandbox_launch`, then register and allocate/bill the sandbox or container before the new host's supervisor
+  rejects session creation and tears it down. No module spec rule explicitly requires helm-side enforcement of the
+  combined 64 KiB cap before allocation, so this is not `clearly_settled`. Not covered by `BUGS.md`,
+  `review_feedback_queue/FILTER.md`, `TODO.md` Planned, or `plans/queue/`.
+- Decision: Accepted Q3 per-item recommendation (`fix code`: The helm already does pre-billing validation for individual
+  fields; sharing the supervisor's combined byte calculation is small, avoids drift between helm and supervisor, and
+  prevents wasting a billed sandbox or showing an unfulfillable approval card.) on the 2026-12-12 triage page
+  (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Share the supervisor's combined 64 KiB create-field byte calculation in `farhelm-proto` and run
+  it inside `CreateReq::prepare_sandbox_launch` (`crates/farhelm-helm/src/sessions.rs`) covering `cwd` (`"~"`), compiled
+  launch, prompt, named start, checkout fields, and title, so both REST and agent-requested environment launches refuse
+  before host registration, billing, or approval cards. Add regression tests for combined >64 KiB inputs on both paths
+  and remove `review_feedback_queue/trailing-recipe-launch-combined-budget-checked-after-billing.md` and its index
+  entry. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain
+  the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. A launch that clones a GitHub repository is checked against a lower bound of its
+  checkout fields (the new machine's paths are unknown until it exists), so one that is only just too large can still be
+  refused after the environment starts (R-D11RG). Change `ykrpmqkwtkrpprzxnpnpplyurpzqszql`, bookmark
+  `plan/host-provisioning-and-creds-ui/02-recipe-launch-combined-budget`,
+  [#5428](https://github.com/scode/farhelm/pull/5428/changes).

@@ -16851,11 +16851,16 @@ mod tests {
     /// A command launch into a new environment's home, the flags every
     /// environment-launch test sends.
     fn environment_edits() -> farhelm_proto::launcher::TemplateFields {
+        environment_edits_with("true")
+    }
+
+    /// [`environment_edits`] running `command` instead of `true`.
+    fn environment_edits_with(command: &str) -> farhelm_proto::launcher::TemplateFields {
         farhelm_proto::launcher::TemplateFields {
             destination: Some(farhelm_proto::launcher::TemplateDestination::Folder(
                 "~".into(),
             )),
-            ..command_template("true")
+            ..command_template(command)
         }
     }
 
@@ -17263,6 +17268,69 @@ mod tests {
             assert!(h.state.approvals.list().is_empty(), "{shown}: no card");
         }
         assert_eq!(owned_rows(&h).await, vec![owned]);
+        assert_eq!(
+            containers.builds.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+    }
+
+    /// An agent's environment launch whose first create would exceed the
+    /// 64 KiB combined create bound (R-34SJ0) is refused before any card,
+    /// with no environment row and no build, although its title and command
+    /// each fit their own limits and the request itself fits the asking
+    /// supervisor's bound.
+    ///
+    /// Why it matters: the card would ask the user to approve a machine whose
+    /// first session the new host's supervisor then refuses, after the
+    /// environment exists (R-TQM8X). The asking supervisor's own 64 KiB bound
+    /// covers only the request's own fields; a stored template merged in at
+    /// the helm can push the create past the combined bound, which is the
+    /// case here: the long command comes from a template and the request
+    /// carries only the long title.
+    #[farhelm_testtrace::test]
+    async fn an_environment_launch_over_the_combined_create_bound_gets_no_card() {
+        let (h, local, _, containers) = container_fleet().await;
+        put_recipe(&h, "dev").await;
+        let title = "t".repeat(40 * 1024);
+        let command = format!("true #{}", "c".repeat(30 * 1024));
+        put_template(&h, "long-command", environment_edits_with(&command)).await;
+        let _gui = h.manager.ui_seat().hold();
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let origin = origin_of(&h, local);
+        let local_name = listed_name(&h, local).await;
+        let before = owned_rows(&h).await;
+        let edits = farhelm_proto::launcher::TemplateFields {
+            name: Some(title.clone()),
+            ..Default::default()
+        };
+        // Premises: each field fits its own limit, the request the asking
+        // supervisor relays fits its bound, and only the merged create does
+        // not.
+        assert!(title.len() <= farhelm_proto::text::MAX_SESSION_TITLE_BYTES);
+        assert!(serde_json::to_string(&edits).unwrap().len() <= farhelm_proto::CREATE_FIELD_CAP);
+        assert!(title.len() + command.len() > farhelm_proto::CREATE_FIELD_CAP);
+        let verb = AgentVerb::CreateEnvironment {
+            recipe: "dev".into(),
+            container_host: Some(local_name),
+            templates: vec!["long-command".to_string()],
+            edits,
+        };
+        // With the UI seat held, a regression would park the request on an
+        // approval card; the timeout turns that into a failure, not a hang.
+        let reply = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            handler.handle(origin, "local-live", verb),
+        )
+        .await
+        .expect("refused before any card, not waiting on one");
+        let (_, message) = refused(reply);
+        assert!(
+            message.contains("fields together")
+                && message.contains("exceeding the 65536-byte limit"),
+            "the combined bound refuses it: {message}"
+        );
+        assert!(h.state.approvals.list().is_empty(), "no card");
+        assert_eq!(owned_rows(&h).await, before);
         assert_eq!(
             containers.builds.load(std::sync::atomic::Ordering::SeqCst),
             0
