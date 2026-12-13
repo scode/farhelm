@@ -15,7 +15,7 @@ in the crate's `README.md` and has no rules here yet.
 **Printed file paths**
 
 - R-NGDBY: Printed file paths are recognized conservatively, after program hyperlinks (OSC 8) and printed web links, in
-  link order.
+  link order; `text_links` applies the same rules to one plain-text line, offering no paths past the length limit.
 - R-2F1VQ: Plain schemes and protocol-relative tokens are never file paths.
 - R-E1B0S: Accepted gap: whitespace, quotes and brackets delimit printed paths, so a file name with spaces is never
   offered.

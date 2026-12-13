@@ -510,6 +510,165 @@ fn a_plain_word_cannot_donate_a_head_to_a_cut_path() {
     }
 }
 
+/// The path from the report that motivated the cut exclusions: printed on a line of its own, it was swallowed into a
+/// joined string with the row above or below and offered nothing clickable.
+const REPORTED: &str = "~/.local/share/videos/projects/demo/revisions/004/demo.mp4";
+
+/// A row of one-cell characters, such as box-drawing rules, one run per cell because the stream refuses a non-ASCII run
+/// wider than its glyph; at least `width` columns wide, like [`ascii`].
+fn narrow(text: &str, width: usize) -> (u16, Value) {
+    let runs: Vec<(u16, u16, &str)> = text
+        .char_indices()
+        .enumerate()
+        .map(|(col, (at, ch))| (col as u16, 1, &text[at..at + ch.len_utf8()]))
+        .collect();
+    (width.max(runs.len()).max(1) as u16, row(false, &runs))
+}
+
+/// Each line's paths, asserted from both rows of a two-row model, with a label for the failure message.
+/// `#[track_caller]` so a failure points at the case that failed, not at this helper.
+#[track_caller]
+fn assert_rows(model: &GridModel, expected: [&[&str]; 2], what: &str) {
+    assert_eq!(paths_by_line(model, 2), expected, "{what}");
+}
+
+/// A TUI that hard-wraps its own prose fills rows to the right edge, so a row ending in `render.py.` above a path has
+/// no spare columns and passes the cut's fit rule; joining them offered `render.py.~/.local/…/demo.mp4`, a file that
+/// does not exist, in place of the path the user saw. A path that reaches the edge without punctuation is still a
+/// possible cut, so the refusal has to come from the head's last token. Specified (R-1TGWM: no trailing sentence or
+/// label punctuation or `:line` location): a full-width head ending in a sentence's `.`, a `:line` location or a
+/// label's `:` never joins the row below, whether that row is the reported `~/` path or a relative one, and each row
+/// keeps its own path; the same head with the punctuation removed does join the relative row (the premise that only
+/// the punctuation refused it). The accepted price: a path cut right after a dot is no longer joined.
+#[test]
+fn a_head_ending_in_punctuation_or_a_label_never_joins_the_path_below() {
+    for (head, own, bare) in [
+        (
+            "Rendered with render.py.",
+            "render.py",
+            "Rendered with render.py",
+        ),
+        ("Wrote demo.mp4.", "demo.mp4", "Wrote demo.mp4"),
+        (
+            "Encoded as video/mp4:",
+            "video/mp4:",
+            "Encoded as video/mp4",
+        ),
+        ("Failed in render.py:12", "render.py", "Failed in render.py"),
+    ] {
+        for tail in [REPORTED, "videos/demo.mp4"] {
+            let model = lines(vec![ascii(head, 0, false), ascii(tail, 0, false)]);
+            assert_rows(&model, [&[own], &[tail]], &format!("{head} / {tail}"));
+        }
+        let premise = lines(vec![
+            ascii(bare, 0, false),
+            ascii("videos/demo.mp4", 0, false),
+        ]);
+        let joined = format!("{}videos/demo.mp4", bare.rsplit(' ').next().unwrap());
+        assert_rows(
+            &premise,
+            [&[joined.as_str()], &[joined.as_str()]],
+            &format!("premise {bare}"),
+        );
+    }
+    let dot_cut = lines(vec![ascii("/tmp/demo.", 0, false), ascii("mp4", 0, false)]);
+    assert_rows(&dot_cut, [&["/tmp/demo"], &[]], "a cut right after a dot");
+}
+
+/// Agents list output files one per line, and on an 80-column terminal a 58-column `~/` path leaves less spare room
+/// than the next path is wide, so two such rows passed the cut's fit rule and joined into one bogus path, leaving
+/// neither file clickable. A `~/` can only open a path, never continue one. Specified (R-1TGWM: the continuation does
+/// not begin a new `~/` path root): a `~/` path below another, indented or not, is its own path and the row above
+/// keeps its own; the same rows with the tail starting at `/` instead join (the premise, and the reason a leading `/`
+/// stays allowed: a program may break a path just before a slash).
+#[test]
+fn a_tail_that_opens_a_new_home_path_is_never_a_continuation() {
+    let above = "~/.local/share/videos/projects/demo/revisions/003/demo.mp4";
+    for indentation in ["", "  "] {
+        let model = lines(vec![
+            ascii(above, 80, false),
+            ascii(&format!("{indentation}{REPORTED}"), 80, false),
+        ]);
+        assert_rows(
+            &model,
+            [&[above], &[REPORTED]],
+            &format!("indented {indentation:?}"),
+        );
+    }
+    let premise = lines(vec![
+        ascii("~/.local/share/videos/projects/demo", 40, false),
+        ascii("/revisions/004/demo.mp4", 80, false),
+    ]);
+    assert_rows(&premise, [&[REPORTED], &[REPORTED]], "a slash continues");
+}
+
+/// TUIs draw full-width rules between turns and around their input boxes. Under a path printed on its own line, such a
+/// rule is wider than the spare columns, so it passed the cut's fit rule and was joined into `demo.mp4────…`, which
+/// names no file. Specified (R-1TGWM: the continuation does not begin a repeated decorative divider line): a path above
+/// a full-width row of box-drawing (`─`, `═`, `━`), block (`▔`) or ASCII (`=`, `-`) rule glyphs is offered alone, and
+/// the rule offers nothing; the same rule with two letters in front of it joins (the premise that the fit rule held and
+/// only the rule's leading glyphs refused it).
+#[test]
+fn a_divider_line_below_a_path_is_never_its_continuation() {
+    for glyph in ["─", "═", "━", "▔", "=", "-"] {
+        let rule = glyph.repeat(80);
+        let model = lines(vec![ascii(REPORTED, 80, false), narrow(&rule, 80)]);
+        assert_rows(&model, [&[REPORTED], &[]], &format!("{glyph} rule"));
+    }
+    let lettered = format!("ab{}", "─".repeat(78));
+    let premise = lines(vec![ascii(REPORTED, 80, false), narrow(&lettered, 80)]);
+    let joined = format!("{REPORTED}{lettered}");
+    assert_rows(
+        &premise,
+        [&[joined.as_str()], &[joined.as_str()]],
+        "letters first",
+    );
+}
+
+/// The divider rule is structural, so its edges decide which real file names it costs: a name may start with one or
+/// two dashes or underscores (`-notes.md`, `--verbose.log`, `__init__.py`), and only three rule glyphs in a row make a
+/// drawn line. Specified: under a head with exactly the TUI margin to spare, which joins any tail it can, a tail
+/// opening with three rule glyphs is refused whatever their mix (`├──`, `=-=`) or kind (`---`, `~~~`, `▔▔▔`), and the
+/// head keeps its own path; a tail opening with fewer (`──`, `--verbose.log`, `-notes.md`, `__init__.py`) joins.
+#[test]
+fn the_divider_rule_needs_three_rule_glyphs_at_the_tails_start() {
+    let model = |tail: &str| lines(vec![ascii("/tmp/head-", 14, false), narrow(tail, 0)]);
+    for tail in ["---", "~~~", "___", "***", "▔▔▔", "├──", "=-="] {
+        assert_rows(&model(tail), [&["/tmp/head-"], &[]], tail);
+    }
+    for tail in ["──", "--verbose.log", "-notes.md", "__init__.py"] {
+        let joined = format!("/tmp/head-{tail}");
+        assert_rows(&model(tail), [&[joined.as_str()], &[joined.as_str()]], tail);
+    }
+}
+
+/// The exclusions above must not cost the cuts the exception exists for. Specified: the reported path, cut by a TUI
+/// that pads the head and indents the tail, joins from either row whether the cut falls after a slash, before one, or
+/// before the `.` of a hidden directory, so a tail may still start with `/` or `.`.
+#[test]
+fn a_cut_of_the_reported_path_still_joins_wherever_it_falls() {
+    for (head, tail) in [
+        (
+            "~/.local/share/videos/projects/demo/revisions/",
+            "004/demo.mp4",
+        ),
+        (
+            "~/.local/share/videos/projects/demo",
+            "/revisions/004/demo.mp4",
+        ),
+        (
+            "~/",
+            ".local/share/videos/projects/demo/revisions/004/demo.mp4",
+        ),
+    ] {
+        let model = lines(vec![
+            ascii(&format!("  {head}"), head.len() + 5, false),
+            ascii(&format!("    {tail}"), 0, false),
+        ]);
+        assert_rows(&model, [&[REPORTED], &[REPORTED]], head);
+    }
+}
+
 /// Replaces the detection half of "a wrapped or program-broken printed path cannot grow beyond its cached endpoint"
 /// (its transfer half belongs to the file hover). A redraw can append to a path while every cell of the old link
 /// keeps its text; recognition must find the whole new token, and the old link must no longer match it by

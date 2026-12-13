@@ -40,20 +40,36 @@ enforced_by: test:tests/paths.rs::path_cells_map_through_wide_combining_and_wrap
 A deliberate exception reconstructs one isolated pair of rows broken by a program rather than the terminal. All of these
 must hold:
 
-- the head's last token has no whitespace, quote or bracket after it apart from space padding;
-- the tail's first token has only space indentation before it;
+- neither row is part of a soft wrap: the head neither continues the row above nor wraps, the tail does not wrap onto a
+  row that exists, and the head is not the last row above an alternate screen;
+- the head's last token has no whitespace, quote or bracket after it apart from space padding, and the existing
+  tokenizer recognizes it as a path (a plain word before an absolute path is not a cut) that ends exactly there, with
+  nothing stripped from its end (sentence punctuation, a `:line:column` suffix) and no trailing colon;
+- the tail's first token has only space indentation before it and does not begin with `,`, `;`, `!`, `?` or `:`, with
+  `~/`, or with a divider: three or more glyphs in a row, in any mix, from Unicode's Box Drawing and Block Elements
+  blocks and the ASCII `-`, `=`, `_`, `*` and `~`;
 - that token is longer in terminal columns than the head's unused columns minus a four-column right-margin allowance;
-- the existing tokenizer recognizes a path at the head's final token and recognizes the joined token (a plain word
-  before an absolute path is not a cut).
+- the existing tokenizer recognizes the joined token.
 
 Both checks read the full line, so URI chunk exclusions and diagnostic suffixes still apply. Both halves share the whole
 target and mapped range, with padding and indentation left out of the target. Consecutive possible hard cuts are left
 unchanged rather than reconstructing a three-row path. Terminal wrap handling and the 8192-unit bound (R-1A6GH) remain
 in force.
 
+The head and tail exclusions exist because the fit rule cannot tell a cut from a TUI's own hard-wrapped output, whose
+full-width rows end in a sentence or label and whose next row can be another path or a drawn rule. A tail may still
+start with `/` or `.`, since a program may break a path before a slash or a hidden name's dot; a path broken right after
+a `.`, another sentence mark or a colon (a `:line` location included) is not joined, because its head reads as finished
+there. Fewer than three divider glyphs never count, since a file name may start with one or two dashes or underscores.
+
 enforced_by: test:tests/paths.rs::a_path_cut_near_the_right_edge_joins_through_a_soft_wrap_and_a_program_break,
 test:tests/paths.rs::cut_paths_keep_delimiters_column_limits_and_the_two_row_boundary,
-test:tests/paths.rs::a_plain_word_cannot_donate_a_head_to_a_cut_path
+test:tests/paths.rs::a_plain_word_cannot_donate_a_head_to_a_cut_path,
+test:tests/paths.rs::a_head_ending_in_punctuation_or_a_label_never_joins_the_path_below,
+test:tests/paths.rs::a_tail_that_opens_a_new_home_path_is_never_a_continuation,
+test:tests/paths.rs::a_divider_line_below_a_path_is_never_its_continuation,
+test:tests/paths.rs::the_divider_rule_needs_three_rule_glyphs_at_the_tails_start,
+test:tests/paths.rs::a_cut_of_the_reported_path_still_joins_wherever_it_falls
 
 ### R-JTMKN: No shell directory tracking or hover cache
 

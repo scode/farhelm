@@ -947,6 +947,13 @@ retired: R-M5WZD
 - 2026-12-12 (R-PRYFD, R-PGWZB): the maintainer approved stating the 32-attachment per-prompt limit and whole-batch
   refusal for directly integrated agent sessions in the product attachment rules (previously stated only in the desktop
   and protocol module rules R-1S9PD and R-MQ6EB); source: maintainer review of the `acp-attachment-limit` plan
+- 2026-12-12 (R-1TGWM): the maintainer approved the wording that a two-row cut path joins only when the head row's path
+  ends with no trailing sentence or label punctuation and the next row does not begin a new `~/` path or a drawn divider
+  line. A standalone home-directory path printed next to a punctuated line, another `~/` path or a divider had been
+  joined with it into one bogus path, which could not be clicked. The executor added "or `:line` location" to the head
+  condition, stating the plan's settled rule that the head's path must reach the row's end whole. One consequence is
+  that a path cut right after a `.`, another sentence mark or a colon no longer joins; source: planning questions of the
+  `reply-file-path-links` plan (#5358)
 
 ## Notifications and alerts
 
