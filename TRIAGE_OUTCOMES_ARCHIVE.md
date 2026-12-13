@@ -51655,3 +51655,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   and continue the drain. No line-count gate.
 - Execution: change `wvooxvpwknnmprmyruuxyxnyvklnposo`, bookmark `plan/queued-prompt-delivery/03-keep-queue-on-switch`,
   [#5353](https://github.com/scode/farhelm/pull/5353/changes).
+
+## trailing-slash-recovery-notice.md
+
+- Outcome: `fix code`.
+- Assessment: After reconnecting with another draft open, a direct agent’s unconfirmed prompt appears in a warning.
+  Trying an unavailable model or effort removes it. Confirmed. In view.rs the missing send leaves history. The pinned
+  warning shows up to two wrapped lines and exposes the full first line to accessibility tools. Local refusal deletes
+  it. R-A70GF requires the warning but leaves its lifetime open.
+- Decision: Show the two warnings separately so the message stays available. The maintainer requires “a gate on actual
+  complexity”.
+- Completion criteria: Show both notices independently beside the editor. Test refusal with a new draft and scrolled
+  transcript so neither message hides the other. If execution reveals significant complexity the plan didn’t anticipate,
+  use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: change `rntszrykqtzzmvnwrunzulkykzwpsxpx`, bookmark `plan/queued-prompt-delivery/04-refusal-beside-note`,
+  [#5360](https://github.com/scode/farhelm/pull/5360/changes).

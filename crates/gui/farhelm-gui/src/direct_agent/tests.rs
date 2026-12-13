@@ -41,7 +41,7 @@ use super::view::{
     ASK_BAR_ID, ASK_DETAILS_ID, ASK_GUARD, ATTACHMENT_NOTE_ID, CLEAR_REFUSAL_ID,
     CLOSED_UNSENT_TEXT, COMPOSER_ID, DISCARD_ID, ENDED_ID, EXP_ID, FAILED_TEXT, HEADER_CONNECTING,
     HEADER_FAILED, HEADER_LOST, HEADER_READY, HEADER_STARTING, LOST_TEXT, NOT_READY_TEXT, NOTE_ID,
-    READY_TEXT, REPLACED_UNSENT_TEXT, UNCERTAIN_ID, UNSENT_TEXT, VIEW_ID, elapsed,
+    READY_TEXT, REFUSAL_ID, REPLACED_UNSENT_TEXT, UNCERTAIN_ID, UNSENT_TEXT, VIEW_ID, elapsed,
 };
 use super::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
 use crate::session::Connection;
@@ -5472,6 +5472,53 @@ fn clear_leaves_a_missing_send_out_of_an_empty_editor(cx: &mut TestAppContext) {
     assert!(h.sent().is_empty());
 }
 
+/// Why: the note that a prompt sent before `/clear` may not have gone is the only trace of that prompt, since the clear
+/// keeps it out of the editor. A setting change sends no prompt and settles none, so it must leave the note (R-A70GF);
+/// a successful `/model` used to clear it along with the last refusal.
+///
+/// Spec: with "same" sent, `/clear` dispatched and the link dropping before either echo, a reattach to an empty snapshot
+/// names "same" as uncertain. `/model carbon` and Enter then send the setting, and the uncertainty note still names it.
+#[gpui::test]
+fn a_setting_change_keeps_the_note_about_a_send_before_clear(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    assert!(h.editor_focused(), "the premise: the editor has focus");
+    h.submit("same");
+    h.submit("/clear");
+    assert_eq!(
+        h.sent(),
+        [
+            send_prompt("same"),
+            (DirectAgentInput::NewConversation, true)
+        ]
+    );
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    let uncertain = "Delivery uncertain for the prompt before /clear — same";
+    assert_eq!(
+        test_support::label(h.cx, UNCERTAIN_ID).as_deref(),
+        Some(uncertain),
+        "the premise: the reattach names the send as uncertain"
+    );
+
+    h.type_in("/model carbon");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [set_config("model", "carbon")]);
+    assert_eq!(
+        test_support::label(h.cx, UNCERTAIN_ID).as_deref(),
+        Some(uncertain),
+        "the setting change left the note"
+    );
+}
+
 impl Harness<'_> {
     /// Leave a real upload failure in the strip over the transcript, including host text that must be escaped.
     /// The failure must survive both a refused clear and a successful dispatch.
@@ -5739,7 +5786,7 @@ fn a_value_command_the_agent_does_not_offer_is_refused_with_a_note(cx: &mut Test
     assert!(h.sent().is_empty());
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/effort".into()));
     assert_eq!(
-        test_support::label(h.cx, NOTE_ID).as_deref(),
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
         Some("This agent offers no effort setting, so /effort has nothing to change.")
     );
     h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
@@ -5751,7 +5798,7 @@ fn a_value_command_the_agent_does_not_offer_is_refused_with_a_note(cx: &mut Test
     keys(h.cx, "enter");
     assert!(h.sent().is_empty());
     assert_eq!(
-        test_support::label(h.cx, NOTE_ID).as_deref(),
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
         Some("This agent offers no model called nope<U+202E>x. Type /model to see its choices.")
     );
     assert!(h.editor_focused());
@@ -5759,7 +5806,235 @@ fn a_value_command_the_agent_does_not_offer_is_refused_with_a_note(cx: &mut Test
     h.submit("/clear");
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
     assert!(h.has_element(DISCARD_ID));
-    assert!(!h.has_element(NOTE_ID));
+    assert!(!h.has_element(REFUSAL_ID));
+}
+
+/// Why: R-A70GF names a prompt a reattach cut off in a note beside the user's new draft, and that note can be the only
+/// trace of the prompt left (history skips it, and the transcript never showed it). A refused `/model` used to replace
+/// the note with its own reason, so the user lost the prompt to a command that changed nothing; and a refusal drawn
+/// among the transcript's rows went with them when the reader scrolled up.
+///
+/// Spec: with "check the release notes" sent, a draft of `/model nope` typed, and the link dropping before the echo, a
+/// reattach to a snapshot without the prompt names it beside the draft. With a long reply scrolled up from, Enter on the
+/// draft sends nothing and refuses the model; the note still names the prompt, the refusal has its own accessible name,
+/// both rows show above the editor, the note first, and the reader stays where they scrolled.
+#[gpui::test]
+fn a_refused_setting_leaves_the_note_about_a_prompt_that_may_not_have_gone(
+    cx: &mut TestAppContext,
+) {
+    use super::view::{NOTE_ROW_ID, REFUSAL_ROW_ID, UNSENT_NAMED_TEXT};
+
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    assert!(h.editor_focused(), "the premise: the editor has focus");
+    h.submit("check the release notes");
+    assert_eq!(h.sent(), [send_prompt("check the release notes")]);
+    h.type_in("/model nope");
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        settings(),
+    ));
+    let named = format!("{UNSENT_NAMED_TEXT}check the release notes");
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(named.as_str()),
+        "the premise: the cut-off prompt is named beside the draft"
+    );
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/model nope")
+    );
+
+    h.send(long_reply(60));
+    let bottom = h.scroll().0;
+    keys(h.cx, "shift-pageup");
+    let up = h.scroll().0;
+    assert!(up > bottom, "the premise: the reader scrolled up");
+
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "no setting changed");
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some("This agent offers no model called nope. Type /model to see its choices.")
+    );
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(named.as_str()),
+        "the refusal left the note"
+    );
+    let nodes = test_support::frame(h.cx);
+    let bounds = |id: &str| {
+        crate::session_list::tests::within(&nodes, id)
+            .first()
+            .unwrap_or_else(|| panic!("{id} was not drawn"))
+            .bounds
+    };
+    let note = bounds(NOTE_ROW_ID);
+    let refusal = bounds(REFUSAL_ROW_ID);
+    let editor = bounds(COMPOSER_ID);
+    let pane = bounds(VIEW_ID);
+    assert!(
+        !note.is_empty() && !refusal.is_empty(),
+        "both rows drawn: {note:?} {refusal:?}"
+    );
+    assert!(
+        note.top() >= pane.top()
+            && note.bottom() <= refusal.top()
+            && refusal.bottom() <= editor.top(),
+        "note {note:?}, then refusal {refusal:?}, above the editor {editor:?} in {pane:?}"
+    );
+    assert_eq!(h.scroll().0, up, "the reader stays where they scrolled");
+}
+
+/// Why: the note about a prompt that may not have gone and the editor's refusal share the strip above the editor, and
+/// both can quote text of any length: the prompt, and the value the user typed. At the pane's width floor and the
+/// largest text size, two clamped rows must still both show what they are about without either covering the other or
+/// pushing the editor out (R-A70GF, R-VE9DD). A setting change that goes through sends no prompt and settles none, so
+/// it must not take that note away either; it used to clear it.
+///
+/// Spec, with real text layout: a long prompt cut off by a reattach is named beside a draft of `/model` and a long
+/// value; in a 320 by 460 pane at the largest text size, Enter refuses the value. The note and the refusal each draw
+/// one clamped sentence whose start shows unclipped, under their own accessible names, the note above the refusal and
+/// both above the editor inside the pane. `/model carbon` and Enter then send the setting, and the note still names the
+/// prompt while the refusal goes.
+#[test]
+fn the_note_and_a_long_refusal_both_fit_beside_the_editor_and_outlast_a_setting_change() {
+    use super::view::{NOTE_ROW_ID, REFUSAL_ROW_ID, UNSENT_NAMED_TEXT};
+    use crate::session_list::tests::within;
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(advertising(
+            snapshot(Vec::new(), None, Vec::new()),
+            settings(),
+        ));
+        h.choose();
+        assert!(h.editor_focused(), "the premise: the editor has focus");
+        let tail = " review this change".repeat(40);
+        let prompt = format!("check{tail}");
+        h.submit(&prompt);
+        assert_eq!(h.sent(), [send_prompt(&prompt)]);
+        let value = format!("ultra{}", " preview".repeat(20));
+        h.type_in(&format!("/model {value}"));
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.attach(advertising(
+            snapshot(Vec::new(), turn_one(), Vec::new()),
+            settings(),
+        ));
+        let named = format!("{UNSENT_NAMED_TEXT}{prompt}");
+        assert_eq!(
+            test_support::label(h.cx, NOTE_ID).as_deref(),
+            Some(named.as_str()),
+            "the premise: the cut-off prompt is named beside the draft"
+        );
+
+        h.cx.update(|_, cx| {
+            h.pane.update(cx, |pane, cx| {
+                pane.width = px(320.);
+                pane.height = px(460.);
+                cx.notify();
+            });
+            text_size::step(14, cx);
+        });
+        settle(h.cx);
+        assert_eq!(test_support::bounds(h.cx, VIEW_ID).size.width, px(320.));
+        assert_eq!(
+            h.read(|view, _| view.text_size()).points(),
+            crate::terminal::TextSize::MAX
+        );
+        assert!(
+            !h.menu_open(),
+            "the premise: Enter goes to the command, not a menu row"
+        );
+        keys(h.cx, "enter");
+        assert!(h.sent().is_empty(), "no setting changed");
+
+        let refusal =
+            format!("This agent offers no model called {value}. Type /model to see its choices.");
+        let nodes = test_support::frame(h.cx);
+        let note = check_warning(
+            &nodes,
+            NOTE_ROW_ID,
+            NOTE_ID,
+            &named,
+            &format!("{UNSENT_NAMED_TEXT}check"),
+        );
+        let refused = check_warning(
+            &nodes,
+            REFUSAL_ROW_ID,
+            REFUSAL_ID,
+            &refusal,
+            "This agent offers no model called ultra",
+        );
+        let bounds = |id: &str| within(&nodes, id)[0].bounds;
+        let (pane, editor) = (bounds(VIEW_ID), bounds(COMPOSER_ID));
+        for row in [note, refused, editor] {
+            assert!(
+                !row.is_empty() && row.intersect(&pane) == row,
+                "note {note:?}, refusal {refused:?}, editor {editor:?} in {pane:?}"
+            );
+        }
+        assert!(
+            note.bottom() <= refused.top() && refused.bottom() <= editor.top(),
+            "note {note:?}, then refusal {refused:?}, above the editor {editor:?}"
+        );
+
+        let typed = h.read(|view, cx| view.draft(cx)).unwrap_or_default();
+        keys(h.cx, &vec!["backspace"; typed.chars().count()].join(" "));
+        h.type_in("/model carbon");
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [set_config("model", "carbon")]);
+        assert_eq!(
+            test_support::label(h.cx, NOTE_ID).as_deref(),
+            Some(named.as_str()),
+            "the setting change left the note"
+        );
+        assert!(!h.has_element(REFUSAL_ID), "the answered refusal went");
+    });
+}
+
+/// Why: "not connected" is the one editor refusal a reconnect answers. Before the refusal had a row of its own, the
+/// note a reattach writes hid it; beside that note it would tell the user the agent is still away while the surface is
+/// live again.
+///
+/// Spec: with the link dropped, `/model carbon` and Enter are refused as not connected and send nothing; once the
+/// stream is live again the refusal is gone and the draft stays for the user to send.
+#[gpui::test]
+fn a_reconnect_retires_the_not_connected_refusal(cx: &mut TestAppContext) {
+    use super::view::NOT_CONNECTED_TEXT;
+
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.type_in("/model carbon");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some(NOT_CONNECTED_TEXT),
+        "the premise: refused while the link is down"
+    );
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    assert!(!h.has_element(REFUSAL_ID), "the reconnect answered it");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/model carbon")
+    );
 }
 
 /// Why: R-QHC43: Farhelm recognizes only its own few commands; everything else typed after a slash is the user's to
@@ -6231,7 +6506,7 @@ fn a_menu_left_empty_by_the_agent_reads_the_draft_as_typed(cx: &mut TestAppConte
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model pro".into()));
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
     assert_eq!(
-        test_support::label(h.cx, NOTE_ID).as_deref(),
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
         Some("This agent offers no model called pro. Type /model to see its choices.")
     );
 }
@@ -6431,7 +6706,7 @@ fn a_choice_completed_by_tab_stays_the_pick_when_the_agent_withdraws_it(cx: &mut
     assert!(h.sent().is_empty(), "Enter set no other model");
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model pro".into()));
     assert_eq!(
-        test_support::label(h.cx, NOTE_ID).as_deref(),
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
         Some("This agent offers no model called pro. Type /model to see its choices.")
     );
 }

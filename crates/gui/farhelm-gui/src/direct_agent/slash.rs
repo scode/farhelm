@@ -398,7 +398,7 @@ pub(crate) enum Run {
     Prompt(String),
     /// Set the agent's configuration option `option_id` to `value` (`DirectAgentInput::SetConfigOption`).
     SetConfig { option_id: String, value: String },
-    /// Send nothing and say why in the editor's note.
+    /// Send nothing and say why in the editor's refusal row.
     Refuse(Refusal),
 }
 
@@ -412,7 +412,7 @@ pub(crate) enum Refusal {
 }
 
 impl Refusal {
-    /// The note's sentence. The typed value is the user's, but it is drawn as host text all the same, so a pasted
+    /// The refusal's sentence. The typed value is the user's, but it is drawn as host text all the same, so a pasted
     /// direction override cannot reorder the app's words around it (R-67S0N).
     pub(crate) fn sentence(&self, id: &'static str) -> HostSentence {
         match self {

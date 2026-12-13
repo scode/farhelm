@@ -103,9 +103,6 @@ consequences.
 - [`trailing-slash-literal-escape.md`](trailing-slash-literal-escape.md) — Recalling an escaped command name can send a
   different command with the same visible spelling.
 
-- [`trailing-slash-recovery-notice.md`](trailing-slash-recovery-notice.md) — A refused setting change can erase the last
-  readable copy of a prompt if it fit on one line.
-
 - [`trailing-checkpoint-permission-details.md`](trailing-checkpoint-permission-details.md) — Recovery can restore an
   approval question without the command or diff saved alongside it.
 
@@ -671,9 +668,8 @@ consequences.
   in the hidden editor can block copying the visible transcript on a Mac.
 
 - [`trailing-direct-agent-composer-attachments-and-refusals.md`](trailing-direct-agent-composer-attachments-and-refusals.md)
-  — The direct-agent composer drops attachment chips when restoring a prompt on reconnect. An unsent-prompt note can
-  hide refusals of commands or long prompts, and the ask bar shows unusable shortcuts past option 9. A dropped-prompt
-  notice can also hide the instruction to retry a model or effort change during Restart.
+  — The direct-agent composer drops attachment chips when restoring a prompt on reconnect, and the ask bar shows
+  unusable shortcuts past option 9.
 
 - [`trailing-direct-agent-transcript-memory-and-drawer-bugs.md`](trailing-direct-agent-transcript-memory-and-drawer-bugs.md)
   — Direct-agent view leaks paste/timer tasks on retire, grows `seen_asks`/thoughts unbounded, normalizes away

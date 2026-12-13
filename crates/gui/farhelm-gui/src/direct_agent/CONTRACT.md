@@ -48,7 +48,8 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   outstanding at `/clear` dispatch is always named as uncertain in that case, and one a replacement run's snapshot shows
   neither sent nor held is dropped. Waiting prompts belong to one run: prompts left when another run, or a snapshot that
   cannot name its run, replaces it (even with no Restart separator shown), or when the agent ends, fails to set up or
-  loses its protocol session, are dropped, the first one named (gaps in detail).
+  loses its protocol session, are dropped, the first one named (gaps in detail). A setting change leaves every such note
+  (put back, named, uncertain or dropped), and a later refusal shows beside it, never in its place.
 - R-48NJ4: Each attachment's catch-up starts with its one snapshot; a breach is a protocol fault the surface restarts on
   the terminal's fault ladder, ending on a red "Agent stream error" band.
 - R-67S0N: Every string the agent or host supplied reaches the screen and the accessibility tree only through the
@@ -128,8 +129,9 @@ delivered; if the snapshot lists it among the prompts the supervisor holds for t
 and shows as queued at the agent until its `UserPrompt` comes, until a clear discards it (R-BWGME), or until the agent
 ends, fails or loses its session, which drops what the supervisor held; otherwise the surface puts it back in an empty
 editor with a note, or names it in the note when the editor holds a draft, and the user decides whether to send it
-again. An outstanding send predating a dispatched `/clear` could itself have been discarded. When neither sent nor held
-in the snapshot, name it in the uncertainty note even for an empty editor and leave the draft alone.
+again. A later refusal and the recovery note remain independently readable beside the editor even with the transcript
+scrolled away. An outstanding send predating a dispatched `/clear` could itself have been discarded. When neither sent
+nor held in the snapshot, name it in the uncertainty note even for an empty editor and leave the draft alone.
 
 Waiting prompts and their attachments belong to one run, the run the first snapshot the surface applies names.
 Reattaching to that run keeps them eligible. A replacement drops the previous run's waiting prompts with a warning, even
@@ -141,6 +143,10 @@ back in the editor yet. One predating a dispatched `/clear` keeps its uncertaint
 agent ends, fails to set up or loses its protocol session is likewise dropped, and the note names the first one that
 never went; a prompt cut off by a reattach is first settled against the snapshot, so one the snapshot shows delivered is
 never named, and one it does not is dropped, not handed back.
+
+A setting change such as `/model` or `/effort` sends no prompt and settles none, so it leaves every note this rule
+describes in place, whether it goes through or is refused: a prompt put back or named beside a draft, one named as
+uncertain at `/clear`, and the first of a dropped queue.
 
 Accepted gap: a prompt the supervisor refuses comes back only as a warning that does not name it, so it shows `sending…`
 and the local queue behind it waits until the next reattach's snapshot settles it; it is never resent (R-PXT0D).
@@ -160,6 +166,9 @@ test:tests.rs::a_prompt_delivered_while_away_is_not_put_back,
 test:tests.rs::a_prompt_the_supervisor_holds_shows_as_queued_at_the_agent,
 test:tests.rs::held_prompts_leave_the_pane_when_the_session_is_lost,
 test:transcript.rs::held_prompts_leave_when_the_run_fails_or_loses_its_session,
+test:tests.rs::a_refused_setting_leaves_the_note_about_a_prompt_that_may_not_have_gone,
+test:tests.rs::the_note_and_a_long_refusal_both_fit_beside_the_editor_and_outlast_a_setting_change,
+test:tests.rs::a_setting_change_keeps_the_note_about_a_send_before_clear,
 test:tests.rs::the_agent_ending_drops_the_queue_and_names_the_first_unsent_prompt,
 test:tests.rs::a_delivered_prompt_is_not_named_unsent_when_the_catch_up_ends_late,
 test:tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts,

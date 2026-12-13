@@ -167,5 +167,11 @@ Prompts queued in the app keep going out while you look at another session: swit
 them, and coming back shows the same queue. A reconnect of the whole app still drops them. This also comes from the plan
 `queued-prompt-delivery`.
 
+When a prompt may not have reached the agent, the note naming it now stays beside the editor through a `/model` or
+`/effort` change, whether the change goes through or is refused; a refusal shows on its own line under the note instead
+of replacing it. The editor's other refusals (a prompt that is too long, say) are no longer hidden while that note shows,
+and they too sit beside the editor rather than at the end of the transcript, so they stay in view however far the
+transcript is scrolled. This also comes from the plan `queued-prompt-delivery`.
+
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.
