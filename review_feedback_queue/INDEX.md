@@ -13,11 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-direct-agent-held-key-approves-ask.md`](trailing-direct-agent-held-key-approves-ask.md) — Direct-agent
-  keyboard handling ignores `event.is_held`, allowing a held auto-repeating shortcut key to approve a pending permission
-  request as soon as the 400 ms ask guard elapses (borderline `highest`/`high`). Clicking a model while holding a filter
-  letter can let the next key repeat approve an already waiting request.
-
 - [`trailing-direct-agent-ask-bar-stale-rendered-ask.md`](trailing-direct-agent-ask-bar-stale-rendered-ask.md) — The
   direct-agent ask bar neither re-arms its 400 ms safety guard when tool-call details mutate nor reconciles cached
   shortcut bindings when options reorder under the same request ID (and its R-N40W8 tests miss reordered options).

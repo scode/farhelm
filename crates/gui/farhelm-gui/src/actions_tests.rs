@@ -54,6 +54,8 @@ struct Scene {
     received: Rc<RefCell<Vec<Keystroke>>>,
     /// How many times a [`Probe`] binding ran: a test binds one to an app shortcut to see it still works.
     probes: Rc<Cell<usize>>,
+    /// What [`focus::key_held`] said inside each [`Probe`] run, in order (R-7H6BW).
+    probe_held: Rc<RefCell<Vec<bool>>>,
     /// The name of every session shortcut action that ran, in order: what the session list's handlers will see. The
     /// physical-key shortcuts' actions are recorded here too.
     ran: Rc<RefCell<Vec<&'static str>>>,
@@ -64,7 +66,7 @@ struct Scene {
 impl Render for Scene {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let received = self.received.clone();
-        let probes = self.probes.clone();
+        let (probes, probe_held) = (self.probes.clone(), self.probe_held.clone());
         let (deletes, renames, switchers) = (self.ran.clone(), self.ran.clone(), self.ran.clone());
         let news = self.ran.clone();
         let (quick_launches, lists) = (self.ran.clone(), self.ran.clone());
@@ -81,7 +83,10 @@ impl Render for Scene {
             .flex()
             .gap(px(8.))
             .p(px(20.))
-            .on_action(move |_: &Probe, _, _| probes.set(probes.get() + 1))
+            .on_action(move |_: &Probe, _, cx| {
+                probes.set(probes.get() + 1);
+                probe_held.borrow_mut().push(focus::key_held(cx));
+            })
             .on_action(move |action: &DeleteSession, _, _| deletes.borrow_mut().push(action.name()))
             .on_action(move |action: &RenameSession, _, _| renames.borrow_mut().push(action.name()))
             .on_action(move |action: &QuickSwitcher, _, _| {
@@ -144,6 +149,7 @@ struct Opened<'a> {
     terminal: FocusHandle,
     received: Rc<RefCell<Vec<Keystroke>>>,
     probes: Rc<Cell<usize>>,
+    probe_held: Rc<RefCell<Vec<bool>>>,
     ran: Rc<RefCell<Vec<&'static str>>>,
     digits: Rc<RefCell<Vec<u8>>>,
 }
@@ -157,15 +163,17 @@ fn open(cx: &mut TestAppContext) -> Opened<'_> {
         button: cx.focus_handle().tab_stop(true),
         received: Rc::new(RefCell::new(Vec::new())),
         probes: Rc::new(Cell::new(0)),
+        probe_held: Rc::new(RefCell::new(Vec::new())),
         ran: Rc::new(RefCell::new(Vec::new())),
         digits: Rc::new(RefCell::new(Vec::new())),
     });
-    let (terminal, received, probes, ran, digits) = cx.update(|_, cx| {
+    let (terminal, received, probes, probe_held, ran, digits) = cx.update(|_, cx| {
         let scene = scene.read(cx);
         (
             scene.terminal.clone(),
             scene.received.clone(),
             scene.probes.clone(),
+            scene.probe_held.clone(),
             scene.ran.clone(),
             scene.digits.clone(),
         )
@@ -175,6 +183,7 @@ fn open(cx: &mut TestAppContext) -> Opened<'_> {
         terminal,
         received,
         probes,
+        probe_held,
         ran,
         digits,
     }
@@ -757,6 +766,46 @@ fn a_repeat_of_a_key_not_bound_to_a_listed_action_is_untouched(cx: &mut TestAppC
         received,
         ["a", "a", "a"],
         "a held letter reached the terminal for the press and each repeat"
+    );
+}
+
+/// Why: a key binding's action gets no event from GPUI, and it runs before any key listener could read the key-down
+/// (R-RP3S2), so an action that must not act on a held key's repeat can only ask the focus coordinator. The direct-agent
+/// composer's arrows rely on that to leave a waiting request's highlighted answer alone (R-K1HWE); a coordinator that
+/// stopped recording some key-downs would silently hand them another key's flag (R-7H6BW).
+///
+/// Spec: with the terminal focused and a [`Probe`] bound to an unlisted chord, holding the chord (a press, then two
+/// repeats) runs the probe three times, reading `focus::key_held` as false, then true, then true. After a fresh
+/// press of `a`, which reads false, a held `b` that an armed capture slot consumes before any binding still leaves the
+/// record saying held.
+#[gpui::test]
+fn a_binding_action_reads_whether_its_own_key_down_was_held(cx: &mut TestAppContext) {
+    let mut opened = open(cx);
+    opened
+        .cx
+        .update(|_, cx| cx.bind_keys([KeyBinding::new("ctrl-shift-y", Probe, Some(CONTEXT))]));
+    opened.focus_terminal();
+    opened.hold("ctrl-shift-y");
+    assert_eq!(
+        *opened.probe_held.borrow(),
+        [false, true, true],
+        "the press reads not held and each repeat held"
+    );
+    test_support::press(opened.cx, "a", false);
+    assert!(
+        !opened.cx.update(|_, cx| focus::key_held(cx)),
+        "the premise: a fresh press is recorded as not held"
+    );
+    let (seen, _) = opened.arm(|_| Captured::Consumed);
+    test_support::press(opened.cx, "b", true);
+    assert_eq!(
+        keys_of(&seen),
+        ["b"],
+        "the premise: the capture slot took the key"
+    );
+    assert!(
+        opened.cx.update(|_, cx| focus::key_held(cx)),
+        "a key-down the capture slot consumes is recorded too"
     );
 }
 

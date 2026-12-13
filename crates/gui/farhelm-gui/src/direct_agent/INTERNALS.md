@@ -56,8 +56,9 @@ copy holds, and how a row's links are found and followed.
 
 **Keys, attachments, drafts and copy**
 
-- R-K1HWE: A permission request is answered by key only through the surface's capture-phase key listener and the
-  editor's arrow and Enter hooks, past a 400 ms guard on the executor's clock, with the option IDs the bar first drew.
+- R-K1HWE: A permission answer needs a fresh key press through the surface's capture-phase key listener or the editor's
+  arrow and Enter hooks, past a 400 ms guard on the executor's clock, with the option IDs the bar first drew. Repeats
+  never answer, even with Alt, and ordinary typing still repeats.
 - R-1S9PD: A direct agent's draft has 32 attachment slots. Chips and outstanding uploads each occupy one. Refuse an
   entire offer that does not fit before uploading any of it and show how many were refused and the limit. A refusal
   stays visible alongside an unsent-prompt note, even while uploads finish or the transcript is scrolled up. A
@@ -394,9 +395,30 @@ Every one checks the guard against `cx.background_executor().now()`, the clock t
 first drew the request, and asks the editor whether an input method is composing. The options a key answers with are
 recorded as the bar first drew them and kept for that request, so a key acts on the ID the user saw.
 
+Only a fresh press answers or moves the highlighted answer. The listener reads the key-down's `is_held` and lets an
+auto-repeat, Alt with a digit included, go on to the editor unanswered, where it types as any held key does. The
+`Submitted` event carries the same flag for Enter, and a held Enter does nothing (R-9K1CK). Up and Down arrive as Kit's
+actions, which run before any key listener (R-RP3S2), so the arrow hook reads the flag from the focus coordinator's
+record of the key-down, made before any binding runs (R-7H6BW). A held arrow that would move the highlighted answer is
+taken and leaves it where it is; one that walks the open slash menu or the history, or moves the caret, repeats as
+usual. The guard and the empty editor cannot stand in for the held flag: a click on a slash-menu choice empties the
+editor and leaves focus there, so a key held since before the click would otherwise answer, or walk the highlighted
+answer to another option, on its next repeat.
+
+The held flag covers what the platform marks. On Wayland GPUI's own timer repeats a key the keyboard sent and marks each
+repeat, and on macOS the flag is the event's own repeat mark. A single ASCII character an input method commits on
+Wayland arrives instead as an unmodified key-down that is never marked held, so it cannot be told from a new press by
+the flag. Such commits and GPUI's replays of held-back chord keys are the only key-downs in a real session that carry no
+native key identity (`vendor/README.md`, "The patch layers", native-key), so a plain key without that identity never
+answers and types instead. Alt with a digit, Enter and clicks are unaffected, and a macOS input method's text goes
+straight to the editor without reaching the listener. X11 never sets the flag. It is not built (R-XQ4XS), and building
+it means revisiting this rule.
+
 enforced_by: test:tests.rs::ask_keys_wait_out_the_guard_and_a_draft_takes_only_alt_digits,
 test:tests.rs::an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option,
-test:tests.rs::answer_keys_wait_while_an_input_method_composes
+test:tests.rs::answer_keys_wait_while_an_input_method_composes,
+test:tests.rs::a_held_key_never_answers_across_a_click_and_a_fresh_press_does,
+test:tests.rs::an_input_method_commit_types_rather_than_answering
 
 ### R-1S9PD: Attachments become chips
 

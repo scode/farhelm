@@ -208,7 +208,8 @@ struct MovedOn {
     last_press: Option<(Keystroke, Instant)>,
     /// The key press that last closed a layer, whose repeats are swallowed ([`Closing`]).
     closing: Option<Closing>,
-    /// Whether the latest key-down is a held repeat, until a click ([`key_held`]). Separate from [`Closing`], which
+    /// Whether the latest key-down is a held repeat, until a click ([`key_held`], R-7H6BW). Set for every key-down,
+    /// before anything can return early, so no key-down leaves another's flag behind. Separate from [`Closing`], which
     /// guards a focus handoff, while this answers handlers that act on a key in place.
     held: bool,
 }
@@ -323,7 +324,8 @@ pub(crate) fn note_press(down: &KeyDownEvent, window: &mut Window, cx: &mut App)
     let Some(moved) = installed_mut::<MovedOn>(cx) else {
         return false;
     };
-    // Recorded before the closing guard, so a swallowed repeat counts as held too.
+    // Recorded before the closing guard and before anything else can return early, so a swallowed repeat counts as
+    // held too and no key-down leaves another's flag behind.
     moved.held = down.is_held;
     if moved
         .closing
@@ -355,14 +357,18 @@ fn note_click(cx: &mut App) {
     moved.held = false;
 }
 
-/// Whether the key being handled now is an auto-repeat of a held key rather than a fresh press. For a handler that
-/// must act once per press but runs from an action GPUI dispatches on every repeat and that carries no event of its
-/// own (Kit's text-field Escape and Copy): the keystroke interceptor records each key-down here
-/// ([`note_press`]) before any binding runs, so the answer is the key that dispatched the action.
+/// Whether the key being handled now is an auto-repeat of a held key rather than a fresh press (R-7H6BW). For a
+/// handler that must act once per press but runs from an action GPUI dispatches on every repeat and that carries no
+/// event of its own: a key binding's action runs before any key listener could read `is_held` (R-RP3S2, "Bindings beat
+/// listeners"). Kit's text-field Escape and Copy in the agent composer (R-DBDAA) and the composer's arrows on a waiting
+/// request's options (R-K1HWE) ask here. The keystroke interceptor records each key-down here ([`note_press`]) before
+/// any binding runs, keys the key capture consumes and repeats the closing guard swallows included, so inside a
+/// binding's action the answer is the key that dispatched it.
 ///
 /// It is the latest key-down's, until a click: the interceptor never sees a key's release, so an action dispatched with
 /// no key behind it (an Edit menu item, say) after a held key was let go, and before any other press or click, reads
-/// as held. False when the app state was never installed.
+/// as held. GPUI's replay of a held-back chord key never reaches the interceptor, so a replayed key's action reads the
+/// key-down before it. False when the app state was never installed.
 pub(crate) fn key_held(cx: &App) -> bool {
     installed::<MovedOn>(cx).is_some_and(|moved| moved.held)
 }

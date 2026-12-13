@@ -1,19 +1,5 @@
 # Triage outcomes
 
-## trailing-direct-agent-held-key-approves-ask.md
-
-- Outcome: `fix spec+code`.
-- Assessment: When filtering a direct agent’s models, click a choice while still holding “a”. The next repeat can select
-  Allow always on a waiting question. Confirmed on the Wayland input path. The click clears text and leaves focus in the
-  editor. After 400 ms the shortcut handler accepts repeats. Ordinary letters typed during the delay usually block plain
-  shortcuts by creating a draft. R-9K1CK covers Enter only.
-- Decision: Ignore repeated keys for permission choices. Require a new press. The maintainer requires “a gate on actual
-  complexity”.
-- Completion criteria: Require fresh presses in R-N40W8 and R-K1HWE. Test letters, digits and Alt+digits across a click
-  while preserving normal typing repeats. If execution reveals significant complexity the plan didn’t anticipate, use
-  `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/permission-request-integrity.md`.
-
 ## trailing-direct-agent-ask-bar-stale-rendered-ask.md
 
 - Outcome: `fix spec+code`.

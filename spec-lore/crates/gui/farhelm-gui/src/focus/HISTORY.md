@@ -19,6 +19,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   Escape and unselected Ctrl+C, R-DBDAA) is checked in that owner's hook through `focus::key_held`, since listing Kit's
   Escape or Copy would drop their repeats in every text field; an executor decision; source: PR 5 of the
   `queued-prompt-delivery` plan, from its spec-compliance review.
+- 2026-12-12 (R-7H6BW): added so that a key binding's action can tell a held repeat from a fresh press. The direct-agent
+  composer's arrows need it to leave a waiting permission request's highlighted answer alone (R-K1HWE), and GPUI runs
+  their binding before any key listener sees the key-down. The rule names `focus::key_held`, the one helper the
+  `queued-prompt-delivery` plan had added for the composer's Escape and Ctrl+C (R-17VXP), which the plan's rebase
+  adopted in place of a second, equivalent one, so it reads the latest key-down's flag until a click; source: plan
+  permission-request-integrity, PR 4.
 
 ## Findings
 

@@ -164,3 +164,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   attachments; a completed attachment alone is a prompt for Enter. The plain answer keys, the arrows' pick and the ask
   bar's key hints read the draft the same way. Before, all four read the text alone, and Enter meant to send an attached
   file answered the request with its highlighted choice; source: plan permission-request-integrity, PR 3.
+- 2026-12-12 (R-K1HWE, R-N40W8): only a fresh key press answers a waiting permission request; the surface's key listener
+  lets an auto-repeat, Alt with a digit included, go on to the editor as ordinary typing. Before, the listener ignored
+  the held flag, so a key held across a click that emptied the editor answered on its next repeat once the 400 ms guard
+  had passed. A held Up or Down now leaves the highlighted answer where it is, read from the focus coordinator's record
+  of the key-down because the arrows arrive as Kit's actions before any listener, and a plain letter or digit with no
+  native key identity (a Wayland input method's commit, never marked held) types rather than answers. X11, which never
+  marks a repeat, is not built (R-XQ4XS); source: plan permission-request-integrity, PR 4.
