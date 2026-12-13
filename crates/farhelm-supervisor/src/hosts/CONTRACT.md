@@ -1,7 +1,7 @@
 +++
 summary = "Terminal host processes and each host's runtime: private socket dirs (hosts, and agents for agent hosts), socket names, starting a host, the client tag, connecting (always takes over), discovery, verified signalling, stop-terminal-hosts (which ends agent hosts too); snapshot restore before adoption, replay by delivered_end, checkpoints, input epochs, the unacked-input bound, reconnect limit, kill-root pinning."
-depends = ["crates/agent-host","crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/procs","crates/farhelm-terminal-emulator","crates/terminal-host"]
-implements = ["terminal-core","terminal-tabs","session-status-row","durability-and-upgrades","install-local","session-creation","process-cleanup","host-operation-waits","hosts-provisioning","direct-agents"]
+depends = ["crates/agent-host","crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/procs","crates/farhelm-terminal-emulator","crates/terminal-host"]
+implements = ["terminal-core","terminal-tabs","session-status-row","durability-and-upgrades","install-local","session-creation","process-cleanup","host-operation-waits","hosts-provisioning","direct-agents","session-view"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/terminal_process.rs"

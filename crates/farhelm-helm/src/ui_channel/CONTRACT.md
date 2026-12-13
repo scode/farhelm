@@ -1,7 +1,7 @@
 +++
 summary = "The helm's side of the UI channel: the seat (one UI per helm, displacement), pushed collections and how changes are found by re-running GETs, re-diff before each reply, the session-list query state."
-depends = ["crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-proto/src/gui_api"]
-implements = ["helm-connection","session-list","session-identity","terminal-core"]
+depends = ["crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
+implements = ["helm-connection","session-list","session-identity","terminal-core","session-view","settings-and-preferences"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/ui_channel_tests.rs"

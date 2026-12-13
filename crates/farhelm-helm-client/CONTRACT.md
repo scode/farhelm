@@ -1,6 +1,6 @@
 +++
 summary = "The desktop app's connection to its helm: UI channel client (heartbeat, watchdog, one reset path, reconnect), terminal streams with their reconnect ladder, plain-HTTP transfers, in-process fakes for GUI tests; the GUI's only async-runtime exemption."
-depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api"]
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
 implements = ["helm-connection","terminal-core","attachments","file-links","direct-agents"]
 +++

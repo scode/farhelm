@@ -1,7 +1,7 @@
 +++
 summary = "The shared preferences singleton behind a sparse per-field patch, its field semantics (unset vs null vs value), helm-written fields, ranges refused not clamped, the what's-new record, visit history."
 depends = ["crates/farhelm-helm/src/store","crates/farhelm-proto/src/gui_api"]
-implements = ["settings-and-preferences","session-view","launch-agent-options","templates-quick-launch","destructive-consent","terminal-links","open-url-and-tunnels","file-links","hosts-provisioning","terminal-core","app-updates","feedback-announcements-help","desktop-chrome-and-ui","agent-integration","notifications-alerts","agent-cli-launch"]
+implements = ["settings-and-preferences","session-view","launch-agent-options","templates-quick-launch","destructive-consent","terminal-links","open-url-and-tunnels","file-links","hosts-provisioning","terminal-core","app-updates","feedback-announcements-help","desktop-chrome-and-ui","agent-integration","notifications-alerts","agent-cli-launch","session-identity"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/preferences.rs"

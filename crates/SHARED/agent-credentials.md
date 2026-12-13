@@ -1,5 +1,5 @@
 +++
-participants = ["crates/farhelm-common","crates/farhelm-helm/src/credentials","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/checkouts","crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/direct_agent"]
+participants = ["crates/farhelm-common","crates/farhelm-helm/src/credentials","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/checkouts","crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/service/core/host_launch"]
 parts = ["environments-credentials"]
 +++
 

@@ -1,9 +1,9 @@
 # Conversation capture: internals
 
 Rules for changing conversation capture: how capture state is reconciled, how a report's process chain is attributed,
-the five admission steps, the provenance columns, how report files are drained, how the hook is injected into a launch,
-and the instructions pointer that rides on it. Per-harness facts that change whether a product promise holds are in the
-harness parts; the facts below are how this module implements them.
+the five admission steps, the provenance columns, how report files are drained, and the instructions pointer that rides
+on the injected hook (the injection itself is in `service/core` and `agent_kind`). Per-harness facts that change whether
+a product promise holds are in the harness parts; the facts below are how this module implements them.
 
 ## Summary
 
@@ -125,22 +125,6 @@ harness parts; the facts below are how this module implements them.
 - R-QYMQ0: The supervisor creates the report root with mode 0700 before attaching notify's recursive watcher.
 - R-1V55S: A watch setup or backend failure logs once and disables the watch for that supervisor's lifetime; periodic
   pickup continues unchanged.
-
-**Hook injection**
-
-- R-ACMZQ: Beyond R-H4XZZ, for Claude, Codex and Muse Farhelm passes itself as a per-launch `SessionStart` hook so the
-  agent reports its own conversation identity.
-- R-YD5T9: Hook injection shapes: Claude `--settings`, Codex trust-bypass `-c` flags after `--no-daemon`, Muse
-  `-c hooks=<JSON>` (list in detail).
-- R-T37C2: Beyond R-4Y697, the hook flags go where the launch's `{farhelm_args}` stands; nothing reads the rest of the
-  command.
-- R-KRQ5X: Legacy sessions from before launch kinds keep the old appended injection and skip it, with a logged reason,
-  for conflicting argv shapes (list in detail).
-- R-TNYV2: The per-launch hook-trust bypass is accepted only until hook installation becomes an explicit, user-accepted
-  step; then launches stop passing it.
-- R-W4C4Z: Claude's, Codex's and Muse's Stop hooks carry no instructions announcement; only SessionStart adds it.
-- R-QGPGP: `FARHELM_AGENT_HOOKS`, read once at supervisor start, turns hook injection and Grok and Antigravity hook-file
-  setup on for all kinds (`all`, unset or empty), none (`none`) or only the listed kinds.
 
 **The instructions pointer**
 
@@ -607,80 +591,6 @@ test:crates/farhelm-supervisor/src/service/report_watch.rs::first_new_directory_
 ### R-1V55S: A failed watch
 
 enforced_by: test:crates/farhelm-supervisor/src/service/report_watch.rs::creation_failure_leaves_periodic_drain_usable
-
-### R-ACMZQ: Farhelm as the agent's start hook
-
-Beyond R-H4XZZ (an agent's conversation is identified only from the harness's own explicit, accepted report): Claude
-Code's `/clear`, Codex's `/new`, and Muse's `/clear` or `/new` can replace the conversation inside a live process. All
-three vendors fire a `SessionStart` hook whose payload carries that id and accept a hook supplied on the command line
-for a single launch, so Farhelm passes itself as that hook (`farhelm internal hook --vendor <adapter>`, which drops its
-report as a file for the supervisor to apply, R-NMAB1) and lets the agent state its own identity.
-
-Why: so Resume does not return to the discarded conversation after the agent replaces it inside a live process.
-
-enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::with_hook_argv_appends_each_integrated_kinds_own_flags,
-test:crates/farhelm-supervisor/src/service/core.rs::a_claude_create_carries_the_hook_flags_into_its_launch_spec
-
-### R-YD5T9: Injection shapes
-
-- Claude takes `SessionStart` and `Stop` entries in `--settings <json>`, each with a 60-second timeout.
-- Codex takes `--dangerously-bypass-hook-trust -c features.hooks=true -c hooks.SessionStart=… -c hooks.Stop=…`, after
-  the independent `--no-daemon` argument (R-ZW5KV).
-- Muse takes `-c hooks=<JSON>` with Claude-shaped command arrays for `SessionStart` and `Stop`, each with a 60-second
-  timeout.
-
-enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::with_hook_argv_appends_each_integrated_kinds_own_flags,
-test:crates/farhelm-supervisor/src/agent_kind/muse.rs::muse_hook_argv_roundtrips_json_and_shell_quoting,
-test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_no_daemon_preserves_the_hook_decision
-
-### R-T37C2: Where the hook flags go
-
-Beyond R-4Y697 (the launch's `{farhelm_args}` placeholder): no other part of the command is read.
-
-enforced_by:
-test:crates/farhelm-supervisor/src/service/core.rs::farhelm_args_expand_at_the_placeholder_per_kind_phase_and_setting
-
-### R-KRQ5X: Legacy sessions
-
-Only a legacy session, from before launch kinds, still gets the previous release's injection, appended after its argv.
-For these invocation shapes, injection is skipped with a logged reason rather than made to work, and the launch runs
-with its original argv:
-
-- an argv that already carries `--settings` (Claude honors only the last one, so injecting ours would silently drop the
-  user's);
-- an argv already steering Codex's own hook configuration (a second bypass flag risks a rejected command line, and the
-  `hooks.`/`features.hooks` tables are the user's once they touch them);
-- an argv already configuring Muse's `hooks` or `hooks.*` through `-c` (those settings belong to the user);
-- for any of these vendors, an argv containing a bare `--` (the injected flags would become prompt text).
-
-enforced_by:
-test:crates/farhelm-supervisor/src/service/core.rs::with_hook_argv_yields_to_a_users_own_settings_flag_on_claude_only,
-test:crates/farhelm-supervisor/src/service/core.rs::with_hook_argv_yields_to_an_invocation_that_already_configures_codex_hooks,
-test:crates/farhelm-supervisor/src/service/core.rs::with_hook_argv_refuses_an_invocation_containing_a_bare_double_dash,
-test:crates/farhelm-supervisor/src/agent_kind/muse.rs::muse_legacy_injection_preserves_user_hook_overrides
-
-### R-TNYV2: The trust bypass is temporary
-
-The explicit step tells the user what is being installed and has them accept specific hooks. This binds whoever adds
-explicit hook installation.
-
-enforced_by: review
-
-### R-W4C4Z: Stop hooks do not announce
-
-The announcement is `--announce`.
-
-enforced_by: review
-
-### R-QGPGP: The hooks switch
-
-The switch is `FARHELM_AGENT_HOOKS` in the supervisor's environment. Unset, empty or `all` enables every reporter (the
-default); `none` enables none; a comma list of kinds enables only the listed kinds (the list names kinds to keep, not
-kinds to disable). It is read once at supervisor start and carried as a seam value.
-
-enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::parse_agent_hooks_covers_the_documented_grammar,
-test:crates/farhelm/tests/e2e/hook_identity.rs::hooks_can_be_disabled_by_kind,
-test:crates/farhelm-supervisor/src/service/core.rs::a_startup_opt_out_reaches_the_launch_decision
 
 ### R-8WV94: The pointer line
 

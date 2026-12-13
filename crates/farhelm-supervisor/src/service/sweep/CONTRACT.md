@@ -1,7 +1,7 @@
 +++
 summary = "Ending sessions: Delete's ordered teardown (every recorded host via records only, never a scan; 60 s budgets per step; viewer verdict ordering; residuals; DeleteSessionOrSeal admission) and process-tree cleanup (marker-union sweep with start-time validation, Stop guards, systemd scopes and their limits, Podman reaping, legacy container removal)."
-depends = ["crates/farhelm-proto","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/store"]
-implements = ["process-cleanup","sessions-delete","sessions-lifecycle","destructive-consent","terminal-tabs","environments-containers","environments-sandbox-sessions","attachments"]
+depends = ["crates/farhelm-proto","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/store"]
+implements = ["process-cleanup","sessions-delete","sessions-lifecycle","destructive-consent","terminal-tabs","environments-containers","environments-sandbox-sessions","attachments","harness-claude","sessions-restart","checkouts-trash","host-operation-waits","session-creation"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/container.rs"
@@ -16,7 +16,7 @@ reason = "per-launch systemd scopes that stop kills before the sweep; to service
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/session_hosts.rs"
 tag = "move"
-reason = "(from teardown) a session's hosts as Delete sees them; to service/teardown/"
+reason = "(from teardown) a session's hosts as Delete sees them; to service/sweep/session_hosts.rs"
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/sweep.rs"
@@ -26,7 +26,7 @@ reason = "module file beside its directory"
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/teardown.rs"
 tag = "move"
-reason = "(from teardown) whole-session teardown; to service/teardown/mod.rs"
+reason = "(from teardown) whole-session teardown; to service/sweep/teardown.rs"
 
 [[owns]]
 path = "crates/farhelm/tests/e2e/scoped_podman_real.rs"

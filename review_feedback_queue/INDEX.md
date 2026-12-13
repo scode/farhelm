@@ -523,13 +523,6 @@ consequences.
   b77af4809 left many comments citing a neighbouring rule that does not state the claim, or keeping the old root spec's
   wording in quotation marks under a rule ID that does not contain it; plus a few other wrong or false comments.
 
-- [`trailing-module-manifests-under-declare.md`](trailing-module-manifests-under-declare.md) — GUI, helm, supervisor and
-  proto manifests omit dependencies or product parts (some guarding credential, consent, direct-agent and
-  session-identity promises), so `spec-for` does not route those rules to changes there. The missing GUI dependencies in
-  m01/f3 remain in focus and desktop. The remaining m03/f1 gaps are in terminal and store. The gaps in m07/f1 and m07/f3
-  remain in Tensorlake. Routing also misses rules for launch comparisons, retired agents, Restart, slash menus and
-  tunnels.
-
 - [`trailing-startup-sweep-approval-list-incomplete.md`](trailing-startup-sweep-approval-list-incomplete.md) — The root
   rule R-7NVTN requires maintainer approval for start-up sweeps and inter-process locks and lists those approved so far,
   but checkouts, trash and supervisor specs require more (reload's ending of superseded hosts among them) with no
