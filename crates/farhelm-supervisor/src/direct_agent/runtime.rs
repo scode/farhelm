@@ -1283,11 +1283,17 @@ impl Core {
         // A phase change comes before the events of the step that made it,
         // except the move to ready, which comes after them (R-ZE9PQ). The
         // step that opens the session can also send a prompt (the launch's,
-        // or one held while the agent started), and a viewer must have that
-        // prompt's `UserPrompt` and `TurnStarted` by the time it reads
-        // `Ready`: the desktop app sends its own waiting prompts on `Ready`
-        // unless it knows of a running turn, and one sent then would only
-        // wait behind that turn here, out of the user's reach. A failure or
+        // or one held while the agent started), and every viewer must have
+        // that prompt's `UserPrompt` and `TurnStarted` by the time it reads
+        // `Ready` (R-6A50T). The desktop app is why the order matters for an
+        // agent that takes prompts only between turns: it sends its own
+        // waiting prompts on `Ready` unless it knows of a running turn
+        // (R-89Q4W), and one sent then would only wait behind that turn
+        // here, out of the user's reach. An agent that takes a prompt
+        // mid-turn gets the desktop's prompts at once either way, ending the
+        // open turn, unless a permission request waits or a cancel was sent
+        // (R-S4ME6); its viewers are still owed the order, since each must
+        // know of the running turn by the time it reads `Ready`. A failure or
         // a lost session still comes first, ahead of the notice saying why.
         // [`Self::apply`] tells a deferred `Ready` once its events are out,
         // so a prompt of any later step follows it.

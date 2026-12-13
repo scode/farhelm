@@ -53638,3 +53638,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `yyunullwwsvvkxrmuyvtsrtxopvvkmuq`, bookmark
   `plan/docs-and-comment-cleanup/08-clear-choice-comment`, [#5399](https://github.com/scode/farhelm/pull/5399/changes).
+
+## trailing-ready-order-comment.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (`04a8d5a68`). The inline comment in
+  `crates/farhelm-supervisor/src/direct_agent/runtime.rs:1067-1069` (`Core::emit`) states: "the desktop app sends its
+  own waiting prompts on `Ready` unless it knows of a running turn, and one sent then would only wait behind that turn
+  here, out of the user's reach." That is accurate only for between-turn agents (`meta.mid_turn_prompts == false`). For
+  mid-turn agents such as Antigravity (ACP), `crates/gui/farhelm-gui/src/direct_agent/view.rs:1450-1456`
+  (`agent_takes_prompt`) admits queued prompts even while a turn is running (unless a permission request waits), and
+  `crates/farhelm-supervisor/src/direct_agent/acp.rs:1620-1646` delivers them immediately mid-turn (ending the open
+  turn) rather than holding them behind that turn. Updating the comment to describe the supervisor's own sequencing
+  obligation (`R-ZE9PQ`, `R-6A50T`) and cite `R-89Q4W` / `R-S4ME6` without overstating the GUI's gate aligns with
+  `.agents/spec-compliance-review.md` ("Comment scope"). Pure comment inaccuracy; no runtime defect. Not covered by
+  plans, `BUGS.md`, or `review_feedback_queue/FILTER.md`.
+- Decision: Accepted Q5 per-item recommendation (`fix code`: It is a three-line comment fix in a subtle startup-ordering
+  path where a misleading explanation could easily cause a future bug.) on the 2026-12-12 triage page (submission 1).
+  The maintainer requires an actual-complexity gate. Planning priority (maintainer): queue this plan at the head of the
+  queue as much as possible so spec reviewers for remaining work see these fixes first.
+- Completion criteria: Revise the comment in `crates/farhelm-supervisor/src/direct_agent/runtime.rs:1062-1072` so it
+  explains the supervisor's sequencing contract (`R-ZE9PQ`, `R-6A50T`) accurately for both between-turn and mid-turn
+  agents (citing `R-89Q4W` and `R-S4ME6`) rather than stating the between-turn desktop gate unconditionally. No behavior
+  change. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
+  explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `slvyxzolnlyvpkxtouyzomxntyrnxpwp`, bookmark
+  `plan/docs-and-comment-cleanup/09-ready-order-comment`, [#5400](https://github.com/scode/farhelm/pull/5400/changes).
