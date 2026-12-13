@@ -93,7 +93,7 @@ Move new Codex starts and resumes completely off Codex's deprecated `-c` flag:
 - **Approved product rules (maintainer Rounds 2–3):** `R-ANTM3`, `R-AHMF8`, `R-TMZS8`, `R-ZED3J`, `R-VPWKV`, `R-3WWNF`,
   `R-6CA7Y`, `R-QTED7`, `R-V0VJX`, `R-EM332`, plus the new Codex profile rule in `CONTRACT/harness-codex.md`.
 - **Review gate:** Single fresh-context Opus 5.5 agent at high effort with the general review charter.
-- **Release note:** `No release note needed.`
+- **Release note:** Highlighted Breaking entry (see `## Release note` below, settled on 2026-12-13).
 
 ## Implementation outline and requirement sources
 
@@ -368,7 +368,11 @@ change not listed above, if it needs the maintainer, is a block.
 
 ## Release note
 
-No release note needed.
+**Codex sessions now use temporary per-session profiles instead of deprecated command-line overrides.** To pass session
+settings to Codex without modifying your `config.toml`, Farhelm previously used `-c` overrides; because Codex has
+deprecated `-c`, Farhelm now uses temporary per-session `--profile` files instead. New launches refuse `-p` or
+`--profile` in Custom permission flags, and any existing Codex session with those flags saved will fail on Restart or
+Replace until you remove the flag with "Replace with…".
 
 ## Blocked
 
