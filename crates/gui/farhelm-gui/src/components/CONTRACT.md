@@ -59,8 +59,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
   shared with the CLI, the only framework-free GUI piece the CLI shares (terminal grid content excepted).
 - R-3K9DF: Host text yields only its escaped spellings, its raw value and its plain stretches to act on; an escaped
   spelling never becomes a saved value.
-- R-9KBGZ: A compared identity shows only printable ASCII other than `<`, `(` and `)` as itself; its compact form is
-  named in full.
+- R-9KBGZ: A compared identity shows only visible (graphic) ASCII other than `<`, `(` and `)` as itself (spaces are
+  escaped); its compact form is named in full.
 - R-V21EK: A host value drawn alone is its own text element; a `HostSentence` puts each host value in a left-to-right
   isolate.
 - R-N9C6S: Host text meets the app's words only through a `HostSentence`.
@@ -181,10 +181,10 @@ test:crates/gui/farhelm-gui/src/host_text.rs::plain_stretches_are_unescaped_host
 ### R-9KBGZ: Identities never look alike
 
 Beyond R-ZTSHZ (compared identities never look alike): an identity the user compares (an installation or session id) has
-a stricter presentation in the same notation: only printable ASCII other than `<`, `(` and `)` shows as itself, so no
-two identities look alike. Its compact form keeps the start and end of a session's bare id without splitting an escape,
-is drawn short, and is named in full: its accessible text is the strict spelling of the whole reference, as the
-product's From line requires.
+a stricter presentation in the same notation: only visible (graphic) ASCII other than `<`, `(` and `)` shows as itself
+(spaces are escaped), so no two identities look alike. Its compact form keeps the start and end of a session's bare id
+without splitting an escape, is drawn short, and is named in full: its accessible text is the strict spelling of the
+whole reference, as the product's From line requires.
 
 enforced_by: test:crates/gui/farhelm-gui/src/host_text.rs::an_identity_spells_everything_but_plain_ascii,
 test:crates/gui/farhelm-gui/src/host_text.rs::an_abbreviated_identity_keeps_escapes_whole_and_the_bare_suffix
@@ -491,8 +491,9 @@ test:crates/gui/farhelm-gui/src/ticker_tests.rs::the_second_clock_and_the_age_cl
 
 A view holds one clock handle for all its rows. A view that draws an age or a count is drawn uncached; other views may
 be cached. No row or view runs its own timer: GPUI's `BackgroundExecutor::timer`, `request_animation_frame` and
-`on_next_frame` are banned in the GUI crates outside their owners (the ticker, the channel's watchdog and heartbeat, and
-the prompt's old-answer guard `prompt::when_shown`, which asks for one frame per reword).
+`on_next_frame` are banned in the GUI crates outside their owners (the ticker, and the prompt's old-answer guard
+`prompt::when_shown`, which asks for one frame per reword; the channel's watchdog and heartbeat run outside
+`crates/gui/` in `crates/farhelm-helm-client`).
 
 Why: the cache wrapper cannot see the time.
 

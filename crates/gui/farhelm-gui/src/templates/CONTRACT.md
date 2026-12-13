@@ -58,8 +58,6 @@ to this module. The eligibility fold `stacked_quick_launch_eligible` is the prot
   name. The dialog must have no write of its own in flight at the press. The shown label decides Undo even across
   same-name edits. Stored templates that fail the shape checks get "Delete permanently" with no Undo. Otherwise Undo
   lasts about ten seconds and refuses a taken name.
-- R-AH1B8: Accepted gap: a template Delete with no usable reply reports that deletion may have happened, clears Undo and
-  refreshes only the list; there is no lost-reply reconciliation.
 - R-DP1WE: The delete-undo notice and its timer belong to the mounted Templates dialog, with a generation so an earlier
   timer cannot expire a later deletion.
 
@@ -174,13 +172,6 @@ test:leave_tests.rs::delete_waits_for_the_new_label_after_an_external_repair,
 test:leave_tests.rs::delete_waits_for_the_reopened_editor_even_with_the_same_name,
 test:leave_tests.rs::the_label_the_user_saw_decides_the_undo,
 test:leave_tests.rs::undo_refuses_a_taken_name_and_keeps_a_spaced_one
-
-### R-AH1B8: A Delete with no usable reply
-
-A Delete with no usable reply reports that deletion may have happened, clears Undo, and refreshes only the template
-list; helm refusals retain their existing error. This is a local stopgap, not lost-reply reconciliation.
-
-enforced_by: review
 
 ### R-DP1WE: The undo notice belongs to the mounted dialog
 

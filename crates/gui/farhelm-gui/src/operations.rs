@@ -7,8 +7,11 @@
 //! outlived the view) is a detached task, which the GUI lints ban. Here the task is held by the [`Operations`] of the
 //! current UI session, under the [`OpKey`] of what it acts on, until it settles or a reset retires the store.
 //!
-//! What work acts on is named by an [`OpKey`]: a session, a host, a template, the preferences, or a launch or a host
-//! being added, neither of which has its id yet. Keys of different kinds never collide, so a host and a session with the same id string are independent.
+//! What work acts on is named by an [`OpKey`]: a session or a session group, a host, a template, the preferences, a
+//! launch or a host being added (numbered, since neither has its id yet), and work that must not make a session or a
+//! host busy under its own key: a session's tunnels, one terminal tab, a host's trash. Approvals, feedback,
+//! credentials, custom agents and recipes have keys of their own too. Keys of different kinds never collide, so a
+//! host and a session with the same id string are independent.
 //!
 //! Here's the TLDR of the rules:
 //!

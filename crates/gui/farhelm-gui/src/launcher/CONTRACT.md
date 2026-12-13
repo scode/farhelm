@@ -54,8 +54,7 @@ module implements.
 - R-G1BPM: Create and launch carries the sandbox size the question displayed; the helm refuses a size that differs from
   the recipe, or no size, before registering a host or calling the provider.
 - R-EPZTY: Unconfirmed container launches and launches under the Tensorlake skip setting send no size.
-- R-VKBN0: The full raw initial prompt is bound to the create key and the fresh-checkout retry identity and sent by one
-  body builder for every kind of create.
+- R-VKBN0: The full raw initial prompt is sent by one body builder for every kind of create.
 - R-EY9J7: The initial prompt never enters `LaunchSelection`, `SessionLaunch` or recent history, and Restart controls
   have no prompt.
 - R-GJ2XP: The desktop app and the helm share one literal conversation-selector check.
@@ -134,10 +133,10 @@ The skip setting is **Create Tensorlake sandboxes without asking**.
 
 enforced_by: review
 
-### R-VKBN0: The prompt is bound to the create
+### R-VKBN0: One body builder sends the prompt
 
-The prompt is re-read after asynchronous key minting, and the one body builder serves ordinary, named, fresh-checkout
-and Replace-with creates.
+The one body builder serves ordinary, named, fresh-checkout, new-environment and Replace-with creates (the GUI sends no
+create request keys, R-8BYNK, R-QH0VN).
 
 enforced_by: review
 

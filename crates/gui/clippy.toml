@@ -91,11 +91,11 @@ disallowed-methods = [
   { path = "tokio::task::spawn_blocking", reason = "GUI crates spawn no runtime tasks; the helm client crate owns the runtime" },
 
   # Animation time: the ticker alone schedules redraws over time (at most 10 a second, paused while inactive), and it
-  # and the channel watchdog are the only executor-timer users. In the GUI crates' own code, GPUI animations are for
-  # one-shot transitions only, drawn by the component layer's one owner of them (components/transition.rs), which never
-  # loops and stands still under reduced motion. GPUI Kit's internals animate inside the dependency, where clippy does
-  # not reach.
-  { path = "gpui::BackgroundExecutor::timer", reason = "only the ticker and the channel watchdog use timers" },
+  # is the only executor-timer user (the channel's watchdog and heartbeat run in `farhelm-helm-client`). In the GUI
+  # crates' own code, GPUI animations are for one-shot transitions only, drawn by the component layer's one owner of
+  # them (components/transition.rs), which never loops and stands still under reduced motion. GPUI Kit's internals
+  # animate inside the dependency, where clippy does not reach.
+  { path = "gpui::BackgroundExecutor::timer", reason = "only the ticker uses timers" },
   { path = "gpui::Window::request_animation_frame", reason = "only the ticker schedules redraws over time" },
   { path = "gpui::Window::on_next_frame", reason = "only the ticker schedules redraws over time" },
   { path = "gpui::Context::on_next_frame", reason = "only the ticker schedules redraws over time" },
