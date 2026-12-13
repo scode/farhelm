@@ -10,7 +10,8 @@
 //!   or an ended status's word alone, `Exited` without its code, since the card is no place for a long failure message
 //!   to crowd out the title), and under them the agent line: the agent, its stored permission and the choices it set
 //!   explicitly (`Codex · Guarded · Model: gpt-6 · Effort: High`), or a command's program, then `, YOLO observed` when
-//!   the shield has status-line evidence ([`agent_line`]). A stale row's status is grey and still, as on its row.
+//!   the shield has observed evidence: a status line, or a direct agent's reported switch ([`agent_line`]). A stale
+//!   row's status is grey and still, as on its row.
 //! - **The facts**, each under its label and only when the session has it ([`Fact`]): Host (the host's mark in its own
 //!   color, never the selected row's inverse ink, and the helm's full name for it), Checkout (the repository and the
 //!   checkout's folder), Directory (the full path, unabbreviated: R-SEM24 says an abbreviation is never the only place
@@ -60,7 +61,7 @@ use crate::hosts::identity;
 use crate::launcher::draft::harness_label;
 use crate::launcher::recents::explicit_before_permissions;
 use crate::local_time::{self, Zone};
-use crate::permission::observed_yolo_mode;
+use crate::permission::observed_yolo;
 use crate::permission::words;
 use crate::session;
 use crate::theme::{self, Palette};
@@ -248,9 +249,10 @@ impl Summary {
 /// choices it set explicitly before the permission (its model, effort and a retired container, as the launcher's
 /// recent setups name them, [`explicit_before_permissions`]), joined by ` · `. Any
 /// other launch names the program its recorded command line runs, in the monospace face. Then `, YOLO observed` when
-/// the agent's status line was seen in a mode without checks, even for a launch that was YOLO already: seeing a mode
-/// and choosing it are different facts. The actions menu's header describes only the stored launch; this line is
-/// where the observation shows besides the shield.
+/// the supervisor observed a mode without checks (the agent's status line, or a direct agent's protocol reporting a
+/// switch), even for a launch that was YOLO already: seeing a mode and choosing it are different facts. The launch
+/// facts before it stay, so a Guarded launch that switched reads `… · Guarded …, YOLO observed`. The actions menu's
+/// header describes only the stored launch; this line is where the observation shows besides the shield.
 pub(crate) fn agent_line(
     id: SharedString,
     row: &SessionRow,
@@ -290,7 +292,7 @@ pub(crate) fn agent_line(
             )));
         }
     }
-    if observed_yolo_mode(launch, row.info.screen_yolo).is_some() {
+    if observed_yolo(launch, row.info.screen_yolo).is_some() {
         line = line.text(", YOLO observed");
     }
     line

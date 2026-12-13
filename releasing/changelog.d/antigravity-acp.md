@@ -113,6 +113,10 @@ saved by an earlier build with such an ID keeps its transcript, but takes no fur
 Context for curation: this came from a review finding, not a report from use. Antigravity has not been seen to return
 long conversation IDs, so the 128-byte limit is not expected to stop real sessions.
 
+When an Antigravity (ACP) session's agent switches to a mode that acts without asking, its session row shows the
+YOLO shield for the rest of that run and its summary card adds "YOLO observed". The hover and the screen reader
+description name the agent's reported switch and still describe the Guarded launch.
+
 Caveat: `antigravity-acp` is now a reserved agent name. A custom agent registered with the ID `antigravity-acp` before
 this release keeps its sessions, saved templates and launcher entry and can still be edited, but
 `--agent antigravity-acp` now starts the new built-in agent type instead of it, and `farhelm agent agents` may list

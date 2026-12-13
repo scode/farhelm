@@ -17,7 +17,7 @@
 
 pub(crate) mod words;
 
-use farhelm_proto::SessionLaunch;
+use farhelm_proto::{SessionLaunch, StreamKind};
 
 use crate::assets::Icon;
 use crate::harness;
@@ -105,30 +105,48 @@ fn launched(launch: &SessionLaunch) -> Shield {
     }
 }
 
-/// The agent's own words for the no-checks mode its status line showed, when the supervisor saw one (`screen_yolo`)
-/// and the launch's agent type is one it reads a status line for ([`harness::screen_yolo_mode`]). A legacy launch has
-/// no agent type, so it never has an observation, whatever an inconsistent peer sent.
-pub(crate) fn observed_yolo_mode(
-    launch: &SessionLaunch,
-    screen_yolo: bool,
-) -> Option<&'static str> {
-    launch
-        .agent_type()
-        .and_then(harness::screen_yolo_mode)
-        .filter(|_| screen_yolo)
+/// What the supervisor's run-scoped YOLO latch (`screen_yolo`) rests on, which decides how the row's hover and
+/// screen-reader text name the evidence (R-X3YRS). The supervisor publishes one flag for both kinds of agent, so the
+/// flag alone cannot say whether a status line was read or a protocol reported a switch; the launch's agent type can.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ObservedYolo {
+    /// A terminal agent's status line showed a mode without checks, named in the agent's own words
+    /// ([`harness::screen_yolo_mode`]).
+    StatusLine(&'static str),
+    /// A directly integrated agent reported over its protocol that it switched to a mode that runs without asking. The
+    /// row has no mode name to quote: the session listing carries only the flag, and the mode itself is in the
+    /// agent's own session stream.
+    Protocol,
 }
 
-/// The shield the row draws: the YOLO shield when the agent's status line was seen in a mode without checks, else
-/// what the launch earns. R-X3YRS and R-P951M: a definite reading turns "any shield other than YOLO or
-/// asserted-YOLO into the YOLO shield", and "never makes a shield safer", which holds by
-/// construction, since an observation only ever yields the loudest shield. Display only: the stored launch is what
-/// every decision reads. A shell has no shield, even if an old or inconsistent
-/// peer sends a screen observation.
+/// The observation behind `screen_yolo` for `launch`, or `None` when the flag is unset or the launch's agent is one
+/// the supervisor never latches for. A terminal agent counts only when the supervisor reads its status line
+/// ([`harness::screen_yolo_mode`]); a directly integrated agent has no status line, and its protocol is what latches.
+/// Which of the two an agent is comes from `AgentKind::stream_kind`, the one answer to whether a session is a direct
+/// agent (the harness map in `crates/farhelm-supervisor/src/agent_kind/mod.rs`), so no harness is named here. A legacy
+/// launch has no agent type, so it never has an observation, whatever an inconsistent peer sent.
+pub(crate) fn observed_yolo(launch: &SessionLaunch, screen_yolo: bool) -> Option<ObservedYolo> {
+    if !screen_yolo {
+        return None;
+    }
+    let harness = launch.agent_type()?;
+    match harness.agent_kind().stream_kind() {
+        StreamKind::Grid => harness::screen_yolo_mode(harness).map(ObservedYolo::StatusLine),
+        StreamKind::DirectAgent => Some(ObservedYolo::Protocol),
+    }
+}
+
+/// The shield the row draws: the YOLO shield when the supervisor observed the agent in a mode without checks (its
+/// status line, or a direct agent's reported switch), else what the launch earns. R-X3YRS and R-P951M: a definite
+/// reading turns "any shield other than YOLO or asserted-YOLO into the YOLO shield", and "never makes a shield safer",
+/// which holds by construction, since an observation only ever yields the loudest shield. Display only (R-9K96Q): the
+/// stored launch is what every decision reads. A shell has no shield, even if an old or inconsistent peer sends a
+/// screen observation.
 pub(crate) fn permission(launch: &SessionLaunch, screen_yolo: bool) -> Option<Shield> {
     if launch.is_shell() {
         return None;
     }
-    Some(if observed_yolo_mode(launch, screen_yolo).is_some() {
+    Some(if observed_yolo(launch, screen_yolo).is_some() {
         Shield::Yolo
     } else {
         launched(launch)

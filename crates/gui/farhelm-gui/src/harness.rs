@@ -109,6 +109,10 @@ pub(crate) const fn settings_button_id(harness: LaunchHarness) -> &'static str {
 /// The set of agents with `Some` must track the supervisor's own list of permission-footer readers,
 /// `status_line_yolo` in `crates/farhelm-supervisor/src/agent_kind/screen_reader.rs`, which the GUI cannot depend on:
 /// a reader added there and not here would have its evidence ignored by the row.
+///
+/// A directly integrated agent (Antigravity (ACP)) has no status line, so it is `None` here, yet its evidence still
+/// counts: its protocol reports the switch, and [`crate::permission::observed_yolo`] reads that by the agent's stream
+/// kind rather than through this table.
 #[warn(clippy::wildcard_enum_match_arm)]
 pub(crate) const fn screen_yolo_mode(harness: LaunchHarness) -> Option<&'static str> {
     match harness {
@@ -301,7 +305,8 @@ mod tests {
     }
 
     /// The shield names the mode the supervisor read on screen (R-X3YRS). Check the exact words for Claude,
-    /// both generations of Grok, Muse and Cursor. Other agents have no footer reader and shouldn't name a mode.
+    /// both generations of Grok, Muse and Cursor. Other agents have no footer reader and shouldn't name a mode;
+    /// Antigravity (ACP)'s protocol evidence is named by `permission::observed_yolo`, not by a status-line word here.
     #[test]
     fn each_status_line_reading_names_its_agents_own_words() {
         let read = [

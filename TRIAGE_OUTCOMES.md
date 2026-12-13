@@ -186,19 +186,6 @@
   drain. No line-count gate.
 - Execution: planned in `plans/queue/permission-request-integrity.md`.
 
-## trailing-acp-gui-ignores-screen-yolo-latch.md
-
-- Outcome: `fix code`.
-- Assessment: When Antigravity (ACP) reports switching out of Guarded, the session row and hover can still suggest
-  protection. Partly correct. The supervisor reports the switch, but the desktop ignores it for ACP (R-X3YRS). The
-  claimed prompt approval card cannot appear. The helm refuses those requests before routing (R-JWP00).
-- Decision: Show the unrestricted warning in the list, help text and screen reader description. Keep the original launch
-  settings available separately. The maintainer requires “a gate on actual complexity”.
-- Completion criteria: Show the YOLO shield and summary, and identify protocol evidence in hover and accessible text
-  while preserving launch facts. Keep agent prompts disabled. If execution reveals significant complexity the plan
-  didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/agent-launch-and-mode.md`.
-
 ## trailing-clear-mode-reply.md
 
 - Outcome: `fix code`.

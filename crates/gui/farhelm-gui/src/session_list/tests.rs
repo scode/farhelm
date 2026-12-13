@@ -66,7 +66,8 @@ pub(crate) struct Fixture {
     host_name: Option<String>,
     /// The session's launch in the helm's wire form, when the test names one; else the helm fixture's.
     launch: Option<Value>,
-    /// Whether the supervisor saw the agent's status line in a mode without checks (`screen_yolo`).
+    /// Whether the supervisor observed a mode without checks (`screen_yolo`): the agent's status line, or a direct
+    /// agent's reported switch.
     screen_yolo: bool,
     /// Whether the supervisor sees Claude's "trust this folder?" question on the agent's screen now
     /// (`claude_trust_prompt`).
@@ -291,7 +292,8 @@ impl Fixture {
         .restart_offer("no_conversation_reporting")
     }
 
-    /// The session with status-line evidence of a mode without checks, as the supervisor reports it.
+    /// The session with observed evidence of a mode without checks (a status line, or a direct agent's reported
+    /// switch), as the supervisor reports it.
     pub(crate) fn screen_yolo(mut self) -> Self {
         self.screen_yolo = true;
         self
