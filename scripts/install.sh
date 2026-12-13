@@ -1271,10 +1271,10 @@ EOF
       # Updates also run unattended inside the app; invite feedback only when
       # someone first installs it, before the kept-file and uninstall notices.
       printf "\n💬 I'd love to hear what you think, even a quick throwaway\n"
-      printf '   comment. In Farhelm, click ? at the top of the sidebar and\n'
-      printf '   choose Send feedback; it comes privately to me, the maintainer.\n'
-      printf "   If you'd rather discuss it in the open, file a GitHub issue\n"
-      printf '   at %shttps://github.com/scode/farhelm/issues%s instead.\n' "$OUT_CYAN" "$OUT_RESET"
+      printf '   comment. In Farhelm, click ? at the foot of the navigation\n'
+      printf '   rail and choose Send feedback; it comes privately to me, the\n'
+      printf "   maintainer. If you'd rather discuss it in the open, file a\n"
+      printf '   GitHub issue at %shttps://github.com/scode/farhelm/issues%s instead.\n' "$OUT_CYAN" "$OUT_RESET"
     fi
     if [ -n "$KEPT_NOTES" ]; then
       printf '\n%s\n' "$KEPT_NOTES"

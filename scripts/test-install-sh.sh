@@ -1521,10 +1521,10 @@ K1_EXPECTED="✅ Farhelm 1.2.3 is installed.
    Open Farhelm from Spotlight or ~/Applications.
 
 💬 I'd love to hear what you think, even a quick throwaway
-   comment. In Farhelm, click ? at the top of the sidebar and
-   choose Send feedback; it comes privately to me, the maintainer.
-   If you'd rather discuss it in the open, file a GitHub issue
-   at https://github.com/scode/farhelm/issues instead.
+   comment. In Farhelm, click ? at the foot of the navigation
+   rail and choose Send feedback; it comes privately to me, the
+   maintainer. If you'd rather discuss it in the open, file a
+   GitHub issue at https://github.com/scode/farhelm/issues instead.
 
 ℹ️  ~/.local/bin/farhelm was not installed by this installer, so it was renamed
    to ~/.local/bin/${K1_KEPT##*/} - farhelm installation still
@@ -1920,10 +1920,10 @@ assert_closing_message_contract() {
    Open Farhelm from Spotlight or ~/Applications.
 
 💬 I'd love to hear what you think, even a quick throwaway
-   comment. In Farhelm, click ? at the top of the sidebar and
-   choose Send feedback; it comes privately to me, the maintainer.
-   If you'd rather discuss it in the open, file a GitHub issue
-   at https://github.com/scode/farhelm/issues instead."
+   comment. In Farhelm, click ? at the foot of the navigation
+   rail and choose Send feedback; it comes privately to me, the
+   maintainer. If you'd rather discuss it in the open, file a
+   GitHub issue at https://github.com/scode/farhelm/issues instead."
   fi
   expected+='
 
@@ -2046,10 +2046,10 @@ for out_tty, err_tty in ((True, True), (True, False), (False, True), (False, Fal
         expected = ("✅ Farhelm 1.2.3 is installed.\n\n"
                     "   Open Farhelm from Spotlight or ~/Applications.\n\n"
                     "💬 I'd love to hear what you think, even a quick throwaway\n"
-                    "   comment. In Farhelm, click ? at the top of the sidebar and\n"
-                    "   choose Send feedback; it comes privately to me, the maintainer.\n"
-                    "   If you'd rather discuss it in the open, file a GitHub issue\n"
-                    "   at https://github.com/scode/farhelm/issues instead.\n\n"
+                    "   comment. In Farhelm, click ? at the foot of the navigation\n"
+                    "   rail and choose Send feedback; it comes privately to me, the\n"
+                    "   maintainer. If you'd rather discuss it in the open, file a\n"
+                    "   GitHub issue at https://github.com/scode/farhelm/issues instead.\n\n"
                     "   To uninstall later, run: ~/.local/bin/farhelm uninstall\n").encode()
         assert plain == expected, (plain, expected)
         print("Observed terminal report:\n" + out.decode())
