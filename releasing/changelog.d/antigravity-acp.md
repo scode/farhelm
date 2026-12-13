@@ -96,6 +96,10 @@ be the declared agent type of a `--command` launch.
 When an agent asks to start Antigravity (ACP) in an existing conversation, the approval card shows the full conversation
 ID on its own row so you can check where the first message will go.
 
+When an agent asks to restart an Antigravity (ACP) session, the approval card shows the full saved command, including
+any wrapper and YOLO flag. Both Launch and Restart cards explain that Antigravity resumes the conversation over ACP
+after it starts.
+
 Caveat: `antigravity-acp` is now a reserved agent name. A custom agent registered with the ID `antigravity-acp` before
 this release keeps its sessions, saved templates and launcher entry and can still be edited, but
 `--agent antigravity-acp` now starts the new built-in agent type instead of it, and `farhelm agent agents` may list

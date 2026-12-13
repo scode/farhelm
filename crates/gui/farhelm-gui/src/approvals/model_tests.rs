@@ -91,7 +91,7 @@ fn selection(harness: LaunchHarness) -> LaunchSelection {
     }
 }
 
-/// An agent launch of `selection` whose start is `start`, without resume.
+/// An agent launch with no separate resume command. A direct agent can still resume over its protocol.
 fn agent(selection: LaunchSelection, start: &[&str]) -> SessionLaunch {
     SessionLaunch::Agent {
         custom_reporting: None,
@@ -775,11 +775,68 @@ fn an_environment_launch_card_names_the_new_machine_and_its_cost() {
 
 // ---- Lifecycle cards ------------------------------------------------------------------------------------------------
 
-/// A restart card shows the resume command the restart runs, for a legacy launch too, and never the start command it
-/// does not run; a restart whose launch the helm does not know says so. Why: a plain restart skips the YOLO rule
-/// because it re-runs what the user approved. The card shows the saved command and explains that exemption.
+/// Both approvals show the command a direct agent runs and explain how it resumes. Treating a missing resume
+/// command as "none" would hide the entire command on Restart, including the wrapper and the YOLO flag.
+/// Restart keeps the permission chip and explains why it can run a saved YOLO launch.
 #[test]
-fn a_restart_card_shows_the_resume_command_only() {
+fn direct_agent_cards_show_the_start_command_and_explain_protocol_resume() {
+    let guarded = agent(
+        LaunchSelection {
+            permissions: Some(LaunchPermission::Guarded),
+            ..selection(LaunchHarness::AntigravityAcp)
+        },
+        &["agy", "acp"],
+    );
+    let wrapped_yolo = agent(
+        LaunchSelection {
+            permissions: Some(LaunchPermission::Yolo),
+            wrapper_prefix: Some(vec!["wrap".into(), "\"$PROFILE\"".into()]),
+            ..selection(LaunchHarness::AntigravityAcp)
+        },
+        &[
+            "wrap",
+            "\"$PROFILE\"",
+            "agy",
+            "acp",
+            "--dangerously-skip-permissions",
+        ],
+    );
+    for (launch, command, permission) in [
+        (guarded, "agy acp", ChipKind::Guarded),
+        (
+            wrapped_yolo,
+            "wrap \"$PROFILE\" agy acp --dangerously-skip-permissions",
+            ChipKind::Yolo,
+        ),
+    ] {
+        launch.validate_new().expect("a valid direct launch");
+        let restart = ApprovalAction::Restart {
+            target: unknown(&reference("target")),
+            stop_if_running: false,
+            launch: Some(launch.clone()),
+        };
+        for action in [create(launch), restart] {
+            let restarting = matches!(action, ApprovalAction::Restart { .. });
+            let card = Card::of(&request("r", "box", action), TunnelOffer::NotOffered);
+            assert_eq!(card.boxes, vec![boxed("command", command)]);
+            let chip = chips(&card.facts)[0];
+            assert_eq!(chip.kind, permission);
+            if restarting && permission == ChipKind::Yolo {
+                assert!(chip.description().starts_with("Plain Restart is exempt"));
+            }
+            assert!(card.facts.contains(&Fact::Words(
+                "restart",
+                "runs this command, then asks the agent to resume the conversation over its protocol",
+            )));
+            assert!(!card.facts.contains(&Fact::Words("resume command", "none")));
+        }
+    }
+}
+
+/// With a separate resume command, Restart shows only that command, including for legacy launches. A plain
+/// Restart skips the YOLO rule because it re-runs what the user approved. The card explains that exemption.
+#[test]
+fn a_restart_with_a_resume_command_shows_only_that_command() {
     let action = ApprovalAction::Restart {
         target: unknown("s"),
         stop_if_running: true,
@@ -821,6 +878,15 @@ fn a_restart_card_shows_the_resume_command_only() {
         ),
     };
     let rows = facts(&yolo_restart);
+    assert!(rows.contains(&boxed(
+        "resume command",
+        "codex --yolo resume {conversation}"
+    )));
+    assert!(
+        !rows
+            .iter()
+            .any(|fact| matches!(fact, Fact::Box("command", _)))
+    );
     assert_eq!(chips(&rows)[0].kind, ChipKind::Yolo);
     assert_eq!(
         chips(&rows)[0].description(),

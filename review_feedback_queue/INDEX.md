@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-acp-approval-cards-hide-restart-command.md`](trailing-acp-approval-cards-hide-restart-command.md) —
-  Antigravity (ACP) Launch and Restart approval cards show 'resume command: none', and Restart cards hide the actual
-  command, wrapper prefix, and permission flags that will run (borderline `highest`/`high`).
-
 - [`trailing-direct-agent-mode-update-bypasses-guarded.md`](trailing-direct-agent-mode-update-bypasses-guarded.md) — A
   mode update emitted during a Guarded direct-agent session's startup or Restart can let the initial prompt run
   unguarded or falsely latch YOLO (bucket uncertain; real `agy acp` emission timing unverified). Guarded setup after a
