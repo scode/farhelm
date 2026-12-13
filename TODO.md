@@ -35,8 +35,8 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   2026-12-13 the landing monitor answered the `permission-request-integrity` plan's landing block on your behalf. A tool
   call's drawer you folded or opened can go back to its default, or pass its state to another call, when the process
   that keeps the agent running discarded output while nothing was attached and the supervisor then stopped twice within
-  about two seconds. The monitor accepted it as a known limitation (R-W4Y0S, R-Q76YA, R-5B6V2); approvals are
-  unaffected. The alternative was sending the plan back to number calls by their position in the agent's output. Plan:
+  about two seconds. The monitor accepted it as a known limitation (R-W4Y0S, R-Q76YA); approvals are unaffected. The
+  alternative was sending the plan back to number calls by their position in the agent's output. Plan:
   `plans/queue/permission-request-integrity.md`.
 
 - **Revisit accepting a one-time jump under a scrolled-up reader when a replayed Antigravity conversation becomes
