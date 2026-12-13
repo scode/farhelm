@@ -80,7 +80,9 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
 - R-R3P45: A terminal pass-through table in the actions module lists the keys the terminal always receives.
 - R-834EB: No key context containing a terminal holds a multi-key chord prefix.
 - R-AMSNJ: A bare printable key is never bound in a text field.
-- R-17VXP: The shortcuts that ignore repeat list their actions in one place in the actions module.
+- R-17VXP: The shortcuts that ignore repeat list their actions in one place in the actions module; a key that ignores
+  repeat only for one owner in some states (an agent editor's Escape and Ctrl+C) is checked in that owner's hook
+  instead.
 - R-R94TA: A repeat-ignoring action's handler takes every key that reaches it.
 - R-VDCN9: Session Delete and Rename check the shown surface's marked text (a terminal's, or a directly integrated
   agent's prompt editor's) before acting.
@@ -326,6 +328,12 @@ enforced_by: review
 
 The shortcuts the product says ignore repeat list their actions in one place in the actions module; a binding stays
 where every other binding is.
+
+The list is for actions that ignore repeat wherever their binding wins. A key that ignores repeat for one owner and only
+in some states (a directly integrated agent's composer: Escape in an empty editor, Ctrl+C with nothing selected,
+R-DBDAA) is checked in that owner's hook instead, because listing Kit's action would drop its repeats in every text
+field (R-QG05J). An action that arrives without its key event asks `focus::key_held`, which reports the latest key-down
+recorded before any binding (R-WDPFA), until a click; a key-down listener reads `is_held` directly.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/actions_tests.rs::a_held_session_shortcut_runs_once_and_again_after_a_release

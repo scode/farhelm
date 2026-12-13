@@ -72,6 +72,14 @@
 //! Copy on Linux, which with nothing selected writes nothing, so taking it there loses nothing; on a Mac Kit binds
 //! nothing to Ctrl+C, so the key-down is taken instead. With a selection, Ctrl+C keeps copying on Linux.
 //!
+//! Each runs its owner's handler once per press. GPUI dispatches a binding's action again on every auto-repeat of a
+//! held key, and both keys act on what the previous press left: a held Escape would take back one queued prompt per
+//! repeat and then cancel the turn, and a held Ctrl+C would clear the draft and then interrupt. So a held repeat of
+//! either is taken and dropped, never passed on to the field or anything behind it. Escape and Copy are Kit's actions,
+//! which carry no event, so the focus coordinator says whether the key behind them is held
+//! ([`crate::focus::key_held`]); the Mac's Ctrl+C key-down says so itself. Copying with a selection, and Escape with
+//! text in the field, keep every repeat, as Kit has them.
+//!
 //! A composer's owner can take two more things from Kit, each only when it says so. Up and Down
 //! ([`TextInput::on_vertical_if`]): the owner answers whether it took the arrow (an agent's composer walks its prompt
 //! history from the first and last lines, or moves the choice of a pending question), and an arrow it leaves goes on
@@ -884,7 +892,7 @@ impl TextInput {
 
     /// Run `handler` when Escape is pressed while the field holds no text, and stop the key there (the module docs,
     /// "The composer"); with text in the field Escape does what Kit does. For a composer whose empty Escape cancels
-    /// what its owner is doing (an agent's turn).
+    /// what its owner is doing (an agent's turn). Once per press: a held repeat is stopped without running it.
     pub(crate) fn on_escape_when_empty(
         mut self,
         handler: impl Fn(&mut Window, &mut App) + 'static,
@@ -895,7 +903,8 @@ impl TextInput {
 
     /// Run `handler` when Ctrl+C is pressed with nothing selected, and stop the key there (the module docs, "The
     /// composer"); with a selection, Ctrl+C keeps copying where Kit binds it to Copy (Linux). For a composer whose
-    /// Ctrl+C is the terminal's interrupt: its owner decides between clearing the draft and cancelling a turn.
+    /// Ctrl+C is the terminal's interrupt: its owner decides between clearing the draft and cancelling a turn. Once
+    /// per press: a held repeat is stopped without running it.
     pub(crate) fn on_interrupt(self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_interrupt_on(THIS_PLATFORM, handler)
     }
@@ -1062,14 +1071,17 @@ impl RenderOnce for TextInput {
             }
             None => wrapper,
         };
-        // The composer's two keys (the module docs, "The composer"), caught on their way down to the field.
+        // The composer's two keys (the module docs, "The composer"), caught on their way down to the field. A held
+        // repeat is taken and dropped: each one runs the owner's handler only on a fresh press.
         let wrapper = match self.on_escape_when_empty {
             Some(handler) => {
                 let state = self.state.clone();
                 wrapper.capture_action(move |_: &input::Escape, window, cx| {
                     if state.text(cx).is_empty() {
                         cx.stop_propagation();
-                        handler(window, cx);
+                        if !crate::focus::key_held(cx) {
+                            handler(window, cx);
+                        }
                     }
                 })
             }
@@ -1081,7 +1093,9 @@ impl RenderOnce for TextInput {
                 wrapper.capture_action(move |_: &input::Copy, window, cx| {
                     if state.selection_empty(cx) {
                         cx.stop_propagation();
-                        handler(window, cx);
+                        if !crate::focus::key_held(cx) {
+                            handler(window, cx);
+                        }
                     }
                 })
             }
@@ -1096,7 +1110,9 @@ impl RenderOnce for TextInput {
                         .is_some_and(|chord| event.keystroke.should_match(chord));
                     if pressed && state.selection_empty(cx) {
                         cx.stop_propagation();
-                        handler(window, cx);
+                        if !event.is_held {
+                            handler(window, cx);
+                        }
                     }
                 })
             }

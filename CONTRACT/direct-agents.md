@@ -39,7 +39,8 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   the app belong to one run. They survive an ordinary reconnect to that run. If another run replaces it, Farhelm warns
   and never sends them to the replacement. With the editor empty, `Esc` retracts the last displayed waiting prompt only
   if it is still last, and a stale retraction does nothing; when no local queue is shown or pending, `Esc` cancels the
-  running turn and can still interrupt a turn before it appears. The built-in `/clear` discards waiting prompts as
+  running turn and can still interrupt a turn before it appears. Holding `Esc` or Ctrl+C takes back, clears or cancels
+  at most once per press (copying and typing keep their repeats). The built-in `/clear` discards waiting prompts as
   described in R-QHC43.
 - R-Z6HX9: The agent's replies render as styled monospace markdown with clickable web links and file paths (none that
   contains or touches a visible escape, R-TVR0D), a web link opening on click (or through a tunnel on Cmd-click for a
@@ -166,11 +167,13 @@ turn a launch prompt started there ends. Prompts and attachments waiting in the 
 ordinary reconnect to that run. If another run replaces it, Farhelm warns and never sends them to the replacement. With
 the editor empty, Escape retracts the last displayed waiting prompt only if it is still last. A stale retraction does
 nothing. When no local queue is shown or pending, Escape cancels the running turn, and can interrupt a turn even before
-it appears. Which agents take a prompt mid-turn, and when such a prompt still waits, is their harness part's to say
-(Antigravity (ACP): R-7SXR6). A prompt sent at once has left the editor's queue, so `Esc` cannot take it back. Each
-built-in `/clear` discards only prompts still waiting when each side handles it (R-QHC43). It never recalls one already
-taken for delivery. Later prompts follow whichever conversation it leaves. If a send predating the command appears
-neither sent nor held on reattach, the app names it as uncertain without putting it back in the editor.
+it appears. Holding `Esc` or Ctrl+C in the editor acts once: each prompt taken back, draft cleared or turn cancelled
+needs a press of its own, while copying and typing keep their repeats. Which agents take a prompt mid-turn, and when
+such a prompt still waits, is their harness part's to say (Antigravity (ACP): R-7SXR6). A prompt sent at once has left
+the editor's queue, so `Esc` cannot take it back. Each built-in `/clear` discards only prompts still waiting when each
+side handles it (R-QHC43). It never recalls one already taken for delivery. Later prompts follow whichever conversation
+it leaves. If a send predating the command appears neither sent nor held on reattach, the app names it as uncertain
+without putting it back in the editor.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
@@ -189,7 +192,9 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_replacement_run_drops_t
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_reattach_to_the_same_run_keeps_and_sends_the_queue,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_snapshot_names_its_run_through_reattaches_and_a_new_one_after_restart,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_prompt_queued_while_starting_goes_once_ready_while_another_session_is_open,
-review
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_held_escape_takes_back_one_prompt_per_press,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_held_ctrl_c_clears_the_draft_and_interrupts_only_on_fresh_presses,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::held_keys_still_copy_a_selection_and_close_the_menu, review
 
 ### R-Z6HX9: Markdown and copy
 

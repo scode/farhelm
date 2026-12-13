@@ -1174,6 +1174,12 @@ retired: R-0TFT7
   catch-up, whose transcript need not show the Restart separator, let it go to the new run, possibly another
   conversation with other permissions. The direct-agent snapshot now names its run (protocol 105) so the app can tell
   the two apart. Source: the approved `queued-prompt-delivery` plan.
+- 2026-12-12 (R-ATSYP): holding `Esc` or Ctrl+C in a direct agent's editor now acts once, so each prompt taken back,
+  draft cleared or turn cancelled needs a press of its own; a held Escape had taken back every queued prompt and then
+  cancelled the turn. The behavior is the maintainer's triage decision on `trailing-held-escape-retracts.md` ("Require a
+  fresh press for each removal or interruption. Keep ordinary copying and typing unchanged."); the wording is the
+  executor's, added at the spec-compliance review as a feature-level edit that directly reflects that decision. Source:
+  PR 5 of the `queued-prompt-delivery` plan.
 - 2026-12-11 (R-0G9ZE, R-4YZGR, R-EKYNT, R-VPWKV, R-EM332): OpenCode 2.5.1 refused `--model` on interactive launches.
   The maintainer approved supplying a chosen model through `OPENCODE_CONFIG_CONTENT` after any wrapper, with a fixed
   shell command that preserves literal arguments. Replacing an inherited setting could discard explicit denials, so a

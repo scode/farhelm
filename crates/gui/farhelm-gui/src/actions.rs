@@ -87,6 +87,12 @@
 //! so where a text field's own binding wins, holding that chord keeps repeating as the field wants. A key that is not
 //! bound to a listed action keeps every repeat, which a terminal's program needs for held arrows and letters.
 //!
+//! The list is for actions that ignore repeat wherever their binding wins. A key that ignores repeat for one owner and
+//! only in some states is checked in that owner's hook instead (R-17VXP): an agent's prompt editor runs its Escape and
+//! Ctrl+C once per press only while they would take back, clear or interrupt, and listing Kit's Escape or Copy here
+//! would drop their repeats in every text field. Such a hook asks [`crate::focus::key_held`] when its action carries
+//! no key event.
+//!
 //! The guard relies on the platform marking repeats, which macOS and Wayland both do. (GPUI's X11 backend does not, but
 //! Farhelm builds GPUI without X11.)
 //!
@@ -580,7 +586,8 @@ pub fn install(cx: &mut App) {
 /// to watch keys app-wide (`crates/gui/clippy.toml` bans the call everywhere else). The rules it applies
 /// to every key (key capture, the physical-key rows, dropped repeats) live in one place that way; a control that needs
 /// to know more about its own keys, such as whether Enter was held, reads its key events and reports that through its
-/// own events instead.
+/// own events instead, or, for an action that carries no key event, asks the focus coordinator whether the key behind
+/// it is held ([`crate::focus::key_held`]), which this interceptor records before any binding runs.
 #[allow(
     clippy::disallowed_methods,
     reason = "the actions module is the one owner of app-wide keystroke interception (R-9ZHBH)"

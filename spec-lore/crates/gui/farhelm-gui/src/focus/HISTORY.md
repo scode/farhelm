@@ -14,6 +14,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   settling the open question between P0385.1 and I0095.3; the code already does this, and only the focus module's docs
   still say New; source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no
   product judgment
+- 2026-12-12 (R-17VXP): the rule's detail now says the actions module's list is for actions that ignore repeat wherever
+  their binding wins, and that a key ignoring repeat for one owner in some states (an agent composer's empty-editor
+  Escape and unselected Ctrl+C, R-DBDAA) is checked in that owner's hook through `focus::key_held`, since listing Kit's
+  Escape or Copy would drop their repeats in every text field; an executor decision; source: PR 5 of the
+  `queued-prompt-delivery` plan, from its spec-compliance review.
 
 ## Findings
 
