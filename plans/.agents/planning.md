@@ -90,7 +90,8 @@ with these overrides on top of the skill's own rules:
 - The goal file has a `## Spec compliance` section, placed after the goal's own sections and before `## Release note`.
   It records the review's must-honor and must-change lists (with shards, every reviewer's lists joined into one pair,
   per `.agents/spec-compliance-review.md`, "Fan-out over shards"), with each must-change rule's ID, current text and
-  approved new text, and the answers to the planning checklist of concerns. Each spec edit on the must-change list is an
+  planned new text (marking which changes were confirmed with the maintainer and which follow directly from the settled
+  behavior), and the answers to the planning checklist of concerns. Each spec edit on the must-change list is an
   explicit step in the plan, in the PR whose code makes the old rule false. The section demands the execution-time
   review (`plans/.agents/executing.md`, "Executing one plan", steps 8 and 11) and says that a rule change it does not
   list, if it needs the maintainer, is a block.
@@ -178,8 +179,12 @@ For each plan:
    It writes its findings to a file in your scratch directory.
 4. Act on every finding by its outcome tag. A "fix in this work" finding changes the draft: a violation designed out, a
    stale or missing rule's edit added as a step, a manifest fix for a rule that was not routed added as a step. A rule
-   change tagged as needing the maintainer becomes a question on the planning questions page
-   (`plans/.agents/planning.md`, "Asking the up-front questions on a local page"); you never settle it yourself. A
+   change that qualifies under `.agents/spec-compliance-review.md`, "Rules that need the maintainer" (security-critical,
+   high-level cross-cutting principle or approval-gated rule, or a product-part change where you are not confident it
+   reflects what is being discussed) becomes a question on the planning questions page (`plans/.agents/planning.md`,
+   "Asking the up-front questions on a local page"); you never settle a security-critical or cross-cutting-principle
+   change yourself. Do not ask ceremonial wording confirmations for routine product-part edits that clearly reflect the
+   TODO entry or the maintainer's answers — carry those directly on `## Spec compliance`'s must-change list instead. A
    finding you think is wrong is answered with evidence on the page or in your log, not dropped silently. An incomplete
    outcome is not a pass: supply or fix what it names and run the review again before the up-front questions go out.
 5. Write the goal file's `## Spec compliance` section as the overrides in `plans/.agents/planning.md`, "Planning: "plan
@@ -188,7 +193,8 @@ For each plan:
    wording, a step added or dropped), run the review again on the written goal file, with the answers among its inputs,
    before the planning PR. A new finding that needs the maintainer goes back on the page.
 
-Say in the closing summary which plans change rules, and which of those changes the maintainer approved.
+Say in the closing summary which plans change rules, noting which were confirmed with the maintainer and which followed
+directly from the settled behavior.
 
 ## Asking the up-front questions on a local page
 
@@ -203,11 +209,14 @@ answers. Here's what it needs:
   wait mechanism to collect answers.
 - Facts that are not questions (the delegation mode, where the plan files go) are stated on the page or in chat, not
   asked.
-- Every rule change the spec-compliance review says needs the maintainer is a question in its plan's box
-  (`.agents/spec-compliance-review.md`, "Rules that need the maintainer"): what the change means for someone using
-  Farhelm, then the rule's ID and current text quoted, then the proposed new text, with a choice to approve it, to keep
-  the rule (and drop or reshape the work that needed the change), and the free-text field for other wording. The goal
-  file records the approved text word for word.
+- Every rule change that meets `.agents/spec-compliance-review.md`, "Rules that need the maintainer" (security-critical
+  rules, high-level cross-cutting principles or approval-gated rules, or other product-part changes where you are not
+  confident the edit reflects what is being discussed) is a question in its plan's box: what the change means for
+  someone using Farhelm, then the rule's ID and current text quoted, then the proposed new text, with a choice to
+  approve it, to keep the rule (and drop or reshape the work that needed the change), and the free-text field for other
+  wording. When the maintainer confirms wording on the page, the goal file records that text word for word. Skip
+  ceremonial wording questions for feature-level product-part edits that clearly follow from the TODO entry or settled
+  choices; list them in `## Spec compliance` without putting them on the page.
 - Every plan's box carries a release note question, even when the plan has nothing else to ask; it is the maintainer's
   one chance to write the plan's highlight in the release notes before the release (`releasing/.agents/changelog.md`,
   "Plans' release notes", and "Highlights and the full list"). Show your proposed entry as page text, written for
