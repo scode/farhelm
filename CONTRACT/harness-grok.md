@@ -62,10 +62,8 @@ Antigravity) is in the agent-integration part; the cross-harness Restart promise
 - R-MJ1HM: At Restart, missing or mismatched Grok evidence withdraws the offer but keeps the selected UUID and
   timestamp. Farhelm never scans Grok history, picks another conversation or derives a transcript path. Only the
   companion records in R-BJG3D may be located relative to the exact reported path, solely to verify the reported UUID.
-- R-X7AK4: After Farhelm checks the saved target and invokes Grok Build 2.x with its exact UUID, Grok may visibly report
-  failure and open a new conversation itself. Farhelm follows the usual accepted reports even then. A new selection
-  supersedes the previous target and stays pending until verified. Farhelm never retries with a fresh command or another
-  target. This exception does not apply to old Grok.
+- R-X7AK4: If Grok Build 2.x visibly fails to resume a verified UUID and opens a new conversation itself, Farhelm
+  follows accepted reports (never retrying with a fresh command or another target; old Grok excluded; detail).
 - R-YA6QK: A Grok `/new` stays pending until a later event supplies its path; if Grok exits first, the previous UUID can
   remain the last known selection (accepted).
 
@@ -211,6 +209,11 @@ test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_
 review
 
 ### R-X7AK4: Grok lookup failure
+
+After Farhelm checks the saved target and invokes Grok Build 2.x with its exact UUID, Grok may visibly report failure
+and open a new conversation itself. Farhelm follows the usual accepted reports even then: a new selection supersedes the
+previous target and stays pending until verified. Farhelm never retries with a fresh command or another target. This
+exception does not apply to old Grok.
 
 enforced_by: review
 

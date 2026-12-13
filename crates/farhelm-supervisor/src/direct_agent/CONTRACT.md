@@ -186,17 +186,12 @@ reason = "checkpoint format 3 golden's expected view (never regenerated)"
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "Sixteen summaries come to about 7.7 KB. R-S4ME6 names the holds on prompts. R-BWGME and R-650Q4 distinguish a queue discard from a new conversation and cover recovery, and R-650Q4 also names the notices for input a broken stdin or a lost connection lost. R-HCKBW names the lock that keeps a viewer's input in order with its ownership check, and what a cancel acts on, since the desktop sends one before it knows a turn has started. R-A6JEC spells out what R-3XDE5 means for an agent that cannot continue a conversation (nothing new captured, an earlier capture kept, and no Restart of the launch offered), and that a load's replay lends the new run nothing, since a permission request could otherwise show the earlier run's command."
+reason = "16 consumer rules across status, checkpoints, write-ahead delivery, permissions, protocol and viewers come to ~3.7 KB, over the 2.5 KB summary cap for a module CONTRACT"
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
 reason = "sixteen rules for a runtime other modules consume, whose details state the bounds and exceptions they rely on: status precedence, checkpoint formats and slot, write-ahead delivery, refused requests, the snapshot's prompt-queue and permission budgets, what a conversation clear keeps and resets, and when a prompt goes during a turn"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "summary"
-reason = "R-05KGH needs to name a queue discard separately from a transcript reset because either can end a viewer's receiver on its own. That puts the summary just over 3 KB."
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -218,91 +213,57 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 **Status**
 
-- R-N0Z5E: Status comes from the runtime: Waiting on a permission request, Running in a turn or startup, Idle between
-  turns and while a conversation clear runs, Exited on the agent's exit, Error once its protocol session could not be
-  opened or kept (a failed start, R-8SQ2T's closed stdout, or a conversation clear that cannot be guarded, R-3CZP5),
-  also after the exit (a user's Stop while it was still starting is Exited instead: detail), with `agent_ended` set only
-  on authoritative exit evidence; Unknown until the host is adopted, subject to the recorded launch error taking
-  precedence (R-BDDCN).
+- R-N0Z5E: Status comes from the runtime (Waiting, Running, Idle, Exited, Error on setup/protocol/guard failure even
+  after exit, Unknown until adopted; Stop while starting, `agent_ended`, and R-BDDCN precedence in detail).
 - R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
-- R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting the last stderr lines; stderr closing is
-  not; while the protocol starts, stderr lines also show as checkout-preparation notices.
+- R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting stderr; stderr closing is not; while
+  starting, stderr lines also show as checkout-preparation notices.
 
 **Checkpoints**
 
 - R-AE47K: Every checkpoint format, a launch's initial one included, stays readable by every later supervisor; each
   format keeps golden blobs adopted under test.
-- R-HADPJ: The runtime leaves a host with an unreadable checkpoint untouched. It reports Unknown unless a previous
-  reading applies. A recorded launch error still shows Error (R-BDDCN). An event in a readable checkpoint that cannot be
-  read or fitted to its bound becomes one notice, never a silent gap.
-- R-PS4ZX: A checkpoint fits the host's 16 MiB slot with room to spare: the transcript, bounded (2 MiB, 8192 events),
-  drops its oldest events first, marking the drop, and is shed first; each tool call event is fitted to its own bound as
-  encoded before it is kept or shown, and kept so on restore; messages not yet written to the agent are bounded too:
-  near the bound new input is refused and the agent's output waits unread in its host's journal (output the journal
-  trims meanwhile is a gap, R-2G0T3) until the agent reads enough of its input (detail).
+- R-HADPJ: Leave a host with an unreadable checkpoint untouched (Unknown unless prior reading or R-BDDCN applies); an
+  unreadable or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
+- R-PS4ZX: Checkpoints stay under the 16 MiB slot (shedding oldest transcript past 2 MiB / 8192 events and fitting tool
+  events before keeping); unwritten agent messages are bounded too, refusing new input and pausing journal reads until
+  drained (bounds and gaps in detail).
 
 **What the user does reaches the agent once**
 
-- R-650Q4: A prompt, permission answer, cancel or conversation clear is checkpointed with its input position before it
-  is sent. A new runtime sends again only what the host never accepted. Input lost to a broken stdin gets a notice.
-  After a lost connection the replacement runtime warns about each input missing from the latest accepted checkpoint
-  (detail). Uncheckpointed actions, including a queue discard, can be lost (detail). A discard alone requests an
-  immediate checkpoint and warns on possible loss during live core replacement (detail).
-- R-2G0T3: A pending permission request survives viewers leaving and supervisor restarts with the exact current action
-  and options, independent of trimmed history; the current action is the one it was asked with, fixed on arrival, and a
-  request that gives its call a title other than the call's own also shows the call's own title (detail). Answer only
-  the option shown for that action. Cancel with a warning if the complete request exceeds the bounds in detail, or
-  cannot be shown whole (detail). One adopted from an older checkpoint without its action is offered with its refusing
-  options alone (every option, each answering it cancelled, when none refuses) and never approved, with a warning saying
-  why (detail). An output gap (journal eviction included) withdraws pending requests with a notice and makes the open
-  turn uncertain, so a cancel ends it locally. The runtime still reads the first line after the gap if it is a whole
-  message.
+- R-650Q4: Prompts, permission answers, cancels and conversation clears are checkpointed with their input position
+  before sending, replaying only what the host never accepted; warn on broken-stdin loss, uncheckpointed loss after
+  reconnect, and uncheckpointed live-core discards (detail).
+- R-2G0T3: Pending permission requests survive viewer disconnects and supervisor restarts with their fixed arrival
+  action and options independent of trimmed history; cancel oversize, unshowable, or gap-invalidated requests with a
+  notice (older checkpoints, title mismatch, and post-gap read in detail).
 
 **The protocol**
 
-- R-A6JEC: Mode, model and effort apply before the first turn (a model or effort the agent does not offer is a warning,
-  leaving its own: R-ZE9PQ), and a conversation clear applies a Guarded launch's asking mode and the model and effort in
-  use to the new conversation (R-BWGME); a named conversation continues by resume or load (a load's replay replaces the
-  carried transcript but keeps the current run's checkout-preparation notices, which stay ahead of it, R-20EX4; a
-  permission request held from a failed resume or made during the replay is cancelled with a warning, and the replayed
-  calls lend nothing to the new run, those left running ending cancelled once it finishes: detail), else the named start
-  or Restart fails and opens no new one; while the session's run advertises neither, it captures nothing new, an earlier
-  capture is kept, and no Restart of that launch is offered; a conversation whose ID is over 128 bytes fails the start,
-  and a saved run holding one takes no further work (detail).
-- R-GB1W8: An agent update this build does not handle shows once as a dim notice and is never fatal; an unhandled agent
-  request is refused; output that is no protocol message, a reply with neither result nor error included, answers
-  nothing and is noticed a few times, then skipped (detail).
-- R-3CZP5: A switch to an unrestricted mode latches YOLO for the run (repeating an already-recorded mode does not),
-  which a conversation clear keeps; a Guarded launch that cannot be guarded fails before its first turn, or before a
-  cleared conversation's first (detail).
-- R-BWGME: A viewer's `/clear` on a ready run discards prompts still queued at the agent, even if a new conversation is
-  refused or fails. Only an idle, ready run opens a fresh conversation, never resending the initial prompt. The
-  transcript resets only once the agent names a new conversation. Viewers refresh then and on a nonempty discard, which
-  is reported with counts. Prompts sent while a fresh conversation opens wait for the one the clear leaves. Permission
-  requests meanwhile or from another conversation are cancelled (detail).
+- R-A6JEC: Apply mode, model and effort before the first turn and after `/clear`; named starts continue by resume or
+  load or fail (uncontinuable runs capture nothing new and withdraw Restart of that launch; >128 B IDs fail; load replay
+  rules in detail).
+- R-GB1W8: Unhandled agent updates show once as a dim notice, unhandled agent requests are refused, and non-protocol
+  output is noticed a few times then skipped (detail).
+- R-3CZP5: Switching to an unrestricted mode latches YOLO for the run (kept across `/clear`); a Guarded launch that
+  cannot be guarded fails before the first turn or cleared conversation's first (detail).
+- R-BWGME: `/clear` on a ready run always discards held prompts with counts, and opens a fresh conversation (resetting
+  transcript and refreshing viewers) only when idle, never resending the initial prompt (in-flight prompts and
+  permission requests in detail).
 
 **Viewers and other agents**
 
-- R-ZE9PQ: An attach is served by the runtime: one snapshot, `ReplayComplete`, then live events; one it cannot serve yet
-  is refused before it takes anything over; a viewer whose runtime re-adopts its host or is replaced by a Restart, whose
-  transcript is replaced, or whose supervisor discards queued prompts for `/clear` is detached to attach again (detail);
-  the snapshot carries the agent's phase, whose changes are live events never checkpointed, each told ahead of its
-  step's events except the move to ready, told after its own step's events and before any later step's; a step that
-  detaches the viewers leaves its change to their next snapshot (detail).
-- R-HCKBW: The supervisor holds the attachments lock from checking ownership through delivering the viewer's input. A
-  refusal by the runtime keeps the attachment and warns that viewer (later refusals past a small backlog are dropped,
-  R-1RGP7). A message that is not direct-agent input ends the attachment. A cancel acts on the turn open when the
-  runtime handles it and sends the agent's protocol cancel at most once per turn; with no turn open it does nothing and
-  draws no refusal of its own (detail).
-- R-D4659: (Dormant: R-JWP00) A prompt another agent delivers is sent as the agent's next turn: at once, ending the open
-  turn, to an agent that takes a prompt mid-turn and whose session is open, unless R-S4ME6 or a conversation clear
-  (R-BWGME) holds it; otherwise queued behind a running one unless discarded by `/clear` (up to 16 prompts and 128 KiB;
-  a prompt the agent can never take is dropped with a warning, detail); it is refused past that, while the agent waits
-  on the user, has ended, is not reading its input (R-PS4ZX), or cannot be read.
-- R-S4ME6: To an agent that takes a prompt mid-turn, a prompt sent during a turn (a viewer's or a delivered one) goes at
-  once: the open turn ends as finished in the same step the new one starts, its running tool calls carry over, and its
-  later answer is ignored; never while a permission request is pending or after a cancel was sent. A clear can discard a
-  prompt still held (detail).
+- R-ZE9PQ: Attach serves one snapshot, `ReplayComplete`, then live events, refusing before takeover if unready; detach
+  viewers on re-adoption, Restart, transcript replacement, or nonempty `/clear` discard; phase changes are live-only
+  (ordering in detail).
+- R-HCKBW: Hold the attachments lock from ownership check through delivery; runtime refusals warn without closing
+  (bounded backlog, R-1RGP7), non-direct input closes the attachment, and cancel acts at most once per open turn
+  (detail).
+- R-D4659: (Dormant: R-JWP00) Delivered prompts go immediately to mid-turn-capable open sessions unless held (R-S4ME6,
+  R-BWGME), else queue up to 16 prompts / 128 KiB unless discarded by `/clear`, and refuse past bounds or while waiting,
+  ended, backpressured, or unreadable (detail).
+- R-S4ME6: To mid-turn-capable agents, a prompt during a turn ends the open turn in the same step and starts the new one
+  (carrying over running tool calls), except while a permission request is pending or after a cancel (detail).
 
 ## Rules
 

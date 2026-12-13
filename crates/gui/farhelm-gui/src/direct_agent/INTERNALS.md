@@ -9,78 +9,53 @@ copy holds, and how a row's links are found and followed.
 
 **Prompts**
 
-- R-89Q4W: The oldest queued prompt goes out only while the attachment is live, the surface usable, the agent ready and
-  not ended, no prompt in flight and none held by the supervisor, and either, when the session's metadata says the agent
-  takes a prompt mid-turn, no permission request pending, or otherwise no turn running and no prompt relayed to the
-  ready agent without its turn's start; selecting another session alone does not hold it back.
-- R-DBDAA: In an empty editor Escape retracts only the newest local prompt shown for that press, and only while it is
-  still the newest; a stale retraction does nothing, never an interrupt. Ctrl+C with nothing selected clears any draft
-  text first. Otherwise (for Escape: no local queue shown or waiting) in the empty editor either asks once, immediately,
-  to cancel the current turn, only on a live usable attachment showing an open turn, a prompt still sending on that
-  attachment, or a prompt relayed while ready whose turn start is pending. Otherwise, only after a live prompt while
-  starting, keep at most one such interrupt just for the next output. Send it once only for an immediately following
-  turn start on the same continuously usable attachment, before any more prompts. Discard it on any other output, new
-  submission, loss of eligibility or reset. Neither key retracts a held prompt or retries (detail). Each retraction,
-  draft clear or interrupt needs a fresh press: an auto-repeat never takes back, clears or interrupts again (copying and
-  typing keep their repeats).
+- R-89Q4W: Beyond R-ATSYP, flush the oldest queued prompt only when live, usable, ready, not ended, with nothing in
+  flight or supervisor-held, and either mid-turn-capable with no pending ask or no turn/pending-turn running; switching
+  sessions does not block it.
+- R-DBDAA: Beyond R-ATSYP, fresh-press Escape retracts only the newest shown local prompt (stale is a no-op); Ctrl+C
+  clears draft text first; else either cancels an active/in-flight/ready-relayed turn once or arms one startup-gap
+  interrupt (discard rules in detail).
 
 **The transcript**
 
 - R-W4Y0S: A drawer the user folded or opened keeps that state as its call finishes and through a reattach's rebuild
   (exceptions after lost output: detail).
-- R-Q76YA: The transcript follows its newest rows while following is set: reaching the bottom or being clamped onto it,
-  End, the pill, sending a prompt or sending `/clear` sets it, and any upward scroll the user makes clears it; otherwise
-  the rows appended since, and not rows a fold opened, are counted on the `↓ N new lines` pill (rows that arrive while
-  detached and come back in the snapshot go uncounted: accepted gap in detail), and rows leaving above the reader (a
-  trim, startup notices hidden) keep the reader's rows in place (accepted gaps: detail).
-- R-9AFFA: Past 8192 items or 2 MiB of item text, trim oldest items to three quarters of both and mark the cut. Keep the
-  newest item regardless of size. A waiting permission request is no item: no trim reaches it, and its resolution leaves
-  only its record line. Rebuild rows on generation changes, reusing sentences and link targets for unchanged rows at the
-  same index (detail).
+- R-Q76YA: Follow newest rows via explicit state (bottom/clamp/End/pill/send/`/clear` sets; upward scroll clears);
+  otherwise count appended rows on `↓ N new lines` and preserve viewport offset when rows leave above (accepted gaps in
+  detail).
+- R-9AFFA: Trim oldest items to three-quarters past 8192 items or 2 MiB (keeping newest and excluding waiting permission
+  requests, which resolve to one line); rebuild rows on generation bumps, reusing unchanged index entries (detail).
 
 **Focus**
 
-- R-40VYY: Focus that lands on the surface's own handle goes on to the prompt editor through the focus coordinator, or,
-  once the agent is failed, lost or ended, to the transcript's scroll stop; an inert surface keeps none.
-- R-7Q1B1: The transcript has a named scroll stop from the component layer. A permission request's title and details
-  share another. The scroll keys scroll whichever has focus. Shift+Tab from the editor reaches the transcript through
-  intervening controls even with the slash menu open, when plain Tab completes the highlighted row.
-  Shift+PageUp/PageDown scroll the transcript from the editor. Fold rows are clickable only. The surface's own handle is
-  no tab stop.
+- R-40VYY: Focus on the surface's handle forwards to the prompt editor (or the transcript scroll stop once closed); an
+  inert surface keeps none.
+- R-7Q1B1: Transcript and permission details each have a named scroll stop; Shift+Tab from the editor reaches the
+  transcript (even with the slash menu open); Shift+PageUp/PageDown scroll from the editor; fold rows and the surface
+  handle are not tab stops.
 
 **The slash-command menu**
 
-- R-51AQN: The slash menu, a never-focus popover above the ask bar and editor, opens only on a user edit of a one-line
-  `/` draft, reads its rows from the draft and holds its highlight by row; Escape closes it until the next edit.
-  Built-ins never queue. Dispatching `/clear` discards locally queued prompts with a visible note and keeps the editor's
-  chips (withdrawn or hidden agent choice and feedback in detail).
+- R-51AQN: Beyond R-QHC43, the never-focus slash popover opens only on user edits of a one-line `/` draft, holds
+  highlight by row identity, and closes on Escape until next edit; built-ins never queue and `/clear` keeps chips
+  (withdrawn/hidden pick refusals in detail).
 
 **Keys, attachments, drafts and copy**
 
-- R-K1HWE: A permission answer needs a fresh key press through the surface's capture-phase key listener or the editor's
-  arrow and Enter hooks, past a 400 ms guard on the executor's clock from the current request's presentation, and acts
-  only on the connection, request, action details and ordered choices the bar presented; any change to them rebuilds the
-  option mapping and restarts the guard, an identical redraw keeps the guard, and an ambiguous or stale answer does
-  nothing. Repeats never answer, even with Alt, nor does a key while an input method composes or a plain key with no
-  native identity (an input method's commit: detail); ordinary typing still repeats.
-- R-1S9PD: A direct agent's draft has 32 attachment slots. Chips and outstanding uploads each occupy one. Refuse an
-  entire offer that does not fit before uploading any of it and show how many were refused and the limit. A refusal
-  stays visible alongside an unsent-prompt note, even while uploads finish or the transcript is scrolled up. A
-  successful upload becomes a removable chip. Submitting sends only finished chips' raw host paths in
-  `SendPrompt.attachments`, never typed text, leaves outstanding uploads for the next draft and refuses an over-full
-  draft intact by count. A starting agent takes files, a closed one refuses them before upload in the closed line's
-  words, and carried notices come through the set (slot lifetime, note lifetime and paste handling in detail).
+- R-K1HWE: Beyond R-N40W8, read answer keys in root `capture_key_down` and editor arrow/Enter hooks against the executor
+  clock's 400 ms guard; ignore repeats, IME composition, and plain keys without native key identity (mapping resets in
+  detail).
+- R-1S9PD: Drafts share 32 attachment slots across chips and in-flight uploads; refuse over-budget offers whole before
+  upload, keep refusals beside prompt notes, send only finished chips' paths, and refuse closed surfaces (detail).
 - R-F8PMQ: The editor's draft and chips are kept per UI session and session key, and a view made again opens on them.
-- R-NZ6AQ: Select whole rows. Copy their displayed sentences and stats through the tracked clipboard write. Drop
-  selection on snapshot rebuilds, folds or changes up to the last selected row (detail).
+- R-NZ6AQ: Select whole rows and copy displayed sentences/stats via tracked clipboard write; drop selection on rebuild,
+  fold, or edits up to the last selected row (detail).
 
 **Links**
 
-- R-NFHM0: Apply the terminal's strict printed-link rules to whole displayed host text across styles. Exclude ambiguous
-  fragments and links touching or containing escapes. Use painted layout and terminal file links by row and range.
-  Require one primary press and release on the same link, with any required disclosure visible at press (refusals and
-  tunnels in detail). Drag, motion past jitter anywhere in the window or going inert cancels the click. Another press, a
-  mismatched release or choosing a shell tab cancels both click and unfinished selection.
+- R-NFHM0: Beyond R-Z6HX9/R-99F5K, match links across styled host text (excluding escapes and ambiguous fragments) via
+  painted `TextProbe` layout; clicks require one undisturbed primary press/release on the same link with disclosure
+  visible (cancellation and tunnel rules in detail).
 
 ## Rules
 

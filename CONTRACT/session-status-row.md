@@ -57,10 +57,8 @@ part; each harness's own status reading is in its harness part.
   flags and the full stored command.
 - R-5TBDD: The launcher's permission choice has a separate ? button with the same help, opening the docs section on
   permission modes.
-- R-X3YRS: For Claude, Grok, Muse and Cursor, a definite no-checks status-line reading turns any shield other than YOLO
-  or asserted-YOLO into the YOLO shield, and hover and screen-reader text name the observed mode as seen on screen; a
-  directly integrated agent's switch to an unrestricted mode mid-session escalates the shield the same way, its hover
-  and screen-reader text saying the agent reported the switch.
+- R-X3YRS: For Claude, Grok, Muse, and Cursor, a definite no-checks status reading (or a direct agent's switch to an
+  unrestricted mode) escalates non-YOLO shields to YOLO, with hover and screen-reader text naming the source (detail).
 - R-P951M: Observed YOLO latches for the rest of the agent run and never makes a shield safer; Restart, Replace, resume
   or a supervisor restart clear it.
 - R-SGT28: Status-line permission reading is advisory and best effort: a missed or late reading is outside the

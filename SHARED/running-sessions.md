@@ -34,11 +34,9 @@ binds any change to the host or to code that starts or talks to one. The agent h
   never give an existing spelling a new meaning.
 - R-V6CP2: An old spelling may become an alias or no-op but stays accepted; retiring one is a decision to surface to the
   maintainer, not a cleanup.
-- R-V7BFG: Anything between a session and the binary it reaches `exec`s the binary rather than running it as a child and
-  passes arguments and environment through unchanged (apart from the shell and version-lock additions R-YMYVG names);
-  for every invocation but a custom agent's conversation reporter it also passes standard streams and exit status
-  through unchanged and prints nothing on success; that reporter it keeps silent and successful, even when the launcher
-  itself fails.
+- R-V7BFG: Any wrapper between a session and its target binary `exec`s the binary directly with arguments, environment
+  (apart from R-YMYVG), standard streams, and exit status unchanged (silent on success; custom conversation reporters
+  stay silent and exit 0 even on launcher failure; detail).
 - R-6TQQR: Reviewers check every change touching the session surface against this file.
 
 **Decided exceptions**

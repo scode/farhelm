@@ -136,11 +136,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 
 **Row operations**
 
-- R-5939G: Stop (row, header or bulk) and Stop and suspend set the tab guard if the row shows no tabs and independently
-  set the agent guard if it shows an ended agent. On a directly integrated agent's Error whose agent is not shown ended,
-  Stop, session Delete and Replace may stop only the run from that same snapshot; once it is shown ended they take the
-  ended-agent guards. Skipping confirmation keeps every guard. A changed or unidentified run requires a fresh action. A
-  change of run, or of whether the agent is shown ended, requires a fresh bulk answer even with identical wording.
+- R-5939G: Beyond R-9BG71, Stop and Stop-and-suspend guard no-tabs and ended-agent independently, non-ended direct
+  Errors pin the snapshot's failed run across Stop/Delete/Replace (even with confirmations skipped), and a run or
+  ended-state change requires a fresh action or bulk answer (detail).
 - R-M29V6: Plain Replace asks the shared YOLO question; its guarded answer sends the existing Replace-with request with
   the original host incarnation, the Delete guard and a Guarded permission selection.
 - R-GR8HA: The guarded Replace answer reads the source's title and directory from the current listing when answered: a
@@ -148,10 +146,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 - R-WCVME: If, before the YOLO answer, the source leaves the listing, moves to another host or its saved launch changes,
   the desktop sends no guarded Replace and records the note asking the user to choose Replace again.
 - R-GX1XF: The desktop app's Replace with sends no `intent_key`.
-- R-P529B: The desktop deletes an environment's session with `?delete_environment_session=true`, adding `failed_run` for
-  a directly integrated agent showing Error whose agent is not shown ended. Separate whole-environment consent covers
-  all sessions and runs. On the 504 that says Delete carries on, the desktop drops the pending operation and follows
-  pushes, offering no immediate whole-environment Delete and no late count.
+- R-P529B: Desktop environment-session Delete sends `?delete_environment_session=true` (plus `failed_run` for non-ended
+  direct Errors), while whole-environment consent covers all sessions; on a 504 carry-on, drop the pending op and follow
+  pushes (detail).
 
 ## Rules
 

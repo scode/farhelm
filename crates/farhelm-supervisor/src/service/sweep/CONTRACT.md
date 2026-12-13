@@ -89,14 +89,12 @@ behind these promises are in this module's INTERNALS.
   ended over that same connection.
 - R-EEMBV: A recorded socket serving a host whose tag names anything else, or a direct runtime's host whose tag it found
   foreign or cannot read, makes Delete refuse and touch nothing.
-- R-JTD92: If a recorded terminal host gives no usable answer, guarded Delete refuses. Unconditional Delete signals its
-  known process without a sweep root and refuses if the process is unknown. An unreadable recorded agent host no runtime
-  holds makes every Delete refuse; the runtime's own host is judged by its status (R-FYA95), except that a runtime held
-  back by a refused socket directory (R-9K9QQ) makes every Delete refuse too.
-- R-FYA95: After the sweep Delete ends terminal hosts together by `Shutdown` or a verified signal to the adopted
-  process. It shuts down verified direct-agent hosts over their checked connections without a signal fallback; a
-  recorded agent host no runtime holds that it cannot verify makes Delete refuse before teardown, and the runtime's own
-  host is judged by its status. It never targets a replacement at the socket.
+- R-JTD92: Unusable recorded terminal hosts refuse guarded Delete (unconditional signals known process without root,
+  refusing if unknown); unreadable unheld agent hosts or a refused socket directory (R-9K9QQ) refuse every Delete
+  (detail).
+- R-FYA95: After sweep, Delete ends terminal hosts by `Shutdown` or verified signal and verified agent hosts over their
+  checked connections without signal fallback, refusing before teardown on any unverifiable unheld agent host and never
+  targeting a replacement (detail).
 - R-1THJK: A terminal host with no adopted process is shut down over a new connection only when its tag names the
   session; then the socket file a signal leaves is removed. Direct-agent hosts use R-FYA95.
 - R-DMQQK: For a startup-placeholder terminal Delete settles its launch record; a placeholder no record names is ended
@@ -118,10 +116,9 @@ behind these promises are in this module's INTERNALS.
 
 **Stop**
 
-- R-JGQCF: Before recording intent or signalling, Stop checks each requested guard. Require a successful listing with no
-  open tabs for the tab guard and authoritative evidence of exit for the ended-agent guard, which a direct-agent Error
-  listed with `agent_ended` takes. A run guard sent for a direct-agent Error requires the same failed run, which still
-  matches after that run's agent ended (identity and host checks in detail). Uncertainty refuses.
+- R-JGQCF: Before recording intent or signalling, Stop checks every requested guard (verified no-tabs, authoritative
+  exit for ended-agent including direct Error with `agent_ended`, or same failed run for non-ended direct Error);
+  uncertainty refuses (detail).
 - R-2ABHP: Agent-approved Stop is otherwise unrestricted, but every Stop refuses an unconfirmed launch with no main
   terminal (`terminal_less_launch_may_be_live`).
 - R-EY962: Stop guards require compatible peers. Protocol 70 gates the tab and ended-agent flags and protocol 104 gates

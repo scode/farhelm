@@ -15,19 +15,9 @@ kind = "size"
 reason = "Nine rules cover the set, stream, escaping, queue, transcript defaults, text size and tunnels. R-F20D9 also covers startup and R-99F5K the tunnel hover. Their details, the recovery and command exceptions for /clear and the enforcing tests take the file to about 20 KB."
 
 [[allowance]]
-file = "CONTRACT.md"
-kind = "summary"
-reason = "Nine summaries come to about 4.2 KB. R-CZFGC needs when a surface out of view is kept and when it goes. R-F20D9 needs the transcript defaults, when `● ready` and the ready row show, which run's checkout notices hide and how to explain a closed surface (R-0HQSX). R-A70GF and R-P8XKC need the exceptions for a send outstanding at /clear and a menu choice the user can no longer see, and R-A70GF also which run waiting prompts belong to and what counts as its replacement."
-
-[[allowance]]
 file = "INTERNALS.md"
 kind = "size"
 reason = "13 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links. The slash menu's lifecycle, the two link paths, the mid-turn send gate and when an interrupt can go out before a turn's start each need their own reasoning. With the enforcing tests they take the file to about 38 KB. Splitting the file would separate the send and interrupt rules from the queue and transcript state they read."
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "summary"
-reason = "R-DBDAA distinguishes when to interrupt immediately, when to wait for the next event and when to discard the press. R-51AQN's summary says the highlight stays with the row, built-ins never queue and /clear discards queued prompts but keeps the chips. R-1S9PD covers how outstanding uploads count toward the limit, when to refuse a whole offer, which notes stay visible and how a closed surface refuses files. Together with the other rules these take the summary to about 4.9 KB."
 +++
 
 # Direct-agent surface: contract
@@ -38,49 +28,29 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 
 ## Summary
 
-- R-CZFGC: The surface opens its own direct-agent stream at creation through the opener the set hands it, and the set
-  treats it as it treats an attached terminal: home focus, held notices, the inert veil, Reconnect now, pane measurement
-  and the session's tunnels. While it holds submitted work, selecting another session keeps its whole set attached out
-  of view and reopening the session reuses it, until that work settles and no note names a prompt it dropped or could
-  not vouch for, the store shows the session gone, retired or in its recovery card, or its UI session ends.
-- R-A70GF: No prompt is ever resent. One cut off by a reattach is settled against the next snapshot and handed back in
-  an empty editor or named in a note beside a draft when that shows it neither sent nor held, except that a send
-  outstanding at `/clear` dispatch is always named as uncertain in that case, and one a replacement run's snapshot shows
-  neither sent nor held is dropped. Waiting prompts belong to one run: prompts left when another run, or a snapshot that
-  cannot name its run, replaces it (even with no Restart separator shown), or when the agent ends, fails to set up or
-  loses its protocol session, are dropped, the first one named (gaps in detail). A setting change leaves every such note
-  (put back, named, uncertain or dropped), and a later refusal shows beside it, never in its place.
+- R-CZFGC: The surface opens one direct-agent stream through the terminal set, which drives it like an attached terminal
+  and keeps the whole set parked out of view while submitted work or dropped/uncertain-prompt notes remain (retirement
+  conditions in detail).
+- R-A70GF: Beyond R-PXT0D, no prompt is resent: reattach settles an in-flight prompt against the next snapshot, putting
+  it back or naming it beside a draft (or marking it uncertain after `/clear`); replacement runs and closed sessions
+  drop waiting prompts with a note that setting changes leave intact (gaps in detail).
 - R-48NJ4: Each attachment's catch-up starts with its one snapshot; a breach is a protocol fault the surface restarts on
   the terminal's fault ladder, ending on a red "Agent stream error" band.
-- R-67S0N: Every string the agent or host supplied reaches the screen and the accessibility tree only through the
-  host-text element, prose and diffs included; a command or choice completed into the prompt editor goes there only in
-  its escaped spelling.
+- R-67S0N: Beyond R-TVR0D, all agent/host text renders through the host-text element and slash completions enter the
+  editor in escaped spelling.
 - R-MVNCQ: The experimental notice and `· exp` come only from the session's launch harness being experimental, never
   from a harness's name.
-- R-P8XKC: In the prompt editor Enter sends the prompt, runs a built-in command typed with the menu closed, or only with
-  neither draft text nor completed attachments answers a waiting request with the picked option. A completed attachment
-  alone is a prompt for Enter. With the slash-command menu open, Enter runs the highlighted command or follows R-51AQN
-  when the pick is hidden or nothing is highlighted. Shift+Enter breaks the line.
-- R-F20D9: Running and failed tool calls show open, finished read, search, fetch and think calls fold to their header
-  and stats, other finished calls stay open, an agent's thought starts folded to a dim first-line preview with its line
-  count, and an open drawer shows at most 12 lines of body (a tool title's lines after the first lead it), then a dim
-  count of the rest; an answered permission request leaves one record line; a prompt waits while the agent starts, an
-  earlier one is on its way or a turn runs (a mid-turn taker excepted, detail) and shows as queued until sent or
-  discarded, one on its way shows as `sending…` until settled, and discard counts stay distinct from delivery and upload
-  warnings; the header shows startup, `ended` once the agent exits, `● ready` while a ready agent's conversation on
-  screen has had no turn (a `/clear` and a reattach: detail), and the turn state during and after its turns, the gutter
-  lights once the agent is ready, an `Agent ready` row shows while also the attachment is live, the agent runs and no
-  prompt waits, is on its way or awaits its turn, the run's checkout notices hide once the agent is ready or lost and an
-  earlier run's always, and the line in place of a closed editor says whether the agent ended, failed to set up or lost
-  its connection, without blame or a promised way back (detail).
-- R-XJGTX: The transcript and the prompt editor draw at the shared terminal text size and step with it, and while the
-  surface is open the text size shortcut works, with or without a shell tab, and never reaches the prompt editor
-  (R-Q52B9).
-- R-99F5K: In the Mac app, a remote session's loopback address shows the terminal's tunnel hover naming host and port,
-  updated on fresh tunnel reads. Without a visible hover at press, refuse the click with the terminal's explanation.
-  Otherwise a click with Cmd alone opens through a localhost tunnel with consent and other clicks open as printed on
-  this Mac. A failed tunnel read, open or close shows in the terminal's notice unless the surface is inert. Local
-  sessions and other platforms get no such hover or tunnel (detail).
+- R-P8XKC: Enter sends the prompt (completed attachments alone count), runs a closed-menu built-in, runs the open menu's
+  pick (R-51AQN exceptions in detail), or answers a waiting request when empty; Shift+Enter inserts a newline.
+- R-F20D9: Within R-P2FZ3/R-0STE1/R-0HQSX: running, failed, and non-read/search/fetch/think calls stay open (12-line
+  body cap), thoughts start folded, answered asks leave one line, queued/`sending…` rows stay distinct from discard
+  counts, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line (header and
+  ready-cue rules in detail).
+- R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
+  reaches the editor.
+- R-99F5K: Beyond R-Z6HX9/R-EAST9: on macOS, remote loopback links require visible tunnel hover at press, Cmd-click
+  tunnels with consent while other clicks open locally, and tunnel failures show in the terminal's notice unless inert
+  (local/non-Mac exclusions in detail).
 
 ## Rules
 

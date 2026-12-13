@@ -14,56 +14,43 @@ reclaim do with agent hosts.
 
 **Adoption and checkpoints**
 
-- R-KMFRF: Adopting a host asks `Info` first, treats checkpoint sequence 0 as no checkpoint (and does not adopt), pins
-  the host's child (a running child it cannot read is not adopted, R-KQHJK), then reads from the checkpoint's offset;
-  the first record must be the checkpoint. A validated tag and that record can identify a failed run even if the
-  checkpoint cannot be restored, but only if any retained core agrees (detail).
-- R-QNCX4: The runtime checkpoints when its state changed and 2 seconds passed or a quarter of the host's journal of
-  output arrived, at once after the user's input, and in the order its states arose; encoding and decoding run on the
-  blocking pool.
+- R-KMFRF: Adoption asks `Info`, refuses checkpoint sequence 0 or an unpinnable running child (R-KQHJK), then reads from
+  the checkpoint offset with the checkpoint record first (failed-run tag identification and deferred-output re-reads in
+  detail).
+- R-QNCX4: Checkpoint on state change after 2 s or a quarter journal of output, immediately after user input, and in
+  state order; encode/decode on the blocking pool.
 
 **Viewers**
 
-- R-05KGH: A viewer's snapshot and its receiver of later events are taken under one lock; a re-adoption replaces the
-  state and the event channel together, ending every receiver of the old one, and a transcript replay, a conversation
-  clear or its discard of a nonempty supervisor queue replaces the channel.
+- R-05KGH: Take a viewer's snapshot and event receiver under one lock; replace the channel on re-adoption, transcript
+  replay, conversation clear, or nonempty supervisor queue discard.
 
 **The checkpoint body**
 
-- R-FTVTY: The runtime's and the driver's own fields are frozen and refuse unknown fields; the parts that carry
-  direct-agent stream values (the transcript, the advertised session metadata, the plan) are read tolerantly.
+- R-FTVTY: Runtime and driver fields are frozen and refuse unknown fields; embedded direct-agent stream parts
+  (transcript, metadata, plan) decode tolerantly.
 
 **The lifecycle side**
 
-- R-1PMHJ: Of supervisors, only the state-directory owner contacts an `agent_host` run's host or adopts the run. Reload
-  uses the confirmed socket; reload and a keyed retry use, for an unconfirmed launch, its matching launch record under
-  R-HQJ57. Confirm the verified run and resume its runtime without repeating input. A witnessed exit settles that
-  launch's hold. After a permanent refusal it cannot establish current liveness for Stop, Restart or a Delete requiring
-  an ended agent (detail).
-- R-BQ832: Restart is refused while the run cannot be carried safely (a recorded launch's host other than the runtime's
-  that may still run, a runtime unsure whether its agent runs, still connecting or replaying, or done retrying its host,
-  an unnamed Restart whose run is in another conversation; detail); else it checks the agent hosts of every recorded
-  launch but the one its runtime holds (with no runtime, the current launch's too), then, as the old runtime stops
-  taking input, checks the run again (an agent working without consent, a runtime unsure whether its agent runs, one
-  replaying), a refusal leaving the runtime and its viewers as they were; stops the old agent's process tree with
-  theirs, ends those hosts, starts a fresh agent host whose initial checkpoint carries the old transcript and the
-  conversation to continue, publishes it, and ends the old host; shell tabs stay.
-- R-BYFGV: Stop ends the agent's process tree and keeps its host, so the final transcript stays viewable. Delete checks
-  every recorded run before teardown without displacing the active runtime. It sweeps the processes and ends the runtime
-  and the verified agent hosts, retaining checked connections through shutdown. Stop's sweep roots at the runtime's
-  pinned child, Delete's also at each verified agent host's (R-KQHJK).
-- R-K32D7: The ticker captures the conversation the protocol reports and dates the session by runtime activity. Restart
-  also commits before deciding, waiting for an in-flight commit of the same value. Re-read under the capture claim,
-  fence by generation and update the shared mirror. Try each value once per runtime, retrying only store failures.
-  Suppress reports until replay catches up after reconnect. Refuse hook reports. An agent unable to continue reports no
-  conversation. Keep any earlier capture but refuse Restart of that launch (detail).
+- R-1PMHJ: Only the state-directory owner contacts or adopts an `agent_host` run (using the confirmed socket, or the
+  launch record under R-HQJ57 when unconfirmed) without repeating input; permanent refusal cannot establish liveness for
+  Stop, Restart, or ended-agent Delete (detail).
+- R-BQ832: Restart refuses unsafe runs, settles all other recorded agent hosts (and current launch when no runtime),
+  re-checks consent/state as the old runtime closes, sweeps pinned trees, starts a fresh host carrying the transcript
+  and conversation, and ends the old host while keeping shell tabs (refusal and unwind matrix in detail).
+- R-BYFGV: Stop sweeps the pinned child tree and keeps the host for the final transcript; Delete preflights all recorded
+  runs without displacing the active runtime, sweeps every verified child tree, and ends the runtime and verified hosts
+  over kept connections (detail).
+- R-K32D7: Ticker and Restart commit protocol-reported conversations under the capture claim (generation-fenced, once
+  per value except store retries, suppressed during reconnect replay, hook reports refused); uncontinuable runs capture
+  nothing new and withdraw Restart of that launch (detail).
 
 **Supervisor stop and start**
 
-- R-4TAK1: An orderly supervisor stop closes every runtime while the terminal hosts' checkpoints are gathered and leaves
-  every agent host running, with no final checkpoint; a runtime published after the stop began is closed at publication.
-- R-45HRB: At startup the supervisor ends every agent host whose tag names a session it knows nothing of, and leaves
-  every other one, including any it cannot read (limits in detail).
+- R-4TAK1: Orderly stop closes every runtime (and any published after stop starts) and leaves agent hosts running with
+  no final checkpoint.
+- R-45HRB: Startup reclaim ends only agent hosts whose tag names an unknown session and leaves every other one,
+  including unreadable hosts (limits in detail).
 
 ## Rules
 

@@ -96,10 +96,9 @@ holds it through its grace period, applies withdrawals, quiet hours and the rate
 
 **Blocked reports**
 
-- R-AW5H3: The helm cleans the reason, refusing an empty one or one whose cleaned character length is too long (the
-  supervisor bounds only bytes, R-ZZ53A), marks only the asking session blocked, without an approval, bumping the
-  fleet-events revision only if it was not blocked already, and try-sends a blocked alert, which the sender drops unless
-  the master switch, the blocked switch and a topic are all set.
+- R-AW5H3: Clean and char-bound the reason (refusing empty/overlong, R-ZZ53A), mark only the asking session blocked
+  without an approval (bumping fleet-events revision only on state change), and try-send a blocked alert when master,
+  blocked, and topic are all set (detail).
 
 ## Rules
 

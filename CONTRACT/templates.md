@@ -71,10 +71,9 @@ template commands are in the agent CLI parts.
   destination and session name.
 - R-2AMC4: In the editor, choices follow the agent type when set; other fields need no agent type; the model takes free
   text.
-- R-FFS9P: The editor's initial prompt is a growing multiline box, offered when the agent supports it or none is set,
-  saying it is sent on every launch; in any editor text field, invisible formatting is shown escaped and read-only and
-  keeps its raw value through unrelated saves until replaced (R-MHSFN still refuses saving commands and session names
-  with such characters, as saving does for a custom agent's model and effort, whose effort box does not escape them).
+- R-FFS9P: The editor's initial prompt is a growing multiline box when supported or unset; invisible formatting in
+  editor text fields renders escaped and read-only while keeping its raw value across unrelated saves (R-MHSFN and
+  custom-agent exceptions in detail).
 - R-BKGDB: Incompatible template fields stay visible and prevent saving until corrected or removed.
 - R-1RSBF: Template saving is explicit; Save is greyed and inert with no unsaved changes and keeps focus after saving.
 - R-ZMCGP: A save the helm refuses is reported and the editor keeps the draft, never treating it as saved and never

@@ -84,10 +84,9 @@ socket directories, client tags, discovery and `stop-terminal-hosts` live in the
   terminal-less session in a new empty host, and leaves tab hosts as they are.
 - R-JDZK3: Status reads a host as: running child = live, processed exit record = exit with its code, ended host = gone,
   unreadable host = unattributed.
-- R-NNGTQ: An unreadable host records nothing durable and leaves an unsettled session unknown. Stop, Restart, prompts
-  and guarded Delete refuse; every Delete refuses, before teardown, a recorded agent host no runtime holds with a
-  foreign or unreadable tag, and one whose tag the session's runtime found foreign or cannot read. A no-tabs Delete can
-  use an adopted main host's pin or settle a main placeholder's socket.
+- R-NNGTQ: An unreadable host records nothing durable and leaves an unsettled session unknown, refusing Stop, Restart,
+  prompts, and guarded Delete; unverified/foreign agent-host tags refuse every Delete before teardown (no-tabs Delete
+  exception in detail).
 - R-ZF624: The ticker samples a host's screen and title only after the runtime has caught up with the host's journal;
   the shared notifier wakes the reap pass so exits are recorded promptly.
 - R-KQHJK: Stop, Restart and Delete take their kill root from the host's child (a terminal host's, or a directly

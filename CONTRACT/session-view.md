@@ -101,16 +101,10 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-46TP5: Restart and its menu's matching entries are greyed out when the session cannot resume its conversation, with
   tooltips and accessible descriptions giving the specific reason (an independently available Restart with stays
   available: R-CTR2H).
-- R-1DHJ0: For conversation-reporting agents, the reason names the agent and when Restart normally becomes available, or
-  says the conversation was never captured, and invites feedback; a directly integrated agent's reason instead says
-  Farhelm has no conversation it can resume for the session, points to Restart with… in the Restart menu, and invites
-  feedback. When compatibility prevents restarting an old Grok session, explain instead that Farhelm cannot verify that
-  Grok Build 2.x can reopen this conversation with its saved command and permissions. Point to Replace with where
-  available and invite feedback.
-- R-C34JG: The supervisor's refusal of such a Restart and the agent instructions state the same timing, without the
-  feedback invitation; a directly integrated agent's refusal names the conversation the session kept instead (R-A6JEC).
-  When 2.x compatibility prevents restarting old Grok, the supervisor and agent instructions explain the same
-  restriction as the UI, without a timing claim or feedback invitation.
+- R-1DHJ0: Unavailable-Restart reasons name the agent and when Restart becomes available (or point to Restart with… for
+  direct agents, or Replace with for incompatible old Grok Build 2.x sessions) and invite feedback (wording in detail).
+- R-C34JG: Supervisor refusals and agent instructions match the UI's timing or old-Grok 2.x compatibility explanation
+  without the feedback invitation (or name the kept conversation for a direct agent, R-A6JEC; detail).
 - R-CTR2H: An unavailable plain Restart does not hide an independently available Restart with; the menu stays available
   to inspect reasons.
 - R-GG433: Replace has its own anchored danger confirmation with neutral cancellation.

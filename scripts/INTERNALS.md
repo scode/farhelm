@@ -8,10 +8,9 @@ machine, one tooling run per checkout) are in the root `INTERNALS.md` (R-JZ3D1, 
 - R-Z9TZJ: The agent-screen capture tool skips author-name parts shorter than three characters, with a manual read of
   the diff as backstop.
 - R-ZF3K2: The README and docs media stacks run the bare `farhelm supervisor run`, so they test what ships.
-- R-MCPW6: The desktop smoke ends terminal and agent hosts with `farhelm internal stop-terminal-hosts` on each state
-  directory with a `hosts` or `agents` entry, and keeps its run directory if a supervisor does not stop within its bound
-  or the command exits nonzero; a remote directory's command waits until its supervisor is seen gone, while the local
-  one runs even if the local supervisor survived.
+- R-MCPW6: Desktop smoke stops terminal and agent hosts via `farhelm internal stop-terminal-hosts` on state dirs with
+  `hosts`/`agents` and keeps the run dir on timeout or nonzero exit (remote waits for supervisor exit; local runs even
+  if supervisor survived; detail).
 
 ## Rules
 

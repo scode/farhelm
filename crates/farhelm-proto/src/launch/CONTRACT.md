@@ -130,10 +130,9 @@ rule here names the shared type or function every side uses, so no side keeps it
   agent choices, model IDs the catalog reserves, unsupported effort/permission, undeclarable command agents, fixed or
   unknown hosts. Any refusal leaves the launcher unchanged (list in detail).
 - R-1Z1R5: The helm's `farhelm spawn` keeps its strict host flag (no equal-value removal there).
-- R-M72RW: The eligibility fold lives in the protocol crate and also judges ⚡ marking, hints and agent writes; only the
-  active kind counts (Agent needs an agent, including a registration ID for Custom; Command a nonblank command; no kind
-  means Agent), except that a retired agent choice or declaration on either kind fails it, even in a stack whose later
-  template overrides it (R-WQSFF and R-SN1KA).
+- R-M72RW: The protocol crate's eligibility fold judges ⚡ marking, hints, and agent writes from the active kind only,
+  except any retired agent choice or declaration on either kind fails even if overridden later (R-WQSFF, R-SN1KA;
+  detail).
 - R-4AVYG: The eligibility fold keeps the Agent tab's custom registration choice across tab switches; an explicit null
   ID or a switch to a built-in agent on that tab clears it.
 - R-JGKYE: Saving a template that chooses the custom agent type or names a custom registration checks its literal model
@@ -148,10 +147,8 @@ rule here names the shared type or function every side uses, so no side keeps it
 
 **Custom agent IDs**
 
-- R-7K330: A custom agent ID's reservation (no built-in agent type's word, no reserved word) applies only where a
-  registration is created and where the agent CLI's `--agent` reads an ID; stored launches, templates and saved
-  registrations check only its shape, so one saved before its ID became a built-in word keeps loading, launching and
-  being editable, and `--agent` with that word names the built-in type (R-8TTK1's exception).
+- R-7K330: Custom agent ID word reservations apply only at registration creation and CLI `--agent` parsing; stored
+  launches, templates, and registrations validate shape only so older IDs keep working (R-8TTK1 exception in detail).
 
 ## Rules
 

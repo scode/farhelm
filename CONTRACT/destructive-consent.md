@@ -17,11 +17,9 @@ bulk bar and marks in the session-list part.
 
 - R-MSEN9: A destructive confirmation authorizes only what the prompt on screen at the click said; a skipped prompt
   authorizes only the state the screen showed (exceptions: R-A4QZ1, R-M5PQW).
-- R-9BG71: Destructive requests carry the shown state as a precondition. The supervisor refuses when the session has
-  more alive than that. Delete and Replace (including Replace with) showing no tabs require verified absence of tabs
-  before teardown. For a directly integrated agent showing Error whose agent is not shown as ended, Stop, session Delete
-  and Replace (including Replace with) require proof of the same run before teardown. Both checks apply in bulk and with
-  confirmations skipped. See detail for all-tab warnings, the Restart exception and tab Close's exemption.
+- R-9BG71: Destructive requests carry the shown state as a precondition (verified no-tabs on Delete/Replace showing no
+  tabs; same failed run on Stop/Delete/Replace for non-ended direct Errors), enforced in bulk and with confirmations
+  skipped (warnings and exceptions in detail).
 - R-T55JR: A destructive prompt names the processes that are still running and says which ones the action would stop; a
   tab Close's question names the shell and everything it started as a whole.
 - R-SBZ3E: A consent refusal deletes, replaces or stops nothing of the session's live agent or tabs (a Replace's new

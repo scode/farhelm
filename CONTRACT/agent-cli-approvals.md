@@ -104,10 +104,8 @@ inside a sandbox or container in agent-cli-environments.
 **What a card shows**
 
 - R-FAE6X: A card names the requesting session and its host, the action, and its target.
-- R-PQBQ7: A launch card shows the target host, the folder (or the previewed checkout directory and repository), the
-  agent and its choices or the full command and resume command, and whether it is YOLO. Every approval for a launch
-  naming a conversation, including a prompt or wrapper approval, shows the full, labelled, escaped conversation ID. A
-  window that cannot show that target cannot approve the launch.
+- R-PQBQ7: A launch card shows host, folder/checkout, agent/command, and YOLO; any approval naming a conversation shows
+  the full, labelled, escaped conversation ID, and a window unable to show that target cannot approve (detail).
 - R-Z7K9Q: A template write card shows the whole resulting template, command text included, and any ⚡ or number-key
   moves; a template delete card shows the template.
 - R-V4DS0: Text an agent controls is shown as labelled data, never so it could pass for Farhelm's own wording; link

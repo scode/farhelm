@@ -8,53 +8,46 @@ the activity throttle and its fleet-wide flush, the work-start write, and the st
 
 **Sampling**
 
-- R-RBBZQ: Status classification reads sample counts, never the last-activity clock.
-- R-523YG: An unrecognized screen falls back to the generic reader for that sample; after a few in a row the supervisor
-  logs likely rule drift once per run, without screen content.
-- R-NF1HM: The sampling pass also runs the launch harness's permission-footer reader, independently of the session's
-  activity kind.
+- R-RBBZQ: Status classification reads sample counts, never `last_activity_at`.
+- R-523YG: Unrecognized screens fall back to generic reading; after consecutive misses, log likely rule drift once per
+  run without screen content.
+- R-NF1HM: Sampling also runs the launch harness's permission-footer reader independently of activity kind.
 
 **Activity throttle**
 
-- R-N51NF: The activity quantum bounds two costs: a durable write per session per crossing, and a fleet-wide UI wake.
-- R-3YG7J: An activity advance publishes at once only with a sample that already hints, or when the session ends; every
-  other advance is held and flushed with the rest once per quantum, with one hint.
+- R-N51NF: The activity quantum bounds durable writes and fleet-wide UI wakes per session.
+- R-3YG7J: Publish activity advances immediately only with a hinting sample or session end; flush others once per
+  quantum with one hint.
 
 **Work-start writes**
 
-- R-WDXRG: A held session's work-start observation is saved for a later visit without allocating a key, and dropped if
-  the run is replaced.
-- R-PDC2B: A work start is written as soon as the lifecycle claim allows, outside the activity throttle; a failed write
-  retries the same key, and a later burst replaces a pending key.
-- R-Q07QQ: The work-start write holds the lifecycle claim, rechecks the published generation and updates only where id
-  and generation match; no activity mutex is held across it.
-- R-CW83E: Schema 17 adds the work-start column and backfills old rows from a positive `last_activity_at`, else
-  `created_at`, in bounded integer arithmetic.
+- R-WDXRG: Save a held session's work-start observation without allocating a key; drop it if the run is replaced.
+- R-PDC2B: Write work-start outside the activity throttle once lifecycle claim allows; retry failed writes on the same
+  key, replacing on a later burst.
+- R-Q07QQ: Work-start writes hold the lifecycle claim, fence on published id/generation, and hold no activity mutex.
+- R-CW83E: Schema 17 adds the work-start column, backfilling from positive `last_activity_at` else `created_at` in
+  bounded integer arithmetic.
 
 **Session notifications**
 
-- R-X3CFR: The supervisor records session notifications in its own `session_notifications` table: per-session sequence,
-  kind, launch generation, time, text and a nullable `resolved_at`.
-- R-JPCEW: `(session, generation, kind)` is unique: resolution keeps the row, recurrence reopens it with a new sequence,
-  time and text, and an unresolved duplicate is ignored (exception: a Podman cleanup failure reporting different
-  containers, R-XWYAY).
-- R-4WRGJ: The capture pass records the silent-hook notification only for launches with a resume command whose agent
-  should report by the first prompt, and never after an OMP reporter mismatch notice. A Grok ID suppresses the warning
-  even while records are pending. Use the stored launch to distinguish old Grok's timing (detail).
-- R-Q5QBJ: The spawn records the hook-not-added kind subject to R-QCJ51's capture check and persistent setup exception.
-  No notice when `FARHELM_AGENT_HOOKS` turned hooks off for that agent or the agent kind adds no hook.
-- R-KK4K6: The OMP reporter kind is recorded when the recorded reporter is older than this build's or the installed file
-  differs; a missing or unreadable file records nothing.
-- R-JZAHN: The resolve statement matches the exact captured conversation and generation on the session row.
-- R-2Q321: Unresolved non-resolving kinds and earlier launches' warnings stay as history; the helm's clearing deletes
-  nothing in the supervisor.
-- R-JP0N2: Every supervisor start resolves all unresolved `old_terminal` rows in one update not fenced by session,
-  generation or conversation.
-- R-9Q1JR: `old_terminal_ended` is recorded at startup, at the converted launch's generation, for each session whose
-  agent the ending of the old terminals interrupted; nothing resolves it.
-- R-RZNNN: `podman_stop_failed` records a failed Podman cleanup on Stop, Restart or tab close against the launch current
-  at the reap, and never resolves on conversation capture; Delete carries the warning in its reply instead (the helm's
-  handling in detail).
+- R-X3CFR: Store session notifications in `session_notifications` (per-session sequence, kind, generation, time, text,
+  nullable `resolved_at`).
+- R-JPCEW: `(session, generation, kind)` is unique: resolution keeps the row, recurrence reopens it, unresolved
+  duplicates are ignored (Podman exception: R-XWYAY).
+- R-4WRGJ: Record silent-hook notices only for resume-capable launches expected to report by first prompt (never after
+  OMP mismatch; Grok ID suppresses even while pending; old-Grok timing in detail).
+- R-Q5QBJ: Spawn records hook-not-added subject to R-QCJ51 unless `FARHELM_AGENT_HOOKS` disabled hooks or the kind adds
+  none.
+- R-KK4K6: Record OMP reporter notices when recorded reporter is older or differs; missing/unreadable files record
+  nothing.
+- R-JZAHN: Resolve statements match the exact captured conversation and generation on the session row.
+- R-2Q321: Unresolved non-resolving and earlier-launch warnings stay as history; helm clearing deletes nothing in
+  supervisor.
+- R-JP0N2: Every supervisor start resolves all unresolved `old_terminal` rows in one unfenced update.
+- R-9Q1JR: Startup records `old_terminal_ended` (non-resolving) at the converted generation for each interrupted old
+  session.
+- R-RZNNN: `podman_stop_failed` records failed Podman cleanup on Stop/Restart/tab close (never resolving on capture);
+  Delete returns it in its reply instead (detail).
 
 ## Rules
 
