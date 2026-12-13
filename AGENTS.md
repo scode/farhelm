@@ -129,10 +129,9 @@ compose new commands in their style.
 
 ## Talking to the user
 
-Assume the user knows Farhelm as a product and its core concepts (the helm, the supervisor, sessions, hosts, and so on),
-but not the codebase: not the file names, functions, types, and other internal names behind them. Explain things in
-product terms, and use an internal name only once it has come up in the conversation or with enough context to make
-sense without opening the code.
+Assume the user knows Farhelm as a product (helm, supervisor, sessions, hosts), not internal names (files, functions,
+types, spec IDs like `R-XXXXX`). Explain in product terms first; use an internal name only with context, and a spec ID
+only as a searchable reference, never as prose the reader knows.
 
 ## Conventional Commits
 

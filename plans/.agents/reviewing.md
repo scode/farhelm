@@ -38,7 +38,9 @@ humans. Do not echo or lightly paraphrase unclear report text: investigate what 
 summary, leftover, or decision point is unclear) until you genuinely understand it, then restate it as clearly as
 possible (`AGENTS.md`, "Talking to the user"). Start from user-facing, high-level terms — what someone using Farhelm
 sees, does, or risks, and what real choice is on the table — and introduce technical details only as needed to make the
-concrete consequence or tradeoff clear. This applies to both the review page and the one-at-a-time walkthrough.
+concrete consequence or tradeoff clear. Never lead with or lean on opaque spec rule IDs (`R-XXXXX`) as if the maintainer
+knows them; explain the actual rule or decision in plain words first, and include an ID only as a parenthetical
+searchable reference if useful. This applies to both the review page and the one-at-a-time walkthrough.
 
 The page holds every report in `REPORTS.md`, oldest first, cut down to what the maintainer can act on; they made this
 concise form the default on 2026-10-23. Each report gets, in this order: its PRs and summary line; one or two sentences

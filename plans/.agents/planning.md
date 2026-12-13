@@ -183,15 +183,15 @@ For each plan:
 4. Act on every finding by its outcome tag. A "fix in this work" finding changes the draft: a violation designed out, a
    stale or missing rule's edit added as a step, a manifest fix for a rule that was not routed added as a step. A rule
    change that qualifies under `.agents/spec-compliance-review.md`, "Rules that need the maintainer" (security-critical,
-   high-level cross-cutting principle or approval-gated rule, or a product-part change where you are not confident it
-   reflects what is being discussed) becomes a question on the planning questions page (`plans/.agents/planning.md`,
+   fundamental product cross-cutting concern or approval-gated rule, or genuine product ambiguity where the right answer
+   is not obvious from what is settled) becomes a question on the planning questions page (`plans/.agents/planning.md`,
    "Asking the up-front questions on a local page"); you never settle a security-critical or cross-cutting-principle
-   change yourself. Do not ask ceremonial wording confirmations for routine product-part edits that clearly reflect the
-   TODO entry or the maintainer's answers — carry those directly on `## Spec compliance`'s must-change list instead. A
-   finding you think is wrong is answered with evidence on the page or in your log, not dropped silently. Decide whether
-   draft repairs require another pass before the up-front questions go out under `.agents/spec-compliance-review.md`,
-   "Repeating a review" (rerun on incomplete coverage or when draft repairs change planned behavior, obligations, rule
-   changes, steps or routing; do not rerun solely for wording polish).
+   change yourself. Do not ask for confirmation on routine spec edits that obviously reflect the TODO entry, settled
+   answers, or reality — carry those directly on `## Spec compliance`'s must-change list instead. A finding you think is
+   wrong is answered with evidence on the page or in your log, not dropped silently. Decide whether draft repairs
+   require another pass before the up-front questions go out under `.agents/spec-compliance-review.md`, "Repeating a
+   review" (rerun on incomplete coverage or when draft repairs change planned behavior, obligations, rule changes, steps
+   or routing; do not rerun solely for wording polish).
 5. Write the goal file's `## Spec compliance` section as the overrides in `plans/.agents/planning.md`, "Planning: "plan
    to implement <TODO items>"", describe.
 6. When the maintainer's answers (or any unreviewed change since the last reviewed draft) changed what the plan builds
@@ -217,13 +217,14 @@ answers. Here's what it needs:
 - Facts that are not questions (the delegation mode, where the plan files go) are stated on the page or in chat, not
   asked.
 - Every rule change that meets `.agents/spec-compliance-review.md`, "Rules that need the maintainer" (security-critical
-  rules, high-level cross-cutting principles or approval-gated rules, or other product-part changes where you are not
-  confident the edit reflects what is being discussed) is a question in its plan's box: what the change means for
-  someone using Farhelm, then the rule's ID and current text quoted, then the proposed new text, with a choice to
-  approve it, to keep the rule (and drop or reshape the work that needed the change), and the free-text field for other
-  wording. When the maintainer confirms wording on the page, the goal file records that text word for word. Skip
-  ceremonial wording questions for feature-level product-part edits that clearly follow from the TODO entry or settled
-  choices; list them in `## Spec compliance` without putting them on the page.
+  rules, fundamental product cross-cutting concerns or approval-gated rules, or genuine product ambiguity where the
+  right answer is not obvious from what is settled) is a question in its plan's box: explain what the change means for
+  someone using Farhelm and what real decision is on the table in plain words first, then quote the current text and
+  proposed new text (with the rule's ID only as a searchable reference, never assuming the reader knows it), with a
+  choice to approve it, to keep the rule (and drop or reshape the work that needed the change), and the free-text field
+  for other wording. When the maintainer confirms wording on the page, the goal file records that text word for word.
+  Skip questions for routine spec edits that obviously follow from the TODO entry, settled choices, or reality; list
+  them in `## Spec compliance` without putting them on the page.
 - Every plan's box carries a release note question, even when the plan has nothing else to ask; it is the maintainer's
   one chance to write the plan's highlight in the release notes before the release (`releasing/.agents/changelog.md`,
   "Plans' release notes", and "Highlights and the full list"). Show your proposed entry as page text, written for

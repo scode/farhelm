@@ -307,41 +307,47 @@ disputed part needs the maintainer, except as far as a supplied decision settles
 
 ## Rules that need the maintainer
 
-Do not ask the maintainer to rubber-stamp ceremonial wording updates for every product-part rule a feature touches. Only
-three kinds of spec change require explicit maintainer confirmation:
+Do not ask the maintainer to approve routine spec edits that merely make the specs reflect reality, settled code, or an
+already-approved change. Only three kinds of spec change require explicit maintainer confirmation:
 
-1. **Security-critical rules.** Adding, removing or changing the meaning of any rule that governs security boundaries,
-   trust decisions, credentials or secrets, approvals or permissions, isolation, or destructive-action consent and
-   guards (for example `CONTRACT/security.md`, `CONTRACT/destructive-consent.md`,
+1. **Security-critical rules.** Adding, removing or changing the security meaning of any rule that governs security
+   boundaries, trust decisions, credentials or secrets, approvals or permissions, isolation, or destructive-action
+   consent and guards (for example `CONTRACT/security.md`, `CONTRACT/destructive-consent.md`,
    `CONTRACT/environments-credentials.md`, trust and approval rules in `CONTRACT/agent-cli-approvals.md`, and `R-KT45S`
-   in `INTERNALS.md`).
-2. **High-level cross-cutting principles.** Adding, removing or changing the meaning of a rule in `CONTRACT/global.md`
-   or root `INTERNALS.md`, or editing any rule that makes the maintainer's approval a condition for specific cases (such
-   as `R-7NVTN`'s approved startup sweeps and inter-process locks, adding an approved case included; that specific
-   approval condition controls over the general rewording allowance below).
-3. **Other product-part changes where confidence is low.** Adding, removing or changing the meaning of any other rule in
-   a root product part (`CONTRACT/<part>.md`) when the reviewer or author is not confident that the change directly
-   reflects what is being discussed or settled — for example, a surprising side effect, an unsettled design fork or
-   user-visible tradeoff, a weakened guarantee or new accepted gap, or a conflict with a maintainer-confirmed decision
-   (`R-F64VS`) that the request or answers did not clearly and intentionally override.
+   in `INTERNALS.md`). A mechanical wording alignment that merely reflects behavior the maintainer has already approved
+   without changing any security boundary or weakening any guarantee does not trigger this gate.
+2. **Fundamental product cross-cutting concerns and approval-gated rules.** Adding, removing or changing the meaning of
+   a fundamental cross-cutting product principle (`CONTRACT/global.md` or a cross-cutting product or architecture
+   principle in root `INTERNALS.md`), or adding, widening or removing an explicit maintainer-approval condition (such as
+   adding or widening a start-up sweep or inter-process lock under `R-7NVTN`; that specific approval condition controls
+   over the general allowance below). Root `INTERNALS.md` also holds mechanical review checklists (the concern-trigger
+   read lists) and internal maintainer-tooling scope (such as single-user development tooling in `R-JZ3D1`); keeping
+   those aligned with automatic routing or reality is not a fundamental product concern and does not need maintainer
+   approval.
+3. **Genuine product ambiguity.** Any other rule change only when there is real ambiguity that needs a product decision
+   and the right answer is not obvious from what was already requested, decided or approved — for example, an unsettled
+   design fork or user-visible tradeoff, a surprising side effect, a weakened guarantee or new accepted gap, or a
+   conflict with a maintainer-confirmed decision (`R-F64VS`) that the request or answers did not clearly and
+   intentionally override.
 
 For categories 1 and 2, general intent is not approval: they require the maintainer's explicit decision on the change
 (an answer recorded in the plan's `## Spec compliance` section from the planning questions page, a `## Decisions` entry,
 a triage outcome's recorded decision, or explicit confirmation in an interactive task). That approval is a required
 authorization (`AGENTS.md`, "Unattended runs"), which never becomes an agent's logged decision.
 
-When a feature-level rule edit in `CONTRACT/<part>.md` is neither security-critical nor a change to a high-level
-cross-cutting principle, and clearly and directly reflects the behavior requested in the TODO entry, triage outcome,
-settled planning answers, or interactive request, do not ask the maintainer to confirm the wording: carry it as a normal
-`fix in this work` step (recorded in the plan's `## Spec compliance` `### Must change` list at planning, or reviewed on
-its merits as an explicit co-change in the PR). Every other rule — module `CONTRACT` and `INTERNALS` files and shared
-contracts (with every participant updated per the blast radius) outside categories 1 and 2, plus any rewording that
-keeps meaning or correction of plainly stale mechanism in any file — changes in the same PR as the code without asking.
+Outside those three categories, just make the edit in the same work without asking the maintainer — whether at planning,
+during execution, at landing or in an interactive task. That covers feature-level updates in `CONTRACT/<part>.md` that
+obviously follow from the requested or approved change, wording alignments that record pre-existing settled code without
+changing behavior, mechanical checklist or internal-tooling updates in root `INTERNALS.md`, module `CONTRACT` and
+`INTERNALS` files, shared contracts (with every participant updated per the blast radius), and any rewording that keeps
+meaning or corrects plainly stale mechanism. Carry them as normal `fix in this work` steps (recorded on the plan's
+`## Spec compliance` `### Must change` list at planning, or reviewed on their merits as an explicit co-change in the
+PR).
 
 During execution and at landing, check that any edit to a category 1 or 2 rule (or any category 3 rule the maintainer
 decided) matches the approval covering it; edits already listed on the plan's `## Spec compliance` `### Must change`
 list are covered by the plan. An unlisted edit discovered during execution or landing is judged by the same three-part
-bar above.
+bar above: if it does not meet that bar, apply it as `fix in this work` rather than blocking or deferring it to review.
 
 - At planning, a change that meets the bar above is a question on the planning questions page
   (`plans/.agents/planning.md`, "Asking the up-front questions on a local page"), quoting the rule and the proposed
@@ -357,17 +363,16 @@ bar above.
 Open the findings with one outcome, and tag every finding with the one it needs:
 
 - **needs the maintainer**: a rule change that qualifies under "Rules that need the maintainer" above
-  (security-critical, high-level cross-cutting principle or approval-gated rule, or another product-part change where
-  the reviewer is not confident it directly reflects what is being discussed or settled) with no approval covering it; a
-  change that depends on the disputed part of an `open-question:` rule that no supplied decision settles; ambiguous
-  intent or a disagreement the change depends on whose answer is a decision only the maintainer can make. Say why each
-  qualifies.
-- **fix in this work**: violations, stale or missing rules that do not need the maintainer (including confident
-  feature-level product-part updates that clearly reflect what is being discussed or settled), ambiguous intent the
-  author can settle within the decisions already made, rule defects in wording or stale mechanism in rules the change
-  edits, relies on or makes false, not-routed flags (fixed in the manifest), manifest-honesty, blast-radius, spec-edit
-  (on rules the change edits, relies on or makes false) and comment-scope findings. They are fixed in the plan or the
-  stack before delivery or landing.
+  (security-critical, fundamental product cross-cutting concern or approval-gated rule, or genuine product ambiguity
+  where the right answer is not obvious from what is settled) with no approval covering it; a change that depends on the
+  disputed part of an `open-question:` rule that no supplied decision settles; ambiguous intent or a disagreement the
+  change depends on whose answer is a decision only the maintainer can make. Say why each qualifies.
+- **fix in this work**: violations, stale or missing rules that do not need the maintainer (including feature-level
+  product-part updates, mechanical checklist or internal-tooling updates, and wording alignments that obviously reflect
+  settled or approved behavior), ambiguous intent the author can settle within the decisions already made, rule defects
+  in wording or stale mechanism in rules the change edits, relies on or makes false, not-routed flags (fixed in the
+  manifest), manifest-honesty, blast-radius, spec-edit (on rules the change edits, relies on or makes false) and
+  comment-scope findings. They are fixed in the plan or the stack before delivery or landing.
 - **record only**: complies verdicts, pre-existing disagreements the change does not depend on, rule defects in
   unrelated pre-existing rules (including in a file whose manifest or another rule was edited), optional wording
   suggestions, and proposed tests or lints. Nothing has to happen before the work goes on.
