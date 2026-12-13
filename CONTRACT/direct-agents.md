@@ -31,10 +31,12 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   start, with a distinct visual transition once startup finishes (and a pre-first-turn ready cue that clears once the
   first turn begins) (a `/clear`, a failed one, a lost connection, and an accepted gap after a reconnect: detail).
 - R-N40W8: A pending permission request is pinned in an ask bar above the prompt editor, showing the exact command, path
-  or diff untruncated and the agent's options, and a choice acts on the option the bar showed; single keys answer it
-  only while the editor is empty (neither text nor completed attachments), after a 400 ms guard, and `Alt+1/2/3` answer
-  it with a draft; answering by keyboard requires a fresh keypress, Alt with a digit included, and holding a key never
-  selects an answer.
+  or diff untruncated and the agent's options; a key or click acts only on the request and option the bar shows on the
+  current connection, and an ambiguous or stale choice does nothing; keys and clicks wait out a 400 ms guard that starts
+  again on a new connection or a new or changed request, action, details or answers, but not on an unchanged redraw;
+  single keys answer only while the editor is empty (neither text nor completed attachments) and `Alt+1/2/3` answer with
+  a draft; answering by keyboard requires a fresh keypress, Alt with a digit included, and holding a key never selects
+  an answer.
 - R-ATSYP: Prompts typed while the agent is starting or working queue locally and are sent in order once it is ready or
   the turn ends, except that an agent that takes a prompt mid-turn (its harness part says which) gets each one typed
   while it works at once, in order, ending its open turn there (exception in detail). Prompts and attachments waiting in
@@ -155,6 +157,11 @@ review
 The ask bar shows the exact command, path or diff the agent asks about, untruncated, and the choice acts on the option
 the bar showed, never on a position the agent may since have reordered.
 
+Keys and clicks apply only to the displayed request and option on the same connection. An ambiguous or stale choice does
+nothing. The 400 ms guard applies to both keys and clicks. It starts again when the request is presented on a new
+connection or a new request, changed action, changed details or changed or reordered answers appear. An unchanged redraw
+leaves the guard alone.
+
 For permission shortcuts and option navigation, an empty editor has neither text nor completed attachments. Alt plus a
 digit can still answer with either in the draft.
 
@@ -174,7 +181,10 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_small_edit_to_a_
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::enter_queues_an_attachment_only_draft_rather_than_answering,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_attachment_makes_the_plain_answer_keys_type_and_alt_digits_answer,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_held_key_never_answers_across_a_click_and_a_fresh_press_does,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_input_method_commit_types_rather_than_answering, review
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_input_method_commit_types_rather_than_answering,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_reconnect_that_reorders_a_requests_answers_restarts_the_guard_and_keys_follow,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_changed_request_restarts_the_guard_and_an_unchanged_redraw_does_not,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ambiguous_requests_and_answers_send_nothing, review
 
 ### R-ATSYP: The local prompt queue
 

@@ -216,6 +216,13 @@ Caveat: on Linux, with an input method that types plain letters for you, `y`, `a
 editor rather than answer, because Farhelm cannot tell its repeats from new presses; Alt and a number, the arrow keys
 and Enter, and clicks still answer.
 
+Its fifth PR makes a permission question's keys and clicks answer only the question as it is on screen. After a
+reconnect that brought the question back with its choices in another order, or put a different question in its place,
+the number keys, `y`, `a`, `n` and Enter answered with the choices first shown, and the short pause before an answer
+counts did not start again. Now the pause, for clicks as for keys, starts again whenever the question changes or the
+session reconnects, a click aimed at the question before it changed does nothing, and so does a choice Farhelm cannot
+tell apart from another.
+
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.
 

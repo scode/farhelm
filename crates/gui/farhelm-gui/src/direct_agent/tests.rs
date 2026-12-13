@@ -227,13 +227,21 @@ impl Harness<'_> {
         })
     }
 
-    /// The attach opens, its catch-up is `snapshot`, and it goes live.
+    /// The attach opens, its catch-up is `snapshot`, and it goes live, shown on screen ([`Self::present`]).
     fn attach(&mut self, snapshot: DirectAgentOutput) {
         self.fake().attach();
         self.fake().output(snapshot);
         self.fake().replay_complete();
         // A frame, so what the catch-up changed in the editor (a prompt put back) is applied before the test reads it.
+        self.present();
+    }
+
+    /// Draw a frame and show it. The ask bar's guard starts when the frame that drew a request is shown, not when it
+    /// is drawn (R-K1HWE), and the tests have no frame loop to show one, so a test that advances the clock past
+    /// [`ASK_GUARD`] presents the request first.
+    fn present(&mut self) {
         test_support::redraw(self.cx);
+        test_support::show_next_frame(self.cx);
     }
 
     /// One live event from the supervisor.
@@ -1931,7 +1939,7 @@ fn an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option(cx: &mut
     h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
         "r2", None,
     )));
-    test_support::redraw(h.cx);
+    h.present();
     advance(h.cx, ASK_GUARD);
     keys(h.cx, "down");
     keys(h.cx, "enter");
@@ -2032,7 +2040,7 @@ fn an_attachment_makes_the_plain_answer_keys_type_and_alt_digits_answer(cx: &mut
     h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
         "r2", None,
     )));
-    test_support::redraw(h.cx);
+    h.present();
     h.attach_file(real_file(), "/srv/up/Cargo-2.toml");
     advance(h.cx, ASK_GUARD);
     // From the keyboard, so the chip rule is what refuses it: a simulated key never answers (R-K1HWE). The test window
@@ -2134,7 +2142,7 @@ fn a_held_key_never_answers_across_a_click_and_a_fresh_press_does(cx: &mut TestA
             h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
                 &request, None,
             )));
-            test_support::redraw(h.cx);
+            h.present();
         }
         advance(h.cx, ASK_GUARD);
         request
@@ -2234,10 +2242,339 @@ fn an_input_method_commit_types_rather_than_answering(cx: &mut TestAppContext) {
     h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
         "r2", None,
     )));
-    test_support::redraw(h.cx);
+    h.present();
     advance(h.cx, ASK_GUARD);
     assert!(!keyboard(&mut h, "n", false), "a keyboard's `n` is taken");
     assert_eq!(h.sent(), [answered("r2", "o-no")]);
+}
+
+// ---- Answering only what is on screen ------------------------------------------------------------------------------
+
+/// A request `request_id` titled `title`, offering `options` (ID, label, kind) in that order.
+fn ask_offering(
+    request_id: &str,
+    title: &str,
+    options: &[(&str, &str, PermissionOptionKind)],
+) -> PermissionRequest {
+    PermissionRequest {
+        request_id: request_id.into(),
+        tool_call: None,
+        title: title.into(),
+        locations: Vec::new(),
+        body: Vec::new(),
+        options: options
+            .iter()
+            .map(|&(id, label, kind)| PermissionOption {
+                id: id.into(),
+                label: label.into(),
+                kind,
+            })
+            .collect(),
+    }
+}
+
+/// The ask bar's option labels as the frame names them, in order: each button's accessible name is its label.
+fn option_labels(h: &mut Harness<'_>, labels: &[&str]) -> Vec<String> {
+    let (_, painted) = h.painted();
+    painted
+        .into_iter()
+        .filter(|label| labels.contains(&label.as_str()))
+        .collect()
+}
+
+/// The link drops and the view attaches again, with `snapshot` as the new connection's catch-up, without drawing a
+/// frame: a test can then press what the last frame showed before the bar draws the new connection's request.
+fn reattach_undrawn(h: &mut Harness<'_>, snapshot: DirectAgentOutput) {
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.fake().attach();
+    h.fake().output(snapshot);
+    h.fake().replay_complete();
+    settle(h.cx);
+    assert!(
+        h.read(|view, _| view.is_live()),
+        "the premise: the new connection is live"
+    );
+}
+
+/// Why: after a recovery the supervisor can hand back a request under an ID the bar already showed with its answers in
+/// another order, or a different request that reuses the ID and its option IDs. The bar draws what it now holds, so a
+/// key or click must act on that and only once the user has had the guard's time to read it. The trailing review
+/// found Enter and the digits answering by the old order, past a guard that never restarted, and a click aimed at the
+/// old first answer landing on the new request (R-N40W8, R-K1HWE).
+///
+/// Spec: `r1` offers Allow then Reject and waits past [`ASK_GUARD`]; Down highlights Reject, and the first button's
+/// place is noted. The link drops and the new connection's snapshot holds `r1` with Reject first. A click at the noted place before the bar
+/// draws again sends nothing. Once the bar shows Reject then Allow, Enter and a click on the first button inside the
+/// new guard send nothing. Past it, Alt+1 answers with `o-reject`, the answer now first, as do Enter and then a click on
+/// the first button, each after a further reattach with the same snapshot and its guard. Enter answering `o-reject`
+/// shows the reordering put the highlight back on the first answer: kept at the second place, it would now sit on
+/// Allow. Alt+1 is the digit path a simulated key can take (a plain digit needs a keyboard's native key, R-K1HWE), and
+/// it reads the drawn order as the plain digits do.
+#[gpui::test]
+fn a_reconnect_that_reorders_a_requests_answers_restarts_the_guard_and_keys_follow(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    let allow = ("o-allow", "Allow", PermissionOptionKind::AllowOnce);
+    let reject = ("o-reject", "Reject", PermissionOptionKind::RejectOnce);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![ask_offering("r1", "Run make", &[allow, reject])],
+    ));
+    h.choose();
+    advance(h.cx, ASK_GUARD);
+    assert_eq!(
+        option_labels(&mut h, &["Allow", "Reject"]),
+        ["Allow", "Reject"]
+    );
+    // Reject highlighted: a reconnect that reorders the answers must not leave the highlight at this place, where
+    // Allow will then be.
+    keys(h.cx, "down");
+    assert!(h.sent().is_empty(), "Down only moves the highlight");
+    let first = test_support::center(h.cx, "direct-agent-ask-option-0");
+    reattach_undrawn(
+        &mut h,
+        snapshot(
+            Vec::new(),
+            turn_one(),
+            vec![ask_offering("r1", "Run make", &[reject, allow])],
+        ),
+    );
+    h.cx.update(|window, cx| test_support::click_before_redraw(first, window, cx));
+    settle(h.cx);
+    assert!(
+        h.sent().is_empty(),
+        "a click aimed at the old first answer answers nothing"
+    );
+    h.present();
+    assert_eq!(
+        option_labels(&mut h, &["Allow", "Reject"]),
+        ["Reject", "Allow"]
+    );
+    keys(h.cx, "enter");
+    click(h.cx, "direct-agent-ask-option-0");
+    assert!(
+        h.sent().is_empty(),
+        "inside the new connection's guard neither a key nor a click answers"
+    );
+    advance(h.cx, ASK_GUARD);
+    keys(h.cx, "alt-1");
+    assert_eq!(
+        h.sent(),
+        [answered("r1", "o-reject")],
+        "a digit follows the new order"
+    );
+    // The answer is cut off by a reattach that shows the same reordered request, so Enter and a click can show the
+    // same mapping in turn.
+    let reordered = || {
+        snapshot(
+            Vec::new(),
+            turn_one(),
+            vec![ask_offering("r1", "Run make", &[reject, allow])],
+        )
+    };
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(reordered());
+    advance(h.cx, ASK_GUARD);
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [answered("r1", "o-reject")],
+        "Enter follows the new order"
+    );
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(reordered());
+    advance(h.cx, ASK_GUARD);
+    click(h.cx, "direct-agent-ask-option-0");
+    assert_eq!(
+        h.sent(),
+        [answered("r1", "o-reject")],
+        "a click follows the new order"
+    );
+}
+
+/// Why: a request whose action changed under the same ID is a new question, and a user who read the old one has not
+/// read it; the guard must start over when it is shown, or a key or click already on its way approves the changed
+/// action unread. Output elsewhere in the transcript redraws the bar too, and must not hold the user back by
+/// restarting the guard each time (R-N40W8, R-K1HWE).
+///
+/// Spec: `r1` "Run make" waits past [`ASK_GUARD`]; a reattach's snapshot holds `r1` with another title and the same
+/// answers, and Enter inside the new guard sends nothing. Half the guard later the agent's reply redraws the bar
+/// unchanged, and Enter at the guard's full length answers with `o-once`. A reattach whose snapshot holds the same
+/// request again restarts the guard too: Enter inside it sends nothing. Past it, Down highlights the second answer, and
+/// a further reattach with the same request keeps that highlight while restarting the guard: Enter inside the guard
+/// sends nothing, and past it answers with `o-always`. A reconnect must never move a highlighted choice back to the
+/// first answer, often Allow, when the request it shows has not changed.
+#[gpui::test]
+fn a_changed_request_restarts_the_guard_and_an_unchanged_redraw_does_not(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    advance(h.cx, ASK_GUARD);
+    let changed = PermissionRequest {
+        title: "Run make clean".into(),
+        ..three_way_ask("r1", None)
+    };
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), turn_one(), vec![changed.clone()]));
+    assert!(
+        h.painted().1.iter().any(|label| label == "Run make clean"),
+        "the premise: the bar shows the changed action"
+    );
+    keys(h.cx, "enter");
+    assert!(
+        h.sent().is_empty(),
+        "a changed action waits out a new guard"
+    );
+    advance(h.cx, ASK_GUARD / 2);
+    h.send(DirectAgentOutput::AssistantTextDelta {
+        text: "still here".into(),
+    });
+    h.present();
+    advance(h.cx, ASK_GUARD / 2);
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [answered("r1", "o-once")],
+        "the unchanged redraw left the guard running from the changed request's presentation"
+    );
+    // The answer is cut off by the reattach, and the new connection shows the same request again.
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), turn_one(), vec![changed.clone()]));
+    keys(h.cx, "enter");
+    assert!(
+        h.sent().is_empty(),
+        "a new connection waits out a new guard"
+    );
+    advance(h.cx, ASK_GUARD);
+    keys(h.cx, "down");
+    assert!(h.sent().is_empty(), "Down only moves the highlight");
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), turn_one(), vec![changed]));
+    keys(h.cx, "enter");
+    assert!(
+        h.sent().is_empty(),
+        "the identical request on a new connection still waits out a new guard"
+    );
+    advance(h.cx, ASK_GUARD);
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [answered("r1", "o-always")],
+        "the highlight Down moved survived the reconnect"
+    );
+}
+
+/// Why: the guard exists so a key already on its way as a request appears cannot approve it unread, and a frame drawn
+/// is not a frame seen: GPUI can draw a dirty window just to dispatch a key, and a window can draw a frame it has not
+/// shown yet. So the guard starts when the frame that drew the request is shown (R-K1HWE, R-TS3VJ), not when the
+/// bar was drawn; started at the draw, it could be spent before the user ever saw the request.
+///
+/// Spec: with the editor focused and empty, a request arrives and the bar is drawn, but the frame is not shown; past
+/// [`ASK_GUARD`] a keyboard's `y` answers nothing. Once the frame is shown, `y` still answers nothing at once, and past
+/// [`ASK_GUARD`] from then it answers with `o-once`. The keys go through [`keyboard`], which dispatches without showing
+/// a frame, unlike [`keys`].
+#[gpui::test]
+fn the_guard_starts_when_the_request_is_shown_not_drawn(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r1", None,
+    )));
+    test_support::redraw(h.cx);
+    assert!(
+        test_support::drawn(h.cx, ASK_BAR_ID),
+        "the premise: the bar is drawn"
+    );
+    advance(h.cx, ASK_GUARD);
+    keyboard(&mut h, "y", false);
+    assert!(
+        h.sent().is_empty(),
+        "a request drawn but never shown cannot be answered"
+    );
+    test_support::show_next_frame(h.cx);
+    keyboard(&mut h, "y", false);
+    assert!(
+        h.sent().is_empty(),
+        "the guard starts when the request is shown"
+    );
+    advance(h.cx, ASK_GUARD);
+    keyboard(&mut h, "y", false);
+    assert_eq!(h.sent(), [answered("r1", "o-once")]);
+}
+
+/// Why: the supervisor answers the first waiting request with the ID an answer names, and the first option with the
+/// option ID, so an ID two requests or two answers share can approve something other than what the user chose. Such a
+/// choice must do nothing, and the request's history line must name the request the bar showed (R-N40W8).
+///
+/// Spec: `r1` "Run make" waits, and a second `r1` with another title arrives; past [`ASK_GUARD`] the bar still shows
+/// "Run make", and Enter and a click on its first answer send nothing. Resolving `r1` leaves `asked: Run make →
+/// Reject`. Then `r2` offers two answers under `o-x` and a third, `o-never`: past its guard, Enter on the first and a
+/// click on the second send nothing, and a click on the third answers with `o-never`.
+#[gpui::test]
+fn ambiguous_requests_and_answers_send_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    h.send(DirectAgentOutput::PermissionRequested(PermissionRequest {
+        title: "Run rm -rf target".into(),
+        ..three_way_ask("r1", None)
+    }));
+    h.present();
+    advance(h.cx, ASK_GUARD);
+    let (_, labels) = h.painted();
+    assert!(labels.iter().any(|label| label == "Run make"), "{labels:?}");
+    keys(h.cx, "enter");
+    click(h.cx, "direct-agent-ask-option-0");
+    assert!(
+        h.sent().is_empty(),
+        "an ID two waiting requests share answers nothing"
+    );
+    h.send(resolved("r1", "o-no"));
+    h.present();
+    let (_, labels) = h.painted();
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|label| label.starts_with("asked: "))
+            .collect::<Vec<_>>(),
+        ["asked: Run make → Reject"]
+    );
+    h.send(DirectAgentOutput::PermissionRequested(ask_offering(
+        "r2",
+        "Run make",
+        &[
+            ("o-x", "Allow", PermissionOptionKind::AllowOnce),
+            ("o-x", "Reject", PermissionOptionKind::RejectOnce),
+            ("o-never", "Never", PermissionOptionKind::RejectAlways),
+        ],
+    )));
+    h.present();
+    advance(h.cx, ASK_GUARD);
+    keys(h.cx, "enter");
+    click(h.cx, "direct-agent-ask-option-1");
+    assert!(
+        h.sent().is_empty(),
+        "an option ID two answers share answers nothing"
+    );
+    click(h.cx, "direct-agent-ask-option-2");
+    assert_eq!(h.sent(), [answered("r2", "o-never")]);
 }
 
 /// Long enough to wrap at the pane's 320 px floor.

@@ -171,3 +171,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   of the key-down because the arrows arrive as Kit's actions before any listener, and a plain letter or digit with no
   native key identity (a Wayland input method's commit, never marked held) types rather than answers. X11, which never
   marks a repeat, is not built (R-XQ4XS); source: plan permission-request-integrity, PR 4.
+- 2026-12-13 (R-K1HWE, R-N40W8): keys and clicks answer only the request the ask bar presented, from the same
+  connection, with the same action details and answers in the same order; the guard runs from that presentation (the
+  prompt's `when_shown` signal) rather than from the first drawing. Before, the bar kept the option list and the guard
+  start it first drew for a request ID, while the buttons drew whatever the request held now, so a reconnect that reused
+  the ID for reordered or different answers left keys answering by the old order and the guard already spent. An ID two
+  waiting requests or two answers share now answers nothing, and a second waiting request under a shown ID no longer
+  replaces the record its resolution leaves. A reconnect that shows the identical request restarts the guard but keeps
+  the highlighted choice, so it never moves a highlighted Reject back to an Allow listed first; source: plan
+  permission-request-integrity, PR 5.

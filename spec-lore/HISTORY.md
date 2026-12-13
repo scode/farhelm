@@ -1381,6 +1381,12 @@ retired: R-0TFT7
   emptied the editor (a `/model` choice picked while the filter letter was still down) could answer on its next
   auto-repeat once the 400 ms guard had passed; source: maintainer approval at planning of the
   `permission-request-integrity` plan, PR 4
+- 2026-12-13 (R-N40W8): the maintainer approved saying that keys and clicks apply only to the displayed request and
+  option on the same connection, that an ambiguous or stale choice does nothing, that the 400 ms guard covers clicks as
+  well as keys, and that it starts again on a new connection, a new request, or a changed action, details or answers,
+  but not on an unchanged redraw. Until then the desktop remembered a request's answers by request ID from its first
+  drawing, so after a recovery reused the ID for a reordered or different request, a key answered by the old order past
+  a guard that never restarted; source: maintainer approval at planning of the `permission-request-integrity` plan, PR 5
 
 ## Agent CLI
 

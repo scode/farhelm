@@ -191,7 +191,8 @@ pub(crate) struct Transcript {
     /// Permission requests still waiting, oldest first.
     asks: Vec<PermissionRequest>,
     /// Every request seen in this attachment, by ID, so a resolution can name the option label it chose: each without
-    /// its action ([`resolution_record`]).
+    /// its action ([`resolution_record`]). While requests wait, an ID names the first waiting request with it, the one
+    /// the ask bar would show, even when a later request reuses the ID.
     seen_asks: HashMap<String, PermissionRequest>,
     /// Prompts the supervisor accepted and holds until the agent can take them, oldest first: the snapshot's
     /// `queued_prompts`, each gone when its `UserPrompt` comes (or the agent ends, or its run fails or loses its
@@ -266,10 +267,6 @@ impl Transcript {
             phase: Some(snapshot.phase),
             ..Transcript::default()
         };
-        for request in &snapshot.pending_permissions {
-            self.seen_asks
-                .insert(request.request_id.clone(), resolution_record(request));
-        }
         // Replayed in order; the snapshot's own state (the turn, the plan, the metadata, the pending asks, the held
         // prompts) wins over whatever the replay left, since the replay may be cut at its front and a Restart's carries
         // the earlier run's plan and metadata updates. The running turn is not seeded
@@ -290,6 +287,16 @@ impl Transcript {
         self.turn = snapshot.turn;
         if let Some(turn) = snapshot.turn {
             self.last_turn = self.last_turn.max(Some(turn.turn));
+        }
+        // The waiting requests' records go in only now, after the replay. The replay can hold an earlier request under
+        // an ID a waiting one reuses (IDs can repeat after a recovery), and its record must not stand for the waiting
+        // request when that is resolved. Nor may the waiting request's record stand for a replayed resolution whose
+        // request the replay's cut front dropped: that line falls back to the bare request and option IDs instead of
+        // naming an action the user has not answered. The first waiting request with an ID wins, as on a live
+        // arrival.
+        for request in snapshot.pending_permissions.iter().rev() {
+            self.seen_asks
+                .insert(request.request_id.clone(), resolution_record(request));
         }
         self.asks = snapshot.pending_permissions;
     }
@@ -446,8 +453,17 @@ impl Transcript {
             }
             DirectAgentOutput::PlanUpdated { entries } => self.plan = entries,
             DirectAgentOutput::PermissionRequested(request) => {
-                self.seen_asks
-                    .insert(request.request_id.clone(), resolution_record(&request));
+                // A second waiting request under an ID already waiting keeps the first one's record: the bar shows
+                // the first, and its answers are refused as ambiguous, so the line a resolution leaves must not name a
+                // request the user never saw (`Transcript::ask_unique`).
+                if !self
+                    .asks
+                    .iter()
+                    .any(|ask| ask.request_id == request.request_id)
+                {
+                    self.seen_asks
+                        .insert(request.request_id.clone(), resolution_record(&request));
+                }
                 self.asks.push(request);
             }
             DirectAgentOutput::PermissionResolved {
@@ -657,6 +673,19 @@ impl Transcript {
     /// The oldest permission request still waiting: the one the ask bar shows.
     pub(crate) fn ask(&self) -> Option<&PermissionRequest> {
         self.asks.first()
+    }
+
+    /// Whether the request the ask bar shows is the only one waiting under its ID. The supervisor answers the first
+    /// waiting request with the ID an answer names, which need not be the one shown, so an answer to an ID two waiting
+    /// requests share is ambiguous and the view sends none (R-N40W8). `true` with nothing waiting.
+    pub(crate) fn ask_unique(&self) -> bool {
+        self.ask().is_none_or(|shown| {
+            self.asks
+                .iter()
+                .filter(|ask| ask.request_id == shown.request_id)
+                .count()
+                == 1
+        })
     }
 
     /// Every prompt the transcript holds, oldest first: the start of the composer's prompt history.
@@ -1901,6 +1930,139 @@ mod tests {
         let rows = transcript.rows();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].suffix, Some((" → ", Some("Allow once".to_owned()))));
+    }
+
+    /// A request `request_id` titled `title`, with the one option `o1` labelled `label`.
+    fn asked(request_id: &str, title: &str, label: &str) -> PermissionRequest {
+        PermissionRequest {
+            request_id: request_id.into(),
+            tool_call: None,
+            title: title.into(),
+            locations: Vec::new(),
+            body: Vec::new(),
+            options: vec![PermissionOption {
+                id: "o1".into(),
+                label: label.into(),
+                kind: PermissionOptionKind::AllowOnce,
+            }],
+        }
+    }
+
+    /// The text of the record line a resolution of `request_id` with `o1` leaves, and the label it names.
+    fn record_after_resolving(
+        transcript: &mut Transcript,
+        request_id: &str,
+    ) -> (RowText, Option<String>) {
+        transcript.apply(DirectAgentOutput::PermissionResolved {
+            request_id: request_id.into(),
+            outcome: PermissionOutcome::Selected {
+                option_id: "o1".into(),
+            },
+        });
+        let row = transcript.rows().pop().expect("the resolution left a row");
+        (row.text, row.suffix.and_then(|(_, label)| label))
+    }
+
+    /// Why: the line a resolution leaves is the history of what the user was asked, and nothing in the stream stops two
+    /// waiting requests from sharing an ID. The trailing review found a second waiting request under the shown
+    /// one's ID taking over the record, so answering the request on screen recorded one the user never saw (R-N40W8).
+    ///
+    /// Spec: with `r1` "rm build" waiting, a second waiting `r1` "rm src" makes the shown request ambiguous
+    /// (`ask_unique` is false) while the bar still shows "rm build"; resolving `r1` clears both and records "rm build"
+    /// with its label.
+    #[test]
+    fn a_second_request_under_a_waiting_id_never_takes_its_record() {
+        let mut transcript = Transcript::default();
+        transcript.apply(DirectAgentOutput::PermissionRequested(asked(
+            "r1", "rm build", "Allow",
+        )));
+        assert!(transcript.ask_unique());
+        transcript.apply(DirectAgentOutput::PermissionRequested(asked(
+            "r1", "rm src", "Go",
+        )));
+        assert_eq!(
+            transcript.ask().map(|ask| ask.title.as_str()),
+            Some("rm build")
+        );
+        assert!(
+            !transcript.ask_unique(),
+            "two waiting requests share the shown ID"
+        );
+        let (text, label) = record_after_resolving(&mut transcript, "r1");
+        assert!(transcript.ask().is_none());
+        assert_eq!(text, RowText::Host("rm build".into()));
+        assert_eq!(label.as_deref(), Some("Allow"));
+    }
+
+    /// Why: a reattach's snapshot replays the history, which can hold an earlier, resolved request under an ID a
+    /// waiting request now reuses. Applied after the waiting requests' records, the replay's request took over the ID,
+    /// so the waiting request's resolution named the earlier request's action (R-N40W8).
+    ///
+    /// Spec: a snapshot whose replay holds `r1` "rm build" resolved and whose waiting request is `r1` "rm src" records
+    /// the replayed resolution as "rm build", and a resolution of the waiting `r1` as "rm src" with its own label.
+    #[test]
+    fn a_waiting_requests_record_outlasts_a_replayed_request_under_its_id() {
+        let mut transcript = Transcript::default();
+        transcript.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+            pending_permissions: vec![asked("r1", "rm src", "Go")],
+            ..match snapshot(vec![
+                DirectAgentOutput::PermissionRequested(asked("r1", "rm build", "Allow")),
+                DirectAgentOutput::PermissionResolved {
+                    request_id: "r1".into(),
+                    outcome: PermissionOutcome::Selected {
+                        option_id: "o1".into(),
+                    },
+                },
+            ]) {
+                DirectAgentOutput::Snapshot(snapshot) => snapshot,
+                _ => unreachable!("snapshot() makes a snapshot"),
+            }
+        }));
+        assert_eq!(
+            transcript.rows().pop().map(|row| row.text),
+            Some(RowText::Host("rm build".into())),
+            "the replayed resolution names the replayed request"
+        );
+        assert_eq!(
+            transcript.ask().map(|ask| ask.title.as_str()),
+            Some("rm src")
+        );
+        let (text, label) = record_after_resolving(&mut transcript, "r1");
+        assert_eq!(text, RowText::Host("rm src".into()));
+        assert_eq!(label.as_deref(), Some("Go"));
+    }
+
+    /// Why: a replay may be cut at its front, keeping a resolution whose request it dropped. When a waiting request
+    /// reuses that ID (IDs can repeat after a recovery), recording the waiting request's title and label for the old
+    /// resolution would make the history say the user answered an action they have not answered yet (R-N40W8).
+    ///
+    /// Spec: a snapshot whose replay holds only a resolution of `r1` with `o1`, and whose waiting request is `r1` "rm
+    /// src" offering `o1` "Go", records that resolution by its bare IDs, `r1` and `o1`, naming neither "rm src" nor
+    /// "Go"; the waiting request still records its own title and label once resolved.
+    #[test]
+    fn a_resolution_cut_from_its_request_never_names_a_waiting_request() {
+        let mut transcript = Transcript::default();
+        transcript.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+            pending_permissions: vec![asked("r1", "rm src", "Go")],
+            ..match snapshot(vec![DirectAgentOutput::PermissionResolved {
+                request_id: "r1".into(),
+                outcome: PermissionOutcome::Selected {
+                    option_id: "o1".into(),
+                },
+            }]) {
+                DirectAgentOutput::Snapshot(snapshot) => snapshot,
+                _ => unreachable!("snapshot() makes a snapshot"),
+            }
+        }));
+        let row = transcript
+            .rows()
+            .pop()
+            .expect("the replayed resolution left a row");
+        assert_eq!(row.text, RowText::Host("r1".into()));
+        assert_eq!(row.suffix, Some((" → ", Some("o1".to_owned()))));
+        let (text, label) = record_after_resolving(&mut transcript, "r1");
+        assert_eq!(text, RowText::Host("rm src".into()));
+        assert_eq!(label.as_deref(), Some("Go"));
     }
 
     /// Why: an open drawer must not let one long edit or command output push the conversation off screen; the design
