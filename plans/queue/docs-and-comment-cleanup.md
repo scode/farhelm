@@ -999,117 +999,143 @@ text (`plans/.agents/executing.md`, step 10).
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-13 (claim d53391).
+### 2026-12-13: answer to a blocked question
 
-### Should the template editor escape hidden characters in custom permission flags, or should the rule stop promising it?
+The question, as the executor put it:
 
-#### Background
-
-Some Unicode characters are invisible or reorder the text around them (zero-width spaces, right-to-left overrides and
-the like). Text holding them can look different on screen from what Farhelm actually stores and later runs. The template
-editor guards against that: when a stored text field holds such a character, the field shows it escaped (as a visible
-code) and turns read-only, so what you see is what is stored. The stored value survives saves that change other fields,
-until you remove the field and add it back.
-
-The product rule for this, R-FFS9P in the Templates part of the spec, only talked about the initial prompt field. The
-review behind this plan found that the editor's code cites R-FFS9P for this escaping in every field, and the rule's own
-test is described as covering every field, while the rule's text names only the initial prompt. At planning you chose to
-widen R-FFS9P in place to cover every template editor text field. The planning question said the editor "already escapes
-hidden or direction-changing characters in every text field (name, session name, command, model, custom flags, and
-initial prompt)", and you approved new rule text on that basis.
-
-#### What execution found
-
-That premise is wrong for one field. The flags box of the Custom approvals choice, where a template stores its own
-permission flags for the agent, never escapes and never turns read-only. It shows the stored flags as typed, with only
-shell quoting, so an invisible character in a stored flag stays invisible. Nothing refuses such characters when flags
-are saved. As far as I can tell, the only way such a character gets there is typing or pasting it into a Custom flags
-box, in the template editor or in the launcher before Save as template: the command line does not set custom permission
-flags at all.
-
-Every other text field behaves as described (template name, session name, command, resume command, model, wrapper
-prefix, folder or repository, and initial prompt), with one more exception that is harmless: the effort box shown for a
-custom agent does not escape either, but the editor refuses to save a custom effort holding such a character, because
-custom efforts accept only lowercase letters, digits, hyphens and underscores.
-
-So the approved summary is false as written: it promises escaping "in any editor text field". The approved detail lists
-fields and leaves out the flags, the effort, and also the resume command, wrapper prefix and repository (which do
-escape), so the summary and the detail disagree with each other too. This plan is a documentation and comment cleanup,
-and fixing this either way departs from what you approved, so it comes back to you.
-
-Everything else in the plan is built: nine draft PRs, reviewed, waiting only on this. The R-FFS9P edit sits in the PR
-that corrects rule citations in code comments and adds the rules those comments turned out to need.
-
-#### The rule's text
-
-On main today:
-
-> Summary: R-FFS9P: The editor's initial prompt is a growing multiline box, offered when the agent supports it or none
-> is set; it says it is sent on every launch.
+> Blocked on 2026-12-13 (claim d53391).
 >
-> Detail: The box grows with its text up to a cap and then scrolls, and is offered on the agent tab. It explains that
-> the message is sent on every launch from the template and can be edited in the launcher first; the list summary
-> mentions it. Newline and tab remain editable. Invisible formatting is shown escaped and read-only, retaining its raw
-> value through unrelated saves; removing and adding the field replaces it.
-
-As approved at planning and carried by the stack now:
-
-> Summary: R-FFS9P: The editor's initial prompt is a growing multiline box, offered when the agent supports it or none
-> is set, saying it is sent on every launch; in any editor text field, invisible formatting is shown escaped and
-> read-only and keeps its raw value through unrelated saves until replaced (R-MHSFN still refuses saving commands and
-> session names with such characters).
+> ### Should the template editor escape hidden characters in custom permission flags, or should the rule stop promising it?
 >
-> Detail (heading "The editor's initial prompt and escaped text fields"): The initial prompt box grows with its text up
-> to a cap and then scrolls, and is offered on the agent tab. It explains that the message is sent on every launch from
-> the template and can be edited in the launcher first; the list summary mentions it. Newline and tab remain editable.
-> In every template editor text field (template name, session name, commands, model, folder, and initial prompt),
-> invisible formatting is shown escaped and read-only, retaining its raw value through unrelated saves (subject to
-> R-MHSFN's save refusals for session names and commands); removing and adding a field—or choosing Replace name for the
-> template name—replaces it with a fresh value.
-
-R-MHSFN is the rule that refuses saving a template whose command or session name holds such a character.
-
-#### Options
-
-**(a) Make the editor match the approved text.** A new PR on top of the stack gives the custom flags box the same
-treatment as the other fields: escaped and read-only when a stored flag holds such a character, keeping its value
-through saves that change other fields. To replace it you remove the Approvals field and add it back, as with any other
-escaped field. Optionally, the same PR also refuses saving new flags that hold such a character, the way R-MHSFN does
-for commands and session names; that is the stronger guard, since typing or pasting is the only way in. The approved
-summary stays; the detail's field list gains custom permission flags, resume command, wrapper prefix and repository, and
-notes that a custom agent's effort refuses such characters instead. Adds an editor test and a changelog entry. This
-closes a real if unlikely gap: permission flags decide what the agent may do, so they are where hidden text matters
-most. The cost is a behavior change inside a documentation plan, in a part of the editor its reviews did not cover,
-which makes the plan bigger and slower to land.
-
-**(b) Make the rule match the editor.** No behavior change. The summary's promise names its exceptions:
-
-> Summary: R-FFS9P: The editor's initial prompt is a growing multiline box, offered when the agent supports it or none
-> is set, saying it is sent on every launch; in the editor's text fields other than custom permission flags, invisible
-> formatting is shown escaped and read-only and keeps its raw value through unrelated saves until replaced (R-MHSFN
-> still refuses saving commands and session names with such characters, and a custom agent's effort never accepts them).
+> #### Background
 >
-> Detail, the field sentence: In every template editor text field (template name, session name, command, resume command,
-> model, wrapper prefix, folder or repository, and initial prompt), invisible formatting is shown escaped and read-only,
-> ... [rest unchanged]. The Custom approvals choice's flags box is the exception: it shows the stored flags as typed,
-> shell quoted, without escaping. A custom agent's effort box refuses such characters at save instead.
+> Some Unicode characters are invisible or reorder the text around them (zero-width spaces, right-to-left overrides and
+> the like). Text holding them can look different on screen from what Farhelm actually stores and later runs. The
+> template editor guards against that: when a stored text field holds such a character, the field shows it escaped (as a
+> visible code) and turns read-only, so what you see is what is stored. The stored value survives saves that change
+> other fields, until you remove the field and add it back.
+>
+> The product rule for this, R-FFS9P in the Templates part of the spec, only talked about the initial prompt field. The
+> review behind this plan found that the editor's code cites R-FFS9P for this escaping in every field, and the rule's
+> own test is described as covering every field, while the rule's text names only the initial prompt. At planning you
+> chose to widen R-FFS9P in place to cover every template editor text field. The planning question said the editor
+> "already escapes hidden or direction-changing characters in every text field (name, session name, command, model,
+> custom flags, and initial prompt)", and you approved new rule text on that basis.
+>
+> #### What execution found
+>
+> That premise is wrong for one field. The flags box of the Custom approvals choice, where a template stores its own
+> permission flags for the agent, never escapes and never turns read-only. It shows the stored flags as typed, with only
+> shell quoting, so an invisible character in a stored flag stays invisible. Nothing refuses such characters when flags
+> are saved. As far as I can tell, the only way such a character gets there is typing or pasting it into a Custom flags
+> box, in the template editor or in the launcher before Save as template: the command line does not set custom
+> permission flags at all.
+>
+> Every other text field behaves as described (template name, session name, command, resume command, model, wrapper
+> prefix, folder or repository, and initial prompt), with one more exception that is harmless: the effort box shown for
+> a custom agent does not escape either, but the editor refuses to save a custom effort holding such a character,
+> because custom efforts accept only lowercase letters, digits, hyphens and underscores.
+>
+> So the approved summary is false as written: it promises escaping "in any editor text field". The approved detail
+> lists fields and leaves out the flags, the effort, and also the resume command, wrapper prefix and repository (which
+> do escape), so the summary and the detail disagree with each other too. This plan is a documentation and comment
+> cleanup, and fixing this either way departs from what you approved, so it comes back to you.
+>
+> Everything else in the plan is built: nine draft PRs, reviewed, waiting only on this. The R-FFS9P edit sits in the PR
+> that corrects rule citations in code comments and adds the rules those comments turned out to need.
+>
+> #### The rule's text
+>
+> On main today:
+>
+>> Summary: R-FFS9P: The editor's initial prompt is a growing multiline box, offered when the agent supports it or none
+>> is set; it says it is sent on every launch.
+>>
+>> Detail: The box grows with its text up to a cap and then scrolls, and is offered on the agent tab. It explains that
+>> the message is sent on every launch from the template and can be edited in the launcher first; the list summary
+>> mentions it. Newline and tab remain editable. Invisible formatting is shown escaped and read-only, retaining its raw
+>> value through unrelated saves; removing and adding the field replaces it.
+>
+> As approved at planning and carried by the stack now:
+>
+>> Summary: R-FFS9P: The editor's initial prompt is a growing multiline box, offered when the agent supports it or none
+>> is set, saying it is sent on every launch; in any editor text field, invisible formatting is shown escaped and
+>> read-only and keeps its raw value through unrelated saves until replaced (R-MHSFN still refuses saving commands and
+>> session names with such characters).
+>>
+>> Detail (heading "The editor's initial prompt and escaped text fields"): The initial prompt box grows with its text up
+>> to a cap and then scrolls, and is offered on the agent tab. It explains that the message is sent on every launch from
+>> the template and can be edited in the launcher first; the list summary mentions it. Newline and tab remain editable.
+>> In every template editor text field (template name, session name, commands, model, folder, and initial prompt),
+>> invisible formatting is shown escaped and read-only, retaining its raw value through unrelated saves (subject to
+>> R-MHSFN's save refusals for session names and commands); removing and adding a field—or choosing Replace name for the
+>> template name—replaces it with a fresh value.
+>
+> R-MHSFN is the rule that refuses saving a template whose command or session name holds such a character.
+>
+> #### Options
+>
+> **(a) Make the editor match the approved text.** A new PR on top of the stack gives the custom flags box the same
+> treatment as the other fields: escaped and read-only when a stored flag holds such a character, keeping its value
+> through saves that change other fields. To replace it you remove the Approvals field and add it back, as with any
+> other escaped field. Optionally, the same PR also refuses saving new flags that hold such a character, the way R-MHSFN
+> does for commands and session names; that is the stronger guard, since typing or pasting is the only way in. The
+> approved summary stays; the detail's field list gains custom permission flags, resume command, wrapper prefix and
+> repository, and notes that a custom agent's effort refuses such characters instead. Adds an editor test and a
+> changelog entry. This closes a real if unlikely gap: permission flags decide what the agent may do, so they are where
+> hidden text matters most. The cost is a behavior change inside a documentation plan, in a part of the editor its
+> reviews did not cover, which makes the plan bigger and slower to land.
+>
+> **(b) Make the rule match the editor.** No behavior change. The summary's promise names its exceptions:
+>
+>> Summary: R-FFS9P: The editor's initial prompt is a growing multiline box, offered when the agent supports it or none
+>> is set, saying it is sent on every launch; in the editor's text fields other than custom permission flags, invisible
+>> formatting is shown escaped and read-only and keeps its raw value through unrelated saves until replaced (R-MHSFN
+>> still refuses saving commands and session names with such characters, and a custom agent's effort never accepts
+>> them).
+>>
+>> Detail, the field sentence: In every template editor text field (template name, session name, command, resume
+>> command, model, wrapper prefix, folder or repository, and initial prompt), invisible formatting is shown escaped and
+>> read-only, ... [rest unchanged]. The Custom approvals choice's flags box is the exception: it shows the stored flags
+>> as typed, shell quoted, without escaping. A custom agent's effort box refuses such characters at save instead.
+>
+> The cost is that the spec then states the gap outright rather than closing it.
+>
+> **(c) Do (b) now and track (a) as a follow-up.** Same as (b) for this plan, plus a TODO entry in Plan follow-ups to
+> escape (and perhaps refuse) hidden characters in custom flags later as its own change, with its own review and
+> changelog entry. Once that lands, the exception comes out of R-FFS9P.
+>
+> Under every option the spec history entry for this change gets corrected. Today it repeats the planning premise, that
+> the editor already escaped every field. Under (b) and (c) it will say the custom flags box never escaped; under (a),
+> that this plan added escaping there.
+>
+> #### Recommendation
+>
+> (c). It keeps this plan what it was meant to be, a cleanup that makes the spec tell the truth, and it lands without
+> new behavior that nobody planned or reviewed. The flags gap is real but old and unlikely to bite: it predates this
+> plan, nothing in this plan makes it worse, and a hidden character can only get there by being typed or pasted into a
+> Custom flags box. A follow-up gives it a proper fix and its own review. Pick (a) instead if you would rather close the
+> gap now and accept a slower plan.
 
-The cost is that the spec then states the gap outright rather than closing it.
+The maintainer's answer:
 
-**(c) Do (b) now and track (a) as a follow-up.** Same as (b) for this plan, plus a TODO entry in Plan follow-ups to
-escape (and perhaps refuse) hidden characters in custom flags later as its own change, with its own review and changelog
-entry. Once that lands, the exception comes out of R-FFS9P.
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". A later change of mind is a follow-up, not a reason to stop the plan.
 
-Under every option the spec history entry for this change gets corrected. Today it repeats the planning premise, that
-the editor already escaped every field. Under (b) and (c) it will say the custom flags box never escaped; under (a),
-that this plan added escaping there.
+Decision: option (c), as recommended.
 
-#### Recommendation
+- Make the rule match the editor, with no behavior change in this plan. Use the summary and the detail sentence from
+  option (b): the summary names the custom permission flags box as the field that does not escape, and notes that a
+  custom agent's effort never accepts such characters; the detail lists every field that does escape (template name,
+  session name, command, resume command, model, wrapper prefix, folder or repository, and initial prompt) and states the
+  flags box exception and the effort box's save refusal.
+- Correct the spec history entry so it no longer repeats the planning premise: it says the custom flags box never
+  escaped, and that this plan documented the gap rather than closing it.
+- Do not add the escaping or a save refusal for custom flags in this plan. The monitor records closing that gap (escape
+  stored flags that hold hidden characters and, probably, refuse saving new ones, as R-MHSFN does for commands and
+  session names) as a TODO entry for the maintainer to revisit, to be done later as its own change with its own review
+  and changelog entry. When it lands, the exception comes out of R-FFS9P.
 
-(c). It keeps this plan what it was meant to be, a cleanup that makes the spec tell the truth, and it lands without new
-behavior that nobody planned or reviewed. The flags gap is real but old and unlikely to bite: it predates this plan,
-nothing in this plan makes it worse, and a hidden character can only get there by being typed or pasted into a Custom
-flags box. A follow-up gives it a proper fix and its own review. Pick (a) instead if you would rather close the gap now
-and accept a slower plan.
+Then deliver the plan as usual.
