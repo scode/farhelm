@@ -311,10 +311,6 @@ consequences.
   the Templates dialog, a click on the old editor's controls just after another template was opened applies to the newly
   opened template; 446755516c fixed only Save and Duplicate.
 
-- [`trailing-records-tool-git-version-floor.md`](trailing-records-tool-git-version-floor.md) — The records tool needs
-  git 2.41 for `records backup` (`fetch --porcelain`) and git 2.31/2.32 for its isolation and token header, and nothing
-  checks the version; on older git backup fails every run and path/push lose their isolation.
-
 - [`trailing-records-tool-honors-ssh-askpass.md`](trailing-records-tool-honors-ssh-askpass.md) — Where the environment
   sets SSH_ASKPASS with a display, a rejected records token makes `records path`/`push` open a password dialog and wait,
   and the credential helper's clone test can hang the same way.
