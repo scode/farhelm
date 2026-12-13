@@ -53270,3 +53270,68 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   uncertainty and retain records until cleanup succeeds. If execution reveals significant complexity the plan didn’t
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: implemented in `lzorvkonwyyomzovnpmqmkxntuxlouns` on `plan/agent-run-cleanup/05-settle-unheld-launch-before-restart` ([#5391](https://github.com/scode/farhelm/pull/5391/changes)).
+
+## trailing-direct-agent-restart-drops-consent-recheck.md
+
+- Outcome: `fix code`.
+- Assessment: Restarting an idle direct agent can kill a turn started by a new prompt or by finishing /clear while
+  Restart waits. Confirmed. The supervisor checks once before directory and database reads. It checks conversation
+  identity later, but work can start under that same identity. It disconnects viewers before checking earlier launches.
+  R-BPTZ2 covers a different conversation race.
+- Decision: Check again before stopping the old run. If it started working, keep it visible and ask for permission. The
+  maintainer requires “a gate on actual complexity”.
+- Completion criteria: Settle earlier launches before detaching. Enforce R-2AHS7 and R-BB0YW by checking work as the old
+  run stops accepting input. Test both races and keep viewers attached on refusal. If execution reveals significant
+  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
+  line-count gate.
+- Execution: implemented in `oxnqtorpqmnkktpmlqktxmkvlkuzlxwk` on `plan/agent-run-cleanup/06-recheck-consent-at-restart-close` ([#5401](https://github.com/scode/farhelm/pull/5401/changes)).
+
+## trailing-restart-link-recheck.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (`04a8d5a68`). `crates/farhelm-supervisor/src/direct_agent/INTERNALS.md` `R-BQ832`
+  (lines 138-149) states in so many words (no `open-question:`): "Refusals come before anything stops: a switch between
+  a directly integrated agent and a terminal agent, and a runtime that cannot tell whether its agent runs. One still
+  connecting or reconnecting is refused with \"try again shortly\", as Stop refuses it... One that has stopped retrying
+  its host is refused with or without consent, sweeping nothing and leaving the host untouched (R-HADPJ), and the
+  refusal names only what the user can do about the cause." Current code in
+  `crates/farhelm-supervisor/src/service/core/direct_agents.rs:1714-1769` contradicts this: 1.
+  `direct_restart_may_stop(old_status.as_ref())?` is called once at line 1733 before async directory checks
+  (`ensure_cwd_usable`, `ensure_cwd_identity`) and store access (`session_token`) at lines 1735-1748. 2. During those
+  awaits, connection loss (`runtime.rs:2263` -> `1966-1975`) or an unusable host (`runtime.rs:1953-1961`) publishes
+  `Link::Unavailable` while keeping the earlier caught-up `core` installed with `replaying == false`. 3. At line 1757,
+  Restart re-samples `link = old.as_ref().map(|old| old.status().link)` and passes it to `restart_carry`
+  (`direct_agents.rs:367-411`), which ONLY inspects `link` when `run.replaying` is true (line 378). When `replaying` is
+  false, `restart_carry` ignores `Link::Unavailable` / `Link::Connecting` / `Link::Closed` and returns
+  `Ok(run.transcript)`, proceeding to `detach_for_restart`, `old.close()`, and `sweep_before_direct_restart` (lines
+  1766-1829). Not covered by `plans/queue/agent-run-cleanup.md` PR 06
+  (`trailing-direct-agent-restart-drops-consent-recheck.md`), whose acceptance criteria only require rechecking working
+  consent (`R-2AHS7`/`R-BB0YW`) and do not require re-enforcing `R-BQ832`'s link availability refusal (which applies
+  even WITH stop consent or when `Stopped::NewerCheckpoint` holds under `R-HADPJ`). (Note: both fixes touch
+  `restart_direct_session`, so execution should coordinate cleanly with `agent-run-cleanup.md` PR 06.) Meets all three
+  conditions of `clearly_settled`: `R-BQ832` explicitly requires refusing connecting/reconnecting/stopped-retrying
+  runtimes before stopping anything, code contradicts it on the second status sample, and calling
+  `direct_restart_may_stop` on the freshly read status right before detaching/closing follows directly with no design
+  choice or spec change. Bucket note: kept `other` for the narrow async timing window, with `could_be_highest: true`
+  surfaced because proceeding after losing host visibility risks stopping an agent that started working without consent
+  or stopping a host now owned by a newer Farhelm (`R-HADPJ`). Basis: Clearly settled under
+  `crates/farhelm-supervisor/src/direct_agent/INTERNALS.md` `R-BQ832` (no `open-question:`): "Refusals come before
+  anything stops: ... a runtime that cannot tell whether its agent runs. One still connecting or reconnecting is refused
+  with \"try again shortly\", as Stop refuses it ... One that has stopped retrying its host is refused with or without
+  consent, sweeping nothing and leaving the host untouched (R-HADPJ)". Current code in
+  `crates/farhelm-supervisor/src/service/core/direct_agents.rs:378-410, 1756-1769` samples `old.status().link` before
+  detaching/closing but skips checking it unless `run.replaying` is true. Re-running `direct_restart_may_stop` on the
+  fresh status fixes this directly with no design choice or spec change. Not covered by
+  `plans/queue/agent-run-cleanup.md` PR 06, which only specifies rechecking working consent (`R-2AHS7`/`R-BB0YW`).
+- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
+  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
+- Completion criteria: In `crates/farhelm-supervisor/src/service/core/direct_agents.rs` (`restart_direct_session`),
+  re-read the runtime's full `DirectStatus` right before detaching viewers and closing the old runtime (alongside
+  `carried_run`), and enforce `direct_restart_may_stop` on that fresh status so `Link::Connecting`, `Link::Unavailable`
+  (both retrying and `stopped: Some(_)`), and `Link::Closed` are refused per `R-BQ832` even when `run.replaying` is
+  false and even with `stop_if_running: true`. Add a focused regression test covering connection loss during Restart's
+  pre-detach checks while a caught-up core remains installed. Size gate: block and return to the maintainer if the diff
+  exceeds about 100 lines (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`, queue removal, and changelog
+  fragment). If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
+  explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: implemented in `oxnqtorpqmnkktpmlqktxmkvlkuzlxwk` on `plan/agent-run-cleanup/06-recheck-consent-at-restart-close` ([#5401](https://github.com/scode/farhelm/pull/5401/changes)), whose last check before the old runtime closes also refuses a runtime that lost its host (plan agent-run-cleanup, PR 06).

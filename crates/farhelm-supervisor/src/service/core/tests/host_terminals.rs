@@ -5575,8 +5575,10 @@ async fn a_restart_asks_again_for_consent_after_settling_earlier_starts() {
     );
 }
 
-/// Kill and reap the child in `slot`, if it is still there.
-fn end_child(slot: &std::sync::Mutex<Option<std::process::Child>>) {
+/// Kill and reap the child in `slot`, if it is still there. Shared with
+/// the direct-agent Restart tests (`tests::direct_agents`), whose settle
+/// waits on a stand-in first stage the same way.
+pub(super) fn end_child(slot: &std::sync::Mutex<Option<std::process::Child>>) {
     if let Some(mut child) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = child.kill();
         let _ = child.wait();
@@ -5585,7 +5587,7 @@ fn end_child(slot: &std::sync::Mutex<Option<std::process::Child>>) {
 
 /// Ends the stand-in child in its slot when dropped, so a test that fails
 /// before its seam ended the child leaves no process behind.
-struct EndsChildOnDrop(Arc<std::sync::Mutex<Option<std::process::Child>>>);
+pub(super) struct EndsChildOnDrop(pub(super) Arc<std::sync::Mutex<Option<std::process::Child>>>);
 
 impl Drop for EndsChildOnDrop {
     fn drop(&mut self) {

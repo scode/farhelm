@@ -56,3 +56,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the held host's generation. A directly integrated agent's Restart never did: it settles every record but its runtime's
   host's (R-BQ832). The summary and detail now scope the rule to a terminal host's Restart and point the direct agent's
   case at R-BQ832; wording only, no change in what either requires. Source: review of plan agent-run-cleanup, PR 05.
+- 2026-12-13 (R-BB0YW, R-J75PP): the repeated consent check was enforced for a host agent's Restart only. A directly
+  integrated agent's Restart checked consent once, when it decided, and closed its runtime and detached its viewers
+  before the settle, so an agent set working during the settle was stopped without consent. Its Restart now repeats the
+  check as the old runtime stops taking input, in one hold of the lock that input takes, and a refusal there leaves the
+  runtime and its viewers attached; the detail says so for both rules. R-J75PP's summary named only a grid viewer and
+  now names a directly integrated agent's viewer and a refused Restart keeping it attached too; source: triage of
+  `trailing-direct-agent-restart-drops-consent-recheck`, plan agent-run-cleanup, PR 06.

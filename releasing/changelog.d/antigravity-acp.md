@@ -238,3 +238,14 @@ first if that was working. If Farhelm cannot tell whether that launch still runs
 stopped and says an agent host this session recorded may still be running; trying again usually goes through. Before,
 the Restart started the new agent without looking, so two agents could resume the same conversation in the same folder,
 and the old one kept running until the session was deleted.
+
+The same plan's PR 06 amends this entry too (context for curation, probably too small to list): restarting an
+Antigravity (ACP) session no longer stops an agent that started working after you clicked Restart without asking. A
+Restart can take a few seconds to make sure an earlier run of the session has ended, and a prompt sent meanwhile, or one
+held during a `/clear` that finished meanwhile, could set the agent working; the Restart then went on to stop it without
+asking for consent, and a prompt sent during that wait could be lost without a word. Now such a Restart is refused and
+asks again for consent to stop the working agent, the session keeps running with its viewers attached, and the prompt
+goes through. (For curation: when such a Restart was refused for another reason during that wait, the viewers were told
+the session had restarted and had to attach again; they now stay attached. Unchanged and not fixed here: a prompt queued
+behind a `/clear` whose reply has not arrived by the time the Restart stops the old agent is still dropped without a
+notice, as before; the session reads idle then, so the Restart asks no consent.)

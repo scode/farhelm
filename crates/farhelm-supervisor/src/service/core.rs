@@ -3894,7 +3894,33 @@ fn refuse_unconsented_stop(
     stop_if_running: bool,
     entry: &SessionEntry,
 ) -> Result<(), RequestError> {
-    if alive && !stop_if_running && super::status::live_status(entry) == SessionStatus::Running {
+    refuse_unconsented_stop_reading(alive, stop_if_running, &super::status::live_status(entry))
+}
+
+/// Whether [`refuse_unconsented_stop`]'s working rule refuses a Restart of
+/// an agent whose status reads `status`: alive, working, and no consent.
+///
+/// Apart so that a reading taken elsewhere than the session's published
+/// status gets exactly the same rule: a direct agent's Restart judges its
+/// last check on the core's status read in the same hold of the runtime's
+/// lock that closes it (`DirectAgentHandle::close_if`), since the published
+/// status follows the core only after that lock is let go.
+pub(super) fn stop_needs_consent(
+    alive: bool,
+    stop_if_running: bool,
+    status: &SessionStatus,
+) -> bool {
+    alive && !stop_if_running && *status == SessionStatus::Running
+}
+
+/// [`refuse_unconsented_stop`] for a status read by the caller
+/// ([`stop_needs_consent`]).
+pub(super) fn refuse_unconsented_stop_reading(
+    alive: bool,
+    stop_if_running: bool,
+    status: &SessionStatus,
+) -> Result<(), RequestError> {
+    if stop_needs_consent(alive, stop_if_running, status) {
         return Err(RequestError::new(
             ErrorKind::Conflict,
             "this session's agent is working; restarting it stops the agent and its whole \
@@ -14340,14 +14366,40 @@ impl Supervisor {
     /// (PLAN_M4.md item 2). A session-wide sweep here would detach a tab
     /// whose shell the restart never went near.
     async fn detach_for_restart(&self, session_id: &str) {
-        let key = AttachmentKey::new(session_id, TerminalId::Agent);
-        let mut attachments = self.attachments.lock().await;
-        let attachment = attachments.remove(&key);
+        let attachment = Self::take_restart_viewer(&mut *self.attachments.lock().await, session_id);
+        Self::tell_restart_viewer(session_id, attachment).await;
+    }
+
+    /// The first half of [`Self::detach_for_restart`], for a caller that
+    /// already holds the attachments lock: take session `session_id`'s
+    /// agent attachment out of `attachments` and ask its output task to
+    /// stop. Once it is out of the map, a natural detach its output task
+    /// started (a stream that ended because the runtime closed) finds
+    /// nothing to act on, so the reason the viewer gets is the one
+    /// [`Self::tell_restart_viewer`] sends.
+    ///
+    /// A direct agent's Restart takes it in the same hold of the lock as
+    /// its last consent check closes the runtime
+    /// (`Supervisor::restart_direct_session`), so that a refusal leaves the
+    /// viewer attached and a close is followed by "session restarted", not
+    /// by the closed stream's "attach again".
+    fn take_restart_viewer(
+        attachments: &mut HashMap<AttachmentKey, ActiveAttach>,
+        session_id: &str,
+    ) -> Option<ActiveAttach> {
+        let attachment = attachments.remove(&AttachmentKey::new(session_id, TerminalId::Agent))?;
+        attachment.request_forwarder_shutdown();
+        Some(attachment)
+    }
+
+    /// The second half of [`Self::detach_for_restart`], with the
+    /// attachments lock released: wait for the taken attachment's output
+    /// task and tell its viewer the session restarted.
+    async fn tell_restart_viewer(session_id: &str, attachment: Option<ActiveAttach>) {
         let Some(attachment) = attachment else {
             return;
         };
-        attachment.request_forwarder_shutdown();
-        drop(attachments);
+        let key = AttachmentKey::new(session_id, TerminalId::Agent);
         let ActiveAttach {
             channel,
             notify,
