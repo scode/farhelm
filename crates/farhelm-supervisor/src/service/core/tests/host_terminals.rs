@@ -2631,7 +2631,7 @@ async fn delete_roots_children_after_failed_agent_and_tab_reconnects() {
                 let _admission = sup.working_copy_operations.lock().await;
                 let _claim = sup.lifecycle_locks.claim("s1").await;
                 let mut hosts = sup
-                    .session_hosts("s1", None, vec![tab], WAIT)
+                    .session_hosts("s1", None, None, vec![tab], WAIT)
                     .await
                     .unwrap();
                 let root = host.status().pinned_child_root().unwrap().unwrap();
@@ -4182,7 +4182,7 @@ fn verdict_reported(
 
 /// Re-check `done` until it holds; fails after [`WAIT`]. For conditions
 /// that nothing announces, such as a spawned task's end.
-async fn poll_until(what: &str, mut done: impl FnMut() -> bool) {
+pub(super) async fn poll_until(what: &str, mut done: impl FnMut() -> bool) {
     let reached = tokio::time::timeout(WAIT, async {
         while !done() {
             // sleep-ok: the polling interval of this shared helper; a task's end has no notifier to wait on.

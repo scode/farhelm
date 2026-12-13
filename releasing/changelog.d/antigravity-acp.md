@@ -187,9 +187,10 @@ directory) is a real folder owned by you with mode 0700 before it reconnects to,
 agent, the same check terminal sessions already had. While that folder is in any other shape, Farhelm does not connect
 to those agents and never treats them as ended: the app may keep showing a session's last known status; Stop, Restart, a
 Delete that expects the agent to have ended, and a Replace of several sessions at once are refused with a message naming
-the folder and what is wrong with it; and any other Delete stops the agent's processes but keeps the session, because it
-cannot end the agent's background process through that folder. If Farhelm cannot read the folder at all, the message
-says so instead. The sessions come back on their own once the folder is private again, and Delete then completes.
+the folder and what is wrong with it; and any other Delete is refused too, before it stops anything (since that plan's
+PR 03), because it cannot end the agent's background process through that folder. If Farhelm cannot read the folder at
+all, the message says so instead. The sessions come back on their own once the folder is private again, and Delete then
+completes.
 
 The same plan's PR 02 amends this entry too (context for curation, probably too small to list): if the supervisor stops
 abruptly in the moment between starting an Antigravity (ACP) agent and recording that it started, the session no longer
@@ -198,3 +199,19 @@ same create request, finds that agent through what the launch saved, checks it i
 launch, and shows it, without sending the initial prompt again. An agent from an earlier launch of the session is never
 taken in its place; if the check cannot be made (the private folder above in the wrong shape, say), the session stays as
 it was until a later start or retry, or a Restart or Delete.
+
+The same plan's PR 03 amends this entry too (context for curation, probably too small to list): deleting an Antigravity
+(ACP) session now checks every earlier run of its agent that Farhelm recorded before it stops or removes anything. If an
+earlier run's agent is still running (left behind by a Restart that could not end it), a Delete whose confirmation said
+the agent had ended, or that covered only the failed run on screen, is refused and nothing is stopped, and so is a
+Replace's deletion of the original; a Delete with permission to stop the agent ends that run too. Where the session can
+be restarted, the refusal says to restart it first: a Restart ends every earlier run before it starts the agent again,
+and the Delete then goes through. Caveat: the app's Delete follows the run on screen, so a session outside a sandbox or
+container that cannot be restarted (one with no conversation to resume, say) stays undeletable from the app until the
+earlier run's agent exits; a sandbox or container session is deleted with permission to stop its agent unless it shows
+Error, and one showing Error can still be removed with its sandbox or container. If an earlier run cannot be checked, or
+Farhelm's record of it now points at another session's agent or cannot be read, every Delete is refused before it stops
+the session's processes or closes its tabs, where before it could do both first and only then refuse. (For curation:
+for the last session of a sandbox or container, the earlier unconditional Delete went on to seal and destroy the
+environment rather than refuse, as read from the code during review; such a session now refuses before the seal, and
+the environment's own Delete in Hosts still removes it.)

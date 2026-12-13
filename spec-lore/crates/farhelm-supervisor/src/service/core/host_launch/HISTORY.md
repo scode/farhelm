@@ -40,3 +40,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   supervisor's reload to adopt, a directly integrated agent's included. A direct agent's keyed retry now adopts the
   verified host itself (R-1PMHJ), so the summary names that case; a terminal host's retry is unchanged; source: plan
   agent-run-cleanup, PR 02, and its review.
+- until 2026-12-12 (R-SQ6T4): a failed direct Restart's launch record was said to be ended by the session's next Restart
+  or its Delete, any Delete. A Delete whose consent covers only an ended agent or the failed run on screen now refuses
+  while that launch's agent still runs, so the rule says so; source: plan agent-run-cleanup, PR 03 review.

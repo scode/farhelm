@@ -1259,8 +1259,9 @@ async fn handle_stop_session(
 }
 
 /// The answer to a Delete whose liveness check returned `error`. A refusal
-/// that is already a whole message (a direct agent's retrying runtime,
-/// `Supervisor::still_alive_for_delete`) passes through as it is; any other
+/// that is already a whole message (`Supervisor::still_alive_for_delete`'s:
+/// a direct agent's retrying runtime, an earlier run still alive, or a host
+/// the runtime found foreign or cannot read) passes through as it is; any other
 /// error means the check itself failed, and nothing was deleted.
 ///
 /// Only a bare `RequestError`, with no context around it, is such a
@@ -1462,9 +1463,9 @@ fn teardown_failure_message(error: TeardownError) -> String {
             "could not enumerate this session's systemd scopes. The session was kept: {error:#}"
         ),
         TeardownError::Sweep(error) => format!("killing process tree: {error:#}"),
-        TeardownError::HostDiscovery(error) => format!(
-            "could not find this session's terminal hosts, so nothing was deleted: {error:#}"
-        ),
+        TeardownError::HostDiscovery(error) => {
+            format!("could not check this session's hosts, so nothing was deleted: {error:#}")
+        }
         TeardownError::HostShutdown(message) => format!(
             "could not confirm that this session's terminal hosts ended, so the session was kept \
              for a retry: {message}"

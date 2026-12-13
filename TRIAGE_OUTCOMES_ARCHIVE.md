@@ -53227,3 +53227,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   recorded launches without repeating input or adopting stale runs. If execution reveals significant complexity the plan
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: implemented in `nrvltquoksrxkuqxzuyxtnsvxovuxrxx` on `plan/agent-run-cleanup/02-find-agent-after-interrupted-launch` ([#5362](https://github.com/scode/farhelm/pull/5362/changes)).
+
+## trailing-direct-agent-delete-skips-recorded-hosts.md
+
+- Outcome: `fix code`.
+- Assessment: When the displayed run ends, Delete can also kill a leftover direct agent. A bad record can cause refusal
+  only after tabs and processes are gone. Confirmed. The guard checks the current run and refuses an unconfirmed launch
+  with no runtime, but session_hosts.rs skips direct records. Teardown checks them after cleanup. R-QV14R allows partial
+  cleanup, while R-9BG71 and R-PEZB3 still require consent.
+- Decision: Check all known runs first. Refuse before cleanup if a run is uncertain or would be stopped without consent.
+  The maintainer requires “a gate on actual complexity”.
+- Completion criteria: Check every recorded run before teardown. Refuse unsafe records and guarded requests with live or
+  uncertain agents. Keep verified connections through cleanup without displacing the active runtime. If execution
+  reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
+  continue the drain. No line-count gate.
+- Execution: implemented in `pxlwtqvszuyxrpwrwtrvxprkxuykvxzq` on `plan/agent-run-cleanup/03-check-earlier-runs-before-delete` ([#5374](https://github.com/scode/farhelm/pull/5374/changes)).

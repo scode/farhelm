@@ -44,8 +44,9 @@ reclaim do with agent hosts.
   whose run is in another conversation; detail); else it settles earlier launches' agent hosts, stops the old agent's
   process tree, starts a fresh agent host whose initial checkpoint carries the old transcript and the conversation to
   continue, publishes it, and ends the old host; shell tabs stay.
-- R-BYFGV: Stop ends the agent's process tree and keeps its host, so the final transcript stays viewable; Delete closes
-  the runtime, sweeps the processes, then ends every agent host the session's launch records name.
+- R-BYFGV: Stop ends the agent's process tree and keeps its host, so the final transcript stays viewable. Delete checks
+  every recorded run before teardown without displacing the active runtime. It sweeps the processes and ends the runtime
+  and the verified agent hosts, retaining checked connections through shutdown.
 - R-K32D7: The ticker captures the conversation the protocol reports and dates the session by runtime activity. Restart
   also commits before deciding, waiting for an in-flight commit of the same value. Re-read under the capture claim,
   fence by generation and update the shared mirror. Try each value once per runtime, retrying only store failures.
@@ -232,17 +233,29 @@ test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_kept_sessions
 ### R-BYFGV: Stop and Delete
 
 Stop takes the same durable path as a terminal agent's: the stop intent, the sweep of the agent's scope and marked
-processes with its grace, then the outcome (R-W1MDY). The host stays, holding the transcript (R-0HQSX). Delete must
-close the session's runtime before it ends the host, because ending one takes the host over through a new connection.
-Ending a host asks it to shut down, which hangs up the agent's process group; a host whose tag names another session or
-cannot be read is never shut down, and the session is kept for a retry. Delete reaches every launch record of the
-session whatever its generation, so a failed Restart's host and scope go with it (R-SQ6T4). A Delete that fails after
-closing the runtime starts a fresh one, deciding by the handle's own closed mark, not the status it publishes later.
+processes with its grace, then the outcome (R-W1MDY). The host stays, holding the transcript (R-0HQSX).
+
+Delete checks every recorded run before teardown without displacing the active runtime. Preflight uses the active
+runtime for the host it holds. Keep each other verified agent-host connection for shutdown so Delete cannot act on a
+replacement at the same socket. A run still alive in another recorded host is a live agent for Delete's guard, and a
+record, or a host no runtime holds, that Delete cannot verify (unreadable, refused socket directory, a tag that is not
+the session's) refuses before anything is torn down; the runtime's own host is judged by the runtime's status
+(`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`, R-FYA95). After the sweep Delete closes the runtime, then
+ends its host over a new connection and every other verified host over its checked connection; a verified host whose
+shutdown there is not confirmed counts as ended only once a fresh look finds it gone. Ending a host asks it to shut
+down, which hangs up the agent's process group; a host whose tag names another session or cannot be read is never shut
+down. Delete reaches every launch record of the session whatever its generation, so a failed Restart's host and scope go
+with it (R-SQ6T4). A Delete that fails after closing the runtime starts a fresh one, deciding by the handle's own closed
+mark, not the status it publishes later.
 
 enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable,
 test:crates/farhelm/tests/e2e/direct_agents.rs::delete_ends_the_agent_host_and_reaps_every_descendant,
 test:crates/farhelm-supervisor/src/service/teardown.rs::deleting_ends_a_failed_direct_restarts_host_and_sweeps_its_scope,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_delete_reopens_a_runtime_it_closed_before_its_link_says_so
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_delete_reopens_a_runtime_it_closed_before_its_link_says_so,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_ended_agent_delete_refuses_an_earlier_run_still_alive_in_its_agent_host,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_refuses_an_unsafe_agent_launch_record_before_tearing_anything_down,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_refuses_an_earlier_run_still_alive_with_or_without_tabs,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_delete_counts_an_earlier_host_that_died_after_its_check_as_ended
 
 ### R-K32D7: Protocol capture and activity
 

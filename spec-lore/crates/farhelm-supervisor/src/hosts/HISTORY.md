@@ -34,3 +34,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   whose launch was never confirmed in the row was not found at all. It is now also found through the matching launch
   record while the row awaits confirmation with an empty address, still without scanning the agent directory; source:
   plan agent-run-cleanup, PR 02.
+- 2026-12-12 (R-NNGTQ): an unconditional Delete went ahead over a direct agent host whose tag was foreign or unreadable
+  and refused it only after teardown. Such a host now stays untouched, and every Delete refuses before teardown when it
+  is a recorded host no runtime holds or the session's runtime found it foreign or cannot read it, since an agent host
+  has no adopted process for the verified signal; the runtime's host is otherwise judged by its status, and an
+  unreadable terminal host is unchanged; source: plan agent-run-cleanup, PR 03, and its review.
+- 2026-12-12 (R-K6QFQ): enforced by tests that a refused Delete never takes the session runtime's host over, watching
+  the runtime's link rather than connecting; source: plan agent-run-cleanup, PR 03 review.

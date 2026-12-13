@@ -435,9 +435,11 @@ obligation.
 A direct agent's failed Restart leaves the same obligation, with an agent host's launch record, only when its sweep of
 the new scope fails and its session was deleted meanwhile, as a terminal Restart does (R-9A5TQ). While the session
 exists it records none: the failed launch's record stays, and the session's next Restart or its Delete ends that host
-and sweeps that scope (R-BQ832, R-BYFGV). The retry settles a deleted session's record through the agent-host protocol:
-the start is fenced, a socket a runtime holds is never connected to, and a host tagged for exactly that launch is shut
-down before the sweep rather than after. The obligation is still retired only once both are confirmed.
+and sweeps that scope (R-BQ832, R-BYFGV); a Delete whose consent covers only an ended agent or the failed run on screen
+refuses instead while that host's agent still runs (`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`, R-1P2ZG).
+The retry settles a deleted session's record through the agent-host protocol: the start is fenced, a socket a runtime
+holds is never connected to, and a host tagged for exactly that launch is shut down before the sweep rather than after.
+The obligation is still retired only once both are confirmed.
 
 Why: no session's terminal holds it, so only this retry (or the Delete of a session that reuses the ID) would end it,
 and the next start then finds the host gone. A session that still exists has its own Restart and Delete to settle the
