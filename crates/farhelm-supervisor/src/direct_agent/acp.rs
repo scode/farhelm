@@ -25,11 +25,10 @@
 //!    whichever call is made.
 //! 3. **Configure**: Guarded's mode, the launch's model and effort, then
 //!    the initial prompt, one step at a time, each waiting for the previous
-//!    answer, so the initial prompt never runs before Guarded applies. When
-//!    Guarded cannot apply (the agent offers no asking mode, or refuses the
-//!    switch) and the agent is not already in one, the run fails before its
-//!    first turn, with an error naming the agent's mode, and the initial
-//!    prompt is never sent (R-QJB3P; `AcpDriver::guard_not_applied`).
+//!    answer. A Guarded conversation must be in an asking mode before
+//!    the other settings go out and stay in one through setup. Losing
+//!    Guarded fails the run before its first turn, even if the agent
+//!    switches back before answering (R-QJB3P, `AcpDriver::guard_not_applied`).
 //! 4. **Turns**: `session/prompt` per prompt, `session/update`
 //!    notifications mapped onto the stream's protocol-neutral events, and
 //!    the agent's `session/request_permission` requests held until the user
@@ -85,8 +84,9 @@
 //! for an answer (with the agent's own JSON-RPC IDs, so an
 //! answer given after a supervisor restart still reaches the request it
 //! answers), the turn in progress, the queued prompts and the YOLO latch.
-//! The latch is kept as saved through every restore; only a supervisor
-//! restart may clear it, never set it
+//! The latch is kept as saved through every restore. A switch during
+//! initial setup becomes visible only if the run starts. From then on
+//! only a supervisor restart may clear it, never set it
 //! ([`DirectAgentDriver::after_supervisor_restart`], R-P951M).
 //! The counts for a fresh transcript stay in this driver only. A restore
 //! cannot infer them from the prompts still waiting for that opening.
@@ -206,6 +206,12 @@ pub(crate) struct AcpState {
     meta: SessionMeta,
     #[serde(deserialize_with = "tolerant")]
     plan: Vec<PlanEntry>,
+    /// A switch during the initial setup only counts if the run starts.
+    /// Keep the evidence across reattachment, but publish it only once
+    /// setup succeeds. A clear is already part of a running session.
+    /// The view only needs to hide this during `Configuring`. Before
+    /// the opening reply the list of modes is empty, so no switch can
+    /// latch YOLO yet.
     yolo: bool,
     /// Update kinds already shown as unhandled.
     unhandled: Vec<String>,
@@ -752,6 +758,11 @@ impl AcpDriver {
     fn fail(&mut self, detail: String, out: &mut Effects) {
         self.abandon_load(out);
         out.notice(NoticeKind::Error, detail.clone());
+        // A failed start never took work. A clear keeps the run's
+        // evidence, including the switch that failed this clear.
+        if self.state.phase != Phase::Clearing {
+            self.state.yolo = false;
+        }
         self.state.phase = Phase::Failed { detail };
         self.state.startup.clear();
         self.state.requests.clear();
@@ -896,9 +907,7 @@ impl AcpDriver {
         } else if self.state.session_id.is_none() {
             self.state.session_id = plan.conversation.clone();
         }
-        if let Some(modes) = result.modes {
-            self.set_modes(modes);
-        }
+        self.opening_modes(result.modes);
         if let Some(options) = result.config_options {
             self.state.meta.config_options = config_options(&options);
         }
@@ -973,9 +982,9 @@ impl AcpDriver {
         }
     }
 
-    /// Whether the agent's current mode is one of its advertised modes and
-    /// runs without asking: `false` when it is unknown or not listed, since
-    /// only a definite sample says the agent runs unguarded.
+    /// A definite sample for the YOLO latch needs a listed mode. The
+    /// driver keeps only a prefix of the list, so a negative answer here
+    /// says nothing about whether the mode is safe for Guarded.
     fn current_mode_is_unrestricted(&self) -> bool {
         let Some(current) = self.state.meta.current_mode.as_deref() else {
             return false;
@@ -998,9 +1007,8 @@ impl AcpDriver {
             .is_some_and(|mode| self.adapter.is_guarded_mode(mode))
     }
 
-    /// A Guarded launch whose asking mode could not be applied (`why`): the
-    /// agent offers none, or refused the switch (R-QJB3P, `CONTRACT.md`
-    /// R-3CZP5). Returns whether the run failed for it.
+    /// Fail a Guarded launch unless the current mode asks before acting
+    /// (R-QJB3P, `CONTRACT.md` R-3CZP5). Returns whether the run failed for it.
     ///
     /// When the agent is already known to run in a mode Guarded accepts, the
     /// guard holds and the launch goes on. Otherwise nothing shows that a
@@ -1022,7 +1030,7 @@ impl AcpDriver {
         }
         let mode = match self.state.meta.current_mode.as_deref() {
             Some(mode) => format!("mode {}", clamp_label(mode)),
-            None => "a mode it did not name".to_string(),
+            None => "a mode Farhelm could not identify".to_string(),
         };
         let detail = if self.state.phase == Phase::Clearing {
             format!(
@@ -1046,28 +1054,25 @@ impl AcpDriver {
     /// (already current, or not offered, with a warning) is passed over for
     /// the step after it.
     ///
-    /// A Guarded clear's last step is followed by one more check before the
-    /// prompts held for it go out: the new conversation may have reported a
-    /// switch to a mode that runs without asking while its settings were
-    /// applied, after Guarded's own step was confirmed. It then fails as a
-    /// Guarded clear that cannot be guarded does (R-3CZP5), so no prompt
-    /// reaches it unguarded.
+    /// Only Guarded's own switch can run without an asking mode. Recheck
+    /// before advancing even though we watch mode updates as they arrive.
+    /// An older checkpoint can resume here with a setting outstanding
+    /// and no evidence that the agent still asks.
     fn next_startup_step(&mut self, plan: &LaunchPlan, now_ms: u64, out: &mut Effects) {
         if let Phase::Failed { .. } = self.state.phase {
             return;
         }
+        if plan.guarded
+            && !matches!(
+                self.state.startup.front(),
+                Some(StartupStep::SetMode { .. })
+            )
+            && self.guard_not_applied("the agent is not known to be in an asking mode", out)
+        {
+            return;
+        }
         loop {
             let Some(step) = self.state.startup.pop_front() else {
-                if plan.guarded
-                    && self.state.phase == Phase::Clearing
-                    && self.current_mode_is_unrestricted()
-                    && self.guard_not_applied(
-                        "the agent switched the new conversation to a mode that does not ask",
-                        out,
-                    )
-                {
-                    return;
-                }
                 self.state.phase = Phase::Ready;
                 self.send_queued(now_ms, out);
                 return;
@@ -1156,7 +1161,12 @@ impl AcpDriver {
         );
     }
 
-    fn set_modes(&mut self, modes: ModeState) {
+    /// A load can replay mode changes before it answers. Only the answer
+    /// says what mode this conversation opened in. A clear may reuse the
+    /// list of choices to request a switch, never the old current mode.
+    fn opening_modes(&mut self, modes: Option<ModeState>) {
+        self.state.meta.current_mode = None;
+        let Some(modes) = modes else { return };
         self.state.meta.modes = modes
             .available_modes
             .into_iter()
@@ -1192,6 +1202,54 @@ impl AcpDriver {
         }
     }
 
+    /// Once a Guarded conversation has an asking mode, it must stay in
+    /// one through the last setting. Fail on the report itself.
+    /// Waiting for a setting's answer would let a second report erase a
+    /// switch out of Guarded, including when replaying the host's journal.
+    ///
+    /// The outstanding request distinguishes setup from a clear still
+    /// waiting for a new conversation. Until then, a switch belongs to
+    /// the old conversation. A switch to a listed unrestricted mode
+    /// counts toward the run's YOLO latch on either side of that boundary.
+    fn reported_mode(&mut self, mode: &str, plan: &LaunchPlan, out: &mut Effects) {
+        if matches!(self.state.phase, Phase::Failed { .. }) {
+            return;
+        }
+        let pending = &self.state.requests;
+        let setting = pending
+            .iter()
+            .any(|request| matches!(request.call, Call::SetConfig { startup: true, .. }));
+        let switching = pending
+            .iter()
+            .any(|request| matches!(request.call, Call::SetMode { startup: true, .. }));
+        // An older checkpoint may already show a loss. Check before
+        // replacing its evidence with the first report after adoption.
+        if plan.guarded
+            && setting
+            && self.guard_not_applied("the asking mode was lost during setup", out)
+        {
+            return;
+        }
+        // While the switch is pending the agent can still be in
+        // its opening mode. Repeating it loses no protection.
+        let guarded_setup = plan.guarded && (setting || switching);
+        let was_guarded = guarded_setup && self.current_mode_is_guarded();
+        if wire_id(mode) == mode {
+            self.mode_changed(mode.to_string());
+        } else if guarded_setup {
+            // Even an ID too large to keep invalidates the previous mode.
+            self.state.meta.current_mode = None;
+        } else {
+            return;
+        }
+        if was_guarded {
+            self.guard_not_applied("the agent switched out of its asking mode", out);
+        }
+        out.event(DirectAgentOutput::SessionMetaUpdated(
+            self.state.meta.clone(),
+        ));
+    }
+
     /// The agent's mode is now `mode_id`: latch YOLO when that is a switch
     /// to a mode that runs without asking.
     ///
@@ -1201,13 +1259,10 @@ impl AcpDriver {
     /// current mode in an update, as a fresh conversation (R-BWGME) opened
     /// in an unrestricted default may.
     fn mode_changed(&mut self, mode_id: String) {
-        if self.state.meta.current_mode.as_deref() != Some(mode_id.as_str())
-            && let Some(mode) = self.state.meta.modes.iter().find(|mode| mode.id == mode_id)
-            && self.adapter.is_unrestricted_mode(mode)
-        {
-            self.state.yolo = true;
+        if self.state.meta.current_mode.as_ref() != Some(&mode_id) {
+            self.state.meta.current_mode = Some(mode_id);
+            self.state.yolo |= self.current_mode_is_unrestricted();
         }
-        self.state.meta.current_mode = Some(mode_id);
     }
 
     // ---- A fresh conversation (`/clear`) -----------------------------------------
@@ -1398,10 +1453,7 @@ impl AcpDriver {
         self.state.plan.clear();
         self.state.open_tools.clear();
         self.state.meta.commands.clear();
-        self.state.meta.current_mode = None;
-        if let Some(modes) = result.modes {
-            self.set_modes(modes);
-        }
+        self.opening_modes(result.modes);
         let options_reported = result.config_options.is_some();
         if let Some(options) = result.config_options {
             self.state.meta.config_options = config_options(&options);
@@ -1440,31 +1492,17 @@ impl AcpDriver {
     ///
     /// Before the agent named the new conversation, the current one goes
     /// on (the agent may have opened one this driver will never address).
-    /// After, the new one goes on with whatever of its settings was
-    /// confirmed, unless Guarded's switch was among what is unconfirmed: a
-    /// Guarded launch never goes on unguarded, so that fails the run as a
-    /// refused switch does (R-3CZP5), unless the new conversation already
-    /// runs in an asking mode. A Guarded clear whose switch was confirmed
-    /// but whose new conversation the agent since reported in a mode that
-    /// does not ask fails the same way, as when its setup ends normally
-    /// ([`Self::next_startup_step`]). Prompts held meanwhile are left for
-    /// the caller to send.
+    /// After, the new one keeps whatever settings were confirmed. As at
+    /// normal completion ([`Self::next_startup_step`]), a Guarded launch
+    /// can release held prompts only with evidence of an asking mode
+    /// (R-3CZP5). That holds even when the gap lost the switch's answer
+    /// but the agent already reported an asking mode.
     fn clear_cut_short(&mut self, plan: &LaunchPlan, out: &mut Effects) {
         let opened = !self
             .state
             .requests
             .iter()
             .any(|request| request.call == Call::NewConversation);
-        let guard_unconfirmed = self
-            .state
-            .startup
-            .iter()
-            .any(|step| matches!(step, StartupStep::SetMode { .. }))
-            || self
-                .state
-                .requests
-                .iter()
-                .any(|request| matches!(request.call, Call::SetMode { startup: true, .. }));
         self.state.requests.retain(|request| {
             !matches!(
                 request.call,
@@ -1474,19 +1512,10 @@ impl AcpDriver {
             )
         });
         self.state.startup.clear();
-        if guard_unconfirmed
-            && self.guard_not_applied(
-                "some of the agent's output was lost before it confirmed the switch",
-                out,
-            )
-        {
-            return;
-        }
         if opened
             && plan.guarded
-            && self.current_mode_is_unrestricted()
             && self.guard_not_applied(
-                "the agent switched the new conversation to a mode that does not ask",
+                "some of the agent's output was lost and its asking mode is unconfirmed",
                 out,
             )
         {
@@ -2008,7 +2037,7 @@ impl AcpDriver {
         self.state.permissions.push(wait);
     }
 
-    fn on_update(&mut self, update: Value, out: &mut Effects) {
+    fn on_update(&mut self, update: Value, plan: &LaunchPlan, out: &mut Effects) {
         let kind = update
             .get("sessionUpdate")
             .and_then(Value::as_str)
@@ -2062,13 +2091,8 @@ impl AcpDriver {
                 ));
             }
             "current_mode_update" => {
-                if let Some(mode) = update.get("currentModeId").and_then(Value::as_str)
-                    && wire_id(mode) == mode
-                {
-                    self.mode_changed(mode.to_string());
-                    out.event(DirectAgentOutput::SessionMetaUpdated(
-                        self.state.meta.clone(),
-                    ));
+                if let Some(mode) = update.get("currentModeId").and_then(Value::as_str) {
+                    self.reported_mode(mode, plan, out);
                 }
             }
             "config_option_update" => {
@@ -2228,7 +2252,7 @@ impl DirectAgentDriver for AcpDriver {
                     _ => true,
                 };
                 if ours && let Some(update) = params.get("update") {
-                    self.on_update(update.clone(), out);
+                    self.on_update(update.clone(), plan, out);
                 }
             }
             (Some(other), None) => self.unhandled(&format!("notification {other}"), out),
@@ -2463,6 +2487,7 @@ impl DirectAgentDriver for AcpDriver {
                 self.state.phase = Phase::Ready;
             }
             Phase::NotStarted | Phase::Initializing | Phase::Opening | Phase::Configuring => {
+                self.state.yolo = false;
                 self.state.phase = Phase::Failed {
                     detail: super::runtime::ENDED_BEFORE_OPENING.to_string(),
                 };
@@ -2524,7 +2549,7 @@ impl DirectAgentDriver for AcpDriver {
                 .collect(),
             meta: self.state.meta.clone(),
             plan: self.state.plan.clone(),
-            yolo_latched: self.state.yolo,
+            yolo_latched: self.state.yolo && self.state.phase != Phase::Configuring,
             conversation: self
                 .state
                 .session_id
@@ -2549,14 +2574,7 @@ impl DirectAgentDriver for AcpDriver {
     /// in an unrestricted mode) or a launch still applying Guarded's switch
     /// must not come back latched.
     fn after_supervisor_restart(&mut self) -> bool {
-        let current = self
-            .state
-            .meta
-            .current_mode
-            .as_deref()
-            .and_then(|current| self.state.meta.modes.iter().find(|mode| mode.id == current));
-        let latched =
-            self.state.yolo && current.is_some_and(|mode| self.adapter.is_unrestricted_mode(mode));
+        let latched = self.state.yolo && self.current_mode_is_unrestricted();
         let changed = latched != self.state.yolo;
         self.state.yolo = latched;
         changed

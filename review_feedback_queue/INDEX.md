@@ -13,11 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-direct-agent-mode-update-bypasses-guarded.md`](trailing-direct-agent-mode-update-bypasses-guarded.md) — A
-  mode update emitted during a Guarded direct-agent session's startup or Restart can let the initial prompt run
-  unguarded or falsely latch YOLO (bucket uncertain; real `agy acp` emission timing unverified). Guarded setup after a
-  clear also misses a reported switch to an unrestricted mode outside the retained list.
-
 - [`trailing-direct-agent-ask-bar-truncation-and-update-loss.md`](trailing-direct-agent-ask-bar-truncation-and-update-loss.md)
   — Direct-agent permission requests truncate titles past 1,024 bytes and drop updated tool-call diffs, content, or
   paths carried on the permission request (and snapshots can trim referenced tool calls), hiding part of what the user

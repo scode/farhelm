@@ -30,9 +30,10 @@ Caveat: when an Antigravity (ACP) session fails after its agent started, it show
 running, idle, until you stop, restart, replace or delete the session. Such a session blocks a host's Uninstall in the
 desktop app even after you stop it; delete it first.
 
-Caveat: a Guarded Antigravity (ACP) launch relies on the agent's own asking mode. If the agent is in none and offers
-none or refuses to switch to one, the session does not start: an error names the mode the agent runs in and says that a
-YOLO launch runs it in that mode, and the initial prompt is never sent.
+Guarded mode caveat — When you start or restart a Guarded Antigravity (ACP) session or open a new conversation with
+`/clear`, Farhelm checks that the agent is in a mode that can ask for permission. If Farhelm can't confirm that mode
+or the agent reports leaving it during setup, Farhelm sends no prompts, even if the agent switches back. The error
+names the agent's mode when known and explains that a YOLO launch runs the agent in that mode.
 
 Caveat: Restart of an Antigravity (ACP) session only ever continues its conversation. If the agent cannot resume or load
 it, the Restart fails with an error naming the conversation, keeps the transcript and opens no new conversation;
