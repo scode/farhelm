@@ -72,7 +72,7 @@ const TAKE_OVER_PENDING: &str =
     "Couldn’t finish removing previous credentials. Farhelm will try again on reconnect.";
 
 /// The reason a replacement's or host save's reply gives a host still being
-/// delivered to when the reply was due (see [`CredentialDelivery::push`] and
+/// delivered to when the reply was due (see [`CredentialDelivery::push_with_manager`] and
 /// [`CredentialDelivery::push_host`]). It says where the late outcome shows,
 /// as the other bounded routes' timeout replies do.
 fn still_delivering() -> String {
@@ -1334,11 +1334,16 @@ impl CredentialDelivery {
     /// use it when their push runs (R-MBG7X reports those). An ordinary SSH
     /// host's snapshot is its stored choices ([`Self::record_saved_choices`]),
     /// re-read by its push before it delivers ([`Self::push_one`]).
-    pub(crate) async fn push(
+    ///
+    /// `manager` is the helm's connection manager, which a failure takes its
+    /// host's name from ([`Self::reported_host`]). The delivery's own tests
+    /// run without one, through a test-only `push` wrapper.
+    pub(crate) async fn push_with_manager(
         self: &Arc<Self>,
         name: &str,
         reply_by: Instant,
         events: &Arc<FleetEvents>,
+        manager: Option<Arc<crate::manager::ConnectionManager>>,
     ) -> Vec<DeliveryFailure> {
         let deadline = Instant::now() + self.budget;
         let candidates = self
@@ -1361,14 +1366,15 @@ impl CredentialDelivery {
         let (sender, mut outcomes) = tokio::sync::mpsc::unbounded_channel();
         let work = {
             let (this, name, events) = (Arc::clone(self), name.to_owned(), Arc::clone(events));
-            let candidates = candidates.clone();
+            let (candidates, manager) = (candidates.clone(), manager.clone());
             tokio::spawn(async move {
                 let (this, name, events) = (&this, name.as_str(), &*events);
+                let manager = manager.as_deref();
                 stream::iter(candidates.into_iter().enumerate())
                     .map(|(index, (entry, generation))| async move {
                         (
                             index,
-                            this.push_one(&entry, generation, name, deadline, events)
+                            this.push_one(&entry, generation, name, deadline, events, manager)
                                 .await,
                         )
                     })
@@ -1415,7 +1421,7 @@ impl CredentialDelivery {
                 .filter(|(_, done)| !done)
                 .filter_map(|((entry, generation), _)| {
                     Some(DeliveryFailure {
-                        host: Self::reported_host(entry, name, *generation)?,
+                        host: Self::reported_host(entry, name, *generation, manager.as_deref())?,
                         reason: still_delivering(),
                     })
                 }),
@@ -1423,7 +1429,20 @@ impl CredentialDelivery {
         failures
     }
 
-    /// One host's share of [`Self::push`], under the push's shared deadline:
+    /// [`Self::push_with_manager`] without a connection manager, for the delivery's
+    /// own tests: a failure names its host from the row the connection
+    /// registered with.
+    #[cfg(test)]
+    pub(crate) async fn push(
+        self: &Arc<Self>,
+        name: &str,
+        reply_by: Instant,
+        events: &Arc<FleetEvents>,
+    ) -> Vec<DeliveryFailure> {
+        self.push_with_manager(name, reply_by, events, None).await
+    }
+
+    /// One host's share of [`Self::push_with_manager`], under the push's shared deadline:
     /// the failure to report, or `None` when it was delivered or has nothing
     /// to report.
     ///
@@ -1448,6 +1467,7 @@ impl CredentialDelivery {
         name: &str,
         deadline: Instant,
         events: &FleetEvents,
+        manager: Option<&crate::manager::ConnectionManager>,
     ) -> Option<DeliveryFailure> {
         let attempt = entry.begin_push(name, generation)?;
         let mut active = entry.active.subscribe();
@@ -1503,7 +1523,7 @@ impl CredentialDelivery {
         let (warning, failure) = result?;
         // A pass speaks only for a lifetime whose choices still use `name`;
         // another reports its own delivery (R-MWEF5).
-        let host = Self::reported_host(entry, name, generation)?;
+        let host = Self::reported_host(entry, name, generation, manager)?;
         entry.warning(attempt, warning, events);
         failure.map(|reason| DeliveryFailure { host, reason })
     }
@@ -1522,7 +1542,7 @@ impl CredentialDelivery {
     /// older selection is never installed last. Only a pass for `expected`
     /// can confirm this save.
     ///
-    /// Like [`Self::push`], delivery keeps its SSH command budget even
+    /// Like [`Self::push_with_manager`], delivery keeps its SSH command budget even
     /// after `reply_by`. The reply then says delivery is still in progress
     /// and any late failure shows in the host's warning. The end of the
     /// connection's last lease still cancels delivery.
@@ -1619,28 +1639,51 @@ impl CredentialDelivery {
         }
     }
 
-    /// The name a delivery failure gives its host (its alias, else its
-    /// environment's name, else its destination). Only the selected lifetime
+    /// The name a delivery failure gives its host. Only the selected lifetime
     /// reports this push. A successor or a connection with another selection
     /// reports its own delivery.
-    fn reported_host(entry: &Entry, name: &str, generation: u64) -> Option<String> {
-        let live = entry.live.lock().unwrap();
-        if !entry.active.borrow().is_current(generation) {
-            return None;
-        }
-        let (row, _) = live
-            .binding
-            .as_ref()
-            .filter(|(_, binding)| binding.uses(name))?;
-        Some(
-            row.alias
+    ///
+    /// The name is the one every other surface shows for the host now
+    /// (R-SD8RV, R-FP9RZ), read from `manager`, the connection manager. The
+    /// row this connection registered with is a copy taken when it
+    /// connected, and an alias edit renames a connected host without
+    /// reconnecting it, so that copy can name the host as it was. The copy
+    /// is used (its alias, else its environment's name, else its
+    /// destination) only without a manager, or when the manager no longer
+    /// holds the same registry entry (the host was removed).
+    ///
+    /// The manager is asked only after this entry's lock is released, so the
+    /// manager's actor-map lock is never taken under it.
+    fn reported_host(
+        entry: &Entry,
+        name: &str,
+        generation: u64,
+        manager: Option<&crate::manager::ConnectionManager>,
+    ) -> Option<String> {
+        let (host, entry_uuid, registered) = {
+            let live = entry.live.lock().unwrap();
+            if !entry.active.borrow().is_current(generation) {
+                return None;
+            }
+            let (row, _) = live
+                .binding
+                .as_ref()
+                .filter(|(_, binding)| binding.uses(name))?;
+            let registered = row
+                .alias
                 .clone()
                 .or_else(|| {
                     row.environment_binding()
                         .map(|binding| binding.handle.name().to_owned())
                 })
                 .or_else(|| row.destination.clone())
-                .unwrap_or_else(|| "host".into()),
+                .unwrap_or_else(|| "host".into());
+            (row.id, row.entry_uuid.clone(), registered)
+        };
+        Some(
+            manager
+                .and_then(|manager| manager.host_display_name(host, &entry_uuid))
+                .unwrap_or(registered),
         )
     }
 

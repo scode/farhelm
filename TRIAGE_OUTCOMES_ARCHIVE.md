@@ -54228,3 +54228,49 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ttmmkzzzlltpxrzmtxqooytzortsqsqw`, bookmark
   `plan/host-provisioning-and-creds-ui/04-tailscale-hold-clears-sign`,
   [#5438](https://github.com/scode/farhelm/pull/5438/changes).
+
+## trailing-ssh-creds-replacement-stale-host-alias.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on current main (04a8d5a6) and clearly settled by `CONTRACT/hosts-connection.md` R-SD8RV and
+  `crates/farhelm-helm/src/manager/CONTRACT.md` R-FP9RZ. `CredentialDelivery::reported_host`
+  (`crates/farhelm-helm/src/provisioning/credential_delivery.rs:1562-1581`) formats `DeliveryFailure::host` from
+  `live.binding`'s cached `HostRow` (`row.alias`, falling back to environment name or `row.destination`), which is
+  cloned when the connection registers or caches bindings (`register` line 920, `record_saved_choices` line 1139,
+  `read_and_cache` line 2275). Meanwhile, editing a host's alias via `POST /api/hosts/{id}/alias` ->
+  `write_alias_locked` (`crates/farhelm-helm/src/hosts.rs:1305-1317`) updates SQLite and calls
+  `ConnectionManager::sync_registry`, which updates `handle.row` in place without reconnecting
+  (`crates/farhelm-helm/src/manager.rs:2242-2245`) and never updates `CredentialDelivery`'s cached row. Thus any alias
+  set, edit, or clear on a connected SSH (or environment) host leaves subsequent credential-replacement failure reports
+  showing the old alias or raw destination until the host reconnects. Directly contradicts
+  `CONTRACT/hosts-connection.md` R-SD8RV ("A host's optional alias replaces its destination everywhere except host
+  details") and `crates/farhelm-helm/src/manager/CONTRACT.md` R-FP9RZ ("The alias rides the connection manager's host
+  snapshot, so session rows, single-session reads and agent relay views derive one coherent host name"), neither
+  carrying an `open-question:`. Does not match `review_feedback_queue/FILTER.md`, "Rare, self-correcting glitches and
+  imprecise diagnostics" because the trigger is ordinary (renaming any connected host, then later failing a credential
+  replacement push), not a rare race or crash. Not covered by `BUGS.md`, `TODO.md` Planned, or
+  `plans/queue/host-credentials-and-cleanup.md` (PRs 01-09 do not update `reported_host` or refresh cached aliases in
+  `CredentialDelivery`). Basis: Clearly settled under `review_feedback_queue/.agents/triage.md`: (a)
+  `CONTRACT/hosts-connection.md` R-SD8RV states with no `open-question:`: "A host's optional alias replaces its
+  destination everywhere except host details", reinforced by `crates/farhelm-helm/src/manager/CONTRACT.md` R-FP9RZ ("one
+  coherent host name"). (b) Confirmed in `credential_delivery.rs:1562-1581`, `hosts.rs:1305-1317`, and
+  `manager.rs:2242-2245` that live alias edits never update `CredentialDelivery`'s cached `HostRow`, so
+  `DeliveryFailure.host` reports the old alias or destination until reconnect. (c) Using the host's current display name
+  follows directly with no design choice, no spec change, and overturns no deliberate choice in code.
+- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
+  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
+- Completion criteria: Enforce `CONTRACT/hosts-connection.md` R-SD8RV and `crates/farhelm-helm/src/manager/CONTRACT.md`
+  R-FP9RZ so `CredentialDelivery::reported_host`
+  (`crates/farhelm-helm/src/provisioning/credential_delivery.rs:1562-1581`) reports the host's current alias/display
+  name after a live alias edit (either by updating `CredentialDelivery`'s cached alias from
+  `ConnectionManager::sync_registry` when `handle.row.alias` changes, or by reading the host's current display name from
+  `ConnectionManager`/`HelmStore` when building `DeliveryFailure`). Add a focused test that edits a connected SSH host's
+  alias and verifies a subsequent failing credential replacement reports the new alias. Remove
+  `review_feedback_queue/trailing-ssh-creds-replacement-stale-host-alias.md` and its index entry. Size gate: block and
+  return to the maintainer if the implementation diff exceeds ~100 lines (code, tests, and docs, excluding
+  `TRIAGE_OUTCOMES.md`, queue removal, and changelog fragment). If execution reveals significant complexity the plan
+  didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+  Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `mkvrqutlssulylwkpoxspzknvsoxlyvv`, bookmark
+  `plan/host-provisioning-and-creds-ui/05-ssh-creds-replacement-stale`,
+  [#5440](https://github.com/scode/farhelm/pull/5440/changes).

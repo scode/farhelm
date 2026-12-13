@@ -2454,6 +2454,27 @@ impl ConnectionManager {
         }
     }
 
+    /// The name every surface shows for `host` now: its alias, else a name
+    /// derived from its destination ([`crate::aggregate::host_display_name`]).
+    ///
+    /// Read from the row this manager holds, which [`Self::sync_registry`]
+    /// keeps current, an alias edit included, without reconnecting the
+    /// host. That is what a holder of an older copy of the row (a credential
+    /// delivery's connection record) asks to name the host as it is now.
+    /// `None` when the manager holds no entry for `host`, or holds a
+    /// different registry entry under it than `entry_uuid` names.
+    pub(crate) fn host_display_name(&self, host: HostId, entry_uuid: &str) -> Option<String> {
+        let map = self.actors.lock().expect("actor map mutex poisoned");
+        let row = &map.actors.get(&host)?.row;
+        (row.entry_uuid == entry_uuid).then(|| {
+            crate::aggregate::host_display_name(
+                row.kind,
+                row.destination.as_deref(),
+                row.alias.as_deref(),
+            )
+        })
+    }
+
     /// Every host's registry facts plus its live connection state, ordered
     /// by [`HostId`] — the local row first, then ssh rows in registration
     /// order, matching [`HelmStore::list_hosts`].

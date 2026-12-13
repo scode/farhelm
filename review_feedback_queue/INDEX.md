@@ -523,10 +523,6 @@ consequences.
   stale `SyncCredentialFile` test comment, TUI `hook_snapshot` for ACP, `ZDOTDIR` leak and wrong rule citations in
   `direct_agents.rs`, untested fd handoff wrappers, and `FakeDirectAgent` divergence.
 
-- [`trailing-ssh-creds-replacement-stale-host-alias.md`](trailing-ssh-creds-replacement-stale-host-alias.md) — When a
-  credential replacement fails to deliver to an SSH host whose alias was just edited, the failure notice reports the
-  stale host alias.
-
 - [`trailing-ssh-creds-ui-draft-and-save-glitches.md`](trailing-ssh-creds-ui-draft-and-save-glitches.md) — Host
   settings' SSH credentials editor leaves untouched drafts stale after a refused save (would move to `highest` if
   concurrent non-GUI saves/adopts are added), skips Save redraws, allows edits while catalog load fails, and keeps stale

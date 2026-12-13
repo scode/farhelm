@@ -2712,6 +2712,63 @@ async fn the_save_route_answers_at_the_reply_bound_while_a_host_is_held() {
     assert!(f.claude().await.contains(SECOND));
 }
 
+/// The bug this pins (R-SD8RV: a host's alias replaces its destination everywhere but host
+/// details): a delivery failure named its host from the row its connection registered with,
+/// and an alias edit renames a connected host without reconnecting it, so the save's report
+/// kept naming the host as it was until it reconnected. Specified: on the real save route
+/// and actor, a failing replacement names the host by its alias; after `POST
+/// /api/hosts/{id}/alias` renames it, with the same connection still up, the next failing
+/// replacement names it by the new alias. This is an environment host renamed from one
+/// alias to another; the ordinary SSH case, a host given its first alias, is
+/// `a_failed_replacement_names_an_ssh_host_by_the_alias_it_was_just_given` in `hosts.rs`.
+#[farhelm_testtrace::test]
+async fn a_failed_replacement_names_a_host_by_the_alias_it_was_just_given() {
+    let (harness, f, _gate) = actor_fixture(false, false).await;
+    harness
+        .await_state(f.row.id, |state| {
+            matches!(state, HostState::Connected { .. })
+        })
+        .await;
+    *f.backend.fail.lock().unwrap() = Some("wrote-agent-credentials".into());
+    let before = replace_route(&harness, SECOND).await;
+    assert_eq!(
+        before
+            .delivery_failures
+            .iter()
+            .map(|failure| failure.host.as_str())
+            .collect::<Vec<_>>(),
+        ["fixture host"],
+        "premise: the failure names the host by its first alias"
+    );
+    let connection = harness.manager.status(f.row.id).unwrap().incarnation;
+
+    let response = harness
+        .router()
+        .oneshot(request(
+            "POST",
+            &format!("/api/hosts/{}/alias", f.row.id),
+            serde_json::json!({ "alias": "Renamed box" }).to_string(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        harness.manager.status(f.row.id).unwrap().incarnation,
+        connection,
+        "premise: the rename kept the connection the delivery registered"
+    );
+
+    let after = replace_route(&harness, "fictional-third-token").await;
+    assert_eq!(
+        after
+            .delivery_failures
+            .iter()
+            .map(|failure| failure.host.as_str())
+            .collect::<Vec<_>>(),
+        ["Renamed box"]
+    );
+}
+
 /// Parking an actual connection actor cancels its acquisition before replying.
 /// Releasing the old backend gate cannot restart file delivery after the hold.
 #[farhelm_testtrace::test]
