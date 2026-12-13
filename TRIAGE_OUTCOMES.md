@@ -2528,30 +2528,6 @@
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/core-regression-tests.md`.
 
-## trailing-notify-accepts-invalid-asking-id.md
-
-- Outcome: `fix code`.
-- Assessment: Partly correct on current main (04a8d5a6). The originally reported bell notice
-  (`NoticeContent::AgentBlocked`) and `SessionRef::new(...).unwrap_or_else(|_| session_id.to_owned())` fallback were
-  removed when blocked marks replaced bell notices in schema 105 (`crates/farhelm-proto/src/notices.rs:33-35`). However,
-  `notify_blocked` (`crates/farhelm-helm/src/agent_requests.rs:1335-1362`) still does NOT validate `session_id` with
-  `bare_session_id_problem(session_id)` before writing to `session_blocked` (`state.store.mark_blocked(&key)`) and
-  enqueuing an ntfy alert with `session_id.to_owned()` as the title fallback (`cached_session` is always `None` for an
-  inadmissible ID). Every other asking-session path (`resolve_target` at `agent_requests.rs:1586`, approvals, and
-  `session_listing` at `agent_requests.rs:5113`) rejects or skips inadmissible IDs. Per-host mark storage is still
-  capped at `LIST_SESSIONS_CAP` (`R-13P8M`) and ntfy cleans/caps the alert title (`R-645Y8`), so no unsafe display or
-  unbounded storage occurs.
-- Decision: Accepted Q3 per-item recommendation (`fix code`: Adding the same session-ID check that other agent handlers
-  already use is a tiny, self-contained consistency fix that keeps invalid IDs out of stored blocked marks and outgoing
-  alerts.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Validate `session_id` with `farhelm_proto::session_ref::bare_session_id_problem(session_id)` at
-  the start of `notify_blocked` (`crates/farhelm-helm/src/agent_requests.rs`), refusing inadmissible IDs with
-  `invalid_request` (matching `resolve_target`) before writing to `session_blocked` or enqueuing an ntfy alert, and add
-  a unit test verifying the refusal stores no mark and queues no alert. If execution reveals significant complexity the
-  plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-  Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/notifications-and-activity-status.md`.
-
 ## trailing-custom-agent-delete-close-untested.md
 
 - Outcome: `fix code`.

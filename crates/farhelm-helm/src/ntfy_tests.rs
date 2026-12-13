@@ -1394,6 +1394,117 @@ async fn a_blocked_alert_names_the_session_by_its_cached_title_or_else_its_id() 
     );
 }
 
+/// A notify from a session id the helm cannot represent must leave no trace: the supervisor names the asking session,
+/// so a broken or hostile host could otherwise store a blocked mark, and send an alert titled by that raw id, for a
+/// session every other verb refuses. Specified: with blocked alerts on, a Notify from each of an empty id, an id with a
+/// control character, a dot segment and an id past the helm's length cap is refused as an invalid request and marks
+/// nothing; a Notify from the listed `local-live` sent after them is then the only alert the stand-in receives, so none
+/// of the refused ones was queued (the sender takes alerts in order, and this grace period sends each at once).
+#[farhelm_testtrace::test]
+async fn a_notify_from_an_unrepresentable_session_id_marks_nothing_and_sends_no_alert() {
+    use crate::agent_requests::{AgentOrigin, AgentRequestHandler, HelmAgentRequests};
+    use farhelm_proto::{AgentOutcome, AgentVerb, ErrorKind};
+
+    let mut server = stand_in(Answer::Success).await;
+    let harness = FleetBuilder::new()
+        .await
+        .ntfy_client(client())
+        .local(HostScript {
+            identity: Some("identity-local".to_string()),
+            sessions: vec![SessionInfo {
+                title: "Build console".into(),
+                ..session("local-live", 30)
+            }],
+            ..HostScript::default()
+        })
+        .await
+        .start()
+        .await;
+    let host = crate::rest_harness::local_id(&harness.store).await;
+    harness.await_refreshed(host).await;
+    harness
+        .store
+        .save_ntfy_config(save(&server.server_url, Some(TOKEN), true))
+        .await
+        .ok()
+        .unwrap();
+    let connection = harness
+        .manager
+        .status(host)
+        .and_then(|status| status.client)
+        .expect("the premise: the local host is connected")
+        .connection_id();
+    let handler: std::sync::Arc<dyn AgentRequestHandler> =
+        HelmAgentRequests::for_state(&harness.state);
+    let notify = |session_id: String| {
+        let handler = std::sync::Arc::clone(&handler);
+        async move {
+            handler
+                .handle(
+                    AgentOrigin { host, connection },
+                    &session_id,
+                    AgentVerb::Notify {
+                        reason: "deploy: no credentials".into(),
+                    },
+                )
+                .await
+        }
+    };
+
+    let past_the_cap = "x".repeat(farhelm_proto::session_ref::MAX_BARE_SESSION_ID_BYTES + 1);
+    let refused_ids = [
+        String::new(),
+        "bad\u{7}id".to_string(),
+        "..".to_string(),
+        past_the_cap,
+    ];
+    for session_id in &refused_ids {
+        assert!(
+            farhelm_proto::session_ref::bare_session_id_problem(session_id).is_some(),
+            "the premise: {session_id:?} is an id the helm refuses"
+        );
+        let outcome = notify(session_id.clone()).await;
+        assert!(
+            matches!(
+                outcome,
+                AgentOutcome::Err {
+                    kind: ErrorKind::InvalidRequest,
+                    ..
+                }
+            ),
+            "{session_id:?}: {outcome:?}"
+        );
+    }
+    let refused_keys: Vec<SessionKey> = refused_ids
+        .iter()
+        .map(|session_id| SessionKey::new(host, session_id))
+        .collect();
+    assert!(
+        harness
+            .store
+            .blocked_sessions(&refused_keys)
+            .await
+            .unwrap()
+            .is_empty(),
+        "a refused Notify marks nothing"
+    );
+
+    let outcome = notify("local-live".to_string()).await;
+    assert!(matches!(outcome, AgentOutcome::Ok { .. }), "{outcome:?}");
+    server.arrived(1).await;
+    assert_eq!(
+        server
+            .received
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|request| request.body.clone())
+            .collect::<Vec<_>>(),
+        ["Build console on this machine is blocked: deploy: no credentials"],
+        "only the admissible session's alert was queued"
+    );
+}
+
 // ---- The grace period ------------------------------------------------------------------------------------------------
 //
 // The rules are pinned on `Attention` alone with injected times, where every edge (exactly at the start, one

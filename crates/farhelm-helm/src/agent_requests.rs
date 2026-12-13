@@ -1337,12 +1337,23 @@ fn notify_reason(reason: &str) -> Result<String, String> {
 ///
 /// The reason goes only into the alert. The session list shows the mark alone: the agent explains itself in its own
 /// terminal, which is where the user goes to answer it.
+///
+/// An asking session id the helm cannot represent (empty, past the helm's length cap, holding control characters, or a
+/// dot segment) is refused before anything is stored or queued, the same way `resolve_target` refuses it for the verbs
+/// that act on the asking session. The supervisor names the asking session, and a broken or hostile host could otherwise
+/// leave a blocked mark, and an alert titled by that raw id, for a session the helm would not let any other verb act on.
 async fn notify_blocked(
     state: &Arc<AppState>,
     origin: AgentOrigin,
     session_id: &str,
     reason: String,
 ) -> anyhow::Result<AgentReply> {
+    if farhelm_proto::session_ref::bare_session_id_problem(session_id).is_some() {
+        return Err(crate::sessions::invalid_request(
+            "this session ID cannot be represented by the helm; run `farhelm agent sessions` for current full IDs"
+                .to_string(),
+        ));
+    }
     let key = crate::store::SessionKey::new(origin.host, session_id);
     // The alert's start, read before the mark can reach any client: a switch to the session from then on is
     // attention after the report, and must withdraw the alert.
