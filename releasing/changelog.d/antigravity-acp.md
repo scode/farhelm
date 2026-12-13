@@ -149,5 +149,9 @@ With the editor empty, Ctrl+C can interrupt a turn as soon as you send a prompt,
 starting. Escape does the same once the local queue is empty. If another turn has already taken over when the
 interrupt arrives, it interrupts that turn.
 
+The later plan `acp-viewer-step-order` amends this entry: a warning about something Farhelm refused (a `/clear` sent
+right after a prompt, say) no longer lands between a prompt and the turn it starts. Such a warning could make the app
+drop an early Ctrl+C or Escape, or leave a prompt sent while the agent started showing as waiting until you reconnected.
+
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.

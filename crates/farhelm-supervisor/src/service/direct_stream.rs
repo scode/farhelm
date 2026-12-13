@@ -26,6 +26,13 @@
 //! snapshot carries the most recent transcript that fits one message, and
 //! everything after it arrives live.
 //!
+//! Live events arrive in batches, one or more whole runtime steps each
+//! (`crate::direct_agent::runtime::DirectEventBatch`). The sender writes a
+//! whole batch before it looks at anything else, so a refusal warning (see
+//! "Input") never lands inside one step's events: a prompt's `UserPrompt`
+//! stays directly followed by its `TurnStarted` (R-6A50T). Each event is
+//! still its own data frame; batches exist only inside the supervisor.
+//!
 //! # Ends
 //!
 //! A viewer that falls more than the runtime's backlog behind, or whose
@@ -59,7 +66,7 @@ use super::connection::{
 };
 use super::core::Supervisor;
 use super::terminals::{AttachInput, AttachmentKey, InputRoute, join_forwarder};
-use crate::direct_agent::DirectAgentHandle;
+use crate::direct_agent::{DirectAgentHandle, DirectEventBatch};
 
 /// How many refusal notices one attachment holds for its sender before
 /// dropping more (R-1RGP7). A refusal answers one input message; a viewer
@@ -82,8 +89,9 @@ pub(crate) struct DirectSender {
     pub(crate) tx: mpsc::Sender<Frame>,
     /// The runtime's snapshot, taken with `events`.
     pub(crate) snapshot: DirectAgentOutput,
-    /// Every event after `snapshot`.
-    pub(crate) events: broadcast::Receiver<DirectAgentOutput>,
+    /// Every event after `snapshot`, one batch per publish of whole runtime
+    /// steps.
+    pub(crate) events: broadcast::Receiver<DirectEventBatch>,
     /// Refusals of this viewer's own input ([`DirectInput`]).
     pub(crate) refusals: mpsc::Receiver<String>,
     /// The attachment's pause (`ActiveAttach::pause`).
@@ -140,10 +148,15 @@ impl DirectSender {
                 Some(reason) = self.refusals.recv() => Next::Refusal(reason),
             };
             let sent = match next {
-                Next::Event(Ok(event)) => self.send(&event).await,
+                // The whole batch goes out before the loop polls the
+                // refusals again (module docs, "Attach"). A shutdown still
+                // interrupts it mid-batch: `run` races this whole future
+                // against it, and each send parks or waits on the channel
+                // at an await that the race cancels.
+                Next::Event(Ok(batch)) => self.send_batch(&batch).await,
                 Next::Event(Err(broadcast::error::RecvError::Lagged(missed))) => {
                     return ForwarderEnd::StreamFailed(format!(
-                        "this viewer fell {missed} events behind the agent; attach again"
+                        "this viewer fell {missed} updates behind the agent; attach again"
                     ));
                 }
                 Next::Event(Err(broadcast::error::RecvError::Closed)) => {
@@ -165,6 +178,14 @@ impl DirectSender {
                 return end;
             }
         }
+    }
+
+    /// Send every event of one batch, in order, each as its own frame.
+    async fn send_batch(&mut self, batch: &[DirectAgentOutput]) -> Result<(), ForwarderEnd> {
+        for event in batch {
+            self.send(event).await?;
+        }
+        Ok(())
     }
 
     /// Enqueue one message on the attachment's channel, after any pause,
@@ -203,17 +224,10 @@ impl DirectSender {
     }
 }
 
-/// What woke the sender's loop.
-///
-/// One value lives on the stack for one turn of the loop and moves straight
-/// into a send, so the event variant's size (a whole `DirectAgentOutput`,
-/// over clippy's threshold) costs nothing a box would save.
-#[allow(
-    clippy::large_enum_variant,
-    reason = "a short-lived local, moved once; boxing would add an allocation per event"
-)]
+/// What woke the sender's loop: a batch of the runtime's events, or a
+/// refusal of this viewer's own input.
 enum Next {
-    Event(Result<DirectAgentOutput, broadcast::error::RecvError>),
+    Event(Result<DirectEventBatch, broadcast::error::RecvError>),
     Refusal(String),
 }
 
@@ -292,5 +306,301 @@ pub(crate) async fn route_input(
             true
         }
         None => true,
+    }
+}
+
+// ---- Tests -----------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    //! The sender's ordering of the runtime's batches against this viewer's
+    //! own refusal warnings, and its teardown mid-batch.
+    //!
+    //! Each test drives a real [`DirectSender::run`] against channels it
+    //! owns: a broadcast standing in for the runtime's viewers, the refusal
+    //! channel [`DirectInput`] would feed, and a writer queue of one frame,
+    //! so the sender is held mid-batch whenever the test stops reading.
+    //! One harness serves a whole test, trials included: between trials
+    //! the test has read everything, so the sender is idle again and its
+    //! channels are empty.
+
+    use farhelm_proto::FrameKind;
+    use farhelm_proto::direct_agent::{DirectAgentPhase, StopReason};
+    use tokio::task::JoinHandle;
+
+    use super::*;
+    use crate::service::core::tests::{StateDir, dummy_exe};
+    use crate::service::terminals::TerminalId;
+
+    /// Bound on every wait for the sender.
+    const WAIT: Duration = Duration::from_secs(10);
+    /// A stall deadline no test reaches.
+    const NO_STALL: Duration = Duration::from_secs(3600);
+    /// Trials per batch shape: the sender's `select!` picks among ready
+    /// branches at random, so each shape runs often enough for a sender
+    /// that interleaved to be caught.
+    const TRIALS: usize = 64;
+
+    /// One running sender and the ends of its channels the test holds.
+    struct Harness {
+        /// The supervisor's state directory, kept for as long as the
+        /// harness lives. The sender reaches the supervisor only to report
+        /// its end, which a test that ends it awaits.
+        _state: StateDir,
+        frames: mpsc::Receiver<Frame>,
+        batches: broadcast::Sender<DirectEventBatch>,
+        refusals: mpsc::Sender<String>,
+        shutdown: watch::Sender<bool>,
+        task: JoinHandle<()>,
+    }
+
+    impl Harness {
+        /// Start a sender whose writer queue holds one frame and read its
+        /// snapshot, leaving the `ReplayComplete` marker in the queue: the
+        /// next data frame the sender writes waits until the test reads.
+        async fn start() -> Harness {
+            let state = StateDir::new();
+            let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+                .await
+                .expect("supervisor");
+            let (tx, frames) = mpsc::channel(1);
+            let (batches, events) = broadcast::channel(16);
+            let (refusals_tx, refusals) = mpsc::channel(REFUSAL_BACKLOG);
+            let (_pause, pause_rx) = watch::channel(None);
+            let (shutdown, shutdown_rx) = watch::channel(false);
+            let sender = DirectSender {
+                sup,
+                key: AttachmentKey::new("session", TerminalId::Agent),
+                channel: 1,
+                tx,
+                snapshot: DirectAgentOutput::OutputGap { omitted: None },
+                events,
+                refusals,
+                pause_rx,
+                stall_timeout: NO_STALL,
+            };
+            let task = tokio::spawn(sender.run(shutdown_rx));
+            let mut harness = Harness {
+                _state: state,
+                frames,
+                batches,
+                refusals: refusals_tx,
+                shutdown,
+                task,
+            };
+            let snapshot = harness.next_frame().await;
+            assert_eq!(
+                decode(&snapshot),
+                Some(DirectAgentOutput::OutputGap { omitted: None }),
+                "the stream opens with the snapshot"
+            );
+            harness
+        }
+
+        async fn next_frame(&mut self) -> Frame {
+            tokio::time::timeout(WAIT, self.frames.recv())
+                .await
+                .expect("the sender writes a frame")
+                .expect("the sender is still running")
+        }
+
+        /// Publish `batch` and return once the sender is held inside it:
+        /// it has taken the batch and the one-frame writer queue is full,
+        /// so at least one of the batch's events is still unwritten and the
+        /// sender cannot look at anything else until the test reads.
+        ///
+        /// The queue is full either with a frame the test left unread (the
+        /// `ReplayComplete` marker after [`Harness::start`]) or with the
+        /// batch's own first event, which is why a batch needs two events
+        /// to be sure of holding the sender.
+        async fn publish_and_hold(&mut self, batch: &[DirectAgentOutput]) {
+            assert!(batch.len() >= 2, "a one-event batch can finish unread");
+            self.batches
+                .send(DirectEventBatch::from(batch))
+                .expect("the sender is subscribed");
+            tokio::time::timeout(WAIT, async {
+                // A broadcast keeps a value queued until every receiver
+                // has taken it, and the sender is the only one. Neither
+                // channel offers a wait for these conditions.
+                while !self.batches.is_empty() || self.frames.is_empty() {
+                    tokio::time::sleep(Duration::from_millis(1)).await; // sleep-ok: polling the broadcast's and the writer queue's lengths, which offer no wait for a receiver taking a value
+                }
+            })
+            .await
+            .expect("the sender takes the batch and fills the writer queue");
+        }
+
+        /// Read `count` data messages, skipping the control frames.
+        async fn read_events(&mut self, count: usize) -> Vec<DirectAgentOutput> {
+            let mut events = Vec::new();
+            while events.len() < count {
+                let frame = self.next_frame().await;
+                if let Some(event) = decode(&frame) {
+                    events.push(event);
+                }
+            }
+            events
+        }
+    }
+
+    impl Drop for Harness {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    /// The data message a frame carries, or `None` for a control frame.
+    fn decode(frame: &Frame) -> Option<DirectAgentOutput> {
+        match frame.kind {
+            FrameKind::Control => None,
+            FrameKind::Data => {
+                assert_eq!(frame.channel, 1);
+                Some(DirectAgentOutput::decode(&frame.body).expect("one message per data frame"))
+            }
+        }
+    }
+
+    /// Agent text, standing for any event of a step the test does not
+    /// care about.
+    fn text(text: &str) -> DirectAgentOutput {
+        DirectAgentOutput::AssistantTextDelta {
+            text: text.to_string(),
+        }
+    }
+
+    fn warning(text: &str) -> DirectAgentOutput {
+        DirectAgentOutput::Notice {
+            kind: NoticeKind::Warning,
+            text: text.to_string(),
+        }
+    }
+
+    fn prompt() -> DirectAgentOutput {
+        DirectAgentOutput::UserPrompt {
+            text: "hello".to_string(),
+            attachments: Vec::new(),
+        }
+    }
+
+    fn turn_started() -> DirectAgentOutput {
+        DirectAgentOutput::TurnStarted {
+            turn: 2,
+            started_at_ms: 20,
+        }
+    }
+
+    /// The three step shapes whose events a viewer must see adjacent
+    /// (R-6A50T): a prompt and its turn's start; a startup step's prompt,
+    /// turn start and deferred `Ready`; and a turn's end in the step that
+    /// sends the next prompt, as a held prompt released or a prompt sent
+    /// mid-turn produces (R-S4ME6).
+    fn shapes() -> Vec<Vec<DirectAgentOutput>> {
+        vec![
+            vec![prompt(), turn_started()],
+            vec![
+                prompt(),
+                turn_started(),
+                DirectAgentOutput::PhaseChanged {
+                    phase: DirectAgentPhase::Ready,
+                },
+            ],
+            vec![
+                DirectAgentOutput::TurnFinished {
+                    turn: 1,
+                    stop_reason: StopReason::EndTurn,
+                    finished_at_ms: 10,
+                },
+                prompt(),
+                turn_started(),
+            ],
+        ]
+    }
+
+    /// Why: a refusal warning written between a prompt's `UserPrompt` and
+    /// its `TurnStarted` made the desktop app read a held startup prompt as
+    /// still waiting, or drop an early Escape (`trailing-startup-prompt-order`
+    /// in `TRIAGE_OUTCOMES_ARCHIVE.md`). Writing one event per wake of the
+    /// sender's `select!` let a waiting refusal win any of those wakes.
+    ///
+    /// Specified, for each step shape and repeatedly (the sender picks among
+    /// ready branches at random):
+    /// - a refusal that arrives while the sender is inside a batch, held
+    ///   there by backpressure, is written only after the whole batch;
+    /// - a refusal and a batch that are both waiting when the sender looks
+    ///   again (both queued while it was held inside an earlier batch) are
+    ///   written in either order, but the refusal never inside the batch;
+    /// - each event is still its own data frame, in the step's order.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refusal_never_splits_a_step_on_the_viewer_stream() {
+        let mut harness = Harness::start().await;
+        // Two events, so they hold the sender with the queue empty.
+        let filler = [text("filler one"), text("filler two")];
+        for shape in shapes() {
+            for trial in 0..TRIALS {
+                harness.publish_and_hold(&shape).await;
+                harness
+                    .refusals
+                    .try_send("mid-batch".to_string())
+                    .expect("room for a refusal");
+                let mut expected = shape.clone();
+                expected.push(warning("mid-batch"));
+                assert_eq!(
+                    harness.read_events(expected.len()).await,
+                    expected,
+                    "trial {trial}: a refusal waiting mid-batch follows the whole batch"
+                );
+
+                harness.publish_and_hold(&filler).await;
+                harness
+                    .refusals
+                    .try_send("alongside".to_string())
+                    .expect("room for a refusal");
+                harness
+                    .batches
+                    .send(DirectEventBatch::from(shape.as_slice()))
+                    .expect("the sender is subscribed");
+                assert_eq!(
+                    harness.read_events(filler.len()).await,
+                    filler,
+                    "trial {trial}: the filler batch goes out first, whole"
+                );
+                let events = harness.read_events(shape.len() + 1).await;
+                let refusal = events
+                    .iter()
+                    .position(|event| *event == warning("alongside"))
+                    .unwrap_or_else(|| panic!("trial {trial}: the refusal is shown: {events:?}"));
+                let mut batch = events.clone();
+                batch.remove(refusal);
+                assert_eq!(
+                    batch, shape,
+                    "trial {trial}: the batch arrives in order: {events:?}"
+                );
+                assert!(
+                    refusal == 0 || refusal == shape.len(),
+                    "trial {trial}: a refusal sent with a batch lands outside it: {events:?}"
+                );
+            }
+        }
+    }
+
+    /// Why: writing a whole batch must not make teardown wait for a viewer
+    /// that stopped reading; a takeover or detach ends the sender while it
+    /// is held mid-batch, and the attachments lock is held while it waits
+    /// for that (`DirectSender` docs).
+    ///
+    /// Specified: a sender held by backpressure inside a batch ends
+    /// promptly when shutdown is requested, while the test still reads
+    /// nothing. (Whether it writes the rest afterwards is not a question:
+    /// the full one-frame queue leaves it no room to.)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_interrupts_a_sender_held_mid_batch() {
+        let mut harness = Harness::start().await;
+        harness.publish_and_hold(&shapes().swap_remove(1)).await;
+        harness.shutdown.send(true).expect("the sender listens");
+        let task = &mut harness.task;
+        tokio::time::timeout(WAIT, task)
+            .await
+            .expect("the sender ends promptly")
+            .expect("the sender does not panic");
     }
 }

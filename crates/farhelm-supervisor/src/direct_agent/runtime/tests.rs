@@ -1599,7 +1599,7 @@ fn listed(core: &Core) -> SessionStatus {
 /// Whether `viewer` was ended (its channel closed) once what it had queued
 /// is read; panics on anything else a viewer could see, so a test states
 /// which it expects.
-fn viewer_ended(viewer: &mut broadcast::Receiver<DirectAgentOutput>) -> bool {
+fn viewer_ended(viewer: &mut broadcast::Receiver<DirectEventBatch>) -> bool {
     loop {
         match viewer.try_recv() {
             Ok(_) => continue,
@@ -1677,6 +1677,56 @@ fn a_discard_refreshes_the_queue_and_keeps_the_question() {
     assert!(!core.take_urgent());
     sync_viewers(&mut state);
     assert!(!viewer_ended(&mut replacement), "ordinary refusal");
+}
+
+/// Why: a viewer sees a step's events together only because the runtime
+/// publishes each step whole, as one [`DirectEventBatch`]. The viewer
+/// sender's own tests feed it batches they build, so they cannot catch a
+/// runtime that splits a step across publishes, which would let a viewer's
+/// refusal warning land between a prompt and its turn again (R-6A50T;
+/// `trailing-startup-prompt-order` in `TRIAGE_OUTCOMES_ARCHIVE.md`).
+///
+/// Specified: a prompt sent to an idle session reaches a viewer attached
+/// before it as exactly one batch, in which the prompt's `UserPrompt` is
+/// directly followed by its `TurnStarted`.
+#[test]
+fn a_prompt_and_its_turn_start_reach_a_viewer_in_one_batch() {
+    let mut state = shared_with_history();
+    let mut viewer = state.viewers.subscribe();
+    state
+        .core
+        .as_mut()
+        .expect("core")
+        .on_input(
+            DirectAgentInput::SendPrompt {
+                text: "next".to_string(),
+                attachments: Vec::new(),
+            },
+            10,
+        )
+        .expect("an idle session takes the prompt");
+    sync_viewers(&mut state);
+    let batch = viewer.try_recv().expect("the step was published");
+    assert!(
+        matches!(
+            viewer.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ),
+        "the step is one batch"
+    );
+    let sent = batch
+        .iter()
+        .position(
+            |event| matches!(event, DirectAgentOutput::UserPrompt { text, .. } if text == "next"),
+        )
+        .unwrap_or_else(|| panic!("the prompt is in the batch: {batch:?}"));
+    assert!(
+        matches!(
+            batch.get(sent + 1),
+            Some(DirectAgentOutput::TurnStarted { .. })
+        ),
+        "its turn starts right after it: {batch:?}"
+    );
 }
 
 /// The first `/clear` after [`idle_with_history`] has request ID 3.
@@ -2340,13 +2390,14 @@ fn phase_changes(events: &[DirectAgentOutput]) -> Vec<DirectAgentPhase> {
         .collect()
 }
 
-/// Everything `viewer` has queued, without waiting; panics if it was ended
-/// or fell behind, so a test reads only a viewer that stayed attached.
-fn drain(viewer: &mut broadcast::Receiver<DirectAgentOutput>) -> Vec<DirectAgentOutput> {
+/// Everything `viewer` has queued, without waiting, its batches flattened
+/// in order; panics if it was ended or fell behind, so a test reads only a
+/// viewer that stayed attached.
+fn drain(viewer: &mut broadcast::Receiver<DirectEventBatch>) -> Vec<DirectAgentOutput> {
     let mut events = Vec::new();
     loop {
         match viewer.try_recv() {
-            Ok(event) => events.push(event),
+            Ok(batch) => events.extend(batch.iter().cloned()),
             Err(broadcast::error::TryRecvError::Empty) => return events,
             Err(other) => panic!("the viewer did not stay attached: {other:?}"),
         }
@@ -2904,17 +2955,19 @@ pub(crate) fn transcript_of(snapshot: &DirectAgentOutput) -> Vec<DirectAgentOutp
     }
 }
 
-/// Collect live events until one satisfies `last`.
+/// Collect live events until one satisfies `last`, through the end of the
+/// batch that holds it: a batch is never split, so events of the same step
+/// after the closing one come along rather than being lost.
 async fn events_until(
-    receiver: &mut broadcast::Receiver<DirectAgentOutput>,
+    receiver: &mut broadcast::Receiver<DirectEventBatch>,
     last: impl Fn(&DirectAgentOutput) -> bool,
 ) -> Vec<DirectAgentOutput> {
     let mut events = Vec::new();
     tokio::time::timeout(WAIT, async {
         loop {
-            let event = receiver.recv().await.expect("live events");
-            let done = last(&event);
-            events.push(event);
+            let batch = receiver.recv().await.expect("live events");
+            let done = batch.iter().any(&last);
+            events.extend(batch.iter().cloned());
             if done {
                 return;
             }
@@ -3585,7 +3638,7 @@ async fn take_over_and_read_stored_driver(socket: &std::path::Path) -> serde_jso
 /// it adopts its host again (R-05KGH): only after that does a Connected
 /// status describe the new core rather than the one the lost connection
 /// left.
-async fn until_readopted(live: &mut broadcast::Receiver<DirectAgentOutput>) {
+async fn until_readopted(live: &mut broadcast::Receiver<DirectEventBatch>) {
     let ended = tokio::time::timeout(WAIT, async {
         loop {
             match live.recv().await {

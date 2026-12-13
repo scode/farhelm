@@ -173,9 +173,30 @@ const CLOSED_OUTPUT_GRACE_MS: u64 = 5_000;
 const RECONNECT_FIRST: Duration = Duration::from_millis(200);
 const RECONNECT_MAX: Duration = Duration::from_secs(10);
 
-/// Live events a viewer may fall behind by before it is ended (and
-/// attaches again from a fresh snapshot).
+/// Live batches a viewer may fall behind by before it is ended (and
+/// attaches again from a fresh snapshot). A batch holds one or more whole
+/// steps' events ([`DirectEventBatch`]), so this bounds publishes, not
+/// events: a viewer that still reads, slowly, can hold back more events
+/// than this before it is ended when the batches are large. A viewer that
+/// stopped reading is still ended after this many publishes, and what it
+/// holds back is still bounded, by publishes times their size.
 const VIEWER_BACKLOG: usize = 4096;
+
+/// The events of one or more whole synchronous runtime steps, as viewers
+/// receive them: together, in order, and shared rather than copied per
+/// viewer. Every step runs under the state lock and is published from it
+/// later, so a batch can hold several steps that ran before one publish,
+/// but never part of one.
+///
+/// A step's events form one unit on the viewer stream. A prompt's
+/// `UserPrompt` is directly followed by its `TurnStarted` (R-6A50T), and a
+/// startup step's prompts come ahead of the deferred `PhaseChanged`. Sent
+/// one at a time, a viewer's own refusal warning could land between them
+/// (`service::direct_stream`), and the desktop app would then read a held
+/// startup prompt as still waiting. A batch lets the sender write a whole
+/// step before it looks at anything else. It changes nothing on the wire:
+/// each event is still its own data frame.
+pub(crate) type DirectEventBatch = Arc<[DirectAgentOutput]>;
 
 // ---- The core ------------------------------------------------------------------
 
@@ -1788,7 +1809,7 @@ struct Shared {
 
 struct SharedState {
     core: Option<Core>,
-    viewers: broadcast::Sender<DirectAgentOutput>,
+    viewers: broadcast::Sender<DirectEventBatch>,
     closed: bool,
     /// Whether the host has accepted a checkpoint this runtime took. Every
     /// such checkpoint was taken from a core this runtime adopted, so once
@@ -1981,13 +2002,14 @@ impl DirectAgentHandle {
         self.shared.status.subscribe()
     }
 
-    /// A viewer's catch-up snapshot and the live events after it. The
-    /// receiver closes on re-adoption, transcript replacement, a `/clear`
-    /// discarding queued prompts or runtime closure. Reattach for the
-    /// current transcript and queue (R-ZE9PQ).
+    /// A viewer's catch-up snapshot and the live events after it, in
+    /// batches of whole runtime steps ([`DirectEventBatch`]). The receiver closes
+    /// on re-adoption, transcript replacement, a `/clear` discarding queued
+    /// prompts or runtime closure. Reattach for the current transcript and
+    /// queue (R-ZE9PQ).
     pub(crate) fn attach(
         &self,
-    ) -> Result<(DirectAgentOutput, broadcast::Receiver<DirectAgentOutput>), NotServing> {
+    ) -> Result<(DirectAgentOutput, broadcast::Receiver<DirectEventBatch>), NotServing> {
         let mut guard = self.shared.state.lock().expect("direct agent state lock");
         let state = &mut *guard;
         if state.closed {
@@ -2098,10 +2120,15 @@ impl DirectAgentHandle {
     }
 }
 
-/// Send the core's fresh events to viewers.
-fn publish(core: &mut Core, viewers: &broadcast::Sender<DirectAgentOutput>) {
-    for event in core.take_fresh() {
-        let _ = viewers.send(event);
+/// Send the core's fresh events to viewers, as one batch: everything since
+/// the last publish is whole steps' output, which a viewer's sender writes
+/// without interleaving anything of its own ([`DirectEventBatch`]). An
+/// empty batch is not sent, so the backlog counts only batches that carry
+/// events.
+fn publish(core: &mut Core, viewers: &broadcast::Sender<DirectEventBatch>) {
+    let fresh = core.take_fresh();
+    if !fresh.is_empty() {
+        let _ = viewers.send(DirectEventBatch::from(fresh));
     }
 }
 

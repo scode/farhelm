@@ -51576,3 +51576,35 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   ([#5350](https://github.com/scode/farhelm/pull/5350/changes)), which replaced the fixed 64-message `INTENT_HEADROOM`
   reserve with a per-step worst-case budget check pinned by its own tests; closed and dropped from
   `plans/queue/direct-agent-test-gaps.md` at landed-plan review on 2026-12-13.
+
+## trailing-startup-prompt-order.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (`04a8d5a68`). `crates/farhelm-proto/src/direct_agent/CONTRACT.md` `R-6A50T` states: "A
+  prompt's `UserPrompt` comes when the prompt goes to the agent, directly followed by its turn's `TurnStarted`, with no
+  event between them". `crates/farhelm-supervisor/src/direct_agent/acp.rs:1597-1601` emits `UserPrompt` and
+  `TurnStarted` sequentially into `out.event`, and `runtime.rs:1879-1883` (`publish`) sends each event individually onto
+  the broadcast channel. In `crates/farhelm-supervisor/src/service/direct_stream.rs:138-163`, `DirectSender::stream`
+  runs an unbiased `tokio::select!` between `self.events.recv()` and `self.refusals.recv()` on every single message. A
+  viewer refusal enqueued by `DirectInput::send` (`direct_stream.rs:241-250`, e.g., `/clear` or a refused setting right
+  after a prompt) can therefore be delivered as `Notice { kind: Warning }` between `UserPrompt` and `TurnStarted`. In
+  the desktop app, `transcript.rs:354, 382-384, 477-479` clears `settling` on any intervening event (so a startup held
+  prompt fails to settle, leaving `held` non-empty and `can_send` blocked until reconnect), and `view.rs:1121-1122`
+  consumes `cancel_on_start` on any intervening output (as required by `R-DBDAA`). During ready phase, ordinary desktop
+  input (prompt followed by `/clear`) reaches the interleaving; during startup, desktop refuses built-ins locally
+  (`view.rs:2062-2064`), so the startup stall/lost-interrupt consequence requires a rarer startup refusal (e.g.,
+  answering a startup permission after exit or another client). Not covered by `plans/queue/queued-prompt-delivery.md`,
+  `BUGS.md`, or `review_feedback_queue/FILTER.md`. Not `clearly_settled` because there are multiple reasonable fix
+  shapes (publishing per-step batches or atomic prompt+turn pairs from the runtime vs. relaxing `R-6A50T`/`R-DBDAA` to
+  ignore per-viewer warning notices).
+- Decision: Accepted Q2 per-item recommendation (`fix code`: Delivering each runtime step's events as a unit in the
+  supervisor forwarder is a small, clean fix that directly upholds the existing wire contract without complicating the
+  desktop client.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Keep per-viewer refusal warnings from being inserted between a prompt's `UserPrompt` and its
+  `TurnStarted` in `crates/farhelm-supervisor/src/service/direct_stream.rs` (for example by delivering each runtime
+  step's fresh events as one atomic unit to `DirectSender` so `refusals` is only selected between steps). Add a
+  regression test exercising simultaneous buffered `UserPrompt`/`TurnStarted` and a pending refusal. Preserve `R-6A50T`
+  and `R-1RGP7`. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
+  explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `utlukvtvvqnxpwpwqrnwzpyxsomnmnmp`, bookmark
+  `plan/acp-viewer-step-order/01-batch-viewer-steps`, [#5363](https://github.com/scode/farhelm/pull/5363/changes).

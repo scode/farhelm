@@ -237,16 +237,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
-- **Keep ACP prompt echo and turn-start adjacent on the viewer stream.** The supervisor's ACP driver emits `UserPrompt`
-  and `TurnStarted` back-to-back in one synchronous step (`R-6A50T`), but the viewer forwarder
-  (`crates/farhelm-supervisor/src/service/direct_stream.rs`, `DirectSender::stream`) runs an unbiased `tokio::select!`
-  between the runtime event broadcast and per-viewer refusal warnings on every single message. A waiting refusal warning
-  can slip between `UserPrompt` and `TurnStarted`, which makes the desktop app discard an early startup Escape/Ctrl+C
-  and can leave a held startup prompt stuck showing as waiting. Bundle each synchronous step's events (or each
-  `UserPrompt` + `TurnStarted` pair) so the forwarder sends them together before polling refusals. Also tracked in
-  `review_feedback_queue/trailing-startup-prompt-order.md` (remove that queue item in the same change). Plan:
-  `plans/queue/acp-viewer-step-order.md`.
-
 - **Unclickable file path in an agent reply.** Fix whatever is causing a file path like
   `~/.local/share/videos/projects/demo/revisions/004/demo.mp4` on a line of its own to not be clickable. Plan:
   `plans/queue/reply-file-path-links.md`.
