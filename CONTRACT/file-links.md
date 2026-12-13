@@ -90,8 +90,8 @@ of them can break it. Program hyperlinks and web addresses are in the terminal-l
 - R-6NG78: Any file the session's account can read is in reach, within existing shell authority; the hover discloses the
   agent-provided target before an explicit click.
 - R-MCW64: Only the helm can ask the supervisor for file reads.
-- R-XH6XQ: Clicking a disclosed terminal file path (what counts as a click: R-M5XPE) transfers that file from the
-  session's host; the click authorizes the transfer, including for agent-controlled files.
+- R-XH6XQ: Clicking a disclosed downloadable terminal file path (what counts as a click: R-M5XPE) transfers that file
+  from the session's host; the click authorizes the transfer, including for agent-controlled files.
 - R-TYWK4: Only an explicit Cmd-click (Ctrl-click off macOS) in the desktop app opens a completed save with the default
   app; a plain click never does.
 - R-E25N5: The helm opens a saved file only when its final extension (ASCII case-insensitive) is on the shared list and
@@ -166,13 +166,14 @@ either half when all of these hold:
 
 - the head row ends in an unclosed path-like token with no trailing sentence or label punctuation or `:line` location
   (padding after it is ignored);
-- the next row starts with its continuation (indentation is ignored), which does not begin a new `~/` path root or a
-  repeated decorative divider line;
+- the next row starts with its continuation (indentation is ignored), which does not begin a new `~/` path root, a
+  repeated decorative divider line, or `,`, `;`, `!`, `?` or `:`;
 - that continuation would not fit in the head row's remaining columns after allowing up to four columns for a TUI's
   right margin;
 - both the head's final token and the joined token meet the ordinary path rules, so a plain word cannot donate a head.
 
-The exception covers one isolated pair of rows, not chains of hard breaks. Ordinary terminal wraps still join as before.
+The exception covers one isolated pair of rows, not chains of hard breaks; soft-wrapped rows never take part. Ordinary
+terminal wraps still join as before.
 
 enforced_by:
 test:crates/gui/farhelm-grid-model/tests/paths.rs::a_path_cut_near_the_right_edge_joins_through_a_soft_wrap_and_a_program_break,
@@ -448,9 +449,10 @@ review
 
 ### R-XH6XQ: The click authorizes the transfer
 
-Beyond R-F53V8 (the hover shows host, resolved path and size before a click can download): clicking a disclosed file
-path transfers that file from the session's host to the user's machine. Any file the session's Unix account can read is
-in reach. The click authorizes this transfer across the host boundary, including for agent-controlled files.
+Beyond R-F53V8 (the hover shows host, resolved path and size before a click can download): clicking a disclosed
+downloadable file path transfers that file from the session's host to the user's machine. Any file the session's Unix
+account can read is in reach. The click authorizes this transfer across the host boundary, including for
+agent-controlled files.
 
 enforced_by: test:crates/farhelm/tests/e2e/file_downloads.rs::stat_and_credit_paced_download_use_the_session_host,
 review

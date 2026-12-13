@@ -208,6 +208,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   supervisor-nonresponse examples were written not to narrow the acceptance; source: P0676.1, P0676.2, P0592.1, I0015.1
 - 2026-10-20 (R-NVVVC, R-7NVTN): confirmed cleanup on quit as the default fix for leftovers, with start-up sweeps, crash
   sweeps and inter-process locking only by approval; source: I0017.1, I0017.2, I0017.3
+- 2026-12-13 (R-JZ3D1): added the agent records tool and the plans tooling to the list of development tooling covered by
+  the single-user-machine allowance, matching how both already operate; source: maintainer review of the
+  `records-tool-fixes` plan
+- 2026-12-13 (R-3BX7G): widened the supervisor-wire manual read list to include the helm's sessions CONTRACT and the
+  desktop app's direct-agent CONTRACT and INTERNALS for direct-agent stream changes, matching the automatic routing in
+  `CONTRACT/index.md`; source: maintainer review of the `acp-viewer-step-order` plan
 
 ## Durability and upgrades
 
@@ -966,6 +972,10 @@ retired: R-M5WZD
   size as a fourth tier. Such a file had shown nothing on hover, the same as a missing one, so a path to a file that
   existed looked broken. R-FAC96 and R-FAJVX were qualified to downloadable files to match, without changing their
   meaning; source: planning questions of the `reply-file-path-links` plan (#5358)
+- 2026-12-13 (R-1TGWM, R-XH6XQ): added the two pre-existing cut-path exclusions already enforced in code (soft-wrapped
+  rows never take part, and a next row starting with `,`, `;`, `!`, `?` or `:` is never a continuation) to R-1TGWM, and
+  qualified R-XH6XQ to downloadable disclosed file paths to match R-F53V8's non-clickable over-limit card; source:
+  maintainer review of the `reply-file-path-links` plan
 
 ## Notifications and alerts
 

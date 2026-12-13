@@ -339,12 +339,13 @@ enforced_by: review
 
 ### R-JZ3D1: Development tooling assumes a single-user machine
 
-Development tooling is the test harnesses, the capture and recording scripts, deflake and the docs preview. It need not
-defend against hostile other local accounts: a secret in a process's arguments, an X display without authentication, or
-a race with another account's symlink are accepted. Within one run, tooling may signal a process number it recorded
-earlier in that run without rechecking it; keeping a number across runs (a daemon's process-number file, for example) is
-not accepted. Tooling may recognise its own files and processes by naming convention, such as a run's private path in a
-command line or the demo recorder's still-image names, and may act on whatever matches.
+Development tooling is the test harnesses, the capture and recording scripts, deflake, the docs preview, the agent
+records tool and the plans tooling. It need not defend against hostile other local accounts: a secret in a process's
+arguments, an X display without authentication, or a race with another account's symlink are accepted. Within one run,
+tooling may signal a process number it recorded earlier in that run without rechecking it; keeping a number across runs
+(a daemon's process-number file, for example) is not accepted. Tooling may recognise its own files and processes by
+naming convention, such as a run's private path in a command line or the demo recorder's still-image names, and may act
+on whatever matches.
 
 enforced_by: review
 
@@ -459,7 +460,9 @@ enforced_by: review
 ### R-3BX7G: Concern trigger: supervisor wire
 
 Read the CONTRACT of `crates/farhelm-proto` and of its grid, direct-agent and launch submodules, the agent-relay and
-agent-credentials shared contracts under `crates/`, and part `durability-and-upgrades`.
+agent-credentials shared contracts under `crates/`, and part `durability-and-upgrades`. For a change to the direct-agent
+stream, also read the CONTRACT of the helm's sessions module (`crates/farhelm-helm/src/sessions`) and the CONTRACT and
+INTERNALS of the desktop app's direct-agent module (`crates/gui/farhelm-gui/src/direct_agent`).
 
 Source: the module map's `[[trigger]]` entries, the concern-trigger layer of the spec-tree design the maintainer
 approved; no old spec unit. The automatic diff signals (paths, changed-line patterns) are in `CONTRACT/index.md`.
