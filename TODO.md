@@ -31,6 +31,16 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Plan decisions to revisit
 
+- **Revisit leaving hidden characters unescaped in a template's custom permission flags.** On 2026-12-13 the landing
+  monitor answered the `docs-and-comment-cleanup` plan's block on your behalf. The template editor shows a stored text
+  field holding invisible or direction-changing characters escaped and read-only, except the Custom approvals flags box,
+  which shows stored flags as typed, so a hidden character in a permission flag stays invisible; nothing refuses one at
+  save. The monitor chose to make R-FFS9P state that exception and leave the editor unchanged in this documentation
+  plan. The alternative was closing the gap in the same plan: escape stored custom flags like the other fields and,
+  probably, refuse saving flags with such characters as R-MHSFN does for commands and session names. Doing that later as
+  its own change, with its own review and changelog entry, also takes the exception back out of R-FFS9P. Plan:
+  `plans/queue/docs-and-comment-cleanup.md`.
+
 - **Revisit shipping R-7NVTN's approved wording with its inexact policy date.** On 2026-12-13 the landing monitor
   answered the `spec-text-accuracy` plan's block on your behalf. R-7NVTN (no new start-up sweeps or cross-process locks
   without your approval for the case) now ships the wording you approved at planning: older mechanisms listed as
