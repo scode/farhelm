@@ -86,6 +86,19 @@ line-count threshold.
   only the agent-launch-and-mode dependency so it starts sooner, and let the landing monitor's careful rebase handle any
   file overlap Context: Right now this plan waits only on agent-launch-and-mode. It touches some of the same
   direct-agent runtime files as permission-request-integrity and clear-and-restart.
+- **Post-`permission-request-integrity` adjustments (maintainer review, 2026-12-13):** `permission-request-integrity`
+  (#5354–#5426) has now landed on `main` and introduced checkpoint format 3 (`FORMAT_V3`), tool-call ID validation on
+  restore, and `transcript::cut_to_fit` (which currently restores oversized `SessionMetaUpdated` and `PlanUpdated`
+  events whole until this plan bounds them). Accordingly:
+  1. PR 09's settled choice remains reusing the current checkpoint format (now **Format 3**) with no bump; if PR 09 ever
+     needs a new checkpoint format, bump to **Format 4 (`FORMAT_V4`)** while keeping formats 1, 2, and 3 readable with
+     their existing golden blobs untouched.
+  2. PR 09 drops the duplicate tool-call ID validation step in `AcpDriver::restore()` (already enforced on `main` by
+     `permission-request-integrity`) while keeping the rest of `[g13/f7]` (`next_id`/`next_turn`/`next_permission`
+     overflow guards and `unhandled`/`requests`/`startup` string bounds).
+  3. When PR 07 bounds `SessionMetaUpdated` and `PlanUpdated` in `fit_event()`, it must also return `true` for both in
+     `crates/farhelm-supervisor/src/direct_agent/transcript.rs::cut_to_fit` so `checkpoint::restore_events` holds both
+     to `MAX_EVENT_BYTES` on restore (and update the matching supervisor checkpoint rule and restore test).
 
 ### Settled triage outcomes (verbatim from `TRIAGE_OUTCOMES.md`)
 
@@ -542,7 +555,7 @@ should extract and reuse `transcript::snapshot()`'s existing meta/plan trimming 
 `rebuild()` overwrites both from `DirectAgentSnapshot`) to eliminate redundant transcript bloat and `/clear` notice
 displacement at the root; (3) PR 05 and PR 06 should share a `clear_core_and_viewers` helper and `attach()` link gate
 while keeping `status.core` clearing specific to `Ended::Unusable`; and (4) PR 09 can likely avoid a permanent
-`FORMAT_V3` checkpoint bump by reusing Format 2 `StartupStep::Carry` in `Phase::Configuring` (flagged as a close
+`FORMAT_V4` checkpoint bump by reusing current Format 3 `StartupStep::Carry` in `Phase::Configuring` (flagged as a close
 reuse-vs-duplication call alongside adding `permission-request-integrity.md` and `clear-and-restart.md` to queue
 dependencies).
 
@@ -575,20 +588,23 @@ expanding `NotServing`. PR 07: In `transcript.rs`, extract shared `trim_meta` / 
 `Transcript::push`'s skip guard (live-only via `Core::fresh`, since `DirectAgentSnapshot` carries authoritative
 `meta`/`plan` and GUI `Transcript::rebuild` overwrites both, preventing metadata from crowding out `/clear` discard
 counts and warnings); extend `fit_event()`/`shrink_body()` to trim `ToolCall*` `locations` and `ToolBody::Diff` paths;
-preserve untrimmed `PermissionRequested` up to `MAX_PENDING_PERMISSION_BYTES` in `checkpoint::restore_events`. PR 08: In
+preserve untrimmed `PermissionRequested` up to `MAX_PENDING_PERMISSION_BYTES` in `checkpoint::restore_events`, and mark
+`SessionMetaUpdated` and `PlanUpdated` as `true` in `transcript::cut_to_fit` so `checkpoint::restore_events` enforces
+`MAX_EVENT_BYTES` on both once bounded (updating the supervisor checkpoint restore rule and test). PR 08: In
 `acp.rs::on_undelivered`, add `Phase::Initializing | Phase::Opening | Phase::Configuring => self.fail(...)` (no new
 `OutboundKind` or checkpoint bump; clarify `R-650Q4` / `R-N0Z5E` if needed). PR 09: In `acp.rs`, defer `plan.effort`
-after `SetConfig(model)` (reusing Format 2 `StartupStep::Carry` in `Phase::Configuring` unless `FORMAT_V3` is chosen);
-validate `result.session_id` in `opened()` and `state.session_id` in `restore()` with non-empty + `fits_agent_id` (not
-`adapter.accepts_conversation`, preserving `restart_carry`'s unrecordable-ID handling); guard
-`next_id`/`next_turn`/`next_permission` overflow, validate `open_tools` via
-`DirectAgentOutput::ToolCallFinished::validate()`, and bound `unhandled`/`requests`/`startup` strings in `restore()`;
-add one small `null_as_default` serde deserializer for ACP wire structs (`acp.rs:476-556`) and `!error.is_null()` in
-`on_line()`. PR 10: In `runtime.rs`, guard `settle_closed_output` and `closed_output_grace_left` on
-`matches!(self.driver.phase(), DriverPhase::Failed(_))`, and when `self.exit.is_some()` in `Core::on_output`,
-`on_stream_closed`, and `on_gap`, keep advancing `self.offset` and updating `self.stderr_tail` (without `CheckoutPrep`
-notices) while skipping stdout protocol/gap/notice handling; in `acp.rs::set_modes`, deduplicate `available_modes` by
-`id`, and in `transcript.rs::snapshot()` (or shared `trim_meta`), add `.truncate(1)` after `modes.retain(...)`.
+after `SetConfig(model)` (reusing current Format 3 `StartupStep::Carry` in `Phase::Configuring` unless `FORMAT_V4` is
+chosen); validate `result.session_id` in `opened()` and `state.session_id` in `restore()` with non-empty +
+`fits_agent_id` (not `adapter.accepts_conversation`, preserving `restart_carry`'s unrecordable-ID handling); guard
+`next_id`/`next_turn`/`next_permission` overflow and bound `unhandled`/`requests`/`startup` strings in `restore()`
+(tool-call ID validation on restore was already landed by `permission-request-integrity`, so confirm it remains intact
+instead of duplicating it); add one small `null_as_default` serde deserializer for ACP wire structs (`acp.rs:476-556`)
+and `!error.is_null()` in `on_line()`. PR 10: In `runtime.rs`, guard `settle_closed_output` and
+`closed_output_grace_left` on `matches!(self.driver.phase(), DriverPhase::Failed(_))`, and when `self.exit.is_some()` in
+`Core::on_output`, `on_stream_closed`, and `on_gap`, keep advancing `self.offset` and updating `self.stderr_tail`
+(without `CheckoutPrep` notices) while skipping stdout protocol/gap/notice handling; in `acp.rs::set_modes`, deduplicate
+`available_modes` by `id`, and in `transcript.rs::snapshot()` (or shared `trim_meta`), add `.truncate(1)` after
+`modes.retain(...)`.
 
 ## Scope reassessment
 
@@ -1042,10 +1058,11 @@ maintainer-approved below was approved verbatim by the maintainer on 2026-12-13.
 
 - **Approved / planned new text:**
 
-  > (Only if PR 09 adds a new persisted StartupStep variant) Format 3 is what this build writes, adding the deferred
-  > launch-config startup step beside formats 1 and 2; formats 1 and 2 remain read and adopted with their existing
-  > golden blobs untouched, a blob under a format 1 or 2 header carrying a newer variant is refused as unreadable
-  > (R-HADPJ), and format 3 adds its own golden fixtures beside them.
+  > (Only if PR 09 adds a new persisted StartupStep variant; `permission-request-integrity` already took Format 3)
+  > Format 4 is what this build writes, adding the deferred launch-config startup step beside formats 1, 2, and 3;
+  > formats 1, 2, and 3 remain read and adopted with their existing golden blobs untouched, a blob under a format 1, 2,
+  > or 3 header carrying a newer variant is refused as unreadable (R-HADPJ), and format 4 adds its own golden fixtures
+  > beside them.
 
 ### Planning spec-compliance findings carried into execution
 
@@ -1070,10 +1087,15 @@ maintainer-approved below was approved verbatim by the maintainer on 2026-12-13.
 - PR 08: add explicit spec-edit steps updating R-650Q4 and R-N0Z5E
   (crates/farhelm-supervisor/src/direct_agent/CONTRACT.md) to document startup failure on broken stdin (while keeping
   user Stop during startup as Exited).
-- PR 09: if deferring plan.effort introduces a new persisted StartupStep variant, bump checkpoint format to 3, keep
-  formats 1 and 2 readable with untouched golden blobs, reject format-3 values under format 1/2 headers, add format-3
-  golden fixtures and [[owns]] claims, update R-AE47K (crates/farhelm-supervisor/src/direct_agent/CONTRACT.md), and
-  record the format change in spec-lore/crates/farhelm-supervisor/src/direct_agent/HISTORY.md.
+- PR 07: once `SessionMetaUpdated` and `PlanUpdated` are bounded in `fit_event()`, add both to `transcript::cut_to_fit`
+  so `checkpoint::restore_events` holds them to `MAX_EVENT_BYTES` on restore, and update the matching supervisor
+  checkpoint restore rule and test.
+- PR 09: drop the duplicate tool-call ID validation step in `AcpDriver::restore()` (already landed by
+  `permission-request-integrity`). If deferring `plan.effort` introduces a new persisted `StartupStep` variant, bump
+  checkpoint format to 4 (format 3 is already in use on `main`), keep formats 1, 2, and 3 readable with untouched golden
+  blobs, reject format-4 values under format 1/2/3 headers, add format-4 golden fixtures and `[[owns]]` claims, update
+  `R-AE47K` (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`), and record the format change in
+  `spec-lore/crates/farhelm-supervisor/src/direct_agent/HISTORY.md`.
 
 ### Concern checklist answers
 
@@ -1086,29 +1108,30 @@ maintainer-approved below was approved verbatim by the maintainer on 2026-12-13.
   terminal-host binaries/protocols themselves are unchanged). PR 03 drains the host journal through info.end and Exited
   when info.child_exit.is_some() (R-00SKY, R-BEYC2, R-W8GJX) before going live; PR 01/07/09 harden checkpoint restore
   and bounds (R-7ZG3F, R-44FSA); if PR 09 introduces a new persisted StartupStep variant, it must bump the checkpoint
-  format to v3, keep formats 1 and 2 readable forever (R-AE47K), and add v3 golden fixtures plus manifest [[owns]]
+  format to v4, keep formats 1, 2, and 3 readable forever (R-AE47K), and add v4 golden fixtures plus manifest [[owns]]
   claims. Already caught by agent-host-wire and running-sessions triggers.
 - **R-RDJKN (release site and web):** No. None of the 10 PRs touches update checks, notices, announcements, feedback
   endpoints, or fetches from get.farhelm.io / farhelm.io.
 - **R-ZM4W8 (persisted state):** Yes (in-memory agent-host checkpoints surviving supervisor restarts/upgrades; SQLite
   schemas and state-directory layout are unchanged). PR 01/07/09 tighten checkpoint restore and size invariants, PR 08
-  preserves checkpoint format compatibility, and PR 09 bumps to format 3 with v1/v2 backward readability and golden
+  preserves checkpoint format compatibility, and PR 09 bumps to format 4 with v1/v2/v3 backward readability and golden
   fixtures only if adding a persisted step variant. Already caught by checkpoint.rs routing and running-sessions
   trigger.
-- **R-QMPWJ (running sessions):** Yes (running agent hosts started by older builds hold format-1/format-2 checkpoints
-  adopted by this build). PR 01 clamps restored Phase::Failed detail; PR 09's AcpDriver::restore() hardening
-  (session_id, counter overflow, open_tools IDs, string bounds) must continue to decode every valid format-1 and
-  format-2 checkpoint written by older builds (keeping session_id: None valid in pre-open phases and all v1/v2 golden
-  fixtures passing). Already caught by running-sessions trigger.
+- **R-QMPWJ (running sessions):** Yes (running agent hosts started by older builds hold format-1/format-2/format-3
+  checkpoints adopted by this build). PR 01 clamps restored Phase::Failed detail; PR 09's AcpDriver::restore() hardening
+  (session_id, counter overflow, string bounds; tool-call ID validation already landed in permission-request-integrity)
+  must continue to decode every valid format-1, format-2, and format-3 checkpoint written by older builds (keeping
+  session_id: None valid in pre-open phases and all v1/v2/v3 golden fixtures passing). Already caught by
+  running-sessions trigger.
 - **R-C5698 (installer and updater layout):** No. None of the 10 PRs changes installer, updater, Mac bundle, uninstall,
   or release publishing layout.
 - **Path-independent: older/newer component wire, protocol, persisted format, defaults, or snapshot fixtures:** Yes.
-  Agent-host checkpoint restore hardening (PR 01, PR 09) and optional checkpoint format 3 + golden fixtures if PR 09
+  Agent-host checkpoint restore hardening (PR 01, PR 09) and optional checkpoint format 4 + golden fixtures if PR 09
   adds a persisted StartupStep variant; no helm-supervisor wire protocol bump or DB schema change.
 - **Path-independent: what survives a restart or what a running session needs after an update:** Yes. PR 03 finishes
   journal catch-up on supervisor restart/reconnect before going live; PR 04 prevents pre-begin buffer overflow on
-  restart mid-prep from failing startup; PR 09 keeps format-1/format-2 checkpoints from running sessions readable across
-  supervisor upgrades.
+  restart mid-prep from failing startup; PR 09 keeps format-1/format-2/format-3 checkpoints from running sessions
+  readable across supervisor upgrades.
 - **Path-independent: installer/updater layout, Mac bundle, or release site:** No. Touches no installer, updater, Mac
   bundle, or release site layout.
 - **Path-independent: CLI surface agents are taught or what an agent sees in its terminal:** No. No CLI commands, flags,
