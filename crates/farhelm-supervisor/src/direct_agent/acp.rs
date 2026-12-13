@@ -2308,6 +2308,27 @@ impl AcpDriver {
         }
     }
 
+    /// Skip a line of the agent's output that is not a protocol message
+    /// (R-GB1W8): the first [`NOISE_NOTICES`] such lines of a run each
+    /// become a warning quoting it, so a stray banner is visible without a
+    /// chatty agent flooding the transcript. A blank line is skipped
+    /// silently.
+    fn noise(&mut self, line: &[u8], out: &mut Effects) {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            return;
+        }
+        self.state.noise_lines = self.state.noise_lines.saturating_add(1);
+        if self.state.noise_lines <= NOISE_NOTICES {
+            out.notice(
+                NoticeKind::Warning,
+                format!(
+                    "ignored a line of the agent's output that is not a protocol message: {}",
+                    clamp_text(&String::from_utf8_lossy(line), 240)
+                ),
+            );
+        }
+    }
+
     /// Show `kind` as an unhandled update, once per kind per run.
     fn unhandled(&mut self, kind: &str, out: &mut Effects) {
         let kind = clamp_text(kind, 128);
@@ -2411,19 +2432,7 @@ impl DirectAgentDriver for AcpDriver {
         let message = match serde_json::from_slice::<Value>(line) {
             Ok(Value::Object(message)) => message,
             _ => {
-                let blank = line.iter().all(u8::is_ascii_whitespace);
-                if !blank {
-                    self.state.noise_lines = self.state.noise_lines.saturating_add(1);
-                    if self.state.noise_lines <= NOISE_NOTICES {
-                        out.notice(
-                            NoticeKind::Warning,
-                            format!(
-                                "ignored a line of the agent's output that is not a protocol message: {}",
-                                clamp_text(&String::from_utf8_lossy(line), 240)
-                            ),
-                        );
-                    }
-                }
+                self.noise(line, out);
                 return;
             }
         };
@@ -2457,7 +2466,18 @@ impl DirectAgentDriver for AcpDriver {
                         .unwrap_or("an error without a message")
                         .to_string()),
                     (Some(result), None) => Ok(result.clone()),
-                    (None, None) => Ok(Value::Null),
+                    // JSON-RPC answers with a result or an error (an
+                    // explicit `"result": null` is a result). A line naming
+                    // a request id with neither is not an answer, whatever
+                    // the request: taken as success it would confirm a setup
+                    // step the agent never confirmed, Guarded's mode switch
+                    // among them (R-3CZP5). So it is skipped like any other
+                    // non-protocol line (R-GB1W8), and the request keeps
+                    // waiting for a real reply.
+                    (None, None) => {
+                        self.noise(line, out);
+                        return;
+                    }
                 };
                 self.on_response(id, result, plan, now_ms, out);
             }

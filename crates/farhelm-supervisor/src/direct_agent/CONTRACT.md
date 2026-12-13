@@ -198,7 +198,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   neither, it captures nothing new, an earlier capture is kept, and no Restart of that launch is offered; a conversation
   whose ID is over 128 bytes fails the start, and a saved run holding one takes no further work (detail).
 - R-GB1W8: An agent update this build does not handle shows once as a dim notice and is never fatal; an unhandled agent
-  request is refused (detail).
+  request is refused; output that is no protocol message, a reply with neither result nor error included, answers
+  nothing and is noticed a few times, then skipped (detail).
 - R-3CZP5: An unrestricted mode latches YOLO for the run, which a conversation clear keeps; a Guarded launch that cannot
   be guarded fails before its first turn, or before a cleared conversation's first (detail).
 - R-BWGME: A viewer's `/clear` on a ready run discards prompts still queued at the agent, even if a new conversation is
@@ -347,8 +348,10 @@ attached: every request is answered once, none twice, and output the journal tri
 (R-2G0T3). A checkpoint taken while the output waits stands where it stopped, so a runtime that adopts it reads on from
 the same line. An agent that stops reading for good leaves its output waiting; once its input closes (the agent ended,
 and nothing it started still holds its stdin), the host discards the waiting messages, each discarded message is
-reported lost (R-650Q4), and the rest of the output, the exit included, is read. After a flood that can be many
-warnings, and the transcript's bound may push older history out for them.
+reported lost (R-650Q4), and the rest of the output, the exit included, is read. Until then the agent's exit is not read
+either, so a session whose agent ended while something it started still holds its stdin keeps its last status (Running,
+say) until that input closes or Stop ends the process tree (accepted gap). After a flood that can be many warnings, and
+the transcript's bound may push older history out for them.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::input_is_refused_before_unwritten_messages_outgrow_a_checkpoint,
@@ -499,14 +502,19 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_initial_prompt_
 
 ### R-GB1W8: Unknown updates and requests
 
-Output on the protocol stream that is not a protocol message is noticed a few times and otherwise skipped. A request
-whose id is too long, or not a string or number, is dropped with a warning and no reply, which would copy it (R-PS4ZX);
-a permission request with an overlong option id or kind is answered cancelled, with a notice.
+Output on the protocol stream that is not a protocol message is noticed a few times and otherwise skipped. A reply
+naming a request id but carrying neither a result nor an error (a null result is a result) is such output: it answers
+nothing, so the request it names stays pending until a real reply comes, a setup step such as Guarded's mode switch
+(R-3CZP5) included. A request whose id is too long, or not a string or number, is dropped with a warning and no reply,
+which would copy it (R-PS4ZX); a permission request with an overlong option id or kind is answered cancelled, with a
+notice.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::updates_map_onto_the_stream_and_unknown_ones_show_once,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::noise_is_noticed_a_few_times_and_unknown_requests_are_refused,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::requests_with_unbounded_ids_are_refused
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::requests_with_unbounded_ids_are_refused,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_mode_reply_with_neither_result_nor_error_confirms_nothing_at_startup,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_mode_reply_with_neither_result_nor_error_confirms_nothing_after_a_clear
 
 ### R-3CZP5: The YOLO latch and Guarded
 
@@ -529,10 +537,11 @@ sent (R-JE2Q9), nor the launch's model and effort; every later prompt, permissio
 refused, and a permission request the agent makes is answered cancelled, so nothing the user does reaches the agent. A
 Restart of a Guarded session is held to the same. No latch is set, since the agent never works in that run. The agent's
 process stays, idle, with its host and transcript, until Stop, Restart, Replace or Delete ends it, as after any failed
-start. So does a Guarded launch whose agent reports a mode that does not ask while its model or effort are being set,
-even if it switches back before answering, and one resumed from a checkpoint with setup outstanding and no asking mode
-recorded. Only the opening reply says which mode a conversation opened in, never a mode a load replays before it. A
-switch seen while the launch is still being set up latches only once the run is ready; a failed start keeps no latch.
+start. So does a Guarded launch whose agent, once in an asking mode, reports a mode that does not ask before its setup
+finishes (Guarded's own switch, the model or the effort still being set), even if it switches back before answering, and
+one resumed from a checkpoint with setup outstanding and no asking mode recorded. Only the opening reply says which mode
+a conversation opened in, never a mode a load replays before it. A switch seen while the launch is still being set up
+latches only once the run is ready; a failed start keeps no latch.
 
 A conversation clear (R-BWGME) of a Guarded launch applies the asking mode to the new conversation before anything else
 is sent to it. When that fails the same way, the run fails the same way: nothing more reaches the agent, and the error

@@ -70,9 +70,6 @@ consequences.
   Direct-agent transcript trimming can evict a tool call still referenced by a pending permission request, stripping its
   diff, command, or path details from the ask bar while leaving it approvable.
 
-- [`trailing-clear-mode-reply.md`](trailing-clear-mode-reply.md) — A malformed mode reply can release queued prompts
-  without confirmation that Guarded mode took effect.
-
 - [`trailing-clear-reconnect-reverts.md`](trailing-clear-reconnect-reverts.md) — A reconnect with missing output can
   undo a successful clear and restore the previous conversation as the Restart target.
 

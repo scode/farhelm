@@ -33,7 +33,8 @@ desktop app even after you stop it; delete it first.
 Guarded mode caveat — When you start or restart a Guarded Antigravity (ACP) session or open a new conversation with
 `/clear`, Farhelm checks that the agent is in a mode that can ask for permission. If Farhelm can't confirm that mode
 or the agent reports leaving it during setup, Farhelm sends no prompts, even if the agent switches back. The error
-names the agent's mode when known and explains that a YOLO launch runs the agent in that mode.
+names the agent's mode when known and explains that a YOLO launch runs the agent in that mode. A malformed answer to
+the mode switch confirms nothing: Farhelm keeps prompts waiting until the agent really answers.
 
 Caveat: Restart of an Antigravity (ACP) session only ever continues its conversation. If the agent cannot resume or load
 it, the Restart fails with an error naming the conversation, keeps the transcript and opens no new conversation;

@@ -51531,3 +51531,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: Fixed as decided. Change `kumkwtrkmnnntsvvnlnrlvxputtqzkqz`, bookmark
   `plan/agent-launch-and-mode/05-observed-yolo`, [#5351](https://github.com/scode/farhelm/pull/5351/changes).
+
+## trailing-clear-mode-reply.md
+
+- Outcome: `fix code`.
+- Assessment: At Antigravity (ACP) startup or after /clear, an incomplete reply can release prompts before Guarded is
+  confirmed. Confirmed at startup and after a clear. The driver treats a matching ID without result or error as success.
+  Actual vendor occurrence is unverified. R-GB1W8 in crates/farhelm-supervisor/src/direct_agent/CONTRACT.md says “Output
+  on the protocol stream that is not a protocol message is noticed a few times and otherwise skipped.”
+- Decision: Recorded without asking under the clearly settled rule. The maintainer subsequently replaced the size gate
+  with a complexity gate.
+- Completion criteria: Skip the incomplete reply and leave the switch pending under R-3CZP5. Use existing warnings and
+  test both paths with a later valid reply. If execution reveals significant complexity the plan didn’t anticipate, use
+  `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: Fixed as decided. Change `nkqvlrqquynxlprnqtpklpklntkktoqq`, bookmark
+  `plan/agent-launch-and-mode/06-complete-mode-reply`, [#5352](https://github.com/scode/farhelm/pull/5352/changes).

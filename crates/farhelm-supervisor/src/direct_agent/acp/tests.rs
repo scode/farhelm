@@ -2302,6 +2302,118 @@ fn noise_is_noticed_a_few_times_and_unknown_requests_are_refused() {
     assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
 }
 
+/// Answer the latest `method` request with a line that names its id but
+/// carries neither `result` nor `error`, which is not a JSON-RPC reply.
+fn answer_with_neither(agent: &mut Agent, method: &str) {
+    let id = agent.expect_request(method);
+    agent.line(json!({ "jsonrpc": "2.0", "id": id }));
+}
+
+/// The warnings about skipped non-protocol lines among `agent`'s notices.
+fn noise_notices(agent: &Agent) -> usize {
+    agent
+        .notices()
+        .iter()
+        .filter(|(kind, text)| {
+            *kind == NoticeKind::Warning && text.contains("not a protocol message")
+        })
+        .count()
+}
+
+/// Why: Guarded rests on the agent confirming its switch to an asking mode
+/// before any prompt goes (R-3CZP5). A line naming the switch's request id
+/// with neither a result nor an error used to count as that confirmation,
+/// so a malformed reply let the initial prompt run without one.
+///
+/// Specified: at a Guarded start, such a line in answer to
+/// `session/set_mode` sends nothing, leaves the run starting with the
+/// agent's own mode, and shows the non-protocol warning; the real reply
+/// that follows, with an explicit null result, sets the asking mode and
+/// sends the initial prompt.
+#[test]
+fn a_mode_reply_with_neither_result_nor_error_confirms_nothing_at_startup() {
+    let mut agent = Agent::new(LaunchPlan {
+        guarded: true,
+        initial_prompt: Some("fix the build".to_string()),
+        ..plan()
+    });
+    agent.begin();
+    agent.answer("initialize", json!({ "agentCapabilities": {} }));
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s1", "modes": modes() }),
+    );
+    let sent = agent.sent.len();
+    answer_with_neither(&mut agent, "session/set_mode");
+    assert_eq!(
+        agent.sent.len(),
+        sent,
+        "nothing goes on an incomplete reply"
+    );
+    let view = agent.driver.view();
+    assert_eq!(view.phase, DriverPhase::Starting);
+    assert_eq!(view.meta.current_mode.as_deref(), Some("default"));
+    assert_eq!(noise_notices(&agent), 1);
+
+    // An explicit `"result": null` is a real JSON-RPC success, unlike a
+    // missing `result`: it must confirm the switch, or a refactor that
+    // decodes replies into `Option<Value>` would stall every Guarded start
+    // whose agent answers with null.
+    agent.answer("session/set_mode", Value::Null);
+    agent.expect_request("session/prompt");
+    let view = agent.driver.view();
+    assert_eq!(view.phase, DriverPhase::Ready);
+    assert_eq!(view.meta.current_mode.as_deref(), Some("auto"));
+    assert_eq!(prompts_sent(&agent), vec!["fix the build".to_string()]);
+}
+
+/// Why: a conversation clear opens a new conversation in the agent's own
+/// mode and switches it back to Guarded before held prompts go (R-BWGME,
+/// R-3CZP5); an incomplete reply to that switch must not release them
+/// either.
+///
+/// Specified: after a clear of an idle Guarded session, a prompt typed
+/// meanwhile stays held when the new conversation's `session/set_mode` is
+/// answered with neither a result nor an error, with the non-protocol
+/// warning shown; the real reply then sends it in the new conversation.
+#[test]
+fn a_mode_reply_with_neither_result_nor_error_confirms_nothing_after_a_clear() {
+    let mut agent = idle(LaunchPlan {
+        guarded: true,
+        ..plan()
+    });
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+    );
+    // The same model and effort as before the clear, so only the switch
+    // back to Guarded stands between the clear and the held prompt.
+    agent.expect_request("session/set_mode");
+    agent.input(prompt("after the clear")).expect("held");
+    let sent = agent.sent.len();
+    answer_with_neither(&mut agent, "session/set_mode");
+    assert_eq!(agent.sent.len(), sent, "the prompt still waits for Guarded");
+    assert_eq!(noise_notices(&agent), 1);
+    assert!(
+        conversation_prompts(&agent)
+            .iter()
+            .all(|(conversation, _)| conversation != "s2")
+    );
+
+    agent.answer("session/set_mode", json!({}));
+    assert_eq!(
+        conversation_prompts(&agent).last(),
+        Some(&("s2".to_string(), "after the clear".to_string()))
+    );
+    assert_eq!(
+        agent.driver.view().meta.current_mode.as_deref(),
+        Some("auto")
+    );
+}
+
 /// Why: once the agent is gone nothing it asked can be answered; a viewer
 /// must see the request resolved and the turn ended rather than wait
 /// forever.
