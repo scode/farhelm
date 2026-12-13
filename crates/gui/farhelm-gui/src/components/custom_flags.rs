@@ -38,9 +38,10 @@ pub struct CustomFlags {
 }
 
 impl CustomFlags {
-    /// The block for the flags `typed` (as the owner's `field` holds them), passed to `agent` (its display name, or
-    /// "the agent" before one is chosen). `prefix` names the block's nodes for tests and the test bridge: the words are
-    /// `<prefix>-flag-words` and the error `<prefix>-flags-error`.
+    /// The block for the flags `typed` (as the owner's `field` holds them, or, when that field shows them escaped, the
+    /// unescaped text it stands for), passed to `agent` (its display name, or "the agent" before one is chosen).
+    /// `prefix` names the block's nodes for tests and the test bridge: the words are `<prefix>-flag-words` and the
+    /// error `<prefix>-flags-error`.
     pub fn new(
         prefix: impl Into<SharedString>,
         field: impl IntoElement,
