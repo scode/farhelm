@@ -808,6 +808,12 @@ retired: R-ZP6WB
 - 2026-10-14 (R-BPTZ2, R-Q6EV7, R-J0AV3): confirmed the brief window after a replaced conversation, that a conversation
   never learned long term is a defect, and that resuming a recorded conversation after tracking silently stopped is an
   accepted consequence; source: P0429.1-P0429.3.
+- 2026-12-12 (R-BPTZ2, R-BQ832): the maintainer approved stating where the brief window starts for a directly integrated
+  agent: at Restart's decision, when it reads the run's conversation and transcript together. A clear that completes
+  after it may leave Restart resuming the conversation and transcript it chose, a consistent pair, while a mismatch
+  already visible then is still refused. This extends the 2026-10-14 confirmation, with its detailed contracts
+  reconciled (R-4DGJ9); source: the maintainer's planning answers for the `clear-and-restart` plan (triage outcome
+  `trailing-clear-during-restart`).
 - 2026-11-04 (R-GC9N8): confirmed that a conversation learned just before an OS crash or power loss may be forgotten;
   source: P0430.1.
 - 2026-10-01 (R-H4XZZ, R-C7SQB, R-K9YVJ, R-7ST9B, R-XAP08, R-JY2D3, R-S249S, R-5JTFV, R-AHMF8, R-TMZS8, R-SMPC8):

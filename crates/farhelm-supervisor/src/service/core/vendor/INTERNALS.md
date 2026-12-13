@@ -15,7 +15,6 @@ Rules for changing shared process-pin admission and per-harness report admission
   prior binding, the prior pin and the prior version (details in detail).
 - R-RJK57: A report made before in-memory publication waits on disk and is taken up by the first pass after publication,
   under the ordinary admission rules.
-- R-8G7M0: The final relaunch comparison still fences a conversation report that races Restart.
 
 **Codex**
 
@@ -127,10 +126,6 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::the_capture_pass_mirrors_a_claude_locator_stored_before_publication,
 test:crates/farhelm-supervisor/src/service/core.rs::pi_report_before_publication_and_missing_file_refresh_the_offer,
 test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_reconciles_and_file_loss_withdraws_resume
-
-### R-8G7M0: The relaunch comparison fences racing reports
-
-enforced_by: review
 
 ### R-JZY2N: Unknown pin liveness refuses
 

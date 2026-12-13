@@ -29,6 +29,11 @@ admission. Read before changing or removing a cited rule; nothing here is a curr
 - undated (R-K6R66): protocol 89 added the named selector to the agent create request; source: I0852.6
 - undated (R-8637G): protocol 83 let a full-authority create or restart request opt in to writing the Grok and
   Antigravity hook files; source: I0450.21
+- 2026-12-13 (R-8G7M0): moved unchanged to this module's CONTRACT from the INTERNALS of its `vendor` child module, where
+  the spec split of the same day had put it with the report-admission rules. The direct-agent Restart rules
+  (`CONTRACT/sessions-restart.md`, R-BPTZ2; direct_agent INTERNALS, R-BQ832) rely on this comparison to stop a relaunch
+  after a clear's conversation was recorded, and a dependency's INTERNALS is not routed to reviewers of those rules;
+  source: spec-compliance review of plan clear-and-restart, PR 02.
 
 ## Session info
 

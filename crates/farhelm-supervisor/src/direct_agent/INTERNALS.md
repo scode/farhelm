@@ -35,9 +35,11 @@ reclaim do with agent hosts.
 - R-1PMHJ: Only the state-directory owner contacts or adopts an `agent_host` run (using the confirmed socket, or the
   launch record under R-HQJ57 when unconfirmed) without repeating input; permanent refusal cannot establish liveness for
   Stop, Restart, or ended-agent Delete (detail).
-- R-BQ832: Restart refuses unsafe runs, settles all other recorded agent hosts (and current launch when no runtime),
-  re-checks consent/state as the old runtime closes, sweeps pinned trees, starts a fresh host carrying the transcript
-  and conversation, and ends the old host while keeping shell tabs (refusal and unwind matrix in detail).
+- R-BQ832: Restart refuses unsafe runs (among them an unnamed Restart whose target differs from the runtime's
+  conversation when it chooses its transcript; a clear finishing later leaves it the earlier matching pair, R-BPTZ2),
+  settles all other recorded agent hosts (and current launch when no runtime), re-checks consent/state as the old
+  runtime closes, sweeps pinned trees, starts a fresh host carrying the transcript and conversation, and ends the old
+  host while keeping shell tabs (refusal and unwind matrix in detail).
 - R-BYFGV: Stop sweeps the pinned child tree and keeps the host for the final transcript; Delete preflights all recorded
   runs without displacing the active runtime, sweeps every verified child tree, and ends the runtime and verified hosts
   over kept connections (detail).
@@ -190,17 +192,26 @@ but waiting does not change that, so Restart and Stop check the directory again 
 name it and what is wrong with it instead; one that cannot be checked at all is reported as such, with the error. A
 Restart that names no conversation is refused when the runtime's conversation is not the one it would resume, since the
 transcript it carries is the runtime's: one conversation would be resumed under another's transcript, and after a clear
-(R-BWGME) the one resumed would be the one the user left. For a conversation the capture would record (a clear that
-finished after the decision-time capture, or one whose new conversation no checkpoint the host accepted holds yet,
-R-K32D7) the refusal says to try again shortly; for one it refuses, which can never be resumed, it says so and names the
-captured conversation as the one to name. One that has stopped retrying its host is refused with or without consent,
-sweeping nothing and leaving the host untouched (R-HADPJ), and the refusal names only what the user can do about the
-cause. Delete ends a recorded host only when its tag reads as this session's, so a refusal names Delete exactly then:
-for a checkpoint a newer Farhelm wrote, updating Farhelm on that machine or deleting the session; for a tag of a newer
-version, updating Farhelm only; for another session's tag or one this build does not trust (not Farhelm's, malformed,
-version 0), the cause and that Farhelm leaves that host running, with no way out; for any other cause, deleting the
-session. Where the host belongs to this session but cannot identify the failed run, qualify the Delete advice. An Error
-row requires that identity (R-9BG71). Stop refuses it the same way.
+(R-BWGME) the one resumed would be the one the user left. The refusal is decided when Restart reads the conversation and
+the transcript together to choose what to carry (`DirectAgentHandle::carried_run`). A clear the agent completes after
+that, while the earlier launches are settled with the runtime still open or as the old run closes and stops, does not
+reopen that choice: the run is read again once closed, and its later transcript is carried only while it is still the
+chosen conversation's, so Restart resumes the conversation it chose with that conversation's own transcript, from the
+decision if not from the close (R-BPTZ2). The exception is a clear whose unsaved conversation went with its host, as
+above: the close reads no conversation, and nothing is carried. Such a clear can still end the Restart through the later
+checks: a prompt it held that sets the agent working before the close is refused without consent (below), and a capture
+of its conversation before the new generation is claimed makes the relaunch's comparison with the recorded conversation
+refuse it, after the old agent was stopped (`CONTRACT/sessions-restart.md`, R-BPTZ2). For a conversation the capture
+would record (a clear that finished after the decision-time capture, or one whose new conversation no checkpoint the
+host accepted holds yet, R-K32D7) the refusal says to try again shortly; for one it refuses, which can never be resumed,
+it says so and names the captured conversation as the one to name. One that has stopped retrying its host is refused
+with or without consent, sweeping nothing and leaving the host untouched (R-HADPJ), and the refusal names only what the
+user can do about the cause. Delete ends a recorded host only when its tag reads as this session's, so a refusal names
+Delete exactly then: for a checkpoint a newer Farhelm wrote, updating Farhelm on that machine or deleting the session;
+for a tag of a newer version, updating Farhelm only; for another session's tag or one this build does not trust (not
+Farhelm's, malformed, version 0), the cause and that Farhelm leaves that host running, with no way out; for any other
+cause, deleting the session. Where the host belongs to this session but cannot identify the failed run, qualify the
+Delete advice. An Error row requires that identity (R-9BG71). Stop refuses it the same way.
 
 Before the old agent is stopped, every other agent host the session's launch records name (a failed earlier Restart's,
 R-SQ6T4, or after an ambiguous one the previous run's) is settled as Delete settles it: its start fenced and, if it
