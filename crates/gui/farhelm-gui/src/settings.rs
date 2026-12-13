@@ -800,6 +800,10 @@ pub(crate) struct SettingsDialog {
     /// What the page footer's Save and Discard were last drawn offering, with whether the window has shown it, and
     /// whether Discard was drawn and Save busy ([`SettingsDialog::page_answers`]).
     page_frame: crate::prompt::ActionFrame<editing::PageAction, (bool, bool)>,
+    /// What a custom agent page's footer Save and Discard were last drawn offering, with whether they were enabled and
+    /// busy ([`SettingsDialog::custom_footer`]). One per dialog rather than per editor, so returning to a page always
+    /// draws a fresh snapshot the window has not presented yet.
+    custom_frame: crate::prompt::ActionFrame<custom_agents::FooterAction, (bool, bool)>,
     /// A Close or Escape waiting for work to settle before it asks or closes (R-NR1D5).
     close_waiting: Option<editing::PendingClose>,
     /// The window the dialog is drawn in, for completions that arrive with no window at hand.
@@ -920,6 +924,7 @@ impl SettingsDialog {
             scroll_to_ntfy_refusal: false,
             save_loop: None,
             page_frame: crate::prompt::ActionFrame::default(),
+            custom_frame: crate::prompt::ActionFrame::default(),
             close_waiting: None,
             window: window.window_handle(),
             _operations: session::current_operations(cx).map(|operations| {
@@ -1894,11 +1899,16 @@ impl Render for SettingsDialog {
                 .as_ref()
                 .and_then(|credentials| credentials.read(cx).visible_editor())
                 .map(|editor| credentials::Editor::footer(&editor, cx)),
-            (false, Section::CustomAgent(_) | Section::AddCustomAgent) => self
-                .custom_editor()
-                .map(|editor| custom_agents::Editor::footer(editor, cx)),
+            (false, Section::CustomAgent(_) | Section::AddCustomAgent) => {
+                self.custom_footer(window, cx)
+            }
             _ => None,
         };
+        // A frame that draws no custom agent footer (search results, another page, a page whose editor is gone) must
+        // drop its snapshot, or a return to the page could reuse one the window presented before the person left it.
+        if searching || self.custom_editor().is_none() {
+            self.custom_frame.clear();
+        }
         let pending = if !searching && editor_footer.is_none() {
             self.page_answers(window, cx)
         } else {

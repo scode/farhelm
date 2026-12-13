@@ -23,8 +23,9 @@ checkout fields, and agent trust. Section-specific internals live in `recipes/`,
 
 - R-A0269: Settings puts the shown recipe or credential editor's actions in the dialog footer, with refusals and
   progress pinned just above them.
-- R-2JC9M: A page's footer Save and Discard act only on that page and the draft versions they were drawn for, so a press
-  held across a page change cannot hit the next page's buttons.
+- R-2JC9M: A page's footer Save and Discard (custom agent pages included) act only on that page and the draft versions
+  they were shown offering, with per-page element ids (Delete included) so a press held across a page change cannot hit
+  the next page's buttons.
 - R-JT9J7: Settings pages hold their own card bodies so rows, pending questions and outcomes stay with their controls;
   the recipe editor uses that layout only in Settings.
 
@@ -84,12 +85,15 @@ enforced_by: test:recipe_editor_tests.rs::tab_from_the_editors_fields_reaches_it
 
 ### R-2JC9M: Footer buttons act only on their own page
 
-A page's own footer Save and Discard act only on the page and the draft versions they were drawn offering, once the
-window has presented them (the shared action frame), and their element ids name the page, so a pointer press held across
-a page change cannot finish on the next page's buttons. The recipe's inline Delete question can replace that footer row.
+A page's own footer Save and Discard—including custom agent editor pages—act only on the page and the draft versions
+they were drawn offering, once the window has presented them (the shared action frame), and their element ids (including
+custom agent Delete) name the page or registration, so a pointer press held across a page change cannot finish on the
+next page's buttons. A recipe's or custom agent's inline Delete question can replace that footer row.
 
 enforced_by: test:tests.rs::a_press_held_across_a_page_change_saves_nothing,
-test:tests.rs::a_footer_drawn_but_not_yet_shown_takes_no_press
+test:tests.rs::a_footer_drawn_but_not_yet_shown_takes_no_press,
+test:tests.rs::a_press_held_across_custom_agent_pages_saves_and_discards_nothing,
+test:tests.rs::a_custom_agent_footer_drawn_but_not_yet_shown_takes_no_press
 
 ### R-JT9J7: Pages hold their own card bodies
 

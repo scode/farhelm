@@ -28,7 +28,7 @@ use crate::components::{
 use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
-use crate::prompt::{self, Answer, Inline, Question};
+use crate::prompt::{self, ActionFrame, Answer, Inline, Question};
 use crate::{session, store::HelmStore, theme};
 
 pub(super) const COMMAND_HELP: &str = "Program name on PATH (e.g. my-agent), absolute path (/opt/bin/my-agent), or ~/path. Used as-is on every host and environment.";
@@ -182,6 +182,19 @@ impl SettingsDialog {
         self.custom_agents.get(&self.shown.custom_agent_key()?)
     }
 
+    /// The shown custom agent page's footer row ([`Editor::footer`]), or `None` when no custom agent editor is shown.
+    /// The render clears the footer's action snapshot on any frame that draws no custom agent footer, this `None`
+    /// included.
+    pub(super) fn custom_footer(
+        &mut self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<(AnyElement, Option<AnyElement>, bool)> {
+        self.custom_editor()
+            .cloned()
+            .map(|editor| Editor::footer(&editor, &self.shown, &mut self.custom_frame, window, cx))
+    }
+
     /// A deleted registration leaves the page, including when another app deleted it.
     /// An unavailable collection must not look like a deletion.
     pub(super) fn sync_custom_agents(
@@ -256,6 +269,15 @@ impl SettingsDialog {
             self.show(Section::AddCustomAgent, window, cx);
         }
     }
+}
+
+/// What a custom agent page's footer Save and Discard were drawn offering ([`Editor::footer`]): the page, so that a
+/// switch to another registration's page always starts a snapshot nobody has seen yet, and the draft revision
+/// ([`Editor::edit_revision`]) the press may act on.
+#[derive(Clone, PartialEq)]
+pub(super) struct FooterAction {
+    section: Section,
+    revision: (CustomAgent, bool, bool),
 }
 
 /// The dirty state compares the draft against the last pushed definition. Edits can be left behind on another page
@@ -719,13 +741,48 @@ impl Editor {
             })
     }
 
+    /// Discard what the footer `action` offered: nothing once the draft has moved on from the revision it was drawn
+    /// for, since the person never saw that Discard.
+    fn discard_shown(
+        &mut self,
+        action: &FooterAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.edit_revision(cx) == action.revision {
+            self.restore(window, cx);
+        }
+    }
+
+    /// Save what the footer `action` offered, under the same rule as [`Self::discard_shown`].
+    fn save_shown(&mut self, action: &FooterAction, window: &mut Window, cx: &mut Context<Self>) {
+        if self.edit_revision(cx) == action.revision {
+            self.save(window, cx);
+        }
+    }
+
+    /// The editor's pinned footer row: Delete, Discard and Save, or the Delete question in their place.
+    ///
+    /// The buttons act only on what they were shown offering, as a settings page's own footer does (R-G9KB0,
+    /// R-2JC9M; [`SettingsDialog::page_answers`]). Every custom agent page and Add custom agent draw this row in the
+    /// same pinned spot, so the element ids carry the page's key: GPUI finishes a click when the press and the release
+    /// land on the same id, and a press held across a switch to another registration's page would otherwise complete
+    /// on that page's button and save or discard a draft nobody chose. Save and Discard also carry the page and the
+    /// draft revision captured for this footer, used only once the window has presented it (`frame`, which
+    /// [`SettingsDialog`] owns so that a switch away and back cannot reuse an earlier page's shown snapshot). With the
+    /// Delete question up, the row offers neither, and the snapshot is cleared.
     pub(super) fn footer(
         editor: &Entity<Self>,
+        section: &Section,
+        frame: &mut ActionFrame<FooterAction, (bool, bool)>,
+        window: &Window,
         cx: &App,
     ) -> (AnyElement, Option<AnyElement>, bool) {
         let this = editor.read(cx);
         let weak = editor.downgrade();
         let busy = this.busy();
+        let dirty = this.dirty(cx);
+        let key = section.key();
         // The pinned action row sizes its children by their contents. Give the whole question the available width so
         // its consequence wraps inside the footer before Cancel and Delete are laid out, as the recipe editor does.
         let question = this
@@ -736,14 +793,20 @@ impl Editor {
         let confirming = question.is_some();
         let mut row = div().flex().justify_end().gap(px(8.));
         if let Some(question) = question {
+            frame.clear();
             row = row.child(question);
         } else {
+            let shown = FooterAction {
+                section: section.clone(),
+                revision: this.edit_revision(cx),
+            };
+            let action = frame.capture(shown, (dirty, busy), window);
             let delete = weak.clone();
-            let discard = weak.clone();
+            let (discard, discard_action) = (weak.clone(), action.clone());
             row = row
                 .children((this.stored.is_some() && !this.removed).then(|| {
                     button(
-                        "custom-agent-delete",
+                        format!("custom-agent-delete-{key}"),
                         "Delete",
                         "Remove this registration from the launcher",
                         Tier::DangerGhost,
@@ -756,19 +819,23 @@ impl Editor {
                 }))
                 .child(
                     button(
-                        "custom-agent-discard",
+                        format!("custom-agent-discard-{key}"),
                         "Discard",
                         "Restore the saved fields",
                         Tier::Ghost,
                     )
-                    .disabled(!this.dirty(cx) || busy)
+                    .disabled(!dirty || busy)
                     .on_click(move |_, window, cx| {
-                        let _ = discard.update(cx, |editor, cx| editor.restore(window, cx));
+                        let Some(action) = discard_action.shown().cloned() else {
+                            return;
+                        };
+                        let _ = discard
+                            .update(cx, |editor, cx| editor.discard_shown(&action, window, cx));
                     }),
                 )
                 .child(
                     button(
-                        "custom-agent-save",
+                        format!("custom-agent-save-{key}"),
                         if this.removed {
                             "Register again"
                         } else {
@@ -778,10 +845,14 @@ impl Editor {
                         Tier::Primary,
                     )
                     // The catalog can match the draft before the receipt releases Save's keyboard focus.
-                    .disabled(!this.dirty(cx) && !busy)
+                    .disabled(!dirty && !busy)
                     .busy(busy)
                     .on_click(move |_, window, cx| {
-                        let _ = weak.update(cx, |editor, cx| editor.save(window, cx));
+                        let Some(action) = action.shown().cloned() else {
+                            return;
+                        };
+                        let _ =
+                            weak.update(cx, |editor, cx| editor.save_shown(&action, window, cx));
                     }),
                 );
         }
@@ -859,7 +930,12 @@ pub(crate) fn hold_custom_agent_save_for_golden(window: &mut Window, cx: &mut Ap
     });
 }
 
-fn button(id: &'static str, label: &'static str, help: &'static str, tier: Tier) -> Button {
+fn button(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    help: &'static str,
+    tier: Tier,
+) -> Button {
     Button::new(id, label, HoverHelp::tooltip(help), Role::Button).tier(tier)
 }
 

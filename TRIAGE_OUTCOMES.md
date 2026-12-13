@@ -672,33 +672,6 @@
   its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-custom-agent-footer-press-across-pages.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed from source at 04a8d5a6 (not runtime-executed). SettingsDialog::render
-  (crates/gui/farhelm-gui/src/settings.rs:1894-1896) routes custom agent pages and Add custom agent to
-  custom_agents::Editor::footer instead of page_answers. custom_agents::Editor::footer
-  (crates/gui/farhelm-gui/src/settings/custom_agents.rs:720-791) assigns fixed element IDs "custom-agent-delete" (:744),
-  "custom-agent-discard" (:757), and "custom-agent-save" (:769) across every custom agent page, with no
-  ActionFrame/prompt::when_shown check, and renders them into DialogFrame::footer_actions
-  (crates/gui/farhelm-gui/src/components/dialog.rs:571-577), whose ancestors use only dialog-level IDs ("settings").
-  Regular Settings pages avoid this via section-keyed IDs ("settings-footer-save-{key}" /
-  "settings-footer-discard-{key}") and self.page_frame.capture(...) in
-  crates/gui/farhelm-gui/src/settings/editing.rs:606-645 (verified by a_press_held_across_a_page_change_saves_nothing in
-  settings/tests.rs:935-971). Runtime GPUI global element-ID collision for custom agent footers is strongly supported by
-  identical DialogFrame ancestry but not executed. Relevant rules: R-G9KB0 (CONTRACT/helm-connection.md), R-DT3YT and
-  R-TS3VJ (crates/gui/farhelm-gui/src/prompt/CONTRACT.md), and R-2JC9M
-  (crates/gui/farhelm-gui/src/settings/INTERNALS.md).
-- Decision: Accepted Q1 per-item recommendation (`fix code`: The same protection is already built and tested for every
-  other Settings page footer, and extending it to custom agent footers is a small, clean consistency fix.) on the
-  2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Scope custom agent editor footer button IDs (Delete, Discard, Save) by section/registration key
-  so a pointer press started on one custom agent page cannot complete on another, and bind Save and Discard to a
-  presented action snapshot (matching editing.rs::page_answers and R-2JC9M/R-TS3VJ). Update R-2JC9M if needed to cover
-  custom agent footers, and add a regression test mirroring a_press_held_across_a_page_change_saves_nothing across two
-  custom agent pages. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
-  plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
 
 ## trailing-close-wait-reason-scrolled-off.md
 

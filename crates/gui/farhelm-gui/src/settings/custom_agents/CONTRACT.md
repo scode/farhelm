@@ -3,6 +3,7 @@ summary = "Settings → Custom agents: helm-wide custom agent registrations list
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt"]
 wire_depends = ["crates/farhelm-helm/src/launches","crates/farhelm-helm/src/ui_channel"]
 implements = ["harness-custom","launch-agent-options","settings-and-preferences","keyboard-focus","desktop-chrome-and-ui"]
+implements_rules = ["R-G9KB0"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/settings/custom_agents.rs"
