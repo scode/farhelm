@@ -9,7 +9,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `acp-supervisor-prompt-queue.md` — Move ACP prompt queueing into a single supervisor queue (after `acp-viewer-step-order.md`, `queued-prompt-delivery.md`, `clear-and-restart.md`)
 - [pending] `maintainer-harness-tooling.md` — Fix maintainer drift, brick-test, boat, and screenshot harnesses
 - [in-flight 0785fb] `host-provisioning-and-creds-ui.md` — Fix host provisioning cap, sign-in freezes, and SSH credential UI
-- [complete] `notifications-and-activity-status.md` — Fix blocked-agent notifications, unread activity hold, and attention rules
+- [landing e66ead] `notifications-and-activity-status.md` — Fix blocked-agent notifications, unread activity hold, and attention rules
 - [in-flight bb67c9] `settings-dialogs-and-focus.md` — Fix Settings closing, dialogs, Wayland paste spec, and focus-return loose ends
 - [pending] `launcher-and-template-fixes.md` — Fix launcher recent setups, YOLO confirmations, and template editor
 - [pending] `experimental-agent-labels.md` — Fix experimental agent labels, tooltips, and model dropdown UX
