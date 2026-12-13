@@ -644,3 +644,85 @@ What the executor does before delivering again:
 The landing had already rebased the stack onto main and resolved one conflict in the Codex docs page (main's wording
 about which hosts the folder-trust switch covers, kept together with this plan's sentence about the profile); that
 rebase was not pushed, so the next landing repeats it. All checks passed on the rebased stack.
+
+## Blocked
+
+Blocked on 2026-12-13 (claim ffaf9e).
+
+### What this plan is
+
+Codex has deprecated its `-c` command-line overrides. They still work today, but at planning you chose to stop using
+them. Farhelm used `-c` for every Codex session. This plan moves Farhelm's per-launch settings into a temporary profile
+file instead. Farhelm writes the file into Codex's configuration folder (`$CODEX_HOME`, by default `.codex` in the home
+directory) and names it with `--profile`. The profile carries several settings:
+
+- the conversation hooks that let Farhelm follow and resume a conversation;
+- the reasoning effort and project trust chosen in the launcher;
+- a recipe's or host's custom model endpoint;
+- for Guarded sessions, Guarded's approval and sandbox settings.
+
+Guarded is the permission mode in which Codex keeps its workspace sandbox and lets Codex's automatic reviewer approve
+eligible actions. Guarded sessions now start with Codex's own `--approve-for-me`, which covers only the conversation the
+launch opens. The profile's copy of Guarded's settings is what keeps later conversations in the session (`/new`,
+`/clear`) Guarded too. Before this plan, Guarded's flags were on the command line and applied to the whole Codex
+process.
+
+### What was decided, and what the review found
+
+An agent wrapper is a command prefix you can configure in Farhelm to run in front of the agent. The plan blocked at
+landing on two kinds of launch that silently run without Farhelm's profile:
+
+- an agent wrapper that runs Codex in a container or sandbox with its own Codex folder (Farhelm writes the profile on
+  the host, and Codex inside the container never reads it);
+- a custom command (a session started from a command line the user writes in full, rather than one the launcher
+  composes) that sets `CODEX_HOME` inline.
+
+The landing monitor answered that block on your behalf: accept and document both gaps, with no code change. This plan's
+stack now applies that answer. The stack is rebased onto current main. The spec's design notes for these Codex launches
+record the acceptance. The Codex, agent-wrapper and custom-command docs pages and the release note's caveats name both
+cases. All three PRs (#5402, #5406, #5411) are pushed as drafts, and nothing is merged.
+
+The final spec-compliance review of the stack found that one part of that answer falls outside what the landing monitor
+may decide for you. Take a Guarded session behind such a container wrapper. The conversation the launch opens stays
+Guarded, because `--approve-for-me` is on the command line. But every later conversation in that session (`/new`,
+`/clear`) follows the container's own Codex approval and sandbox settings, which may have no automatic review or sandbox
+at all. Farhelm still shows the session as Guarded, and nothing warns about it. Before this plan, such a session was
+Guarded in every conversation. That weakens an approval and sandbox guarantee. The planning system leaves any answer
+that weakens security to you, so the monitor's acceptance of this part does not stand until you confirm it.
+
+The inline `CODEX_HOME` case has no Guarded part. Farhelm never composes a custom command's permissions, so such a
+session is never Guarded and its profile carries no Guarded settings.
+
+The rest of the monitor's answer stands either way. Both kinds of launch also lose the profile's other settings
+(conversation tracking, reasoning effort, project trust and the custom endpoint). For tracking there is one warning:
+Farhelm's existing notice fires when a Codex session reports no conversation about a minute after its first prompt.
+Nothing warns about the lost Guarded, effort, trust or endpoint settings.
+
+No design inside the plan avoids this. Only two things carry Guarded's automatic review to every conversation in the
+Codex process: `-c`, which you chose to stop using, and the profile, which the container's Codex does not read. Farhelm
+cannot tell that an agent wrapper runs a container. For the same reason, refusing Guarded for wrapped Codex launches, or
+not showing them as Guarded, is not offered: it would hit every agent wrapper, and most are not containers.
+
+### The question
+
+Do you accept that a Guarded Codex session behind an agent wrapper that runs Codex in a container or sandbox with its
+own Codex folder is Guarded only for the conversation its launch opens?
+
+- **Accept it (recommended).** The executor adds your confirmation to the spec's design notes, and the Codex rule that
+  lists the cases the profile does not reach cites that confirmation. No code change. Cost: in that setup, `/new` and
+  `/clear` conversations run with whatever approval and sandbox settings the container's Codex folder holds, while the
+  session still reads as Guarded. Recommended because the case is narrow: Guarded, plus a container wrapper with its own
+  Codex folder, plus a conversation started inside the session. The user who builds such a container also controls the
+  Codex settings in it. The docs pages and the release note's caveats already name the case. The only fix is the `-c`
+  flag you chose to stop using.
+- **Keep the old Guarded flags for wrapped Guarded launches.** A Guarded Codex launch with an agent wrapper would get
+  the old `-a on-request -s workspace-write -c approvals_reviewer="auto_review"` in place of `--approve-for-me` (Codex
+  refuses the two together). Guarded would then cover every conversation inside a container again, and the profile's
+  other settings would be unchanged. Cost: `-c` comes back for every wrapped Guarded launch, since Farhelm cannot tell
+  which wrappers run containers. Those launches break outright once Codex removes `-c`. Guarded would be carried two
+  ways in the code, and this means another round of building and testing. That the newest Codex still honours this `-c`
+  setting has not been rechecked. If it no longer does, this option would not restore Guarded at all.
+- **Accept it, and also warn in the launcher.** The gap is accepted as in the first option. In addition, when a Guarded
+  Codex launch has an agent wrapper, the launcher would say that later conversations stay Guarded only if Codex inside
+  the wrapper reads the same Codex folder as the host. Cost: it warns rather than fixes, it shows for every agent
+  wrapper (most are not containers), and it adds new launcher wording and tests.
