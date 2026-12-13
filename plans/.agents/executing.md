@@ -143,30 +143,37 @@ that changes GitHub. A failed `path` or `push` stops the flow before that step, 
    `AGENTS.md`, "Changelog fragments", asks for, describing what that PR built. Where what got built departs from the
    plan's entry (a renamed control, a part left out, a limitation the entry does not mention), the fragment's context
    paragraphs say how, so the release agent can flag the entry (`releasing/.agents/changelog.md`, "Plans' release
-   notes"). Never edit the section itself. Every PR that edits a spec file (a module's CONTRACT or INTERNALS, a product
-   part, a `SHARED/` contract, a manifest, or a `spec-lore/` HISTORY change that alters a maintainer confirmation or
-   retired ID) gets one complete spec-compliance review (`.agents/spec-compliance-review.md`, one per shard when the
-   routing is split, each told whether it is the lead, as its "Fan-out over shards" says) before the push that first
-   carries the edit, given the diff inputs that file's "Inputs" section names: the PR's base and head as git commit ids,
-   the goal file with its `## Decisions`, and its `## Spec compliance` section. On a PR that edits no spec file, screen
-   its actual effects against the plan's `## Spec compliance` `### Must change` list and
+   notes"). Never edit the section itself. On any qualifying PR, finish its ordinary code-review gate and resolve its
+   code-review findings before launching the spec-compliance review, so code fixes do not invalidate an already
+   completed spec review and force a repeat. Every PR that edits a spec file (a module's CONTRACT or INTERNALS, a
+   product part, a `SHARED/` contract, a manifest, or a `spec-lore/` HISTORY change that alters a maintainer
+   confirmation or retired ID) gets one complete spec-compliance review (`.agents/spec-compliance-review.md`, one per
+   shard when the routing is split, each told whether it is the lead, as its "Fan-out over shards" says) before the push
+   that first carries the edit, given the diff inputs that file's "Inputs" section names: the PR's base and head as git
+   commit ids, the goal file with its `## Decisions`, and its `## Spec compliance` section. On a PR that edits no spec
+   file, screen its actual effects against the plan's `## Spec compliance` `### Must change` list and
    `.agents/spec-compliance-review.md`, "Checks beyond the verdicts" ("Co-change prompt": public interfaces, wire
    messages, database schema, CLI surface, installer/updater): if a planned spec edit is missing, add it in this PR; if
    an unplanned boundary or concern changed, or you are unsure whether an obligation changed, run this review even
    without a spec edit. Ordinary code-only PRs need no step-8 spec review (normal code review and step 11 cover them).
    That holds for every plan, including one whose goal file predates the review or does not mention it. Resolve findings
-   and decide whether to repeat the review under `.agents/spec-compliance-review.md`, "Repeating a review": close purely
-   local wording, comment and history fixes without launching another spec review, ordinary code review or unaffected
-   runtime check, and repeat only on incomplete coverage or a changed premise (or block under step 10 when a finding
-   needs the maintainer or cannot be resolved within the plan). For a genuine one-PR plan, one spec review commissioned
-   for both step 8 and step 11 scopes (exact base, final candidate, full plan reconciliation, current `## Decisions` and
-   complete coverage) satisfies both steps.
+   and decide the follow-up tier under `.agents/spec-compliance-review.md`, "Repeating a review": close purely local
+   wording, comment and history fixes without a review (Tier 0, without restarting ordinary code review, scope
+   reassessment or unaffected runtime checks); on an intermediate PR of a multi-PR plan, defer non-behavior spec or
+   `HISTORY.md` fixes with no newly routed paths (`--since <prev>` reports `newly_routed` empty) to step 11 (Tier 1a);
+   run a fresh blind delta review via `scripts/spec-for --diff <base>..<head> --since <prev>` when routing expanded or a
+   localized spec or code fix requires verification (Tier 1b); and run a full all-shard rerun only on root or category
+   1/2 rule changes, broad redesigns or broken coverage (Tier 2) — or block under step 10 when a finding needs the
+   maintainer or cannot be resolved within the plan. For a genuine one-PR plan, one spec review commissioned for both
+   step 8 and step 11 scopes (exact base, final candidate, full plan reconciliation, current `## Decisions` and complete
+   coverage) satisfies both steps.
 9. Before every push of a plan bookmark, confirm step 8's spec-review trigger and code-only screen still hold for the PR
    as amended (and, for a PR that already had a spec-compliance review, check any amendment since the last reviewed
-   revision against `.agents/spec-compliance-review.md`, "Repeating a review"), then run `queue status` and confirm the
-   line still carries your claim id. If it does not, stop pushing and treat the claim as released (step 1). Then push
-   the records (`cargo xtask records push plan/<slug> executor -m 'push <bookmark>'`), then the bookmark. After each
-   push, record the pushed commits in the working log.
+   revision against `.agents/spec-compliance-review.md`, "Repeating a review", using Tier 0, Tier 1a, Tier 1b `--since`
+   or Tier 2 as applicable), then run `queue status` and confirm the line still carries your claim id. If it does not,
+   stop pushing and treat the claim as released (step 1). Then push the records
+   (`cargo xtask records push plan/<slug> executor -m 'push <bookmark>'`), then the bookmark. After each push, record
+   the pushed commits in the working log.
 10. Blocking: when the remaining work waits on a decision only the maintainer can make (the goal file's unattended
     fallback), push everything that is consistent, then write the question for the Blocked section
     (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer"). Have a sub-agent cold-read it, asking whether
@@ -185,21 +192,23 @@ that changes GitHub. A failed `path` or `push` stops the flow before that step, 
     is split, each told whether it is the lead, as its "Fan-out over shards" says) on the whole stack, from the stack's
     base commit (the parent of its bottom PR from step 6, not a freshly fetched `main@origin`) to its tip, with the
     inputs step 8 names (unless a one-PR plan's combined step-8 review already covers the final candidate and current
-    `## Decisions` with complete coverage and no changed premise). Fix every finding tagged "fix in this work" in the
-    owning PR, restructuring rather than correcting on top, and decide whether to repeat the review under
-    `.agents/spec-compliance-review.md`, "Repeating a review" (never re-running solely for wording polish or locally
-    verified text fixes; when a stack fix amends a PR and does require a fresh review, one review routed on the
-    whole-stack diff — adding the amended PR's own diff command only if later PRs reverted a path out of the net stack
-    diff — and given both commit ranges covers both obligations without doubling shards). A finding tagged as needing
-    the maintainer is a block (step 10), and an incomplete outcome is never delivered on: supply or fix what it names
-    and rerun the missing coverage, or block (step 10) when that cannot be done within the plan. Then write the report
-    (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer"), saying what the review concluded
-    (distinguishing "reviewed clean at this revision" from "reviewed, then corrected locally") and any record-only
-    finding the maintainer should see, and have a sub-agent cold-read it, asking whether the maintainer could approve or
-    ask for a follow-up from it alone and whether it breaks public-repo hygiene. Revise until it passes, write
-    `delivering` to the executor log, push `plan/<slug>` and `executor`, and run
-    `queue deliver <slug> --claim <id> --report <file>`. The plan is now `[complete]`, and the monitor lands it from
-    there.
+    `## Decisions` with complete coverage and no changed premise). This full fresh blind stack pass is the pre-delivery
+    backstop that covers every step-8 Tier 1a deferral as well as cross-PR interactions. Fix every finding tagged "fix
+    in this work" in the owning PR, restructuring rather than correcting on top, and decide the follow-up tier under
+    `.agents/spec-compliance-review.md`, "Repeating a review" (Tier 1a deferral never applies at step 11; close locally
+    verified text fixes under Tier 0; when a stack fix amends a PR and needs review, use a Tier 1b fresh blind delta
+    review routed by `scripts/spec-for --diff <stack-base>..<new-tip> --since <prev-tip>` — or a Tier 2 full whole-stack
+    rerun when required — adding the amended PR's own diff command only if later PRs reverted a path out of the net
+    stack diff, and giving both commit ranges so one review covers both obligations without doubling shards). A finding
+    tagged as needing the maintainer is a block (step 10), and an incomplete outcome is never delivered on: supply or
+    fix what it names and rerun the missing coverage, or block (step 10) when that cannot be done within the plan. Then
+    write the report (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer"), saying what the review
+    concluded (distinguishing "reviewed clean at this revision", "reviewed, then verified via delta review", and
+    "reviewed, then corrected locally") and any record-only finding the maintainer should see, and have a sub-agent
+    cold-read it, asking whether the maintainer could approve or ask for a follow-up from it alone and whether it breaks
+    public-repo hygiene. Revise until it passes, write `delivering` to the executor log, push `plan/<slug>` and
+    `executor`, and run `queue deliver <slug> --claim <id> --report <file>`. The plan is now `[complete]`, and the
+    monitor lands it from there.
 12. Close: return to clean `main` with the reset under `plans/.agents/close-reset.md`, "Clean-main boundary", prune
     build leftovers (`plans/.agents/close-reset.md`, "Pruning build leftovers"), stop its resource watchdog, write a
     closing entry for the plan in the executor log that names any paths the reset discarded and roughly what the prune

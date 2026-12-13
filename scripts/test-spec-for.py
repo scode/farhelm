@@ -4199,5 +4199,365 @@ class CliTest(unittest.TestCase):
         self.assertEqual((code, err.count("error:")), (1, 1))
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Diff delta routing (--since)
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+class DiffSinceTest(unittest.TestCase):
+    """`--diff <base>[..<head>] --since <prev>` computes the minimal delta reading list for follow-up fixes."""
+
+    def setUp(self):
+        self.repo = GitRepo(self)
+        self.repo.write(base_files())
+        self.base = self.repo.commit("base")
+
+    def diff_since(self, spec_arg: str, since: str, *extra: str) -> tuple[int, dict, str]:
+        code, out, err = self.repo.cli("--json", "--diff", spec_arg, "--since", since, *extra)
+        return code, json.loads(out), err
+
+    def test_front_matter_only_manifest_edit_routes_only_manifest_and_newly_added_part(self):
+        """Adding an `implements` entry in a follow-up must check only the manifest and the newly added product part.
+
+        Why: a one-line manifest addition after a completed review otherwise re-reads every unchanged dependency,
+        implemented part, and shared contract of the module across all shards. Spec: when the spec body after `+++` is
+        identical between `<prev>` and `<head>`, `--since` lists the root files, the edited manifest itself, and the
+        newly routed part marked `(newly routed since <prev>)`, omitting the module's unchanged deps and other parts.
+        """
+        self.repo.write({"crates/helm/src/lib.rs": "// edited in pass 1\n"})
+        prev = self.repo.commit("pass 1")
+        self.repo.write({
+            "crates/helm/CONTRACT.md": base_files()["crates/helm/CONTRACT.md"].replace(
+                'implements = ["sessions"]', 'implements = ["sessions", "alerts"]'
+            ),
+        })
+        head = self.repo.commit("add implements alerts")
+        code, data, err = self.diff_since(f"{self.base}..{head}", prev)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["since"], prev)
+        self.assertEqual(data["newly_routed"], ["CONTRACT/alerts.md"])
+        by_path = {e["path"]: e for e in data["entries"]}
+        self.assertIn("CONTRACT/alerts.md", by_path)
+        self.assertIn(f"(newly routed since {prev[:12]})", by_path["CONTRACT/alerts.md"]["reason"])
+        self.assertIn("crates/helm/CONTRACT.md", by_path)
+        self.assertTrue(by_path["crates/helm/CONTRACT.md"]["reason"].startswith("manifest edited since "))
+        # Unchanged deps, previously reviewed parts, shared contracts, and INTERNALS stay out of the delta.
+        self.assertNotIn("crates/proto/CONTRACT.md", by_path)
+        self.assertNotIn("CONTRACT/sessions.md", by_path)
+        self.assertNotIn("SHARED/bundle.md", by_path)
+        self.assertNotIn("crates/helm/INTERNALS.md", by_path)
+        # Human output reports the delta note and newly routed suffix.
+        code_h, out_h, err_h = self.repo.cli("--diff", f"{self.base}..{head}", "--since", prev)
+        self.assertEqual(code_h, 0, err_h)
+        self.assertIn("newly routed path beyond", out_h)
+        self.assertIn("CONTRACT/alerts.md", out_h)
+
+    def test_front_matter_only_edit_on_untouched_contract_does_not_pull_spurious_dependents(self):
+        """A front-matter-only edit to a CONTRACT not touched in `<base>..<prev>` must not pull all its dependents.
+
+        Why: normal `--diff` sees the CONTRACT path in the diff and adds `depends on changed <mod>` blast radius for
+        every dependent even when zero rule text changed. Spec: `--since` excludes new `depends on changed <mod>`
+        entries when `<mod>`'s CONTRACT rule bodies are unchanged between `<prev>` and `<head>`.
+        """
+        self.repo.write({"crates/proto/src/lib.rs": "pub struct Frame(u8);\n"})
+        prev = self.repo.commit("pass 1 proto code")
+        self.repo.write({
+            "crates/proto/CONTRACT.md": base_files()["crates/proto/CONTRACT.md"].replace(
+                'summary = "Wire."', 'summary = "Wire."\nimplements = ["alerts"]'
+            ),
+        })
+        head = self.repo.commit("proto manifest only")
+        code, data, err = self.diff_since(f"{self.base}..{head}", prev)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["newly_routed"], ["CONTRACT/alerts.md"])
+        paths = {e["path"] for e in data["entries"]}
+        self.assertIn("crates/proto/CONTRACT.md", paths)
+        self.assertIn("CONTRACT/alerts.md", paths)
+        self.assertNotIn("crates/helm/CONTRACT.md", paths)
+
+    def test_front_matter_only_edit_dropping_an_obligation_still_routes_removed_part(self):
+        """Dropping an `implements` entry in a follow-up must still surface the dropped part via base mapping.
+
+        Why: removing a manifest obligation cannot quietly vanish from review. Spec: when `<prev>..<head>` removes an
+        `implements` entry that `<base>` held, the part shifts from head to base mapping and appears in `newly_routed`
+        and the delta entries marked `mapping == "base"`.
+        """
+        self.repo.write({"crates/helm/src/ntfy.rs": "// pass 1\n"})
+        prev = self.repo.commit("pass 1 ntfy")
+        self.repo.write({
+            "crates/ntfy/CONTRACT.md": base_files()["crates/ntfy/CONTRACT.md"].replace(
+                'implements = ["alerts"]\n', ""
+            ),
+        })
+        head = self.repo.commit("drop alerts")
+        code, data, err = self.diff_since(f"{self.base}..{head}", prev)
+        self.assertEqual(code, 0, err)
+        self.assertIn("CONTRACT/alerts.md", data["newly_routed"])
+        by_path = {e["path"]: e for e in data["entries"]}
+        self.assertEqual(by_path["CONTRACT/alerts.md"]["mapping"], "base")
+        self.assertIn(f"(newly routed since {prev[:12]})", by_path["CONTRACT/alerts.md"]["reason"])
+
+    def test_history_only_edit_routes_root_owning_module_and_history_only(self):
+        """A `HISTORY.md`-only follow-up must check the owning module's live rules without pulling unrelated areas.
+
+        Why: adding a maintainer confirmation or `retired:` ID in `HISTORY.md` used to trigger a full all-shard rerun
+        even though `HISTORY.md` changes no live rule or routing. Spec: a `spec-lore/<mod>/HISTORY.md` edit routes
+        root files, `<mod>`'s CONTRACT and INTERNALS, and the history file itself, with `newly_routed == []`.
+        """
+        self.repo.write({"crates/helm/src/lib.rs": "// pass 1\n", "crates/gui/src/main.rs": "// pass 1\n"})
+        prev = self.repo.commit("pass 1 helm and gui")
+        self.repo.write({"spec-lore/crates/helm/HISTORY.md": "# Helm history\n\nConfirmed decision.\n"})
+        head = self.repo.commit("history confirmation")
+        code, data, err = self.diff_since(f"{self.base}..{head}", prev)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["newly_routed"], [])
+        paths = {e["path"] for e in data["entries"]}
+        self.assertEqual(
+            paths,
+            {
+                "INTERNALS.md",
+                "CONTRACT/global.md",
+                "crates/helm/CONTRACT.md",
+                "crates/helm/INTERNALS.md",
+                "spec-lore/crates/helm/HISTORY.md",
+            },
+        )
+
+    def test_spec_body_edit_routes_its_dependents_and_drops_unrelated_areas(self):
+        """A spec-body follow-up routes its own blast radius and excludes unrelated areas from `<base>..<prev>`.
+
+        Why: editing a module's CONTRACT body in a follow-up must still check that module's dependents without
+        re-reading unrelated areas touched earlier in the PR. Spec: when `<base>..<prev>` touched `crates/gui` and
+        `CONTRACT/sessions.md` and `<prev>..<head>` edits `crates/proto/CONTRACT.md`'s rule body, the delta includes
+        `crates/proto/CONTRACT.md` and its dependent `crates/helm/CONTRACT.md`, while excluding `crates/gui/INTERNALS.md`
+        and `CONTRACT/alerts.md`.
+        """
+        self.repo.write({
+            "crates/gui/src/main.rs": "// pass 1\n",
+            "CONTRACT/sessions.md": base_files()["CONTRACT/sessions.md"].replace(
+                "Restart keeps the conversation.", "Restart keeps the conversation and scrollback."
+            ),
+        })
+        prev = self.repo.commit("pass 1 gui and sessions")
+        self.repo.write({
+            "crates/proto/CONTRACT.md": base_files()["crates/proto/CONTRACT.md"].replace(
+                "Frames are length prefixed.", "Frames are length prefixed, big endian."
+            ),
+        })
+        head = self.repo.commit("edit proto contract body")
+        code, data, err = self.diff_since(f"{self.base}..{head}", prev)
+        self.assertEqual(code, 0, err)
+        paths = {e["path"] for e in data["entries"]}
+        self.assertIn("crates/proto/CONTRACT.md", paths)
+        self.assertIn("crates/helm/CONTRACT.md", paths)
+        self.assertNotIn("crates/gui/INTERNALS.md", paths)
+        self.assertNotIn("CONTRACT/alerts.md", paths)
+
+    def test_spec_body_edit_whose_dependents_were_already_routed_reports_no_newly_routed_paths(self):
+        """Editing a CONTRACT body when its owner and dependents were already in `<base>..<prev>` leaves `newly_routed` empty.
+
+        Why: this is the Tier 1a vs Tier 1b discriminator on intermediate PRs (matching `clear-and-restart` PR 02 r2,
+        where pass 1 edited `INTERNALS.md` + a product part and pass 2 edited the same module's `CONTRACT.md`). Spec:
+        when `<base>..<prev>` already routed the owner's CONTRACT, INTERNALS, and dependents, a follow-up body edit to
+        that CONTRACT reports `newly_routed == []` while still listing the CONTRACT and its dependents in the delta;
+        conversely, editing a CONTRACT whose module was only a dependency in `<base>..<prev>` flags its newly routed
+        `INTERNALS.md` in `newly_routed`.
+        """
+        # Case 1: proto was already an owner (via INTERNALS.md) and helm was already routed (via CONTRACT/sessions.md).
+        self.repo.write({
+            "crates/proto/INTERNALS.md": base_files()["crates/proto/INTERNALS.md"].replace(
+                "Encoding is hand written.", "Encoding is hand written and zero-copy."
+            ),
+            "CONTRACT/sessions.md": base_files()["CONTRACT/sessions.md"].replace(
+                "Restart keeps the conversation.", "Restart keeps the conversation and scrollback."
+            ),
+        })
+        prev = self.repo.commit("pass 1 proto internals and sessions")
+        self.repo.write({
+            "crates/proto/CONTRACT.md": base_files()["crates/proto/CONTRACT.md"].replace(
+                "Frames are length prefixed.", "Frames are length prefixed, big endian."
+            ),
+        })
+        head = self.repo.commit("proto contract body tweak")
+        code, data, err = self.diff_since(f"{self.base}..{head}", prev)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["newly_routed"], [])
+        paths = {e["path"] for e in data["entries"]}
+        self.assertIn("crates/proto/CONTRACT.md", paths)
+        self.assertIn("crates/helm/CONTRACT.md", paths)
+
+        # Case 2: proto was only a dependency in pass 1 (helm code only), so editing proto's CONTRACT newly routes
+        # proto's INTERNALS.md, which pass 1 never read.
+        self.repo.git("checkout", "--detach", self.base)
+        self.repo.write({"crates/helm/src/lib.rs": "// pass 1 helm\n"})
+        prev2 = self.repo.commit("pass 1 helm only")
+        self.repo.write({
+            "crates/proto/CONTRACT.md": base_files()["crates/proto/CONTRACT.md"].replace(
+                "Frames are length prefixed.", "Frames are length prefixed, big endian."
+            ),
+        })
+        head2 = self.repo.commit("pass 2 proto contract")
+        code2, data2, err2 = self.diff_since(f"{self.base}..{head2}", prev2)
+        self.assertEqual(code2, 0, err2)
+        self.assertEqual(data2["newly_routed"], ["crates/proto/INTERNALS.md"])
+
+    def test_jj_rewritten_sibling_commits_compute_interdiff_accurately(self):
+        """Amending a PR in `jj` produces sibling commits on the same base; `--since` diffs siblings directly.
+
+        Why: `jjstack` amends commits in place rather than stacking fixup commits, so `<prev>` is rarely an ancestor
+        of `<head>`. Spec: `--diff <base>..<head> --since <prev>` resolves the exact interdiff between two sibling
+        commits sharing `<base>`.
+        """
+        self.repo.write({"crates/helm/src/lib.rs": "// v1\n"})
+        prev = self.repo.commit("pr v1")
+        # Reset back to base to simulate a jj rewrite creating a sibling commit with the same code plus manifest fix.
+        self.repo.git("checkout", "--detach", self.base)
+        self.repo.write({
+            "crates/helm/src/lib.rs": "// v1\n",
+            "crates/helm/CONTRACT.md": base_files()["crates/helm/CONTRACT.md"].replace(
+                'implements = ["sessions"]', 'implements = ["sessions", "alerts"]'
+            ),
+        })
+        head = self.repo.commit("pr v2 rewritten")
+        code, data, err = self.diff_since(f"{self.base}..{head}", prev)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["paths"], ["crates/helm/CONTRACT.md"])
+        self.assertEqual(data["newly_routed"], ["CONTRACT/alerts.md"])
+        paths = {e["path"] for e in data["entries"]}
+        self.assertNotIn("crates/proto/CONTRACT.md", paths)
+
+    def test_working_tree_delta_and_newly_fired_content_trigger(self):
+        """`--diff <base> --since <prev>` diffs against the working tree and flags newly fired content triggers.
+
+        Why: executors run `spec-for` before committing and a follow-up code edit can trip a content trigger that did
+        not fire at `<prev>`. Spec: omitting `<head>` reads the working tree and marks trigger targets in `newly_routed`.
+        """
+        self.repo.write({"crates/gui/src/main.rs": "// pass 1\n"})
+        prev = self.repo.commit("pass 1 gui")
+        self.repo.write({"crates/gui/src/main.rs": "#[derive(Clone, Serialize)]\nstruct Msg;\n"})
+        code, data, err = self.diff_since(self.base, prev)
+        self.assertEqual(code, 0, err)
+        self.assertIn("crates/proto/CONTRACT.md", data["newly_routed"])
+        self.assertIn("CONTRACT/sessions.md", data["newly_routed"])
+
+    def test_process_only_follow_up_does_not_mark_spec_routing_expanded(self):
+        """A newly listed PROCESS instruction must not populate `newly_routed` and falsely block Tier 1a deferral.
+
+        Why: `AGENTS.md` process instructions (such as `.agents/validation.md` or `plans/AGENTS.md`) are not spec
+        must-read rules; adding a test or process file in a follow-up still shows the process entry in the listing
+        without flagging spec routing as expanded.
+        """
+        self.repo.write({"crates/helm/src/lib.rs": "// pass 1\n"})
+        prev = self.repo.commit("pass 1 helm")
+        self.repo.write({"plans/queue/note.md": "note\n"})
+        head = self.repo.commit("touch plans")
+        code, data, err = self.diff_since(f"{self.base}..{head}", prev)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["newly_routed"], [])
+        paths = {e["path"] for e in data["entries"]}
+        self.assertIn("plans/AGENTS.md", paths)
+
+    def test_empty_interdiff_and_shard_composition_and_usage_errors(self):
+        """No-op interdiffs, `--shard` composition, error handling, and backward compatibility without `--since`.
+
+        Spec: identical `<prev>` and `<head>` lists root files with a "no changes" note; `--shard 1` preserves `since`
+        and `newly_routed`; `--since` without `--diff` or with a bad revision exits 2; omitting `--since` leaves JSON
+        free of `since` and `newly_routed`.
+        """
+        self.repo.write({"crates/helm/src/lib.rs": "// v1\n"})
+        prev = self.repo.commit("v1")
+        # Identical prev and head -> root files only, no changes note.
+        code, data, err = self.diff_since(f"{self.base}..{prev}", prev)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["paths"], [])
+        self.assertEqual(data["newly_routed"], [])
+        self.assertEqual({e["path"] for e in data["entries"]}, {"INTERNALS.md", "CONTRACT/global.md"})
+        self.assertTrue(any("no changes since" in n for n in data["notes"]), data["notes"])
+        # --shard 1 composes cleanly and preserves since/newly_routed.
+        code, sharded, err = self.diff_since(f"{self.base}..{prev}", prev, "--shard", "1")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((sharded["shard"], sharded["since"], sharded["newly_routed"]), (1, prev, []))
+        # Omitting --since keeps JSON backward-compatible (no since / newly_routed keys).
+        code, plain_out, err = self.repo.cli("--json", "--diff", f"{self.base}..{prev}")
+        self.assertEqual(code, 0, err)
+        plain = json.loads(plain_out)
+        self.assertNotIn("since", plain)
+        self.assertNotIn("newly_routed", plain)
+        # Usage errors.
+        for bad_args in (
+            ("crates/helm/src/lib.rs", "--since", prev),
+            ("--part", "sessions", "--since", prev),
+            ("--map", "--since", prev),
+            ("--diff", f"{self.base}..{prev}", "--since", "nonexistent-rev-deadbeef"),
+        ):
+            code, _, err = self.repo.cli(*bad_args)
+            self.assertEqual(code, 2, (bad_args, err))
+
+    def test_since_keeps_new_dependent_of_prev_changed_contract_and_binds_legacy_and_part_front_matter(self):
+        """Regression tests for three `--since` edge cases: (1) a module newly depending on a CONTRACT that changed in
+        `base..prev` must not be dropped as spurious; (2) a `HISTORY.md`-only or manifest-only edit on a nested legacy
+        spec module must still bind its legacy spec; (3) editing a root product part's front matter (`scope`) must
+        route its blast radius rather than being treated as a module manifest edit.
+
+        Spec: `unchanged_contract_modules` compares `base..head`; `fm_listing` and `hist_*_listing` run
+        `bind_legacy_specs`; `is_front_matter_only` excludes `kind == "part"`.
+        """
+        # 1. CONTRACT rule body changed in base..prev; another module adds depends in prev..head.
+        proto_v2 = base_files()["crates/proto/CONTRACT.md"].replace(
+            "Frames are length prefixed.", "Frames are length prefixed, big endian."
+        )
+        self.repo.write({"crates/proto/CONTRACT.md": proto_v2})
+        prev = self.repo.commit("pass 1: edit proto contract body")
+        ntfy_v2 = base_files()["crates/ntfy/CONTRACT.md"].replace(
+            'summary = "Alerts."', 'summary = "Alerts."\ndepends = ["crates/proto"]'
+        )
+        self.repo.write({"crates/ntfy/CONTRACT.md": ntfy_v2})
+        head = self.repo.commit("pass 2: ntfy depends on proto")
+        code, data, err = self.diff_since(f"{self.base}..{head}", prev)
+        self.assertEqual(code, 0, err)
+        self.assertIn("crates/ntfy/CONTRACT.md", data["newly_routed"])
+        by_path = {e["path"]: e for e in data["entries"]}
+        self.assertTrue(
+            any("depends on changed crates/proto" in r for r in (by_path["crates/ntfy/CONTRACT.md"]["reason"], *by_path["crates/ntfy/CONTRACT.md"]["also_reasons"])),
+            by_path["crates/ntfy/CONTRACT.md"],
+        )
+
+        # 2. HISTORY.md-only edit on nested legacy spec module crates/terminal-host binds crates/terminal-host/SPEC.md.
+        self.repo.write({
+            "crates/terminal-host/CONTRACT.md": spec("TH", {"R-7TH01": "TH rule."}, 'summary = "TH."'),
+            "crates/terminal-host/INTERNALS.md": spec("TH internals", {"R-7TH02": "TH internal."}),
+            "crates/terminal-host/SPEC.md": "# Legacy terminal host spec\n",
+            "crates/terminal-host/src/lib.rs": "// v1\n",
+            "spec-lore/crates/terminal-host/HISTORY.md": "# History\n",
+        })
+        th_base = self.repo.commit("add terminal-host")
+        self.repo.write({"crates/terminal-host/src/lib.rs": "// v2\n"})
+        th_prev = self.repo.commit("pass 1: edit terminal-host code")
+        self.repo.write({"spec-lore/crates/terminal-host/HISTORY.md": "# History\n- noted.\n"})
+        th_head = self.repo.commit("pass 2: edit terminal-host history")
+        code, data, err = self.diff_since(f"{th_base}..{th_head}", th_prev)
+        self.assertEqual(code, 0, err)
+        by_path = {e["path"]: e for e in data["entries"]}
+        self.assertIn("crates/terminal-host/SPEC.md", by_path)
+        self.assertEqual(by_path["crates/terminal-host/SPEC.md"]["tier"], "legacy")
+
+        # 3. Root product-part front matter edit (scope) must still route implementers (blast radius).
+        self.repo.write({
+            "CONTRACT/sessions.md": spec(
+                "Sessions", {"R-1SE55": "Restart keeps the conversation."}, 'kind = "area"\nscope = "session lifecycle"'
+            )
+        })
+        part_prev = self.repo.commit("add sessions part front matter")
+        self.repo.write({
+            "CONTRACT/sessions.md": spec(
+                "Sessions", {"R-1SE55": "Restart keeps the conversation."}, 'kind = "area"\nscope = "all session behavior"'
+            )
+        })
+        part_head = self.repo.commit("edit sessions part scope")
+        code, data, err = self.diff_since(f"{part_prev}..{part_head}", part_prev)
+        self.assertEqual(code, 0, err)
+        self.assertIn("crates/helm/CONTRACT.md", {e["path"] for e in data["entries"]})
+
+
 if __name__ == "__main__":
     unittest.main()

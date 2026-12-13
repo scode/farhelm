@@ -189,9 +189,10 @@ rules into shards, that file's "Fan-out over shards"), exempt and not routed thr
 the planner runs it on every drafted plan (`plans/.agents/planning.md`, "The spec-compliance review at planning"), the
 executor on qualifying PRs and on the whole stack before delivery (`plans/.agents/executing.md`, "Executing one plan",
 steps 8 and 11), and the monitor on each plan after its careful rebase (`plans/.agents/landing.md`, "A landing round",
-step 2). `.agents/spec-compliance-review.md`, "Repeating a review", defines when each pass is finished and when a repeat
-is required, including for older goal files that say "repeat as required". A plan's goal file cannot waive the review or
-override that repeat rule.
+step 2, unless skipped on a clean bookkeeping-only rebase). `.agents/spec-compliance-review.md`, "Repeating a review",
+defines when each pass is finished and whether follow-up fixes close locally, defer to step 11, run as a scoped
+`--since` delta review, or require a full rerun, including for older goal files that say "repeat as required". A plan's
+goal file cannot waive the review or override that repeat rule.
 
 ## Flows and reading lists
 

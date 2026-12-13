@@ -157,40 +157,53 @@ Then, for each `[complete]` plan in queue order:
    step per `.agents/careful-rebase.md`, whether or not the rebase reported a conflict; likewise when each bumped the
    wire protocol version, move this plan's bumps past main's latest number per the same file, judging from the plan's
    diff before the rebase. Main has moved since the review before step 1 if an earlier plan just landed; check what that
-   plan changed against this one again. Then have the spec-compliance review run on the rebased stack
+   plan changed against this one again. Then run the spec-compliance review on the rebased stack — unless all four
+   clean-rebase skip conditions hold: (a) step 11 completed a valid spec-compliance review of the delivered stack with
+   no unresolved findings or coverage gaps, (b) this plan is the only plan in the round, (c) since the stack's
+   pre-rebase base, `main` gained only the shared bookkeeping files listed under `plans/.agents/executing.md`, "Picking:
+   "pick a plan to execute", "execute the next plan"" (`TODO.md`, `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`,
+   `review_feedback_queue/`, `releasing/changelog.d/`, `plans/`), and (d) the rebase changed nothing in the stack's own
+   net diff (no conflict resolution, no schema or protocol renumbering and no edits, verified by comparing the
+   pre-rebase and rebased diffs). When all four hold, skip the landing spec-compliance review and record that basis in
+   the landing notes. Otherwise have the spec-compliance review run on the rebased stack
    (`.agents/spec-compliance-review.md`, one per shard when the routing is split, each told whether it is the lead, as
    its "Fan-out over shards" says), covering the whole rebased stack as well as what main gained since the stack's base
    and the round's other plans: give it the stack's pre-rebase base, the rebased range and the ranges of the round's
    other plans, as git commit ids, with the plan's goal file and its `## Spec compliance` section. An incomplete outcome
    is never landed on: supply or fix what it names and rerun the missing coverage, or block the plan (the paragraph
    after this list) when that cannot be done as part of the landing. Fix a "fix in this work" finding as part of the
-   landing when the fix is obvious, and decide whether the fix requires another spec review under
-   `.agents/spec-compliance-review.md`, "Repeating a review" (close locally determined wording and comment fixes without
-   launching another review pass; re-run on incomplete coverage or any changed premise — behavior, obligations,
-   exceptions, weakened tests, approvals or routing). One that needs a design decision, and any finding tagged as
-   needing the maintainer, blocks the plan (the paragraph after this list); `plans/.agents/landing.md`, "Answering
-   blocks", then handles that block like any other.
+   landing when the fix is obvious, and decide the follow-up tier under `.agents/spec-compliance-review.md`, "Repeating
+   a review" (Tier 1a deferral never applies at landing: close locally determined fixes under Tier 0, run a Tier 1b
+   fresh blind delta review via `scripts/spec-for --diff <rebased-base>..<new-tip> --since <prev-tip>` for localized
+   fixes, or run a Tier 2 full rerun on root/category 1/2 changes, broad redesigns or broken coverage). One that needs a
+   design decision, and any finding tagged as needing the maintainer, blocks the plan (the paragraph after this list);
+   `plans/.agents/landing.md`, "Answering blocks", then handles that block like any other.
 3. Confirm no PR in the stack touches `plans/`.
 4. Run the checks the rebase calls for, per `AGENTS.md`, "Tests and validation", and `.agents/validation.md`. Whatever
    else they are, they include `python3 -B scripts/spec-for check` on the rebased stack's tip, as a gate: nothing merges
    while it reports an error. Fix an error the rebase caused as part of the landing, and check any fix against
-   `.agents/spec-compliance-review.md`, "Repeating a review"; one that needs a design decision blocks the plan like a
-   failing check without an obvious fix. When the maintainer has asked for boats, the SSH test worker or Tensorlake in
-   this flow, run the slow suites there per `.agents/boat.md`, `.agents/test-worker.md` or `.agents/tensorlake.md`,
-   within the budget the maintainer gave.
+   `.agents/spec-compliance-review.md`, "Repeating a review" (using Tier 0 local close, Tier 1b `--since <prev-tip>`
+   delta review against the last reviewed head — or the clean rebased tip step 2 verified against step 11 if step 2
+   skipped — or Tier 2 when required); one that needs a design decision blocks the plan like a failing check without an
+   obvious fix. When the maintainer has asked for boats, the SSH test worker or Tensorlake in this flow, run the slow
+   suites there per `.agents/boat.md`, `.agents/test-worker.md` or `.agents/tensorlake.md`, within the budget the
+   maintainer gave.
 5. Land the stack bottom-up per `jjstack`, marking each PR ready as it lands, and record each merged PR in the monitor
    log. Before each merge, run `queue status` and confirm the line still carries your claim id; if it does not, the
    maintainer released it, so stop landing that plan and treat it as released (`plans/.agents/landing.md`, "Starting and
    resuming"). Bookkeeping commits make main move often, so a merge refused because the base branch changed means
-   re-read and retry, not stop; if main gained non-bookkeeping changes or a PR head had to be edited before merging,
-   check the delta against `.agents/spec-compliance-review.md`, "Repeating a review". `landing.py land` does this step
-   for a claimed plan, with that claim check and a head guard before each merge, and then compares main with the tree
-   the checks tested (`landing.py tested` records it when they start).
+   re-read and retry, not stop; if main gained non-bookkeeping changes, check them against the stack (running step 2's
+   landing spec-compliance review if step 2 had skipped on the bookkeeping-only rule), and if a PR head had to be edited
+   before merging, check the delta against `.agents/spec-compliance-review.md`, "Repeating a review" (Tier 0, Tier 1b
+   `--since <prev-tip>`, or Tier 2 as applicable). `landing.py land` does this step for a claimed plan, with that claim
+   check and a head guard before each merge, and then compares main with the tree the checks tested (`landing.py tested`
+   records it when they start).
 6. Write the landing notes. They become the report's `### Landing` section, which the maintainer reads after the fact,
    so follow `plans/.agents/maintainer-writing.md`, "Writing for the maintainer", and `plans/AGENTS.md`, "Public-repo
    hygiene", and use `####` or deeper headings if any. Say what else landed in the same round or since the stack was
-   based and whether any of it interacted with this plan, which fixes the landing made and why (distinguishing fixes
-   closed locally from those re-reviewed), the checks run, reused and skipped (as redacted commands and recorder run
+   based and whether any of it interacted with this plan, whether step 2's spec-compliance review ran or was skipped on
+   a clean bookkeeping-only rebase, which fixes the landing made and why (distinguishing fixes closed locally, verified
+   via delta review, or re-reviewed in full), the checks run, reused and skipped (as redacted commands and recorder run
    ids, per `.agents/test-evidence.md`), and anything in the executor's report that the landing made untrue.
    `landing.py assemble-notes` fills the round's shared checks into a plan's notes and rewraps them.
 7. Write `recording` to the monitor log, push the records, then
