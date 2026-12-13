@@ -453,7 +453,8 @@ pending locator until its exact file exists.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/codex.rs::a_pending_clear_promotes_only_its_exact_unchanged_transcript,
-test:crates/farhelm/tests/e2e/real_agent_capture/drift/conversation_rotation.rs::drift_codex, review
+test:crates/farhelm/tests/e2e/codex_identity.rs::nested_native_codex_reports_cannot_replace_the_foreground_conversation,
+review
 
 ### R-RAQ1G: Repeated Codex reports and the locator CAS
 

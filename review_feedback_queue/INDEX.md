@@ -423,10 +423,6 @@ consequences.
   two different Tensorlake keys typed, saving one and closing now offers Save for the other, with no hint that it
   replaces the key just saved.
 
-- [`trailing-spec-impl-codex-clear-test-claim-stale.md`](trailing-spec-impl-codex-clear-test-claim-stale.md) — The old
-  implementation spec said a real-agent test pins Codex's transcript availability after /clear; the rotation category
-  that replaced that test does not, yet R-X0ZC7 and R-EFH4B still list its `drift_codex` test in `enforced_by`.
-
 - [`trailing-rotation-driver-echo-matches-menu-row.md`](trailing-rotation-driver-echo-matches-menu-row.md) — Test
   tooling: the rotation drift driver accepts the slash-menu row as the typed command's echo, so Enter can fire on a
   partial or different command.

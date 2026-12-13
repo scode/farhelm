@@ -302,7 +302,8 @@ A `Stop` acknowledged without effect writes no pin.
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/codex.rs::a_pending_clear_promotes_only_its_exact_unchanged_transcript,
 test:crates/farhelm-supervisor/src/service/core.rs::codex_pin_blocks_rivals_and_releases_only_outside_a_dead_chain,
-test:crates/farhelm/tests/e2e/real_agent_capture/drift/conversation_rotation.rs::drift_codex, review
+test:crates/farhelm/tests/e2e/codex_identity.rs::nested_native_codex_reports_cannot_replace_the_foreground_conversation,
+review
 
 ### R-CFPB4: Compaction
 
