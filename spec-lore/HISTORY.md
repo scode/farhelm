@@ -1051,6 +1051,12 @@ retired: R-M5WZD
   deliberate click in the terminal count, which would need the app to tell clicks from wheel scrolling on its own path;
   source: the maintainer's planning answers of 2026-12-13 for the `notifications-and-activity-status` plan (triage
   outcome `trailing-blocked-mark-click-needs-mouse-reporting.md`)
+- 2026-12-13 (R-KAMR0, R-8XZ82): the maintainer approved, word for word, an accepted gap: a switch to a session made
+  before the desktop app's row has received the helm's wait or blocked update sends no switch signal, so it neither
+  clears the blocked mark nor withdraws the alert; rejected: sending the switch signal on every switch, which closes the
+  gap at the cost of a request per ordinary switch; source: the maintainer's triage decision (`fix spec`) of 2026-12-12
+  on `trailing-switch-before-row-update-sends-no-attention.md` chose the gap, and the maintainer's planning answers of
+  2026-12-13 for the `notifications-and-activity-status` plan approved the wording
 
 ## Harnesses and agent integration
 
