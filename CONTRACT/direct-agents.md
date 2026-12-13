@@ -265,8 +265,11 @@ queue in place. Recovery from a checkpoint taken before the host saved the disca
 never retries the command on a guess.
 
 `/model` and `/effort` change the session's advertised configuration options, and an unrecognized `/command` submitted
-with `Enter` is forwarded as a normal prompt. A `/model` or `/effort` choice lasts for the agent's run and survives
-`/clear`; Restart starts again from the launch's model and effort, and Restart with opens on those launch settings.
+with `Enter` is forwarded as a normal prompt. A `/model` or `/effort` choice lasts for the agent's run and carries over
+across `/clear` while the new conversation still offers that choice; if it does not, Farhelm warns and leaves the
+agent's own setting in place. Restart starts again from the launch's model and effort on the same terms (warning and
+leaving the agent's own setting if the restarted conversation does not offer it), and Restart with opens on those launch
+settings.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type,

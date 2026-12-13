@@ -192,16 +192,19 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 **The protocol**
 
-- R-A6JEC: Mode, model and effort apply before the first turn, and a conversation clear applies a Guarded launch's
-  asking mode and the model and effort in use to the new conversation (R-BWGME); a named conversation continues by
-  resume or load, else the named start or Restart fails and opens no new one; while the session's run advertises
-  neither, it captures nothing new, an earlier capture is kept, and no Restart of that launch is offered; a conversation
-  whose ID is over 128 bytes fails the start, and a saved run holding one takes no further work (detail).
+- R-A6JEC: Mode, model and effort apply before the first turn (a model or effort the agent does not offer is a warning,
+  leaving its own: R-ZE9PQ), and a conversation clear applies a Guarded launch's asking mode and the model and effort in
+  use to the new conversation (R-BWGME); a named conversation continues by resume or load (a load's replay replaces the
+  carried transcript but keeps the current run's checkout-preparation notices, which stay ahead of it, R-20EX4), else
+  the named start or Restart fails and opens no new one; while the session's run advertises neither, it captures nothing
+  new, an earlier capture is kept, and no Restart of that launch is offered; a conversation whose ID is over 128 bytes
+  fails the start, and a saved run holding one takes no further work (detail).
 - R-GB1W8: An agent update this build does not handle shows once as a dim notice and is never fatal; an unhandled agent
   request is refused; output that is no protocol message, a reply with neither result nor error included, answers
   nothing and is noticed a few times, then skipped (detail).
-- R-3CZP5: An unrestricted mode latches YOLO for the run, which a conversation clear keeps; a Guarded launch that cannot
-  be guarded fails before its first turn, or before a cleared conversation's first (detail).
+- R-3CZP5: A switch to an unrestricted mode latches YOLO for the run (repeating an already-recorded mode does not),
+  which a conversation clear keeps; a Guarded launch that cannot be guarded fails before its first turn, or before a
+  cleared conversation's first (detail).
 - R-BWGME: A viewer's `/clear` on a ready run discards prompts still queued at the agent, even if a new conversation is
   refused or fails. Only an idle, ready run opens a fresh conversation, never resending the initial prompt. The
   transcript resets only once the agent names a new conversation. Viewers refresh then and on a nonempty discard, which
