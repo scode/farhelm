@@ -1,29 +1,40 @@
 //! Hovering a printed file path checks it on the session's host. Only a downloadable file gets a disclosure and a
-//! click action (R-F53V8). The grid model only recognizes web destinations in OSC 8 links, so
+//! click action (R-F53V8); a readable regular file over the download limit gets the same disclosure with the limit in
+//! place of the action hints, and no click action. The grid model only recognizes web destinations in OSC 8 links, so
 //! a program's `file://` hyperlink never reaches this module.
 //!
 //! The grid model recognizes the links ([`farhelm_grid_model::TerminalLink::file_path`]); a link grants nothing. Only
 //! the host can say what a path names, so each hover asks it afresh (a stat through the helm client's
 //! [`Transfers`]). A successful check discloses the host, the full resolved path and the size.
 //!
+//! Two questions about a hover's answer are kept apart on purpose. [`FileLinks::disclosure_stat`] says whether the
+//! user gets to see the file's details, which a file over the limit does: without them the path looks broken, when
+//! the host has in fact found the file and only refuses to send it. [`FileLinks::ready_for`] says whether anything may
+//! act on the path (underline, pointing hand, click), which only a downloadable file may. Every gate that leads to a
+//! transfer asks the second; asking the first there would turn a file the host refuses into a click that looks live
+//! and does nothing. Missing, unreadable, folder and other non-regular paths answer neither, so a hover over ordinary
+//! prose that happens to look like a path stays silent.
+//!
 //! - One hover, one check. A hover is the link as the grid model finds it under the pointer: its file (the path as
 //!   printed) and its cells. A redraw that finds the same link again is the same hover and keeps its check; a changed
 //!   link (other text over the same cells, a path that grew, other cells) is a new hover and checks again. Leaving
 //!   drops the check, and dropping its future abandons the request on the helm.
-//! - Only a successful check admits a click, and only for the link it checked: the owner finds the link again from the
-//!   live text at the release, and a click counts only when that link's cells and file are still the checked one's
-//!   ([`FileLinks::ready_for`]). The press must have a painted answer already. A click that starts before paint or
-//!   while a check is pending or unsuccessful stays silent.
-//! - The display is the safeguard. A click whose display was outside the window or covered by a pointer-blocking
-//!   surface is refused with the old app's explanation.
-//! - A printed path gets an underline and a pointing hand only once its check succeeded.
+//! - Only a check that found a downloadable file admits a click, and only for the link it checked: the owner finds the
+//!   link again from the live text at the release, and a click counts only when that link's cells and file are still
+//!   the checked one's ([`FileLinks::ready_for`]). The press must have a painted answer already. A click that starts
+//!   before paint or while a check is pending or unsuccessful stays silent.
+//! - The display is the safeguard. A click on a downloadable file whose display was outside the window or covered by a
+//!   pointer-blocking surface is refused with the old app's explanation.
+//! - A printed path gets an underline and a pointing hand only once its check found a downloadable file. A file over
+//!   the limit gets its disclosure without either, and a click on it, however modified and whether its disclosure is
+//!   shown, clipped, covered or held back, does nothing and explains nothing: there is nothing it could have done.
 //! - A staged run's host (agent builds with a pins file only) is never asked: the check is answered at once from the
 //!   pins file ([`crate::agent_startup::staged_file_stat`]), and a click on such an answer saves nothing, since the
 //!   file it names exists on no host.
 //!
 //! The terminal's owner ([`super::attached`]) draws the display through the same non-focusing popover and anchor as a
 //! web link's destination display, so it opens by the pointer, closes on a press, comes back after it and is judged
-//! fully visible exactly as that one is. The popover holds a snapshot of the ready check and a fresh paint witness.
+//! fully visible exactly as that one is. The popover holds a snapshot of the disclosed check and a fresh paint witness.
 //!
 //! An admitted click saves the file into Downloads, and opens the save on the platform's modifier-click
 //! ([`download`]); with Shift added to that modifier it copies the file's contents into the clipboard instead
@@ -51,9 +62,7 @@ use std::ops::Range;
 use farhelm_grid_model::TerminalLink;
 use farhelm_helm_client::{FileStat, TransferError, Transfers};
 use farhelm_input_mapping::Platform;
-#[cfg(test)]
-use farhelm_proto::DownloadFileInfo;
-use farhelm_proto::DownloadFileStatus;
+use farhelm_proto::{DownloadFileInfo, DownloadFileStatus};
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, Modifiers,
     ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled, Task, Window,
@@ -133,7 +142,7 @@ impl LinkRange {
 
     /// Whether both sit in the same place: for the grid the same cell boundaries
     /// ([`TerminalLink::same_range`]), for a transcript the same row and range. Looser than `==`, which also compares a
-    /// grid link's evidence; the file is compared separately ([`FileLinks::ready_stat`]).
+    /// grid link's evidence; the file is compared separately ([`FileLinks::checked`]).
     fn same_place(&self, other: &LinkRange) -> bool {
         match (self, other) {
             (LinkRange::Grid(a), LinkRange::Grid(b)) => a.same_range(b),
@@ -168,18 +177,35 @@ struct Hover {
 /// How far a hover's check got.
 enum Check {
     Checking,
+    /// A downloadable file: disclosed, and a click on it acts.
     Ready(FileStat),
+    /// A readable regular file the host refuses to send because it is over the download limit (R-XRKHP). Disclosed, so
+    /// the user learns why the path does nothing, but never acted on.
+    TooLarge(FileStat),
     /// Retain a settled negative result for this hover. Redraws must not keep asking about the same path.
     NotActionable,
 }
 
 impl Check {
-    /// Only a downloadable answer carries file details into the UI.
+    /// Only an answer that names a real file the host could read carries file details into the UI: a downloadable one,
+    /// or one over the limit. The other refusals stay silent, since a path-shaped word in prose that names nothing on
+    /// the host would otherwise pop up a card on every hover.
     fn from_stat(stat: FileStat) -> Self {
-        if stat.info.status == DownloadFileStatus::Ready {
-            Self::Ready(stat)
-        } else {
-            Self::NotActionable
+        match stat.info.status {
+            DownloadFileStatus::Ready => Self::Ready(stat),
+            DownloadFileStatus::TooLarge => Self::TooLarge(stat),
+            DownloadFileStatus::NotFound
+            | DownloadFileStatus::Folder
+            | DownloadFileStatus::NotReadable
+            | DownloadFileStatus::NotRegular => Self::NotActionable,
+        }
+    }
+
+    /// Whether this answer gets a disclosure, which the owner must be told about so that it draws one.
+    fn disclosed(&self) -> bool {
+        match self {
+            Check::Ready(_) | Check::TooLarge(_) => true,
+            Check::Checking | Check::NotActionable => false,
         }
     }
 }
@@ -233,7 +259,7 @@ impl FileLinks {
             }
             (None, None) => (Check::NotActionable, None),
         };
-        let ready = matches!(check, Check::Ready(_));
+        let disclosed = check.disclosed();
         self.hover = Some(Hover {
             link,
             platform,
@@ -241,7 +267,7 @@ impl FileLinks {
             staged: was_staged,
             _stat: stat,
         });
-        if ready {
+        if disclosed {
             cx.notify();
         }
     }
@@ -253,7 +279,7 @@ impl FileLinks {
             return;
         };
         hover.check = answer.map_or(Check::NotActionable, Check::from_stat);
-        if matches!(hover.check, Check::Ready(_)) {
+        if hover.check.disclosed() {
             cx.notify();
         }
     }
@@ -262,29 +288,36 @@ impl FileLinks {
     /// owner found it from the live text, is still the link that hover checked. Still the same means the same cells and
     /// the same file. A printed path's file is its text, so a partial redraw that changed the text over the same cells
     /// withdraws the click: the user has not seen the new file checked.
+    ///
+    /// This is the only gate for acting on a path: the underline, the pointing hand and a click. A file over the
+    /// download limit is disclosed ([`FileLinks::disclosure_stat`]) but never ready.
     pub(crate) fn ready_for(&self, link: &LinkRange) -> bool {
-        self.ready_stat(link).is_some()
+        matches!(self.checked(link), Some(Check::Ready(_)))
     }
 
-    /// A ready answer for these cells and path, which a new disclosure snapshots when it opens.
-    pub(crate) fn ready_stat(&self, link: &LinkRange) -> Option<&FileStat> {
-        let hover = self.hover.as_ref()?;
-        match &hover.check {
-            Check::Ready(stat)
-                if link.same_place(&hover.link) && link.file_path() == hover.link.file_path() =>
-            {
-                Some(stat)
-            }
-            _ => None,
+    /// The answer a new disclosure for these cells and path snapshots when it opens: a downloadable file, or one over
+    /// the download limit. Disclosure only; whether anything may act on the path is [`FileLinks::ready_for`]'s.
+    pub(crate) fn disclosure_stat(&self, link: &LinkRange) -> Option<&FileStat> {
+        match self.checked(link)? {
+            Check::Ready(stat) | Check::TooLarge(stat) => Some(stat),
+            Check::Checking | Check::NotActionable => None,
         }
+    }
+
+    /// The current hover's check, if `link` is still the link it checked: the same place and the same file.
+    fn checked(&self, link: &LinkRange) -> Option<&Check> {
+        let hover = self.hover.as_ref()?;
+        (link.same_place(&hover.link) && link.file_path() == hover.link.file_path())
+            .then_some(&hover.check)
     }
 
     /// A click on the same checked link saves the disclosed file, with its opening modifier also opens the save
     /// ([`download`]), and with Shift added copies its contents into the clipboard instead ([`copy`]); see
     /// [`ClickAction`]. The owner calls this only when the press and release refer to the same painted disclosure.
     /// At release an observed cover still refuses the click, though a hidden panel is normal after a press closes it,
-    /// and the refusal names what the click asked for. If the host check no longer applies to these cells and path,
-    /// the click stays silent.
+    /// and the refusal names what the click asked for. If the host check no longer applies to these cells and path, or
+    /// found no downloadable file (a file over the limit included), the click stays silent: no transfer and no refusal,
+    /// since a refusal's advice to hover again could not lead anywhere.
     pub(crate) fn clicked(
         &mut self,
         link: &LinkRange,
@@ -356,35 +389,50 @@ enum SizeTier {
     Medium,
     /// 10 MB up to the 100 MB limit, which itself is allowed: amber stripe and size.
     Large,
+    /// Over the 100 MB limit, so the host will not send it: red stripe and size.
+    TooLarge,
 }
 
 impl SizeTier {
-    fn of(size: Option<u64>) -> SizeTier {
-        match size {
-            None => SizeTier::Neutral,
-            Some(size) if size < 1_000_000 => SizeTier::Small,
-            Some(size) if size < 10_000_000 => SizeTier::Medium,
-            Some(_) => SizeTier::Large,
+    /// The tier of a disclosed answer. Past the limit the tier comes from the host's own verdict rather than from the
+    /// size: the host measured the file against the limit when it refused it, and a second copy of the threshold here
+    /// could only disagree with that verdict, painting a refused file amber or a sendable one red.
+    fn of(info: &DownloadFileInfo) -> SizeTier {
+        match info.status {
+            DownloadFileStatus::TooLarge => SizeTier::TooLarge,
+            // The other refusals are never disclosed (`Check::from_stat`), so only a ready file reaches the sizes.
+            DownloadFileStatus::Ready
+            | DownloadFileStatus::NotFound
+            | DownloadFileStatus::Folder
+            | DownloadFileStatus::NotReadable
+            | DownloadFileStatus::NotRegular => match info.size {
+                None => SizeTier::Neutral,
+                Some(size) if size < 1_000_000 => SizeTier::Small,
+                Some(size) if size < 10_000_000 => SizeTier::Medium,
+                Some(_) => SizeTier::Large,
+            },
         }
     }
 
     /// The stripe's color: `--fg-2`, `--ok`, `--info` and `--warn`, as the old tiers set
-    /// `border-left-color`.
+    /// `border-left-color`, and the theme's danger color for a file over the limit.
     fn stripe(self, palette: &Palette) -> Token {
         match self {
             SizeTier::Neutral => palette.fg_2,
             SizeTier::Small => palette.ok,
             SizeTier::Medium => palette.info,
             SizeTier::Large => palette.warn,
+            SizeTier::TooLarge => palette.danger,
         }
     }
 
-    /// The size's color: green and amber for their tiers, and the display's own text
+    /// The size's color: green, amber and red for their tiers, and the display's own text
     /// color otherwise, as the old `.terminal-file-size` inherited it.
     fn words(self, palette: &Palette) -> Token {
         match self {
             SizeTier::Small => palette.ok,
             SizeTier::Large => palette.warn,
+            SizeTier::TooLarge => palette.danger,
             SizeTier::Neutral | SizeTier::Medium => palette.fg_1,
         }
     }
@@ -396,6 +444,7 @@ impl SizeTier {
             SizeTier::Small => "small",
             SizeTier::Medium => "medium",
             SizeTier::Large => "large",
+            SizeTier::TooLarge => "too-large",
         }
     }
 }
@@ -429,6 +478,10 @@ fn format_size(bytes: u64) -> String {
 /// copy could succeed, that modifier with Shift copies the contents, while a file the copy would refuse for its size
 /// says it is too large to copy instead.
 ///
+/// A file over the download limit gets the limit in place of every hint. No click does anything there, so offering one
+/// would promise an action that cannot happen. The limit is named from [`farhelm_proto::DOWNLOAD_LIMIT_BYTES`] so the
+/// words cannot drift from the host's actual cap.
+///
 /// A copy is offered for a file of known size within [`copy::COPY_MAX_BYTES`], except an image on Linux, which copies
 /// text only. It is not withheld from other binary files by extension: no list of such extensions is ever complete, and
 /// the copy itself reads the bytes and refuses what is neither text nor a supported image, saying so. Over the cap the
@@ -436,6 +489,19 @@ fn format_size(bytes: u64) -> String {
 /// an image on Linux gets neither hint at any size, since size is not why it cannot be copied. A file of unknown size
 /// gets neither: the hover cannot promise it fits, and cannot say it does not.
 fn hints(stat: &FileStat, platform: Platform) -> String {
+    match stat.info.status {
+        DownloadFileStatus::TooLarge => {
+            return format!(
+                " · too large to download ({} limit)",
+                format_size(farhelm_proto::DOWNLOAD_LIMIT_BYTES)
+            );
+        }
+        DownloadFileStatus::Ready
+        | DownloadFileStatus::NotFound
+        | DownloadFileStatus::Folder
+        | DownloadFileStatus::NotReadable
+        | DownloadFileStatus::NotRegular => {}
+    }
     let mut hints = String::from(" · click to download");
     if stat.can_open == Some(true) {
         hints.push_str(match platform {
@@ -483,7 +549,9 @@ fn words(id: &'static str, text: impl Into<SharedString>) -> gpui::Stateful<gpui
         .child(text)
 }
 
-/// The ready stat for one popover. The owner supplies a fresh witness so only this panel's paint can admit a click.
+/// The disclosed stat for one popover: a downloadable file, or one over the download limit, whose panel shows the limit
+/// instead of action hints. The owner supplies a fresh witness so only this panel's paint can admit a click, and only
+/// for a ready file ([`FileLinks::ready_for`]).
 pub(crate) struct FileDisclosureView {
     pub(crate) stat: FileStat,
     pub(crate) platform: Platform,
@@ -497,10 +565,10 @@ impl Render for FileDisclosureView {
 }
 
 /// The file disclosure uses the web-link display's floating surface with a 3-pixel stripe in the size tier's color.
-/// Its three lines show the file's icon and name, `host:directory`, and the size with the action hints. Every host
-/// value goes through the host-text element, so hidden characters show and repeated spaces stay. Long paths
-/// wrap to show the full path. The click needs the whole panel to fit, and uses the painted frame alone
-/// since the file actions never offer a tunnel.
+/// Its three lines show the file's icon and name, `host:directory`, and the size with the action hints (or, for a file
+/// over the download limit, the limit in their place). Every host value goes through the host-text element, so hidden
+/// characters show and repeated spaces stay. Long paths wrap to show the full path. The click needs the whole panel to
+/// fit, and uses the painted frame alone since the file actions never offer a tunnel.
 fn panel(
     stat: &FileStat,
     platform: Platform,
@@ -509,7 +577,7 @@ fn panel(
     cx: &App,
 ) -> AnyElement {
     let palette = theme::palette(cx);
-    let tier = SizeTier::of(stat.info.size);
+    let tier = SizeTier::of(&stat.info);
     let panel = disclosure::surface(PANEL_ID, window, cx)
         .border_l(px(3.))
         .border_color(theme::color(tier.stripe(palette)))

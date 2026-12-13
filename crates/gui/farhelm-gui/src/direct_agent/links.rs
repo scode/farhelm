@@ -24,9 +24,10 @@
 //!   A failed tunnel action shows in the terminal's notice ([`tunnels::notice_line`]), which the view stacks under
 //!   this module's message line.
 //! - **A file path is a terminal's file link.** Hovering one checks it on the session's host; only a downloadable
-//!   file gets the underline, the pointing hand and the disclosure, drawn by the pointer through the same popover as a
-//!   terminal's; a click is judged on that painted disclosure; the status line and a refused click's explanation sit
-//!   over the top of the transcript.
+//!   file gets the underline and the pointing hand, and it or a file over the download limit gets the disclosure,
+//!   drawn by the pointer through the same popover as a terminal's. A click is judged on that painted disclosure, and
+//!   only a downloadable file's can vouch for one, so a click on a file over the limit does nothing. The status line
+//!   and a refused click's explanation sit over the top of the transcript.
 //! - **A click needs a primary press and release on the same link** within the terminal's jitter (R-Y6G4A), with
 //!   no other press or release in between. A press on a link still starts a row selection (R-D132T). A drag from a
 //!   link selects rows and opens nothing. A hidden transcript misses moves and releases, so a switch to a shell tab
@@ -161,9 +162,9 @@ struct Press {
     disclosure: Option<u64>,
 }
 
-/// The destination display beside the pointer (`attached`'s `Disclosure`): a ready file path's, or a remote loopback
-/// address's carrying its host-and-port line. An address with no such line gets none, as a printed address in a
-/// terminal does.
+/// The destination display beside the pointer (`attached`'s `Disclosure`): a file path's whose check found a
+/// downloadable file or one over the download limit, or a remote loopback address's carrying its host-and-port line. An
+/// address with no such line gets none, as a printed address in a terminal does.
 struct Disclosure {
     link: LinkTarget,
     /// The host-and-port line a remote loopback address's display carries; `None` for a file's.
@@ -309,10 +310,20 @@ impl TranscriptLinks {
         }
     }
 
-    /// The current hover's check found a downloadable file for `link`, and no refused click holds it back.
+    /// The current hover's check found a downloadable file for `link`, and no refused click holds it back. This is
+    /// what the underline, the pointing hand and a click need.
     fn file_ready(&self, link: &LinkRange, cx: &App) -> bool {
         let files = self.files.read(cx);
         self.refused.is_none() && files.tracking() == Some(link) && files.ready_for(link)
+    }
+
+    /// The current hover's check found a file to disclose for `link`: a downloadable one, or one over the download
+    /// limit whose disclosure explains why the path does nothing. Only the display needs this; nothing acts on it.
+    fn file_disclosed(&self, link: &LinkRange, cx: &App) -> bool {
+        let files = self.files.read(cx);
+        self.refused.is_none()
+            && files.tracking() == Some(link)
+            && files.disclosure_stat(link).is_some()
     }
 
     /// Ask the file links about the hovered path, after this frame, and the session's tunnels about a hovered loopback
@@ -337,10 +348,10 @@ impl TranscriptLinks {
     }
 
     /// Keep the destination display in step with the hover, as `attached`'s `place_disclosure` does, and return its
-    /// anchor to draw in the transcript area. A ready path or a remote loopback address under the pointer gets a
-    /// display, opened after this frame once its anchor is drawn; another link, none, or a display a press closed,
-    /// once the press ended, gets a fresh one or none. One closed with no press (Escape) stays closed while the
-    /// pointer rests on the same link.
+    /// anchor to draw in the transcript area. A disclosed path ([`TranscriptLinks::file_disclosed`]) or a remote
+    /// loopback address under the pointer gets a display, opened after this frame once its anchor is drawn; another
+    /// link, none, or a display a press closed, once the press ended, gets a fresh one or none. One closed with no
+    /// press (Escape) stays closed while the pointer rests on the same link.
     pub(super) fn place_disclosure(
         &mut self,
         pressing: bool,
@@ -349,7 +360,7 @@ impl TranscriptLinks {
     ) -> Option<AnyElement> {
         let pressing = pressing || self.press.is_some();
         let wanted = self.hover.as_ref().and_then(|hover| match &hover.target {
-            LinkTarget::File(link) if self.file_ready(link, cx) => {
+            LinkTarget::File(link) if self.file_disclosed(link, cx) => {
                 Some((hover.target.clone(), hover.at, None))
             }
             LinkTarget::File(_) => None,
@@ -477,7 +488,7 @@ impl TranscriptLinks {
         let drawn = shown.drawn.clone();
         let content: AnyView = match &shown.link {
             LinkTarget::File(link) => {
-                let stat = self.files.read(cx).ready_stat(link)?.clone();
+                let stat = self.files.read(cx).disclosure_stat(link)?.clone();
                 let platform = self.platform;
                 cx.new(|_| FileDisclosureView {
                     stat,

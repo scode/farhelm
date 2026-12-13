@@ -33,11 +33,18 @@ use crate::theme;
 // ---- Pure rules ------------------------------------------------------------------------------------------------------
 
 /// Sizes are what the user weighs before a transfer, and their units must agree with the host's decimal 100 MB limit:
-/// a file just over it must never read as under "100 MB". Specified (the old "file sizes and tiers use decimal
-/// boundaries including the exact cap"): whole bytes under 1000, then one decimal with `.0` dropped; the tiers switch
-/// at exactly 1 MB and 10 MB, and the limit itself is still large.
+/// a file just over it must never read as under "100 MB". The red tier is the host's verdict rather than a size the
+/// display works out itself, so the color can never call a file too large that the host would send, or the reverse.
+/// Specified (the old "file sizes and tiers use decimal boundaries including the exact cap"): whole bytes under 1000,
+/// then one decimal with `.0` dropped; the tiers switch at exactly 1 MB and 10 MB, and the limit itself is still large;
+/// a file the host refused as too large is in the red tier, stripe and size both, whatever size it reports.
 #[test]
 fn sizes_and_tiers_use_decimal_boundaries_including_the_exact_limit() {
+    let info = |size, status| DownloadFileInfo {
+        path: "/work/big.bin".into(),
+        size,
+        status,
+    };
     for (bytes, text, tier) in [
         (0, "0 B", SizeTier::Small),
         (999, "999 B", SizeTier::Small),
@@ -50,14 +57,34 @@ fn sizes_and_tiers_use_decimal_boundaries_including_the_exact_limit() {
         (100_000_000, "100 MB", SizeTier::Large),
     ] {
         assert_eq!(format_size(bytes), text);
-        assert_eq!(SizeTier::of(Some(bytes)), tier, "{bytes} bytes");
+        assert_eq!(
+            SizeTier::of(&info(Some(bytes), DownloadFileStatus::Ready)),
+            tier,
+            "{bytes} bytes"
+        );
     }
     assert_eq!(format_size(100_000_001), "100 MB");
     assert_eq!(format_size(2_500_000_000), "2.5 GB");
     // Half up on the exact quotient, where the old `toFixed` read the float just below it as "1.1 KB".
     assert_eq!(format_size(1150), "1.2 KB");
-    assert_eq!(SizeTier::of(None), SizeTier::Neutral);
+    assert_eq!(
+        SizeTier::of(&info(None, DownloadFileStatus::Ready)),
+        SizeTier::Neutral
+    );
+    for size in [Some(100_000_001), Some(2_500_000_000), None] {
+        assert_eq!(
+            SizeTier::of(&info(size, DownloadFileStatus::TooLarge)),
+            SizeTier::TooLarge,
+            "{size:?}"
+        );
+    }
     for palette in [&theme::DARK, &theme::LIGHT] {
+        assert_eq!(SizeTier::TooLarge.stripe(palette), palette.danger);
+        assert_eq!(
+            SizeTier::TooLarge.words(palette),
+            palette.danger,
+            "an over-limit size is red too"
+        );
         assert_eq!(SizeTier::Small.stripe(palette), palette.ok);
         assert_eq!(SizeTier::Medium.stripe(palette), palette.info);
         assert_eq!(
@@ -174,6 +201,32 @@ fn the_copy_hint_appears_only_where_a_copy_can_be_attempted() {
         hints(&open(10_000_001), Platform::Linux),
         " · click to download · Ctrl-click to open · too large to copy contents"
     );
+}
+
+/// A file over the download limit has no click to advertise, so a hint to download, open or copy it would promise
+/// something the host refuses; the maintainer approved naming the limit instead, so a path that does nothing says why.
+/// Specified: a file the host refused as too large reads exactly ` · too large to download (100 MB limit)`, on both
+/// platforms and whether or not the helm would open its kind of file, with no download, open or copy hint.
+#[test]
+fn an_over_limit_file_names_the_limit_in_place_of_the_action_hints() {
+    let stat = |can_open| FileStat {
+        can_open,
+        info: DownloadFileInfo {
+            path: "/work/demo.mp4".into(),
+            size: Some(250_000_000),
+            status: DownloadFileStatus::TooLarge,
+        },
+        ..ready("/work/demo.mp4", 0)
+    };
+    for platform in [Platform::Mac, Platform::Linux] {
+        for can_open in [Some(true), Some(false), None] {
+            assert_eq!(
+                hints(&stat(can_open), platform),
+                " · too large to download (100 MB limit)",
+                "{platform:?} {can_open:?}"
+            );
+        }
+    }
 }
 
 /// A click on a file has three outcomes, and each chord must mean one of them and nothing else: copying reads a file
@@ -393,12 +446,20 @@ fn ready(path: &str, size: u64) -> FileStat {
     }
 }
 
+/// A file the host found and refused to send for being over the download limit: the answer a hover on it gets.
+fn too_large(path: &str, size: u64) -> FileStat {
+    let mut stat = ready(path, size);
+    stat.info.status = DownloadFileStatus::TooLarge;
+    stat
+}
+
 /// The tier names the status line can carry as its debug selector.
-const TIERS: [&str; 4] = [
+const TIERS: [&str; 5] = [
     "terminal-file-status-neutral",
     "terminal-file-status-small",
     "terminal-file-status-medium",
     "terminal-file-status-large",
+    "terminal-file-status-too-large",
 ];
 
 impl Files<'_> {
@@ -652,17 +713,20 @@ fn each_hover_checks_afresh_and_leaving_cancels(cx: &mut TestAppContext) {
 // ---- Tiers and refusals ----------------------------------------------------------------------------------------------
 
 /// Failed checks and non-downloadable paths leave no affordance or notice. A redraw that preserves a settled check
-/// must also stay quiet on the wire, since a resting pointer can sit over a refused path through many frames.
+/// must also stay quiet on the wire, since a resting pointer can sit over a refused path through many frames. A file
+/// over the download limit is the one refusal that is disclosed; its own tests follow. Specified (R-F53V8: "all other
+/// non-downloadable paths stay silent"; R-HS80C): a missing path, a directory, an unreadable file, something other than
+/// a regular file and a failed check each get no disclosure, underline or pointing hand, and a click on them transfers
+/// nothing and explains nothing.
 #[gpui::test]
 fn unsuccessful_file_checks_stay_silent_and_admit_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    use DownloadFileStatus::{Folder, NotFound, NotReadable, NotRegular, TooLarge};
+    use DownloadFileStatus::{Folder, NotFound, NotReadable, NotRegular};
     let cases = [
         ("missing.txt", NotFound, 0),
         ("folder.dir", Folder, 0),
         ("private.txt", NotReadable, 0),
         ("fifo.sock", NotRegular, 0),
-        ("big.bin", TooLarge, 100_000_001),
     ];
     let mut rows: Vec<_> = (0u64..)
         .zip(cases.clone())
@@ -699,6 +763,234 @@ fn unsuccessful_file_checks_stay_silent_and_admit_nothing(cx: &mut TestAppContex
     h.click(at);
     assert_eq!(h.admitted(), Vec::<String>::new());
     assert_eq!(h.refusal(), None);
+}
+
+// ---- A file over the download limit ---------------------------------------------------------------------------------
+
+impl Files<'_> {
+    /// Every press chord a click on a file can carry on a Mac, the platform these tests run the terminal as: plain,
+    /// Shift alone, the opening modifier and the copy chord.
+    fn every_click_chord() -> [Modifiers; 4] {
+        [
+            Modifiers::none(),
+            Modifiers {
+                shift: true,
+                ..Modifiers::none()
+            },
+            Modifiers {
+                platform: true,
+                ..Modifiers::none()
+            },
+            copy_chord(Platform::Mac),
+        ]
+    }
+
+    /// Click `at` with every chord in turn and require that none did anything a click on a file can do: no save, no
+    /// copy, no refusal and no status line.
+    fn assert_every_click_does_nothing(&mut self, at: Point<Pixels>) {
+        for modifiers in Self::every_click_chord() {
+            self.click_with(at, modifiers);
+            assert_eq!(self.admitted(), Vec::<String>::new(), "{modifiers:?}");
+            assert_eq!(
+                self.copied(),
+                Vec::<(String, usize)>::new(),
+                "{modifiers:?}"
+            );
+            assert_eq!(self.refusal(), None, "{modifiers:?}");
+            assert_eq!(self.status(), None, "{modifiers:?}");
+        }
+    }
+}
+
+/// A path to a file that exists but is too large to download used to show nothing on hover, so it looked like a broken
+/// link (the report that started this was a video over the limit); the disclosure says what the file is and why
+/// nothing will happen. It must not look clickable, since no click can transfer it. Specified (R-F53V8, R-PEJ30,
+/// R-HS80C): a check the host answers as too large shows the disclosure with the name, `host:directory`, the decimal
+/// size in the red tier and exactly ` · too large to download (100 MB limit)` in place of action hints, with no
+/// underline and no pointing hand.
+#[gpui::test]
+fn a_file_over_the_download_limit_is_disclosed_without_inviting_a_click(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.show(vec![row(0, "see videos/demo.mp4 now", false)], None);
+    let on = h.at_cell(8, 0);
+    h.rest_on(on);
+    let answer = h.check("videos/demo.mp4");
+    h.assert_silent_hover();
+
+    h.answer(answer, too_large("/work/videos/demo.mp4", 250_000_000));
+    assert!(h.shown(), "the disclosure shows");
+    assert_eq!(h.line("terminal-file-name").as_deref(), Some("demo.mp4"));
+    assert_eq!(
+        h.line("terminal-file-directory").as_deref(),
+        Some("build-box:/work/videos/")
+    );
+    assert_eq!(h.line("terminal-file-status").as_deref(), Some("250 MB"));
+    assert_eq!(
+        h.line("terminal-file-hint").as_deref(),
+        Some(" · too large to download (100 MB limit)")
+    );
+    assert_eq!(h.tier(), Some("too-large"));
+    assert!(!h.pointer(), "no pointing hand");
+    let owner = h.owner.clone();
+    assert_eq!(
+        h.cx.update(|_, cx| owner.read(cx).underlined_rows(cx)),
+        [],
+        "no underline"
+    );
+}
+
+/// The disclosure explains that the file cannot be downloaded, so every click on the path must match it: a refusal
+/// advising the user to hover again or enlarge the window would promise a transfer that cannot happen, and a copy
+/// chord must not throw away the user's selection for a copy that will not run. Specified (R-F53V8: "non-clickable";
+/// R-FAC96): with the disclosure painted in full, a plain click, Shift alone, the opening modifier and the copy chord
+/// each save, open and copy nothing, show no refusal and no status line; the copy chord does not clear an earlier
+/// selection for the file, as it does for a downloadable one, but keeps it, its Shift extending it as on any text.
+#[gpui::test]
+fn every_click_on_a_file_over_the_download_limit_does_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on(Platform::Mac);
+    h.show(
+        vec![row(0, "big.bin", false), row(1, "some other text", false)],
+        None,
+    );
+    let (from, to) = (h.at_cell(0, 1), h.at_cell(8, 1));
+    h.drag(from, to, Modifiers::none());
+    let on = h.at_cell(2, 0);
+    h.rest_on(on);
+    let answer = h.check("big.bin");
+    h.answer(answer, too_large("/work/big.bin", 100_000_001));
+    assert!(h.shown(), "the premise: the disclosure painted");
+    assert!(
+        h.selection().is_some_and(|selection| !selection.is_empty()),
+        "the premise: text is selected"
+    );
+    h.click_with(on, copy_chord(Platform::Mac));
+    assert!(
+        h.selection().is_some_and(|selection| !selection.is_empty()),
+        "a copy chord on a file it cannot copy keeps the selection (its Shift extends it as on any text)"
+    );
+    h.assert_every_click_does_nothing(on);
+}
+
+/// A clipped or covered disclosure refuses a downloadable file's click with advice to hover again or enlarge the
+/// window, but for a file over the limit that advice would lead nowhere: seen in full, its click still does nothing.
+/// Specified (R-FAJVX, R-E8249: the refusal is a downloadable file's): with the disclosure staged past the window's
+/// bottom edge, and then, drawn again in full, with another surface over its stripe, every click chord does nothing and
+/// explains nothing.
+#[gpui::test]
+fn a_clipped_or_covered_over_limit_disclosure_refuses_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on(Platform::Mac);
+    h.show(vec![row(0, "/work/big.bin", false)], None);
+    let on = h.at_cell(3, 0);
+    h.rest_on(on);
+    let answer = h.check("/work/big.bin");
+    h.answer(answer, too_large("/work/big.bin", 100_000_001));
+    for modifiers in Files::every_click_chord() {
+        // Each click's press closes the disclosure, and the frame after it draws it again, so it is clipped anew.
+        h.stage_off_window();
+        h.click_with(on, modifiers);
+        assert_eq!(h.refusal(), None, "clipped, {modifiers:?}");
+    }
+    assert_eq!(h.admitted(), Vec::<String>::new());
+    assert_eq!(h.copied(), Vec::<(String, usize)>::new());
+
+    // No refusal withdrew the hover, so the same check stands and its disclosure is drawn again, in full now.
+    assert!(
+        h.checks().is_empty(),
+        "the premise: the hover kept its check"
+    );
+    for modifiers in Files::every_click_chord() {
+        // A press closes the cover as it closes the disclosure, so each click gets a cover of its own.
+        let panel = test_support::bounds(h.cx, "terminal-file-disclosure");
+        h.cover_at(
+            point(panel.left().ceil() - px(15.), panel.top().ceil()),
+            false,
+        );
+        let cover = test_support::bounds(h.cx, "terminal-test-cover");
+        assert!(
+            panel.intersects(&cover) && !cover.contains(&on),
+            "the premise: the cover is over the panel, not the pointer"
+        );
+        h.click_with(on, modifiers);
+        assert_eq!(h.refusal(), None, "covered, {modifiers:?}");
+    }
+    assert_eq!(h.admitted(), Vec::<String>::new());
+    assert_eq!(h.copied(), Vec::<(String, usize)>::new());
+    assert_eq!(h.status(), None);
+}
+
+/// A panel that opens over its own pointer is held back, for a file over the limit as for any other, or it would
+/// flicker open and shut; but the "not visible" refusal a downloadable file's click gets there would tell the user to
+/// enlarge the window for a transfer that cannot happen. Specified (R-8CCXS: the refusal is a downloadable file's): a
+/// too-large file's panel that painted over the pointer is held back without being recorded for a refusal, and every
+/// click chord on the path then does nothing and explains nothing.
+#[gpui::test]
+fn a_held_back_over_limit_panel_refuses_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on(Platform::Mac);
+    h.cx.simulate_resize(gpui::size(px(520.), px(300.)));
+    h.show(vec![row(0, "/work/report.mp4", false)], None);
+    let on = h.at_cell(3, 0);
+    h.rest_on(on);
+    let answer = h.check("/work/report.mp4");
+    let resolved = format!("/work/{}report.mp4", "deep/".repeat(420));
+    h.answer(answer, too_large(&resolved, 100_000_001));
+    let owner = h.owner.clone();
+    assert!(
+        h.cx.update(|_, cx| owner.read(cx).display_waits_for_hover()),
+        "the premise: the panel painted over the pointer and was held back"
+    );
+    assert!(
+        !h.cx
+            .update(|_, cx| owner.read(cx).file_disclosure_held_back("/work/report.mp4")),
+        "but not recorded for a refusal"
+    );
+    assert!(!h.shown(), "the panel is gone");
+    h.assert_every_click_does_nothing(on);
+}
+
+/// A held-back panel's hold must end when output replaces the path under the resting pointer, or the new path, which
+/// may well be a downloadable file, gets no check, underline or panel until the pointer moves. A too-large file's
+/// panel takes part in that like any other: only whether its click is refused differs, and an earlier version that
+/// remembered only refusable panels left a too-large file's hold in place across the rewrite. Specified (R-7V1TS: a
+/// changed link is a new hover and checks again; R-8CCXS): with a too-large file's panel held back over the resting
+/// pointer, output that rewrites the row with another path of the same length starts a check of that path; when that
+/// check finds a downloadable file whose panel is held back in its turn, that panel is recorded for a refusal, and a
+/// click there transfers nothing and gets the "not visible" explanation.
+#[gpui::test]
+fn output_replacing_a_held_back_over_limit_path_checks_the_new_path(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.cx.simulate_resize(gpui::size(px(520.), px(300.)));
+    h.show(vec![row(0, "/work/report.mp4", false)], None);
+    let on = h.at_cell(3, 0);
+    h.rest_on(on);
+    let answer = h.check("/work/report.mp4");
+    let resolved = format!("/work/{}report.mp4", "deep/".repeat(420));
+    h.answer(answer, too_large(&resolved, 100_000_001));
+    let owner = h.owner.clone();
+    assert!(
+        h.cx.update(|_, cx| owner.read(cx).display_waits_for_hover()),
+        "the premise: the too-large file's panel painted over the pointer and was held back"
+    );
+    assert!(
+        !h.cx
+            .update(|_, cx| owner.read(cx).file_disclosure_held_back("/work/report.mp4")),
+        "the premise: as a panel whose click stays silent"
+    );
+
+    // The same cells, so the pointer stays on the link and only the output says this is a new hover.
+    h.rewrite(vec![row(0, "/work/report.pdf", false)], None, 2);
+    let answer = h.check("/work/report.pdf");
+    let resolved = format!("/work/{}report.pdf", "deep/".repeat(420));
+    h.answer(answer, ready(&resolved, 2000));
+    assert!(
+        h.cx.update(|_, cx| owner.read(cx).file_disclosure_held_back("/work/report.pdf")),
+        "the new path's downloadable panel is held back in its turn, for a refusal"
+    );
+    h.click(on);
+    assert_eq!(h.admitted(), Vec::<String>::new());
+    assert_eq!(h.refusal().as_deref(), Some(FILE_REFUSAL));
 }
 
 // ---- Admission -------------------------------------------------------------------------------------------------------
@@ -879,7 +1171,8 @@ fn a_drag_across_a_checked_path_is_never_admitted(cx: &mut TestAppContext) {
 /// too loose, and a click transfers a file the user never saw checked; too strict, and redraws withdraw good clicks.
 /// Specified: a hover's ready check on a printed path admits a link with the same cells and the same path, whatever
 /// rows around it it reads; another start or end cell, or other text over the same cells, is not admitted, and nothing
-/// is while the check is not a ready file.
+/// is while the check is not a ready file. A file over the download limit is disclosed at the same cells but never
+/// admitted (R-HS80C), and no other refusal and no pending check is disclosed.
 #[test]
 fn ready_for_requires_the_same_cells_and_file() {
     use farhelm_grid_model::{Position, Selection, SelectionMode};
@@ -930,12 +1223,33 @@ fn ready_for_requires_the_same_cells_and_file() {
         !files.ready_for(&with(&|link| link.uri = "/work/b.txt".into())),
         "other text over the same cells"
     );
+    assert!(files.disclosure_stat(&checked).is_some());
     let mut folder = ready("/work/a.txt", 3);
     folder.info.status = DownloadFileStatus::Folder;
     files.hover = Some(hover(Check::from_stat(folder)));
     assert!(!files.ready_for(&checked), "a refusal admits nothing");
+    assert!(files.disclosure_stat(&checked).is_none(), "nor discloses");
+    files.hover = Some(hover(Check::from_stat(too_large(
+        "/work/a.txt",
+        100_000_001,
+    ))));
+    assert!(
+        !files.ready_for(&checked),
+        "a file over the limit admits nothing"
+    );
+    assert!(
+        files.disclosure_stat(&checked).is_some(),
+        "but is disclosed"
+    );
+    assert!(
+        files
+            .disclosure_stat(&with(&|link| link.ranges = span(1, 11)))
+            .is_none(),
+        "only at the checked cells"
+    );
     files.hover = Some(hover(Check::Checking));
     assert!(!files.ready_for(&checked), "nor does a check in flight");
+    assert!(files.disclosure_stat(&checked).is_none());
 }
 
 /// A directly integrated agent's transcript keys its file hovers by a stretch of a row rather than by cells, and that

@@ -29,14 +29,16 @@ of them can break it. Program hyperlinks and web addresses are in the terminal-l
 
 **Hover and disclosure**
 
-- R-F53V8: Hover checks a path silently; only a downloadable file gets an underline, pointing hand and a disclosure of
-  host, full resolved path and size.
+- R-F53V8: Hover checks a path silently; only a downloadable file gets an underline and pointing hand, with a disclosure
+  of host, full resolved path and size. A readable regular file over the 100 MB limit gets a non-clickable disclosure of
+  host, full resolved path, size and why it cannot be downloaded, with no underline or pointing hand; all other
+  non-downloadable paths stay silent.
 - R-HDDB6: Each file hover checks afresh; a redraw under a resting pointer on the same text, target and position is not
   a new hover; leaving cancels it.
-- R-PEJ30: The file hover shows icon and bright name, host and directory, then decimal size and hints, with a
-  size-colored stripe (colors in detail).
-- R-FAC96: Only eligible desktop files (R-EDXZZ, R-E25N5) show the open hint; files reported at most 10 MB show the copy
-  hint, larger ones "too large to copy contents" (exceptions in detail).
+- R-PEJ30: The file hover shows icon and bright name, host and directory, then decimal size and action hints (or the
+  over-limit notice), with a size-colored stripe (tiers in detail).
+- R-FAC96: Only eligible desktop files (R-EDXZZ, R-E25N5) show the open hint; downloadable files reported at most 10 MB
+  show the copy hint, larger ones "too large to copy contents" (exceptions in detail).
 - R-KBW56: File disclosures and transfer messages make presentation-unsafe characters visible, distinguish literal
   escape notation, and preserve repeated spaces.
 - R-7NSYZ: File names differing only by leading/trailing or Unicode spaces or lookalike letters are not guaranteed to
@@ -47,8 +49,8 @@ of them can break it. Program hyperlinks and web addresses are in the terminal-l
 - R-M5XPE: A file transfer needs a press while the disclosure is painted and fully visible and a release on the same
   unchanged link; a redraw that changes the link text, or a cover observed at press or release, blocks it (details in
   detail; known gap: display-only surfaces, R-3EVZS).
-- R-FAJVX: A click on a file whose disclosure painted but is clipped or covered is refused with an explanation of how to
-  move the pointer or enlarge the window.
+- R-FAJVX: A click on a downloadable file whose disclosure painted but is clipped or covered is refused with an
+  explanation of how to move the pointer or enlarge the window.
 - R-Y1J1E: A refused link's explanation may cover the top of an approval card while the pointer stays; the card stays
   keyboard-answerable (accepted gap).
 
@@ -68,7 +70,8 @@ of them can break it. Program hyperlinks and web addresses are in the terminal-l
 - R-S05N7: A contents copy reads at most 10 MB and accepts only UTF-8 text without NUL or, on macOS, signature-checked
   images of a fixed built-in set of raster formats, independent of the user's list of types to open (AVIF refused).
 - R-NY7J3: Copy status reads "Copying…", then "Copied to clipboard" (fades) or "Copy failed:" with a reason (stays until
-  next click); a clipped-disclosure copy says it cannot copy, and a cancelled one that it was skipped (R-1JGRX).
+  next click); a copy refused for a clipped or covered disclosure says it cannot copy, and a cancelled one that it was
+  skipped (R-1JGRX).
 - R-1JGRX: Any later clipboard write inside Farhelm (a selection, a copy shortcut or button, a program's clipboard
   write) cancels a pending contents copy; copies in other apps are not seen.
 - R-4NRBB: The desktop app deliberately does not set the macOS quarantine flag on files it downloads.
@@ -186,38 +189,49 @@ test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::both_halves_of_a_cut_pa
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_hover_is_silent_until_the_host_confirms_the_file_is_ready,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::unsuccessful_file_checks_stay_silent_and_admit_nothing,
-test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::the_pointing_hand_waits_for_a_ready_check_on_a_printed_path
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::the_pointing_hand_waits_for_a_ready_check_on_a_printed_path,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_file_over_the_download_limit_is_disclosed_without_inviting_a_click,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::every_click_on_a_file_over_the_download_limit_does_nothing,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_path_over_the_download_limit_is_disclosed_and_its_clicks_do_nothing
 
 ### R-HDDB6: Each hover checks afresh
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::each_hover_checks_afresh_and_leaving_cancels,
-test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_rewrite_under_the_pointer_withdraws_the_check_only_when_the_paths_text_changes
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_rewrite_under_the_pointer_withdraws_the_check_only_when_the_paths_text_changes,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::output_replacing_a_held_back_over_limit_path_checks_the_new_path
 
 ### R-PEJ30: The file hover's layout
 
 The hover uses a file icon and bright name, the host and full directory on a second line, and decimal size with the
-action hints on a third. A left stripe and size color show:
+action hints (or the over-limit notice) on a third. A left stripe and size color show:
 
 - under 1 MB: green;
 - 1–10 MB: blue stripe with a neutral size;
-- 10–100 MB: amber.
+- 10–100 MB: amber;
+- over 100 MB (too large to download): red stripe and size, with `too large to download (100 MB limit)` in place of
+  action hints.
 
 A file with an unknown size uses a neutral stripe.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::sizes_and_tiers_use_decimal_boundaries_including_the_exact_limit,
-test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::icons_distinguish_documents_pdfs_images_and_archives, review
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::icons_distinguish_documents_pdfs_images_and_archives,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::an_over_limit_file_names_the_limit_in_place_of_the_action_hints,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_file_over_the_download_limit_is_disclosed_without_inviting_a_click,
+review
 
 ### R-FAC96: The open and copy hints
 
 Only an eligible desktop file (one the helm would open: R-EDXZZ, R-E25N5) has the opening hint, which advertises the
-platform modifier. A file whose size the host reported as at most 10 MB has the copy hint ("⇧⌘-click to copy contents",
-"Shift-Ctrl-click to copy contents" elsewhere), and a larger one says "too large to copy contents" in its place; neither
-applies to an image on Linux. A file of unknown size has neither the copy hint nor the too-large text.
+platform modifier. A downloadable file whose size the host reported as at most 10 MB has the copy hint ("⇧⌘-click to
+copy contents", "Shift-Ctrl-click to copy contents" elsewhere), and a larger one says "too large to copy contents" in
+its place; neither applies to an image on Linux. A file of unknown size has neither the copy hint nor the too-large
+text. A file over the 100 MB download limit has no opening or copy hint, only the over-limit notice (R-PEJ30).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::hints_offer_opening_only_where_the_helm_does_with_the_platforms_modifier,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::the_copy_hint_appears_only_where_a_copy_can_be_attempted,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::an_over_limit_file_names_the_limit_in_place_of_the_action_hints,
 test:crates/farhelm-helm/src/downloads.rs::stat_exposes_open_hint_only_with_native_capability
 
 ### R-KBW56: Unsafe characters in file names are shown
@@ -257,11 +271,14 @@ test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_covered_file_panel_re
 
 ### R-FAJVX: A clipped or covered disclosure refuses the click
 
-The refusal's visible explanation says how to move the pointer or enlarge the window and hover again.
+The refusal's visible explanation says how to move the pointer or enlarge the window and hover again. A file over the
+download limit has nothing to refuse: its disclosure is not clickable (R-F53V8), so a click on it does nothing and
+explains nothing, whether the disclosure is in full view, clipped or covered.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_whose_file_details_are_not_fully_visible_is_refused,
-test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_file_panel_held_back_over_its_pointer_explains_the_refusal
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_file_panel_held_back_over_its_pointer_explains_the_refusal,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_clipped_or_covered_over_limit_disclosure_refuses_nothing
 
 ### R-Y1J1E: A refusal may cover an approval card
 
