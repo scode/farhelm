@@ -132,6 +132,16 @@ mapping and prints the union, marking what only the base mapping produced, so a 
 drop an obligation silently. A deleted or renamed-away file in a mixed directory is not an unclaimed new file: under
 the head mapping it falls to its nearest module, and the base mapping still lists the module that claimed it.
 
+With `--since <prev>` on `--diff <base>[..<head>]`, the listing is a delta for follow-up fixes made after a completed
+review at `<prev>` (including rewritten `jj` sibling commits, since git diffs `<prev>` and `<head>` directly). It
+always lists the root files, resolves the interdiff `<prev>..<head>` — treating a front-matter-only manifest edit as
+the manifest itself rather than re-routing unchanged dependencies or unchanged-rule blast radius, and a
+`spec-lore/**/HISTORY.md` edit as its owning module's CONTRACT and INTERNALS plus that history file — and unions every
+entry newly routed, tier-escalated, remapped, or given a new trigger or manifest routing edge between `<base>..<prev>`
+and `<base>..<head>`. Spurious `depends on changed <module>` entries caused solely by a front-matter-only CONTRACT
+touch since `<prev>` are excluded. Newly routed entries are marked `(newly routed since <prev>)`, listed in JSON as
+`newly_routed`, and summarized in a top note so callers can tell mechanically whether routing expanded.
+
 Budgets and summary caps
 ------------------------
 
@@ -216,6 +226,8 @@ Subcommands
 
     spec-for <path>...               what to read for these paths
     spec-for --diff <base>[..<head>] what to read for a change (working tree when <head> is omitted)
+    spec-for --diff <base>[..<head>] --since <prev>
+                                     delta reading list since a completed review at <prev> (interdiff plus newly routed)
     spec-for --part <name>           what to read before planning work on a product part
     spec-for ... --shard N           with paths, --diff or --part: only shard N's reading list
     spec-for ... --shard-target T    one reviewer's budget for that listing, in tokens (default SHARD_TARGET_TOKENS)
@@ -1689,6 +1701,10 @@ class Resolution:
     shard_target_bytes: int = SHARD_TARGET_TOKENS * BYTES_PER_TOKEN
     shards: list[Shard] = dataclasses.field(default_factory=list)
     shard: int | None = None
+    # Set by `--diff ... --since <prev>`: the last independently reviewed revision and every path newly routed,
+    # tier-escalated, remapped, or given a new trigger/manifest edge beyond `<base>..<prev>`.
+    since: str | None = None
+    newly_routed: list[str] = dataclasses.field(default_factory=list)
 
     def must_read_bytes(self) -> int:
         """The spec must-read total: root files in full plus the summaries. The shard target applies to this only."""
@@ -2496,9 +2512,355 @@ def diff_inputs(
     return list(dict.fromkeys(paths + untracked)), lines
 
 
-def resolve_diff(root: Path, spec: str, target_tokens: int = SHARD_TARGET_TOKENS) -> Resolution:
-    """`--diff <base>[..<head>]`: resolve under both mappings and merge (see `merge_base`), sharded under the head
-    mapping."""
+# Relative authority of listing tiers when merging or detecting tier escalation in `--since` deltas (for example, a
+# legacy spec promoted from PROCESS to binding LEGACY).
+TIER_RANK = {PROCESS: 1, DOCS: 1, HISTORY: 1, LEGACY: 2, SUMMARY: 3, FULL: 4}
+# New reasons on an already-routed file that represent a genuinely new routing obligation (a newly fired trigger or a
+# newly declared manifest/part/shared edge) rather than a repeat of an already-routed module's own blast radius.
+NEW_ROUTING_REASON_PREFIXES = (
+    "trigger ", "part implemented by ", "shared contract of ", "participant of changed ", "implements changed part ",
+    "dependency of ", "wire dependency of ", "docs page documents this part", "documents changed part ",
+    "physical location of claimed ",
+)
+
+
+def short_rev(rev: str) -> str:
+    """Abbreviate a full 40-char (or long) hex commit ID for human labels; keep symbolic refs and short IDs intact."""
+    return rev[:12] if re.fullmatch(r"[0-9a-fA-F]{13,40}", rev) else rev
+
+
+def spec_body(tree: Tree, path: str) -> tuple[bool, str] | None:
+    """Return `(has_front_matter, body_after_front_matter)` for a spec file, or None when unreadable or malformed.
+
+    Leading blank lines right after the closing `+++` are stripped so a formatting-only newline change around front
+    matter does not masquerade as a rule-body edit.
+    """
+    text = tree.read(path)
+    if text is None:
+        return None
+    front_matter, body_start, err = split_front_matter(text)
+    if err is not None:
+        return None
+    body = "\n".join(text.split("\n")[body_start:]).lstrip("\n")
+    return front_matter is not None, body
+
+
+def is_front_matter_only(
+    path: str, prev_tree: Tree, head_tree: Tree, prev_mapping: Mapping, head_mapping: Mapping
+) -> bool:
+    """True when `path` is a module manifest (`CONTRACT.md` or `CONTRACT/index.md`) on both sides whose TOML front
+    matter exists and whose rule body is unchanged.
+
+    Used by `--since` so editing a module manifest (adding an `implements` entry or an `[[owns]]` claim) checks the
+    manifest and any newly routed targets without dragging in the module's unchanged code dependencies or rule blast
+    radius. Root product parts (`kind == "part"`) and `SHARED/` files are deliberately excluded: editing a product
+    part's `scope`/`kind` or a shared contract's `participants` affects its full blast radius.
+    """
+    prev_spec = prev_mapping.specs.get(path)
+    head_spec = head_mapping.specs.get(path)
+    if (
+        prev_spec is None
+        or head_spec is None
+        or prev_spec.kind not in ("contract", "index")
+        or head_spec.kind not in ("contract", "index")
+    ):
+        return False
+    prev_body = spec_body(prev_tree, path)
+    head_body = spec_body(head_tree, path)
+    if prev_body is None or head_body is None:
+        return False
+    return prev_body[0] and head_body[0] and prev_body[1] == head_body[1]
+
+
+def history_module_for(path: str) -> str | None:
+    """The module directory a `spec-lore/**/HISTORY.md` file belongs to (`.` for root), or None for other paths."""
+    if path == f"{SPEC_LORE}/HISTORY.md":
+        return "."
+    if (
+        path.startswith(f"{SPEC_LORE}/")
+        and path.endswith("/HISTORY.md")
+        and not path.startswith(FROZEN_DIR + "/")
+        and not path.startswith(LEDGER_DIR + "/")
+    ):
+        return path[len(SPEC_LORE) + 1 : -len("/HISTORY.md")]
+    return None
+
+
+def unchanged_contract_modules(
+    prev_tree: Tree, head_tree: Tree, prev_mapping: Mapping, head_mapping: Mapping
+) -> set[str]:
+    """Non-root modules whose CONTRACT file set and rule bodies are identical between `prev` and `head`.
+
+    When a follow-up edit touches only a module's CONTRACT front matter (for instance adding `implements`), normal
+    `--diff` routing still sees the CONTRACT path in the diff and adds `depends on changed <module>` for every
+    dependent. Excluding those spurious reasons keeps front-matter-only follow-ups from pulling in unrelated dependents.
+    """
+    unchanged: set[str] = set()
+    for mod_path, head_mod in head_mapping.modules.items():
+        if mod_path == ".":
+            continue
+        prev_mod = prev_mapping.modules.get(mod_path)
+        if prev_mod is None or head_mod.contract != prev_mod.contract:
+            continue
+        if all(
+            (pb := spec_body(prev_tree, p)) is not None
+            and (hb := spec_body(head_tree, p)) is not None
+            and pb[1] == hb[1]
+            for p in head_mod.contract
+        ):
+            unchanged.add(mod_path)
+    return unchanged
+
+
+def resolve_diff_pair(
+    root: Path, base: str, base_tree: Tree, base_mapping: Mapping | None,
+    head: str | None, head_tree: Tree, head_mapping: Mapping,
+) -> Resolution:
+    """Resolve one `base..head` pair under head and (when post-cutover) base mappings, without sharding yet."""
+    paths, lines = diff_inputs(root, base, head, head_tree)
+    result = resolve(head_mapping, paths, lines, diff_mode=True)
+    if base_mapping is None:
+        result.notes.append(
+            "base revision predates the module specs; resolved against head only; the old root specs were "
+            "authoritative at base, see spec-lore/frozen/"
+        )
+    else:
+        result = merge_base(result, resolve(base_mapping, paths, lines, diff_mode=True))
+    return result
+
+
+def resolve_diff_since(
+    root: Path, base: str, base_tree: Tree, base_mapping: Mapping | None,
+    since: str, prev_tree: Tree, prev_mapping: Mapping,
+    head: str | None, head_tree: Tree, head_mapping: Mapping,
+    target_tokens: int = SHARD_TARGET_TOKENS,
+) -> Resolution:
+    """Compute a `--diff <base>[..<head>] --since <prev>` delta reading list and shard it under `head_mapping`.
+
+    The delta combines:
+    1. Root files (always read in full).
+    2. The interdiff `<prev>..<head>`, with front-matter-only spec edits routed to the edited manifest alone and
+       `HISTORY.md` edits routed to the owning module's CONTRACT/INTERNALS plus that history file.
+    3. Every entry in `<base>..<head>` that was absent, lower-tier, differently mapped, or lacked a new trigger or
+       manifest routing edge in `<base>..<prev>` (ignoring `depends on changed <mod>` when `<mod>`'s CONTRACT body is
+       unchanged since `<prev>`).
+    """
+    since_label = short_rev(since)
+    head_label = short_rev(head) if head is not None else "working tree"
+    r_prev = resolve_diff_pair(root, base, base_tree, base_mapping, since, prev_tree, prev_mapping)
+    r_head = resolve_diff_pair(root, base, base_tree, base_mapping, head, head_tree, head_mapping)
+    inter_paths, inter_lines = diff_inputs(root, since, head, head_tree)
+
+    front_matter_paths: list[str] = []
+    history_paths: list[str] = []
+    normal_inter_paths: list[str] = []
+    for path in inter_paths:
+        if is_front_matter_only(path, prev_tree, head_tree, prev_mapping, head_mapping):
+            front_matter_paths.append(path)
+        elif history_module_for(path) is not None:
+            history_paths.append(path)
+        else:
+            normal_inter_paths.append(path)
+
+    # Start with root files, then layer normal interdiff entries, front-matter/history entries, and R_head Δ R_prev.
+    base_listing = Listing(head_mapping)
+    root_files(head_mapping, base_listing)
+    delta_entries: dict[str, Entry] = dict(base_listing.entries)
+
+    def merge_entry(entry: Entry, extra_reasons: Iterable[str] = ()) -> None:
+        """Insert or merge `entry` into `delta_entries`, upgrading tier when needed and preserving every reason."""
+        existing = delta_entries.get(entry.path)
+        if existing is None:
+            copied = dataclasses.replace(entry, also=list(entry.also), nonbinding=set(entry.nonbinding))
+            for reason in extra_reasons:
+                if reason != copied.reason and reason not in copied.also:
+                    copied.also.append(reason)
+            delta_entries[entry.path] = copied
+            return
+        if TIER_RANK.get(entry.tier, 0) > TIER_RANK.get(existing.tier, 0):
+            old_reasons = [existing.reason, *existing.also]
+            upgraded = dataclasses.replace(entry, also=list(entry.also), nonbinding=set(entry.nonbinding))
+            for reason in [*old_reasons, *extra_reasons]:
+                if reason != upgraded.reason and reason not in upgraded.also:
+                    upgraded.also.append(reason)
+            delta_entries[entry.path] = upgraded
+            return
+        for reason in [entry.reason, *entry.also, *extra_reasons]:
+            if reason != existing.reason and reason not in existing.also:
+                existing.also.append(reason)
+
+    owners: list[str] = []
+    base_owners: list[str] = []
+    claimed: list[str] = []
+    warnings: list[str] = list(r_head.warnings)
+    errors: list[str] = list(r_head.errors)
+    inter_notes: list[str] = []
+
+    def add_unique(target: list[str], items: Iterable[str]) -> None:
+        for item in items:
+            if item not in target:
+                target.append(item)
+
+    if normal_inter_paths:
+        normal_set = set(normal_inter_paths)
+        normal_lines = {k: v for k, v in inter_lines.items() if k is None or k in normal_set}
+        inter_head = resolve(head_mapping, normal_inter_paths, normal_lines, diff_mode=True)
+        inter_res = merge_base(inter_head, resolve(prev_mapping, normal_inter_paths, normal_lines, diff_mode=True))
+        for entry in inter_res.entries:
+            merge_entry(entry)
+        add_unique(owners, inter_res.owners)
+        add_unique(base_owners, inter_res.base_owners)
+        add_unique(claimed, inter_res.claimed)
+        add_unique(warnings, inter_res.warnings)
+        add_unique(errors, inter_res.errors)
+        add_unique(inter_notes, inter_res.notes)
+
+    # Front-matter-only edits: list the edited manifest itself (and its module's history), not unchanged deps/blast.
+    fm_listing = Listing(head_mapping)
+    for path in front_matter_paths:
+        owner = owning_module(head_mapping.modules, path)
+        add_unique(owners, [owner])
+        if path != "CONTRACT/index.md":
+            fm_listing.add(path, f"manifest edited since {since_label}", SUMMARY, owner)
+        history = f"{SPEC_LORE}/HISTORY.md" if owner == "." else f"{SPEC_LORE}/{owner}/HISTORY.md"
+        fm_listing.add(history, f"history of {'the root' if owner == '.' else owner}", HISTORY)
+    bind_legacy_specs(head_mapping, fm_listing)
+    for entry in fm_listing.entries.values():
+        merge_entry(entry)
+
+    # HISTORY.md-only edits: list the owning module's CONTRACT/INTERNALS (so live rules are in view) and the history.
+    hist_head_listing = Listing(head_mapping)
+    hist_prev_listing = Listing(prev_mapping)
+    for path in history_paths:
+        mod = history_module_for(path)
+        assert mod is not None
+        if mod in head_mapping.modules:
+            add_unique(owners, [mod])
+            if mod != ".":
+                hist_head_listing.contract(mod, f"history edited since {since_label}", mod)
+                hist_head_listing.internals(mod, f"history edited since {since_label}", mod)
+        elif mod in prev_mapping.modules:
+            add_unique(base_owners, [mod])
+            if mod != ".":
+                hist_prev_listing.contract(mod, f"history edited since {since_label}", mod)
+                hist_prev_listing.internals(mod, f"history edited since {since_label}", mod)
+        if path in head_tree.paths:
+            hist_head_listing.add(path, f"history edited since {since_label}", HISTORY)
+        elif path in prev_tree.paths:
+            hist_prev_listing.add(path, f"history edited since {since_label}", HISTORY)
+    bind_legacy_specs(head_mapping, hist_head_listing)
+    bind_legacy_specs(prev_mapping, hist_prev_listing)
+    for entry in hist_head_listing.entries.values():
+        merge_entry(entry)
+    for entry in hist_prev_listing.entries.values():
+        if entry.path not in delta_entries:
+            merge_entry(dataclasses.replace(entry, mapping="base"))
+
+    # R_head Δ R_prev: union every file newly routed, tier-escalated, remapped, or given a new routing reason.
+    # A `depends on changed <mod>` reason in `base..head` is spurious only when `<mod>`'s CONTRACT rule bodies are
+    # identical between `base` and `head` (comparing `prev..head` would falsely drop a newly added dependent of a
+    # module whose CONTRACT changed in `base..prev`).
+    unchanged_mods = (
+        unchanged_contract_modules(base_tree, head_tree, base_mapping, head_mapping)
+        if base_mapping is not None
+        else set()
+    )
+
+    def is_spurious_dep_reason(reason: str) -> bool:
+        stripped = reason[:-len(" (base mapping)")] if reason.endswith(" (base mapping)") else reason
+        if stripped.startswith("depends on changed "):
+            return stripped[len("depends on changed "):] in unchanged_mods
+        return False
+
+    prev_by_path = {e.path: e for e in r_prev.entries}
+    newly_routed: list[str] = []
+    tag = f" (newly routed since {since_label})"
+
+    for entry in r_head.entries:
+        head_reasons = [r for r in (entry.reason, *entry.also) if not is_spurious_dep_reason(r)]
+        if not head_reasons:
+            continue
+        prev_entry = prev_by_path.get(entry.path)
+        is_new_path = prev_entry is None
+        is_escalated = prev_entry is not None and TIER_RANK.get(entry.tier, 0) > TIER_RANK.get(prev_entry.tier, 0)
+        is_remapped = prev_entry is not None and prev_entry.mapping != entry.mapping
+        prev_reasons = {prev_entry.reason, *prev_entry.also} if prev_entry is not None else set()
+        new_reasons = [r for r in head_reasons if r not in prev_reasons]
+        if not (is_new_path or is_escalated or is_remapped or new_reasons):
+            continue
+        has_new_routing_edge = any(r.startswith(NEW_ROUTING_REASON_PREFIXES) for r in new_reasons)
+        is_newly_routed = is_new_path or is_escalated or is_remapped or has_new_routing_edge
+        # Process instructions are not spec must-read, so they stay in the listing without marking spec routing as
+        # expanded (otherwise a new test or bookkeeping file would falsely trip `newly_routed`).
+        if is_newly_routed and entry.tier in (FULL, SUMMARY, LEGACY, DOCS) and entry.path not in newly_routed:
+            newly_routed.append(entry.path)
+
+        def mark(reason: str, primary: bool = False) -> str:
+            if not is_newly_routed:
+                return reason
+            if reason in new_reasons or (primary and (is_new_path or is_escalated or is_remapped)):
+                return reason + tag
+            return reason
+
+        tagged_primary = mark(head_reasons[0], primary=True)
+        tagged_also = [mark(r) for r in head_reasons[1:]]
+        delta_entry = dataclasses.replace(
+            entry, reason=tagged_primary, also=tagged_also, nonbinding=set(entry.nonbinding)
+        )
+        if entry.path in delta_entries:
+            existing = delta_entries[entry.path]
+            if TIER_RANK.get(entry.tier, 0) > TIER_RANK.get(existing.tier, 0):
+                merge_entry(delta_entry)
+            else:
+                # Keep the entry's existing primary reason, tagging matching reasons in place instead of duplicating an
+                # unmarked reason with its tagged twin in `also`.
+                pairs = [(r, mark(r)) for r in new_reasons]
+                if not pairs and is_remapped:
+                    pairs = [(head_reasons[0], tagged_primary)]
+                for raw_reason, marked_reason in pairs:
+                    if marked_reason != raw_reason and existing.reason == raw_reason:
+                        existing.reason = marked_reason
+                    elif marked_reason != raw_reason and raw_reason in existing.also:
+                        idx = existing.also.index(raw_reason)
+                        existing.also[idx] = marked_reason
+                    elif marked_reason != existing.reason and marked_reason not in existing.also:
+                        existing.also.append(marked_reason)
+        else:
+            merge_entry(delta_entry)
+
+    # Preserve any base-only owners from r_head whose files entered the delta.
+    add_unique(base_owners, [o for o in r_head.base_owners if o not in owners])
+
+    notes: list[str] = []
+    if base_mapping is None:
+        add_unique(notes, [n for n in r_head.notes if n.startswith("base revision predates")])
+    add_unique(notes, inter_notes)
+    base_label = short_rev(base)
+    if not inter_paths and not newly_routed:
+        notes.append(f"delta since {since_label} (interdiff {since_label}..{head_label}): no changes since {since_label}")
+    elif newly_routed:
+        plural = "s" if len(newly_routed) != 1 else ""
+        notes.append(
+            f"delta since {since_label} (interdiff {since_label}..{head_label}): {len(newly_routed)} newly routed "
+            f"path{plural} beyond {base_label}..{since_label}: {', '.join(newly_routed)}"
+        )
+    else:
+        notes.append(
+            f"delta since {since_label} (interdiff {since_label}..{head_label}): no newly routed paths beyond "
+            f"{base_label}..{since_label}"
+        )
+
+    result = Resolution(
+        inter_paths, owners, claimed, list(delta_entries.values()), errors, warnings, notes,
+        base_owners=base_owners, since=since, newly_routed=newly_routed,
+    )
+    return finish(head_mapping, result, target_tokens)
+
+
+def resolve_diff(
+    root: Path, spec: str, target_tokens: int = SHARD_TARGET_TOKENS, since: str | None = None
+) -> Resolution:
+    """`--diff <base>[..<head>]` (optionally `--since <prev>`): resolve under base/head mappings and shard under head."""
     if "..." in spec:
         raise ToolError("--diff takes <base> or <base>..<head>; the three-dot form is not supported", 2)
     base, _, head = spec.partition("..")
@@ -2514,16 +2876,17 @@ def resolve_diff(root: Path, spec: str, target_tokens: int = SHARD_TARGET_TOKENS
         else:
             head_tree, reader = revision_tree(root, head)
             readers.append(reader)
-        paths, lines = diff_inputs(root, base, head, head_tree)
         head_mapping = load_mapping(head_tree)
-        result = resolve(head_mapping, paths, lines, diff_mode=True)
-        if not any(p.startswith("CONTRACT/") for p in base_tree.paths):
-            result.notes.append(
-                "base revision predates the module specs; resolved against head only; the old root specs were "
-                "authoritative at base, see spec-lore/frozen/"
+        base_mapping = load_mapping(base_tree) if any(p.startswith("CONTRACT/") for p in base_tree.paths) else None
+        if since is not None:
+            prev_tree, reader = revision_tree(root, since)
+            readers.append(reader)
+            prev_mapping = load_mapping(prev_tree)
+            return resolve_diff_since(
+                root, base, base_tree, base_mapping, since, prev_tree, prev_mapping,
+                head, head_tree, head_mapping, target_tokens,
             )
-        else:
-            result = merge_base(result, resolve(load_mapping(base_tree), paths, lines, diff_mode=True))
+        result = resolve_diff_pair(root, base, base_tree, base_mapping, head, head_tree, head_mapping)
         return finish(head_mapping, result, target_tokens)
     finally:
         # Every read of the revision trees happens above; the batch processes must not outlive the call.
@@ -2673,8 +3036,9 @@ def resolution_json(resolution: Resolution) -> dict:
 
     `shards` always holds at least one shard; `every_shard` names the root files read with each. With `--shard N`,
     `shard` is N and `entries` and the totals cover that shard's reading list, while `shards` still describes them all.
+    With `--since <prev>`, `since` and `newly_routed` are included.
     """
-    return {
+    data = {
         "paths": resolution.paths,
         "modules": resolution.owners,
         "base_only_modules": resolution.base_owners,
@@ -2707,6 +3071,10 @@ def resolution_json(resolution: Resolution) -> dict:
         "warnings": resolution.warnings,
         "errors": resolution.errors,
     }
+    if resolution.since is not None:
+        data["since"] = resolution.since
+        data["newly_routed"] = resolution.newly_routed
+    return data
 
 
 def clip(text: str, limit: int) -> str:
@@ -3901,6 +4269,11 @@ def build_parsers() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser, a
     )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--diff", metavar="BASE[..HEAD]", help="resolve a change (working tree when HEAD is omitted)")
+    parser.add_argument(
+        "--since", metavar="PREV",
+        help="with --diff: delta reading list for follow-up fixes since a completed review at PREV (interdiff plus "
+        "newly routed entries)",
+    )
     modes.add_argument("--part", metavar="NAME", help="what to read before planning work on a product part")
     modes.add_argument("--map", action="store_true", help="print a generated Markdown index of the module tree")
     modes.add_argument(
@@ -3933,7 +4306,7 @@ def build_parsers() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser, a
     return parser, check, new_id
 
 
-VALUE_OPTIONS = ("--root", "--diff", "--part", "--old", "--count", "--also", "--shard", "--shard-target")
+VALUE_OPTIONS = ("--root", "--diff", "--since", "--part", "--old", "--count", "--also", "--shard", "--shard-target")
 
 
 def split_command(argv: list[str]) -> tuple[str | None, list[str]]:
@@ -4033,6 +4406,8 @@ def dispatch(
         return 2
     if (args.map or args.old is not None) and (args.shard is not None or args.shard_target is not None):
         raise ToolError("--shard and --shard-target apply to a reading list: paths, --diff or --part", 2)
+    if args.since is not None and args.diff is None:
+        raise ToolError("--since applies only to --diff", 2)
     target = SHARD_TARGET_TOKENS if args.shard_target is None else args.shard_target
     if target < 1:
         raise ToolError("--shard-target must be at least 1 token", 2)
@@ -4068,7 +4443,7 @@ def dispatch(
             out.write(text)
         return 0
     if args.diff is not None:
-        resolution = resolve_diff(root, args.diff, target)
+        resolution = resolve_diff(root, args.diff, target, since=args.since)
     else:
         mapping = load_mapping(worktree(root))
         if args.part is not None:
