@@ -116,8 +116,9 @@ here add the command-line surface on top of them. Agents are taught this surface
   target is explicit, including a deliberate self-action.
 - R-MQNF3: On success, rename, stop and restart print one plain escaped confirmation line on stdout
   (`renamed <id> to "<title>"`, `stopped <id>`, `restarted <id>`; self-stop and self-restart: R-FBN7Q).
-- R-K9R36: `farhelm agent restart` always resumes and forwards the caller's consent unchanged to the owning supervisor,
-  which rechecks resumability and working state; the CLI never infers consent.
+- R-K9R36: `farhelm agent restart` uses Restart's single resuming path (narrow fresh-start/lookup exceptions in R-KFY26
+  and R-X7AK4) and forwards the caller's consent unchanged to the owning supervisor, which rechecks resumability and
+  working state; the CLI never infers consent.
 - R-ZR5ST: For the self-restart warning (R-NBH5C), a target equal to the caller's own bare session ID wins before
   parsing; a full target whose bare component is the caller's bare ID is checked by read-only Hosts discovery before the
   restart is sent.
@@ -186,8 +187,8 @@ here add the command-line surface on top of them. Agents are taught this surface
 - R-97ZB5: `farhelm agent create --invocation` and the REST create body's `invocation`, `agent_kind` and
   `resume_template` are refused naming `--command` or `command` and its fields; the sessions listing may offer
   `no_resume_command`.
-- R-AZYTS: `farhelm agent restart --mode` is parsed, hidden, only to be refused with a message saying every restart
-  resumes and to drop the flag.
+- R-AZYTS: `farhelm agent restart --mode` is parsed, hidden, only to be refused with a message saying Restart has a
+  single mode and to drop the flag.
 
 **The manual**
 

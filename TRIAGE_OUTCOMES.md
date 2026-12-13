@@ -3088,29 +3088,6 @@
   drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/docs-and-comment-cleanup.md`.
 
-## trailing-restart-always-resumes-text-stale.md
-
-- Outcome: `fix spec+code`.
-- Assessment: Confirmed on main (04a8d5a6). crates/farhelm/src/agent/CONTRACT.md:119 (R-K9R36 summary) states
-  "`farhelm agent restart` always resumes and forwards the caller's consent unchanged to the owning supervisor..."
-  without noting the missing-Claude-transcript fresh-start exception (CONTRACT/sessions-restart.md R-KFY26) or Grok
-  Build 2.x's lookup-failure exception (R-X7AK4). In code, crates/farhelm/src/main.rs:883-890 (`refuse_restart_mode`)
-  still returns "farhelm agent restart no longer takes --mode: every restart resumes the session's own conversation, so
-  drop --mode..." and lines 348-352 doc comment says "Removed: every restart resumes the session's own conversation."
-  Behavior is unaffected; only the spec summary and the removed-flag error message are slightly stale.
-- Decision: Accepted Q5 per-item recommendation (`fix spec+code`: Very small wording alignment across one spec sentence
-  and one error string; worth fixing if keeping spec and CLI wording strictly consistent, though low impact if
-  discarded.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate. Planning
-  priority (maintainer): queue this plan at the head of the queue as much as possible so spec reviewers for remaining
-  work see these fixes first.
-- Completion criteria: Qualify R-K9R36 in crates/farhelm/src/agent/CONTRACT.md with a pointer to R-KFY26 (and R-X7AK4 if
-  appropriate), and reword the retired `--mode` refusal in crates/farhelm/src/main.rs (`refuse_restart_mode` and the
-  hidden `mode` arg doc comment) so it explains that Restart has one mode rather than promising every restart resumes.
-  Update any CLI test matching that refusal string and run `python3 -B scripts/spec-for check`. If execution reveals
-  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
-  drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/spec-text-accuracy.md`.
-
 ## trailing-drift-runner-budget-too-short.md
 
 - Outcome: `fix code`.
