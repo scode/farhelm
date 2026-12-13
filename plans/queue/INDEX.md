@@ -9,7 +9,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `maintainer-harness-tooling.md` — Fix maintainer drift, brick-test, boat, and screenshot harnesses
 - [in-flight 56d6dd] `host-provisioning-and-creds-ui.md` — Fix host provisioning cap, sign-in freezes, and SSH credential UI
 - [in-flight bb67c9] `settings-dialogs-and-focus.md` — Fix Settings closing, dialogs, Wayland paste spec, and focus-return loose ends
-- [pending] `launcher-and-template-fixes.md` — Fix launcher recent setups, YOLO confirmations, and template editor
+- [in-flight 61fd1d] `launcher-and-template-fixes.md` — Fix launcher recent setups, YOLO confirmations, and template editor
 - [pending] `experimental-agent-labels.md` — Fix experimental agent labels, tooltips, and model dropdown UX
 - [pending] `retired-cursor-polish.md` — Fix retired Cursor template launch, copy, and retirement spec rules
 - [pending] `terminal-tabs-menus-and-streams.md` — Fix terminal tab close state, session menus, file copy notices, and stream decode errors
