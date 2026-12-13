@@ -636,9 +636,6 @@ consequences.
 - [`trailing-cursor-command-resume-rule.md`](trailing-cursor-command-resume-rule.md) — The retirement rule overlooks
   user-written Resume commands saved with Cursor (also check retired Grok (old) during triage).
 
-- [`trailing-spawn-relay-budget.md`](trailing-spawn-relay-budget.md) — The stated limit for starting a child session
-  omits the space its parent reference consumes.
-
 - [`trailing-cursor-clone-template-approvals.md`](trailing-cursor-clone-template-approvals.md) — A template saved from a
   cloned Cursor session can omit its Custom approval flags (also check retired Grok (old) during triage).
 

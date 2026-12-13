@@ -44,8 +44,8 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 - R-MB1V6: A session title is optional, generated when omitted, and renameable later.
 - R-EGXWB: A title the user supplies is refused if it holds control characters; a generated title has them replaced with
   U+FFFD instead.
-- R-34SJ0: A create's text (directory, commands, title and the rest of the launch) must fit in 64 KiB together; a
-  rename's title alone has the same bound.
+- R-34SJ0: A create's text (directory, commands, title, a spawn's parent and the rest of the launch) must fit in 64 KiB
+  together; a rename's title alone has the same bound.
 - R-H5ZXN: Renaming has no conflict detection: concurrent renames both succeed and the later write sticks.
 
 **The conversation selector**

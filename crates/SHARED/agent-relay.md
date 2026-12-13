@@ -1,6 +1,6 @@
 +++
 participants = ["crates/farhelm/src/agent","crates/farhelm-supervisor/src/service","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-supervisor/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-supervisor/src/service/core"]
-parts = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","sessions-delete","session-identity"]
+parts = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","sessions-delete","session-identity","session-creation"]
 +++
 
 # The agent relay
@@ -93,12 +93,14 @@ agent-cli parts.
   create/clone/spawn, the YOLO rule.
 - R-QYJS7: The relay has its own doorway check (`validate_agent_verb`) with no REST counterpart; its refusals are
   relay-specific.
-- R-MT5QX: The supervisor relay checks only bounds on a create's launch flags (64 KiB), host name (R-N51DP) and template
-  names (at most 64, each at most 128 bytes without control characters). Before relaying a spawn it also refuses
-  inheritance from a legacy session or an inherited launch supplied without `--inherit-agent`. The helm decides whether
-  it can launch.
-- R-N51DP: The relay bounds an agent request's host name separately (1024 bytes), never against the create-field
-  allowance, which covers only what a create carries (for an agent create, the flags of R-MT5QX).
+- R-MT5QX: Before relaying an agent create, the supervisor relay checks only bounds and shape: the launch flags' JSON
+  plus any spawn `--parent` (64 KiB together), the host name (R-N51DP), template names (at most 64, each at most 128
+  bytes without control characters), the intent key (non-empty, at most 512 bytes, bounded on its own), a well-formed
+  `--conversation`, and no `--host` on a spawn. Before relaying a spawn it also refuses inheritance from a legacy
+  session or an inherited launch supplied without `--inherit-agent`. The helm decides whether it can launch.
+- R-N51DP: The relay bounds an agent request's host name separately (non-empty, without control characters, at most 1024
+  bytes), never against the create-field allowance, which covers only what a create carries (for an agent create, the
+  launch flags' JSON plus any spawn `--parent`, R-MT5QX).
 - R-7HJGB: The supervisor only relays HostAdd's Tailscale bit; it cannot validate it because the parser lives in the
   helm.
 - R-ZZ53A: The supervisor relay only bounds a notify reason's byte length; cleaning it and refusing an empty one or one
@@ -483,21 +485,30 @@ test:crates/farhelm-supervisor/src/service/handlers.rs::dispatch_refuses_an_inva
 
 ### R-MT5QX: Checks before relaying a create
 
-The flags' JSON must fit the 64 KiB create cap. The supervisor checks inheritance separately. With `--inherit-agent`, it
-refuses a spawn from a legacy session (R-EY4Z6). Without `--inherit-agent`, it refuses a spawn if the CLI filled in
-`SpawnPlacement::inherited_launch`.
+The doorway (`validate_agent_verb`) refuses a create that names `--host` on a spawn, since a spawn always creates on its
+own host. It holds template names to the bounds above, and a `--conversation` value to what
+`validate_named_conversation` accepts: a non-empty literal of at most 128 printable ASCII characters, with no space,
+quote or backslash, that no harness could read as an option (a leading dash) and Farhelm could not read as one of its
+placeholders or captured-restart locators (`pi:`, `omp:`, `codex:`, `grok:`, `claude:`). It does not check that such a
+conversation exists. The host name is bounded on its own (R-N51DP), as is the intent key, which must be non-empty and at
+most 512 bytes. The launch flags' JSON and the length of any spawn `--parent` are summed and must fit the 64 KiB create
+cap together: the parent travels beside the flags in `SpawnPlacement`, not inside them.
 
-enforced_by:
+The supervisor checks inheritance separately. With `--inherit-agent`, it refuses a spawn from a legacy session
+(R-EY4Z6). Without `--inherit-agent`, it refuses a spawn if the CLI filled in `SpawnPlacement::inherited_launch`.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_the_creating_verbs,
 test:crates/farhelm-supervisor/src/service/handlers.rs::a_forged_or_legacy_inheritance_is_refused_before_relaying,
 review
 
 ### R-N51DP: The agent host name bound
 
 The relay's own doorway bound treats the host name separately from the create payload (`AGENT_HOST_NAME_CAP`, 1024
-bytes). This wire bound is independent of the helm's 40-byte bare session-ID admission limit. A host name is routing
-metadata the helm consumes and no supervisor ever sees, so it is not charged against the product's 64 KiB create-field
-allowance. What that aggregate covers is exactly what a create carries, summed (for an agent create, the flags' JSON,
-which R-MT5QX holds to the same cap).
+bytes), and refuses an empty one or one with control characters. This wire bound is independent of the helm's 40-byte
+bare session-ID admission limit. A host name is routing metadata the helm consumes and no supervisor ever sees, so it is
+not charged against the product's 64 KiB create-field allowance. What that aggregate covers is exactly what a create
+carries, summed (for an agent create, the launch flags' JSON plus any spawn `--parent` length, which R-MT5QX holds to
+the same 64 KiB cap; template names, the `--conversation` value and the intent key are bounded separately).
 
 Why: charging the host name against the create-field allowance would let a long registered host name make an
 otherwise-legal create fail through the agent surface alone.

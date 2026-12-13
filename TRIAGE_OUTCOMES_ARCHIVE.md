@@ -52377,3 +52377,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   feedback file and its index entry.
 - Execution: Fixed as decided. Change `zrluknzqknznmxsqulvkxrwzysmxzwnl`, bookmark
   `plan/spec-text-accuracy/12-direct-agent-spec-summary`, [#5383](https://github.com/scode/farhelm/pull/5383/changes).
+
+## trailing-spawn-relay-budget.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed on main (04a8d5a6). In crates/SHARED/agent-relay.md, R-MT5QX (summary lines 96-99, detail lines
+  484-489) says the supervisor relay checks only bounds on a create's launch flags (64 KiB), host name, template names,
+  and spawn inheritance, and R-N51DP (summary lines 100-101, detail lines 499-500) says the 64 KiB create-field
+  allowance covers "the flags' JSON" for an agent create. In crates/farhelm-supervisor/src/service/handlers.rs:3881-3917
+  and 4123-4137 (validate_agent_verb / validate_create_fields), AgentVerb::Create actually: (1) rejects host.is_some()
+  when spawn.is_some() (lines 3893-3897); (2) validates conversation via validate_named_conversation (lines 3899-3901);
+  (3) sums serde_json::to_string(edits).len() + spawn.parent.len() and enforces CREATE_FIELD_CAP (64 KiB) on that
+  combined total (lines 3905-3916, 4123-4129); and (4) bounds intent_key separately against INTENT_KEY_CAP and non-empty
+  (lines 4130-4137). SpawnPlacement::parent is separate from edits on the wire
+  (crates/farhelm-proto/src/lib.rs:2773-2774) and distinct from launch flags in crates/farhelm/src/agent/CONTRACT.md:72
+  (R-25XFK). No runtime bug; this is a pure spec-accuracy discrepancy in crates/SHARED/agent-relay.md.
+- Decision: Accepted Q5 per-item recommendation (`fix spec`: It is a tiny, zero-risk spec-only edit that keeps the
+  internal relay contract accurate so future reviews do not trip over the same mismatch.) on the 2026-12-12 triage page
+  (submission 1). Planning priority (maintainer): queue this plan at the head of the queue as much as possible so spec
+  reviewers for remaining work see these fixes first.
+- Completion criteria: Update R-MT5QX and R-N51DP (both summary and detail sections) in crates/SHARED/agent-relay.md so
+  they accurately state all pre-relay checks on AgentVerb::Create (refusing --host on spawn, validating --conversation,
+  bounding intent_key separately, and checking spawn inheritance) and clarify that the 64 KiB create-field cap sums the
+  launch flags' JSON plus any spawn --parent length. Run `python3 -B scripts/spec-for check`. Remove the feedback file
+  and its index entry.
+- Execution: Fixed as decided. Change `zxzusyrovowpwuqyonosrszwzrqvqwrx`, bookmark
+  `plan/spec-text-accuracy/13-spawn-relay-budget`, [#5384](https://github.com/scode/farhelm/pull/5384/changes).
