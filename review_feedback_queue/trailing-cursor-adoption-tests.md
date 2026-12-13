@@ -89,3 +89,8 @@ a new keyboard exchange. The declared command in :582-587 passes None for resume
 crates/farhelm-proto/src/session_launch.rs:505-513 reads command.resume separately. This fixture cannot adjudicate the
 broader stored resume question in r4. No inference about bulk GUI actions, relay byte limits, a lost process or a broken
 product attach.
+
+## Triage note (Grok (old))
+
+The `grok-build` plan (#5306) added retired-agent upgrade and replacement coverage for Grok (old) alongside Cursor.
+During triage, check whether the Grok (old) test equivalent has the same gap and widen the outcome if so.

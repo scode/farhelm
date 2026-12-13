@@ -96,3 +96,8 @@ intended.
 
 **caveats** — Source-only contract violation. No rendering or security consequence observed. Host controls still escape
 and Cursor submission is blocked. No evidence of spoofed consent.
+
+## Triage note (Grok (old))
+
+The `grok-build` plan (#5306) routed retired Grok (old) sessions through the same saved retired-agent summary path as
+Cursor. During triage, check whether the saved Grok (old) summary hits the same isolate bug and widen the outcome if so.

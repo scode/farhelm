@@ -42,3 +42,8 @@ both rules and pins the omitted case in the assigned test.
 Cursor (R-HPYP7) offers only Replace with.’
 
 **caveats** — Spec clarity only. Source and tests agree. No user data loss.
+
+## Triage note (Grok (old))
+
+The `grok-build` plan (#5306) retired Grok (old) alongside Cursor. During triage, check whether the Grok (old)
+equivalent in the product rules has the same gap and widen the outcome if so.

@@ -47,3 +47,8 @@ explicit declarations.” Thus neither the original Cursor retirement guard nor 
 protects this bare executable lookup. structured_launches.rs:245-247 expressly says “Keep both on the fixture's own
 executable.” No finding against product launch or GUI consent semantics. Only the conditional test isolation issue is
 established.
+
+## Triage note (Grok (old))
+
+The `grok-build` plan (#5306) added retired-agent upgrade and replacement coverage for Grok (old) alongside Cursor.
+During triage, check whether the Grok (old) test equivalent has the same gap and widen the outcome if so.

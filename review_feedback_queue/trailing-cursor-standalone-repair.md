@@ -48,3 +48,8 @@ definition savable and restoring its former standalone use. Additional source ch
 crates/farhelm-helm/src/sessions_tests.rs:5092-5108 explicitly describes “Removing its declaration and correcting its
 placeholders” and provides a successful command fixture without the marker or resume text. This illustrates the complete
 remedy and does not test the incomplete hint. No change to severity.
+
+## Triage note (Grok (old))
+
+The `grok-build` plan (#5306) routed retired Grok (old) sessions and templates through the same retired-agent handling
+as Cursor. During triage, check whether this finding applies to Grok (old) as well and widen the outcome if so.
