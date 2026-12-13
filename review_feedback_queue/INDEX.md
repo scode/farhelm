@@ -829,9 +829,6 @@ consequences.
   inconsistent checkpoint that leaves a clear waiting forever while the agent appears ready. Another malformed
   checkpoint could repeat the launch prompt. No ordinary writer was found.
 
-- [`trailing-checkpoint-reserve-test.md`](trailing-checkpoint-reserve-test.md) — The admission test would pass even if
-  the supervisor stopped reserving space for waiting prompts.
-
 - [`trailing-template-switch-custom-flags.md`](trailing-template-switch-custom-flags.md) — A saved template can carry
   one agent’s Custom permission flags into another agent’s command.
 
