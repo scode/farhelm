@@ -221,3 +221,105 @@ All test runs went through the recorder; ids are recorded nextest runs.
 
   Every rule the plan listed as must-honor complies, and every listed must-change edit was made. Record-only notes are
   in the sections above.
+
+### Landing
+
+#### What landed with it
+
+This plan was the only one in its round. Since the stack was built, main had gained one other change, the plan
+acp-viewer-step-order (#5363): the supervisor now sends a viewer each step of an Antigravity (ACP) agent's events as one
+unit, so a warning about the viewer's own refused input can no longer land between a prompt and the start of its turn.
+This plan relies on that ordering for its Escape and Ctrl+C rules, and the change only makes it hold more often. The run
+this plan adds to the session snapshot goes out when a viewer connects, never through those batched steps, so the
+batching cannot drop or reorder it. Neither plan changed what the other's tests expect. Main's change bumped no protocol
+version, so this plan's bump from 104 to 105 stands as built.
+
+The rebase met text conflicts only in the triage outcomes archive and in the Antigravity (ACP) changelog fragment, where
+both plans had added text in the same place. Both sides were kept: the archive holds the other plan's entry and then
+this plan's five, and the fragment keeps the other plan's paragraph between this plan's paragraphs on Escape and on
+queued prompts at a Restart.
+
+#### Fixes made at landing
+
+None.
+
+#### Review
+
+The cross-plan review found no interaction beyond the one above. Three spec-compliance reviewers split the rules between
+them. All three found everything compliant, and nothing needed you:
+
+- Every rule edit the plan listed was made, and the R-ATSYP sentences you approved appear as approved, apart from the
+  merged sentence the report describes.
+- The edits the plan did not list are a sentence in the direct-agents product rule (R-ATSYP) that a held key acts once
+  per press, the setting-change paragraph of the desktop's recovery-note rule (R-A70GF), the keyboard rule's
+  clarification (R-17VXP), the session pane's new rule R-75PZX, and the supervisor rule saying a Restart detaches
+  viewers (R-ZE9PQ). Each is feature-level or module-level, records your triage decision or behavior that already
+  existed, and needed no approval.
+- The protocol bump is required: the snapshot's new run field is required, so an older peer must not connect.
+
+#### Possible follow-ups
+
+The report's open questions stand, the first above all: whether a queued prompt the app sends on its own should count as
+your attention. The reviewers add these, none of which blocks anything:
+
+- A test that a viewer connected before a Restart of an Antigravity (ACP) session is disconnected before the new run
+  serves, and that nothing it sends reaches the new run. Two rules now promise this (R-6A50T and R-ZE9PQ), and the
+  report already lists it as an untested guarantee.
+- The supervisor's history of its direct-agent rules has no entry for the R-ZE9PQ edit, unlike earlier edits of it.
+- The keyboard rule (R-17VXP) could name the two new held-key tests as what enforces it, and the protocol rule on a
+  prompt and its turn start (R-6A50T) the two tests #5363 added.
+- The module manifest entry that claims the saved-session view fixtures gives as its reason that they are never
+  regenerated. In practice they are now extended by hand whenever the snapshot gains a field, which their test allows.
+  That reason could say so.
+- R-75PZX could say that a session kept connected out of view waits out the normal reconnect delay when its host comes
+  back, which the report mentions.
+
+#### Checks
+
+Everything below ran at the rebased tip (`89b1a5fb`). The merged heads differ from it only in queue bookkeeping under
+`plans/`, which no test reads: main and the tested tree have no difference outside `plans/`.
+
+Run on the test worker, an arm64 (aarch64) Ubuntu machine:
+
+- `cargo clippy --all-targets` and `cargo clippy -p farhelm --bins`: no warnings but the unused notification-settings
+  method main already has, which is why they ran without `-D warnings`;
+- `cargo build -p farhelm --locked`: built;
+- the whole workspace suite through the recorder (`cargo nextest run --workspace --exclude farhelm-desktop`): run
+  0f41cbb9-4fee-413a-99b9-9d90974fb58a, 10,077 passed. One test printed a runtime `SKIPPED` and returned early, which is
+  missing coverage, not a pass: a login-shell check that needs zsh, which the worker lacks. It covers nothing this plan
+  changed. The executor ran only the direct-agent selections of the four changed crates and the end-to-end direct-agent
+  tests, so this is the first run of everything else against the protocol bump;
+- the doctests of the protocol, supervisor and desktop GUI crates, through the recorder
+  (`cargo test --locked --doc -p farhelm-proto -p farhelm-supervisor -p farhelm-gui`): run
+  9fc2a855-b9eb-4800-a097-22be7baa5085, exit 0. The GUI's five doctests are marked ignored and the other two crates have
+  none, so this run only shows they compile;
+- the desktop app's end-to-end smoke test through the recorder (`scripts/gui-e2e-smoke.py`, built there): run
+  5e9a5cee-6894-4e85-883b-ac75881ef52f, 48 of 49 steps passed. The paste step is skipped on Linux by design. It covers
+  session switching, the quick switcher and typing into terminals, which the plan's parking and editor changes touch,
+  but not the agent editor of an Antigravity (ACP) session, which it does not open.
+
+Run locally at the same tip:
+
+- `python3 -B scripts/spec-for check`: 0 errors;
+- `cargo fmt --all -- --check`; `python3 releasing/check-changelog.py format`; the test-sleep check
+  (`python -B scripts/check-test-sleeps.py`); `python3 scripts/check-agents-md.py`: all passed, and the instructions
+  check reported only the warnings main already has;
+- the GPUI screenshot goldens through the recorder (`scripts/check-gui-goldens.py`): run
+  814c74e2-4ec8-4fb3-923f-04d07d96bb74, every picture unchanged. No golden scene shows the agent editor, so this shows
+  only that the shared text input's change draws nothing differently elsewhere;
+- the docs website build (`bun run build`), since the plan edits two docs pages: built;
+- `dprint check` passed on every changed Markdown, JSON and TOML file except `TRIAGE_OUTCOMES_ARCHIVE.md`, which is
+  already unformatted on main. The plan only appends to it, and its appended entries are formatted.
+
+Reused: the executor's deliberately failing runs listed in the report, which show each new test fails without its fix.
+The landing changed neither the tests nor the code they check.
+
+Skipped:
+
+- the tests of the desktop app's startup crate (`farhelm-desktop`: the app's process, startup and updater, which the
+  workspace run leaves out) and the app's lifecycle run: that crate did not change. The desktop code this plan did
+  change (the agent editor, session switching and keeping sessions connected out of view) lives in the GUI crate, which
+  the workspace run, the smoke test and the goldens covered;
+- the real-agent tests, which spend vendor turns and are opt-in;
+- any Mac run, so the Mac path of a held Ctrl+C is still reviewed but never run, as the report says;
+- hosted CI, which runs only on demand.
