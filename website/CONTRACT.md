@@ -146,7 +146,7 @@ parts = ["hosts-ui","sessions-lifecycle","sessions-delete","checkouts-trash","se
 
 [[docs]]
 page = "website/src/content/docs/docs/using/settings.md"
-parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-containers","app-updates","destructive-consent","checkouts","notifications-alerts","terminal-links","file-links","desktop-chrome-and-ui","settings-and-preferences","direct-agents","harness-grok","agent-integration","open-url-and-tunnels"]
+parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-containers","app-updates","destructive-consent","sessions-delete","checkouts","notifications-alerts","terminal-links","file-links","desktop-chrome-and-ui","settings-and-preferences","direct-agents","harness-grok","agent-integration","open-url-and-tunnels"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/start-a-session.mdx"

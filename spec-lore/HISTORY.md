@@ -361,6 +361,11 @@ retired: R-CVE73
   skipped the tab on screen; its question names the shell and everything it started rather than each program, and
   carries no liveness precondition; the close chord's unseen-tab gap (R-M0DN7) is the one code change; source:
   maintainer decision 2026-12-08
+- 2026-12-13 (R-0CP42): the maintainer approved having the Skip session confirmations help name every Delete the switch
+  never skips: a single session with open terminal tabs (R-PAD9D) and a sandbox or container session (R-KZ5JW). The help
+  had named only the YOLO, host and trash exclusions; the environment Delete was never mentioned, and the open-tabs
+  exception added a second gap; source: the maintainer's planning answers of 2026-12-13 for the
+  `docs-and-comment-cleanup` plan (triage outcome `trailing-skip-confirmations-help-omits-open-tabs.md`).
 
 ## Keyboard focus rulebook
 

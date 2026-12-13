@@ -14,7 +14,9 @@
 //! and size and its SSH-key registration note (`launch_place`, `recipe_listing`, `registration_note`), the question it
 //! asks before creating a billed sandbox (`creation_question`), and the template editor's copy of the switch, with its
 //! own authoring rules (`template_place`, `base_refusal`). The launcher's wake of an existing sandbox or container
-//! before a launch takes its pill's verb and every one of its failures from here (`wake_words`).
+//! before a launch takes its pill's verb and every one of its failures from here (`wake_words`). Settings' Skip session
+//! confirmations help, which names every provider's sessions in one sentence, comes from here too
+//! (`skip_session_confirmations_help`).
 
 use farhelm_proto::recipes::{RecipeBase, RecipeView};
 use farhelm_proto::tensorlake::{Settings, SshKeyStatus};
@@ -972,6 +974,24 @@ pub(crate) fn target_label(target: &LaunchTarget, place_name: Option<&str>) -> S
         Place::PodmanHost(host) => {
             let name = place_name.map_or_else(|| format!("host {host}"), str::to_owned);
             format!("{named} on {name}")
+        }
+    }
+}
+
+/// Settings' help under Skip session confirmations: what the switch skips, and the confirmations that still ask
+/// (R-0CP42). Deleting a single session with terminal tabs open still asks (R-0CP42 names that exception; a bulk Delete
+/// follows the switch, hence "a single session"), and so does deleting any session in a disposable environment,
+/// whichever provider runs it (R-KZ5JW). The sentence names every provider's sessions at once, so it is chosen here
+/// rather than in the settings code (AGENTS.md, "Code rules"): its one arm lists every provider, and a new provider
+/// fails to compile here until someone adds it to the arm, which is the moment to make the sentence name that
+/// provider's sessions too.
+pub(crate) fn skip_session_confirmations_help() -> &'static str {
+    // The scrutinee only gives the match a value; what matters is the arm's pattern, which must name every provider.
+    match ProviderKind::Tensorlake {
+        ProviderKind::Tensorlake | ProviderKind::Podman => {
+            "Stop, delete, replace, restart and close terminal tabs on the first click. Deleting a single session \
+             that has terminal tabs open, or any sandbox or container session, still asks. YOLO, host and trash \
+             confirmations follow their own rules."
         }
     }
 }
