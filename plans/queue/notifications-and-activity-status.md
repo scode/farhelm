@@ -1179,3 +1179,70 @@ text (`plans/.agents/executing.md`, step 10).
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-13 (claim 414158).
+
+### What a seen mark should record when the session's host is not reachable
+
+**Background.** The blue unseen dot on a session row was turning on for output the user had already seen. A supervisor
+holds a working session's latest activity back for up to a minute and then publishes it dated by when it was sampled. So
+if the user watched the output, marked the session read, or its mute ended in that minute, the late timestamp looked
+newer than the seen mark and the row turned unread. On 2026-12-13 you approved the fix: the helm records its own clock
+time with every seen mark, and a row counts as unseen only when its activity is newer than both the recorded activity
+and that mark time. Your approved wording says the seen record holds "the helm's wall-clock time of that mark", and the
+only accepted gap is clock skew between a remote host and the helm.
+
+**What execution found.** Below, a host is _reachable_ when the helm is connected to it and has fetched its latest
+session list. A host is not reachable during an outage, and also for a moment after it reconnects (just after a laptop
+wakes, say), when the helm is connected but still shows the list from before. In both cases the helm has not seen that
+host's newest activity. A seen mark taken then (opening the session, Mark read, leaving it, or a mute ending) either
+does or does not record the helm's clock time, and both choices break the approved wording somewhere:
+
+- If the mark records the time anyway, activity that happened on the host before the mark but reaches the helm only
+  later reads as seen, although nobody saw it: the screen the user looked at was stale. That is a missed unread dot, a
+  gap your approved wording does not accept.
+- If the mark records no time (it still records the activity it showed, and keeps any earlier mark time), then held
+  activity from before the mark can still turn the row unread once the helm catches up. That is the original bug, but
+  only for marks taken while the host was not reachable, and your approved wording promises it cannot happen.
+
+How often this comes up: only when someone opens, leaves or marks a session, or a mute ends, during a host outage or in
+the seconds after a host reconnects.
+
+The spec-compliance review (the check of the change against the product spec) says either choice changes the wording you
+approved, so it is your call. The fix's first PR is pushed as a draft and currently does the second (option B below).
+The rest of the plan (six more PRs, unrelated to this choice) is not started.
+
+**Options.**
+
+- **A. Always record the mark time.** Add to the accepted gaps that activity from before a mark, which the helm had not
+  yet fetched because the host was not reachable, reads as seen once it arrives. Fails toward a missed unread dot, and
+  not a small one: a session opened or marked during an outage reads as seen for everything its host did before that
+  moment, which can be hours of output. Choosing A means reworking the draft PR and its release note.
+- **B. Record no mark time while the host is not reachable (recommended).** Add to the accepted gaps that a mark taken
+  while the host is not reachable records no new mark time, so activity from before it, held-back activity included, can
+  still turn the session unread once the helm catches up. Fails toward a false unread dot: after an outage, a session
+  you already looked at may show the unseen dot again. The draft PR stays as it is. The release note already carries
+  this caveat for users, and the sentence on the "Read the session list" docs page saying that ending a mute always
+  counts the session as seen up to that moment would get the same caveat.
+
+Proposed wording for B, in the session status row part of the product spec:
+
+- R-S6QD9 (what the seen record holds), detail: "The record holds the activity stamp current when the session was last
+  marked seen together with the helm's wall-clock time of the latest mark taken while the session's host was reachable
+  (connected, with its latest session list fetched), or nothing at all if no client has marked it (or after Mark
+  unread)."
+- R-ZYMSN (when a row counts as unseen), summary ending: "… otherwise seen (clock-skew and unreachable-host gaps in
+  detail)."
+- R-ZYMSN detail, appended: "Accepted gap: a mark taken while the session's host is not reachable (not connected, or
+  connected but its latest session list not yet fetched), whether by opening it, Mark read, leaving it, or a mute
+  ending, records no new mark time, because the helm has not seen that host's newest activity; activity from before such
+  a mark, held-back activity included, can still turn the session unseen once the helm catches up."
+
+For A, the R-ZYMSN detail would instead gain: "Accepted gap: activity from before a mark that the helm had not yet
+fetched (its host not connected, or connected but its latest session list not yet fetched) reads as seen once it
+arrives."
+
+**Recommendation: B.** A missed unread dot hides output the user never looked at, which is the signal the dot exists
+for; a false unread dot after an outage costs one extra glance.
