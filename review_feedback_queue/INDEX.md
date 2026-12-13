@@ -46,9 +46,6 @@ consequences.
 - [`trailing-slash-literal-escape.md`](trailing-slash-literal-escape.md) — Recalling an escaped command name can send a
   different command with the same visible spelling.
 
-- [`trailing-checkpoint-permission-details.md`](trailing-checkpoint-permission-details.md) — Recovery can restore an
-  approval question without the command or diff saved alongside it.
-
 - [`trailing-approval-previous-run.md`](trailing-approval-previous-run.md) — After Restart, an approval can show a
   command or diff from the previous run.
 

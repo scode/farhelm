@@ -636,7 +636,9 @@ struct PermissionWait {
     /// the title (possibly cut) and left the details to a transcript that
     /// may have lost them, and for a format 3 request written before
     /// requests carried their action: such a request is answered only as a
-    /// refusal (R-2G0T3, [`approves`], [`permission_request`]).
+    /// refusal (R-2G0T3, [`approves`], [`permission_request`]), and the
+    /// restore from format 1 or 2 says why ([`AcpDriver::explain_unkept`]).
+    /// No released build wrote the format 3 kind, so it gets no warning.
     ///
     /// Read as unknown when absent; an older format's request never holds
     /// it ([`state_fits_format`]).
@@ -898,6 +900,12 @@ pub(crate) struct AcpDriver {
     /// opening starts its own count. A restored driver knows only what
     /// the checkpoint held, so it never infers a discard from the queue.
     opening_discards: DiscardCounts,
+    /// Restored from a format 1 or 2 state, whose pending requests kept
+    /// their title alone: [`DirectAgentDriver::on_restored`] says once why
+    /// none of them can be approved. Not saved: the state it leaves is
+    /// written as format 3, so a later restore of it says nothing again,
+    /// as `on_restored` requires.
+    explain_unkept: bool,
 }
 
 /// Only the counts may follow a clear into a fresh conversation. The
@@ -935,6 +943,7 @@ impl AcpDriver {
             state: AcpState::new(run_tag),
             adapter,
             opening_discards: DiscardCounts::default(),
+            explain_unkept: false,
         }
     }
 
@@ -958,6 +967,9 @@ impl AcpDriver {
     /// readable, transcript and all. The run then sends nothing that
     /// carries the ID ([`Self::conversation_fits`]).
     pub(crate) fn restore(adapter: &'static dyn AcpAdapter, saved: Value) -> Result<Self, String> {
+        // Formats 1 and 2 always wrote `open_tools`, and format 3 never does
+        // (`state_fits_format`).
+        let older_format = saved.get("open_tools").is_some();
         let mut state: AcpState =
             serde_json::from_value(saved).map_err(|error| error.to_string())?;
         let bounds = [
@@ -1122,6 +1134,7 @@ impl AcpDriver {
             state,
             adapter,
             opening_discards: DiscardCounts::default(),
+            explain_unkept: older_format,
         })
     }
 
@@ -3442,9 +3455,28 @@ impl DirectAgentDriver for AcpDriver {
     /// the state this leaves finds nothing held and says nothing. A start
     /// or a clear restored mid-way settles its own conversation at its next
     /// step ([`Self::next_startup_step`], [`Self::new_conversation_opened`]).
+    ///
+    /// A pending request restored from a format 1 or 2 state has its title
+    /// alone, so viewers are offered only its refusing choices, or any
+    /// choice cancels it ([`permission_request`], R-2G0T3). Each gets a
+    /// warning saying why, since the ask bar alone would show a question
+    /// with its Allow missing and no reason. Only on the restore from the
+    /// older format ([`AcpDriver::explain_unkept`]): the state written
+    /// after it is format 3, which a later restore says nothing about.
     fn on_restored(&mut self, out: &mut Effects) {
         if self.state.phase == Phase::Ready && !self.conversation_fits() {
             self.drop_queued(&overlong_conversation(), out);
+        }
+        if std::mem::take(&mut self.explain_unkept) {
+            for wait in self
+                .state
+                .permissions
+                .iter()
+                .filter(|wait| wait.details.is_none())
+            {
+                let refusable = wait.options.iter().any(|option| !approves(&option.kind));
+                out.notice(NoticeKind::Warning, unkept_request_notice(refusable));
+            }
         }
     }
 
@@ -3668,6 +3700,20 @@ fn cancel_permission(id: Value, refusal: &str, out: &mut Effects) {
         NoticeKind::Warning,
         format!("the agent asked for permission {refusal}; the request was cancelled"),
     );
+}
+
+/// Why a pending request restored without its action (from a format 1 or
+/// 2 checkpoint, [`PermissionWait::details`]) cannot be approved, as the
+/// restore tells viewers ([`AcpDriver::on_restored`]): with a choice that
+/// refuses, it takes only a refusal; without one, any answer cancels it.
+fn unkept_request_notice(refusable: bool) -> String {
+    let why = "an earlier version of Farhelm saved a waiting permission request without the \
+               details of what it asks to do, so Farhelm cannot show them";
+    if refusable {
+        format!("{why}, and the request can only be refused")
+    } else {
+        format!("{why}; the request offers no choice that refuses, so any answer cancels it")
+    }
 }
 
 /// What a pending request counts against [`MAX_PENDING_PERMISSION_BYTES`]:

@@ -41,7 +41,7 @@ reason = "checkpoint format 1 golden (permanent surface; never regenerated)"
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v1/mid-turn.view.json"
 tag = "permanent"
-reason = "checkpoint format 1 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-2G0T3's refusing-only options)"
+reason = "checkpoint format 1 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-2G0T3's refusing-only options and the warning saying why)"
 
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v1/restart-carried.blob"
@@ -81,7 +81,7 @@ reason = "checkpoint format 2 golden (permanent surface; never regenerated)"
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/mid-turn.view.json"
 tag = "permanent"
-reason = "checkpoint format 2 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-2G0T3's refusing-only options)"
+reason = "checkpoint format 2 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-2G0T3's refusing-only options and the warning saying why)"
 
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/restart-carried.blob"
@@ -233,10 +233,12 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-AE47K: Every checkpoint format, a launch's initial one included, stays readable by every later supervisor; each
   format keeps golden blobs adopted under test.
 - R-HADPJ: The runtime leaves a host with an unreadable checkpoint untouched. It reports Unknown unless a previous
-  reading applies. A recorded launch error still shows Error (R-BDDCN).
+  reading applies. A recorded launch error still shows Error (R-BDDCN). An event in a readable checkpoint that cannot be
+  read or fitted to its bound becomes one notice, never a silent gap.
 - R-PS4ZX: A checkpoint fits the host's 16 MiB slot with room to spare: the transcript, bounded (2 MiB, 8192 events),
-  drops its oldest events first, marking the drop, and is shed first; messages not yet written to the agent are bounded
-  too: near the bound new input is refused and the agent's output waits unread in its host's journal (output the journal
+  drops its oldest events first, marking the drop, and is shed first; each tool call event is fitted to its own bound as
+  encoded before it is kept or shown, and kept so on restore; messages not yet written to the agent are bounded too:
+  near the bound new input is refused and the agent's output waits unread in its host's journal (output the journal
   trims meanwhile is a gap, R-2G0T3) until the agent reads enough of its input (detail).
 
 **What the user does reaches the agent once**
@@ -251,9 +253,10 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   request that gives its call a title other than the call's own also shows the call's own title (detail). Answer only
   the option shown for that action. Cancel with a warning if the complete request exceeds the bounds in detail, or
   cannot be shown whole (detail). One adopted from an older checkpoint without its action is offered with its refusing
-  options alone and never approved (detail). An output gap (journal eviction included) withdraws pending requests with a
-  notice and makes the open turn uncertain, so a cancel ends it locally. The runtime still reads the first line after
-  the gap if it is a whole message.
+  options alone (every option, each answering it cancelled, when none refuses) and never approved, with a warning saying
+  why (detail). An output gap (journal eviction included) withdraws pending requests with a notice and makes the open
+  turn uncertain, so a cancel ends it locally. The runtime still reads the first line after the gap if it is a whole
+  message.
 
 **The protocol**
 
@@ -375,11 +378,11 @@ formats 1 and 2 saved the IDs of the calls left running. Format 3 also keeps eac
 action and each running call's last reported one, whose title is the call's own as R-2G0T3 defines it, each read as
 unknown when absent, and whether a running call's last report held content Farhelm cannot show, read as not when absent.
 Formats 1 and 2 are still read and adopted, and each call they left running keeps its ID, which also serves as the agent
-ID its later messages are matched by; a request they held, having no action, is offered and answered only as a refusal
-(R-2G0T3), and a call they left running keeps no action, so a request about it is cancelled until the agent's own update
-gives the call's whole action again (R-2G0T3). A blob whose driver state does not fit its header's format, format 3's
-fields under an older header or an older format's under format 3's, is refused as unreadable (R-HADPJ), since no writer
-produced one.
+ID its later messages are matched by; a request they held, having no action, is offered and answered only as a refusal,
+with a warning saying why (R-2G0T3), and a call they left running keeps no action, so a request about it is cancelled
+until the agent's own update gives the call's whole action again (R-2G0T3). A blob whose driver state does not fit its
+header's format, format 3's fields under an older header or an older format's under format 3's, is refused as unreadable
+(R-HADPJ), since no writer produced one.
 
 Format 2's body is format 1's, field for field; it is a new number because the driver's state and the record's message
 kinds can hold values format 1's readers refuse, those of a conversation clear in progress (R-BWGME). A blob under
@@ -408,29 +411,40 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_three_g
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_late_update_reaches_a_call_that_already_ended,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_an_adopted_call_under_a_digest_shaped_id_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_adopted_without_its_action_offers_only_a_refusal,
-test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_about_a_call_running_across_adoption_is_cancelled
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_about_a_call_running_across_adoption_is_cancelled,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_large_tool_events_are_kept_fitted,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_adopted_without_its_action_says_why_once
 
 ### R-HADPJ: An unreadable checkpoint is left alone
 
 A newer supervisor may have written it, and the agent may still be working. The runtime reports no new agent status
 (R-N0Z5E), sends the host no input, writes no checkpoint over it and never shuts it down. The host's tag can still
 identify the launch for an explicit Delete (R-KMFRF, R-JGQCF). Restored blobs are untrusted (R-N3SAM, R-VTYRT, R-4QTDA):
-a malformed, truncated or hostile blob is refused without a panic, and an event inside it that this build cannot read
-becomes one notice while the rest are kept.
+a malformed, truncated or hostile blob is refused without a panic, and an event inside it that this build cannot read,
+or cannot fit to the event bound (R-PS4ZX), becomes one notice while the rest are kept, never a silent gap.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unreadable_checkpoint_leaves_the_host_alone,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::malformed_blobs_are_unreadable,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::corrupted_and_truncated_blobs_never_panic,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_hostile_driver_state_is_refused,
-test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::unreadable_events_become_one_notice_and_the_rest_are_kept
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::unreadable_events_become_one_notice_and_the_rest_are_kept,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_large_tool_events_are_kept_fitted,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_full_tool_body_is_fitted_valid
 
 ### R-PS4ZX: Compact checkpoints
 
 The host refuses a checkpoint over 16 MiB, and a refused checkpoint would stall write-ahead delivery (R-650Q4), so the
 budget (12 MiB) stays well below that. A checkpoint that would exceed its budget is a bug, never a reason to stop
 checkpointing: the oldest transcript, which is only display history, is shed until it fits, ahead of the state the
-agent's protocol needs. A single event is cut to fit its own bound.
+agent's protocol needs. A single event is cut to fit its own bound, with two exceptions: a permission request is shown
+and held whole (R-2G0T3), and only the transcript's record of it is cut; and the session's meta and plan are bounded
+only by their lists, so one past the bound is kept and shown as is, and kept so on restore. A tool call event is
+measured as the whole encoded event: its paths, labels and escaped text count, and one that its paths still keep past
+the bound keeps the paths that fit and at most 64 of the parts that fit, and says how many it left out. An update that
+carries no body says nothing: its paths are cut without a count, since a body added to hold one would replace what the
+call's drawer shows. That cut is made before the event is kept or shown, so a checkpoint holds tool events as viewers
+saw them, and a restore fits each again and keeps it, whichever build wrote it.
 
 Messages not yet written to the agent are bounded too (2 MiB and 4096 messages), whoever makes them: a viewer or another
 agent, and the driver's own replies to the agent's requests. Every step that can make messages (a line of the agent's
@@ -468,7 +482,11 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_flooding_age
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::no_step_sends_more_than_the_declared_bound,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_oversized_body_sheds_its_oldest_transcript,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_transcript_drops_its_oldest_events_past_its_budget,
-test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::oversized_events_are_split_or_cut_to_fit
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::oversized_events_are_split_or_cut_to_fit,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_tool_event_fits_the_bound_whole_paths_and_escaping_included,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::large_tool_events_and_their_request_survive_a_checkpoint_as_shown,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_full_tool_body_is_fitted_valid,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_large_tool_events_are_kept_fitted
 
 ### R-650Q4: Write-ahead delivery
 
@@ -509,9 +527,11 @@ waiting on an agent whose turn may have ended inside the gap. A whole message th
 is still read, whatever it is (an answer a conversation clear waits for, R-BWGME, included), so it is not lost with the
 partial line before it.
 
-Every snapshot lists the pending requests whole beside the queued prompts (R-D4659), within the stream's bound
-(R-7KWMV), so the runtime holds at most 8 requests and 256 KiB of them, measured as the snapshot encodes them; one past
-either is answered cancelled at once, with a warning.
+Keep the exact action with each pending request across checkpoints, independent of transcript trimming. If an older
+checkpoint cannot establish the action, withhold approval and explain why. Every snapshot lists the pending requests
+whole beside the queued prompts (R-D4659), within the stream's bound (R-7KWMV), so the runtime holds at most 8 requests
+and 256 KiB of them, measured as the snapshot encodes them; one past either is answered cancelled at once, with a
+warning.
 
 A request carries the whole action it asks about beside its options: the title, the paths and the body (a diff, a
 command), as the agent gave them, except that a diff drops identical lines around its change as R-BGGMT sets out, and
@@ -547,7 +567,9 @@ above, or a running call whose action was not kept, told apart from one whose ea
 show. A request restored without its action (one adopted from a format 1 or 2 checkpoint, R-AE47K, kept its title alone)
 is listed with that title and its refusing options alone, and an answer that approves is refused; with no refusing
 option, all are listed and choosing any of them answers the request cancelled, with a warning, so the ask bar never
-waits on an answer that can only fail.
+waits on an answer that can only fail. The adoption that restores such a request from the older checkpoint adds a
+warning saying why it can only be refused, or why any answer cancels it, once: a later adoption of the state it leaves
+says nothing again.
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_pending_permission_survives_readoption,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_driver_answers_the_request_the_saved_one_held,
@@ -577,7 +599,9 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_a_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_an_adopted_call_under_a_digest_shaped_id_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_adopted_without_its_action_offers_only_a_refusal,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_diff_reduced_to_what_is_drawn_draws_the_same,
-test:crates/farhelm-proto/src/direct_agent/tests.rs::a_small_edit_to_a_large_file_reduces_to_the_changed_lines
+test:crates/farhelm-proto/src/direct_agent/tests.rs::a_small_edit_to_a_large_file_reduces_to_the_changed_lines,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::large_tool_events_and_their_request_survive_a_checkpoint_as_shown,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_adopted_without_its_action_says_why_once
 
 ### R-A6JEC: Launch settings and conversations
 
