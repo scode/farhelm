@@ -1041,6 +1041,81 @@ fn a_new_failed_run_requires_a_fresh_bulk_answer_even_with_identical_words(
     );
 }
 
+/// Why this matters: a failed directly integrated agent's row keeps showing Error after its agent ends, so the status
+/// word does not change when the listing starts reporting that the agent ended, but what Delete does to it does: the
+/// question drawn while the agent might run warned that deleting kills it and guarded its run, and the one drawn after
+/// says it ended and guards on that instead. An answer to the first question must not authorize the second, or a
+/// Delete would go out under a consequence the user never saw (R-G7ACS, R-T55JR).
+///
+/// Specified: with the bulk Delete question open over a failed direct agent with one tab, whose row says it may still
+/// be running, a listing reporting the same run's agent ended rewords the row to say the agent failed and has ended,
+/// and a press on Confirm before the reworded question is drawn sends nothing. Confirming the reworded question sends
+/// the ended-agent guard (`only_if_agent_ended`) and no `failed_run`.
+#[gpui::test]
+fn an_ended_failed_agent_requires_a_fresh_bulk_answer(cx: &mut TestAppContext) {
+    let run = "ab".repeat(16);
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(&[(session("a").failed_direct(&run), 1)], false),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    test_support::click(cx, DELETE_ID);
+    show_next_frame(cx);
+    assert_eq!(question_rows(cx), ["a"]);
+    assert!(
+        texts(cx)
+            .iter()
+            .any(|text| text.contains("failed and may still be running")),
+        "the premise: the question warns that the agent may still run"
+    );
+    let words = status_words(cx, "a");
+    let position = test_support::center(cx, "prompt-confirm");
+
+    push(
+        &mut fake,
+        &["a"],
+        &[(session("a").ended_failed_direct(&run), 1)],
+        cx,
+    );
+    let ended = cx.update(|_, cx| {
+        let store = session::current_store(cx).expect("the premise: a UI session is live");
+        let collections = store.read(cx).collections();
+        collections
+            .get::<SessionRow>("a")
+            .map(|row| row.info.agent_known_ended())
+    });
+    assert_eq!(
+        ended,
+        Some(true),
+        "the premise: the store shows a's agent ended"
+    );
+    assert_eq!(status_words(cx, "a"), words, "the status word stays Error");
+    cx.update(|window, cx| test_support::click_before_redraw(position, window, cx));
+    test_support::settle(cx);
+    assert!(lifecycle(fake.commands()).0.is_empty());
+    assert_eq!(question_rows(cx), ["a"]);
+    assert!(
+        texts(cx)
+            .iter()
+            .any(|text| text.contains("failed and has ended")),
+        "the row was reworded: {:?}",
+        texts(cx)
+    );
+    assert!(
+        !texts(cx)
+            .iter()
+            .any(|text| text.contains("may still be running"))
+    );
+
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    assert_eq!(
+        owned(&lifecycle(fake.commands()).0),
+        [delete("/api/sessions/a?only_if_agent_ended=true")]
+    );
+}
+
 /// Why this matters: R-G7ACS: "An accepted changed target rewords the question and replaces its opening; authoritative
 /// disappearance can remove a target, while a filtered, partial, failed or non-authoritative omission cannot", and
 /// "answer-time admission may only remove targets that have stopped being displayed or marked"; the old spec's "Delete

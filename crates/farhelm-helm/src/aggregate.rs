@@ -907,6 +907,7 @@ mod tests {
                 SessionStatus::Error {
                     detail: "exec failed".to_string(),
                     failed_run: None,
+                    agent_ended: false,
                 },
                 false,
                 1,

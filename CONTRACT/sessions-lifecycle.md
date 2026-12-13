@@ -544,10 +544,11 @@ While the source's main program or any tab is alive, the launcher shows Replace'
 following the source's state as the client sees it while the launcher stays open. Launching carries the precondition
 matching what the launcher showed at the click (the consent rules R-MSEN9 and R-9BG71).
 
-Known gap: when the source is a directly integrated agent showing Error and its failed run has already changed before
-create starts, single Replace refuses up front before creating anything. Other preconditions — such as an unseen shell
-tab opened while the launcher was open, or a source that changes during creation — are still checked only when removing
-the source after the new session exists, leaving both sessions running with Replace's both-sessions-exist error.
+Known gap: when the source is a directly integrated agent showing Error whose agent has not ended and its failed run has
+already changed before create starts, single Replace refuses up front before creating anything. Other preconditions —
+such as an ended Error row restarted before create, an unseen shell tab opened while the launcher was open, or a source
+that changes during creation — are still checked only when removing the source after the new session exists, leaving
+both sessions running with Replace's both-sessions-exist error.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_warns_about_a_running_source_and_sends_its_guard,

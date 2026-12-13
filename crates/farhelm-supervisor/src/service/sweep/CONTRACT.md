@@ -119,9 +119,9 @@ behind these promises are in this module's INTERNALS.
 **Stop**
 
 - R-JGQCF: Before recording intent or signalling, Stop checks each requested guard. Require a successful listing with no
-  open tabs for the tab guard and authoritative evidence of exit for the ended-agent guard. For a direct-agent Error,
-  Stop and Delete require the same failed run. Delete also requires proof of exit for a failed attempt without a host
-  (identity and host checks in detail). Uncertainty refuses.
+  open tabs for the tab guard and authoritative evidence of exit for the ended-agent guard, which a direct-agent Error
+  listed with `agent_ended` takes. A run guard sent for a direct-agent Error requires the same failed run, which still
+  matches after that run's agent ended (identity and host checks in detail). Uncertainty refuses.
 - R-2ABHP: Agent-approved Stop is otherwise unrestricted, but every Stop refuses an unconfirmed launch with no main
   terminal (`terminal_less_launch_may_be_live`).
 - R-EY962: Stop guards require compatible peers. Protocol 70 gates the tab and ended-agent flags and protocol 104 gates
@@ -378,7 +378,7 @@ and an agent host whose tag the session's runtime found foreign or cannot read (
 Even where unconditional Delete could end a known process, the app's Delete or Replace showing no tabs can keep refusing
 while a recorded host is unreadable (R-JTD92, R-9BG71). This includes a main placeholder after a supervisor restart.
 Retrying with the same evidence still cannot rule out a tab. A direct agent's Error whose failed run cannot be
-identified also keeps the app's Delete and Replace refusing (R-JGQCF).
+identified, while the listing does not show its agent ended, also keeps the app's Delete and Replace refusing (R-JGQCF).
 
 An earlier run of a direct agent still alive in an agent host of its own keeps the app's Delete of a session outside a
 disposable environment refusing while the row shows an ended agent or a failed run, since that Delete follows the run on
@@ -414,19 +414,22 @@ Stop checks each requested guard under the lifecycle claim before recording inte
 authoritative evidence that the agent has ended, including for an entry without a terminal. Both default to false and
 are omitted on the wire when false.
 
-A direct agent can keep running after its protocol fails. `failed_run`, when present, requires the same identified
-failure as the one displayed. An unknown identity never matches. The identity follows the verified agent host tag
-(R-KMFRF), even after the agent exits or a failed Restart advances the row's generation and restores that host. An
-unreadable checkpoint can still leave that identity available for Delete. Stop refuses with the cause (R-BQ832). If the
-host has no checkpoint or its tag fails validation, a fresh listing can still lack that identity. In that case even a
-fresh Delete from the Error row stays blocked (R-9BG71).
+A direct agent can keep running after its protocol fails. The app sends `failed_run` for a direct-agent Error whose
+listing does not show `agent_ended`; one listed with it takes the ended-agent guard like any ended agent. `failed_run`,
+when present, requires the same identified failure as the one displayed, and keeps matching once that run's agent has
+ended, so a request sent while the agent still showed alive is not refused for the exit alone. An unknown identity never
+matches. The identity follows the verified agent host tag (R-KMFRF), even after the agent exits or a failed Restart
+advances the row's generation and restores that host. An unreadable checkpoint can still leave that identity available
+for Delete. Stop refuses with the cause (R-BQ832). If the host has no checkpoint or its tag fails validation, a fresh
+listing can still lack that identity. In that case even a fresh Delete from the Error row stays blocked (R-9BG71).
 
-A retained create refusal without a host identifies only the failed attempt. So does a recorded launch error when the
-runtime finds the host gone before adoption (R-1PMHJ). In that case the session, generation and recorded socket name
-identify the ended attempt. Neither identity authorizes stopping a live agent. An unreadable host proves no absence.
+A retained create refusal without a host, and a recorded launch error whose host the runtime finds gone before adoption
+(R-1PMHJ), have no run to identify; both list `agent_ended` (`crates/farhelm-supervisor/src/service/status/CONTRACT.md`,
+R-CF6Z6), so the app's guards for them are the ended-agent ones, and a run guard naming any run is refused as
+unidentified. An unreadable host proves no absence.
 
 The run check is independent of the tab guard. For Delete, once the run matches, only a remaining liveness condition
-requires guarded host checks (R-JTD92). These include the ended-agent check for a failed attempt without a host.
+requires guarded host checks (R-JTD92). A matched run whose host has gone since takes the ended-agent check.
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::stop_and_delete_json_shapes_are_pinned,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::stop_tab_consent_is_checked_for_host_tabs_and_for_an_ended_agent,
@@ -434,6 +437,8 @@ test:crates/farhelm/tests/e2e/terminal_tabs.rs::ended_agent_stop_consent_refuses
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_failed_run_guard_spares_a_replacement_even_when_it_fails_the_same_way,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unreadable_checkpoint,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_guard_sent_before_its_agent_ended_still_matches_that_run,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retained_direct_start_failure_lists_its_agent_ended_and_deletes_as_ended,
 review
 
 ### R-2ABHP: Every Stop refuses a terminal-less unconfirmed launch

@@ -25959,6 +25959,7 @@ mod tests {
             SessionStatus::Error {
                 detail: "no such file".to_string(),
                 failed_run: None,
+                agent_ended: false,
             },
             SessionStatus::Interrupted,
         ] {

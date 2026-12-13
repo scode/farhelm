@@ -137,7 +137,8 @@ async fn unexecutable_invocation_lists_as_error_and_outranks_a_reboot() {
         listed(&h.client, &session.id).await.status,
         SessionStatus::Error {
             failed_run: None,
-            detail: detail.clone()
+            detail: detail.clone(),
+            agent_ended: false,
         },
         "a durable error outcome survives a supervisor restart"
     );
@@ -159,7 +160,8 @@ async fn unexecutable_invocation_lists_as_error_and_outranks_a_reboot() {
         listed(&h.client, &session.id).await.status,
         SessionStatus::Error {
             detail,
-            failed_run: None
+            failed_run: None,
+            agent_ended: false,
         },
         "an exec failure must classify error across a reboot, never interrupted"
     );
@@ -301,7 +303,8 @@ async fn a_planted_malformed_spec_sentinel_classifies_error_with_its_detail() {
         listed(&h.client, &session.id).await.status,
         SessionStatus::Error {
             failed_run: None,
-            detail: detail.clone()
+            detail: detail.clone(),
+            agent_ended: false,
         },
         "a planted sentinel must classify error with its exact detail, even against a pane \
          that never stopped being genuinely alive"
@@ -624,7 +627,8 @@ async fn the_dead_or_absent_gate_ignores_a_sentinel_behind_a_live_pane_until_the
         status,
         SessionStatus::Error {
             detail,
-            failed_run: None
+            failed_run: None,
+            agent_ended: false,
         },
         "once the terminal is gone, the planted sentinel classifies error: {status:?}"
     );

@@ -497,6 +497,38 @@ fn a_skipped_marked_replace_requires_the_failed_run(cx: &mut TestAppContext) {
     assert_eq!(field(&sent[0], "only_if_nothing_alive"), json!(false));
 }
 
+/// Why this matters: before the listing could say a failed directly integrated agent had ended, a marked
+/// Restart/Replace always left such a row out as something that might still run, even after the user stopped it.
+/// Specified: with confirmations on and neither row resumable, a failed direct row whose agent may still run is left
+/// out with [`REPLACE_WOULD_END`]'s line, while one whose listing shows its agent ended is replaced with the
+/// nothing-alive guard and no failed run, as any ended session is (R-5939G).
+#[gpui::test]
+fn a_marked_replace_takes_a_failed_direct_agent_once_it_has_ended(cx: &mut TestAppContext) {
+    let run = "ab".repeat(16);
+    let live = session("a")
+        .failed_direct(&run)
+        .restart_offer("not_captured");
+    let ended = session("b")
+        .ended_failed_direct(&run)
+        .restart_offer("not_captured");
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(live, 0), (ended, 0)], false));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    test_support::click(cx, START_ID);
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"), "Restart/Replace asks nothing");
+    let sent = settle_queries(&mut fake);
+    assert_eq!(paths(&sent), ["/api/sessions/b/replace"]);
+    assert_eq!(field(&sent[0], "bulk"), json!(true));
+    assert_eq!(field(&sent[0], "only_if_nothing_alive"), json!(true));
+    assert_eq!(field(&sent[0], "only_if_agent_ended"), json!(false));
+    assert_eq!(field(&sent[0], "failed_run"), Value::Null);
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        Some(format!("Replace: {REPLACE_WOULD_END}").as_str())
+    );
+}
+
 // ---- Pacing and progress ---------------------------------------------------------------------------------------------
 
 /// Why this matters: R-YRP81: "Each bulk Stop, Delete or Restart/Replace batch sends one request at a time per host",

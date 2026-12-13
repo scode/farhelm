@@ -366,6 +366,12 @@ retired: R-CVE73
   had named only the YOLO, host and trash exclusions; the environment Delete was never mentioned, and the open-tabs
   exception added a second gap; source: the maintainer's planning answers of 2026-12-13 for the
   `docs-and-comment-cleanup` plan (triage outcome `trailing-skip-confirmations-help-omits-open-tabs.md`).
+- 2026-12-13 (R-9BG71, R-2PHC8): the maintainer approved scoping the same-run proof for a directly integrated agent's
+  Error to rows whose agent the listing does not show as ended: once the supervisor reports that a failed agent ended,
+  Stop, Delete and Replace follow the ordinary ended-agent consent, and a run guard sent before the agent ended still
+  matches that run. Replace with's known gap now names an ended Error row restarted before create among the
+  preconditions checked only at removal; source: the maintainer's Round 1 planning answers for the
+  `acp-failed-session-uninstall` plan (TODO "Let a stopped, failed Antigravity (ACP) session stop blocking Uninstall.").
 - 2026-12-13 (R-MSEN9, R-SBZ3E): aligned both rules with shipped behavior. R-MSEN9 now names hangup-ignoring survivors
   after an ended session (`CONTRACT/process-cleanup.md`, R-M5PQW) alongside R-A4QZ1 as an exception, since both terminal
   and direct-agent sessions read as ended while such a survivor runs and reap it on Stop or Delete. R-SBZ3E now notes

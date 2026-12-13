@@ -19,9 +19,9 @@ bulk bar and marks in the session-list part.
   authorizes only the state the screen showed (exceptions: R-A4QZ1, R-M5PQW).
 - R-9BG71: Destructive requests carry the shown state as a precondition. The supervisor refuses when the session has
   more alive than that. Delete and Replace (including Replace with) showing no tabs require verified absence of tabs
-  before teardown. For a directly integrated agent showing Error, Stop, session Delete and Replace (including Replace
-  with) require proof of the same run before teardown. Both checks apply in bulk and with confirmations skipped. See
-  detail for all-tab warnings, the Restart exception and tab Close's exemption.
+  before teardown. For a directly integrated agent showing Error whose agent is not shown as ended, Stop, session Delete
+  and Replace (including Replace with) require proof of the same run before teardown. Both checks apply in bulk and with
+  confirmations skipped. See detail for all-tab warnings, the Restart exception and tab Close's exemption.
 - R-T55JR: A destructive prompt names the processes that are still running and says which ones the action would stop; a
   tab Close's question names the shell and everything it started as a whole.
 - R-SBZ3E: A consent refusal deletes, replaces or stops nothing of the session's live agent or tabs (a Replace's new
@@ -105,9 +105,11 @@ cannot verify that none are open, even if the agent was shown as running. This i
 individual and bulk actions and when confirmations are skipped. A warning that explicitly covers all tabs still covers
 them.
 
-A directly integrated agent showing Error can still be running. Stop, session Delete and Replace (including Replace
-with) may stop that displayed run only, including in a batch or when confirmation is skipped. If the run has changed or
-cannot be identified, refuse before teardown.
+A directly integrated agent showing Error can still be running unless its listing reports that its agent has ended.
+While the agent is not shown as ended, Stop, session Delete and Replace (including Replace with) may stop that displayed
+run only, including in a batch or when confirmation is skipped; if the run has changed or cannot be identified, refuse
+before teardown (the same run having since ended still matches). Once the listing shows the agent has ended, Stop,
+Delete and Replace follow the ordinary ended-agent consent rules.
 
 A tab Close carries no such liveness precondition: its question says that closing kills the terminal's shell and every
 process it started, so the answer covers whatever runs in that tab at the click. What it must match is the tab
@@ -124,6 +126,8 @@ test:crates/farhelm/tests/e2e/host_terminals.rs::delete_guards_roots_and_ends_a_
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::stop_tab_consent_is_checked_for_host_tabs_and_for_an_ended_agent,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::ended_agent_stop_consent_refuses_a_restarted_host_agent,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::restarting_a_working_session_without_consent_is_refused_and_kills_nothing,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_guard_sent_before_its_agent_ended_still_matches_that_run,
+test:crates/gui/farhelm-gui/src/session_list/delete.rs::an_ended_direct_agents_error_row_takes_the_ended_agent_consents,
 review
 
 ### R-T55JR: A destructive prompt says what it would stop

@@ -137,9 +137,10 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 **Row operations**
 
 - R-5939G: Stop (row, header or bulk) and Stop and suspend set the tab guard if the row shows no tabs and independently
-  set the agent guard if it shows an ended agent. On a directly integrated agent's Error, Stop, session Delete and
-  Replace may stop only the run from that same snapshot. Skipping confirmation keeps every guard. A changed or
-  unidentified run requires a fresh action. A change of run requires a fresh bulk answer even with identical wording.
+  set the agent guard if it shows an ended agent. On a directly integrated agent's Error whose agent is not shown ended,
+  Stop, session Delete and Replace may stop only the run from that same snapshot; once it is shown ended they take the
+  ended-agent guards. Skipping confirmation keeps every guard. A changed or unidentified run requires a fresh action. A
+  change of run, or of whether the agent is shown ended, requires a fresh bulk answer even with identical wording.
 - R-M29V6: Plain Replace asks the shared YOLO question; its guarded answer sends the existing Replace-with request with
   the original host incarnation, the Delete guard and a Guarded permission selection.
 - R-GR8HA: The guarded Replace answer reads the source's title and directory from the current listing when answered: a
@@ -148,9 +149,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   the desktop sends no guarded Replace and records the note asking the user to choose Replace again.
 - R-GX1XF: The desktop app's Replace with sends no `intent_key`.
 - R-P529B: The desktop deletes an environment's session with `?delete_environment_session=true`, adding `failed_run` for
-  a directly integrated agent showing Error. Separate whole-environment consent covers all sessions and runs. On the 504
-  that says Delete carries on, the desktop drops the pending operation and follows pushes, offering no immediate
-  whole-environment Delete and no late count.
+  a directly integrated agent showing Error whose agent is not shown ended. Separate whole-environment consent covers
+  all sessions and runs. On the 504 that says Delete carries on, the desktop drops the pending operation and follows
+  pushes, offering no immediate whole-environment Delete and no late count.
 
 ## Rules
 
@@ -391,14 +392,21 @@ Refines R-7KJS4 and R-9BG71.
 Stop sets the tab guard when the row shows no tabs and the ended-agent guard when it shows an ended agent, including a
 terminal agent's Error. Stop and suspend sends the same guards. Skipping a question keeps the guards.
 
-A directly integrated agent's Error can still mean a live process (R-NDD3T, R-N0Z5E). Stop, session Delete and Replace
-(including Replace with) carry the failed run from that same snapshot. Refuse before teardown and require a fresh action
-if the run has changed or cannot be identified, even when the new run shows the same Error. A change of run in an open
-bulk question requires a fresh answer even when all the words stay the same.
+A directly integrated agent's Error can still mean a live process (R-NDD3T, R-N0Z5E) until its listing reports that the
+agent ended (`agent_ended`). Until then, Stop, session Delete and Replace (including Replace with) carry the failed run
+from that same snapshot. Refuse before teardown and require a fresh action if the run has changed or cannot be
+identified, even when the new run shows the same Error. Once the row shows the agent ended, they take the ended-agent
+guards and carry no run, Delete and Replace word it as an agent that failed and ended (not one that may still run or
+never started), and a tabless row's Delete from the row menu needs no question, as for any ended session (the header
+Delete still asks, R-PWN9D, and an environment's Delete always asks). A change of run, or of whether the agent is shown
+ended, in an open bulk question requires a fresh answer even when all the words stay the same.
 
 enforced_by: test:lifecycle_tests.rs::stop_asks_only_about_tabs_and_carries_what_its_row_showed,
 test:delete.rs::a_direct_agents_error_row_does_not_promise_that_nothing_runs,
 test:bulk_tests.rs::a_new_failed_run_requires_a_fresh_bulk_answer_even_with_identical_words,
+test:delete.rs::an_ended_direct_agents_error_row_takes_the_ended_agent_consents,
+test:bulk_tests.rs::an_ended_failed_agent_requires_a_fresh_bulk_answer,
+test:bulk_start_tests.rs::a_marked_replace_takes_a_failed_direct_agent_once_it_has_ended,
 test:lifecycle_tests.rs::a_skipped_stop_and_a_replace_yolo_retry_keep_the_displayed_failed_runs,
 test:bulk_tests.rs::marked_stop_sends_the_drawn_no_tabs_guard,
 test:lifecycle_tests.rs::skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards, review
@@ -426,8 +434,9 @@ enforced_by: review
 ### R-P529B: Environment session Delete on the wire and after a 504
 
 Beyond R-6T8VQ, the request is `DELETE /api/sessions/{id}?delete_environment_session=true` (`environment_delete.rs`),
-with `failed_run` when R-5939G requires it. The separate whole-environment confirmation covers all sessions and runs. A
-timely success can show the remaining-session count and any cleanup notice.
+with `failed_run` when R-5939G requires it, so never for a row that shows its agent ended. The separate
+whole-environment confirmation covers all sessions and runs. A timely success can show the remaining-session count and
+any cleanup notice.
 
 enforced_by: test:environment_delete_tests.rs::each_lane_sends_its_own_flag_as_environment_delete_work,
 test:environment_delete_tests.rs::a_504_at_the_bound_is_not_a_failure_but_a_refusal_shows, review

@@ -218,7 +218,7 @@ pub(crate) async fn read_agent_launch_record(
 /// confirmed: an `agent_host` row, still `Launching`, with no address.
 ///
 /// An empty address alone means only "not confirmed" (R-HSF8C). A retained
-/// create refusal has one too, under `Error` ([`retained_failure`]), and so
+/// create refusal has one too, under `Error` ([`failed_before_host`]), and so
 /// does a launch a reboot interrupted, under `Interrupted`; neither has a
 /// host to find. A row with an address is a confirmed launch, including the
 /// previous run's address a definitively failed Restart restored, and is
@@ -542,74 +542,31 @@ pub(crate) fn runs_direct(kind: AgentKind) -> bool {
     }
 }
 
-/// A retained create refusal has a checkout to delete but no host to
-/// identify. The durable Error and empty address together distinguish
-/// that attempt from a launch whose host the runtime cannot read.
-pub(super) fn retained_failure(row: &crate::store::StoredSession) -> Option<FailedRun> {
-    (runs_direct(row.launch.agent_kind())
+/// Whether a stored row is a direct agent's launch that failed before any
+/// host started: a retained create refusal, or a named Restart of a retained
+/// checkout that failed before starting anything. It has a checkout to delete
+/// but no host, so its agent has ended (`SessionStatus::Error`'s
+/// `agent_ended`). The durable Error and empty address together are what
+/// tell that attempt apart from a launch whose host the runtime cannot read;
+/// a missing runtime alone proves nothing.
+pub(super) fn failed_before_host(row: &crate::store::StoredSession) -> bool {
+    runs_direct(row.launch.agent_kind())
         && row.terminal_kind == crate::store::TerminalKind::AgentHost
         && row.terminal_address.is_empty()
-        && matches!(row.outcome, crate::store::LastOutcome::Error { .. }))
-    .then(|| failed_attempt(&row.id, row.generation))
-}
-
-/// The retained row itself identifies this failed attempt. A named
-/// Restart that rolls back to it can advance the generation. Derive
-/// the same value here that the next reload will derive from the row.
-pub(super) fn failed_attempt(id: &str, generation: i64) -> FailedRun {
-    crate::direct_agent::runtime::run_digest(
-        b"failed-before-host\0",
-        format!("{id}:{generation}").as_bytes(),
-    )
+        && matches!(row.outcome, crate::store::LastOutcome::Error { .. })
 }
 
 /// Check the actual listing under the lifecycle claim. A cached Error
 /// can outlast the run, and two consecutive failures can look identical.
-/// Failures without a host also require the ended-agent check on
-/// Delete. Stop already refuses an unconfirmed launch.
+/// Checked against the raw failed run ([`farhelm_proto::SessionInfo::failed_run`]),
+/// so a request drawn while the run might still have been running still
+/// matches once exactly that run has ended. Stop already refuses an
+/// unconfirmed launch.
 pub(crate) fn check_failed_run(
     entry: &SessionEntry,
     expected: FailedRun,
 ) -> Result<(), &'static str> {
-    expected.check(crate::service::status::entry_info(entry).failed_run_guard())
-}
-
-/// Whether a lifecycle operation can treat the direct agent as running
-/// or ended. A witnessed exit survives a transient loss. Once the runtime
-/// refuses a host for good, that exit still counts for the observer and
-/// the launch's hold wait, but the operation must treat the host as
-/// possibly running (R-BQ832).
-pub(crate) fn direct_agent_running(status: &DirectStatus) -> Option<bool> {
-    match (&status.link, &status.core) {
-        (Link::Gone, _) => Some(false),
-        (_, Some(core)) if core.exit.is_some() && direct_host_stopped(status).is_none() => {
-            Some(false)
-        }
-        (Link::Connected, Some(_)) => Some(true),
-        (Link::Connecting | Link::Unavailable { .. } | Link::Closed, _)
-        | (Link::Connected, None) => None,
-    }
-}
-
-/// Why a direct agent's runtime has stopped trying to read its host
-/// (`Link::Unavailable` with `stopped` set), with the reason it reports, or
-/// `None` while it still tries or never had to. Its answer to "is the agent
-/// running" then stays `None` for good, so a verb that refuses it must name
-/// a way out the user can take rather than "try again shortly"
-/// ([`stopped_direct_refusal`]).
-fn direct_host_stopped(status: &DirectStatus) -> Option<(Stopped, &str)> {
-    match &status.link {
-        Link::Unavailable {
-            reason,
-            stopped: Some(stopped),
-            ..
-        } => Some((*stopped, reason)),
-        Link::Unavailable { stopped: None, .. }
-        | Link::Connecting
-        | Link::Connected
-        | Link::Gone
-        | Link::Closed => None,
-    }
+    expected.check(crate::service::status::entry_info(entry).failed_run())
 }
 
 /// The refusal for a verb (`verb`: "restarted", "stopped") on a session
@@ -693,7 +650,7 @@ fn stopped_direct_refusal(
 /// Stop and Restart give the same host, so all three name the same way out.
 pub(crate) fn undeletable_direct_host(entry: &SessionEntry) -> Option<super::RequestError> {
     let status = entry.direct.as_ref()?.status();
-    let (stopped, reason) = direct_host_stopped(&status)?;
+    let (stopped, reason) = status.stopped_for_good()?;
     (!stopped.delete_ends_host()).then(|| {
         super::RequestError::new(
             super::ErrorKind::Conflict,
@@ -787,9 +744,9 @@ pub(super) fn direct_restart_may_stop(
     let Some((status, socket)) = old else {
         return Ok(false);
     };
-    match direct_agent_running(status) {
+    match status.agent_running() {
         Some(running) => Ok(running),
-        None => match direct_host_stopped(status) {
+        None => match status.stopped_for_good() {
             Some((stopped, reason)) => Err(RequestError::new(
                 ErrorKind::Conflict,
                 stopped_direct_refusal(status, stopped, reason, "restarted"),
@@ -885,7 +842,7 @@ fn still_being_read_refusal() -> super::RequestError {
 ///
 /// The rules are the decision-time ones, applied to the run as it stands at
 /// the close (R-2AHS7, R-BB0YW): a runtime that cannot tell whether its
-/// agent runs ([`direct_agent_running`]; [`direct_restart_may_stop`] words
+/// agent runs ([`DirectStatus::agent_running`]; [`direct_restart_may_stop`] words
 /// the refusal), a core still replaying while its host can catch up (as
 /// [`restart_carry`] refuses it), and a working agent the request has no
 /// consent to stop (`refuse_unconsented_stop`'s rule) all keep the run.
@@ -895,7 +852,7 @@ pub(super) fn restart_may_close(reading: &ClosingReading, stop_if_running: bool)
     if reading.replaying && reading.status.link != Link::Gone {
         return false;
     }
-    match direct_agent_running(&reading.status) {
+    match reading.status.agent_running() {
         None => false,
         Some(running) => {
             !super::stop_needs_consent(running, stop_if_running, &reading.status.session_status())
@@ -969,7 +926,7 @@ pub(super) fn continues_none_refusal(captured: Option<&str>) -> String {
 /// waiting would never help. Restart refuses the same states the same way
 /// ([`direct_restart_may_stop`]).
 pub(crate) fn unreadable_direct_stop_refusal(status: &DirectStatus, socket: &Path) -> String {
-    match direct_host_stopped(status) {
+    match status.stopped_for_good() {
         Some((stopped, reason)) => stopped_direct_refusal(status, stopped, reason, "stopped"),
         None => retrying_host_refusal(socket, "this session's", "nothing was stopped"),
     }
@@ -984,7 +941,7 @@ pub(crate) fn unreadable_direct_stop_refusal(status: &DirectStatus, socket: &Pat
 /// the same thing. A runtime that stopped trying for good is left to each
 /// action's own refusal ([`stopped_direct_refusal`] for Stop and Restart).
 pub(crate) fn direct_runtime_retrying(status: &DirectStatus) -> bool {
-    direct_agent_running(status).is_none() && direct_host_stopped(status).is_none()
+    status.agent_running().is_none() && status.stopped_for_good().is_none()
 }
 
 /// The refusal of an action on a direct session whose runtime is retrying
@@ -1141,6 +1098,10 @@ fn listed_status(status: &DirectStatus) -> impl PartialEq + use<> {
         // A durable launch error can gain its identity without a
         // change in the runtime's own status (still Unknown).
         status.run_id(),
+        // Likewise its `agent_ended`, which the listing derives from this
+        // answer while the durable Error stays (R-MQYER): an exit under a
+        // recorded failure changes nothing above.
+        status.agent_running(),
         status.host_missing(),
         status.yolo_latched(),
         core.and_then(|core| core.conversation.clone()),
@@ -3623,5 +3584,76 @@ impl Supervisor {
                 Err(_) => return None,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod listed_status_tests {
+    use super::listed_status;
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::checkpoint::ExitV1;
+    use crate::direct_agent::driver::DriverPhase;
+    use crate::direct_agent::runtime::{CoreStatus, Link, Stopped};
+
+    /// Why: the status watch hints connected helms only when what this
+    /// runtime contributes to the listing changes (R-MQYER), and a durable
+    /// Error takes its `agent_ended` from the runtime's liveness answer, not
+    /// from the runtime's own status. A runtime whose witnessed exit stops
+    /// counting (its host refused for good) changes no status word, so a
+    /// watch comparing only the status would leave the app showing a failed
+    /// agent as ended, and its Delete and Replace unguarded, until the next
+    /// backstop poll.
+    ///
+    /// Specified: two runtime statuses that agree on the listed status, the
+    /// run, the missing host, the YOLO latch and the conversation, and differ
+    /// only in whether the agent is known ended, compare as different.
+    #[test]
+    fn a_change_in_whether_the_agent_ended_alone_changes_the_listing() {
+        let core = CoreStatus {
+            run_id: None,
+            phase: DriverPhase::Ready,
+            turn: None,
+            waiting: false,
+            exit: Some(ExitV1 {
+                code: Some(1),
+                signal: None,
+            }),
+            error: None,
+            last_activity_ms: 0,
+            conversation: None,
+            yolo_latched: false,
+            ended_before_opening: false,
+        };
+        let witnessed = DirectStatus {
+            link: Link::Connected,
+            core: Some(core.clone()),
+        };
+        let refused = DirectStatus {
+            link: Link::Unavailable {
+                reason: "the host cannot be used".into(),
+                stopped: Some(Stopped::Unusable),
+                run_id: None,
+            },
+            core: Some(core),
+        };
+        assert_eq!(
+            (
+                witnessed.session_status(),
+                witnessed.run_id(),
+                witnessed.host_missing()
+            ),
+            (
+                refused.session_status(),
+                refused.run_id(),
+                refused.host_missing()
+            ),
+            "the premise: the status, the run and the host agree"
+        );
+        assert_ne!(
+            witnessed.agent_running(),
+            refused.agent_running(),
+            "the premise: only one of them knows the agent ended"
+        );
+        assert!(listed_status(&witnessed) != listed_status(&refused));
     }
 }

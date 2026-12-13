@@ -89,7 +89,9 @@ pub(super) fn guard(row: &SessionRow) -> DeleteGuard {
 /// The question names what Delete will do to the session's terminal tabs and its agent or shell. The three live
 /// statuses share one wording because Delete kills the whole process tree in each case. Unknown status says the program
 /// may still be running, and so does an Error that can leave a directly integrated agent running
-/// ([`super::stop::may_run_after_error`]). The ended wordings apply when the question is about remaining terminal tabs.
+/// ([`super::stop::may_run_after_error`]) until the listing shows that agent ended ([`super::stop::shows_agent_ended`]);
+/// then the question says it failed and ended, never that it never started, which would be untrue (R-1DHJ0). The ended
+/// wordings apply when the question is about remaining terminal tabs.
 pub(super) fn consequence(row: &SessionRow) -> String {
     use farhelm_proto::SessionStatus;
     // A shell session runs a shell where others run an agent; Stop and Replace name it the same way.
@@ -105,6 +107,11 @@ pub(super) fn consequence(row: &SessionRow) -> String {
         SessionStatus::Interrupted => format!(
             "interrupted by a host reboot or a Farhelm update, which ended the {program}; deleting discards the session:"
         ),
+        SessionStatus::Error { .. }
+            if super::stop::may_run_after_error(row) && super::stop::shows_agent_ended(row) =>
+        {
+            format!("the {program} failed and has ended; deleting discards the session:")
+        }
         SessionStatus::Error { .. } if super::stop::may_run_after_error(row) => {
             format!(
                 "the {program} failed and may still be running; deleting kills it and discards the session:"
@@ -627,6 +634,63 @@ mod tests {
         assert_eq!(
             consequence(&terminal),
             "The agent never started; deleting discards the session:"
+        );
+    }
+
+    /// A directly integrated agent's Error row whose listing says the agent ended takes the ended-agent consents, and
+    /// says it failed rather than that it may still run or never started.
+    ///
+    /// Why it matters: before the listing could say so, a stopped failed Antigravity (ACP) session kept asking as if its
+    /// agent might run, guarded the run it had shown, and a batch Restart/Replace skipped it, although nothing was left
+    /// to end (R-9BG71, R-5939G). Saying "never started" instead would be untrue, since its program did start (R-1DHJ0).
+    ///
+    /// Specified: with no tabs, Stop refuses an agent alive again and sends no failed run; Delete shows nothing alive,
+    /// goes unasked under the nothing-alive guard with no failed run on its path, and its question and Replace's say
+    /// the agent failed and has ended; Restart's reason still says the agent failed; an environment's Stop names
+    /// nothing left to stop. With a tab open, Delete guards on the agent having ended and warns about the tab first.
+    #[test]
+    fn an_ended_direct_agents_error_row_takes_the_ended_agent_consents() {
+        let run = "ab".repeat(16);
+        let ended = session("a").ended_failed_direct(&run).row();
+        assert!(super::super::stop::shows_agent_ended(&ended), "the premise");
+
+        let stop = super::super::stop::guard(&ended);
+        assert!(stop.refuse_if_agent_running);
+        assert!(stop.refuse_if_tabs_open);
+        assert_eq!(stop.failed_run, None);
+        assert!(shows_nothing_alive(&ended));
+        assert_eq!(guard(&ended), DeleteGuard::NothingAlive);
+        assert_eq!(
+            command("a", guard(&ended)).unwrap().path().as_str(),
+            "/api/sessions/a?only_if_nothing_alive=true"
+        );
+        assert_eq!(
+            consequence(&ended),
+            "The agent failed and has ended; deleting discards the session:"
+        );
+        assert_eq!(
+            super::super::replace::consequence(&ended),
+            "The agent failed and has ended, but replacing still discards any conversation the session could \
+             resume; a fresh session with the same settings takes its place:"
+        );
+        assert!(
+            super::super::restart::menu_description(&ended)
+                .accessible_name()
+                .contains("agent failed"),
+            "Restart's reason must not say the agent never started"
+        );
+        assert_eq!(
+            super::super::environment::stop_target(&ended),
+            crate::environment_ui::StopTarget::EndedWithoutTabs
+        );
+
+        let mut tabbed = ended.clone();
+        tabbed.info.tabs = vec![farhelm_proto::TabInfo { id: "t".into() }];
+        assert_eq!(guard(&tabbed), DeleteGuard::AgentEnded);
+        assert_eq!(
+            consequence(&tabbed),
+            "1 terminal tab is still open, and deleting closes it with everything running in it; the agent failed \
+             and has ended; deleting discards the session:"
         );
     }
 }

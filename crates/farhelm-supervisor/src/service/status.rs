@@ -66,6 +66,7 @@ use super::launch_artifacts::{
     wrapper_failure_detail,
 };
 use crate::agent_kind::screen_reader::ScreenState;
+use crate::direct_agent::DirectStatus;
 use crate::hosts::HostTerminal;
 use crate::store::{LastOutcome, SessionStore, Transition};
 use anyhow::Context;
@@ -259,6 +260,7 @@ pub(crate) fn session_status(entry: &SessionEntry) -> (SessionStatus, Option<Str
             SessionStatus::Error {
                 detail: detail.clone(),
                 failed_run: status.run_id(),
+                agent_ended: error_agent_ended(entry, Some(status)),
             },
             None,
         );
@@ -274,19 +276,14 @@ pub(crate) fn session_status(entry: &SessionEntry) -> (SessionStatus, Option<Str
         TerminalEvidence::Unattributed => None,
     };
     match (&*recorded, live) {
+        // A reload or a retry after partial teardown can reach Gone before
+        // adopting a core, and a create refusal never had a host: neither
+        // has a run to name, and both say their agent ended, which is what
+        // new consent takes from them.
         (LastOutcome::Error { detail }, _) => (
             SessionStatus::Error {
-                failed_run: match &direct {
-                    // A reload or a retry after partial teardown can
-                    // reach Gone before adopting a core. The shim's
-                    // durable Error still identifies an ended attempt.
-                    Some(status) if status.host_missing() && status.core.is_none() => {
-                        ended_direct_attempt(entry)
-                    }
-                    Some(status) => status.run_id(),
-                    None if entry.terminal.is_none() => entry.run.retained_failure,
-                    None => None,
-                },
+                failed_run: direct.as_ref().and_then(DirectStatus::run_id),
+                agent_ended: error_agent_ended(entry, direct.as_ref()),
                 detail: detail.clone(),
             },
             None,
@@ -330,16 +327,33 @@ pub(crate) fn session_status(entry: &SessionEntry) -> (SessionStatus, Option<Str
     }
 }
 
-/// Identify only a recorded launch failure whose host is known gone
-/// (R-1PMHJ). A failed Restart can restore an earlier host under the
-/// current generation, so include the recorded socket name too. This
-/// identity can never authorize stopping a live, adopted host.
-fn ended_direct_attempt(entry: &SessionEntry) -> Option<farhelm_proto::FailedRun> {
-    let address = entry.direct.as_ref()?.socket().file_name()?.to_str()?;
-    Some(crate::direct_agent::runtime::run_digest(
-        b"failed-host-gone\0",
-        format!("{}:{}:{address}", entry.info.id, entry.generation).as_bytes(),
-    ))
+/// `agent_ended` for session `entry`'s listed `Error`, read from `direct`
+/// (its runtime's status, when it has one): `true` only on authoritative
+/// evidence that a directly integrated agent's process is gone, the
+/// status module's rule (`status/CONTRACT.md`, R-CF6Z6).
+///
+/// That evidence is the runtime's own answer
+/// ([`DirectStatus::agent_running`]: a gone host, or an exit it witnessed on
+/// a host it has not refused), or, with no runtime and no terminal, a
+/// launch the stored row proves failed before any host started
+/// ([`super::core::RunCells::failed_before_host`]). Everything else reads
+/// `false`: a running agent, an unreadable host or one refused for good
+/// (R-1PMHJ, R-BQ832), and a direct session with no runtime for any other
+/// reason, since a missing runtime proves nothing about its process. A
+/// terminal agent's `Error` is always `false`: its launch failure already
+/// means nothing ran, and `SessionStatus::has_ended` answers for it.
+///
+/// Every `Error` this module builds takes its flag from here, so the
+/// runtime's report, the durable record and a cached launch error cannot
+/// disagree about one run.
+fn error_agent_ended(entry: &SessionEntry, direct: Option<&DirectStatus>) -> bool {
+    if !super::core::runs_direct(entry.info.agent_kind) {
+        return false;
+    }
+    match direct {
+        Some(status) => status.agent_running() == Some(false),
+        None => entry.terminal.is_none() && entry.run.failed_before_host,
+    }
 }
 
 /// Whether the session's record holds a Stop the user asked for: its intent
@@ -607,11 +621,10 @@ pub(crate) fn entry_info(entry: &SessionEntry) -> SessionInfo {
         info.status = status;
         info.annotation = annotation;
     } else if let Some(detail) = launch_error {
+        let direct = entry.direct.as_ref().map(|direct| direct.status());
         info.status = SessionStatus::Error {
-            failed_run: entry
-                .direct
-                .as_ref()
-                .and_then(|direct| direct.status().run_id()),
+            failed_run: direct.as_ref().and_then(DirectStatus::run_id),
+            agent_ended: error_agent_ended(entry, direct.as_ref()),
             detail: detail.detail,
         };
         info.annotation = None;
@@ -924,6 +937,7 @@ mod tests {
         let pending_error = SessionStatus::Error {
             failed_run: None,
             detail: cached.into(),
+            agent_ended: false,
         };
         let cases = [
             (LastOutcome::Launching, pending_error.clone(), None),
@@ -953,6 +967,7 @@ mod tests {
                 SessionStatus::Error {
                     failed_run: None,
                     detail: "durable failure".into(),
+                    agent_ended: false,
                 },
                 None,
             ),
@@ -997,7 +1012,8 @@ mod tests {
                         reply.status,
                         SessionStatus::Error {
                             failed_run: None,
-                            detail: "launch evidence".into()
+                            detail: "launch evidence".into(),
+                            agent_ended: false,
                         }
                     );
                 }
@@ -1237,7 +1253,8 @@ mod tests {
             (
                 SessionStatus::Error {
                     failed_run: None,
-                    detail: "Permission denied".to_string()
+                    detail: "Permission denied".to_string(),
+                    agent_ended: false,
                 },
                 None
             )
@@ -1580,7 +1597,8 @@ mod tests {
             (
                 SessionStatus::Error {
                     failed_run: None,
-                    detail: "the agent closed its output".to_string()
+                    detail: "the agent closed its output".to_string(),
+                    agent_ended: false,
                 },
                 None
             ),
@@ -1596,7 +1614,8 @@ mod tests {
             (
                 SessionStatus::Error {
                     failed_run: None,
-                    detail: "the launch failed".to_string()
+                    detail: "the launch failed".to_string(),
+                    agent_ended: false,
                 },
                 None
             ),
@@ -1607,6 +1626,146 @@ mod tests {
             SessionStatus::Exited { exit_code: Some(3) },
             "without a failure report the witnessed exit takes the ordinary precedence"
         );
+    }
+
+    /// Why: `agent_ended` on a directly integrated agent's Error is what
+    /// lets the app and the helm treat a stopped failed agent as ended
+    /// (Delete and Replace stop asking, Uninstall stops refusing), so it must
+    /// never say so for an agent that may still run. An Error comes from
+    /// three places (the runtime's own report, the durable record, a cached
+    /// launch error), and each has to take its flag from the same evidence
+    /// or one run could list ended through one of them and alive through
+    /// another (R-CF6Z6, R-1PMHJ, R-BQ832).
+    ///
+    /// Specified, for a directly integrated agent: the runtime's report says
+    /// the agent ended only once the runtime witnessed its exit on a host it
+    /// still trusts, not while it runs and not when the host was refused for
+    /// good after the exit; a durable Error says so when the runtime finds
+    /// the host gone, not while the host is unread or refused for good (even
+    /// for a launch that failed before its host), and, with no runtime and no
+    /// terminal, only for a launch that failed before any host started; a
+    /// cached launch error follows the same no-runtime rule. A terminal
+    /// agent's Error never says so, whatever the evidence.
+    #[farhelm_testtrace::test]
+    async fn a_direct_errors_agent_ended_needs_authoritative_exit_evidence() {
+        use crate::direct_agent::checkpoint::ExitV1;
+        use crate::direct_agent::driver::DriverPhase;
+        use crate::direct_agent::runtime::{CoreStatus, Link, Stopped};
+        use crate::direct_agent::{DirectAgentHandle, DirectStatus};
+
+        let core = |exited: bool, error: Option<&str>| CoreStatus {
+            run_id: None,
+            phase: DriverPhase::Ready,
+            turn: None,
+            waiting: false,
+            exit: exited.then_some(ExitV1 {
+                code: Some(1),
+                signal: None,
+            }),
+            error: error.map(str::to_string),
+            last_activity_ms: 0,
+            conversation: None,
+            yolo_latched: false,
+            ended_before_opening: false,
+        };
+        let refused = || Link::Unavailable {
+            reason: "the host cannot be used".into(),
+            stopped: Some(Stopped::Unusable),
+            run_id: None,
+        };
+        let entry = |kind: AgentKind,
+                     recorded: LastOutcome,
+                     runtime: Option<(Link, Option<CoreStatus>)>,
+                     failed_before_host: bool| {
+            let mut entry = entry_with(None, recorded);
+            entry.info.agent_kind = kind;
+            entry.run.failed_before_host = failed_before_host;
+            entry.direct = runtime
+                .map(|(link, core)| DirectAgentHandle::reporting(DirectStatus { link, core }));
+            entry
+        };
+        let ended = |entry: &SessionEntry, what: &str| match entry_info(entry).status {
+            SessionStatus::Error { agent_ended, .. } => agent_ended,
+            other => panic!("the premise: {what} lists an Error, got {other:?}"),
+        };
+        let direct = AgentKind::AntigravityAcp;
+        let report = Some("the agent closed its output");
+        let recorded = || LastOutcome::Error {
+            detail: "the launch failed".into(),
+        };
+
+        // The runtime's own failure report.
+        let running = entry(
+            direct,
+            LastOutcome::Running,
+            Some((Link::Connected, Some(core(false, report)))),
+            false,
+        );
+        assert!(!ended(&running, "a failed agent still running"));
+        let exited = entry(
+            direct,
+            LastOutcome::Running,
+            Some((Link::Connected, Some(core(true, report)))),
+            false,
+        );
+        assert!(ended(&exited, "a failed agent whose exit the runtime saw"));
+        let exited_then_refused = entry(
+            direct,
+            LastOutcome::Running,
+            Some((refused(), Some(core(true, report)))),
+            false,
+        );
+        assert!(!ended(
+            &exited_then_refused,
+            "a witnessed exit on a host refused for good"
+        ));
+
+        // The durable record, read through the runtime's answer.
+        let gone = entry(direct, recorded(), Some((Link::Gone, None)), false);
+        assert!(ended(&gone, "a recorded error whose host is gone"));
+        let unread = entry(direct, recorded(), Some((Link::Connecting, None)), false);
+        assert!(!ended(
+            &unread,
+            "a recorded error whose host is still unread"
+        ));
+        let refused_host = entry(direct, recorded(), Some((refused(), None)), true);
+        assert!(!ended(
+            &refused_host,
+            "a recorded error whose host was refused for good"
+        ));
+
+        // No runtime: only the stored row's proof counts.
+        let before_host = entry(direct, recorded(), None, true);
+        assert!(ended(&before_host, "a launch that failed before its host"));
+        let unproven = entry(direct, recorded(), None, false);
+        assert!(!ended(
+            &unproven,
+            "a recorded error with no runtime and no proof"
+        ));
+
+        // A cached launch error follows the same rule.
+        for failed_before_host in [true, false] {
+            let cached = entry(direct, LastOutcome::Running, None, failed_before_host);
+            *cached.run.launch_error.lock().expect("launch-error mutex") =
+                Some(super::super::launch_artifacts::LaunchError {
+                    detail: "checkout preparation failed".into(),
+                    inferred: false,
+                });
+            assert_eq!(
+                ended(&cached, "a cached launch error"),
+                failed_before_host,
+                "a cached launch error, failed before its host: {failed_before_host}"
+            );
+        }
+
+        // A terminal agent's Error never claims it.
+        let terminal = entry(
+            AgentKind::Claude,
+            recorded(),
+            Some((Link::Gone, None)),
+            true,
+        );
+        assert!(!ended(&terminal, "a terminal agent's recorded error"));
     }
 
     /// A user's Stop during a direct agent's startup lists as Exited with the
@@ -1686,7 +1845,8 @@ mod tests {
             session_status(&with(plain, &early_end)).0,
             SessionStatus::Error {
                 failed_run: None,
-                detail: early_end.clone()
+                detail: early_end.clone(),
+                agent_ended: false,
             },
             "an agent that ended on its own before opening is a failed start"
         );
@@ -1695,7 +1855,8 @@ mod tests {
             session_status(&with(stopped, failed)).0,
             SessionStatus::Error {
                 failed_run: None,
-                detail: failed.to_string()
+                detail: failed.to_string(),
+                agent_ended: false,
             },
             "a run that had failed before the Stop keeps its own report"
         );

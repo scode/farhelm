@@ -661,12 +661,17 @@ fn failed_direct_row(socket: &Path) -> crate::store::StoredSession {
     row
 }
 
-/// A create refused after checkout allocation leaves an Error with
-/// no host. Keep that row deletable across a reload. A missing or stale
-/// identity must still refuse, even on the last-session Delete where
-/// the refusal has to precede the durable seal.
+/// Why: a create refused after checkout allocation leaves an Error with no
+/// host. Its agent never ran, so the listing must say it ended, or Delete,
+/// Replace and Uninstall keep treating it as an agent that may still run.
+///
+/// Specified: the row lists `Error` with `agent_ended` and no run to name,
+/// across a reload too (proved by the stored row, with neither runtime nor
+/// terminal), so new consent takes the ended-agent guards; a Delete that
+/// names any failed run is refused as unidentified, before the last-session
+/// seal; and the Delete the listing draws removes the row.
 #[farhelm_testtrace::test]
-async fn a_retained_direct_start_failure_is_deletable_only_with_the_shown_attempt() {
+async fn a_retained_direct_start_failure_lists_its_agent_ended_and_deletes_as_ended() {
     use super::host_terminals::control_reply;
     use crate::service::status::entry_info;
     use farhelm_proto::{DeleteGuard, FailedRun};
@@ -678,17 +683,27 @@ async fn a_retained_direct_start_failure_is_deletable_only_with_the_shown_attemp
     sup.store.insert_session(row.clone(), None).await.unwrap();
     sup.publish_retained_stored_session(&row, false).await;
     let shown = entry_info(&sup.sessions.lock().await["s1"]);
-    assert!(matches!(shown.failed_run_guard(), Some(FailedRun::Id(_))));
+    assert!(
+        matches!(
+            shown.status,
+            SessionStatus::Error {
+                failed_run: None,
+                agent_ended: true,
+                ..
+            }
+        ),
+        "{:?}",
+        shown.status
+    );
+    assert_eq!(shown.failed_run_guard(), None);
+    assert_eq!(DeleteGuard::for_session(&shown), DeleteGuard::NothingAlive);
     drop(sup);
 
     let sup = open_failed_start(&state).await;
     let entry = sup.sessions.lock().await["s1"].clone();
     assert!(entry.direct.is_none() && entry.terminal.is_none());
     assert_eq!(shown.status, entry_info(&entry).status);
-    row.generation += 1;
-    let other = super::super::direct_agents::retained_failure(&row).unwrap();
-    assert_ne!(Some(other), shown.failed_run_guard());
-    assert_refuses_seal(&sup, other).await;
+    assert_refuses_seal(&sup, FailedRun::Id([9; 16]), false).await;
     let reply = control_reply(
         &sup,
         ControlMsg::DeleteSession {
@@ -708,8 +723,15 @@ async fn a_retained_direct_start_failure_is_deletable_only_with_the_shown_attemp
 }
 
 /// Both refusals have to precede the count that could seal this
-/// environment. Tell a missing identity apart from another attempt.
-async fn assert_refuses_seal(sup: &Arc<Supervisor>, other: farhelm_proto::FailedRun) {
+/// environment. Tell a missing identity apart from another attempt:
+/// `identified` says whether session `s1` lists a run of its own, so that
+/// `other` reads as a different run; a row with none refuses every run
+/// as unidentified.
+async fn assert_refuses_seal(
+    sup: &Arc<Supervisor>,
+    other: farhelm_proto::FailedRun,
+    identified: bool,
+) {
     use farhelm_proto::FailedRun;
     for run in [FailedRun::Unknown, other] {
         let reply = super::host_terminals::control_reply(
@@ -728,7 +750,7 @@ async fn assert_refuses_seal(sup: &Arc<Supervisor>, other: farhelm_proto::Failed
                     kind: ErrorKind::Conflict,
                     message,
                     ..
-                } if message.contains(if run == FailedRun::Unknown {
+                } if message.contains(if run == FailedRun::Unknown || !identified {
                     "can't identify"
                 } else {
                     "different agent run"
@@ -741,9 +763,18 @@ async fn assert_refuses_seal(sup: &Arc<Supervisor>, other: farhelm_proto::Failed
     }
 }
 
-/// A shim failure can outlive the host that ran it. Reload and a
-/// failed Delete both reopen the socket with no adopted core. Once
-/// the runtime proves the host gone, a fresh action can finish cleanup.
+/// Why: a shim failure can outlive the host that ran it. Reload and a
+/// failed Delete both reopen the socket with no adopted core, so there is
+/// no run left to name; the listing must still let the user clear the
+/// session.
+///
+/// Specified: once the runtime proves the host gone, the recorded Error
+/// lists `agent_ended` with no run (the terminal missing), so new consent
+/// takes the ended-agent guards; a Delete naming any failed run is refused
+/// as unidentified before the seal; the ended-agent Stop the row draws goes
+/// through and leaves the Error as it was; and after a Delete whose final
+/// write fails (which reopens the runtime) a fresh ended-agent Delete
+/// finishes the cleanup.
 #[farhelm_testtrace::test]
 async fn a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone() {
     use super::host_terminals::control_reply;
@@ -755,7 +786,6 @@ async fn a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone
     let name = crate::hosts::HostName::random().unwrap();
     let socket = name.socket_in(&crate::hosts::agents_dir(state.path()));
     let row = failed_direct_row(&socket);
-    let other = super::super::direct_agents::failed_attempt(&row.id, row.generation);
     sup.store.insert_session(row, None).await.unwrap();
     drop(sup);
 
@@ -768,9 +798,20 @@ async fn a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone
     assert!(handle.status().core.is_none());
     let shown = entry_info(&entry);
     assert!(shown.terminal_missing);
-    assert!(matches!(shown.failed_run_guard(), Some(FailedRun::Id(_))));
-    assert_ne!(shown.failed_run_guard(), Some(other));
-    assert_refuses_seal(&sup, other).await;
+    assert!(
+        matches!(
+            shown.status,
+            SessionStatus::Error {
+                failed_run: None,
+                agent_ended: true,
+                ..
+            }
+        ),
+        "{:?}",
+        shown.status
+    );
+    assert_eq!(shown.failed_run_guard(), None);
+    assert_refuses_seal(&sup, FailedRun::Id([9; 16]), false).await;
 
     let stopped = control_reply(
         &sup,
@@ -779,7 +820,7 @@ async fn a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone
             session_id: "s1".into(),
             failed_run: shown.failed_run_guard(),
             refuse_if_tabs_open: true,
-            refuse_if_agent_running: false,
+            refuse_if_agent_running: shown.agent_known_ended(),
         },
     )
     .await;
@@ -843,7 +884,7 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
     use crate::direct_agent::checkpoint::ExitV1;
     use crate::direct_agent::driver::DriverPhase;
     use crate::direct_agent::runtime::{CoreStatus, Link, Stopped};
-    use crate::service::core::direct_agents::{direct_agent_running, direct_restart_may_stop};
+    use crate::service::core::direct_agents::direct_restart_may_stop;
     use crate::service::status::{OwnedTerminal, TerminalEvidence, direct_evidence};
     let core = |exit: Option<ExitV1>| CoreStatus {
         run_id: None,
@@ -877,7 +918,7 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
     };
     let transient = status(retrying.clone(), exited.clone());
     assert_eq!(direct_evidence(&transient), dead);
-    assert_eq!(direct_agent_running(&transient), Some(false));
+    assert_eq!(transient.agent_running(), Some(false));
 
     let refused = status(
         Link::Unavailable {
@@ -888,7 +929,7 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
         exited,
     );
     assert_eq!(direct_evidence(&refused), dead);
-    assert_eq!(direct_agent_running(&refused), None);
+    assert_eq!(refused.agent_running(), None);
     let state = StateDir::new();
     let socket = socket_passing_the_check(&state);
     let error = direct_restart_may_stop(Some((&refused, &socket)))
@@ -1563,7 +1604,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
         if verified {
             let expected = run_digest(b"agent-host\0", &info.tag);
             assert_eq!(shown.failed_run_guard(), Some(expected));
-            assert_refuses_seal(&sup, FailedRun::Id([0; 16])).await;
+            assert_refuses_seal(&sup, FailedRun::Id([0; 16]), true).await;
         } else {
             assert_eq!(shown.failed_run_guard(), Some(FailedRun::Unknown));
         }
@@ -5008,7 +5049,7 @@ async fn an_ended_agent_delete_refuses_an_earlier_run_still_alive_in_its_agent_h
     let stored = stored_direct_session_running(&state, "exit 0", launch(None), None).await;
     let runtime = published_runtime(&stored.sup, &stored.id).await;
     until(&runtime, "the current run's agent to end", |status| {
-        direct_agent_running(status) == Some(false)
+        status.agent_running() == Some(false)
     })
     .await;
     let current = write_agent_launch_record(&state, &stored.id, 1, &stored.socket);
@@ -5082,8 +5123,11 @@ async fn plant_earlier_live_run(
 
 /// Wait until reloaded session `stored`'s agent (`exit 0`, so it ends
 /// before its session opens) shows as an Error with an identified failed
-/// run, the row the app offers a failed-run Delete for, and return what the
-/// list shows for it.
+/// run whose agent has ended, and return what the list shows for it.
+///
+/// The row carries the run's identity even though the app no longer guards
+/// on it once the agent ended: a failed-run guard the app sent while the
+/// row still showed the agent alive must keep matching this run (R-399SH).
 #[cfg(target_os = "linux")]
 async fn until_failed_run_shown(stored: &StoredDirect, runtime: &DirectAgentHandle) -> SessionInfo {
     use crate::service::status::entry_info;
@@ -5091,27 +5135,27 @@ async fn until_failed_run_shown(stored: &StoredDirect, runtime: &DirectAgentHand
         runtime,
         "the run to fail before its session opened",
         |status| {
-            direct_agent_running(status) == Some(false)
+            status.agent_running() == Some(false)
                 && matches!(status.session_status(), SessionStatus::Error { .. })
         },
     )
     .await;
     let shown = entry_info(&stored.sup.sessions.lock().await[&stored.id]);
     assert!(
-        matches!(
-            shown.failed_run_guard(),
-            Some(farhelm_proto::FailedRun::Id(_))
-        ),
-        "premise: the row identifies its failed run: {:?}",
+        matches!(shown.failed_run(), Some(farhelm_proto::FailedRun::Id(_)))
+            && shown.agent_known_ended(),
+        "premise: the row identifies its failed run and shows its agent ended: {:?}",
         shown.status
     );
     shown
 }
 
-/// Why: the app's Delete of a direct session in Error carries consent to
-/// stop only the failed run on screen (`DeleteGuard::FailedRun`), and with
-/// no tabs shown it asks to refuse open tabs too, which is the ordinary
-/// row's Delete. An earlier run still working in an agent host of its own
+/// Why: the app's Delete of a direct session in Error whose agent is not
+/// shown ended carries consent to stop only the failed run on screen
+/// (`DeleteGuard::FailedRun`), and with no tabs shown it asks to refuse open
+/// tabs too, which is the ordinary row's Delete. Such a Delete can arrive
+/// after the run's agent exited, and still matches the run then. An earlier
+/// run still working in an agent host of its own
 /// was never shown, so that consent does not reach it (R-9BG71): Delete
 /// must refuse it before teardown, with or without the tabs condition, and
 /// never end it unasked (R-PEZB3, R-QNMRT). The no-tabs variant once fell
@@ -5120,8 +5164,10 @@ async fn until_failed_run_shown(stored: &StoredDirect, runtime: &DirectAgentHand
 ///
 /// Specified: a reloaded direct session whose current run (launch 1) failed
 /// before its session opened, with an earlier run (launch 0) still alive in
-/// an agent host tagged for this session; the app's guard for that row is
-/// `FailedRun` refusing open tabs. For `FailedRun` with and without the
+/// an agent host tagged for this session; the row now shows its agent
+/// ended, so the app would send the nothing-alive guard, and the
+/// `FailedRun` guard naming the row's run stands for one sent while the row
+/// still showed the agent alive. For `FailedRun` with and without the
 /// tabs condition, Delete is refused with a `Conflict` naming the earlier
 /// run, its socket and that nothing was deleted, and (the session has no
 /// conversation to resume, so Restart would refuse) naming no Restart but
@@ -5142,14 +5188,11 @@ async fn a_failed_run_delete_refuses_an_earlier_run_still_alive_with_or_without_
         let runtime = published_runtime(&stored.sup, &stored.id).await;
         let shown = until_failed_run_shown(&stored, &runtime).await;
         let (current, earlier, earlier_host) = plant_earlier_live_run(&state, &stored).await;
-        let run = shown.failed_run_guard().unwrap();
+        let run = shown.failed_run().unwrap();
         assert_eq!(
             DeleteGuard::for_session(&shown),
-            DeleteGuard::FailedRun {
-                run,
-                refuse_if_tabs_open: true
-            },
-            "premise: the app's guard for this row"
+            DeleteGuard::NothingAlive,
+            "premise: the app's guard for this row as it shows now"
         );
 
         let link = LinkWatch::start(&runtime);
@@ -5197,6 +5240,107 @@ async fn a_failed_run_delete_refuses_an_earlier_run_still_alive_with_or_without_
         );
         assert!(!current.exists() && !earlier.exists(), "both records went");
     }
+}
+
+/// Why: the app freezes a direct Error row's failed run into the Stop,
+/// Delete or Replace it sends while the row shows the agent possibly alive,
+/// and the agent can exit before the supervisor handles that request. The
+/// listing then shows the agent ended, and the app's next guard would name
+/// no run, but the request already in flight was consent for exactly that
+/// run: refusing it as a changed run would leave the user's Stop or Delete
+/// failing for no reason, and a Replace with two sessions. A guard naming
+/// another run must still be refused (R-9BG71, R-JGQCF).
+///
+/// Specified: a reloaded direct session whose agent (`exit 0`) fails before
+/// its session opened and exits, so the row lists Error with its run and
+/// shows the agent ended. A Stop and a Delete naming a different run are
+/// refused as a different agent run and leave the row; a Stop naming the
+/// listed run, sent as the row drew it before the exit (no ended-agent
+/// condition), goes through; and a Delete guarded on that run with open
+/// tabs refused deletes the session.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_run_guard_sent_before_its_agent_ended_still_matches_that_run() {
+    use super::host_terminals::control_reply;
+    use farhelm_proto::{DeleteGuard, FailedRun};
+
+    let state = StateDir::new();
+    let stored = stored_direct_session_running(&state, "exit 0", launch(None), None).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    let shown = until_failed_run_shown(&stored, &runtime).await;
+    let Some(FailedRun::Id(mut other)) = shown.failed_run() else {
+        unreachable!("until_failed_run_shown checked the run");
+    };
+    other[0] ^= 0xff;
+    let other = FailedRun::Id(other);
+    let run = shown.failed_run().unwrap();
+    let stop = |failed_run| ControlMsg::StopSession {
+        req_id: 2,
+        session_id: stored.id.clone(),
+        failed_run: Some(failed_run),
+        refuse_if_tabs_open: true,
+        refuse_if_agent_running: false,
+    };
+    let different = |reply: &ControlMsg| {
+        matches!(
+            reply,
+            ControlMsg::Error {
+                kind: ErrorKind::Conflict,
+                message,
+                ..
+            } if message.contains("different agent run")
+        )
+    };
+
+    let refused = control_reply(&stored.sup, stop(other)).await;
+    assert!(different(&refused), "a Stop for another run: {refused:?}");
+    let refused = delete_reply(
+        &stored.sup,
+        &stored.id,
+        DeleteGuard::FailedRun {
+            run: other,
+            refuse_if_tabs_open: true,
+        },
+    )
+    .await;
+    assert!(different(&refused), "a Delete for another run: {refused:?}");
+    assert!(
+        stored
+            .sup
+            .store
+            .session(&stored.id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    let stopped = control_reply(&stored.sup, stop(run)).await;
+    assert!(
+        matches!(stopped, ControlMsg::SessionStopped { .. }),
+        "the in-flight Stop for the listed run: {stopped:?}"
+    );
+    let deleted = delete_reply(
+        &stored.sup,
+        &stored.id,
+        DeleteGuard::FailedRun {
+            run,
+            refuse_if_tabs_open: true,
+        },
+    )
+    .await;
+    assert!(
+        matches!(deleted, ControlMsg::SessionDeleted { .. }),
+        "the in-flight Delete for the listed run: {deleted:?}"
+    );
+    assert!(
+        stored
+            .sup
+            .store
+            .session(&stored.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 /// Why: an earlier run's refusal names a Restart as the way out because
@@ -5255,7 +5399,7 @@ async fn the_restart_an_earlier_runs_refusal_names_lets_the_delete_through() {
         until(
             reopened,
             "the reopened run to show its agent ended",
-            |status| direct_agent_running(status) == Some(false),
+            |status| status.agent_running() == Some(false),
         )
         .await;
     }
@@ -5348,7 +5492,7 @@ async fn a_delete_counts_an_earlier_host_that_died_after_its_check_as_ended() {
         let stored = stored_direct_session_with(&state, "exit 0", launch(None), None, faults).await;
         let runtime = published_runtime(&stored.sup, &stored.id).await;
         until(&runtime, "the current run's agent to end", |status| {
-            direct_agent_running(status) == Some(false)
+            status.agent_running() == Some(false)
         })
         .await;
         let (_, earlier, earlier_host) = plant_earlier_live_run(&state, &stored).await;
@@ -5862,7 +6006,7 @@ async fn stop_reaps_a_direct_agents_unmarked_tree_from_its_pinned_child() {
             tree.assert_running("premise: the agent outlived its host");
         } else {
             assert_eq!(
-                direct_agent_running(&runtime.status()),
+                runtime.status().agent_running(),
                 Some(true),
                 "premise: the agent runs"
             );
@@ -5939,7 +6083,7 @@ async fn restart_reaps_the_unmarked_trees_of_the_current_and_earlier_runs() {
     write_agent_launch_record(&state, &stored.id, 1, &stored.socket);
     write_agent_launch_record(&state, &stored.id, 0, &earlier_host);
     assert_eq!(
-        direct_agent_running(&runtime.status()),
+        runtime.status().agent_running(),
         Some(true),
         "premise: the current agent runs"
     );

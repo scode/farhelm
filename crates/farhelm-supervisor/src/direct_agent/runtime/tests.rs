@@ -954,7 +954,8 @@ fn a_restart_that_cannot_continue_keeps_its_carried_transcript() {
         .session_status(),
         SessionStatus::Error {
             detail: error,
-            failed_run: None
+            failed_run: None,
+            agent_ended: false,
         }
     );
 }
@@ -970,7 +971,8 @@ fn a_restart_that_cannot_continue_keeps_its_carried_transcript() {
 /// Specified: a Restart's core whose agent advertises neither resume nor
 /// load fails with an error naming the conversation; after the agent's
 /// process then exits, whether hung up by a signal or exiting with a code,
-/// the listed status is still Error with exactly that error.
+/// the listed status is still Error with exactly that error, and now says
+/// the agent ended, which it did not while the agent still ran.
 #[test]
 fn a_failed_restarts_error_outlives_its_agents_exit() {
     for exit in [ChildExit::Signal(1), ChildExit::Code(1)] {
@@ -1012,12 +1014,24 @@ fn a_failed_restarts_error_outlives_its_agents_exit() {
         );
         assert!(core.exit.is_none(), "the premise: the agent still runs");
 
+        assert!(
+            matches!(
+                listed(&core),
+                SessionStatus::Error {
+                    agent_ended: false,
+                    ..
+                }
+            ),
+            "the premise: the listing does not yet say the agent ended"
+        );
+
         core.on_exited(exit, 3);
         assert_eq!(
             listed(&core),
             SessionStatus::Error {
                 detail: failed,
-                failed_run: None
+                failed_run: None,
+                agent_ended: true,
             },
             "after {exit:?}"
         );
@@ -3536,6 +3550,7 @@ fn a_refused_reconnect_must_identify_the_same_run_as_the_retained_error() {
             SessionStatus::Error {
                 detail: "failed".into(),
                 failed_run: expected,
+                agent_ended: false,
             }
         );
     }
