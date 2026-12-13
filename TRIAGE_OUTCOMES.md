@@ -156,21 +156,6 @@
   that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: planned in `plans/queue/prompt-history-drafts.md`.
 
-## trailing-checkpoint-permission-details.md
-
-- Outcome: `fix code`.
-- Assessment: After a supervisor restart a direct agent can still ask for permission, but its saved command or diff may
-  disappear or revert to an earlier version. Confirmed. Many paths can put a tool event above 128 KiB while it fits the
-  1 MiB stream. Saving shrinks only body text. Recovery silently skips the readable event, contrary to R-PS4ZX and
-  R-HADPJ.
-- Decision: Save approval details in a form Farhelm can restore. If an older save lacks them, don’t allow a blind
-  approval. The maintainer requires “a gate on actual complexity”.
-- Completion criteria: Enforce encoded event limits before saving and preserve exact approval details separately. Check
-  large starts and updates across recovery, including older checkpoints under R-AE47K. If execution reveals significant
-  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
-  line-count gate.
-- Execution: planned in `plans/queue/permission-request-integrity.md`.
-
 ## trailing-approval-previous-run.md
 
 - Outcome: `fix code`.

@@ -243,6 +243,14 @@ old pause, and when you had answered the first question in this window, the seco
 answered. No known path reaches this in normal use: Farhelm numbers questions afresh only for each run, and a Restart
 ends the app's connection, whose reconnect already restarts the pause and clears the busy state.
 
+Its eighth PR keeps a command's details in the transcript after Farhelm's supervisor restarts or updates. A command
+that touches many files with very long paths, or whose output is full of control characters, could have its row, or
+its latest change, skipped when the session came back, so the row disappeared or showed an earlier version. Such a row
+now shows the paths and parts that fit, saying how many more it leaves out (except a change that only lists paths,
+which shows the ones that fit without a count), the same before and after the restart; the permission question still
+shows the whole action. A question that was already waiting when Farhelm was updated, and so offers only its deny
+choices, now comes with a warning saying why.
+
 The protocol, helm and CLI PR bumped the protocol (to 97), and the supervisor PR the supervisor's database schema (to
 41): report both for release testing, with no public remote-hosts entry.
 

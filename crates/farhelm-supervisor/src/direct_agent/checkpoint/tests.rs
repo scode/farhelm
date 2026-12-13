@@ -6,11 +6,14 @@ use std::path::PathBuf;
 
 use agent_host::protocol::{Info, InputOutcome, StdinState, Stream};
 use farhelm_proto::AgentKind;
-use farhelm_proto::direct_agent::{DirectAgentInput, DirectAgentOutput, NoticeKind};
+use farhelm_proto::direct_agent::{
+    DIRECT_AGENT_MAX_LIST, DirectAgentInput, DirectAgentOutput, NoticeKind, ToolBody,
+};
 use serde_json::json;
 
 use super::*;
 use crate::direct_agent::runtime::Core;
+use crate::direct_agent::transcript::MAX_KEPT_LIST;
 use crate::direct_agent::{initial_checkpoint, new_driver, restore_driver};
 
 // ---- Scripted states -------------------------------------------------------------
@@ -480,7 +483,8 @@ fn header(format: u16) -> Vec<u8> {
 /// the restored state is added to the view's `status` string by hand; and
 /// where a later rule changes how adopted state is shown, as R-2G0T3 lists a
 /// pending request adopted without its action with its refusing options
-/// alone, the view is edited by hand to match); the directory holds exactly
+/// alone and a warning saying why, the view is edited by hand to match); the
+/// directory holds exactly
 /// those fixtures' files. Returns each golden blob by name.
 fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<u8>)> {
     let dir = golden_dir(format);
@@ -1384,4 +1388,394 @@ fn corrupted_and_truncated_blobs_never_panic() {
     deep.extend_from_slice(b"{\"plan\":");
     deep.extend(std::iter::repeat_n(b'[', 100_000));
     assert!(decode(&deep).is_err());
+}
+
+// ---- Large tool events and pending details across recovery ------------------------
+
+/// A fresh core whose agent opened conversation `s1` and is in its first
+/// turn, with nothing else said.
+fn turn_core() -> Core {
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
+            .expect("a direct kind");
+    let mut core = Core::fresh(
+        LaunchPlan {
+            conversation: None,
+            model: None,
+            effort: None,
+            guarded: false,
+            initial_prompt: None,
+            ..fixture_plan()
+        },
+        protocol,
+        driver,
+        Vec::new(),
+    );
+    core.begin(1);
+    stdout(
+        &mut core,
+        &line(json!({ "jsonrpc": "2.0", "id": 0, "result": { "agentCapabilities": {} } })),
+        2,
+    );
+    stdout(
+        &mut core,
+        &line(json!({ "jsonrpc": "2.0", "id": 1, "result": { "sessionId": "s1" } })),
+        3,
+    );
+    core.on_input(
+        DirectAgentInput::SendPrompt {
+            text: "go".to_string(),
+            attachments: Vec::new(),
+        },
+        4,
+    )
+    .expect("prompt");
+    core.take_fresh();
+    core
+}
+
+/// `core` rebuilt from `blob`, as an adopting runtime rebuilds it.
+fn adopted(blob: &[u8]) -> Core {
+    let restored = decode(blob).expect("decodes");
+    let (driver, protocol) = restore_driver(
+        AgentKind::AntigravityAcp,
+        &restored.protocol,
+        restored.driver.clone(),
+    )
+    .expect("driver");
+    Core::restore(restored, 0, driver, protocol)
+}
+
+/// The snapshot a viewer attaching to `core` starts from.
+fn snapshot_of(core: &Core) -> farhelm_proto::direct_agent::DirectAgentSnapshot {
+    let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+        panic!("a core's catch-up is a snapshot")
+    };
+    snapshot
+}
+
+/// Why: a tool call's drawer event can encode past the transcript's event
+/// bound while it fits the stream (many long paths, text that escapes six
+/// to a byte). Saving cut only body text, and a restore skipped such an
+/// event without a word, so after a supervisor restart the call vanished
+/// from its drawer or showed what an earlier update said (the trailing
+/// review's checkpoint finding, R-PS4ZX, R-HADPJ). And the permission
+/// request about it must still show its whole action after the restart,
+/// whatever history the checkpoint kept (R-2G0T3).
+///
+/// Specified: call `wide` starts with 48 paths of about 2.9 KiB and a
+/// diff, call `loud` is updated with 25 KiB of control characters, both
+/// events past the bound as given, and a request about `wide` is held.
+/// Every drawer event viewers were shown live is within the bound. A
+/// checkpoint of the core restores to a snapshot whose transcript holds
+/// both drawer events exactly as shown live, with no notice of anything
+/// unreadable, and whose pending request is the request as shown live, all
+/// 48 paths whole. With the transcript shed from the checkpoint, the
+/// restored request is still the same.
+#[test]
+fn large_tool_events_and_their_request_survive_a_checkpoint_as_shown() {
+    let mut core = turn_core();
+    let update = |update: serde_json::Value| {
+        line(json!({ "jsonrpc": "2.0", "method": "session/update",
+                     "params": { "sessionId": "s1", "update": update } }))
+    };
+    let paths: Vec<serde_json::Value> = (0..48)
+        .map(|index| json!({ "path": format!("/work/{index:02}/{}", "x".repeat(2900)) }))
+        .collect();
+    stdout(
+        &mut core,
+        &update(
+            json!({ "sessionUpdate": "tool_call", "toolCallId": "wide", "title": "Edit",
+            "kind": "edit", "status": "pending", "locations": paths,
+            "content": [ { "type": "diff", "path": "/work/notes.txt",
+                           "oldText": "Draft", "newText": "Approved" } ] }),
+        ),
+        5,
+    );
+    stdout(
+        &mut core,
+        &update(
+            json!({ "sessionUpdate": "tool_call", "toolCallId": "loud", "title": "Run",
+            "kind": "execute", "status": "in_progress" }),
+        ),
+        6,
+    );
+    stdout(
+        &mut core,
+        &update(
+            json!({ "sessionUpdate": "tool_call_update", "toolCallId": "loud",
+            "content": [ { "type": "content",
+                           "content": { "type": "text", "text": "\u{1}".repeat(25 * 1024) } } ] }),
+        ),
+        7,
+    );
+    stdout(
+        &mut core,
+        &line(
+            json!({ "jsonrpc": "2.0", "id": "ask", "method": "session/request_permission",
+            "params": { "sessionId": "s1", "toolCall": { "toolCallId": "wide", "title": "Edit" },
+                "options": [ { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
+                             { "optionId": "reject", "name": "Reject", "kind": "reject_once" } ] } }),
+        ),
+        8,
+    );
+    let shown = core.take_fresh();
+    let drawers: Vec<DirectAgentOutput> = shown
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                DirectAgentOutput::ToolCallStarted { .. }
+                    | DirectAgentOutput::ToolCallUpdated { .. }
+            )
+        })
+        .cloned()
+        .collect();
+    assert_eq!(drawers.len(), 3, "{drawers:.200?}");
+    for event in &drawers {
+        assert!(encoded_len(event) <= MAX_EVENT_BYTES, "{event:.200?}");
+    }
+    let asked: Vec<_> = shown
+        .iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::PermissionRequested(request) => Some(request.clone()),
+            _ => None,
+        })
+        .collect();
+    let [asked] = asked.try_into().expect("the request is held");
+    assert_eq!(asked.locations.len(), 48, "premise: the request is whole");
+    assert!(
+        serde_json::to_vec(&asked.locations).expect("encodes").len() > MAX_EVENT_BYTES,
+        "premise: its paths alone are past the event bound"
+    );
+
+    let mut body = core.checkpoint_body();
+    let restored = snapshot_of(&adopted(&encode(core.checkpoint_body())));
+    for event in &drawers {
+        assert!(
+            restored.transcript.contains(event),
+            "kept as shown: {event:.200?}"
+        );
+    }
+    assert!(
+        !restored.transcript.iter().any(|event| matches!(event,
+            DirectAgentOutput::Notice { text, .. } if text.contains("could not be read"))),
+        "nothing was unreadable"
+    );
+    assert_eq!(restored.pending_permissions, std::slice::from_ref(&asked));
+
+    body.runtime.transcript.clear();
+    body.runtime.earlier_omitted = true;
+    let shed = snapshot_of(&adopted(&encode(body)));
+    assert!(shed.transcript.is_empty(), "premise: no history is left");
+    assert_eq!(
+        shed.pending_permissions,
+        [asked],
+        "the request is still whole"
+    );
+}
+
+/// Why: a supervisor that wrote format 1 or 2 fitted a tool event's body
+/// text alone, as this build did until it bounded the whole event, so the
+/// checkpoint a running host hands over at an upgrade can hold readable
+/// tool events past the event bound. Restoring must keep them, fitted as
+/// this build fits its own, rather than skip them (R-AE47K, R-HADPJ). The
+/// session's meta and plan, which fitting does not cut, can be past the
+/// bound too: live they are kept and shown whole, so a restore must keep
+/// them whole as well rather than lose a readable event (R-PS4ZX).
+///
+/// Specified: a format 2 checkpoint whose transcript holds, between two
+/// text deltas, a start with 48 paths of about 2.9 KiB, an update with 25
+/// KiB of control characters, an advertised session meta of 200 modes
+/// with 200 control characters in each name and a plan of 100 entries
+/// with 300 control characters in each restores with the start and the
+/// update fitted within the bound (the start keeping its first path and
+/// saying how many it left out), the meta and the plan as saved, and both
+/// deltas.
+#[test]
+fn an_older_checkpoints_large_tool_events_are_kept_fitted() {
+    let mut body = with_older_driver(body_of(&encode(mid_turn_core().checkpoint_body())));
+    let first = format!("/work/00/{}", "x".repeat(2900));
+    let paths: Vec<serde_json::Value> = (0..48)
+        .map(|index| json!({ "path": format!("/work/{index:02}/{}", "x".repeat(2900)) }))
+        .collect();
+    let modes: Vec<serde_json::Value> = (0..200)
+        .map(|index| json!({ "id": format!("m{index}"), "name": "\u{1}".repeat(200) }))
+        .collect();
+    let entries: Vec<serde_json::Value> = (0..100)
+        .map(|_| json!({ "content": "\u{1}".repeat(300), "status": "pending" }))
+        .collect();
+    let started = json!({ "t": "tool_call_started", "id": "wide", "kind": "edit",
+                          "title": "Edit", "locations": paths });
+    let updated = json!({ "t": "tool_call_updated", "id": "loud",
+                          "body": [ { "t": "text", "text": "\u{1}".repeat(25 * 1024) } ] });
+    let meta = json!({ "t": "session_meta_updated", "modes": modes });
+    let plan = json!({ "t": "plan_updated", "entries": entries });
+    for event in [&started, &updated, &meta, &plan] {
+        let event: DirectAgentOutput =
+            serde_json::from_value(event.clone()).expect("premise: readable");
+        event.validate().expect("premise: valid");
+        assert!(
+            encoded_len(&event) > MAX_EVENT_BYTES,
+            "premise: past the bound"
+        );
+    }
+    body["runtime"]["transcript"] = json!([
+        { "t": "assistant_text_delta", "text": "before" },
+        started,
+        updated,
+        meta.clone(),
+        plan.clone(),
+        { "t": "assistant_text_delta", "text": "after" },
+    ]);
+    let restored = decode(&blob_in(FORMAT_V2, &body)).expect("decodes");
+    let transcript = &restored.transcript;
+    assert_eq!(transcript.len(), 6, "{transcript:.200?}");
+    for event in transcript {
+        event.validate().expect("valid");
+    }
+    for event in &transcript[..3] {
+        assert!(encoded_len(event) <= MAX_EVENT_BYTES, "{event:.200?}");
+    }
+    let DirectAgentOutput::ToolCallStarted {
+        id,
+        locations,
+        body,
+        ..
+    } = &transcript[1]
+    else {
+        panic!("the start is kept: {:.200?}", transcript[1])
+    };
+    assert_eq!(id, "wide");
+    assert_eq!(locations[0].path, first);
+    assert!(
+        matches!(body.last(), Some(ToolBody::Text { text })
+            if text.contains(&format!("{} paths", 48 - locations.len()))),
+        "{body:?}"
+    );
+    assert!(
+        matches!(&transcript[2], DirectAgentOutput::ToolCallUpdated { id, body: Some(_), .. }
+            if id == "loud"),
+        "the update is kept: {:.200?}",
+        transcript[2]
+    );
+    for (kept, saved) in [(&transcript[3], meta), (&transcript[4], plan)] {
+        let saved: DirectAgentOutput = serde_json::from_value(saved).expect("premise: readable");
+        assert_eq!(*kept, saved, "kept whole past the bound");
+    }
+    assert_eq!(
+        transcript[5],
+        DirectAgentOutput::AssistantTextDelta {
+            text: "after".to_string()
+        }
+    );
+}
+
+/// Why: the stream bounds a tool call's body at 512 parts (R-77XBE), and an
+/// older checkpoint can hold a start with all 512 of them, short, beside
+/// paths past the event bound. Fitting such an event once kept every part
+/// and then added the part saying what it left out, the 513th: the
+/// restored event broke the stream's list bound, so the snapshot holding
+/// it failed every viewer's attach. Fitting must leave room for that part,
+/// and a restore must check the fitted event as well as the saved one, so
+/// that any mistake in fitting becomes the unreadable notice (R-HADPJ)
+/// rather than a snapshot no viewer can read.
+///
+/// Specified: a format 2 checkpoint whose transcript holds a start with 48
+/// paths of about 2.9 KiB and 512 one-letter text parts restores with that
+/// start kept, valid on the stream and within the event bound, its first
+/// path and first part kept, at most the drivers' 64 parts kept, and its
+/// body ending with a part counting the paths and the parts left out.
+#[test]
+fn an_older_checkpoints_full_tool_body_is_fitted_valid() {
+    let mut body = with_older_driver(body_of(&encode(mid_turn_core().checkpoint_body())));
+    let paths: Vec<serde_json::Value> = (0..48)
+        .map(|index| json!({ "path": format!("/work/{index:02}/{}", "x".repeat(2900)) }))
+        .collect();
+    let parts: Vec<serde_json::Value> = (0..DIRECT_AGENT_MAX_LIST)
+        .map(|_| json!({ "t": "text", "text": "p" }))
+        .collect();
+    let started = json!({ "t": "tool_call_started", "id": "full", "kind": "edit",
+                          "title": "Edit", "locations": paths, "body": parts });
+    let event: DirectAgentOutput =
+        serde_json::from_value(started.clone()).expect("premise: readable");
+    event.validate().expect("premise: valid as saved");
+    assert!(
+        encoded_len(&event) > MAX_EVENT_BYTES,
+        "premise: past the bound"
+    );
+    body["runtime"]["transcript"] = json!([started]);
+
+    let restored = decode(&blob_in(FORMAT_V2, &body)).expect("decodes");
+    let [fitted] = restored.transcript.as_slice() else {
+        panic!("one event: {:.200?}", restored.transcript)
+    };
+    fitted.validate().expect("valid on the stream");
+    assert!(encoded_len(fitted) <= MAX_EVENT_BYTES, "{fitted:.200?}");
+    let DirectAgentOutput::ToolCallStarted {
+        id,
+        locations,
+        body,
+        ..
+    } = fitted
+    else {
+        panic!("the start is kept: {fitted:.200?}")
+    };
+    assert_eq!(id, "full");
+    assert!(!locations.is_empty() && locations.len() < 48);
+    let kept = body.len() - 1;
+    assert!((1..=MAX_KEPT_LIST).contains(&kept), "{kept} parts kept");
+    assert_eq!(body[0], ToolBody::Text { text: "p".into() });
+    let Some(ToolBody::Text { text: marker }) = body.last() else {
+        panic!("the body ends with the marker")
+    };
+    assert!(
+        marker.contains(&format!("{} paths", 48 - locations.len()))
+            && marker.contains(&format!("{} parts", DIRECT_AGENT_MAX_LIST - kept)),
+        "{marker}"
+    );
+}
+
+/// Why: a request held from a format 1 or 2 checkpoint kept its title
+/// alone, so its ask bar can offer only a refusal (R-2G0T3); shown without
+/// a reason, that reads as a broken question. The restore says why once:
+/// restores repeat on every adoption, and a second warning for the same
+/// request, after the state was saved in format 3, would be noise
+/// (`DirectAgentDriver::on_restored`). A format 3 state never needs it,
+/// since this build holds every request with its action.
+///
+/// Specified: format 2's golden mid-turn checkpoint restores to a
+/// transcript ending in one warning that the request can only be refused;
+/// that core's own checkpoint restores with that one warning still there
+/// and no second. With the request's refusing option turned into an
+/// allowing one, the warning says any answer cancels it.
+#[test]
+fn a_request_adopted_without_its_action_says_why_once() {
+    let golden = std::fs::read(golden_dir(FORMAT_V2).join("mid-turn.blob")).expect("golden");
+    let why = |core: &Core| -> Vec<String> {
+        snapshot_of(core)
+            .transcript
+            .into_iter()
+            .filter_map(|event| match event {
+                DirectAgentOutput::Notice {
+                    kind: NoticeKind::Warning,
+                    text,
+                } if text.contains("without the details of what it asks to do") => Some(text),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut core = adopted(&golden);
+    let said = why(&core);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].ends_with("can only be refused"), "{}", said[0]);
+    let again = adopted(&encode(core.checkpoint_body()));
+    assert_eq!(why(&again), said, "said once, and kept");
+
+    let mut body = body_of(&golden);
+    body["driver"]["permissions"][0]["options"][1]["kind"] = json!("allow_always");
+    let core = adopted(&blob_in(FORMAT_V2, &body));
+    let said = why(&core);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].ends_with("any answer cancels it"), "{}", said[0]);
 }

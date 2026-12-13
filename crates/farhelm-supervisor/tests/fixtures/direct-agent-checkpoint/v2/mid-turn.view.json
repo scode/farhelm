@@ -194,6 +194,11 @@
         "t": "permission_requested",
         "title": "Edit lib.rs",
         "tool_call": "call-1"
+      },
+      {
+        "kind": "warning",
+        "t": "notice",
+        "text": "an earlier version of Farhelm saved a waiting permission request without the details of what it asks to do, so Farhelm cannot show them, and the request can only be refused"
       }
     ],
     "turn": {

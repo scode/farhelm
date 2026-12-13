@@ -156,3 +156,14 @@ cited rule; nothing here is a current rule.
   summary ("Run shell command") showed only that, the call kept the summary as its title, and the command in the call's
   title was on screen nowhere while the user decided; and a request giving every field about a running call whose action
   was not kept was held, with whatever title it gave; source: plan permission-request-integrity, PR 6.
+- 2026-12-13 (R-PS4ZX, R-HADPJ, R-2G0T3, R-AE47K): a tool call event is fitted to the 128 KiB event bound as a whole
+  encoded event: one that cutting its body text leaves past the bound (many long paths, text or paths that escape six to
+  a byte) keeps the paths and at most 64 parts that fit, its body ending with a part saying how many it left out (an
+  update without a body has its paths cut with no count, since a body would replace the drawer's), and the transcript's
+  record of a permission request is cut likewise. Until then only body text was cut, so such an event was kept, shown
+  and checkpointed past the bound, and a restore skipped it without a notice: the call vanished from its drawer, or
+  showed what an earlier update said. A restored event that fitting still leaves past the bound, or leaves invalid on
+  the stream, now becomes the unreadable notice instead of a silent gap. A request adopted from format 1 or 2 without
+  its action now also brings a warning saying why it can only be refused, once, from the adoption that reads the older
+  format; formats 1 and 2's mid-turn views were edited by hand to match, their blobs unchanged; source: plan
+  permission-request-integrity, PR 8.

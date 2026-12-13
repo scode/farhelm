@@ -58,10 +58,10 @@
 //! other input crossing a boundary (R-N3SAM, R-VTYRT, R-4QTDA): the size
 //! is checked before parsing, every list the runtime keeps is bounded
 //! again, every restored event is validated and fitted to the stream's
-//! bounds, and anything that fails is either dropped (an event) or makes
-//! the whole blob unreadable (the format's own structure). An unreadable
-//! blob leaves the host unavailable and intact: never killed, never
-//! overwritten (`super::runtime`).
+//! bounds, and anything that fails is either dropped with a notice in its
+//! place (an event) or makes the whole blob unreadable (the format's own
+//! structure). An unreadable blob leaves the host unavailable and intact:
+//! never killed, never overwritten (`super::runtime`).
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -70,7 +70,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::driver::{LaunchPlan, OutboundKind};
-use super::transcript::{MAX_EVENT_BYTES, TRANSCRIPT_EVENTS, encoded_len, fit_event};
+use super::transcript::{MAX_EVENT_BYTES, TRANSCRIPT_EVENTS, cut_to_fit, encoded_len, fit_event};
 
 /// The blob's first four bytes.
 pub(crate) const MAGIC: [u8; 4] = *b"FHDA";
@@ -498,22 +498,39 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
 /// Restored events, each decoded, validated and fitted on its own: a run of
 /// events that cannot be read becomes one notice saying so, and the rest
 /// are kept.
+///
+/// Fitting is what an event this build makes goes through before it is
+/// kept (`fit_event`), so an event this build or an older one wrote is
+/// kept as fitted, a tool event however long its paths, and one this
+/// build already fitted comes back unchanged. An event of a kind fitting
+/// cuts that it still leaves past [`MAX_EVENT_BYTES`] ([`cut_to_fit`]), or
+/// that fitting made invalid on the stream, counts as one this build cannot
+/// read: it gets the notice, never a silent gap, which for a tool call's
+/// update would show the call as an earlier update left it (R-HADPJ). A
+/// kind fitting does not cut, such as the session's advertised meta or
+/// plan, is kept past the bound, as it was kept and shown live (R-PS4ZX).
+/// Validating the fitted event, not only the saved one, is what keeps a
+/// mistake in fitting from writing an event into the snapshot that every
+/// viewer's attach would then reject (R-77XBE).
 fn restore_events(values: Vec<Value>) -> Vec<DirectAgentOutput> {
     let mut events = Vec::with_capacity(values.len());
     let mut unreadable = false;
     for value in values {
-        let event = serde_json::from_value::<DirectAgentOutput>(value)
+        let parts = serde_json::from_value::<DirectAgentOutput>(value)
             .ok()
             .filter(|event| !matches!(event, DirectAgentOutput::Snapshot(_)))
-            .filter(|event| event.validate().is_ok());
-        match event {
-            Some(event) => {
+            .filter(|event| event.validate().is_ok())
+            .map(fit_event)
+            .filter(|parts| {
+                parts.iter().all(|part| {
+                    (!cut_to_fit(part) || encoded_len(part) <= MAX_EVENT_BYTES)
+                        && part.validate().is_ok()
+                })
+            });
+        match parts {
+            Some(parts) => {
                 unreadable = false;
-                for part in fit_event(event) {
-                    if encoded_len(&part) <= MAX_EVENT_BYTES {
-                        events.push(part);
-                    }
-                }
+                events.extend(parts);
             }
             None if !unreadable => {
                 unreadable = true;

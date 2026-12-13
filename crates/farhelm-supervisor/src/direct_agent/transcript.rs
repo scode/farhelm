@@ -7,8 +7,10 @@
 //!
 //! - **One event** encodes to at most [`MAX_EVENT_BYTES`]. A longer text
 //!   delta is split into several; a longer tool body or prompt is cut with
-//!   a marker saying how much was cut. Identifiers and labels are fitted to
-//!   the stream format's own bounds (`farhelm_proto::direct_agent`), so an
+//!   a marker saying how much was cut, and a tool event that its paths and
+//!   escaping still keep past the bound keeps the paths and parts that fit,
+//!   saying how many it left out. Identifiers and labels are fitted to the
+//!   stream format's own bounds (`farhelm_proto::direct_agent`), so an
 //!   event the runtime keeps always validates and always encodes.
 //! - **The transcript** keeps at most [`TRANSCRIPT_BYTES`] of encoded
 //!   events and [`TRANSCRIPT_EVENTS`] events, dropping the oldest first and
@@ -216,6 +218,20 @@ pub(crate) fn fit_body(body: Vec<ToolBody>) -> Vec<ToolBody> {
 /// becomes several, anything else that is still too large after its parts
 /// were fitted has its free text cut. Events a driver builds are already
 /// within the stream's identifier and list bounds; this is the size bound.
+///
+/// Every tool call event and every permission request comes out within the
+/// bound, measured as the whole encoded event, paths and labels included,
+/// whatever escaping does to them ([`cut_tool_event`],
+/// [`cut_permission_record`]). For a tool call event, the runtime keeps,
+/// sends and checkpoints only what this returns, and a restore fits each
+/// event again, so a readable tool event a checkpoint holds is kept on
+/// restore as viewers were shown it, never skipped (R-PS4ZX, R-HADPJ):
+/// skipping an update would show the call as an earlier update left it. A
+/// permission request is different: what this returns is only the
+/// transcript's record of it, while the pending request, details and all,
+/// is sent and checkpointed whole outside this function (R-2G0T3). The
+/// session's meta and plan are bounded only by their own lists here: one
+/// past the bound is shown as is, and kept so on restore ([`cut_to_fit`]).
 pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
     if encoded_len(&event) <= MAX_EVENT_BYTES {
         return vec![event];
@@ -246,30 +262,30 @@ pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
             title,
             locations,
             body,
-        } => vec![DirectAgentOutput::ToolCallStarted {
+        } => vec![cut_tool_event(DirectAgentOutput::ToolCallStarted {
             id,
             kind,
             title,
             locations,
             body: shrink_body(body),
-        }],
+        })],
         DirectAgentOutput::ToolCallUpdated {
             id,
             title,
             locations,
             body,
-        } => vec![DirectAgentOutput::ToolCallUpdated {
+        } => vec![cut_tool_event(DirectAgentOutput::ToolCallUpdated {
             id,
             title,
             locations,
             body: body.map(shrink_body),
-        }],
+        })],
         DirectAgentOutput::ToolCallFinished { id, outcome, body } => {
-            vec![DirectAgentOutput::ToolCallFinished {
+            vec![cut_tool_event(DirectAgentOutput::ToolCallFinished {
                 id,
                 outcome,
                 body: body.map(shrink_body),
-            }]
+            })]
         }
         // A request's whole action is up to the pending requests' budget,
         // past this bound. Viewers live get it whole, and every snapshot
@@ -278,7 +294,7 @@ pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
         // only the record of what was asked: its title is cut and its
         // details left out, as nothing shows them from there.
         DirectAgentOutput::PermissionRequested(request) => {
-            vec![DirectAgentOutput::PermissionRequested(PermissionRequest {
+            vec![cut_permission_record(PermissionRequest {
                 title: clamp_text(&request.title, chunk),
                 locations: Vec::new(),
                 body: Vec::new(),
@@ -291,9 +307,52 @@ pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
     }
 }
 
-/// A tool body cut to a sixth of the event bound in all.
+/// Whether [`fit_event`] cuts an event of this kind when it is past
+/// [`MAX_EVENT_BYTES`]; it has an arm of its own there, and this must name
+/// the same kinds.
+///
+/// A restore holds only these kinds to the bound (`super::checkpoint`'s
+/// `restore_events`): one still past it after fitting is a mistake in
+/// fitting and becomes the unreadable notice rather than a silent gap
+/// (R-HADPJ). The other kinds, the session's meta and plan among them,
+/// are bounded only by the lists and labels their drivers keep, so one
+/// past the bound is kept and shown whole live, and a restore must keep
+/// it the same way rather than lose a readable event (R-PS4ZX).
+pub(crate) fn cut_to_fit(event: &DirectAgentOutput) -> bool {
+    match event {
+        DirectAgentOutput::AssistantTextDelta { .. }
+        | DirectAgentOutput::ThoughtDelta { .. }
+        | DirectAgentOutput::UserPrompt { .. }
+        | DirectAgentOutput::Notice { .. }
+        | DirectAgentOutput::ToolCallStarted { .. }
+        | DirectAgentOutput::ToolCallUpdated { .. }
+        | DirectAgentOutput::ToolCallFinished { .. }
+        | DirectAgentOutput::PermissionRequested(_) => true,
+        DirectAgentOutput::SessionMetaUpdated(_)
+        | DirectAgentOutput::PlanUpdated { .. }
+        | DirectAgentOutput::PermissionResolved { .. }
+        | DirectAgentOutput::TurnStarted { .. }
+        | DirectAgentOutput::TurnFinished { .. }
+        | DirectAgentOutput::OutputGap { .. }
+        | DirectAgentOutput::Exited { .. }
+        | DirectAgentOutput::Snapshot(_)
+        | DirectAgentOutput::PhaseChanged { .. } => false,
+    }
+}
+
+/// A tool body's text cut to a sixth of the event bound in all: the usual
+/// cut, which keeps an ordinary large output or diff (one that escaping
+/// does not swell) as long as it can. [`cut_tool_event`] cuts further only
+/// when the whole event is still over the bound.
 fn shrink_body(body: Vec<ToolBody>) -> Vec<ToolBody> {
-    let share = (MAX_EVENT_BYTES / 6) / body.len().max(1);
+    cut_body_text(body, MAX_EVENT_BYTES / 6)
+}
+
+/// A tool body with its text cut to `total` bytes in all, before escaping,
+/// shared evenly among its parts, each cut with a marker. Paths are never
+/// cut: a cut path would name another file.
+fn cut_body_text(body: Vec<ToolBody>, total: usize) -> Vec<ToolBody> {
+    let share = total / body.len().max(1);
     body.into_iter()
         .map(|part| match part {
             ToolBody::Diff {
@@ -310,6 +369,197 @@ fn shrink_body(body: Vec<ToolBody>) -> Vec<ToolBody> {
             },
         })
         .collect()
+}
+
+// ---- The whole-event cut ------------------------------------------------------------
+//
+// Cutting a tool event's body text is not enough to fit it: the stream lets
+// a call carry 512 locations and body parts with paths of 4 KiB each, a
+// driver keeps 64 of each, and JSON escapes a control character in a path
+// or label into six bytes. So an event whose body text was already cut can
+// still encode far past the event bound (64 paths of 4 KiB of control
+// characters alone take 1.5 MiB). Such an event is cut once more, against
+// fixed shares of the bound measured as encoded bytes, which together with
+// the identifiers (at most 256 bytes each, which escaping can double) and a
+// title cut to a label's length always fit: [`CUT_LOCATIONS_SHARE`] for the
+// paths, [`CUT_BODY_SHARE`] for the body, or for a permission record's
+// options.
+
+/// The encoded bytes a cut tool event's locations may take: those that fit,
+/// in the agent's order, are kept.
+const CUT_LOCATIONS_SHARE: usize = MAX_EVENT_BYTES / 4;
+
+/// The encoded bytes a cut tool event's body, or a cut permission record's
+/// options, may take, the cut marker included.
+const CUT_BODY_SHARE: usize = MAX_EVENT_BYTES / 2;
+
+/// Room kept in [`CUT_BODY_SHARE`] for the marker saying what was cut, and
+/// for what a part or option adds beyond the text a share allows it.
+const CUT_MARKER_ROOM: usize = 1024;
+
+/// `event`, a tool call event with its body text already cut as usual
+/// ([`shrink_body`]), as is when it fits [`MAX_EVENT_BYTES`]; otherwise cut
+/// so that the whole encoded event does. Its title is cut to a label's
+/// length; its locations are kept from the first while they fit
+/// [`CUT_LOCATIONS_SHARE`]; its body parts are kept from the first, at most
+/// [`MAX_KEPT_LIST`] of them, while their paths and framing take at most
+/// half of [`CUT_BODY_SHARE`], and their text is cut to what the rest holds
+/// however it escapes. When any location or part is left out, the body ends
+/// with a text part saying how many. An update that carries no body has
+/// nowhere to say so, and only its paths are cut: a body added for the
+/// marker would replace what the drawer shows.
+///
+/// This copy is only the drawer's: a permission request carries the action
+/// it asks about whole, apart from the transcript (R-2G0T3), so cutting here
+/// never changes what an answer approves.
+fn cut_tool_event(mut event: DirectAgentOutput) -> DirectAgentOutput {
+    if encoded_len(&event) <= MAX_EVENT_BYTES {
+        return event;
+    }
+    let (title, locations, body) = match &mut event {
+        DirectAgentOutput::ToolCallStarted {
+            title,
+            locations,
+            body,
+            ..
+        } => (Some(title), Some(locations), Some(body)),
+        DirectAgentOutput::ToolCallUpdated {
+            title,
+            locations,
+            body,
+            ..
+        } => (title.as_mut(), locations.as_mut(), body.as_mut()),
+        DirectAgentOutput::ToolCallFinished { body, .. } => (None, None, body.as_mut()),
+        _ => (None, None, None),
+    };
+    if let Some(title) = title {
+        *title = clamp_text(title, MAX_KEPT_LABEL);
+    }
+    let paths_cut = locations.map_or(0, |locations| keep_within(locations, CUT_LOCATIONS_SHARE));
+    if let Some(body) = body {
+        // The parts' paths cannot be cut, so they are measured first, each
+        // part with its text left empty: a body of a few very long paths
+        // keeps the parts that fit half the share, and text beside them.
+        // At most a driver's list is kept, so the marker always has room
+        // under the stream's list bound: an older checkpoint can hold a
+        // body of the full 512 short parts, and keeping them all would
+        // make the marker the 513th and the event invalid (R-77XBE).
+        let mut framing = 0usize;
+        let keep = body
+            .iter()
+            .take(MAX_KEPT_LIST)
+            .take_while(|part| {
+                let next = framing.saturating_add(encoded_size(&without_text(part)) + 1);
+                let fits = next <= CUT_BODY_SHARE / 2;
+                if fits {
+                    framing = next;
+                }
+                fits
+            })
+            .count();
+        let mut parts_cut = body.len() - keep;
+        body.truncate(keep);
+        // Escaping makes a byte of text at most six, so this much text
+        // before escaping fits what the framing leaves, however it escapes.
+        let text = (CUT_BODY_SHARE - CUT_MARKER_ROOM - framing) / 6;
+        *body = cut_body_text(std::mem::take(body), text);
+        // Each part's cut adds its marker past a share smaller than the
+        // marker itself, which a body of hundreds of parts can meet: the
+        // share's last word.
+        parts_cut += keep_within(body, CUT_BODY_SHARE - CUT_MARKER_ROOM);
+        if paths_cut + parts_cut > 0 {
+            body.push(ToolBody::Text {
+                text: cut_marker(paths_cut, parts_cut),
+            });
+        }
+    }
+    debug_assert!(encoded_len(&event) <= MAX_EVENT_BYTES);
+    event
+}
+
+/// `part` with its text emptied, for measuring what it takes beyond its
+/// text ([`cut_tool_event`]).
+fn without_text(part: &ToolBody) -> ToolBody {
+    match part {
+        ToolBody::Diff { path, old_text, .. } => ToolBody::Diff {
+            path: path.clone(),
+            old_text: old_text.as_ref().map(|_| String::new()),
+            new_text: String::new(),
+        },
+        ToolBody::Text { .. } => ToolBody::Text {
+            text: String::new(),
+        },
+    }
+}
+
+/// The transcript's record of a permission request (details already left
+/// out, [`fit_event`]), as is when it fits [`MAX_EVENT_BYTES`]; otherwise
+/// with its title cut to a label's length and, only if it still does not
+/// fit, its options' labels cut, the options kept from the first while they
+/// fit [`CUT_BODY_SHARE`]. The first always fits, as a request offers at
+/// least one: its label is cut to at most a sixth of the share before
+/// escaping, and its identifier is short. The record names the asked
+/// request and its answer in the transcript's history; what the user
+/// answers is the pending request itself, listed whole apart from the
+/// transcript (R-2G0T3).
+fn cut_permission_record(mut request: PermissionRequest) -> DirectAgentOutput {
+    let fits = |request: &PermissionRequest| {
+        encoded_len(&DirectAgentOutput::PermissionRequested(request.clone())) <= MAX_EVENT_BYTES
+    };
+    if fits(&request) {
+        return DirectAgentOutput::PermissionRequested(request);
+    }
+    // The title is the record's usual excess and is cut first; the option
+    // labels, which name the choices the request offered, are cut only
+    // when the title alone does not bring the record within the bound.
+    request.title = clamp_text(&request.title, MAX_KEPT_LABEL);
+    if fits(&request) {
+        return DirectAgentOutput::PermissionRequested(request);
+    }
+    let share = ((CUT_BODY_SHARE - CUT_MARKER_ROOM) / 6) / request.options.len().max(1);
+    for option in &mut request.options {
+        option.label = clamp_text(&option.label, share);
+    }
+    keep_within(&mut request.options, CUT_BODY_SHARE);
+    debug_assert!(!request.options.is_empty() && fits(&request));
+    DirectAgentOutput::PermissionRequested(request)
+}
+
+/// The encoded size of any part of an event.
+fn encoded_size<T: serde::Serialize>(value: &T) -> usize {
+    serde_json::to_vec(value).map_or(usize::MAX, |bytes| bytes.len())
+}
+
+/// Keep the longest prefix of `items` whose encoded size, with a separating
+/// comma each, is within `budget`, and return how many were left out.
+fn keep_within<T: serde::Serialize>(items: &mut Vec<T>, budget: usize) -> usize {
+    let mut used = 0usize;
+    let keep = items
+        .iter()
+        .take_while(|item| {
+            used = used.saturating_add(encoded_size(item).saturating_add(1));
+            used <= budget
+        })
+        .count();
+    let cut = items.len() - keep;
+    items.truncate(keep);
+    cut
+}
+
+/// What a cut tool event's body ends with when locations or parts were left
+/// out of it ([`cut_tool_event`]).
+fn cut_marker(paths: usize, parts: usize) -> String {
+    let count =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    match (paths, parts) {
+        (0, parts) => format!("… [{} not shown]", count(parts, "part", "parts")),
+        (paths, 0) => format!("… [{} not shown]", count(paths, "path", "paths")),
+        (paths, parts) => format!(
+            "… [{} and {} not shown]",
+            count(paths, "path", "paths"),
+            count(parts, "part", "parts")
+        ),
+    }
 }
 
 /// `text` in pieces of at most `max` bytes, split at character boundaries.
@@ -648,6 +898,163 @@ mod tests {
         });
         assert_eq!(tool.len(), 1);
         assert!(encoded_len(&tool[0]) <= MAX_EVENT_BYTES);
+    }
+
+    /// Why: a tool event's paths are never cut by the body's usual cut, and
+    /// JSON escapes a control character into six bytes, so a call with many
+    /// long paths, or text that escapes badly, could be kept and shown past
+    /// the event bound, and a restore then skipped it without a word: the
+    /// drawer lost the call, or showed it as an earlier update left it (the
+    /// trailing review's checkpoint finding, R-PS4ZX, R-HADPJ). The bound
+    /// must hold for the whole encoded event, whatever it carries.
+    ///
+    /// Specified: a start with 64 locations and 64 diff parts whose paths
+    /// are 4 KiB of control characters, a 4 KiB title of them and long diff
+    /// text; an update giving such locations and no body; an ending whose
+    /// one text part is 100 KiB of control characters; and a permission
+    /// record with a 21 KiB title and 64 options whose labels are 1 KiB of
+    /// control characters each fit the bound once fitted, and validate.
+    /// The start keeps its first location and first part, and its body ends
+    /// with a part naming how many paths and parts it left out; the update
+    /// gains no body; the record keeps every option. Fitting a fitted event
+    /// again changes nothing, and an event over the bound by its body text
+    /// alone is cut as before, its paths whole and no part added.
+    #[test]
+    fn a_tool_event_fits_the_bound_whole_paths_and_escaping_included() {
+        use farhelm_proto::direct_agent::{
+            PermissionOption, PermissionOptionKind, ToolKind, ToolOutcome,
+        };
+        let control = |n: usize| "\u{1}".repeat(n);
+        let path = |index: usize| format!("/{index}{}", control(DIRECT_AGENT_MAX_PATH_BYTES - 8));
+        let locations: Vec<ToolLocation> = (0..MAX_KEPT_LIST)
+            .map(|index| ToolLocation {
+                path: path(index),
+                line: Some(1),
+            })
+            .collect();
+        let body: Vec<ToolBody> = (0..MAX_KEPT_LIST)
+            .map(|index| ToolBody::Diff {
+                path: path(index),
+                old_text: Some(control(4 * 1024)),
+                new_text: control(4 * 1024),
+            })
+            .collect();
+        let started = DirectAgentOutput::ToolCallStarted {
+            id: "c1".into(),
+            kind: ToolKind::Edit,
+            title: control(DIRECT_AGENT_MAX_LABEL_BYTES),
+            locations: locations.clone(),
+            body,
+        };
+        let updated = DirectAgentOutput::ToolCallUpdated {
+            id: "c1".into(),
+            title: None,
+            locations: Some(locations.clone()),
+            body: None,
+        };
+        let finished = DirectAgentOutput::ToolCallFinished {
+            id: "c1".into(),
+            outcome: ToolOutcome::Completed,
+            body: Some(vec![ToolBody::Text {
+                text: control(100 * 1024),
+            }]),
+        };
+        let options: Vec<PermissionOption> = (0..MAX_KEPT_LIST)
+            .map(|index| PermissionOption {
+                id: format!("o{index}"),
+                label: control(MAX_KEPT_LABEL),
+                kind: PermissionOptionKind::AllowOnce,
+            })
+            .collect();
+        let record = DirectAgentOutput::PermissionRequested(PermissionRequest {
+            request_id: "p0".into(),
+            tool_call: Some("c1".into()),
+            title: control(MAX_EVENT_BYTES / 6),
+            locations: Vec::new(),
+            body: Vec::new(),
+            options,
+        });
+        for event in [&started, &updated, &finished, &record] {
+            assert!(
+                encoded_len(event) > MAX_EVENT_BYTES,
+                "premise: {event:.80?}"
+            );
+        }
+
+        let fit = |event: &DirectAgentOutput| {
+            let [fitted] = fit_event(event.clone())
+                .try_into()
+                .expect("a tool event or a record stays one event");
+            assert!(encoded_len(&fitted) <= MAX_EVENT_BYTES, "{fitted:.80?}");
+            fitted.validate().expect("valid");
+            assert_eq!(
+                fit_event(fitted.clone()),
+                std::slice::from_ref(&fitted),
+                "fitted once"
+            );
+            fitted
+        };
+        let DirectAgentOutput::ToolCallStarted {
+            locations: kept,
+            body,
+            ..
+        } = fit(&started)
+        else {
+            panic!("a start")
+        };
+        assert_eq!(kept[0], locations[0], "the first path is kept whole");
+        assert!(kept.len() < locations.len());
+        assert!(matches!(&body[0], ToolBody::Diff { path: first, .. } if *first == path(0)));
+        let Some(ToolBody::Text { text: marker }) = body.last() else {
+            panic!("the body ends with the marker: {body:.80?}")
+        };
+        let paths_cut = locations.len() - kept.len();
+        let parts_cut = MAX_KEPT_LIST - (body.len() - 1);
+        assert!(
+            marker.contains(&format!("{paths_cut} paths"))
+                && marker.contains(&format!("{parts_cut} parts")),
+            "{marker}"
+        );
+        let DirectAgentOutput::ToolCallUpdated {
+            locations: Some(kept),
+            body: None,
+            ..
+        } = fit(&updated)
+        else {
+            panic!("an update with paths and no body")
+        };
+        assert_eq!(kept[0], locations[0]);
+        fit(&finished);
+        let DirectAgentOutput::PermissionRequested(fitted) = fit(&record) else {
+            panic!("a record")
+        };
+        assert_eq!(fitted.options.len(), MAX_KEPT_LIST, "every option is named");
+
+        // Over the bound by its text alone: the usual cut, nothing more.
+        let wordy = DirectAgentOutput::ToolCallStarted {
+            id: "c2".into(),
+            kind: ToolKind::Execute,
+            title: "make".into(),
+            locations: locations[..1].to_vec(),
+            body: vec![ToolBody::Text {
+                text: "y".repeat(400 * 1024),
+            }],
+        };
+        let DirectAgentOutput::ToolCallStarted {
+            locations: kept,
+            body,
+            ..
+        } = fit(&wordy)
+        else {
+            panic!("a start")
+        };
+        assert_eq!(kept, locations[..1]);
+        assert_eq!(
+            body,
+            shrink_body(vec![ToolBody::Text {
+                text: "y".repeat(400 * 1024),
+            }])
+        );
     }
 
     /// Why: every attach starts with a snapshot, and one over the stream's
